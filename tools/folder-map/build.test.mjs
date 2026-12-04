@@ -16,6 +16,8 @@ test('phase step follows the step files', () => {
   assert.equal(phaseStep({ 'spec.md': 'done' }).from, 3);
   assert.equal(phaseStep({ 'spec.md': '', 'plan.md': 'Trạng thái: NHÁP' }).from, 3);
   assert.equal(phaseStep({ 'spec.md': '', 'plan.md': '', 'checklist.md': '', 'tasks.md': '' }).from, 7);
+  assert.equal(phaseStep({ 'tasks.md': '', 'tests.md': 'Trạng thái: **NHÁP**' }).from, 7);
+  assert.equal(phaseStep({ 'tasks.md': '', 'tests.md': 'Trạng thái: **ĐÃ DUYỆT**' }).from, 8);
   assert.equal(phaseStep({ 'converge.md': '' }).from, 9);
 });
 

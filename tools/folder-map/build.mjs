@@ -22,9 +22,12 @@ export function openQuestions(text) {
 export function phaseStep(files) {
   const has = (f) => f in files;
   if (has('converge.md')) return { from: 9, to: 9, why: 'đã có converge.md' };
+  if (has('tests.md')) return isDraft(files['tests.md'])
+    ? { from: 7, to: 7, why: 'tests.md còn nháp, chờ QA duyệt' }
+    : { from: 8, to: 8, why: 'test đã duyệt, đang làm theo thẻ trên board' };
   if (has('tasks.md')) return isDraft(files['tasks.md'])
     ? { from: 5, to: 6, why: 'tasks.md còn nháp' }
-    : { from: 7, to: 8, why: 'đã có tasks.md, đang viết test và code' };
+    : { from: 7, to: 8, why: 'đã có tasks.md, chưa có tests.md' };
   if (has('checklist.md')) return isDraft(files['checklist.md'])
     ? { from: 4, to: 4, why: 'checklist.md còn nháp, chờ QA duyệt' }
     : { from: 5, to: 5, why: 'checklist đã duyệt, chưa có tasks.md' };
