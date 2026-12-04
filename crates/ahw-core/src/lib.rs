@@ -2,6 +2,7 @@
 //! port, job, queue, workspace); anything domain-specific is a plugin.
 //! See `docs/decisions.md`.
 
+pub mod store;
 pub mod types;
 
 /// Version of the on-disk `workflow.json` format.
