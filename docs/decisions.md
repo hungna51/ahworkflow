@@ -49,20 +49,22 @@ Học theo "Everything is a Plugin" của DeepSeek Harness (Cordis):
   ```
 - **Cổng có kiểu, do chính khối quy định.** Kiểu: text, json, file, ảnh, thư mục, và kiểu riêng do plugin khai báo (ví dụ dxf).
 - **Nối dây:** chỉ cùng kiểu, hoặc kiểu con vào kiểu cha (ảnh vào file, dxf vào file). Sai kiểu thì không nối được.
-- **Lưu trữ:** khối lưu **đầu vào** của mình trong workspace. Đầu ra có dây nối được chuyển sang đầu vào của khối sau. Đầu ra không có dây nối **giữ lại** ở khối tạo ra nó, không xóa.
+- **Lưu trữ:** khối lưu **đầu vào** của mình trong workspace. Đầu ra có dây nối được **di chuyển** sang đầu vào của khối sau; một cổng nối nhiều khối thì chép cho mỗi khối. Đầu ra không có dây nối **giữ lại** ở khối tạo ra nó, không xóa.
+- **Điều kiện của If** viết bằng **CEL** (Common Expression Language), kiểm tra cú pháp lúc nạp workflow.
+- **Lưu giữ:** G1 không tự xóa workspace hay nhật ký; dọn dẹp theo Cài đặt ở G5.
 
 ## Cách chạy (Q16, Q17, Q22 đến Q29)
 
-- Luồng là đồ thị không vòng (DAG). `Loop` là chia lô, không phải dây quay ngược.
+- Luồng là đồ thị không vòng (DAG). Khối **Chia** (tên cũ `Loop`) tách một danh sách thành **job con** `<job>.<thứ-tự>` chạy song song; **Merge** chế độ gom chờ đủ job con rồi gộp theo thứ tự (chốt 2026-12-04).
 - **Dây chuyền chạy liên tục.** Mỗi lần khối Đầu vào kích hoạt (một file, một đơn, một lần bấm) tạo ra một **job** có mã riêng, đi qua các khối.
 - **Mỗi khối có hàng đợi đầu vào lưu trên đĩa.** "Qua 1 nhịp" = mỗi khối đang có dữ liệu xử lý đúng một job.
 - **Khi khối lỗi:** thử lại theo `retry`; vẫn lỗi thì **cả khối tạm dừng** ("Lỗi, tạm dừng"). Khối phía trước vẫn chạy, job mới xếp hàng chờ ở khối lỗi. Khối phía sau không nhận gì mới. Nhánh không nằm sau khối lỗi chạy bình thường.
 - **Merge** giữ phần dữ liệu đã đến và chỉ chạy khi job có đủ dữ liệu từ mọi đầu vào.
 - **Bật lại khối** (sau khi sửa) = xử lý tiếp hàng đợi theo thứ tự ("Chạy tiếp từ đây").
-- Khối bị tắt bằng công tắc: **chưa chốt**. Spec gốc nói "tạm bỏ qua khối" (chuyển thẳng dữ liệu), nhưng Q22 dùng "bật lại" theo nghĩa giữ hàng đợi. Xem câu hỏi mở trong `specs/G1-engine/spec.md`.
+- Khối bị tắt bằng công tắc: **tạm dừng, giữ hàng đợi** (giống trạng thái lỗi nhưng do người bấm). Không có "bỏ qua khối" trong G1 (chốt 2026-12-04).
 - **Không mất dữ liệu khi tắt ứng dụng.** Job đang chạy dở được chạy lại từ đầu ở khối đó.
 - Engine phát sự kiện khi khối tạm dừng. Giao diện (G2) hiện ở chuông thông báo và tô đỏ khối kèm số job chờ.
 
 ## Khối có trong G1 (Q33)
 
-Đầu vào (bấm tay, theo dõi thư mục), Chạy Tool (khối tiến trình theo giao thức plugin), Điều phối (If, Merge), Đầu ra (ghi file). Cron, Loop, Duyệt tay, Phòng AI để sau.
+Đầu vào (bấm tay, theo dõi thư mục), Chạy Tool (khối tiến trình theo giao thức plugin), Điều phối (If, Merge, Chia), Đầu ra (ghi file). Cron, Duyệt tay, Phòng AI để sau.
