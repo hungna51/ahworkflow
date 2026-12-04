@@ -1,6 +1,6 @@
 # G1: Bộ test khóa (bước 7)
 
-Trạng thái: **NHÁP** (chờ duyệt).
+Trạng thái: **ĐÃ DUYỆT** 2026-12-04 (14 nhóm, 55 test). Khóa từ đây.
 
 Mỗi dòng là một test bắt buộc. Khóa nghĩa là: test phải có, phải qua, và không được xóa hay nới điều kiện để code qua. Robot được thêm test, và được chọn cách viết (tên hàm, API thư viện), miễn là kiểm đúng điều ghi ở đây. Test sai thì quay lại bước 7 và xin duyệt lại.
 
