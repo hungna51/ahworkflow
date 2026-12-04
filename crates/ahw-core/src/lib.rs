@@ -1,0 +1,14 @@
+//! AHWorkflow engine. Knows only generic concepts (workflow, block, wire,
+//! port, job, queue, workspace); anything domain-specific is a plugin.
+//! See `docs/decisions.md`.
+
+/// Version of the on-disk `workflow.json` format.
+pub const WORKFLOW_SCHEMA_VERSION: u32 = 1;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn schema_version_starts_at_one() {
+        assert_eq!(super::WORKFLOW_SCHEMA_VERSION, 1);
+    }
+}

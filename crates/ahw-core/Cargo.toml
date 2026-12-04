@@ -1,0 +1,10 @@
+[package]
+name = "ahw-core"
+description = "AHWorkflow engine: workflows, blocks, jobs, queues. No UI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
