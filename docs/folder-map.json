@@ -1,0 +1,80 @@
+{
+  "artifact": {
+    "slug": "cd7831c4-8942-4d82-9b9b-d7e26816692c",
+    "url": "https://claude.ai/artifact/SNbFdmWmXPuEeNC6bGUG51",
+    "title": "Sơ đồ thư mục AHWorkflow",
+    "note": "Trang artifact claude.ai (private). Sinh lại bằng: node tools/folder-map/build.mjs, rồi republish file target/folder-map/index.html vào slug này."
+  },
+  "current_phase": "G1",
+  "phases": [
+    { "id": "G0", "name": "Khung dự án, spec, CI" },
+    { "id": "G1", "name": "Engine chạy không cần giao diện" },
+    { "id": "G2", "name": "Canvas: kéo thả khối, nối dây, chạy từng nhịp" },
+    { "id": "G3", "name": "Khối Chạy Tool đầy đủ, Duyệt tay" },
+    { "id": "G4", "name": "Phòng AI, tab Model và Chi phí" },
+    { "id": "G5", "name": "Files, Plugin, Đơn hàng, Trợ lý nổi, Cài đặt" }
+  ],
+  "steps": [
+    { "n": 1, "name": "Specify", "who": "PO", "what": "Viết spec: tính năng phải làm gì", "file": "spec.md" },
+    { "n": 2, "name": "Clarify", "who": "PO", "what": "Hỏi lại chỗ còn mơ hồ (câu hỏi mở cuối spec.md)", "file": "spec.md" },
+    { "n": 3, "name": "Plan", "who": "Tech lead", "what": "Cách làm, công nghệ", "file": "plan.md" },
+    { "n": 4, "name": "Checklist", "who": "QA", "what": "Soát spec đủ và rõ chưa", "file": "checklist.md" },
+    { "n": 5, "name": "Tasks", "who": "AI", "what": "Chia thành việc nhỏ, mỗi việc một issue, một nhánh, một PR", "file": "tasks.md" },
+    { "n": 6, "name": "Analyze", "who": "AI", "what": "Soát spec, plan, việc có lệch nhau không", "file": "tasks.md" },
+    { "n": 7, "name": "Test", "who": "QA", "what": "Viết bộ test rồi khóa lại" },
+    { "n": 8, "name": "Implement", "who": "AI", "what": "Viết code tới khi test xanh" },
+    { "n": 9, "name": "Converge", "who": "AI", "what": "So code với spec, thiếu thì làm tiếp", "file": "converge.md" }
+  ],
+  "repo": {
+    ".gitattributes": { "phase": "G0", "note": "Quy định kiểu xuống dòng cho git." },
+    ".gitignore": { "phase": "G0", "note": "Bỏ qua thư mục build target/ và file .pdb." },
+    ".github/": { "phase": "G0", "note": "Cấu hình GitHub." },
+    ".github/workflows/ci.yml": { "phase": "G0", "note": "CI trên Windows cho mỗi PR: cargo fmt, clippy, test. main luôn xanh." },
+    "CLAUDE.md": { "phase": "G0", "note": "Quy trình Spec-Driven 9 bước và quy tắc làm việc cho AI trong repo này." },
+    "README.md": { "phase": "G0", "note": "Giới thiệu ngắn, danh sách tài liệu, lệnh build và test." },
+    "Cargo.toml": { "phase": "G0", "note": "Khai báo Cargo workspace gồm các crate trong crates/." },
+    "Cargo.lock": { "phase": "G0", "note": "Khóa phiên bản thư viện Rust, do cargo tự sinh." },
+    "rust-toolchain.toml": { "phase": "G0", "note": "Ghim phiên bản Rust để mọi máy build giống nhau." },
+    "assets/": { "phase": "G0", "note": "Biểu tượng ứng dụng (svg, png, ico)." },
+    "crates/": { "phase": "G0", "note": "Mã nguồn Rust, chia hai crate: engine và giao diện." },
+    "crates/ahw-core/": { "phase": "G1", "note": "Engine: workflow, khối, dây, cổng, job, hàng đợi, workspace. Không phụ thuộc giao diện." },
+    "crates/ahw-core/src/lib.rs": { "phase": "G1", "note": "Điểm vào thư viện engine. Hiện là khung rỗng, code thật viết ở G1 bước 8." },
+    "crates/ahw-core/tests/": { "phase": "G1", "note": "Test tích hợp của engine, viết và khóa ở G1 bước 7: kiểu dây, chặn vòng, tạm dừng khi lỗi, Merge, khôi phục sau kill." },
+    "crates/ahw-app/": { "phase": "G2", "note": "Ứng dụng desktop. Giao diện Dioxus từ G2; ở G1 dùng làm lệnh ahw run / step / resume / job." },
+    "crates/ahw-app/src/main.rs": { "phase": "G2", "note": "Điểm vào ứng dụng. Hiện là khung rỗng." },
+    "examples/": { "phase": "G1", "note": "Workflow mẫu để nghiệm thu G1: dây chuyền thẳng, nhánh If, Merge, một khối cố ý lỗi." },
+    "docs/": { "phase": "G0", "note": "Tài liệu tiếng Việt: spec, quyết định, thiết kế." },
+    "docs/decisions.md": { "phase": "G0", "note": "Quyết định kiến trúc đã chốt (Q1..Q39). Đổi quyết định thì sửa ở đây cùng PR." },
+    "docs/DESIGN.md": { "phase": "G0", "note": "Hướng thiết kế giao diện. Chỉ mô tả giao diện, không thay spec tính năng." },
+    "docs/folder-map.json": { "phase": "G0", "note": "Mô tả cho trang sơ đồ thư mục này: giải thích, giai đoạn từng đường dẫn, slug artifact." },
+    "docs/spec/": { "phase": "G0", "note": "Spec gốc của cả sản phẩm." },
+    "docs/spec/AHWorkflow_Spec.md": { "phase": "G0", "note": "Đặc tả chi tiết toàn bộ phần mềm, nguồn cho spec từng giai đoạn." },
+    "docs/specs/": { "phase": "G0", "note": "Mỗi giai đoạn một thư mục; mỗi bước của quy trình ghi vào một file." },
+    "docs/specs/G1-engine/": { "phase": "G1", "note": "Hồ sơ giai đoạn G1: engine chạy không cần giao diện." },
+    "docs/prototype/": { "phase": "G0", "note": "Bản giao diện HTML tham chiếu, dùng lại thiết kế khi dựng Dioxus ở G2." },
+    "docs/prototype/ohta_teams_rust_preview.html": { "phase": "G0", "note": "Prototype tương tác của toàn bộ giao diện." },
+    "docs/prototype/tools/": { "phase": "G0", "note": "Script Node cho prototype: build CSS tĩnh, kiểm tra giao diện." },
+    "docs/anti-slop/": { "phase": "G0", "note": "Biên bản rà soát chất lượng giao diện (antislop)." },
+    "tools/": { "phase": "G0", "note": "Công cụ phụ trợ cho repo, không thuộc sản phẩm." },
+    "tools/folder-map/": { "phase": "G0", "note": "Script Node sinh trang sơ đồ thư mục này từ git và docs/folder-map.json." }
+  },
+  "data_root": "%USERPROFILE%\\AHWorkflow\\",
+  "data": [
+    { "path": "settings.json", "depth": 0, "note": "Cài đặt ứng dụng. Thư mục dữ liệu đổi được trong Cài đặt." },
+    { "path": "plugins/", "depth": 0, "note": "Plugin cài thêm, mỗi plugin một thư mục." },
+    { "path": "<plugin>/plugin.toml", "depth": 1, "note": "Khai báo plugin. Plugin chạy thành tiến trình riêng, trao đổi JSON qua stdin/stdout; mã thoát khác 0 là lỗi." },
+    { "path": "workflows/", "depth": 0, "note": "Mỗi workflow là một thư mục." },
+    { "path": "<workflow-id>/", "depth": 1, "note": "Một dây chuyền." },
+    { "path": "workflow.json", "depth": 2, "note": "Khối, dây, vị trí, cấu hình, schema_version." },
+    { "path": "workspaces/<khối>/<job>/", "depth": 2, "note": "Thư mục làm việc của một khối cho một job. Chứa đầu vào của khối, và đầu ra không có dây nối." },
+    { "path": "runs/<job>/events.jsonl", "depth": 2, "note": "Nhật ký sự kiện của job, chỉ ghi thêm. Lệnh ahw job đọc từ đây." }
+  ],
+  "concepts": [
+    { "term": "Job", "note": "Mỗi lần khối Đầu vào kích hoạt (một file, một đơn, một lần bấm) tạo một job có mã riêng, đi qua các khối." },
+    { "term": "Hàng đợi", "note": "Mỗi khối có hàng đợi đầu vào lưu trên đĩa. Qua 1 nhịp: mỗi khối đang có dữ liệu xử lý đúng một job." },
+    { "term": "Đầu vào lưu ở khối nhận", "note": "Đầu ra có dây được chuyển sang đầu vào của khối sau; khối lưu đầu vào của mình trong workspace." },
+    { "term": "Đầu ra không dây giữ lại", "note": "Đầu ra không nối dây nằm lại ở khối tạo ra nó, không bị xóa." },
+    { "term": "Khối lỗi tạm dừng", "note": "Thử lại theo retry; vẫn lỗi thì cả khối tạm dừng. Job mới xếp hàng chờ ở đó, khối trước và nhánh độc lập vẫn chạy. Bật lại thì xử lý tiếp hàng đợi theo thứ tự." },
+    { "term": "Tắt ứng dụng giữa chừng", "note": "Không mất dữ liệu. Job đang chạy dở được chạy lại từ đầu ở khối đó." }
+  ]
+}
