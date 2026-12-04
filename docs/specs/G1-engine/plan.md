@@ -1,5 +1,6 @@
 # G1: Kế hoạch (bước 3, chờ duyệt)
-nTrạng thái: **NHÁP** (chờ duyệt).
+
+Trạng thái: **NHÁP** (chờ duyệt).
 
 Cách làm cho `spec.md`. Chỗ nào đổi một quyết định trong `docs/decisions.md` được đánh dấu **[đổi quyết định]**.
 

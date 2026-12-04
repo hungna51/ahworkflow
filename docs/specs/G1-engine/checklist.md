@@ -1,5 +1,6 @@
 # G1: Checklist (bước 4, chờ duyệt)
-nTrạng thái: **NHÁP** (chờ duyệt).
+
+Trạng thái: **NHÁP** (chờ duyệt).
 
 Soát `spec.md` và `plan.md` xem đủ rõ để viết test chưa. Mục **thiếu** cần chốt trước khi sang bước 5 (theo quy trình: quay lại bước 2). Mỗi mục có đề xuất sẵn; duyệt checklist này là chốt các đề xuất.
 
