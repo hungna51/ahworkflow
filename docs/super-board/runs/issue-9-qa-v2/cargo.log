@@ -1,0 +1,36 @@
+$ cargo fmt --all --check
+exit=0
+$ cargo clippy --workspace --all-targets -- -D warnings
+    Checking tempfile v3.27.0
+   Compiling thiserror-impl v2.0.21
+    Checking ahw-core v0.0.1 (D:\dev\ahworkflow\.claude\worktrees\issue-9-qa\crates\ahw-core)
+    Checking ahw-app v0.0.1 (D:\dev\ahworkflow\.claude\worktrees\issue-9-qa\crates\ahw-app)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.43s
+exit=0
+$ cargo test --workspace
+   Compiling thiserror v2.0.21
+     Running unittests src\main.rs (target\debug\build\ahw-app/0faaa1604581c889\out\ahw_app-0faaa1604581c889.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\lib.rs (target\debug\build\ahw-core/53e312d4057c31a0\out\ahw_core-53e312d4057c31a0.exe)
+test tests::schema_version_starts_at_one ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\store_queue.rs (target\debug\build\ahw-core/81f77e89fde1de23\out\store_queue-81f77e89fde1de23.exe)
+test t3_01_atomic_write_never_leaves_partial_file ... ok
+test t3_04_second_engine_gets_lock_error_and_leaves_queue_alone ... ok
+test t3_02_queue_keeps_push_order_across_reopen ... ok
+test t3_03_take_moves_to_inflight_and_return_goes_to_front ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests\store_queue_qa.rs (target\debug\build\ahw-core/3c06b5e9c68b8639\out\store_queue_qa-3c06b5e9c68b8639.exe)
+test job_id_with_underscore_round_trips ... ok
+test return_below_seq_zero_stays_in_front_across_reopen ... ok
+test queue_order_is_numeric_past_ten_jobs ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests\types_can_connect.rs (target\debug\build\ahw-core/34d09df39f4527ee\out\types_can_connect-34d09df39f4527ee.exe)
+test qa_grandchild_connects_transitively_and_duplicate_rejected ... ok
+test t1_01_same_type_connects ... ok
+test t1_02_child_connects_to_parent ... ok
+test t1_03_reverse_and_unrelated_rejected ... ok
+test t1_04_unknown_parent_rejected ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+exit=0
