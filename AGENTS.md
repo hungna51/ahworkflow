@@ -1,0 +1,87 @@
+# Quy trình làm việc: Spec-Driven Development
+
+AI làm cả 9 bước. Người chỉ duyệt 5 bước (1, 2, 3, 4, 7): dừng và chờ duyệt ở các bước này, các bước còn lại tự làm.
+
+| # | Bước | Ai duyệt | Nội dung |
+|---|------|----------|----------|
+| 1 | Specify | PO | Viết spec: tính năng phải làm gì |
+| 2 | Clarify | PO | Hỏi lại chỗ còn mơ hồ |
+| 3 | Plan | Tech lead | Cách làm, công nghệ |
+| 4 | Checklist | QA | Soát spec đủ và rõ chưa; thiếu thì quay lại bước 2 |
+| 5 | Tasks | AI tự làm | Chia thành việc nhỏ |
+| 6 | Analyze | AI tự làm | Soát spec, kế hoạch, việc có lệch nhau không |
+| 7 | Test | QA | Viết bộ test rồi khóa lại |
+| 8 | Implement | AI tự làm | Viết code tới khi test xanh |
+| 9 | Converge | AI tự làm | So code với spec, thiếu thì làm tiếp |
+
+Áp dụng cho tính năng mới hoặc thay đổi hành vi. Sửa lỗi nhỏ, chỉnh chữ hoặc style thì không cần đủ 9 bước.
+
+## Trong dự án này
+
+- Đọc trước: `docs/decisions.md` (quyết định đã chốt), `docs/spec/AHWorkflow_Spec.md` (spec gốc sản phẩm). `docs/DESIGN.md` chỉ mô tả giao diện, không thay spec tính năng.
+- Mỗi giai đoạn (G0 đến G5) có thư mục `docs/specs/<giai-đoạn>/`, mỗi bước ghi vào một file:
+
+  | Bước | File |
+  |------|------|
+  | 1, 2 | `spec.md` (câu hỏi mở ghi cuối file, chốt xong thì xóa khỏi danh sách) |
+  | 3 | `plan.md` |
+  | 4 | `checklist.md` |
+  | 5, 6 | `tasks.md` (mỗi việc thành một GitHub issue, một nhánh, một PR) |
+  | 9 | `converge.md` (bảng: mục spec, chỗ code/test chứng minh, còn thiếu gì) |
+
+- Bộ test khóa lại ở bước 7: test Rust trong `crates/<crate>/tests/` (test tích hợp) và các workflow mẫu trong `examples/`. Sau khi người dùng duyệt, không sửa test để cho code qua. Test sai thì quay lại bước 7 và xin duyệt lại.
+- Bước 8 xanh nghĩa là cả ba lệnh sau đều qua, giống CI:
+
+  ```powershell
+  cargo fmt --all --check
+  cargo clippy --workspace --all-targets -- -D warnings
+  cargo test --workspace
+  ```
+
+- Bước 9, từ G2 trở đi (có giao diện): chạy thử ứng dụng, click đủ các điều khiển của tính năng, ở cả 2 theme (dark/light) và cửa sổ hẹp nhất cho phép.
+- Code, comment, commit viết tiếng Anh. Spec, tài liệu, chuỗi giao diện viết tiếng Việt.
+- `main` luôn xanh. Không commit thẳng lên `main`; mọi thay đổi đi qua PR.
+- Sơ đồ thư mục: sau khi merge PR làm đổi cấu trúc thư mục, hoặc khi qua một bước hay một giai đoạn, cập nhật `docs/folder-map.json` (mô tả đường dẫn mới, `current_phase`), chạy `node tools/folder-map/build.mjs` trên `main` rồi republish `target/folder-map/index.html` vào artifact có slug ghi trong file đó.
+
+<!-- super-board:begin v3.1.2 (managed; edits inside are overwritten on upgrade) -->
+## Super Board
+
+Board: Backlog · Ready · Building · QA · Review · Blocked · Done. Labels route: `qa` skips Building · `bug`, `feature`, none → built first.
+
+| When | Use | NEVER |
+|---|---|---|
+| Set up / repair the board | `/super-board onboard` | DON'T hand-edit config mid-run |
+| Check tickets before a run | `/super-board lint` | NEVER run with AC-less tickets |
+| Drain the board | `/super-board run` | NEVER build, test or merge from the orchestrator |
+| Board state / halt | `/super-board status` · `/super-board stop` | |
+| Build one ticket | `/super-build` | NEVER build outside the card's worktree |
+| QA a branch, or a live URL alone | `/super-qa` · `/super-qa <url>` | NEVER mark QA pass without evidence |
+| Review a PR, merge | `/super-review` | NEVER `gh pr merge` direct — merge gate only |
+| File bugs from Sentry, PostHog, PRs | `/super-collect` | DON'T file without a verifier pass |
+| UI polish | `/ui-refine-loop` (human runs it) | board NEVER runs it |
+| Diagram / explainer page | `/visual` | |
+| Commit, pull, push this branch | `/git-sync` | NEVER force push or rebase shared history |
+
+| Rule | Value |
+|---|---|
+| Config | `.claude/super-board/configs/<slug>.json` |
+| Isolation | 1 card · 1 worktree · 1 branch |
+| Merge | auto for normal changes · money, auth, destructive schema (DROP/TRUNCATE/RENAME) → human · PR > 400 changed lines → human |
+| Migrations | additive → robot migrates allowed DBs only · live DB ALWAYS → 🙋 needs you |
+| Blocked card | block-template comment · last line `blocked-by:` · 🙋 = needs you |
+| Secrets | NEVER read `.env`; key names via `.claude/bin/super-board-env-check.sh` |
+
+## Writing (super-board)
+
+| Thing | Format → `.claude/skills/super-board/references/writing-standard.md` |
+|---|---|
+| Commit, PR title | `<emoji> [type] scope: subject` + short bullets · ✨ feat 🐛 fix 🔧 chore ♻️ refactor 🧪 test 📝 docs |
+| PR body | blocks: status · Problem · Solution · AC + proof · history · Before\|After · Risk — `super-board-pr-body.sh` |
+| Ticket | Problem · Context · Fix · AC · Risk · Blocked by → `docs/agents/issue-tracker.md` |
+| Comment | `[role] [label] status` · Did · ✅ Done · ❌ Not done · Next · ≤ 8 lines |
+| PR author notes | file + critical inline review comments: Purpose · What changed · Why it matters → `pr-author-notes.md` |
+
+- NEVER chain steps with arrows. One step per line, lettered under Where.
+- NEVER link screenshots. Embed a raw URL pinned to a sha.
+- DON'T repeat file lists in status comments. DON'T write "Not verified" or "Next" in a PR body.
+<!-- super-board:end -->
