@@ -1,6 +1,6 @@
 # G1: Engine chạy không cần giao diện
 
-Trạng thái: **bước 4 xong** (plan và checklist duyệt 2026-12-04). Tiếp theo: `tasks.md` (bước 5-6), `tests.md` (bước 7).
+Trạng thái: **bước 4 xong** (plan và checklist duyệt 2026-12-04). Bước 5-6: `tasks.md`. Bước 7: `tests.md` chờ duyệt.
 Nguồn: `docs/decisions.md`. Tài liệu này nói G1 **làm gì**, không nói làm thế nào.
 
 ## Mục tiêu
