@@ -1,10 +1,10 @@
-# G1: Checklist (bước 4, chờ duyệt)
+# G1: Checklist (bước 4)
 
-Trạng thái: **NHÁP** (chờ duyệt).
+Trạng thái: duyệt 2026-12-04, mọi đề xuất A1 đến A8 được đồng ý.
 
 Soát `spec.md` và `plan.md` xem đủ rõ để viết test chưa. Mục **thiếu** cần chốt trước khi sang bước 5 (theo quy trình: quay lại bước 2). Mỗi mục có đề xuất sẵn; duyệt checklist này là chốt các đề xuất.
 
-## A. Còn thiếu (cần chốt)
+## A. Còn thiếu (đã chốt theo đề xuất)
 
 | # | Thiếu gì | Đề xuất |
 |---|----------|---------|

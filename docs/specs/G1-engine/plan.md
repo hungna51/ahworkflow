@@ -1,8 +1,8 @@
-# G1: Kế hoạch (bước 3, chờ duyệt)
+# G1: Kế hoạch (bước 3)
 
-Trạng thái: **NHÁP** (chờ duyệt).
+Trạng thái: duyệt 2026-12-04.
 
-Cách làm cho `spec.md`. Chỗ nào đổi một quyết định trong `docs/decisions.md` được đánh dấu **[đổi quyết định]**.
+Cách làm cho `spec.md`.
 
 ## 1. Crate và module
 
@@ -68,7 +68,7 @@ Tokio, mỗi khối một vòng lặp lấy việc từ hàng đợi của nó; 
 
 ## 7. Dòng lệnh
 
-`ahw run <wf>` chạy engine ở tiền cảnh tới khi Ctrl+C (bật theo dõi thư mục). `ahw trigger`, `pause`, `resume`, `step`, `job`, `validate` thao tác trên thư mục workflow; nếu engine đang chạy thì nó thấy thay đổi qua theo dõi thư mục `state/`. Xem checklist mục A1: tách `run` và `trigger` là **[đổi spec story 2]**.
+`ahw run <wf>` chạy engine ở tiền cảnh tới khi Ctrl+C (bật theo dõi thư mục). `ahw trigger`, `pause`, `resume`, `step`, `job`, `validate` thao tác trên thư mục workflow; nếu engine đang chạy thì nó thấy thay đổi qua theo dõi thư mục `state/`.
 
 ## 8. Thư viện thêm vào
 
