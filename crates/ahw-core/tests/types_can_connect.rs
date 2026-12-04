@@ -36,3 +36,17 @@ fn t1_04_unknown_parent_rejected() {
     assert!(matches!(err, TypeError::UnknownParent { .. }));
     assert!(!t.can_connect("dxf", "file"));
 }
+
+#[test]
+fn qa_grandchild_connects_transitively_and_duplicate_rejected() {
+    let mut t = PortTypes::default();
+    t.register("dxf", Some("file")).unwrap();
+    t.register("dxf2", Some("dxf")).unwrap();
+    assert!(t.can_connect("dxf2", "file"));
+    assert!(!t.can_connect("file", "dxf2"));
+    assert!(!t.can_connect("nope", "nope"));
+    assert_eq!(
+        t.register("dxf", None),
+        Err(TypeError::Duplicate("dxf".into()))
+    );
+}
