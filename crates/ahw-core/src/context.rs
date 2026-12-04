@@ -40,9 +40,12 @@ impl Context {
     pub fn provide<T: Any + Send + Sync>(&self, key: &str, service: T) -> Registration {
         let mut inner = self.lock();
         let id = inner.take_id();
-        inner
+        let replaced = inner
             .services
             .insert(key.to_owned(), (id, Arc::new(service)));
+        // Drop the old provider outside the lock: it may own a Registration.
+        drop(inner);
+        drop(replaced);
         self.registration(id, Slot::Service(key.to_owned()))
     }
 
@@ -102,20 +105,71 @@ impl Drop for Registration {
             return;
         };
         let mut inner = inner.lock().unwrap_or_else(|e| e.into_inner());
-        match &self.slot {
-            Slot::Listener => {
-                inner.listeners.remove(&self.id);
-            }
-            Slot::Service(key) => {
-                // Only remove our own provider, not one that replaced it.
-                if inner
+        // Held until after the guard is released: the removed value may own a
+        // Registration of this Context, whose drop locks again.
+        let removed: Option<Box<dyn Any>> = match &self.slot {
+            Slot::Listener => inner
+                .listeners
+                .remove(&self.id)
+                .map(|l| Box::new(l) as Box<dyn Any>),
+            // Only remove our own provider, not one that replaced it.
+            Slot::Service(key) => match inner.services.get(key) {
+                Some((id, _)) if *id == self.id => inner
                     .services
-                    .get(key)
-                    .is_some_and(|(id, _)| *id == self.id)
-                {
-                    inner.services.remove(key);
-                }
-            }
-        }
+                    .remove(key)
+                    .map(|s| Box::new(s) as Box<dyn Any>),
+                _ => None,
+            },
+        };
+        drop(inner);
+        drop(removed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Plugin {
+        _reg: Registration,
+    }
+
+    #[test]
+    fn dropping_service_that_owns_a_registration_does_not_deadlock() {
+        let ctx = Context::new();
+        let svc = ctx.provide(
+            "plugin",
+            Plugin {
+                _reg: ctx.listen(|_| {}),
+            },
+        );
+        drop(svc);
+        assert!(ctx.service::<Plugin>("plugin").is_none());
+        assert!(ctx.lock().listeners.is_empty());
+    }
+
+    #[test]
+    fn replacing_provider_that_owns_a_registration_does_not_deadlock() {
+        let ctx = Context::new();
+        let _old = ctx.provide(
+            "plugin",
+            Plugin {
+                _reg: ctx.listen(|_| {}),
+            },
+        );
+        let _new = ctx.provide("plugin", 1u32);
+        assert_eq!(ctx.service::<u32>("plugin").as_deref(), Some(&1));
+        assert!(ctx.lock().listeners.is_empty());
+    }
+
+    #[test]
+    fn dropping_listener_that_owns_a_registration_does_not_deadlock() {
+        let ctx = Context::new();
+        let inner = ctx.listen(|_| {});
+        let outer = ctx.listen(move |_| {
+            let _ = &inner;
+        });
+        drop(outer);
+        assert!(ctx.lock().listeners.is_empty());
     }
 }
