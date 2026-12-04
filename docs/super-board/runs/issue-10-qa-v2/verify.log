@@ -1,0 +1,32 @@
+# QA v2 @ 683ec43
+$ cargo fmt --all --check
+exit=0
+$ cargo clippy --workspace --all-targets -- -D warnings
+   Compiling syn v3.0.10
+   Compiling serde_derive v1.0.229
+    Checking ahw-core v0.0.1 (D:\dev\ahworkflow\.claude\worktrees\issue-10-qa\crates\ahw-core)
+    Checking ahw-app v0.0.1 (D:\dev\ahworkflow\.claude\worktrees\issue-10-qa\crates\ahw-app)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.30s
+exit=0
+$ cargo test --workspace
+     Running unittests src\main.rs (target\debug\build\ahw-app/c3c435014f6f1ed1\out\ahw_app-c3c435014f6f1ed1.exe)
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\lib.rs (target\debug\build\ahw-core/9e61bc54be5ce249\out\ahw_core-9e61bc54be5ce249.exe)
+running 4 tests
+test context::tests::dropping_listener_that_owns_a_registration_does_not_deadlock ... ok
+test context::tests::replacing_provider_that_owns_a_registration_does_not_deadlock ... ok
+test context::tests::dropping_service_that_owns_a_registration_does_not_deadlock ... ok
+test tests::schema_version_starts_at_one ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\t4_events_context.rs (target\debug\build\ahw-core/b9b7bdd9df89c007\out\t4_events_context-b9b7bdd9df89c007.exe)
+running 5 tests
+test dropping_a_replaced_provider_keeps_the_new_one ... ok
+test listener_may_drop_its_own_registration_while_handling ... ok
+test t4_01_event_reaches_every_listener ... ok
+test t4_03_dropping_registration_removes_listener_and_service ... ok
+test t4_02_job_events_append_to_jsonl_with_time ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+exit=0
