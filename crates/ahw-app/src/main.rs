@@ -1,3 +1,4 @@
+mod canvas;
 mod strings;
 mod window;
 
