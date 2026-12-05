@@ -374,6 +374,9 @@ mod tests {
             let delete = format!("aria-label=\"{} {name}\"", t("list.delete"));
             assert!(h.contains(&rename) && h.contains(&delete), "{name}");
         }
+        // DESIGN.md: thin inline icons, not text glyphs or emoji.
+        assert_eq!(h.matches("<svg").count(), 4);
+        assert!(!h.contains('✎') && !h.contains('🗑'));
     }
 
     #[test]
