@@ -2,6 +2,8 @@
 //! port, job, queue, workspace); anything domain-specific is a plugin.
 //! See `docs/decisions.md`.
 
+pub mod context;
+pub mod events;
 pub mod store;
 pub mod types;
 
