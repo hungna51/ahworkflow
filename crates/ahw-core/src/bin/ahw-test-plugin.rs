@@ -2,6 +2,7 @@
 //! reads `{ "job", "inputs" }` on stdin, writes `{ "outputs" }` on stdout.
 //! The first argument picks the behaviour:
 //!   echo      (default) outputs = inputs
+//!   request   outputs = { "request": <the whole stdin json> }
 //!   fail <n>  exit 1 on the first n runs in this working directory, then echo
 //!   hang      never return (for timeout tests)
 //!   garbage   print text that is not json
@@ -28,6 +29,13 @@ fn main() -> ExitCode {
 
     match args.first().map(String::as_str).unwrap_or("echo") {
         "echo" => {}
+        "request" => {
+            println!(
+                "{}",
+                serde_json::json!({ "outputs": { "request": request } })
+            );
+            return ExitCode::SUCCESS;
+        }
         "fail" => {
             let fails: u32 = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(1);
             let attempts: u32 = std::fs::read_to_string(ATTEMPTS_FILE)

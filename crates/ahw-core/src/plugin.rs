@@ -1,0 +1,215 @@
+//! Process blocks (plan.md section 5): the `process` runner, which speaks
+//! the plugin protocol to a child process, and the `plugin.toml` loader,
+//! which registers each declared block type with that same runner.
+
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use crate::context::{Context, Registration};
+use crate::registry::{self, BlockType, DuplicateKind, Port, RunInput};
+
+/// Default `timeout_s` of a process block (spec A5: 10 minutes).
+pub const DEFAULT_TIMEOUT_S: u64 = 600;
+
+/// Runs `config.command` in the job workspace: `{ "job", "inputs" }` on
+/// stdin, `{ "outputs" }` expected on stdout. A non-zero exit, a reply that
+/// is not that json, or running past `config.timeout_s` is a block error,
+/// and the error carries the child's stderr.
+pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
+    let command: Vec<&str> = match input.config.get("command") {
+        Some(Value::String(s)) => vec![s.as_str()],
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
+        _ => vec![],
+    };
+    let Some((program, args)) = command.split_first() else {
+        return Err("process needs a `command` config (string or array of strings)".to_owned());
+    };
+    let timeout_s = input
+        .config
+        .get("timeout_s")
+        .and_then(Value::as_f64)
+        .unwrap_or(DEFAULT_TIMEOUT_S as f64);
+    let timeout = Duration::try_from_secs_f64(timeout_s)
+        .map_err(|_| format!("bad `timeout_s` {timeout_s}"))?;
+
+    let mut child = Command::new(program)
+        .args(args)
+        .current_dir(input.workspace)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot start `{program}`: {e}"))?;
+    let request = json!({ "job": input.job, "inputs": input.inputs }).to_string();
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    // Fed on a thread so a child that never reads stdin cannot block us.
+    thread::spawn(move || stdin.write_all(request.as_bytes()));
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+
+    let status = wait(&mut child, timeout);
+    // shortcut: a grandchild that inherited the pipes keeps these joins waiting
+    // after a kill; kill the process tree if plugins start spawning helpers.
+    let (stdout, stderr) = (join(stdout), join(stderr));
+    let with_stderr = |msg: String| match stderr.trim() {
+        "" => msg,
+        err => format!("{msg}\nstderr:\n{err}"),
+    };
+    let status = status.map_err(with_stderr)?;
+    if !status.success() {
+        return Err(with_stderr(format!("`{program}` exited with {status}")));
+    }
+    match serde_json::from_str::<Value>(&stdout) {
+        Ok(Value::Object(mut reply)) => match reply.remove("outputs") {
+            Some(Value::Object(outputs)) => Ok(outputs),
+            _ => Err(with_stderr(format!(
+                "`{program}` reply has no `outputs` object: {stdout}"
+            ))),
+        },
+        _ => Err(with_stderr(format!(
+            "`{program}` stdout is not a json object: {stdout}"
+        ))),
+    }
+}
+
+/// Waits for `child`, killing it once `timeout` has passed.
+fn wait(child: &mut Child, timeout: Duration) -> Result<std::process::ExitStatus, String> {
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if start.elapsed() >= timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("timed out after {}s", timeout.as_secs_f64()));
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Err(e) => return Err(format!("cannot wait for the process: {e}")),
+        }
+    }
+}
+
+fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<String> {
+    thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut p) = pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    })
+}
+
+fn join(h: JoinHandle<String>) -> String {
+    h.join().unwrap_or_default()
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PluginError {
+    #[error("{path}: {source}")]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("{path}: {source}")]
+    Toml {
+        path: PathBuf,
+        source: toml::de::Error,
+    },
+    #[error(transparent)]
+    Duplicate(#[from] DuplicateKind),
+}
+
+/// `plugin.toml`: one `[[block]]` table per block type.
+#[derive(Deserialize)]
+struct Manifest {
+    #[serde(default)]
+    block: Vec<BlockDecl>,
+}
+
+#[derive(Deserialize)]
+struct BlockDecl {
+    kind: String,
+    /// Program and arguments; a relative program is looked up in the plugin
+    /// folder first, then on `PATH`.
+    command: Vec<String>,
+    #[serde(default)]
+    inputs: Vec<PortDecl>,
+    #[serde(default)]
+    outputs: Vec<PortDecl>,
+    timeout_s: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct PortDecl {
+    name: String,
+    #[serde(rename = "type")]
+    ty: String,
+}
+
+/// Registers the block types of every `<plugins_dir>/<name>/plugin.toml`.
+/// Dropping the returned registrations unregisters them.
+pub fn load_dir(ctx: &Context, plugins_dir: &Path) -> Result<Vec<Registration>, PluginError> {
+    let io = |source| PluginError::Io {
+        path: plugins_dir.to_owned(),
+        source,
+    };
+    let mut dirs: Vec<PathBuf> = fs::read_dir(plugins_dir)
+        .map_err(io)?
+        .map(|e| e.map(|e| e.path()))
+        .collect::<Result<_, _>>()
+        .map_err(io)?;
+    dirs.sort();
+    let mut regs = Vec::new();
+    for dir in dirs.iter().filter(|d| d.join("plugin.toml").is_file()) {
+        regs.extend(load(ctx, dir)?);
+    }
+    Ok(regs)
+}
+
+/// Registers the block types declared in `<plugin_dir>/plugin.toml`.
+pub fn load(ctx: &Context, plugin_dir: &Path) -> Result<Vec<Registration>, PluginError> {
+    let path = plugin_dir.join("plugin.toml");
+    let text = fs::read_to_string(&path).map_err(|source| PluginError::Io {
+        path: path.clone(),
+        source,
+    })?;
+    let manifest: Manifest =
+        toml::from_str(&text).map_err(|source| PluginError::Toml { path, source })?;
+    let ports = |ps: Vec<PortDecl>| ps.into_iter().map(|p| Port::new(&p.name, &p.ty)).collect();
+    manifest
+        .block
+        .into_iter()
+        .map(|b| {
+            let mut command = b.command;
+            if let Some(program) = command.first_mut() {
+                let local = plugin_dir.join(&*program);
+                if Path::new(program).is_relative() && local.exists() {
+                    *program = local.to_string_lossy().into_owned();
+                }
+            }
+            let mut config = Map::new();
+            config.insert("command".to_owned(), json!(command));
+            let timeout = b.timeout_s.unwrap_or(DEFAULT_TIMEOUT_S as f64);
+            config.insert("timeout_s".to_owned(), json!(timeout));
+            registry::register(
+                ctx,
+                BlockType {
+                    kind: b.kind,
+                    inputs: ports(b.inputs),
+                    outputs: ports(b.outputs),
+                    config,
+                    run: Arc::new(run_process),
+                },
+            )
+            .map_err(PluginError::from)
+        })
+        .collect()
+}
