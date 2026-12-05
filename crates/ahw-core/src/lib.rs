@@ -4,6 +4,7 @@
 
 pub mod context;
 pub mod events;
+pub mod model;
 pub mod store;
 pub mod types;
 

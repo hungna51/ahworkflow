@@ -1,0 +1,9 @@
+$ ahw validate ok.json
+ok: ok.json
+exit=0
+$ ahw validate bad.json
+error: wire `a.o -> b.i`: cannot connect type `image` to `folder`
+exit=1
+$ ahw validate new.json
+error: schema_version 99 is newer than this engine supports (1)
+exit=1
