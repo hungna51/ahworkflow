@@ -1,6 +1,6 @@
 from PIL import Image, ImageDraw, ImageChops
 import numpy as np
-src = Image.open(r"logo-source.webp").convert("L")
+src = Image.open("logo-source.webp").convert("L")
 a = np.asarray(src).astype(float)
 # chỉ lấy vùng bên trong tấm nền, bỏ viền và bóng
 mask = np.zeros_like(a); mask[180:800, 150:880] = 1
@@ -20,10 +20,10 @@ def mark(color, size=1024, fill=0.74):
     out.alpha_composite(layer, ((size-g.width)//2, (size-g.height)//2))
     return out
 
-mark((17,17,17), fill=0.8).save("logo-mark-dark.png")     # chữ đen, nền trong suốt (cho nền sáng)
-mark((245,245,245), fill=0.8).save("logo-mark-light.png") # chữ trắng, nền trong suốt (cho nền tối)
+mark((17,17,17), fill=0.9).save("logo-mark-dark.png")     # chữ đen, nền trong suốt (cho nền sáng)
+mark((245,245,245), fill=0.9).save("logo-mark-light.png") # chữ trắng, nền trong suốt (cho nền tối)
 
-def tile(bg, fg, size=1024, radius=0.225, fill=0.86):
+def tile(bg, fg, size=1024, radius=0.225, fill=0.88):
     S = size*4
     m = Image.new("L", (S, S), 0)
     ImageDraw.Draw(m).rounded_rectangle((0,0,S-1,S-1), radius=int(S*radius), fill=255)
