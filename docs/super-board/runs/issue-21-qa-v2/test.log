@@ -1,0 +1,346 @@
+   Compiling windows-link v0.2.1
+   Compiling cfg-if v1.0.5
+   Compiling memchr v2.8.3
+   Compiling rand_core v0.10.1
+   Compiling siphasher v1.0.4
+   Compiling serde_core v1.0.229
+   Compiling smallvec v1.16.6
+   Compiling scopeguard v1.2.0
+   Compiling num-traits v0.2.19
+   Compiling byteorder v1.5.1
+   Compiling regex-syntax v0.8.12
+   Compiling cpufeatures v0.3.1
+   Compiling windows-sys v0.61.2
+   Compiling bit-vec v0.10.2
+   Compiling getrandom v0.4.3
+   Compiling phf_shared v0.12.1
+   Compiling lock_api v0.4.14
+   Compiling parking_lot_core v0.9.12
+   Compiling once_cell v1.21.4
+   Compiling murmur3 v0.4.1
+   Compiling phf v0.12.1
+   Compiling bit-set v0.11.1
+   Compiling chacha20 v0.10.2
+   Compiling parking_lot v0.12.5
+   Compiling aho-corasick v1.1.5
+   Compiling bitflags v2.13.2
+   Compiling minimal-lexical v0.2.1
+   Compiling uuid v1.29.3
+   Compiling lazy_static v1.5.1
+   Compiling typed-arena v2.0.2
+   Compiling winnow v1.0.5
+   Compiling nom v7.1.3
+   Compiling notify-types v2.3.1
+   Compiling antlr4rust v0.6.0
+   Compiling rand v0.10.4
+   Compiling libc v0.2.191
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling zmij v1.0.23
+   Compiling thiserror v2.0.21
+   Compiling pin-project-lite v0.2.19
+   Compiling xxhash-rust v0.8.21
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling itoa v1.0.19
+   Compiling winapi-util v0.1.11
+   Compiling log v0.4.35
+   Compiling base64 v0.22.1
+   Compiling same-file v1.0.6
+   Compiling ulid v3.0.0
+   Compiling walkdir v2.5.1
+   Compiling regex-automata v0.4.19
+   Compiling tokio v1.54.1
+   Compiling fastrand v2.5.0
+   Compiling notify v9.0.0
+   Compiling tempfile v3.27.0
+   Compiling serde v1.0.229
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_spanned v1.1.3
+   Compiling serde_json v1.0.154
+   Compiling toml v1.2.3+spec-1.1.0
+   Compiling chrono v0.4.45
+   Compiling regex v1.13.2
+   Compiling chrono-tz v0.10.4
+   Compiling cel v0.16.1
+   Compiling ahw-core v0.0.1 (D:\dev\ahworkflow\.claude\worktrees\issue-21-qa\crates\ahw-core)
+   Compiling ahw-app v0.0.1 (D:\dev\ahworkflow\.claude\worktrees\issue-21-qa\crates\ahw-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 44.73s
+     Running unittests src\main.rs (target\debug\build\ahw-app/0bc115574896c235\out\ahw_app-0bc115574896c235.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\ahw-core/010e728d2eac4430\out\ahw_core-010e728d2eac4430.exe)
+
+running 5 tests
+test context::tests::dropping_listener_that_owns_a_registration_does_not_deadlock ... ok
+test context::tests::replacing_provider_that_owns_a_registration_does_not_deadlock ... ok
+test context::tests::dropping_service_that_owns_a_registration_does_not_deadlock ... ok
+test tests::schema_version_starts_at_one ... ok
+test engine::tests::backoff_doubles_from_one_second_up_to_sixty ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\ahw.rs (target\debug\build\ahw-core/78444b652e98518e\out\ahw-78444b652e98518e.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\ahw-test-plugin.rs (target\debug\build\ahw-core/b1cb100a20cc0784\out\ahw_test_plugin-b1cb100a20cc0784.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\registry_qa.rs (target\debug\build\ahw-core/29b2ca86cfba3c62\out\registry_qa-29b2ca86cfba3c62.exe)
+
+running 2 tests
+test kind_can_register_again_after_drop ... ok
+test test_plugin_unknown_mode_fails ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests\registry_test_plugin.rs (target\debug\build\ahw-core/1adc8060fe03d257\out\registry_test_plugin-1adc8060fe03d257.exe)
+
+running 6 tests
+test duplicate_kind_is_rejected_and_keeps_the_first ... ok
+test builtins_are_listed_with_ports_and_config ... ok
+test plugin_type_registers_like_a_builtin_and_unregisters_on_drop ... ok
+test test_plugin_garbage_is_not_json ... ok
+test test_plugin_echoes_inputs_as_outputs ... ok
+test test_plugin_fails_n_times_then_passes ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests\store_queue.rs (target\debug\build\ahw-core/0b6b50237540f089\out\store_queue-0b6b50237540f089.exe)
+
+running 4 tests
+test t3_01_atomic_write_never_leaves_partial_file ... ok
+test t3_04_second_engine_gets_lock_error_and_leaves_queue_alone ... ok
+test t3_02_queue_keeps_push_order_across_reopen ... ok
+test t3_03_take_moves_to_inflight_and_return_goes_to_front ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests\store_queue_qa.rs (target\debug\build\ahw-core/0b51c2f65a2b961c\out\store_queue_qa-0b51c2f65a2b961c.exe)
+
+running 3 tests
+test job_id_with_underscore_round_trips ... ok
+test return_below_seq_zero_stays_in_front_across_reopen ... ok
+test queue_order_is_numeric_past_ten_jobs ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests\t10_process.rs (target\debug\build\ahw-core/be938305dd4d2f91\out\t10_process-be938305dd4d2f91.exe)
+
+running 5 tests
+test t10_02_plugin_outputs_reach_the_next_block ... ok
+test t10_05_plugin_toml_block_and_builtin_share_the_registry_and_run_alike ... ok
+test t10_01_plugin_gets_the_job_json_on_stdin_and_runs_in_the_job_workspace ... ok
+test t10_03_nonzero_exit_or_bad_stdout_is_a_block_error_with_stderr ... ok
+test t10_04_plugin_past_its_timeout_is_killed_and_is_an_error ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s
+
+     Running tests\t10_process_qa.rs (target\debug\build\ahw-core/d3c2e9ac7e6983f2\out\t10_process_qa-d3c2e9ac7e6983f2.exe)
+
+running 3 tests
+test plugin_toml_kind_clashing_with_a_builtin_is_rejected ... ok
+test process_block_without_command_is_a_block_error ... ok
+test plugin_toml_relative_command_resolves_in_plugin_folder_and_timeout_applies ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.88s
+
+     Running tests\t11_if.rs (target\debug\build\ahw-core/c7efbf4ad5f8b5fa\out\t11_if-c7efbf4ad5f8b5fa.exe)
+
+running 5 tests
+test if_without_expr_is_refused_at_load ... ok
+test t11_03_runtime_error_is_a_block_error ... ok
+test t11_03_wrong_type_or_non_bool_is_a_block_error ... ok
+test t11_02_expression_picks_the_port_from_the_data ... ok
+test t11_01_bad_syntax_is_refused_at_load ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
+
+     Running tests\t11_if_qa.rs (target\debug\build\ahw-core/138af00b7542ec09\out\t11_if_qa-138af00b7542ec09.exe)
+
+running 1 test
+test non_string_expr_is_refused_at_load ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\t12_merge_branch.rs (target\debug\build\ahw-core/2a78db29075bb36f\out\t12_merge_branch-2a78db29075bb36f.exe)
+
+running 2 tests
+test t12_01_merge_waits_for_every_port ... ok
+test t12_02_result_holds_each_port_under_its_own_name ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests\t12_merge_branch_qa.rs (target\debug\build\ahw-core/ecdb2128aeafbd5f\out\t12_merge_branch_qa-ecdb2128aeafbd5f.exe)
+
+running 2 tests
+test merge_without_mode_defaults_to_branch_and_waits ... ok
+test other_block_kind_runs_on_partial_input ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests\t13_split_gather.rs (target\debug\build\ahw-core/97ba8a53c175ff16\out\t13_split_gather-97ba8a53c175ff16.exe)
+
+running 6 tests
+test t13_03_empty_list_has_no_children_and_the_merge_gets_an_empty_package ... ok
+test t13_01_folder_becomes_one_child_job_per_file_in_name_order ... ok
+test t13_01_array_becomes_one_child_job_per_element ... ok
+test t13_05_a_failed_child_pauses_its_block_and_the_merge_keeps_waiting ... ok
+test t13_04_split_without_a_gather_merge_only_warns ... ok
+test t13_02_gather_merges_in_order_when_children_finish_out_of_order ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.06s
+
+     Running tests\t14_folder_watch.rs (target\debug\build\ahw-core/8e30c4e82311cc7f\out\t14_folder_watch-8e30c4e82311cc7f.exe)
+
+running 4 tests
+test t14_03_the_file_is_copied_into_the_job_and_the_original_stays ... ok
+test t14_01_a_file_there_at_start_stays_ignored_when_written_to ... ok
+test t14_01_files_there_at_start_make_no_job ... ok
+test t14_02_a_new_file_makes_one_job_after_two_quiet_seconds ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.12s
+
+     Running tests\t15_examples.rs (target\debug\build\ahw-core/dbd0101cd2b10065\out\t15_examples-dbd0101cd2b10065.exe)
+
+running 1 test
+test t15_02_examples_run_to_their_expected_results ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+
+     Running tests\t15_job.rs (target\debug\build\ahw-core/227a47f78d221baa\out\t15_job-227a47f78d221baa.exe)
+
+running 2 tests
+test t15_01_says_why_a_job_is_stopped ... ok
+test t15_01_lists_passed_blocks_the_current_block_and_child_jobs ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.08s
+
+     Running tests\t15_job_qa.rs (target\debug\build\ahw-core/72802b8b64658457\out\t15_job_qa-72802b8b64658457.exe)
+
+running 4 tests
+test t15_01_qa_unknown_job_names_the_job ... ok
+test t15_01_qa_a_log_cut_mid_line_is_skipped_and_a_plain_job_has_one_line ... ok
+test t15_01_fan_out_keeps_the_paused_branch_after_the_other_finishes ... ok
+test t15_01_qa_children_are_listed_in_numeric_order ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.85s
+
+     Running tests\t2_model.rs (target\debug\build\ahw-core/8ce87e6b9d294e41\out\t2_model-8ce87e6b9d294e41.exe)
+
+running 7 tests
+test t2_02_wrong_type_wire_rejected ... ok
+test t2_03_cycle_rejected_naming_blocks ... ok
+test t2_03_cycle_lists_only_blocks_in_the_loop ... ok
+test t2_05_schema_version_newer_rejected_equal_accepted ... ok
+test t2_01_valid_workflow_loads_faithfully ... ok
+test t2_04_missing_block_or_port_rejected_naming_it ... ok
+test t2_06_cli_validate_exit_codes ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+
+     Running tests\t2_model_qa.rs (target\debug\build\ahw-core/e21f28c6920042ea\out\t2_model_qa-e21f28c6920042ea.exe)
+
+running 3 tests
+test self_loop_is_a_cycle_of_one_block ... ok
+test unknown_source_block_or_input_used_as_source_rejected ... ok
+test cli_reports_malformed_json_and_missing_file ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+
+     Running tests\t4_events_context.rs (target\debug\build\ahw-core/082aab141d678529\out\t4_events_context-082aab141d678529.exe)
+
+running 5 tests
+test dropping_a_replaced_provider_keeps_the_new_one ... ok
+test listener_may_drop_its_own_registration_while_handling ... ok
+test t4_03_dropping_registration_removes_listener_and_service ... ok
+test t4_01_event_reaches_every_listener ... ok
+test t4_02_job_events_append_to_jsonl_with_time ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\t6_engine.rs (target\debug\build\ahw-core/333177aaeeee0153\out\t6_engine-333177aaeeee0153.exe)
+
+running 7 tests
+test t6_02_wired_output_is_moved ... ok
+test t6_04_unwired_output_stays_in_the_producing_block ... ok
+test t6_07_nothing_is_deleted_after_the_job_finishes ... ok
+test t6_03_output_wired_to_two_blocks_is_copied_to_both ... ok
+test t6_06_step_runs_exactly_one_job_per_block ... ok
+test t6_01_trigger_queues_a_job_and_prints_its_id ... ok
+test t6_05_write_files_copies_bytes_exactly ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.64s
+
+     Running tests\t7_run.rs (target\debug\build\ahw-core/21632569b922ad06\out\t7_run-21632569b922ad06.exe)
+
+running 3 tests
+test t7_02_a_failing_branch_does_not_stop_the_other ... ok
+test t7_01_run_processes_a_job_triggered_by_another_process ... ok
+test t7_03_concurrency_caps_parallel_jobs ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
+
+     Running tests\t7_run_qa.rs (target\debug\build\ahw-core/e7c5f19d781d34c6\out\t7_run_qa-e7c5f19d781d34c6.exe)
+
+running 2 tests
+test block_without_concurrency_runs_one_job_at_a_time ... ok
+test second_ahw_run_on_the_same_workflow_is_refused ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.58s
+
+     Running tests\t8_pause.rs (target\debug\build\ahw-core/125e04a727416473\out\t8_pause-125e04a727416473.exe)
+
+running 5 tests
+test t8_03_paused_block_queues_new_jobs_while_upstream_runs_and_downstream_waits ... ok
+test t8_05_ahw_resume_after_the_fix_works_the_queue_in_order ... ok
+test t8_02_out_of_retries_pauses_the_block_with_the_job_at_the_front ... ok
+test t8_04_ahw_pause_keeps_the_queue_and_stops_work ... ok
+test t8_01_retry_waits_one_then_two_seconds_and_the_job_passes ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.09s
+
+     Running tests\t8_pause_qa.rs (target\debug\build\ahw-core/c4871f5d34ad4387\out\t8_pause_qa-c4871f5d34ad4387.exe)
+
+running 5 tests
+test qa_retry_defaults_to_zero_so_one_failure_pauses ... ok
+test qa_manual_pause_then_resume_under_step ... ok
+test qa_concurrent_failures_keep_the_queue_order ... ok
+test qa_pause_and_resume_reject_an_unknown_block ... ok
+test qa_resume_after_error_lets_step_work_the_queue_in_order ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.08s
+
+     Running tests\t9_recover.rs (target\debug\build\ahw-core/90cb9e3ff1a37e96\out\t9_recover-90cb9e3ff1a37e96.exe)
+
+running 3 tests
+test t9_02_job_with_done_is_only_delivered_and_each_block_gets_one_copy ... ok
+test t9_01_job_inflight_without_done_runs_again_at_the_same_block ... ok
+test t9_03_pause_and_queue_order_survive_a_kill ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.96s
+
+     Running tests\types_can_connect.rs (target\debug\build\ahw-core/35fcfba858c0510b\out\types_can_connect-35fcfba858c0510b.exe)
+
+running 5 tests
+test qa_grandchild_connects_transitively_and_duplicate_rejected ... ok
+test t1_01_same_type_connects ... ok
+test t1_03_reverse_and_unrelated_rejected ... ok
+test t1_04_unknown_parent_rejected ... ok
+test t1_02_child_connects_to_parent ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests ahw_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
