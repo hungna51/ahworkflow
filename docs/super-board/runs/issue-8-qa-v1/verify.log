@@ -1,0 +1,52 @@
+fmt: ok
+clippy: ok
+     Running unittests src\main.rs (target\debug\build\ahw-app/ac03bea31fd82567\out\ahw_app-ac03bea31fd82567.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\lib.rs (target\debug\build\ahw-core/9868150ff8753f18\out\ahw_core-9868150ff8753f18.exe)
+test context::tests::dropping_listener_that_owns_a_registration_does_not_deadlock ... ok
+test context::tests::replacing_provider_that_owns_a_registration_does_not_deadlock ... ok
+test context::tests::dropping_service_that_owns_a_registration_does_not_deadlock ... ok
+test tests::schema_version_starts_at_one ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\bin\ahw.rs (target\debug\build\ahw-core/e37ed3480fce68c8\out\ahw-e37ed3480fce68c8.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\store_queue.rs (target\debug\build\ahw-core/04fdb9dcd88ee48e\out\store_queue-04fdb9dcd88ee48e.exe)
+test t3_01_atomic_write_never_leaves_partial_file ... ok
+test t3_04_second_engine_gets_lock_error_and_leaves_queue_alone ... ok
+test t3_02_queue_keeps_push_order_across_reopen ... ok
+test t3_03_take_moves_to_inflight_and_return_goes_to_front ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests\store_queue_qa.rs (target\debug\build\ahw-core/7421073828b446b5\out\store_queue_qa-7421073828b446b5.exe)
+test job_id_with_underscore_round_trips ... ok
+test return_below_seq_zero_stays_in_front_across_reopen ... ok
+test queue_order_is_numeric_past_ten_jobs ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests\t2_model.rs (target\debug\build\ahw-core/55c041f2e82f5063\out\t2_model-55c041f2e82f5063.exe)
+test t2_03_cycle_lists_only_blocks_in_the_loop ... ok
+test t2_02_wrong_type_wire_rejected ... ok
+test t2_03_cycle_rejected_naming_blocks ... ok
+test t2_01_valid_workflow_loads_faithfully ... ok
+test t2_05_schema_version_newer_rejected_equal_accepted ... ok
+test t2_04_missing_block_or_port_rejected_naming_it ... ok
+test t2_06_cli_validate_exit_codes ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests\t2_model_qa.rs (target\debug\build\ahw-core/e88ede4e68c02007\out\t2_model_qa-e88ede4e68c02007.exe)
+test self_loop_is_a_cycle_of_one_block ... ok
+test unknown_source_block_or_input_used_as_source_rejected ... ok
+test cli_reports_malformed_json_and_missing_file ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+     Running tests\t4_events_context.rs (target\debug\build\ahw-core/1768a620889dc921\out\t4_events_context-1768a620889dc921.exe)
+test dropping_a_replaced_provider_keeps_the_new_one ... ok
+test t4_01_event_reaches_every_listener ... ok
+test listener_may_drop_its_own_registration_while_handling ... ok
+test t4_03_dropping_registration_removes_listener_and_service ... ok
+test t4_02_job_events_append_to_jsonl_with_time ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests\types_can_connect.rs (target\debug\build\ahw-core/d78c250ff6df3fe8\out\types_can_connect-d78c250ff6df3fe8.exe)
+test qa_grandchild_connects_transitively_and_duplicate_rejected ... ok
+test t1_03_reverse_and_unrelated_rejected ... ok
+test t1_02_child_connects_to_parent ... ok
+test t1_01_same_type_connects ... ok
+test t1_04_unknown_parent_rejected ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
