@@ -70,6 +70,32 @@ fn t15_01_qa_a_log_cut_mid_line_is_skipped_and_a_plain_job_has_one_line() {
 }
 
 #[test]
+fn t15_01_fan_out_keeps_the_paused_branch_after_the_other_finishes() {
+    let tmp = workflow("5-broken");
+    let wf = tmp.path();
+    // Add `y`, wired from `src.text` too, so the job waits at both `c` and `y`.
+    let path = wf.join("workflow.json");
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    doc["blocks"].as_array_mut().unwrap().push(serde_json::json!(
+        {"id": "y", "kind": "merge", "config": {"mode": "branch"},
+         "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "out", "type": "json"}]}
+    ));
+    doc["wires"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"from": "src.text", "to": "y.in"}));
+    fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let job = trigger(wf, "\"not a number\"");
+    for _ in 0..4 {
+        ahw(&["step"], wf);
+    }
+    let (ok, text) = ahw(&["job", &job], wf);
+    assert!(ok, "{text}");
+    assert!(text.contains("at `c`, paused:"), "{text}");
+    assert!(!text.contains("no block waiting"), "{text}");
+}
+
+#[test]
 fn t15_01_qa_unknown_job_names_the_job() {
     let tmp = workflow("1-chain");
     let (ok, text) = ahw(&["job", "nope"], tmp.path());

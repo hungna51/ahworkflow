@@ -17,16 +17,19 @@ pub fn render(wf_dir: &Path, job: &str) -> io::Result<String> {
 
 fn write_job(wf_dir: &Path, job: &str, depth: usize, out: &mut String) -> io::Result<()> {
     let mut passed: Vec<String> = Vec::new();
-    let mut current: Option<String> = None;
+    // A fan-out queues the job at several blocks at once; each waits until its own `Finished`.
+    let mut waiting: Vec<String> = Vec::new();
     for e in events::read(wf_dir, job)? {
         match e.kind {
             EventKind::Finished => {
+                waiting.retain(|b| *b != e.block);
                 passed.push(e.block);
-                current = None;
             }
             // A paused job goes back to the queue, so it still waits at its block.
             EventKind::Queued | EventKind::Started | EventKind::BlockPaused { .. } => {
-                current = Some(e.block)
+                if !waiting.contains(&e.block) {
+                    waiting.push(e.block);
+                }
             }
         }
     }
@@ -35,13 +38,19 @@ fn write_job(wf_dir: &Path, job: &str, depth: usize, out: &mut String) -> io::Re
     } else {
         passed.join(", ")
     };
-    let now = current.map_or("no block waiting".to_owned(), |b| {
-        match block_state(wf_dir, &b) {
-            BlockState::Running => format!("at `{b}`"),
-            BlockState::PausedManual => format!("at `{b}`, paused by hand (ahw resume)"),
-            BlockState::PausedError { error } => format!("at `{b}`, paused: {error}"),
-        }
-    });
+    let now = if waiting.is_empty() {
+        "no block waiting".to_owned()
+    } else {
+        let at: Vec<String> = waiting
+            .iter()
+            .map(|b| match block_state(wf_dir, b) {
+                BlockState::Running => format!("at `{b}`"),
+                BlockState::PausedManual => format!("at `{b}`, paused by hand (ahw resume)"),
+                BlockState::PausedError { error } => format!("at `{b}`, paused: {error}"),
+            })
+            .collect();
+        at.join("; ")
+    };
     let pad = "  ".repeat(depth);
     out.push_str(&format!("{pad}{job}: passed {passed}; {now}\n"));
     for child in children(wf_dir, job)? {
