@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::change::{Change, ChangeError, Edit};
 use crate::context::Context;
 use crate::events::{Event, EventKind};
+use crate::history::History;
 use crate::model::{Block, ModelError, Port, Position, Wire, Workflow};
 use crate::registry::{self, BlockType, ConfigField, FieldError};
 use crate::store::{EngineLock, StoreError, write_atomic};
@@ -81,6 +82,7 @@ pub struct Editor {
     ctx: Context,
     types: PortTypes,
     wf: Workflow,
+    history: History,
 }
 
 impl Editor {
@@ -90,6 +92,7 @@ impl Editor {
             dir: dir.to_path_buf(),
             ctx,
             types,
+            history: History::default(),
         })
     }
 
@@ -98,29 +101,74 @@ impl Editor {
         &self.wf
     }
 
-    /// Runs `cmd`. On any error nothing changed: not the file, not the
-    /// revision, and no event was sent.
+    pub fn history(&self) -> &History {
+        &self.history
+    }
+
+    /// Runs `cmd` as one undo step. On any error nothing changed: not the
+    /// file, not the revision, not the history, and no event was sent.
     pub fn apply(&mut self, cmd: Command) -> Result<Change, CommandError> {
+        self.run(cmd, None)
+    }
+
+    /// Like `apply`, but every command with the same `drag` in a row is one
+    /// undo step: give each pointer drag its own number.
+    pub fn apply_drag(&mut self, cmd: Command, drag: u64) -> Result<Change, CommandError> {
+        self.run(cmd, Some(drag))
+    }
+
+    /// Undoes the last step as a new revision; `false` if there is none.
+    /// On error (the reason why it is blocked) history stays as it was.
+    pub fn undo(&mut self) -> Result<bool, CommandError> {
+        let Some(step) = self.history.peek_undo() else {
+            return Ok(false);
+        };
+        self.commit(step.inverse.clone())?;
+        self.history.undone();
+        Ok(true)
+    }
+
+    /// Redoes the last undone step as a new revision; `false` if there is none.
+    pub fn redo(&mut self) -> Result<bool, CommandError> {
+        let Some(step) = self.history.peek_redo() else {
+            return Ok(false);
+        };
+        self.commit(step.forward.clone())?;
+        self.history.redone();
+        Ok(true)
+    }
+
+    fn run(&mut self, cmd: Command, drag: Option<u64>) -> Result<Change, CommandError> {
+        let edit = self.edit_for(cmd)?;
+        let changes = self.commit(vec![edit])?;
+        let change = changes[0].clone();
+        self.history.record(changes, drag);
+        Ok(change)
+    }
+
+    /// Applies `edits` as one revision: one write, one event.
+    fn commit(&mut self, edits: Vec<Edit>) -> Result<Vec<Change>, CommandError> {
         // Held until the write is done, so an engine cannot start mid-edit.
         let _lock = EngineLock::acquire(&self.dir).map_err(|e| match e {
             StoreError::Locked(_) => CommandError::LockedElsewhere,
             StoreError::Io(e) => CommandError::Io(e),
         })?;
-        let edit = self.edit_for(cmd)?;
         let mut next = self.wf.clone();
         next.revision += 1;
-        let change = Change::apply(&mut next, edit)?;
-        if matches!(change.forward, Edit::Connect { .. }) {
+        let changes = (edits.into_iter())
+            .map(|e| Change::apply(&mut next, e))
+            .collect::<Result<Vec<_>, _>>()?;
+        if (changes.iter()).any(|c| matches!(c.forward, Edit::Connect { .. })) {
             next.check_wires(&self.types)?;
         }
         let json = serde_json::to_vec_pretty(&next).map_err(io::Error::from)?;
         write_atomic(&self.dir.join("workflow.json"), &json)?;
         self.wf = next;
         let kind = EventKind::WorkflowChanged {
-            revision: change.revision,
+            revision: self.wf.revision,
         };
         self.ctx.emit(&Event::now("", "", kind));
-        Ok(change)
+        Ok(changes)
     }
 
     fn edit_for(&self, cmd: Command) -> Result<Edit, CommandError> {
