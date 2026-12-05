@@ -31,7 +31,7 @@
     ".claude/hooks/": { "phase": "G0", "note": "Hook chặn: xóa ngoài repo, đẩy thẳng lên nhánh bảo vệ, lộ khóa bí mật, worktree sai chỗ." },
     ".claude/skills/": { "phase": "G0", "note": "Skill cài sẵn cho robot: super-board, super-build, super-qa, tdd, code-review và các skill viết tài liệu." },
     ".claude/workflows/": { "phase": "G0", "note": "Kịch bản Workflow chạy nhiều robot song song cho một đợt thẻ." },
-    ".claude/super-board/configs/ahworkflow.json": { "phase": "G0", "note": "Cấu hình super-board: board AHWorkflow, nhánh staging, lệnh kiểm tra cargo, PR dưới 400 dòng tự merge." },
+    ".claude/super-board/configs/ahworkflow.json": { "phase": "G0", "note": "Cấu hình super-board: board AHWorkflow, nhánh staging, lệnh kiểm tra cargo, PR không quá 800 dòng tự merge." },
     "AGENTS.md": { "phase": "G0", "note": "Quy trình 9 bước và quy tắc cho AI. CLAUDE.md chỉ trỏ tới file này." },
     "skills-lock.json": { "phase": "G0", "note": "Phiên bản các skill đã cài vào .claude/skills." },
     "docs/agents/": { "phase": "G0", "note": "Hướng dẫn cho robot: mẫu issue (Problem, Fix, Acceptance Criteria, Blocked by)." },
