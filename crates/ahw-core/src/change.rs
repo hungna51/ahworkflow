@@ -103,15 +103,7 @@ impl Edit {
                     return Err(ChangeError::BadIndex(*index));
                 }
                 for (k, (i, w)) in wires.iter().enumerate() {
-                    for end in [&w.from, &w.to] {
-                        let b = block_of(end);
-                        if b != block.id && !wf.blocks.iter().any(|x| x.id == b) {
-                            return Err(ChangeError::UnknownBlock(b.to_string()));
-                        }
-                    }
-                    if wf.wires.iter().any(|x| x.from == w.from && x.to == w.to) {
-                        return Err(ChangeError::DuplicateWire(w.name()));
-                    }
+                    check_new_wire(wf, w, Some(&block.id))?;
                     // Ascending indices: each is valid once the earlier k are in.
                     if *i > wf.wires.len() + k {
                         return Err(ChangeError::BadIndex(*i));
@@ -144,41 +136,20 @@ impl Edit {
                     wires,
                 })
             }
-            Edit::MoveBlock { id, position } => {
-                let b = block_mut(wf, id)?;
-                let old = std::mem::replace(&mut b.position, *position);
-                Ok(Edit::MoveBlock {
-                    id: id.clone(),
-                    position: old,
-                })
-            }
-            Edit::RenameBlock { id, title } => {
-                let b = block_mut(wf, id)?;
-                let old = std::mem::replace(&mut b.title, title.clone());
-                Ok(Edit::RenameBlock {
-                    id: id.clone(),
-                    title: old,
-                })
-            }
-            Edit::SetBlockConfig { id, config } => {
-                let b = block_mut(wf, id)?;
-                let old = std::mem::replace(&mut b.config, config.clone());
-                Ok(Edit::SetBlockConfig {
-                    id: id.clone(),
-                    config: old,
-                })
-            }
+            Edit::MoveBlock { id, position } => Ok(Edit::MoveBlock {
+                id: id.clone(),
+                position: std::mem::replace(&mut block_mut(wf, id)?.position, *position),
+            }),
+            Edit::RenameBlock { id, title } => Ok(Edit::RenameBlock {
+                id: id.clone(),
+                title: std::mem::replace(&mut block_mut(wf, id)?.title, title.clone()),
+            }),
+            Edit::SetBlockConfig { id, config } => Ok(Edit::SetBlockConfig {
+                id: id.clone(),
+                config: std::mem::replace(&mut block_mut(wf, id)?.config, config.clone()),
+            }),
             Edit::Connect { index, wire } => {
-                for end in [&wire.from, &wire.to] {
-                    block_index(wf, block_of(end))?;
-                }
-                if wf
-                    .wires
-                    .iter()
-                    .any(|w| w.from == wire.from && w.to == wire.to)
-                {
-                    return Err(ChangeError::DuplicateWire(wire.name()));
-                }
+                check_new_wire(wf, wire, None)?;
                 if *index > wf.wires.len() {
                     return Err(ChangeError::BadIndex(*index));
                 }
@@ -220,6 +191,21 @@ fn block_index(wf: &Workflow, id: &str) -> Result<usize, ChangeError> {
         .iter()
         .position(|b| b.id == id)
         .ok_or_else(|| ChangeError::UnknownBlock(id.to_string()))
+}
+
+/// Both ends must be existing blocks (or `adding`, the block being added)
+/// and the wire must not already exist.
+fn check_new_wire(wf: &Workflow, wire: &Wire, adding: Option<&str>) -> Result<(), ChangeError> {
+    for end in [&wire.from, &wire.to] {
+        let b = block_of(end);
+        if Some(b) != adding {
+            block_index(wf, b)?;
+        }
+    }
+    if wire_index(wf, &wire.from, &wire.to).is_ok() {
+        return Err(ChangeError::DuplicateWire(wire.name()));
+    }
+    Ok(())
 }
 
 fn block_mut<'a>(wf: &'a mut Workflow, id: &str) -> Result<&'a mut Block, ChangeError> {

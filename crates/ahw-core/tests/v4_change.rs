@@ -1,5 +1,5 @@
 use ahw_core::change::{Change, ChangeError, Edit};
-use ahw_core::model::{Block, Position, Wire, Workflow};
+use ahw_core::model::{Position, Wire, Workflow};
 use serde_json::json;
 
 fn wf() -> Workflow {
@@ -33,24 +33,12 @@ fn wf() -> Workflow {
     .unwrap()
 }
 
-fn new_block() -> Block {
-    Block {
-        id: "e".into(),
-        kind: "write_files".into(),
-        title: String::new(),
-        description: String::new(),
-        position: Position { x: 5.0, y: 6.0 },
-        inputs: vec![],
-        outputs: vec![],
-        config: json!({}),
-    }
-}
-
 fn edits() -> Vec<Edit> {
+    let e = json!({ "id": "e", "kind": "write_files", "position": { "x": 5.0, "y": 6.0 } });
     vec![
         Edit::AddBlock {
             index: 4,
-            block: new_block(),
+            block: serde_json::from_value(e).unwrap(),
             wires: vec![],
         },
         Edit::RemoveBlock { id: "b".into() },
