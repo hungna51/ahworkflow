@@ -84,6 +84,8 @@ pub enum ModelError {
         from: String,
         to: String,
     },
+    #[error("block `{block}`: invalid expression: {message}")]
+    BadExpr { block: String, message: String },
     #[error("workflow has a cycle through blocks {}", .0.iter().map(|b| format!("`{b}`")).collect::<Vec<_>>().join(", "))]
     Cycle(Vec<String>),
 }
@@ -118,12 +120,20 @@ impl Workflow {
         Self::from_json(&s)
     }
 
-    /// Checks block ids, wire endpoints, wire types and that the graph is a DAG.
+    /// Checks block ids, `if` expressions, wire endpoints, wire types and
+    /// that the graph is a DAG.
     pub fn validate(&self, types: &PortTypes) -> Result<(), ModelError> {
         let mut by_id = HashMap::new();
         for (i, b) in self.blocks.iter().enumerate() {
             if by_id.insert(b.id.as_str(), i).is_some() {
                 return Err(ModelError::DuplicateBlock(b.id.clone()));
+            }
+            if b.kind == "if" {
+                let expr = b.config.get("expr").unwrap_or(&serde_json::Value::Null);
+                crate::registry::compile_expr(expr).map_err(|message| ModelError::BadExpr {
+                    block: b.id.clone(),
+                    message,
+                })?;
             }
         }
 

@@ -163,6 +163,24 @@ fn runner(kind: &'static str) -> Runner {
                 .map_err(|e| format!("cannot write to {dir}: {e}"))?;
             Ok(Map::new())
         }),
+        "if" => Arc::new(|input| {
+            let program = compile_expr(input.config.get("expr").unwrap_or(&Value::Null))?;
+            let data = input.inputs.get("in").cloned().unwrap_or(Value::Null);
+            let mut files = Vec::new();
+            file_names(&input.workspace.join("in"), &mut files)
+                .map_err(|e| format!("cannot list the job's files: {e}"))?;
+            files.sort();
+            let mut ctx = cel::Context::default();
+            ctx.add_variable("data", &data).map_err(|e| e.to_string())?;
+            ctx.add_variable("files", &files)
+                .map_err(|e| e.to_string())?;
+            let port = match program.execute(&ctx).map_err(|e| e.to_string())? {
+                cel::Value::Bool(true) => "true",
+                cel::Value::Bool(false) => "false",
+                v => return Err(format!("expression gave {v:?}, not a bool")),
+            };
+            Ok(Map::from_iter([(port.to_owned(), data)]))
+        }),
         "merge" => Arc::new(|input| {
             // Branch mode: the engine ran this job because every port has data.
             match input.config.get("mode").and_then(Value::as_str) {
@@ -175,4 +193,27 @@ fn runner(kind: &'static str) -> Runner {
         }),
         _ => Arc::new(move |_| Err(format!("block type `{kind}` is not implemented yet"))),
     }
+}
+
+/// Compiles the `expr` config of an `if` block.
+pub fn compile_expr(expr: &Value) -> Result<cel::Program, String> {
+    let s = expr.as_str().ok_or("`expr` must be a string")?;
+    cel::Program::compile(s).map_err(|e| e.to_string())
+}
+
+/// Names of the files under `dir`, skipping the `value.json` of value ports.
+fn file_names(dir: &Path, names: &mut Vec<String>) -> std::io::Result<()> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Ok(());
+    };
+    for e in entries {
+        let p = e?.path();
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        if p.is_dir() {
+            file_names(&p, names)?;
+        } else if name != "value.json" {
+            names.push(name.into_owned());
+        }
+    }
+    Ok(())
 }
