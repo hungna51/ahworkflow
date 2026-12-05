@@ -150,9 +150,9 @@ impl Workflow {
     /// Checks block ids, `if` expressions, wire endpoints, wire types and
     /// that the graph is a DAG.
     pub fn validate(&self, types: &PortTypes) -> Result<(), ModelError> {
-        let mut by_id = HashMap::new();
-        for (i, b) in self.blocks.iter().enumerate() {
-            if by_id.insert(b.id.as_str(), i).is_some() {
+        let mut ids = std::collections::HashSet::new();
+        for b in &self.blocks {
+            if !ids.insert(b.id.as_str()) {
                 return Err(ModelError::DuplicateBlock(b.id.clone()));
             }
             if b.kind == "if" {
@@ -163,7 +163,15 @@ impl Workflow {
                 })?;
             }
         }
+        self.check_wires(types)
+    }
 
+    /// The wire part of [`Self::validate`]: endpoints, wire types, no cycle.
+    /// Block ids must be unique.
+    pub fn check_wires(&self, types: &PortTypes) -> Result<(), ModelError> {
+        let by_id: HashMap<&str, usize> = (self.blocks.iter().enumerate())
+            .map(|(i, b)| (b.id.as_str(), i))
+            .collect();
         let mut next: Vec<Vec<usize>> = vec![Vec::new(); self.blocks.len()];
         for w in &self.wires {
             let (fb, from) = self.endpoint(w, &w.from, &by_id, false)?;
