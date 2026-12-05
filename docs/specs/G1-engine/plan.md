@@ -30,7 +30,7 @@ workflows/<wf>/
   state/
     blocks/<khối>.json           trạng thái khối: running | paused_error | paused_manual, lỗi cuối
     queues/<khối>/<seq>_<job>.json   hàng đợi, seq tăng dần giữ thứ tự
-    inflight/<khối>/<job>.json   job đang chạy (đã lấy khỏi hàng đợi)
+    inflight/<khối>/<seq>_<job>.json   job đang chạy (đã lấy khỏi hàng đợi, giữ seq cũ để trả về đúng chỗ)
     gather/<merge>/<job-cha>.json    Merge chế độ gom: cần bao nhiêu job con, đã có bao nhiêu
   workspaces/<khối>/<job>/
     in/<cổng>/                   đầu vào khối nhận được

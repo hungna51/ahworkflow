@@ -1,7 +1,8 @@
 //! Engine: moves jobs through the blocks of one workflow (plan.md section 3).
 //! Covers T6 (one job per block per `step`, delivery by move or copy) and T7
-//! (`run`: one tokio loop per block, up to `concurrency` jobs at once).
-//! Retries, resume and kill recovery come with T8-T9. T14: `folder_watch`.
+//! (`run`: one tokio loop per block, up to `concurrency` jobs at once) and T8
+//! (`retry` with backoff, pause on error, `pause` / `resume`). T9: kill recovery.
+//! T14: `folder_watch`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
@@ -11,6 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::context::{Context, Registration};
@@ -28,6 +30,24 @@ const VALUE: &str = "value.json";
 /// How often `run` looks at the queues. A separate `ahw trigger` process
 /// only writes files, so polling is how the running engine sees them.
 const POLL: Duration = Duration::from_millis(50);
+
+/// Wait before retry number `n` (0-based): 1s, 2s, 4s... capped at 60s (spec A4).
+fn backoff(n: u32) -> Duration {
+    Duration::from_secs((1u64 << n.min(6)).min(60))
+}
+
+/// What a block does with its queue; stored in `state/blocks/<block>.json`.
+/// A block with no file runs.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum BlockState {
+    #[default]
+    Running,
+    /// A job ran out of retries; it waits at the front of the queue.
+    PausedError { error: String },
+    /// Paused by `ahw pause`.
+    PausedManual,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -102,12 +122,45 @@ impl Engine {
         Ok(job)
     }
 
-    /// Runs one job at every block that has one waiting; returns how many.
+    /// The block's state; a running engine reads it before taking each job.
+    pub fn block_state(&self, block: &str) -> Result<BlockState, EngineError> {
+        let path = self.state_path(block);
+        if !path.exists() {
+            return Ok(BlockState::Running);
+        }
+        Ok(serde_json::from_slice(&fs::read(path)?)?)
+    }
+
+    /// Stops the block taking jobs; its queue stays as it is.
+    /// Takes no lock, like `trigger`: a running engine sees the file.
+    pub fn pause(&self, block: &str) -> Result<(), EngineError> {
+        self.set_state(block, &BlockState::PausedManual)
+    }
+
+    /// Lets the block work its queue again, in order, whatever paused it.
+    pub fn resume(&self, block: &str) -> Result<(), EngineError> {
+        self.set_state(block, &BlockState::Running)
+    }
+
+    fn set_state(&self, block: &str, state: &BlockState) -> Result<(), EngineError> {
+        if !self.wf.blocks.iter().any(|b| b.id == block) {
+            return Err(EngineError::UnknownBlock(block.to_owned()));
+        }
+        fs::create_dir_all(self.dir.join("state/blocks"))?;
+        Ok(write_atomic(
+            &self.state_path(block),
+            &serde_json::to_vec(state)?,
+        )?)
+    }
+
+    /// Runs one job at every running block that has one waiting; returns how many.
     pub fn step(&self) -> Result<usize, EngineError> {
         let _lock = EngineLock::acquire(&self.dir)?;
         let mut ready = Vec::new();
         for b in &self.wf.blocks {
-            if !self.queue(&b.id)?.jobs()?.is_empty() {
+            if self.block_state(&b.id)? == BlockState::Running
+                && !self.queue(&b.id)?.jobs()?.is_empty()
+            {
                 ready.push(b);
             }
         }
@@ -152,9 +205,12 @@ impl Engine {
             .and_then(Value::as_u64)
             .map_or(1, |n| n.max(1) as usize);
         let mut running = JoinSet::new();
-        let mut paused = false;
         loop {
-            while !paused && !stop.load(Ordering::Relaxed) && running.len() < limit {
+            // Read once per pass: a pause, by hand or by a failed job, stops
+            // new takes; jobs already running finish.
+            let open =
+                !stop.load(Ordering::Relaxed) && self.block_state(&b.id)? == BlockState::Running;
+            while open && running.len() < limit {
                 let Some((job, _)) = q.take()? else { break };
                 let (this, block, queue) = (Arc::clone(&self), b.clone(), q.clone());
                 running.spawn_blocking(move || {
@@ -162,18 +218,13 @@ impl Engine {
                 });
             }
             if running.is_empty() {
-                if paused || stop.load(Ordering::Relaxed) {
+                if stop.load(Ordering::Relaxed) {
                     return Ok(());
                 }
                 tokio::time::sleep(POLL).await;
-            } else if let Ok(Some(done)) = tokio::time::timeout(POLL, running.join_next()).await
-                && let Err((job, e)) = done.expect("job panicked")
-            {
-                // shortcut: the first error pauses the block with no retry;
-                // T8 adds retry, resume and `ahw pause`.
-                let error = e.to_string();
-                self.emit(&job, &b.id, EventKind::BlockPaused { error })?;
-                paused = true;
+            } else if let Ok(Some(done)) = tokio::time::timeout(POLL, running.join_next()).await {
+                // A failed job already paused the block in `run_taken`.
+                let _ = done.expect("job panicked");
             }
         }
     }
@@ -250,20 +301,47 @@ impl Engine {
         self.run_taken(b, &q, &job)
     }
 
-    /// Runs a job already taken from `q`; on error it goes back to the front.
+    /// Runs a job already taken from `q`, retrying the block up to its
+    /// `retry`. Any error pauses the block (`paused_error`, `BlockPaused`);
+    /// a job whose block failed goes back to the front of the queue.
     fn run_taken(&self, b: &Block, q: &Queue, job: &str) -> Result<(), EngineError> {
-        self.emit(job, &b.id, EventKind::Started)?;
-        if let Err(e) = self.execute(b, job) {
-            // shortcut: no retry yet, the job goes back and the error
-            // surfaces; T8 replaces this.
-            q.return_front(job)?;
-            return Err(e);
+        let result = self.emit(job, &b.id, EventKind::Started).and_then(|()| {
+            if let Err(e) = self.execute_with_retry(b, job) {
+                q.return_front(job)?;
+                return Err(e);
+            }
+            self.finish(b, q, job)
+        });
+        if let Err(e) = &result {
+            let error = e.to_string();
+            let state = BlockState::PausedError {
+                error: error.clone(),
+            };
+            self.set_state(&b.id, &state)?;
+            self.emit(job, &b.id, EventKind::BlockPaused { error })?;
         }
+        result
+    }
+
+    fn execute_with_retry(&self, b: &Block, job: &str) -> Result<(), EngineError> {
+        let retry = b.config.get("retry").and_then(Value::as_u64).unwrap_or(0);
+        let mut tries = 0;
+        loop {
+            match self.execute(b, job) {
+                Err(_) if (tries as u64) < retry => {
+                    std::thread::sleep(backoff(tries));
+                    tries += 1;
+                }
+                result => return result,
+            }
+        }
+    }
+
+    fn finish(&self, b: &Block, q: &Queue, job: &str) -> Result<(), EngineError> {
         write_atomic(&self.workspace(&b.id, job).join("done.json"), b"{}")?;
         self.emit(job, &b.id, EventKind::Finished)?;
         self.deliver(b, job)?;
-        q.complete(job)?;
-        Ok(())
+        Ok(q.complete(job)?)
     }
 
     /// Runs the block on the job's `in/` and stores its result in `out/`.
@@ -389,6 +467,10 @@ impl Engine {
         Ok(Queue::open(&self.dir, block)?)
     }
 
+    fn state_path(&self, block: &str) -> PathBuf {
+        self.dir.join("state/blocks").join(format!("{block}.json"))
+    }
+
     fn workspace(&self, block: &str, job: &str) -> PathBuf {
         self.dir.join("workspaces").join(block).join(job)
     }
@@ -411,4 +493,15 @@ fn read_inputs(dir: &Path) -> Result<Map<String, Value>, EngineError> {
         inputs.insert(e.file_name().to_string_lossy().into_owned(), v);
     }
     Ok(inputs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backoff_doubles_from_one_second_up_to_sixty() {
+        let secs: Vec<u64> = (0..8).map(|n| backoff(n).as_secs()).collect();
+        assert_eq!(secs, [1, 2, 4, 8, 16, 32, 60, 60]);
+    }
 }
