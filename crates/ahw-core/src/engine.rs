@@ -156,6 +156,7 @@ impl Engine {
     /// Runs one job at every running block that has one waiting; returns how many.
     pub fn step(&self) -> Result<usize, EngineError> {
         let _lock = EngineLock::acquire(&self.dir)?;
+        self.recover()?;
         let mut ready = Vec::new();
         for b in &self.wf.blocks {
             if self.block_state(&b.id)? == BlockState::Running
@@ -175,6 +176,7 @@ impl Engine {
     /// the engine lock while running.
     pub async fn run(self: Arc<Self>, stop: Arc<AtomicBool>) -> Result<(), EngineError> {
         let _lock = EngineLock::acquire(&self.dir)?;
+        self.recover()?;
         let mut loops = JoinSet::new();
         for b in &self.wf.blocks {
             loops.spawn(Arc::clone(&self).block_loop(b.clone(), Arc::clone(&stop)));
@@ -189,6 +191,24 @@ impl Engine {
         }
         while let Some(done) = loops.join_next().await {
             done.expect("block loop panicked")?;
+        }
+        Ok(())
+    }
+
+    /// Kill recovery (story 14): with the lock held, anything inflight was
+    /// left by a dead engine. A job its block finished (`done.json`) is only
+    /// delivered; any other goes back to its place in the queue to run again.
+    fn recover(&self) -> Result<(), EngineError> {
+        for b in &self.wf.blocks {
+            let q = self.queue(&b.id)?;
+            for job in q.inflight()? {
+                if self.workspace(&b.id, &job).join("done.json").exists() {
+                    self.deliver(b, &job)?;
+                    q.complete(&job)?;
+                } else {
+                    q.return_front(&job)?;
+                }
+            }
         }
         Ok(())
     }
@@ -446,9 +466,13 @@ impl Engine {
         b.inputs.iter().all(|p| inbox.join(&p.name).exists())
     }
 
+    /// Queues `job` at `block` unless the block already has it queued, running
+    /// or done: a delivery repeated after a kill must not hand it over twice.
     fn enqueue(&self, block: &str, job: &str) -> Result<(), EngineError> {
         let q = self.queue(block)?;
-        if !q.jobs()?.iter().any(|j| j == job) {
+        let has = |jobs: Vec<String>| jobs.iter().any(|j| j == job);
+        let done = self.workspace(block, job).join("done.json").exists();
+        if !done && !has(q.jobs()?) && !has(q.inflight()?) {
             q.push(job, b"{}")?;
             self.emit(job, block, EventKind::Queued)?;
         }

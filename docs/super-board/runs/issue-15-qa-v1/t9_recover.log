@@ -1,0 +1,12 @@
+test t9_02_job_with_done_is_only_delivered_and_each_block_gets_one_copy ... ok
+test t9_01_job_inflight_without_done_runs_again_at_the_same_block ... ok
+test t9_03_pause_and_queue_order_survive_a_kill ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.41s
+test t9_02_job_with_done_is_only_delivered_and_each_block_gets_one_copy ... ok
+test t9_01_job_inflight_without_done_runs_again_at_the_same_block ... ok
+test t9_03_pause_and_queue_order_survive_a_kill ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.38s
+test t9_02_job_with_done_is_only_delivered_and_each_block_gets_one_copy ... ok
+test t9_01_job_inflight_without_done_runs_again_at_the_same_block ... ok
+test t9_03_pause_and_queue_order_survive_a_kill ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.49s
