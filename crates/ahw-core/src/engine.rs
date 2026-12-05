@@ -195,9 +195,25 @@ impl Engine {
             }
         }
         for to_block in reached {
-            self.enqueue(to_block, job)?;
+            if self.inputs_ready(to_block, job) {
+                self.enqueue(to_block, job)?;
+            }
         }
         Ok(())
+    }
+
+    /// A branch-mode `merge` waits until every input port holds data for the
+    /// job; every other block runs on whatever arrived.
+    fn inputs_ready(&self, block: &str, job: &str) -> bool {
+        let Some(b) = self.wf.blocks.iter().find(|b| b.id == block) else {
+            return true;
+        };
+        let mode = b.config.get("mode").and_then(Value::as_str);
+        if b.kind != "merge" || mode.unwrap_or("branch") != "branch" {
+            return true;
+        }
+        let inbox = self.workspace(block, job).join("in");
+        b.inputs.iter().all(|p| inbox.join(&p.name).exists())
     }
 
     fn enqueue(&self, block: &str, job: &str) -> Result<(), EngineError> {

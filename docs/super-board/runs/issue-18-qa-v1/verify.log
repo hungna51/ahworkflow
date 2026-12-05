@@ -1,0 +1,3 @@
+cargo fmt --all --check: ok
+cargo clippy --workspace --all-targets -- -D warnings: ok
+cargo test --workspace: 50 passed, 0 failed
