@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use ahw_core::engine::Engine;
 use ahw_core::model::Workflow;
@@ -10,7 +12,8 @@ use ahw_core::types::PortTypes;
 const USAGE: &str = "usage:
   ahw validate <workflow>
   ahw trigger <workflow> <block> [--text <text>] [--file <path>]
-  ahw step <workflow>";
+  ahw step <workflow>
+  ahw run <workflow>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -38,6 +41,7 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
             .and_then(|e| e.step())
             .map(|n| println!("stepped {n} block(s)"))
             .map_err(|e| e.to_string()),
+        [cmd, wf] if cmd == "run" => run_forever(Path::new(wf)),
         [cmd, wf, block, opts @ ..] if cmd == "trigger" => {
             let (mut text, mut file) = (None, None);
             let mut opts = opts.iter();
@@ -56,4 +60,15 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
         }
         _ => return None,
     })
+}
+
+/// Runs the engine until the process is killed (kill recovery is T9).
+fn run_forever(wf: &Path) -> Result<(), String> {
+    let engine = Engine::open(wf).map_err(|e| e.to_string())?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(Arc::new(engine).run(Arc::new(AtomicBool::new(false))))
+        .map_err(|e| e.to_string())
 }
