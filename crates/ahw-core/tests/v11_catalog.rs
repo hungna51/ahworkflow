@@ -30,10 +30,6 @@ fn write_wf(dir: &Path, json: &str) {
     fs::write(dir.join("workflow.json"), json).unwrap();
 }
 
-fn examples() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")
-}
-
 #[test]
 fn v11_01_list_names_and_block_counts_skips_folders_without_workflow() {
     let root = tempfile::tempdir().unwrap();
@@ -104,7 +100,7 @@ fn v11_04_delete_calls_trash_with_path_and_keeps_folder_on_failure() {
 fn v11_05_delete_refused_while_engine_lock_held() {
     let root = tempfile::tempdir().unwrap();
     let dir = catalog::create(root.path(), "đang chạy").unwrap();
-    let lock = EngineLock::acquire(&dir).unwrap();
+    let _lock = EngineLock::acquire(&dir).unwrap();
     let trash = FakeTrash::default();
     assert!(matches!(
         catalog::delete(&dir, &trash),
@@ -112,7 +108,6 @@ fn v11_05_delete_refused_while_engine_lock_held() {
     ));
     assert!(trash.calls.borrow().is_empty());
     assert!(dir.join("workflow.json").is_file());
-    drop(lock);
 }
 
 #[test]
@@ -182,10 +177,8 @@ fn v11_07_open_broken_workflow_names_reason_and_path() {
             "{folder}: {err}"
         );
     }
-    // The list still shows broken workflows, with the reason.
     let list = catalog::list(root.path()).unwrap();
-    assert_eq!(list.len(), 3);
-    assert!(list.iter().all(|e| e.error.is_some()));
+    assert!(list.len() == 3 && list.iter().all(|e| e.error.is_some()));
 }
 
 #[test]
@@ -203,7 +196,7 @@ fn v11_08_import_without_workflow_json_errors() {
 fn v11_09_all_examples_import_and_open() {
     let root = tempfile::tempdir().unwrap();
     let mut n = 0;
-    for e in fs::read_dir(examples()).unwrap() {
+    for e in fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")).unwrap() {
         let src = e.unwrap().path();
         if !src.is_dir() {
             continue;

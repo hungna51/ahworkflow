@@ -68,21 +68,18 @@ pub fn list(root: &Path) -> Result<Vec<Entry>, CatalogError> {
         if !dir.join("workflow.json").is_file() {
             continue;
         }
-        let folder = folder_name(&dir);
-        out.push(match open(&dir) {
-            Ok(wf) => Entry {
-                name: if wf.name.is_empty() { folder } else { wf.name },
-                blocks: wf.blocks.len(),
-                error: None,
-                dir,
-            },
-            Err(e) => Entry {
-                name: folder,
-                blocks: 0,
-                error: Some(e.to_string()),
-                dir,
-            },
-        });
+        let (name, blocks, error) = match open(&dir) {
+            Ok(wf) if !wf.name.is_empty() => (wf.name, wf.blocks.len(), None),
+            Ok(wf) => (folder_name(&dir), wf.blocks.len(), None),
+            Err(e) => (folder_name(&dir), 0, Some(e.to_string())),
+        };
+        let entry = Entry {
+            dir,
+            name,
+            blocks,
+            error,
+        };
+        out.push(entry);
     }
     out.sort_by(|a, b| a.dir.cmp(&b.dir));
     Ok(out)
