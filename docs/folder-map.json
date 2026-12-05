@@ -5,7 +5,7 @@
     "title": "Sơ đồ thư mục AHWorkflow",
     "note": "Trang artifact claude.ai (private). Sinh lại bằng: node tools/folder-map/build.mjs, rồi republish file target/folder-map/index.html vào slug này."
   },
-  "current_phase": "G1",
+  "current_phase": "G2",
   "phases": [
     { "id": "G0", "name": "Khung dự án, spec, CI" },
     { "id": "G1", "name": "Engine chạy không cần giao diện" },
@@ -83,6 +83,7 @@
     "docs/spec/AHWorkflow_Spec.md": { "phase": "G0", "note": "Đặc tả chi tiết toàn bộ phần mềm, nguồn cho spec từng giai đoạn." },
     "docs/board-map.md": { "phase": "G1", "note": "Sơ đồ Mermaid của board: 15 việc G1, phụ thuộc và cột hiện tại. GitHub tự vẽ khi mở file. Do tools/board-map/build.py sinh." },
     "docs/specs/": { "phase": "G0", "note": "Mỗi giai đoạn một thư mục; mỗi bước của quy trình ghi vào một file." },
+    "docs/specs/G2-canvas/": { "phase": "G2", "note": "Hồ sơ giai đoạn G2: canvas kéo thả khối, nối dây, chạy từng nhịp, cửa sổ Cài đặt riêng." },
     "docs/specs/G1-engine/": { "phase": "G1", "note": "Hồ sơ giai đoạn G1: engine chạy không cần giao diện." },
     "docs/prototype/": { "phase": "G0", "note": "Bản giao diện HTML tham chiếu, dùng lại thiết kế khi dựng Dioxus ở G2." },
     "docs/prototype/ohta_teams_rust_preview.html": { "phase": "G0", "note": "Prototype tương tác của toàn bộ giao diện." },
