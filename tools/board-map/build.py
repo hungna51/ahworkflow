@@ -1,7 +1,7 @@
-"""Sinh docs/board-map.md (sơ đồ Mermaid của board AHWorkflow) từ GitHub và tasks.md.
+"""Sinh docs/board-map.md (sơ đồ Mermaid của board AHWorkflow, giai đoạn G2 rồi G1) từ GitHub và tasks.md.
 
 Chạy: python tools/board-map/build.py   (cần `gh` đã đăng nhập)
-Phụ thuộc giữa các việc lấy từ docs/specs/G1-engine/tasks.md; trạng thái và PR lấy từ GitHub.
+Phụ thuộc giữa các việc lấy từ docs/specs/<giai đoạn>/tasks.md; trạng thái và PR lấy từ GitHub.
 """
 import json, re, subprocess, sys
 from datetime import datetime
@@ -39,23 +39,32 @@ def gh(*a):
     return r.stdout
 
 
-def main():
-    tasks = {}
-    for line in (ROOT / "docs/specs/G1-engine/tasks.md").read_text(encoding="utf-8").splitlines():
-        m = re.match(r"\|\s*(T\d+)\s*\|.*\|\s*([^|]*?)\s*\|$", line.strip())
-        if m:
-            tasks[m[1]] = [d.strip() for d in m[2].split(",") if d.strip()]
-    assert len(tasks) == len(VI) == 15, f"tasks.md có {len(tasks)} việc, kỳ vọng 15"
+PHASES = [("G2", "G2-canvas", "V", 39), ("G1", "G1-engine", "T", 15)]
 
-    issues = json.loads(gh("issue", "list", "--repo", REPO, "--state", "all", "--limit", "100", "--json", "number,body"))
-    num = {}
-    for i in issues:
-        m = re.search(r"việc (T\d+) trong `tasks\.md`", i["body"])
+
+def section(phase, folder, prefix, expect, issues, status, prs):
+    tasks, what = {}, {}
+    for line in (ROOT / f"docs/specs/{folder}/tasks.md").read_text(encoding="utf-8").splitlines():
+        m = re.match(rf"\|\s*({prefix}\d+)\s*\|(.*)\|\s*([^|]*?)\s*\|$", line.strip())
+        if m:
+            tasks[m[1]] = [d.strip() for d in m[3].split(",") if d.strip()]
+            what[m[1]] = m[2].split("|")[0].strip()
+    assert len(tasks) == expect, f"{folder}/tasks.md có {len(tasks)} việc, kỳ vọng {expect}"
+
+    num, title = {}, {}
+    for i in sorted(issues, key=lambda i: (i["state"] == "OPEN", i["number"])):  # issue đang mở, số lớn nhất, ghi sau cùng
+        m = re.search(rf"[Vv]iệc ({prefix}\d+) trong `[^`]*tasks\.md`", i["body"])
         if m:
             num[m[1]] = i["number"]
-    items = json.loads(gh("project", "item-list", PROJECT, "--owner", OWNER, "--format", "json", "--limit", "100"))["items"]
-    status = {i["content"]["number"]: i.get("status", "Backlog") for i in items if i["content"].get("number")}
-    prs = json.loads(gh("pr", "list", "--repo", REPO, "--state", "all", "--limit", "100", "--json", "number,headRefName,state"))
+            title[m[1]] = re.sub(r"^\S+ \[\w+\] ", "", i["title"])
+    missing = [t for t in tasks if t not in num]
+    assert not missing, f"thiếu issue cho {missing}"
+    if prefix == "T":
+        short = {t: VI[t][0] for t in tasks}
+        long = {t: VI[t][1] for t in tasks}
+    else:
+        short = {t: title[t].split(": ", 1)[-1] for t in tasks}
+        long = what
 
     def pr_of(n):
         p = next((p for p in prs if re.match(rf"issue-{n}-", p["headRefName"])), None)
@@ -65,7 +74,7 @@ def main():
     st = {t: status.get(num[t], "Backlog") for t in order}
     out = ["flowchart LR"]
     for t in order:
-        out.append(f'    {t}["{t} · #{num[t]}<br/>{VI[t][0]}"]:::{st[t]}')
+        out.append(f'    {t}["{t} · #{num[t]}<br/>{short[t].replace(chr(34), chr(39))}"]:::{st[t]}')
     for t in order:
         for d in tasks[t]:
             out.append(f"    {d} --> {t}")
@@ -73,11 +82,8 @@ def main():
         f, s, k = c.split(",")
         out.append(f"    classDef {lane} fill:{f},stroke:{s},color:{k},stroke-width:2px")
     count = {l: sum(1 for t in order if st[t] == l) for l in LANES}
-    rows = [f"| {t} | [#{num[t]}](https://github.com/{REPO}/issues/{num[t]}) | {LANE_VN[st[t]]} | {VI[t][1]} | {pr_of(num[t])} |" for t in order]
-    md = f"""# Bản đồ board AHWorkflow (giai đoạn G1)
-
-File này do `tools/board-map/build.py` sinh ra, đừng sửa tay. Cập nhật: {datetime.now():%Y-%m-%d %H:%M}.
-Mũi tên A → B nghĩa là B phải đợi A xong. Màu là cột trên [board](https://github.com/users/{OWNER}/projects/{PROJECT}).
+    rows = [f"| {t} | [#{num[t]}](https://github.com/{REPO}/issues/{num[t]}) | {LANE_VN[st[t]]} | {long[t].replace('|', '/')} | {pr_of(num[t])} |" for t in order]
+    md = f"""## Giai đoạn {phase}
 
 Tóm tắt: {" · ".join(f"{LANE_VN[l]} {count[l]}" for l in LANES if count[l])}.
 
@@ -89,11 +95,29 @@ Tóm tắt: {" · ".join(f"{LANE_VN[l]} {count[l]}" for l in LANES if count[l])}
 |---|---|---|---|---|
 {chr(10).join(rows)}
 
-Chi tiết từng việc: `docs/specs/G1-engine/tasks.md`. Bộ test khóa: `docs/specs/G1-engine/tests.md`.
+Chi tiết từng việc: `docs/specs/{folder}/tasks.md`. Bộ test khóa: `docs/specs/{folder}/tests.md`.
 """
-    assert md.count(":::") == 15 and md.count(" --> ") == sum(len(v) for v in tasks.values())
-    (ROOT / "docs/board-map.md").write_text(md, encoding="utf-8", newline="\n")
-    print("ghi docs/board-map.md:", count)
+    assert md.count(":::") == expect and md.count(" --> ") == sum(len(v) for v in tasks.values())
+    return md, count
+
+
+def main():
+    issues = json.loads(gh("issue", "list", "--repo", REPO, "--state", "all", "--limit", "300", "--json", "number,title,state,body"))
+    items = json.loads(gh("project", "item-list", PROJECT, "--owner", OWNER, "--format", "json", "--limit", "300"))["items"]
+    status = {i["content"]["number"]: i.get("status", "Backlog") for i in items if i["content"].get("number")}
+    prs = json.loads(gh("pr", "list", "--repo", REPO, "--state", "all", "--limit", "300", "--json", "number,headRefName,state"))
+    parts, counts = [], {}
+    for phase, folder, prefix, expect in PHASES:
+        md, counts[phase] = section(phase, folder, prefix, expect, issues, status, prs)
+        parts.append(md)
+    head = f"""# Bản đồ board AHWorkflow
+
+File này do `tools/board-map/build.py` sinh ra, đừng sửa tay. Cập nhật: {datetime.now():%Y-%m-%d %H:%M}.
+Mũi tên A → B nghĩa là B phải đợi A xong. Màu là cột trên [board](https://github.com/users/{OWNER}/projects/{PROJECT}).
+
+"""
+    (ROOT / "docs/board-map.md").write_text(head + "\n".join(parts), encoding="utf-8", newline="\n")
+    print("ghi docs/board-map.md:", counts)
 
 
 if __name__ == "__main__":
