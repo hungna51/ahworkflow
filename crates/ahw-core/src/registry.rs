@@ -147,11 +147,11 @@ fn builtins() -> Vec<BlockType> {
     .collect()
 }
 
-// shortcut: the other built-in runners are stubs, each lands with its task (T11-T14).
+// shortcut: the other built-in runners are stubs, each lands with its task (T13).
 fn runner(kind: &'static str) -> Runner {
     match kind {
         // A source block hands what the trigger gave it on, unchanged.
-        "manual_input" => Arc::new(|input| Ok(input.inputs.clone())),
+        "manual_input" | "folder_watch" => Arc::new(|input| Ok(input.inputs.clone())),
         "process" => Arc::new(crate::plugin::run_process),
         "write_files" => Arc::new(|input| {
             let src = input.inputs.get("in").and_then(Value::as_str);
