@@ -12,6 +12,14 @@ use crate::types::PortTypes;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Workflow {
     pub schema_version: u32,
+    /// Display name; empty means "use the folder name".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Bumped by every edit; 0 for a workflow never edited by the app.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub revision: u64,
     pub blocks: Vec<Block>,
     #[serde(default)]
     pub wires: Vec<Wire>,
@@ -21,6 +29,11 @@ pub struct Workflow {
 pub struct Block {
     pub id: String,
     pub kind: String,
+    /// Display title; empty means "use the block type's label".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
     #[serde(default)]
     pub position: Position,
     #[serde(default)]
@@ -56,6 +69,13 @@ pub struct Port {
 pub struct Wire {
     pub from: String,
     pub to: String,
+    /// Display colour; empty means "default".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub color: String,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Wire {
