@@ -3,7 +3,7 @@
 **AHWorkflow** là nền tảng desktop điều phối luồng công việc AI (AI Workflow Orchestrator) kết hợp quản lý đơn hàng gia công cơ khí/kim loại tấm, tích hợp hệ sinh thái Plugin mở rộng, khung duyệt tệp đa tab kiểu IDE và hỗ trợ chạy đồng thời cả **LLM API** lẫn **AI CLI Agent** (`Claude Code CLI`, `Antigravity CLI`).
 
 - **Bản xem trước giao diện (Interactive Prototype):** [ohta_teams_rust_preview.html](../prototype/ohta_teams_rust_preview.html)
-- **Bộ nhận diện biểu tượng (Fluid-Flow Icon):** [ahworkflow_icon.svg](../../assets/ahworkflow_icon.svg), [ahworkflow_icon.png](../../assets/ahworkflow_icon.png), [ahworkflow_icon.ico](../../assets/ahworkflow_icon.ico)
+- **Bộ nhận diện biểu tượng:** [assets/logo/](../../assets/logo/README.md) (biểu tượng nền trong suốt, biểu tượng ứng dụng, `.ico`)
 
 ---
 
