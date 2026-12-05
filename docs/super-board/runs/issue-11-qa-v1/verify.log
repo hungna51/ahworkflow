@@ -1,0 +1,27 @@
+fmt: ok
+    Checking ahw-core v0.0.1 (D:\dev\ahworkflow\.claude\worktrees\issue-11-qa\crates\ahw-core)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.24s
+clippy rc=0
+   Compiling ahw-core v0.0.1 (D:\dev\ahworkflow\.claude\worktrees\issue-11-qa\crates\ahw-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.67s
+     Running unittests src\main.rs (target\debug\build\ahw-app/ac03bea31fd82567\out\ahw_app-ac03bea31fd82567.exe)
+     Running unittests src\lib.rs (target\debug\build\ahw-core/9868150ff8753f18\out\ahw_core-9868150ff8753f18.exe)
+     Running unittests src\bin\ahw-test-plugin.rs (target\debug\build\ahw-core/4725a1f646552161\out\ahw_test_plugin-4725a1f646552161.exe)
+     Running tests\registry_qa.rs (target\debug\build\ahw-core/80b2e226db03a700\out\registry_qa-80b2e226db03a700.exe)
+     Running tests\registry_test_plugin.rs (target\debug\build\ahw-core/761991f33753efd8\out\registry_test_plugin-761991f33753efd8.exe)
+     Running tests\store_queue.rs (target\debug\build\ahw-core/6b3784828f5b9727\out\store_queue-6b3784828f5b9727.exe)
+     Running tests\store_queue_qa.rs (target\debug\build\ahw-core/7727d468f45d537d\out\store_queue_qa-7727d468f45d537d.exe)
+     Running tests\t4_events_context.rs (target\debug\build\ahw-core/e601049d9832a13e\out\t4_events_context-e601049d9832a13e.exe)
+     Running tests\types_can_connect.rs (target\debug\build\ahw-core/86b7724b9cb63962\out\types_can_connect-86b7724b9cb63962.exe)
+   Doc-tests ahw_core
+test rc=0
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
