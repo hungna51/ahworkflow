@@ -75,6 +75,17 @@ AI là **bộ não**; khối AI là **phòng làm việc** của nó. Vào phòn
 - **AI chỉ đề xuất khi sửa workflow.** Trợ lý nổi (G5) và các tác nhân có thể đề xuất thêm khối, nối dây, sửa cấu hình. Thay đổi chỉ có hiệu lực sau khi người xem và duyệt. Muốn vậy, sửa workflow phải đi qua một thao tác có thể xem trước (diff) và hoàn tác, làm ở G5.
 - **Hệ quả cho G2.** Bảng cấu hình khối trên canvas sinh từ mô tả cấu hình trong bộ đăng ký khối, không cứng theo từng loại khối, để G4 thêm các mục skill, ngữ cảnh, công cụ mà không phải làm lại giao diện.
 
+## Cài đặt (chốt 2026-12-05)
+
+Thay cho mục 8 của spec gốc (bốn nhóm trong một hộp thoại).
+
+- **Cửa sổ riêng.** Chọn Cài đặt (hoặc `Ctrl + ,`) mở một **cửa sổ riêng**, chạy song song với cửa sổ chính, không chặn công việc đang làm. Mở lần nữa thì đưa cửa sổ đang có lên trước, không mở thêm.
+- **Mọi thứ đổi được đều nằm ở đây.** Nguồn lấy dữ liệu và các thông số có thể thay đổi không cố định trong code; chúng được chỉnh trong Cài đặt, **chia thành từng trang** rõ ràng. Danh sách trang chốt ở spec của giai đoạn làm chúng (G5), dự kiến: Giao diện, Ngôn ngữ và định dạng, Nguồn dữ liệu, Lưu trữ và lưu giữ, Model và API (từ G4), Plugin.
+- **Mỗi plugin có trang cài đặt riêng.** Cài đặt của plugin không trộn vào phần cài đặt chung của phần mềm. Mỗi plugin một trang riêng trong mục Plugin; giá trị lưu trong thư mục của chính plugin (`plugins/<plugin>/settings.json`), không lưu vào `settings.json` của phần mềm. Gỡ plugin thì mất cài đặt của nó, không để lại gì trong phần chung.
+- **Plugin khai báo, app tự vẽ.** `plugin.toml` mô tả các mục cài đặt (tên, kiểu: chữ, số, bật/tắt, chọn, thư mục, khóa bí mật, giá trị mặc định). App vẽ thành một trang cùng kiểu dáng với Cài đặt, nên plugin viết bằng ngôn ngữ nào cũng có trang cài đặt mà không phải tự làm giao diện. Giao thức đọc `plugin.toml` ở G1 chưa có phần này; thêm vào không phá plugin cũ (plugin không khai báo thì không có trang). Plugin tự mở cửa sổ cài đặt riêng chưa làm; xét lại khi có plugin cần.
+- **Lưu ngay khi sửa.** Đổi là có hiệu lực, có nút hoàn tác. Mục nguy hiểm (đường dẫn thư mục dữ liệu, khóa API) hỏi xác nhận. Mục kiểu khóa bí mật được che khi hiện; nơi lưu chốt khi làm G5.
+- **Hệ quả cho G2.** Giao diện cần hỗ trợ nhiều cửa sổ ngay từ khung ứng dụng. G2 chỉ cần dựng được cửa sổ Cài đặt riêng với thanh trang và một vài trang rỗng; nội dung từng trang làm theo giai đoạn của tính năng tương ứng.
+
 ## Khối có trong G1 (Q33)
 
 Đầu vào (bấm tay, theo dõi thư mục), Chạy Tool (khối tiến trình theo giao thức plugin), Điều phối (If, Merge, Chia), Đầu ra (ghi file). Cron, Duyệt tay, Phòng AI để sau.
