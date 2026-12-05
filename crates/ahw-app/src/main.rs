@@ -17,7 +17,7 @@ use dioxus::desktop::Config;
 use dioxus::prelude::*;
 
 use ahw_core::catalog;
-use shell::{Shell, follow_theme};
+use shell::{Shell, follow_settings};
 use state::{Bridge, FRAME, UiState};
 use tabs::{Tabs, WorkflowList, Workspace};
 use window::{Desktop, Windows, opens_settings};
@@ -30,7 +30,7 @@ const CTRL_KEYS_JS: &str =
     "window.addEventListener('keydown', e => { if (e.ctrlKey) dioxus.send([e.key, true]); });";
 
 /// `%USERPROFILE%\AHWorkflow` (decisions.md).
-fn data_dir() -> PathBuf {
+pub fn data_dir() -> PathBuf {
     std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map_or_else(PathBuf::new, PathBuf::from)
@@ -61,7 +61,7 @@ fn main() {
 
 fn app() -> Element {
     let settings = use_context::<Arc<SettingsStore>>();
-    let mut theme = use_signal(|| settings.get().theme);
+    let mut look = use_signal(|| settings.get());
     let entries = use_signal(load_catalog);
     let mut tabs = use_signal(Tabs::default);
     let mut ui = use_context_provider(|| Signal::new(UiState::default()));
@@ -83,7 +83,9 @@ fn app() -> Element {
                 }
             }
         });
-        spawn(follow_theme(settings.subscribe(), move |th| theme.set(th)));
+        spawn(follow_settings(settings.subscribe(), move |s| {
+            look.set(s.clone())
+        }));
         let bridge = Bridge::new(&consume_context::<Context>());
         spawn(bridge.run(UiState::default(), FRAME, move |s| ui.set(s.clone())));
     });
@@ -91,7 +93,8 @@ fn app() -> Element {
     rsx! {
         style { {APP_CSS} }
         Shell {
-            theme: theme(),
+            theme: look.read().theme,
+            accent: look.read().accent.clone(),
             sidebar: rsx! {
                 WorkflowList { entries: entries(), on_open: move |dir| tabs.write().open(dir) }
             },

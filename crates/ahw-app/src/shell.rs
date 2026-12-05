@@ -4,6 +4,7 @@ use ahw_core::settings::{Settings, Theme};
 use dioxus::prelude::*;
 use tokio::sync::watch;
 
+use crate::settings::accent_style;
 use crate::strings::t;
 
 pub fn theme_name(theme: Theme) -> &'static str {
@@ -20,20 +21,29 @@ pub fn theme_class(theme: Theme) -> &'static str {
     }
 }
 
-/// Calls `on` with the current theme, then again on every settings change,
+/// Calls `on` with the current settings, then again on every change,
 /// until the settings store is gone.
-pub async fn follow_theme(mut rx: watch::Receiver<Settings>, mut on: impl FnMut(Theme)) {
-    on(rx.borrow_and_update().theme);
-    while rx.changed().await.is_ok() {
-        on(rx.borrow_and_update().theme);
+pub async fn follow_settings(mut rx: watch::Receiver<Settings>, mut on: impl FnMut(&Settings)) {
+    loop {
+        // Cloned so `on` never runs while the channel is locked.
+        let current = rx.borrow_and_update().clone();
+        on(&current);
+        if rx.changed().await.is_err() {
+            return;
+        }
     }
 }
 
 #[component]
-pub fn Shell(theme: Theme, sidebar: Option<Element>, children: Element) -> Element {
+pub fn Shell(
+    theme: Theme,
+    #[props(default)] accent: String,
+    sidebar: Option<Element>,
+    children: Element,
+) -> Element {
     rsx! {
         // The theme class sits on its own element: the CSS check reads only literal class strings.
-        div { "data-theme": theme_name(theme), class: theme_class(theme),
+        div { "data-theme": theme_name(theme), class: theme_class(theme), style: accent_style(theme, &accent),
         div { class: "flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]",
             header { class: "flex h-11 shrink-0 items-center justify-between border-b border-[var(--border-c)] bg-[var(--surface)] px-3",
                 span { class: "text-sm font-semibold", "aria-label": t("app.title"), "data-role": "logo",
@@ -153,7 +163,7 @@ mod tests {
                     store.save(light).unwrap();
                     drop(store);
                 };
-                tokio::join!(follow_theme(rx, |th| seen.push(th)), change);
+                tokio::join!(follow_settings(rx, |s| seen.push(s.theme)), change);
             });
         assert_eq!(seen, [Theme::Dark, Theme::Light]);
         assert!(html(*seen.last().unwrap()).contains("data-theme=\"light\""));
