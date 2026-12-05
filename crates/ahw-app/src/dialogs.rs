@@ -15,20 +15,9 @@ const FORBIDDEN: &str = r#"<>:"/\|?*"#;
 /// The open dialog and what the user typed so far.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Dialog {
-    Create {
-        name: String,
-        error: Option<String>,
-    },
-    Rename {
-        dir: PathBuf,
-        name: String,
-        error: Option<String>,
-    },
-    Delete {
-        dir: PathBuf,
-        name: String,
-        error: Option<String>,
-    },
+    Create { name: String },
+    Rename { dir: PathBuf, name: String },
+    Delete { dir: PathBuf, name: String },
 }
 
 /// What a confirmed dialog changed, so the caller can update tabs.
@@ -99,19 +88,6 @@ impl Dialog {
         };
         Ok(Some(done))
     }
-
-    fn error_mut(&mut self) -> &mut Option<String> {
-        match self {
-            Self::Create { error, .. }
-            | Self::Rename { error, .. }
-            | Self::Delete { error, .. } => error,
-        }
-    }
-
-    pub fn with_error(mut self, e: String) -> Self {
-        *self.error_mut() = Some(e);
-        self
-    }
 }
 
 /// An imported workflow, and the notice to show when its name got a number.
@@ -138,13 +114,16 @@ pub fn import(root: &Path, picker: &dyn PickFolder) -> Result<Option<Imported>, 
 #[component]
 pub fn DialogBox(
     dialog: Dialog,
+    /// Why the last confirm was refused.
+    #[props(default)]
+    error: Option<String>,
     on_edit: EventHandler<String>,
     on_answer: EventHandler<bool>,
 ) -> Element {
-    let (title, ok, error) = match &dialog {
-        Dialog::Create { error, .. } => (t("create.title"), t("create.ok"), error),
-        Dialog::Rename { error, .. } => (t("rename.title"), t("rename.ok"), error),
-        Dialog::Delete { error, .. } => (t("delete.title"), t("delete.ok"), error),
+    let (title, ok) = match &dialog {
+        Dialog::Create { .. } => (t("create.title"), t("create.ok")),
+        Dialog::Rename { .. } => (t("rename.title"), t("rename.ok")),
+        Dialog::Delete { .. } => (t("delete.title"), t("delete.ok")),
     };
     let is_delete = matches!(dialog, Dialog::Delete { .. });
     rsx! {
@@ -177,7 +156,7 @@ pub fn DialogBox(
                         }
                     },
                 }
-                if let Some(e) = error {
+                if let Some(e) = &error {
                     p { class: "mt-2 text-[var(--err)]", role: "alert", "data-role": "dialog-error", {e.as_str()} }
                 }
                 div { class: "mt-4 flex justify-end gap-2",
@@ -242,30 +221,26 @@ mod tests {
     }
 
     #[component]
-    fn Page(dialog: Dialog) -> Element {
+    fn Page(dialog: Dialog, error: Option<String>) -> Element {
         rsx! {
-            DialogBox { dialog, on_edit: |_| {}, on_answer: |_| {} }
+            DialogBox { dialog, error, on_edit: |_| {}, on_answer: |_| {} }
         }
     }
 
-    fn html(dialog: Dialog) -> String {
-        let mut dom = VirtualDom::new_with_props(Page, PageProps { dialog });
+    fn html(dialog: Dialog, error: Option<String>) -> String {
+        let mut dom = VirtualDom::new_with_props(Page, PageProps { dialog, error });
         dom.rebuild_in_place();
         dioxus_ssr::render(&dom)
     }
 
     fn create(name: &str) -> Dialog {
-        Dialog::Create {
-            name: name.into(),
-            error: None,
-        }
+        Dialog::Create { name: name.into() }
     }
 
     fn delete_of(dir: &Path) -> Dialog {
         Dialog::Delete {
             dir: dir.to_owned(),
             name: "Alpha".into(),
-            error: None,
         }
     }
 
@@ -287,7 +262,7 @@ mod tests {
         assert!(names(root.path()).is_empty(), "nothing reached the catalog");
 
         // The reason is shown in the dialog.
-        let h = html(create("a/b").with_error(check_name("a/b").unwrap_err()));
+        let h = html(create("a/b"), Some(check_name("a/b").unwrap_err()));
         assert!(h.contains("role=\"alert\"") && h.contains(t("name.forbidden")));
     }
 
@@ -311,7 +286,6 @@ mod tests {
         let rename = |name: &str| Dialog::Rename {
             dir: dir.clone(),
             name: name.into(),
-            error: None,
         };
         let trash = FakeTrash::default();
         assert!(rename(" ").answer(true, root.path(), &trash).is_err());
@@ -324,7 +298,7 @@ mod tests {
 
     #[test]
     fn v18_02_delete_names_the_workflow_and_says_recycle_bin() {
-        let h = html(delete_of(Path::new("workflows/alpha")));
+        let h = html(delete_of(Path::new("workflows/alpha")), None);
         let q = &h[h.find("data-role=\"delete-question\"").expect("question")..];
         assert!(q.contains("Alpha"), "names the workflow");
         assert!(q.contains(t("delete.to_trash")) && t("delete.to_trash").contains("Thùng rác"));

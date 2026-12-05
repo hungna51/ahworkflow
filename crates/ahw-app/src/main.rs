@@ -71,6 +71,7 @@ fn app() -> Element {
     let mut entries = use_signal(load_catalog);
     let mut tabs = use_signal(Tabs::default);
     let mut dialog = use_signal(|| None::<Dialog>);
+    let mut dialog_error = use_signal(|| None::<String>);
     let mut notice = use_signal(|| None::<String>);
     let mut ui = use_context_provider(|| Signal::new(UiState::default()));
     let windows = use_hook(|| {
@@ -102,7 +103,6 @@ fn app() -> Element {
         notice.set(None);
         dialog.set(Some(Dialog::Create {
             name: String::new(),
-            error: None,
         }))
     };
     let import = move |()| {
@@ -127,9 +127,10 @@ fn app() -> Element {
                     Some(Done::Renamed) | None => {}
                 }
                 entries.set(load_catalog());
+                dialog_error.set(None);
                 dialog.set(None);
             }
-            Err(e) => dialog.set(Some(d.with_error(e))),
+            Err(e) => dialog_error.set(Some(e)),
         }
     };
 
@@ -144,8 +145,8 @@ fn app() -> Element {
                     on_open: move |dir| tabs.write().open(dir),
                     on_create: create,
                     on_import: import,
-                    on_rename: move |e: catalog::Entry| { notice.set(None); dialog.set(Some(Dialog::Rename { dir: e.dir, name: e.name, error: None })) },
-                    on_delete: move |e: catalog::Entry| { notice.set(None); dialog.set(Some(Dialog::Delete { dir: e.dir, name: e.name, error: None })) },
+                    on_rename: move |e: catalog::Entry| { notice.set(None); dialog.set(Some(Dialog::Rename { dir: e.dir, name: e.name })) },
+                    on_delete: move |e: catalog::Entry| { notice.set(None); dialog.set(Some(Dialog::Delete { dir: e.dir, name: e.name })) },
                 }
             },
             if let Some(text) = notice() {
@@ -174,6 +175,7 @@ fn app() -> Element {
             if let Some(d) = dialog() {
                 DialogBox {
                     dialog: d,
+                    error: dialog_error(),
                     on_edit: move |text: String| {
                         if let Some(Dialog::Create { name, .. } | Dialog::Rename { name, .. }) = dialog.write().as_mut() {
                             *name = text;
