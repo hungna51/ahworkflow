@@ -40,6 +40,7 @@ AI làm cả 9 bước. Người chỉ duyệt 5 bước (1, 2, 3, 4, 7): dừng
 
 - Bước 9, từ G2 trở đi (có giao diện): chạy thử ứng dụng, click đủ các điều khiển của tính năng, ở cả 2 theme (dark/light) và cửa sổ hẹp nhất cho phép.
 - Code, comment, commit viết tiếng Anh. Spec, tài liệu, chuỗi giao diện viết tiếng Việt.
+- Tiêu đề và thân PR viết tiếng Việt, kể cả PR do super-board tạo; người duyệt đọc tiếng Việt. Giữ nguyên định dạng của super-board (`<emoji> [type] scope: subject`, các khối `<!-- sb:... -->`, `Closes #N`); tên hàm, đường dẫn, lệnh giữ nguyên. Commit trong nhánh vẫn tiếng Anh.
 - `main` luôn xanh. Không commit thẳng lên `main`; mọi thay đổi đi qua PR.
 - Sơ đồ thư mục: sau khi merge PR làm đổi cấu trúc thư mục, hoặc khi qua một bước hay một giai đoạn, cập nhật `docs/folder-map.json` (mô tả đường dẫn mới, `current_phase`), chạy `node tools/folder-map/build.mjs` trên `main` rồi republish `target/folder-map/index.html` vào artifact có slug ghi trong file đó.
 
