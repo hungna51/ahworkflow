@@ -4,6 +4,8 @@
 
 pub mod context;
 pub mod events;
+pub mod store;
+pub mod types;
 
 /// Version of the on-disk `workflow.json` format.
 pub const WORKFLOW_SCHEMA_VERSION: u32 = 1;
