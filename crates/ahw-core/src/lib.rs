@@ -10,6 +10,7 @@ pub mod plugin;
 pub mod registry;
 pub mod report;
 pub mod settings;
+pub mod snapshot;
 pub mod store;
 pub mod types;
 

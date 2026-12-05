@@ -8,14 +8,20 @@ use std::path::Path;
 use crate::engine::BlockState;
 use crate::events::{self, EventKind};
 
-/// One line per job, then its child jobs (`<job>.<n>`) indented below it.
-pub fn render(wf_dir: &Path, job: &str) -> io::Result<String> {
-    let mut out = String::new();
-    write_job(wf_dir, job, 0, &mut out)?;
-    Ok(out)
+/// Where one job stands; what `ahw job` prints, for the UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobReport {
+    pub job: String,
+    /// Blocks that finished the job, in order.
+    pub passed: Vec<String>,
+    /// Blocks the job waits at now, each with its state (the reason it stopped).
+    pub waiting: Vec<(String, BlockState)>,
+    /// Child jobs `<job>.<n>` in numeric order.
+    pub children: Vec<JobReport>,
 }
 
-fn write_job(wf_dir: &Path, job: &str, depth: usize, out: &mut String) -> io::Result<()> {
+/// The report of `job` and its child jobs; a job with no log is `NotFound`.
+pub fn job(wf_dir: &Path, job: &str) -> io::Result<JobReport> {
     let mut passed: Vec<String> = Vec::new();
     // A fan-out queues the job at several blocks at once; each waits until its own `Finished`.
     let mut waiting: Vec<String> = Vec::new();
@@ -33,17 +39,45 @@ fn write_job(wf_dir: &Path, job: &str, depth: usize, out: &mut String) -> io::Re
             }
         }
     }
-    let passed = if passed.is_empty() {
+    let waiting = waiting
+        .into_iter()
+        .map(|b| {
+            let state = block_state(wf_dir, &b);
+            (b, state)
+        })
+        .collect();
+    let children = children(wf_dir, job)?
+        .iter()
+        .map(|c| self::job(wf_dir, c))
+        .collect::<io::Result<_>>()?;
+    Ok(JobReport {
+        job: job.to_owned(),
+        passed,
+        waiting,
+        children,
+    })
+}
+
+/// One line per job, then its child jobs (`<job>.<n>`) indented below it.
+pub fn render(wf_dir: &Path, job: &str) -> io::Result<String> {
+    let mut out = String::new();
+    write_job(&self::job(wf_dir, job)?, 0, &mut out);
+    Ok(out)
+}
+
+fn write_job(r: &JobReport, depth: usize, out: &mut String) {
+    let passed = if r.passed.is_empty() {
         "nothing yet".to_owned()
     } else {
-        passed.join(", ")
+        r.passed.join(", ")
     };
-    let now = if waiting.is_empty() {
+    let now = if r.waiting.is_empty() {
         "no block waiting".to_owned()
     } else {
-        let at: Vec<String> = waiting
+        let at: Vec<String> = r
+            .waiting
             .iter()
-            .map(|b| match block_state(wf_dir, b) {
+            .map(|(b, state)| match state {
                 BlockState::Running => format!("at `{b}`"),
                 BlockState::PausedManual => format!("at `{b}`, paused by hand (ahw resume)"),
                 BlockState::PausedError { error } => format!("at `{b}`, paused: {error}"),
@@ -52,15 +86,14 @@ fn write_job(wf_dir: &Path, job: &str, depth: usize, out: &mut String) -> io::Re
         at.join("; ")
     };
     let pad = "  ".repeat(depth);
-    out.push_str(&format!("{pad}{job}: passed {passed}; {now}\n"));
-    for child in children(wf_dir, job)? {
-        write_job(wf_dir, &child, depth + 1, out)?;
+    out.push_str(&format!("{pad}{}: passed {passed}; {now}\n", r.job));
+    for child in &r.children {
+        write_job(child, depth + 1, out);
     }
-    Ok(())
 }
 
 /// A block with no readable state file runs, as in the engine.
-fn block_state(wf_dir: &Path, block: &str) -> BlockState {
+pub(crate) fn block_state(wf_dir: &Path, block: &str) -> BlockState {
     fs::read(wf_dir.join("state/blocks").join(format!("{block}.json")))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
