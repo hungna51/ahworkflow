@@ -1,6 +1,6 @@
 # G2: Kế hoạch (bước 3)
 
-Trạng thái: **NHÁP** (tech lead đã chốt 3 trong 4 điểm ở mục 8; còn điểm 3 về kiểu dáng).
+Trạng thái: **bước 3 xong, tech lead đã chốt cả 4 điểm ở mục 8 (2026-12-05)**. Tiếp theo: `checklist.md` (bước 4, QA duyệt).
 Cách làm cho `spec.md` (đã duyệt 2026-12-05). Số phiên bản thư viện tra trên crates.io ngày 2026-12-05.
 
 ## 1. Nguyên tắc
@@ -96,5 +96,5 @@ Mỗi việc là một PR dưới 400 dòng đổi, nên G2 sẽ có nhiều th�
 |---|------|------|
 | 1 | Bản Dioxus | 0.7.10 ổn định |
 | 2 | Lịch sử hoàn tác | Trong bộ nhớ, mất khi đóng workflow hoặc ứng dụng |
-| 3 | Kiểu dáng | **Chưa chốt**: chủ dự án muốn xem hình trước (prototype đã gửi dạng artifact để bấm thử) |
+| 3 | Kiểu dáng | Dùng lại Tailwind tĩnh của prototype (đã xem prototype dạng artifact). Script Node chỉ chạy lúc phát triển để quét class trong file `.rs`; `assets/app.css` sinh ra được commit; lúc chạy ứng dụng thuần Rust |
 | 4 | Runtime của engine | Một luồng nền `current_thread`, như `ahw run` (`ahw.rs`); việc chạy khối đã đi qua `spawn_blocking` |
