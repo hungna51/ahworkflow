@@ -1,0 +1,246 @@
+//! Engine: moves jobs through the blocks of one workflow (plan.md section 3).
+//! Covers T6: one job per block per `step`, delivery by move or copy. The
+//! continuous loop, retries, pause and kill recovery come with T7-T9.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value};
+
+use crate::context::{Context, Registration};
+use crate::events::{self, Event, EventKind};
+use crate::model::{Block, ModelError, Workflow};
+use crate::registry::{self, DuplicateKind, RunInput};
+use crate::store::{EngineLock, Queue, StoreError, copy_into, write_atomic};
+use crate::types::PortTypes;
+
+/// Text and json ports hold a value in `<port>/value.json`; every other port
+/// holds files, and a block sees the port directory as the path.
+const VALUE: &str = "value.json";
+
+#[derive(Debug, thiserror::Error)]
+pub enum EngineError {
+    #[error(transparent)]
+    Model(#[from] ModelError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Registry(#[from] DuplicateKind),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error("block `{0}` does not exist")]
+    UnknownBlock(String),
+    #[error("block `{block}`: {message}")]
+    Block { block: String, message: String },
+}
+
+pub struct Engine {
+    dir: PathBuf,
+    wf: Workflow,
+    ctx: Context,
+    _regs: Vec<Registration>,
+}
+
+impl Engine {
+    /// Opens the workflow in `dir` with the built-in block types.
+    pub fn open(dir: &Path) -> Result<Self, EngineError> {
+        let ctx = Context::new();
+        let regs = registry::register_builtins(&ctx)?;
+        Ok(Self {
+            _regs: regs,
+            ..Self::new(dir, ctx)?
+        })
+    }
+
+    /// Opens the workflow in `dir` with whatever block types `ctx` holds.
+    pub fn new(dir: &Path, ctx: Context) -> Result<Self, EngineError> {
+        let wf = Workflow::load(dir)?;
+        wf.validate(&PortTypes::default())?;
+        Ok(Self {
+            dir: dir.to_owned(),
+            wf,
+            ctx,
+            _regs: Vec::new(),
+        })
+    }
+
+    /// Creates a job at `block` from a text and/or a file and queues it.
+    /// Takes no lock: a running engine finds the job on its next look.
+    pub fn trigger(
+        &self,
+        block: &str,
+        text: Option<&str>,
+        file: Option<&Path>,
+    ) -> Result<String, EngineError> {
+        if !self.wf.blocks.iter().any(|b| b.id == block) {
+            return Err(EngineError::UnknownBlock(block.to_owned()));
+        }
+        let job = ulid::Ulid::generate().to_string();
+        let inbox = self.workspace(block, &job).join("in");
+        fs::create_dir_all(&inbox)?;
+        if let Some(t) = text {
+            fs::create_dir_all(inbox.join("text"))?;
+            write_atomic(&inbox.join("text").join(VALUE), &serde_json::to_vec(t)?)?;
+        }
+        if let Some(f) = file {
+            copy_into(f, &inbox.join("file"))?;
+        }
+        self.enqueue(block, &job)?;
+        Ok(job)
+    }
+
+    /// Runs one job at every block that has one waiting; returns how many.
+    pub fn step(&self) -> Result<usize, EngineError> {
+        let _lock = EngineLock::acquire(&self.dir)?;
+        let mut ready = Vec::new();
+        for b in &self.wf.blocks {
+            if !self.queue(&b.id)?.jobs()?.is_empty() {
+                ready.push(b);
+            }
+        }
+        for b in &ready {
+            self.run_job(b)?;
+        }
+        Ok(ready.len())
+    }
+
+    fn run_job(&self, b: &Block) -> Result<(), EngineError> {
+        let q = self.queue(&b.id)?;
+        let Some((job, _)) = q.take()? else {
+            return Ok(());
+        };
+        self.emit(&job, &b.id, EventKind::Started)?;
+        if let Err(e) = self.execute(b, &job) {
+            // shortcut: no retry or pause yet, the job goes back and the error
+            // surfaces; T8 replaces this.
+            q.return_front(&job)?;
+            return Err(e);
+        }
+        write_atomic(&self.workspace(&b.id, &job).join("done.json"), b"{}")?;
+        self.emit(&job, &b.id, EventKind::Finished)?;
+        self.deliver(b, &job)?;
+        q.complete(&job)?;
+        Ok(())
+    }
+
+    /// Runs the block on the job's `in/` and stores its result in `out/`.
+    fn execute(&self, b: &Block, job: &str) -> Result<(), EngineError> {
+        let fail = |message: String| EngineError::Block {
+            block: b.id.clone(),
+            message,
+        };
+        let ty = registry::get(&self.ctx, &b.kind)
+            .ok_or_else(|| fail(format!("unknown block type `{}`", b.kind)))?;
+        let ws = self.workspace(&b.id, job);
+        fs::create_dir_all(ws.join("out"))?;
+        let mut config = ty.config.clone();
+        if let Value::Object(m) = &b.config {
+            config.extend(m.clone());
+        }
+        if let Some((key, _)) = config.iter().find(|(_, v)| v.is_null()) {
+            return Err(fail(format!("config `{key}` is required")));
+        }
+        let inputs = read_inputs(&ws.join("in"))?;
+        let outputs = (ty.run)(&RunInput {
+            job,
+            workspace: &ws,
+            config: &config,
+            inputs: &inputs,
+        })
+        .map_err(fail)?;
+        for (name, value) in outputs {
+            let Some(port) = b.outputs.iter().find(|p| p.name == name) else {
+                return Err(fail(format!("no output port `{name}`")));
+            };
+            let dir = ws.join("out").join(&name);
+            fs::create_dir_all(&dir)?;
+            match (port.port_type.as_str(), value.as_str()) {
+                ("text" | "json", _) => {
+                    write_atomic(&dir.join(VALUE), &serde_json::to_vec(&value)?)?
+                }
+                (_, Some(path)) => copy_into(&ws.join(path), &dir)?,
+                _ => return Err(fail(format!("port `{name}` needs a path"))),
+            }
+        }
+        Ok(())
+    }
+
+    /// Hands each output to the blocks wired to it: the last wire gets the
+    /// data moved, earlier ones get a copy; unwired output stays in `out/`.
+    /// Each step checks first, so running it again does not duplicate.
+    fn deliver(&self, b: &Block, job: &str) -> Result<(), EngineError> {
+        let mut reached = BTreeSet::new();
+        for port in &b.outputs {
+            let from = format!("{}.{}", b.id, port.name);
+            let src = self.workspace(&b.id, job).join("out").join(&port.name);
+            let wires: Vec<_> = self.wf.wires.iter().filter(|w| w.from == from).collect();
+            for (i, w) in wires.iter().enumerate() {
+                let (to_block, to_port) = w.to.split_once('.').unwrap_or_default();
+                let inbox = self.workspace(to_block, job).join("in");
+                fs::create_dir_all(&inbox)?;
+                let dest = inbox.join(to_port);
+                if i + 1 < wires.len() {
+                    if src.exists() && !dest.exists() {
+                        copy_into(&src, &dest)?;
+                    }
+                } else if src.exists() {
+                    fs::rename(&src, &dest)?;
+                }
+                if dest.exists() {
+                    reached.insert(to_block);
+                }
+            }
+        }
+        for to_block in reached {
+            self.enqueue(to_block, job)?;
+        }
+        Ok(())
+    }
+
+    fn enqueue(&self, block: &str, job: &str) -> Result<(), EngineError> {
+        let q = self.queue(block)?;
+        if !q.jobs()?.iter().any(|j| j == job) {
+            q.push(job, b"{}")?;
+            self.emit(job, block, EventKind::Queued)?;
+        }
+        Ok(())
+    }
+
+    fn emit(&self, job: &str, block: &str, kind: EventKind) -> Result<(), EngineError> {
+        Ok(events::record(
+            &self.ctx,
+            &self.dir,
+            &Event::now(job, block, kind),
+        )?)
+    }
+
+    fn queue(&self, block: &str) -> Result<Queue, EngineError> {
+        Ok(Queue::open(&self.dir, block)?)
+    }
+
+    fn workspace(&self, block: &str, job: &str) -> PathBuf {
+        self.dir.join("workspaces").join(block).join(job)
+    }
+}
+
+/// Port name to the json value (text, json) or the port directory (files).
+fn read_inputs(dir: &Path) -> Result<Map<String, Value>, EngineError> {
+    let mut inputs = Map::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Ok(inputs);
+    };
+    for e in entries {
+        let e = e?;
+        let value = e.path().join(VALUE);
+        let v = if value.exists() {
+            serde_json::from_slice(&fs::read(value)?)?
+        } else {
+            Value::String(e.path().to_string_lossy().into_owned())
+        };
+        inputs.insert(e.file_name().to_string_lossy().into_owned(), v);
+    }
+    Ok(inputs)
+}

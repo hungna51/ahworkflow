@@ -41,6 +41,25 @@ pub fn write_atomic_with(
     }
 }
 
+/// Copies file `src` into `dest_dir`, or the contents of directory `src`.
+pub fn copy_into(src: &Path, dest_dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dest_dir)?;
+    if !src.is_dir() {
+        fs::copy(src, dest_dir.join(src.file_name().unwrap_or_default()))?;
+        return Ok(());
+    }
+    for e in fs::read_dir(src)? {
+        let p = e?.path();
+        let dest = if p.is_dir() {
+            dest_dir.join(p.file_name().unwrap_or_default())
+        } else {
+            dest_dir.to_owned()
+        };
+        copy_into(&p, &dest)?;
+    }
+    Ok(())
+}
+
 /// Exclusive engine lock on `<wf>/state/engine.lock`. The OS drops it when the
 /// process dies, so a killed engine never leaves a stale lock behind.
 #[derive(Debug)]
@@ -112,6 +131,11 @@ impl Queue {
     pub fn return_front(&self, job: &str) -> io::Result<()> {
         let seq = self.entries()?.first().map_or(0, |(s, _, _)| s - 1);
         fs::rename(self.inflight_path(job), self.queue_path(seq, job))
+    }
+
+    /// Drops a finished inflight job.
+    pub fn complete(&self, job: &str) -> io::Result<()> {
+        fs::remove_file(self.inflight_path(job))
     }
 
     /// Job ids currently inflight.
