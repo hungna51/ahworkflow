@@ -3,6 +3,7 @@
 //! See `docs/decisions.md`.
 
 pub mod catalog;
+pub mod change;
 pub mod context;
 pub mod engine;
 pub mod events;
