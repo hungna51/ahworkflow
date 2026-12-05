@@ -71,6 +71,16 @@ pub fn append(workflow_dir: &Path, event: &Event) -> io::Result<()> {
         .write_all(line.as_bytes())
 }
 
+/// The events of `job` in the order they were logged. A last line cut short by
+/// a crash is skipped; a job with no log is `NotFound`.
+pub fn read(workflow_dir: &Path, job: &str) -> io::Result<Vec<Event>> {
+    let text = fs::read_to_string(log_path(workflow_dir, job))?;
+    Ok(text
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect())
+}
+
 /// Logs `event` to disk first, then emits it on the bus.
 pub fn record(ctx: &Context, workflow_dir: &Path, event: &Event) -> io::Result<()> {
     append(workflow_dir, event)?;

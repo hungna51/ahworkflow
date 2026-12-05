@@ -8,6 +8,7 @@ pub mod events;
 pub mod model;
 pub mod plugin;
 pub mod registry;
+pub mod report;
 pub mod store;
 pub mod types;
 

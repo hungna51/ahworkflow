@@ -15,7 +15,8 @@ const USAGE: &str = "usage:
   ahw step <workflow>
   ahw run <workflow>
   ahw pause <workflow> <block>
-  ahw resume <workflow> <block>";
+  ahw resume <workflow> <block>
+  ahw job <workflow> <job>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -57,6 +58,12 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
             .and_then(|e| e.resume(block))
             .map(|()| println!("resumed: {block}"))
             .map_err(|e| e.to_string()),
+        [cmd, wf, job] if cmd == "job" => ahw_core::report::render(Path::new(wf), job)
+            .map(|text| print!("{text}"))
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => format!("job `{job}` has no log in {wf}"),
+                _ => e.to_string(),
+            }),
         [cmd, wf, block, opts @ ..] if cmd == "trigger" => {
             let (mut text, mut file) = (None, None);
             let mut opts = opts.iter();
