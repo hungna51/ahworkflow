@@ -272,6 +272,101 @@ fn gathered(dir: &Path) -> Result<Vec<Value>, String> {
         .collect()
 }
 
+/// What a path config points at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathKind {
+    File,
+    Dir,
+}
+
+/// The input kind of a config field; decides the form control and the check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FieldKind {
+    Text,
+    Number,
+    Bool,
+    /// One of the listed values.
+    Choice(Vec<String>),
+    Path(PathKind),
+    /// A CEL expression, checked with `compile_expr`.
+    Expr,
+}
+
+/// One config entry of a block type, described well enough to build a form.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfigField {
+    pub key: String,
+    pub label: String,
+    pub help: String,
+    pub kind: FieldKind,
+    pub default: Value,
+    pub required: bool,
+}
+
+/// A config value that fails its field; the message names the key.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("config `{key}`: {reason}")]
+pub struct FieldError {
+    pub key: String,
+    pub reason: String,
+}
+
+/// Key to default value; `null` for a required field (no default).
+pub fn defaults(fields: &[ConfigField]) -> Map<String, Value> {
+    fields
+        .iter()
+        .map(|f| {
+            let v = if f.required {
+                Value::Null
+            } else {
+                f.default.clone()
+            };
+            (f.key.clone(), v)
+        })
+        .collect()
+}
+
+impl ConfigField {
+    /// Checks `value` against this field's kind. Empty (`null` or `""`) fails
+    /// only a required field.
+    pub fn validate(&self, value: &Value) -> Result<(), FieldError> {
+        let fail = |reason: &str| FieldError {
+            key: self.key.clone(),
+            reason: reason.to_owned(),
+        };
+        if value.is_null() || value.as_str() == Some("") {
+            return if self.required {
+                Err(fail("is required"))
+            } else {
+                Ok(())
+            };
+        }
+        let ok = match &self.kind {
+            FieldKind::Number => value.is_number(),
+            FieldKind::Bool => value.is_boolean(),
+            FieldKind::Text | FieldKind::Path(_) => value.is_string(),
+            FieldKind::Choice(opts) => value.as_str().is_some_and(|s| opts.iter().any(|o| o == s)),
+            FieldKind::Expr => return compile_expr(value).map(drop).map_err(|e| fail(&e)),
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(fail("has the wrong kind of value"))
+        }
+    }
+}
+
+/// Checks every field of `fields` against its value in `config`; a key
+/// missing from `config` counts as empty. The first failure wins.
+pub fn validate_config(
+    fields: &[ConfigField],
+    config: &Map<String, Value>,
+) -> Result<(), FieldError> {
+    fields
+        .iter()
+        .try_for_each(|f| f.validate(config.get(&f.key).unwrap_or(&Value::Null)))
+}
+
 /// Compiles the `expr` config of an `if` block.
 pub fn compile_expr(expr: &Value) -> Result<cel::Program, String> {
     let s = expr.as_str().ok_or("`expr` must be a string")?;
