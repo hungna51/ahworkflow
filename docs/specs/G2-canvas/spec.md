@@ -1,6 +1,6 @@
 # G2: Canvas, kéo thả khối, chạy từng nhịp
 
-Trạng thái: **bước 2 xong, chờ PO duyệt** (đã hỏi 8 câu, 2026-12-05). Tiếp theo: `plan.md` (bước 3).
+Trạng thái: **bước 2 xong, PO duyệt 2026-12-05**. Tiếp theo: `plan.md` (bước 3).
 Nguồn: `docs/decisions.md` (mục Cài đặt, Trợ lý nổi), `docs/spec/AHWorkflow_Spec.md` mục 1 và 2, `docs/prototype/ohta_teams_rust_preview.html` (view workflow), `docs/specs/G1-engine/`. Tài liệu này nói G2 **làm gì**, không nói làm thế nào.
 
 ## Mục tiêu
