@@ -58,7 +58,7 @@ impl Tabs {
 }
 
 /// Opens `dir` in the system file manager.
-fn open_folder(dir: &Path) {
+pub fn open_folder(dir: &Path) {
     let program = if cfg!(windows) {
         "explorer"
     } else if cfg!(target_os = "macos") {
