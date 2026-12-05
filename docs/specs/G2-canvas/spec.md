@@ -1,6 +1,6 @@
 # G2: Canvas, kéo thả khối, chạy từng nhịp
 
-Trạng thái: **bước 4 xong** (spec duyệt 2026-12-05; plan và checklist A1 đến A14 duyệt 2026-12-05). Tiếp theo: `tasks.md` (bước 5, 6), `tests.md` (bước 7).
+Trạng thái: **bước 7 xong** (`tests.md` duyệt 2026-12-05). Tiếp theo: bước 8, robot làm theo thẻ trên board.
 Nguồn: `docs/decisions.md` (mục Cài đặt, Trợ lý nổi), `docs/spec/AHWorkflow_Spec.md` mục 1 và 2, `docs/prototype/ohta_teams_rust_preview.html` (view workflow), `docs/specs/G1-engine/`. Tài liệu này nói G2 **làm gì**, không nói làm thế nào.
 
 ## Mục tiêu
