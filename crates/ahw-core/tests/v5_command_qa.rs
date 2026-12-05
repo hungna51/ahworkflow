@@ -132,3 +132,21 @@ fn qa_v5_06_choice_outside_its_options_is_rejected_naming_the_key() {
     assert_eq!(fs::read(tmp.path().join("workflow.json")).unwrap(), before);
     assert_eq!(ed.workflow().revision, 1);
 }
+
+#[test]
+fn qa_v5_06_valid_choice_with_other_keys_unset_is_accepted_and_written() {
+    let (tmp, ctx) = setup();
+    let _regs = register_builtins(&ctx).unwrap();
+    let mut ed = editor(tmp.path(), ctx);
+    let id = add(&mut ed, "merge");
+    let change = ed
+        .apply(C::SetBlockConfig {
+            id: id.clone(),
+            config: serde_json::json!({ "mode": "gather" }),
+        })
+        .unwrap();
+    assert_eq!(change.revision, 2);
+    let saved = Workflow::load(tmp.path()).unwrap();
+    let block = saved.blocks.iter().find(|b| b.id == id).unwrap();
+    assert_eq!(block.config["mode"], "gather");
+}
