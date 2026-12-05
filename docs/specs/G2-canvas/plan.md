@@ -27,15 +27,16 @@ Hiện trạng đã đọc: `Engine` giữ một `Workflow` bất biến từ l�
 
 | Module | Việc |
 |---|---|
-| `model` | Thêm trường tùy chọn: `Workflow.name`, `description`; `Block.title`, `description`; `Wire.color`. Mặc định rỗng |
+| `model` | Thêm trường tùy chọn: `Workflow.name`, `description`, `revision`; `Block.title`, `description`; `Wire.color`. Mặc định rỗng. `revision` nằm ở đây vì mọi lệnh sửa luồng đều tăng nó |
 | `registry` | Thay `config: Map` bằng danh sách `ConfigField { key, label, help, kind, default, required }`. `kind`: chữ, số, bật tắt, chọn (kèm các lựa chọn), đường dẫn (file hoặc thư mục), biểu thức. Có hàm `defaults()` để code cũ vẫn dùng. Gắn nhãn tiếng Việt cho 7 khối có sẵn và plugin giả. Khối `manual_input` thêm mục `files_per_job` (`each` hoặc `all`, mặc định `each`) |
-| `command` (mới) | `enum Command`: `AddBlock`, `RemoveBlock`, `MoveBlock`, `RenameBlock`, `SetBlockConfig`, `Connect`, `Disconnect`, `SetWireColor`, `SetWorkflowInfo`; cùng các lệnh chạy: `Start`, `Stop`, `Step`, `Pause`, `Resume`, `Trigger`. Lệnh sửa luồng đi theo thứ tự: kiểm tra (`validate`, `can_connect`, chặn vòng) rồi ghi nguyên tử rồi tăng `revision` rồi phát sự kiện `WorkflowChanged` rồi trả một `Change` |
+| `command` (mới) | `enum Command`: `AddBlock`, `RemoveBlock`, `MoveBlock`, `RenameBlock`, `SetBlockConfig`, `Connect`, `Disconnect`, `SetWireColor`, `SetWorkflowInfo`. Lệnh chạy (`Start`, `Stop`, `Step`, `Pause`, `Resume`, `Trigger`) nằm ở module `host` bên dưới. Lệnh sửa luồng đi theo thứ tự: kiểm tra (`validate`, `can_connect`, chặn vòng) rồi ghi nguyên tử rồi tăng `revision` rồi phát sự kiện `WorkflowChanged` rồi trả một `Change` |
 | `change` (mới) | `Change { forward, inverse, revision }`. Hoàn tác = áp `inverse`, tạo một revision mới (số không lùi). Lịch sử hoàn tác giữ trong bộ nhớ theo từng workflow đang mở |
 | `revision` (mới) | `workflow.json` có thêm `revision: u64`. Mỗi bản đã áp được chụp vào `state/revisions/<n>.json`. Mỗi job ghi revision của nó khi tạo (`runs/<job>/revision`); job con thừa hưởng của job cha |
 | `engine` | Nạp lại giữa hai job: `wf` thành `RwLock<Arc<Revisions>>`. Mỗi bước của một job lấy định nghĩa khối và dây theo **revision của job đó**, nên job đang chạy xong theo bản cũ, job mới dùng bản mới. Trigger nhận nhiều file (cho `files_per_job = all`) |
 | `guard` (trong `command`) | Chặn lệnh làm hỏng cấu trúc: xóa khối, hoặc ngắt dây mà một job còn dở (trong hàng đợi, inflight, `gather`) dựa vào theo revision của nó. Trả lỗi nêu số job và khối |
+| `host` (mới) | Chạy engine trên luồng nền `current_thread`: bắt đầu, dừng, qua 1 nhịp, tạm dừng, bật lại, tạo job. Dừng gọn chờ tối đa 5 giây rồi dừng tiến trình con của plugin. Phát hiện khóa engine bị giữ nơi khác |
 | `catalog` (mới) | Liệt kê, tạo, đổi tên, đưa vào thùng rác các workflow trong `workflows/`. Xem một workflow đọc được dù khóa bị giữ nơi khác; **sửa và chạy thì từ chối khi `EngineLock` đang bị tiến trình khác giữ** |
-| `snapshot` (mới) | Dữ liệu cho giao diện: trạng thái từng khối (`BlockState`), số job chờ, danh sách job, nội dung `report::render` dạng có cấu trúc |
+| `snapshot` (mới) | Dữ liệu cho giao diện: trạng thái từng khối (`BlockState`), số job chờ, danh sách job, báo cáo job dạng có cấu trúc. `report::render` hiện chỉ trả chuỗi nên cần thêm bản có cấu trúc |
 | `settings` (mới) | `settings.json` của ứng dụng: theme, màu nhấn, lưới canvas. Lưu nguyên tử; có kênh `watch` để các cửa sổ cùng nghe |
 
 ## 4. Cấu trúc `ahw-app`
