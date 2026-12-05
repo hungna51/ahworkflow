@@ -72,7 +72,7 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
     })
 }
 
-/// Runs the engine until the process is killed (kill recovery is T9).
+/// Runs the engine until the process is killed; the next start recovers.
 fn run_forever(wf: &Path) -> Result<(), String> {
     let engine = Engine::open(wf).map_err(|e| e.to_string())?;
     let rt = tokio::runtime::Builder::new_current_thread()
