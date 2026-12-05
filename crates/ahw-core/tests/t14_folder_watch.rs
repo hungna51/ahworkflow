@@ -101,6 +101,24 @@ fn t14_01_files_there_at_start_make_no_job() {
 }
 
 #[test]
+fn t14_01_a_file_there_at_start_stays_ignored_when_written_to() {
+    let s = setup();
+    let old = s.src.path().join("old.txt");
+    fs::write(&old, "old").unwrap();
+    let _run = start(s.wf.path());
+
+    // Written to after start: still the same old file, not a new one.
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&old)
+        .unwrap()
+        .write_all(b" more")
+        .unwrap();
+    thread::sleep(Duration::from_secs(4));
+    assert!(jobs(s.wf.path()).is_empty());
+}
+
+#[test]
 fn t14_02_a_new_file_makes_one_job_after_two_quiet_seconds() {
     let s = setup();
     let _run = start(s.wf.path());
