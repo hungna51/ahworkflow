@@ -1,0 +1,152 @@
+//! Block type registry. Built-in and plugin block types register the same
+//! way, as `Context` services, so dropping the `Registration` removes them
+//! and the engine never tells the two apart (decisions.md, Plugin).
+
+use std::path::Path;
+use std::sync::Arc;
+
+use serde_json::{Map, Value, json};
+
+use crate::context::{Context, Registration};
+
+const KEY_PREFIX: &str = "block_type:";
+
+/// A named, typed port of a block type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Port {
+    pub name: String,
+    pub ty: String,
+}
+
+impl Port {
+    pub fn new(name: &str, ty: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            ty: ty.to_owned(),
+        }
+    }
+}
+
+/// What a block receives for one job.
+pub struct RunInput<'a> {
+    pub job: &'a str,
+    /// `workspaces/<block>/<job>/`, the working directory of the run.
+    pub workspace: &'a Path,
+    pub config: &'a Map<String, Value>,
+    /// Port name to a path or a json value.
+    pub inputs: &'a Map<String, Value>,
+}
+
+/// Runs one job; returns port name to a path or a json value.
+pub type Runner = Arc<dyn Fn(&RunInput) -> Result<Map<String, Value>, String> + Send + Sync>;
+
+/// Describes a block type: its ports, its config keys with defaults
+/// (`null` = required, no default), and how to run it.
+pub struct BlockType {
+    pub kind: String,
+    pub inputs: Vec<Port>,
+    pub outputs: Vec<Port>,
+    pub config: Map<String, Value>,
+    pub run: Runner,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct DuplicateKind(pub String);
+
+impl std::fmt::Display for DuplicateKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "block type `{}` is already registered", self.0)
+    }
+}
+
+impl std::error::Error for DuplicateKind {}
+
+/// Registers `ty`; dropping the returned `Registration` unregisters it.
+pub fn register(ctx: &Context, ty: BlockType) -> Result<Registration, DuplicateKind> {
+    let kind = ty.kind.clone();
+    ctx.provide_new(&format!("{KEY_PREFIX}{kind}"), ty)
+        .ok_or(DuplicateKind(kind))
+}
+
+/// The registered block type `kind`.
+pub fn get(ctx: &Context, kind: &str) -> Option<Arc<BlockType>> {
+    ctx.service(&format!("{KEY_PREFIX}{kind}"))
+}
+
+/// Every registered block type kind, sorted.
+pub fn kinds(ctx: &Context) -> Vec<String> {
+    ctx.service_keys(KEY_PREFIX)
+        .into_iter()
+        .map(|k| k[KEY_PREFIX.len()..].to_owned())
+        .collect()
+}
+
+/// Registers the G1 built-in block types (decisions.md, Q33).
+pub fn register_builtins(ctx: &Context) -> Result<Vec<Registration>, DuplicateKind> {
+    builtins().into_iter().map(|ty| register(ctx, ty)).collect()
+}
+
+fn builtins() -> Vec<BlockType> {
+    let p = Port::new;
+    [
+        (
+            "manual_input",
+            vec![],
+            vec![p("text", "text"), p("file", "file")],
+            json!({}),
+        ),
+        (
+            "folder_watch",
+            vec![],
+            vec![p("file", "file")],
+            json!({ "path": null, "settle_ms": 2000 }),
+        ),
+        (
+            "process",
+            vec![p("in", "json")],
+            vec![p("out", "json")],
+            json!({ "command": null, "timeout_s": 600 }),
+        ),
+        (
+            "if",
+            vec![p("in", "json")],
+            vec![p("true", "json"), p("false", "json")],
+            json!({ "expr": null }),
+        ),
+        (
+            "split",
+            vec![p("in", "json")],
+            vec![p("item", "json")],
+            json!({}),
+        ),
+        (
+            "merge",
+            vec![p("a", "json"), p("b", "json")],
+            vec![p("out", "json")],
+            json!({ "mode": "branch" }),
+        ),
+        (
+            "write_files",
+            vec![p("in", "file")],
+            vec![],
+            json!({ "dir": null }),
+        ),
+    ]
+    .into_iter()
+    .map(|(kind, inputs, outputs, config)| BlockType {
+        kind: kind.to_owned(),
+        inputs,
+        outputs,
+        config: match config {
+            Value::Object(m) => m,
+            _ => unreachable!("built-in config is a json object"),
+        },
+        run: not_implemented(kind),
+    })
+    .collect()
+}
+
+// shortcut: built-in runners are stubs, each lands with its task (T6-T14).
+fn not_implemented(kind: &'static str) -> Runner {
+    Arc::new(move |_| Err(format!("block type `{kind}` is not implemented yet")))
+}

@@ -49,6 +49,33 @@ impl Context {
         self.registration(id, Slot::Service(key.to_owned()))
     }
 
+    /// Provides `service` under `key` only if no provider holds that key.
+    pub fn provide_new<T: Any + Send + Sync>(&self, key: &str, service: T) -> Option<Registration> {
+        let mut inner = self.lock();
+        if inner.services.contains_key(key) {
+            return None;
+        }
+        let id = inner.take_id();
+        inner
+            .services
+            .insert(key.to_owned(), (id, Arc::new(service)));
+        drop(inner);
+        Some(self.registration(id, Slot::Service(key.to_owned())))
+    }
+
+    /// Keys of every service whose key starts with `prefix`, sorted.
+    pub fn service_keys(&self, prefix: &str) -> Vec<String> {
+        let mut keys: Vec<String> = self
+            .lock()
+            .services
+            .keys()
+            .filter(|k| k.starts_with(prefix))
+            .cloned()
+            .collect();
+        keys.sort();
+        keys
+    }
+
     /// The service under `key`, if one is registered with type `T`.
     pub fn service<T: Any + Send + Sync>(&self, key: &str) -> Option<Arc<T>> {
         let service = self.lock().services.get(key)?.1.clone();
