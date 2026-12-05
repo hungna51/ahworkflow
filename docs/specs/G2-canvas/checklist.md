@@ -1,6 +1,6 @@
 # G2: Checklist (bước 4)
 
-Trạng thái: **NHÁP** (chờ QA duyệt).
+Trạng thái: duyệt 2026-12-05, mọi đề xuất A1 đến A14 được đồng ý và đã ghi vào `spec.md`.
 
 Soát `spec.md` và `plan.md` xem đủ rõ để viết test chưa. Mục **thiếu** cần chốt trước khi sang bước 5 (theo quy trình: quay lại bước 2). Mỗi mục có đề xuất sẵn; duyệt checklist này là đồng ý các đề xuất, trừ mục nào bạn ghi là đổi.
 
