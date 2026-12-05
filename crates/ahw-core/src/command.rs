@@ -162,6 +162,10 @@ impl Editor {
             next.check_wires(&self.types)?;
         }
         let json = serde_json::to_vec_pretty(&next).map_err(io::Error::from)?;
+        // Snapshot first: a job pinned to this revision must always find it.
+        let snapshots = self.dir.join("state/revisions");
+        std::fs::create_dir_all(&snapshots)?;
+        write_atomic(&snapshots.join(format!("{}.json", next.revision)), &json)?;
         write_atomic(&self.dir.join("workflow.json"), &json)?;
         self.wf = next;
         let kind = EventKind::WorkflowChanged {
