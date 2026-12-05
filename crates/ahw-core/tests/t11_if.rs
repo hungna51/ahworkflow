@@ -147,3 +147,17 @@ fn t11_03_wrong_type_or_non_bool_is_a_block_error() {
         assert!(!out(tmp.path(), &job, "false").exists());
     }
 }
+
+#[test]
+fn if_without_expr_is_refused_at_load() {
+    let tmp = workflow("true");
+    let path = tmp.path().join("workflow.json");
+    let mut wf: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    wf["blocks"][1]["config"] = json!({});
+    fs::write(&path, wf.to_string()).unwrap();
+    let msg = engine(tmp.path())
+        .err()
+        .expect("load must fail")
+        .to_string();
+    assert!(msg.contains("block `c`"), "{msg}");
+}

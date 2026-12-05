@@ -128,9 +128,8 @@ impl Workflow {
             if by_id.insert(b.id.as_str(), i).is_some() {
                 return Err(ModelError::DuplicateBlock(b.id.clone()));
             }
-            if b.kind == "if"
-                && let Some(expr) = b.config.get("expr")
-            {
+            if b.kind == "if" {
+                let expr = b.config.get("expr").unwrap_or(&serde_json::Value::Null);
                 crate::registry::compile_expr(expr).map_err(|message| ModelError::BadExpr {
                     block: b.id.clone(),
                     message,
