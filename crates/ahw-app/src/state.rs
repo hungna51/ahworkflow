@@ -21,6 +21,10 @@ pub struct UiState {
 impl UiState {
     /// Folds one engine event in. A block not seen before is added at the end.
     pub fn apply(&mut self, ev: &Event) {
+        // Not about a block; the workflow view reloads on its own.
+        if let EventKind::WorkflowChanged { .. } = ev.kind {
+            return;
+        }
         let b = match self.blocks.iter().position(|b| b.id == ev.block) {
             Some(i) => &mut self.blocks[i],
             None => {
@@ -49,6 +53,7 @@ impl UiState {
                     error: error.clone(),
                 };
             }
+            EventKind::WorkflowChanged { .. } => {}
         }
     }
 }
@@ -153,6 +158,13 @@ mod tests {
                 .collect();
             assert_eq!(s.blocks, want, "{name}");
         }
+    }
+
+    #[test]
+    fn workflow_changed_adds_no_block() {
+        let mut s = UiState::default();
+        s.apply(&ev("", WorkflowChanged { revision: 2 }));
+        assert!(s.blocks.is_empty());
     }
 
     #[test]
