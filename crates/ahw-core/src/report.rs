@@ -37,6 +37,7 @@ pub fn job(wf_dir: &Path, job: &str) -> io::Result<JobReport> {
                     waiting.push(e.block);
                 }
             }
+            EventKind::WorkflowChanged { .. } => {}
         }
     }
     let waiting = waiting

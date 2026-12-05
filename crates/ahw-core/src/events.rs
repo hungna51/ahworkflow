@@ -22,6 +22,8 @@ pub enum EventKind {
     Finished,
     /// A block ran out of retries and paused; the job went back to the queue.
     BlockPaused { error: String },
+    /// An edit was saved; `job` and `block` are empty.
+    WorkflowChanged { revision: u64 },
 }
 
 /// One line of `events.jsonl`.
