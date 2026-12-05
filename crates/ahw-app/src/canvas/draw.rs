@@ -652,6 +652,25 @@ mod tests {
         assert_eq!(tags(&h, "canvas-error").len(), 1);
     }
 
+    #[test]
+    fn v37_04_pan_and_zoom_come_back_per_workflow() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let va = View::new(Point::new(-40.0, 25.5), 0.5);
+        let vb = View::new(Point::new(300.0, -12.0), 2.5);
+        save_view(a.path(), va);
+        save_view(b.path(), vb);
+        assert_eq!(saved_view(a.path()), va);
+        assert_eq!(saved_view(b.path()), vb);
+        assert_eq!(
+            saved_view(tempfile::tempdir().unwrap().path()),
+            View::default()
+        );
+        assert!(
+            !a.path().join("workflow.json").exists(),
+            "the view never touches workflow.json"
+        );
+    }
+
     fn serde_json_string(wf: &Workflow) -> String {
         // The file only has to read back, so the test writes the minimal JSON by hand.
         let blocks: Vec<_> = wf

@@ -45,6 +45,28 @@ impl Tabs {
         }
     }
 
+    /// The open tabs as `settings.json` keeps them: folder names, in tab order.
+    pub fn folders(&self) -> Vec<String> {
+        self.open
+            .iter()
+            .filter_map(|d| d.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// Reopens the tabs saved as `folders` under `root`, in order, skipping workflows the
+    /// catalog no longer lists. The first one is selected (G2 V37).
+    pub fn restore(root: &Path, folders: &[String], catalog: &[Entry]) -> Self {
+        let mut tabs = Self::default();
+        for dir in folders.iter().map(|f| root.join(f)) {
+            if catalog.iter().any(|e| e.dir == dir) {
+                tabs.open(dir);
+            }
+        }
+        tabs.selected = tabs.open.first().cloned();
+        tabs
+    }
+
     /// The open tabs that the catalog still lists, named as the catalog names them.
     pub fn list(&self, catalog: &[Entry]) -> Vec<Tab> {
         self.open
@@ -434,5 +456,27 @@ mod tests {
             names(&tabs, &entries),
             [("Alpha".into(), true), ("Beta".into(), false)]
         );
+    }
+
+    #[test]
+    fn v37_03_tabs_come_back_in_order_and_a_deleted_workflow_is_skipped() {
+        let (dir, entries) = catalog_of(&["Alpha", "Beta", "Gamma"]);
+        let mut tabs = Tabs::default();
+        for i in [2, 0, 1] {
+            tabs.open(entries[i].dir.clone());
+        }
+        let saved = tabs.folders();
+        assert_eq!(saved.len(), 3);
+
+        // Beta is deleted while the app is closed.
+        std::fs::remove_dir_all(&entries[1].dir).unwrap();
+        let entries = catalog::list(dir.path()).unwrap();
+        let back = Tabs::restore(dir.path(), &saved, &entries);
+        assert_eq!(
+            names(&back, &entries),
+            [("Gamma".into(), true), ("Alpha".into(), false)]
+        );
+        assert_eq!(back.folders(), [saved[0].clone(), saved[1].clone()]);
+        assert_eq!(Tabs::restore(dir.path(), &[], &entries), Tabs::default());
     }
 }
