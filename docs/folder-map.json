@@ -59,6 +59,7 @@
     "docs/folder-map.json": { "phase": "G0", "note": "Mô tả cho trang sơ đồ thư mục này: giải thích, giai đoạn từng đường dẫn, slug artifact." },
     "docs/spec/": { "phase": "G0", "note": "Spec gốc của cả sản phẩm." },
     "docs/spec/AHWorkflow_Spec.md": { "phase": "G0", "note": "Đặc tả chi tiết toàn bộ phần mềm, nguồn cho spec từng giai đoạn." },
+    "docs/board-map.md": { "phase": "G1", "note": "Sơ đồ Mermaid của board: 15 việc G1, phụ thuộc và cột hiện tại. GitHub tự vẽ khi mở file. Do tools/board-map/build.py sinh." },
     "docs/specs/": { "phase": "G0", "note": "Mỗi giai đoạn một thư mục; mỗi bước của quy trình ghi vào một file." },
     "docs/specs/G1-engine/": { "phase": "G1", "note": "Hồ sơ giai đoạn G1: engine chạy không cần giao diện." },
     "docs/prototype/": { "phase": "G0", "note": "Bản giao diện HTML tham chiếu, dùng lại thiết kế khi dựng Dioxus ở G2." },
@@ -66,6 +67,7 @@
     "docs/prototype/tools/": { "phase": "G0", "note": "Script Node cho prototype: build CSS tĩnh, kiểm tra giao diện." },
     "docs/anti-slop/": { "phase": "G0", "note": "Biên bản rà soát chất lượng giao diện (antislop)." },
     "tools/": { "phase": "G0", "note": "Công cụ phụ trợ cho repo, không thuộc sản phẩm." },
+    "tools/board-map/": { "phase": "G1", "note": "Script Python sinh docs/board-map.md từ board GitHub và tasks.md. Chạy: python tools/board-map/build.py." },
     "tools/folder-map/": { "phase": "G0", "note": "Script Node sinh trang sơ đồ thư mục này từ git và docs/folder-map.json." }
   },
   "data_root": "%USERPROFILE%\\AHWorkflow\\",
