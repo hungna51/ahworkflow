@@ -1,0 +1,227 @@
+//! Runs the engine inside an application (G2 stories 9 and 17): the loop
+//! lives on a background thread with its own `current_thread` runtime, and
+//! every call here returns without waiting for it, except `stop` and `step`.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use crate::context::{Context, Registration};
+use crate::engine::{Engine, EngineError};
+use crate::registry;
+use crate::store::{EngineLock, StoreError};
+
+/// How long `stop` lets a running job finish before it kills plugin processes.
+pub const STOP_GRACE: Duration = Duration::from_secs(5);
+
+/// What the engine of this host is doing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Status {
+    Stopped,
+    Running,
+    /// `stop` is waiting for jobs to finish.
+    Stopping,
+    /// Another process (an `ahw run`, another app) holds the engine lock.
+    LockedElsewhere,
+    /// The engine thread ended on its own with this error.
+    Failed(String),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum HostError {
+    #[error("another process runs this workflow")]
+    LockedElsewhere,
+    #[error("the engine is running; stop it first")]
+    Running,
+    #[error("the engine is stopping")]
+    Stopping,
+    #[error(transparent)]
+    Engine(#[from] EngineError),
+}
+
+struct Running {
+    stop: Arc<AtomicBool>,
+    engine: Arc<Engine>,
+    thread: JoinHandle<Result<(), EngineError>>,
+}
+
+#[derive(Default)]
+struct Inner {
+    run: Option<Running>,
+    stopping: bool,
+    failed: Option<String>,
+}
+
+/// One workflow folder, with an engine that can run in the background.
+pub struct Host {
+    dir: PathBuf,
+    ctx: Context,
+    _regs: Vec<Registration>,
+    inner: Mutex<Inner>,
+}
+
+impl Host {
+    /// A host with the built-in block types.
+    pub fn open(dir: &Path) -> Result<Self, HostError> {
+        let ctx = Context::new();
+        let regs = registry::register_builtins(&ctx).map_err(EngineError::from)?;
+        Ok(Self {
+            _regs: regs,
+            ..Self::new(dir, ctx)
+        })
+    }
+
+    /// A host with whatever block types `ctx` holds.
+    pub fn new(dir: &Path, ctx: Context) -> Self {
+        Self {
+            dir: dir.to_owned(),
+            ctx,
+            _regs: Vec::new(),
+            inner: Mutex::default(),
+        }
+    }
+
+    /// Starts the engine on a background thread. Reads the workflow as it is
+    /// now; recovers jobs a killed engine left inflight.
+    pub fn start(&self) -> Result<(), HostError> {
+        let mut inner = self.inner();
+        if inner.stopping {
+            return Err(HostError::Stopping);
+        }
+        if inner.run.is_some() {
+            return Err(HostError::Running);
+        }
+        // Taken here, not in the thread, so a lock held elsewhere is an error now.
+        let lock = EngineLock::acquire(&self.dir).map_err(locked)?;
+        let engine = Arc::new(Engine::new(&self.dir, self.ctx.clone())?);
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let (engine, stop) = (Arc::clone(&engine), Arc::clone(&stop));
+            thread::Builder::new()
+                .name("ahw-engine".to_owned())
+                .spawn(move || {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_time()
+                        .build()?
+                        .block_on(engine.run_locked(stop, lock))
+                })
+                .map_err(EngineError::from)?
+        };
+        inner.failed = None;
+        inner.run = Some(Running {
+            stop,
+            engine,
+            thread,
+        });
+        Ok(())
+    }
+
+    /// Stops the engine: no new jobs, jobs running now finish. A job still
+    /// running after [`STOP_GRACE`] has its plugin processes killed and stays
+    /// inflight, so the next start runs it again. Waits for all of that; other
+    /// calls answer meanwhile (`status` says `Stopping`). Does nothing when stopped.
+    pub fn stop(&self) -> Result<(), HostError> {
+        let run = {
+            let mut inner = self.inner();
+            inner.failed = None;
+            let Some(run) = inner.run.take() else {
+                return Ok(());
+            };
+            inner.stopping = true;
+            run
+        };
+        run.stop.store(true, Ordering::Relaxed);
+        let deadline = Instant::now() + STOP_GRACE;
+        while !run.thread.is_finished() {
+            if Instant::now() >= deadline {
+                run.engine.abort();
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let result = run.thread.join();
+        self.inner().stopping = false;
+        match result {
+            Ok(result) => Ok(result?),
+            Err(_) => Err(EngineError::Io(std::io::Error::other("engine thread panicked")).into()),
+        }
+    }
+
+    /// Runs one job at every block that has one waiting; returns how many
+    /// blocks. Only when the engine is stopped, and not behind another process.
+    pub fn step(&self) -> Result<usize, HostError> {
+        match self.status() {
+            Status::Running => return Err(HostError::Running),
+            Status::Stopping => return Err(HostError::Stopping),
+            _ => {}
+        }
+        self.engine()?.step().map_err(|e| match e {
+            EngineError::Store(e) => locked(e),
+            e => e.into(),
+        })
+    }
+
+    /// Stops the block taking jobs; takes effect on a running engine too.
+    pub fn pause(&self, block: &str) -> Result<(), HostError> {
+        Ok(self.engine()?.pause(block)?)
+    }
+
+    /// Lets the block take jobs again.
+    pub fn resume(&self, block: &str) -> Result<(), HostError> {
+        Ok(self.engine()?.resume(block)?)
+    }
+
+    /// Creates the jobs of a trigger at `block` as its `files_per_job` says;
+    /// returns their ids. A running engine picks them up.
+    pub fn trigger(
+        &self,
+        block: &str,
+        text: Option<&str>,
+        files: &[&Path],
+    ) -> Result<Vec<String>, HostError> {
+        Ok(self.engine()?.trigger_files(block, text, files)?)
+    }
+
+    /// The engine's state now. When it is not running, asks the lock again each
+    /// time, so a process that held it and exited is noticed.
+    pub fn status(&self) -> Status {
+        let mut inner = self.inner();
+        if inner.stopping {
+            return Status::Stopping;
+        }
+        if inner.run.as_ref().is_some_and(|r| !r.thread.is_finished()) {
+            return Status::Running;
+        }
+        if let Some(run) = inner.run.take() {
+            inner.failed = match run.thread.join() {
+                Ok(Ok(())) => None,
+                Ok(Err(e)) => Some(e.to_string()),
+                Err(_) => Some("engine thread panicked".to_owned()),
+            };
+        }
+        if let Some(error) = &inner.failed {
+            return Status::Failed(error.clone());
+        }
+        match EngineLock::acquire(&self.dir) {
+            Err(StoreError::Locked(_)) => Status::LockedElsewhere,
+            _ => Status::Stopped,
+        }
+    }
+
+    /// A fresh read of the workflow, so a call sees edits made since the last.
+    fn engine(&self) -> Result<Engine, EngineError> {
+        Engine::new(&self.dir, self.ctx.clone())
+    }
+
+    fn inner(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn locked(e: StoreError) -> HostError {
+    match e {
+        StoreError::Locked(_) => HostError::LockedElsewhere,
+        e => EngineError::from(e).into(),
+    }
+}

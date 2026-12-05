@@ -6,7 +6,8 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -18,6 +19,40 @@ use crate::registry::{self, BlockType, DuplicateKind, Port, RunInput};
 
 /// Default `timeout_s` of a process block (spec A5: 10 minutes).
 pub const DEFAULT_TIMEOUT_S: u64 = 600;
+
+/// Process blocks running now: their workspace and the flag that kills them.
+static LIVE: Mutex<Vec<(PathBuf, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
+
+/// Takes its entry out of `LIVE` when the process block ends.
+struct Live(Arc<AtomicBool>);
+
+impl Live {
+    fn register(workspace: &Path) -> Self {
+        let kill = Arc::new(AtomicBool::new(false));
+        let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+        live.push((workspace.to_owned(), Arc::clone(&kill)));
+        Self(kill)
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+        live.retain(|(_, kill)| !Arc::ptr_eq(kill, &self.0));
+    }
+}
+
+/// Kills every process block now running under `dir` (a workflow folder); each
+/// ends with an error. A block that starts afterwards is not touched, so call
+/// again until the blocks are gone.
+pub fn kill_under(dir: &Path) {
+    let live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+    for (workspace, kill) in live.iter() {
+        if workspace.starts_with(dir) {
+            kill.store(true, Ordering::Relaxed);
+        }
+    }
+}
 
 /// Runs `config.command` in the job workspace: `{ "job", "inputs" }` on
 /// stdin, `{ "outputs" }` expected on stdout. A non-zero exit, a reply that
@@ -48,6 +83,7 @@ pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot start `{program}`: {e}"))?;
+    let live = Live::register(input.workspace);
     let request = json!({ "job": input.job, "inputs": input.inputs }).to_string();
     let mut stdin = child.stdin.take().expect("stdin is piped");
     // Fed on a thread so a child that never reads stdin cannot block us.
@@ -55,7 +91,7 @@ pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
 
-    let status = wait(&mut child, timeout);
+    let status = wait(&mut child, timeout, &live.0);
     // shortcut: a grandchild that inherited the pipes keeps these joins waiting
     // after a kill; kill the process tree if plugins start spawning helpers.
     let (stdout, stderr) = (join(stdout), join(stderr));
@@ -80,12 +116,21 @@ pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
     }
 }
 
-/// Waits for `child`, killing it once `timeout` has passed.
-fn wait(child: &mut Child, timeout: Duration) -> Result<std::process::ExitStatus, String> {
+/// Waits for `child`, killing it once `timeout` has passed or `kill` is set.
+fn wait(
+    child: &mut Child,
+    timeout: Duration,
+    kill: &AtomicBool,
+) -> Result<std::process::ExitStatus, String> {
     let start = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
+            Ok(None) if kill.load(Ordering::Relaxed) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("stopped by the host".to_owned());
+            }
             Ok(None) if start.elapsed() >= timeout => {
                 let _ = child.kill();
                 let _ = child.wait();

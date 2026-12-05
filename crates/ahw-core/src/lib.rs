@@ -9,6 +9,7 @@ pub mod context;
 pub mod engine;
 pub mod events;
 pub mod history;
+pub mod host;
 pub mod model;
 pub mod plugin;
 pub mod registry;
