@@ -2,13 +2,15 @@
 //! Covers T6 (one job per block per `step`, delivery by move or copy) and T7
 //! (`run`: one tokio loop per block, up to `concurrency` jobs at once) and T8
 //! (`retry` with backoff, pause on error, `pause` / `resume`). T9: kill recovery.
+//! T14: `folder_watch`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -176,6 +178,14 @@ impl Engine {
         let mut loops = JoinSet::new();
         for b in &self.wf.blocks {
             loops.spawn(Arc::clone(&self).block_loop(b.clone(), Arc::clone(&stop)));
+            if b.kind == "folder_watch" {
+                let (this, b, stop) = (Arc::clone(&self), b.clone(), Arc::clone(&stop));
+                loops.spawn(async move {
+                    tokio::task::spawn_blocking(move || this.watch(&b, &stop))
+                        .await
+                        .expect("folder watch panicked")
+                });
+            }
         }
         while let Some(done) = loops.join_next().await {
             done.expect("block loop panicked")?;
@@ -217,6 +227,70 @@ impl Engine {
                 let _ = done.expect("job panicked");
             }
         }
+    }
+
+    /// Watches the `path` of a `folder_watch` block until `stop`. Files there
+    /// at start are ignored; each new file becomes a job, copied in, once its
+    /// size and modified time have held still for `settle_ms`.
+    fn watch(&self, b: &Block, stop: &AtomicBool) -> Result<(), EngineError> {
+        let config = self.config(b)?;
+        let fail = |message: String| EngineError::Block {
+            block: b.id.clone(),
+            message,
+        };
+        let dir = config.get("path").and_then(Value::as_str);
+        let dir = self
+            .dir
+            .join(dir.ok_or_else(|| fail("`path` must be a string".into()))?);
+        let settle =
+            Duration::from_millis(config.get("settle_ms").and_then(Value::as_u64).unwrap_or(0));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut watcher = notify::recommended_watcher(tx).map_err(|e| fail(e.to_string()))?;
+        notify::Watcher::watch(&mut watcher, &dir, notify::RecursiveMode::NonRecursive)
+            .map_err(|e| fail(format!("cannot watch {}: {e}", dir.display())))?;
+        // Files already there, then files already turned into a job.
+        let mut known: HashSet<OsString> = fs::read_dir(&dir)?
+            .map(|e| e.map(|e| e.file_name()))
+            .collect::<Result<_, _>>()?;
+        type Seen = Option<(u64, Option<SystemTime>)>;
+        let mut pending: HashMap<OsString, (Seen, Instant)> = HashMap::new();
+        while !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(POLL);
+            for event in rx.try_iter().flatten() {
+                for name in event.paths.iter().filter_map(|p| p.file_name()) {
+                    // A file created again under a known name is new.
+                    if event.kind.is_create() {
+                        known.remove(name);
+                    }
+                    if !known.contains(name) {
+                        pending
+                            .entry(name.to_owned())
+                            .or_insert((None, Instant::now()));
+                    }
+                }
+            }
+            let mut settled = Vec::new();
+            pending.retain(|name, (seen, since)| {
+                let Some(meta) = fs::metadata(dir.join(name)).ok().filter(|m| m.is_file()) else {
+                    return false;
+                };
+                let now = Some((meta.len(), meta.modified().ok()));
+                if *seen != now {
+                    (*seen, *since) = (now, Instant::now());
+                    return true;
+                }
+                if since.elapsed() < settle {
+                    return true;
+                }
+                settled.push(name.clone());
+                false
+            });
+            for name in settled {
+                self.trigger(&b.id, None, Some(&dir.join(&name)))?;
+                known.insert(name);
+            }
+        }
+        Ok(())
     }
 
     fn run_job(&self, b: &Block) -> Result<(), EngineError> {
@@ -280,13 +354,7 @@ impl Engine {
             .ok_or_else(|| fail(format!("unknown block type `{}`", b.kind)))?;
         let ws = self.workspace(&b.id, job);
         fs::create_dir_all(ws.join("out"))?;
-        let mut config = ty.config.clone();
-        if let Value::Object(m) = &b.config {
-            config.extend(m.clone());
-        }
-        if let Some((key, _)) = config.iter().find(|(_, v)| v.is_null()) {
-            return Err(fail(format!("config `{key}` is required")));
-        }
+        let config = self.config(b)?;
         let inputs = read_inputs(&ws.join("in"))?;
         let outputs = (ty.run)(&RunInput {
             job,
@@ -310,6 +378,24 @@ impl Engine {
             }
         }
         Ok(())
+    }
+
+    /// The block's config over its type's defaults; every key must be set.
+    fn config(&self, b: &Block) -> Result<Map<String, Value>, EngineError> {
+        let fail = |message: String| EngineError::Block {
+            block: b.id.clone(),
+            message,
+        };
+        let ty = registry::get(&self.ctx, &b.kind)
+            .ok_or_else(|| fail(format!("unknown block type `{}`", b.kind)))?;
+        let mut config = ty.config.clone();
+        if let Value::Object(m) = &b.config {
+            config.extend(m.clone());
+        }
+        if let Some((key, _)) = config.iter().find(|(_, v)| v.is_null()) {
+            return Err(fail(format!("config `{key}` is required")));
+        }
+        Ok(config)
     }
 
     /// Hands each output to the blocks wired to it: the last wire gets the

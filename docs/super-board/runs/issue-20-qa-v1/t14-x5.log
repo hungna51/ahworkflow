@@ -1,0 +1,20 @@
+test t14_03_the_file_is_copied_into_the_job_and_the_original_stays ... ok
+test t14_01_files_there_at_start_make_no_job ... ok
+test t14_02_a_new_file_makes_one_job_after_two_quiet_seconds ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.12s
+test t14_03_the_file_is_copied_into_the_job_and_the_original_stays ... ok
+test t14_01_files_there_at_start_make_no_job ... ok
+test t14_02_a_new_file_makes_one_job_after_two_quiet_seconds ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.12s
+test t14_03_the_file_is_copied_into_the_job_and_the_original_stays ... ok
+test t14_01_files_there_at_start_make_no_job ... ok
+test t14_02_a_new_file_makes_one_job_after_two_quiet_seconds ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.12s
+test t14_03_the_file_is_copied_into_the_job_and_the_original_stays ... ok
+test t14_01_files_there_at_start_make_no_job ... ok
+test t14_02_a_new_file_makes_one_job_after_two_quiet_seconds ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.15s
+test t14_03_the_file_is_copied_into_the_job_and_the_original_stays ... ok
+test t14_01_files_there_at_start_make_no_job ... ok
+test t14_02_a_new_file_makes_one_job_after_two_quiet_seconds ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.09s
