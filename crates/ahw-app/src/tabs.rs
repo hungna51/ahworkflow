@@ -7,6 +7,7 @@ use std::process::Command;
 use ahw_core::catalog::Entry;
 use dioxus::prelude::*;
 
+use crate::canvas::draw::WorkflowCanvas;
 use crate::strings::t;
 
 /// The open tabs, in opening order, and the selected one. Tabs are workflow folders.
@@ -130,6 +131,7 @@ pub fn WorkflowList(
 pub fn Workspace(
     entries: Vec<Entry>,
     tabs: Tabs,
+    grid: bool,
     on_open: EventHandler<PathBuf>,
     on_close: EventHandler<PathBuf>,
     on_create: EventHandler<()>,
@@ -179,13 +181,8 @@ pub fn Workspace(
         }
         match selected {
             Some(entry) if entry.error.is_some() => rsx! { ErrorCard { entry } },
-            // shortcut: the canvas comes with V20; until then the tab shows the name.
             Some(entry) => rsx! {
-                div {
-                    class: "flex flex-1 items-center justify-center text-[var(--text-muted)]",
-                    "data-role": "workflow-view",
-                    {entry.name}
-                }
+                WorkflowCanvas { key: "{entry.dir.display()}", dir: entry.dir, grid }
             },
             None => rsx! {
                 div { class: "flex flex-1 items-center justify-center text-[var(--text-muted)]",
@@ -281,7 +278,7 @@ mod tests {
     #[component]
     fn Page(entries: Vec<Entry>, tabs: Tabs) -> Element {
         rsx! {
-            Workspace { entries, tabs, on_open: |_| {}, on_close: |_| {}, on_create: |_| {}, on_import: |_| {} }
+            Workspace { entries, tabs, grid: true, on_open: |_| {}, on_close: |_| {}, on_create: |_| {}, on_import: |_| {} }
         }
     }
 
