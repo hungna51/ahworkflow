@@ -24,6 +24,7 @@ dependencies = [
  "ahw-core",
  "dioxus",
  "dioxus-ssr",
+ "rfd",
  "tempfile",
  "tokio",
 ]

@@ -74,19 +74,48 @@ fn open_folder(dir: &Path) {
 
 /// The workflows of the catalog, one button each, under the left bar's Workflow item.
 #[component]
-pub fn WorkflowList(entries: Vec<Entry>, on_open: EventHandler<PathBuf>) -> Element {
+pub fn WorkflowList(
+    entries: Vec<Entry>,
+    on_open: EventHandler<PathBuf>,
+    on_create: EventHandler<()>,
+    on_import: EventHandler<()>,
+    on_rename: EventHandler<Entry>,
+    on_delete: EventHandler<Entry>,
+) -> Element {
+    let small = "rounded px-1 text-xs text-[var(--text-muted)] hover:text-[var(--text)]";
     rsx! {
+        div { class: "mt-1 flex gap-1",
+            button { class: small, r#type: "button", "data-role": "list-create",
+                onclick: move |_| on_create.call(()), "+ " {t("list.create")}
+            }
+            button { class: small, r#type: "button", "data-role": "list-import",
+                onclick: move |_| on_import.call(()), {t("list.import")}
+            }
+        }
         ul { class: "mt-1 space-y-0.5", "aria-label": t("workflow.list.label"),
             {entries.iter().map(|e| {
                 let dir = e.dir.clone();
+                let (for_rename, for_delete) = (e.clone(), e.clone());
                 rsx! {
-                    li { key: "{e.dir.display()}",
+                    li { key: "{e.dir.display()}", class: "flex items-center",
                         button {
-                            class: "w-full truncate rounded px-2 py-1 text-left text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
+                            class: "min-w-0 flex-1 truncate rounded px-2 py-1 text-left text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
                             r#type: "button",
                             "data-role": "catalog-item",
                             onclick: move |_| on_open.call(dir.clone()),
                             {e.name.as_str()}
+                        }
+                        button { class: small, r#type: "button", "data-role": "rename-workflow",
+                            title: t("list.rename"),
+                            "aria-label": format!("{} {}", t("list.rename"), e.name),
+                            onclick: move |_| on_rename.call(for_rename.clone()),
+                            "✎"
+                        }
+                        button { class: small, r#type: "button", "data-role": "delete-workflow",
+                            title: t("list.delete"),
+                            "aria-label": format!("{} {}", t("list.delete"), e.name),
+                            onclick: move |_| on_delete.call(for_delete.clone()),
+                            "🗑"
                         }
                     }
                 }
@@ -103,9 +132,11 @@ pub fn Workspace(
     tabs: Tabs,
     on_open: EventHandler<PathBuf>,
     on_close: EventHandler<PathBuf>,
+    on_create: EventHandler<()>,
+    on_import: EventHandler<()>,
 ) -> Element {
     if entries.is_empty() {
-        return rsx! { NoWorkflows {} };
+        return rsx! { NoWorkflows { on_create, on_import } };
     }
     let list = tabs.list(&entries);
     let selected = list
@@ -165,9 +196,9 @@ pub fn Workspace(
     }
 }
 
-/// No workflow in the catalog yet. The buttons get their dialogs in V18.
+/// No workflow in the catalog yet.
 #[component]
-fn NoWorkflows() -> Element {
+fn NoWorkflows(on_create: EventHandler<()>, on_import: EventHandler<()>) -> Element {
     rsx! {
         div {
             class: "flex flex-1 flex-col items-center justify-center gap-3",
@@ -178,12 +209,14 @@ fn NoWorkflows() -> Element {
                     class: "rounded bg-[var(--accent-c)] px-3 py-1.5 text-sm text-[var(--accent-fg)]",
                     r#type: "button",
                     "data-role": "create-workflow",
+                    onclick: move |_| on_create.call(()),
                     {t("empty.create")}
                 }
                 button {
                     class: "rounded border border-[var(--border-c)] px-3 py-1.5 text-sm hover:bg-[var(--hover-bg)]",
                     r#type: "button",
                     "data-role": "import-workflow",
+                    onclick: move |_| on_import.call(()),
                     {t("empty.import")}
                 }
             }
@@ -248,14 +281,21 @@ mod tests {
     #[component]
     fn Page(entries: Vec<Entry>, tabs: Tabs) -> Element {
         rsx! {
-            Workspace { entries, tabs, on_open: |_| {}, on_close: |_| {} }
+            Workspace { entries, tabs, on_open: |_| {}, on_close: |_| {}, on_create: |_| {}, on_import: |_| {} }
         }
     }
 
     #[component]
     fn List(entries: Vec<Entry>) -> Element {
         rsx! {
-            WorkflowList { entries, on_open: |_| {} }
+            WorkflowList {
+                entries,
+                on_open: |_| {},
+                on_create: |_| {},
+                on_import: |_| {},
+                on_rename: |_| {},
+                on_delete: |_| {},
+            }
         }
     }
 
