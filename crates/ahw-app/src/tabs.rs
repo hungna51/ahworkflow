@@ -362,6 +362,21 @@ mod tests {
     }
 
     #[test]
+    fn v18_the_left_bar_offers_create_import_and_per_workflow_rename_delete() {
+        let (_dir, entries) = catalog_of(&["Alpha", "Beta"]);
+        let h = render(List, ListProps { entries });
+        assert_eq!(h.matches("data-role=\"list-create\"").count(), 1);
+        assert_eq!(h.matches("data-role=\"list-import\"").count(), 1);
+        assert_eq!(h.matches("data-role=\"rename-workflow\"").count(), 2);
+        assert_eq!(h.matches("data-role=\"delete-workflow\"").count(), 2);
+        for name in ["Alpha", "Beta"] {
+            let rename = format!("aria-label=\"{} {name}\"", t("list.rename"));
+            let delete = format!("aria-label=\"{} {name}\"", t("list.delete"));
+            assert!(h.contains(&rename) && h.contains(&delete), "{name}");
+        }
+    }
+
+    #[test]
     fn v17_01_the_tab_bar_marks_the_selected_tab_and_labels_each_close_button() {
         let (_dir, entries) = catalog_of(&["Alpha", "Beta"]);
         let mut tabs = Tabs::default();
