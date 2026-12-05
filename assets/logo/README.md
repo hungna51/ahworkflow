@@ -10,5 +10,4 @@ Dựng từ ảnh logo của chủ dự án bằng `make-logo.py` (tách nét đ
 | `app-icon-dark.png` | Biểu tượng ứng dụng, nền đen bo góc |
 | `app-icon.ico` | Biểu tượng Windows (16 đến 256 px) |
 
-Ảnh điểm 1024 x 1024, không phải vector. Ở 16 px các ô còn dính nhau.
-`assets/ahworkflow_icon.*` là bộ cũ mà `docs/spec/AHWorkflow_Spec.md` còn trỏ tới, chưa thay.
+Ảnh điểm 1024 x 1024, không phải vector. Ở 16 px các ô còn dính nhau. Bộ cũ `assets/ahworkflow_icon.*` đã bỏ.
