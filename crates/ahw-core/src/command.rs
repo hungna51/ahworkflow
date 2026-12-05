@@ -165,6 +165,13 @@ impl Editor {
         // Snapshot first: a job pinned to this revision must always find it.
         let snapshots = self.dir.join("state/revisions");
         std::fs::create_dir_all(&snapshots)?;
+        // A workflow never edited has no snapshot of the revision it is at,
+        // yet jobs pinned to it still need it once this edit replaces it.
+        let before = snapshots.join(format!("{}.json", self.wf.revision));
+        if !before.exists() {
+            let old = serde_json::to_vec_pretty(&self.wf).map_err(io::Error::from)?;
+            write_atomic(&before, &old)?;
+        }
         write_atomic(&snapshots.join(format!("{}.json", next.revision)), &json)?;
         write_atomic(&self.dir.join("workflow.json"), &json)?;
         self.wf = next;
