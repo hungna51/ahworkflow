@@ -72,18 +72,23 @@ fi
 MERGED=$(python3 "$HERE/super-board-github-read.py" --kind prs-merged -- pr list --repo "$REPO" --state merged --limit 100 --json number,title,body,url ) || exit $?
 OPEN=$(python3 "$HERE/super-board-github-read.py" --kind prs-open -- pr list --repo "$REPO" --state open --limit 100 --json number,title,body,url,headRefName,files ) || exit $?
 CLOSED=$(python3 "$HERE/super-board-github-read.py" --kind issues-closed -- issue list --repo "$REPO" --state closed --limit 100 --json number,title,body,stateReason ) || exit $?
-CARDS="[]"
-[ -n "$INFLIGHT" ] && CARDS=$(cat "$INFLIGHT")
+# Payloads go to jq through files (--slurpfile), never argv: a few hundred PR bodies
+# exceed the Windows command-line limit ("Argument list too long", exit 126).
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+printf '%s' "$MERGED" > "$TMP/merged.json"
+printf '%s' "$OPEN" > "$TMP/open.json"
+printf '%s' "$CLOSED" > "$TMP/closed.json"
+if [ -n "$INFLIGHT" ]; then cp "$INFLIGHT" "$TMP/cards.json"; else echo '[]' > "$TMP/cards.json"; fi
 
-TARGETS="[]"
 for n in ${ISSUES//,/ }; do
-  one=$(python3 "$HERE/super-board-github-read.py" --kind issue -- issue view "$n" --repo "$REPO" --json number,title,body ) || exit $?
-  TARGETS=$(jq -c --argjson one "$one" '. + [$one]' <<<"$TARGETS")
+  python3 "$HERE/super-board-github-read.py" --kind issue -- issue view "$n" --repo "$REPO" --json number,title,body >> "$TMP/targets.jsonl" || exit $?
 done
 
-jq -n --argjson targets "$TARGETS" --argjson merged "$MERGED" --argjson open "$OPEN" \
-      --argjson closed "$CLOSED" --argjson cards "$CARDS" --arg files "$FILES" \
+jq -n --slurpfile targets "$TMP/targets.jsonl" --slurpfile merged "$TMP/merged.json" --slurpfile open "$TMP/open.json" \
+      --slurpfile closed "$TMP/closed.json" --slurpfile cards "$TMP/cards.json" --arg files "$FILES" \
       --argjson th "$THRESHOLD" '
+  # --slurpfile wraps each file in an array; targets is one object per issue, the rest one array.
+  ($merged[0]) as $merged | ($open[0]) as $open | ($closed[0]) as $closed | ($cards[0]) as $cards |
   def stop: ["the","and","for","with","from","into","when","that","this","add","fix","make","use","should","not","are","can","new"];
   def toks: ascii_downcase | [scan("[a-z0-9]+")] | map(select(length > 2)) | . - stop | unique;
   def sim($a; $b): ($a | toks) as $x | ($b | toks) as $y
