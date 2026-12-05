@@ -31,6 +31,13 @@ pub struct Block {
     pub config: serde_json::Value,
 }
 
+impl Block {
+    /// A `merge` in gather mode: it joins the child jobs of a `split`.
+    pub fn is_gather_merge(&self) -> bool {
+        self.kind == "merge" && self.config.get("mode").and_then(|m| m.as_str()) == Some("gather")
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Position {
     pub x: f64,
@@ -157,6 +164,50 @@ impl Workflow {
             )),
             None => Ok(()),
         }
+    }
+
+    /// The gather merge that joins the children of `split`: the nearest one
+    /// along the wires, skipping the ones that belong to a `split` in between.
+    pub fn gather_for(&self, split: &str) -> Option<&Block> {
+        let mut todo = std::collections::VecDeque::from([(split, 0usize)]);
+        let mut seen = std::collections::HashSet::new();
+        while let Some((id, depth)) = todo.pop_front() {
+            let prefix = format!("{id}.");
+            for w in self.wires.iter().filter(|w| w.from.starts_with(&prefix)) {
+                let to = w.to.split_once('.').map_or(w.to.as_str(), |(b, _)| b);
+                let Some(b) = self.blocks.iter().find(|b| b.id == to) else {
+                    continue;
+                };
+                let depth = if b.is_gather_merge() {
+                    if depth == 0 {
+                        return Some(b);
+                    }
+                    depth - 1
+                } else if b.kind == "split" {
+                    depth + 1
+                } else {
+                    depth
+                };
+                if seen.insert((to, depth)) {
+                    todo.push_back((to, depth));
+                }
+            }
+        }
+        None
+    }
+
+    /// Things worth telling the user that do not stop the workflow running.
+    pub fn warnings(&self) -> Vec<String> {
+        self.blocks
+            .iter()
+            .filter(|b| b.kind == "split" && self.gather_for(&b.id).is_none())
+            .map(|b| {
+                format!(
+                    "block `{}`: split has no merge in gather mode after it, so its child jobs are not joined",
+                    b.id
+                )
+            })
+            .collect()
     }
 
     fn endpoint(

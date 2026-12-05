@@ -2,14 +2,14 @@
 //! Covers T6 (one job per block per `step`, delivery by move or copy) and T7
 //! (`run`: one tokio loop per block, up to `concurrency` jobs at once) and T8
 //! (`retry` with backoff, pause on error, `pause` / `resume`). T9: kill recovery.
-//! T14: `folder_watch`.
+//! T14: `folder_watch`. T13: `split` into child jobs, `merge` in gather mode.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,7 @@ use tokio::task::JoinSet;
 
 /// Text and json ports hold a value in `<port>/value.json`; every other port
 /// holds files, and a block sees the port directory as the path.
-const VALUE: &str = "value.json";
+pub(crate) const VALUE: &str = "value.json";
 
 /// How often `run` looks at the queues. A separate `ahw trigger` process
 /// only writes files, so polling is how the running engine sees them.
@@ -72,6 +72,14 @@ pub struct Engine {
     wf: Workflow,
     ctx: Context,
     _regs: Vec<Registration>,
+    /// Held while a finished job is handed on; see `deliver`.
+    delivery: Mutex<()>,
+}
+
+/// `state/gather/<merge>/<parent>.json`: how many child jobs the merge waits for.
+#[derive(Serialize, Deserialize)]
+struct Gather {
+    expected: u64,
 }
 
 impl Engine {
@@ -94,6 +102,7 @@ impl Engine {
             wf,
             ctx,
             _regs: Vec::new(),
+            delivery: Mutex::new(()),
         })
     }
 
@@ -422,6 +431,12 @@ impl Engine {
     /// data moved, earlier ones get a copy; unwired output stays in `out/`.
     /// Each step checks first, so running it again does not duplicate.
     fn deliver(&self, b: &Block, job: &str) -> Result<(), EngineError> {
+        // One delivery at a time: two children finishing together must not
+        // both find the gather complete and queue the parent twice.
+        let _one = self.delivery.lock().unwrap_or_else(PoisonError::into_inner);
+        if b.kind == "split" {
+            return self.fan_out(b, job);
+        }
         let mut reached = BTreeSet::new();
         for port in &b.outputs {
             let from = format!("{}.{}", b.id, port.name);
@@ -429,35 +444,125 @@ impl Engine {
             let wires: Vec<_> = self.wf.wires.iter().filter(|w| w.from == from).collect();
             for (i, w) in wires.iter().enumerate() {
                 let (to_block, to_port) = w.to.split_once('.').unwrap_or_default();
-                let inbox = self.workspace(to_block, job).join("in");
-                fs::create_dir_all(&inbox)?;
-                let dest = inbox.join(to_port);
-                if i + 1 < wires.len() {
-                    if src.exists() && !dest.exists() {
-                        copy_into(&src, &dest)?;
-                    }
-                } else if src.exists() {
-                    fs::rename(&src, &dest)?;
-                }
-                if dest.exists() {
-                    reached.insert(to_block);
-                }
+                let last = i + 1 == wires.len();
+                reached.extend(self.hand_over(&src, to_block, to_port, job, last)?);
             }
         }
-        for to_block in reached {
-            if self.inputs_ready(to_block, job) {
-                self.enqueue(to_block, job)?;
+        for (block, job) in reached {
+            if self.inputs_ready(&block, &job) {
+                self.enqueue(&block, &job)?;
             }
         }
         Ok(())
     }
 
+    /// A finished `split`: each item of its list becomes the child job
+    /// `<job>.<n>` (n from 1) at the blocks wired to it. Tells the gather merge
+    /// behind it how many children to wait for; with none, the parent goes
+    /// straight to that merge.
+    fn fan_out(&self, b: &Block, job: &str) -> Result<(), EngineError> {
+        let fail = |message: String| EngineError::Block {
+            block: b.id.clone(),
+            message,
+        };
+        let items = self.workspace(&b.id, job).join("items");
+        let count: u64 = fs::read_to_string(items.join("count"))?
+            .trim()
+            .parse()
+            .map_err(|_| fail("the split left no item count".into()))?;
+        let gather = self.wf.gather_for(&b.id).map(|m| m.id.as_str());
+        if let Some(m) = gather {
+            let dir = self.dir.join("state/gather").join(m);
+            fs::create_dir_all(&dir)?;
+            let state = serde_json::to_vec(&Gather { expected: count })?;
+            write_atomic(&dir.join(format!("{job}.json")), &state)?;
+        }
+        let wires: Vec<_> = (self.wf.wires.iter())
+            .filter(|w| {
+                b.outputs
+                    .iter()
+                    .any(|p| w.from == format!("{}.{}", b.id, p.name))
+            })
+            .collect();
+        for n in 1..=count {
+            let child = format!("{job}.{n}");
+            let src = items.join(n.to_string());
+            let mut reached = BTreeSet::new();
+            for (i, w) in wires.iter().enumerate() {
+                let (to_block, to_port) = w.to.split_once('.').unwrap_or_default();
+                let last = i + 1 == wires.len();
+                reached.extend(self.hand_over(&src, to_block, to_port, &child, last)?);
+            }
+            for (block, job) in reached {
+                if self.inputs_ready(&block, &job) {
+                    self.enqueue(&block, &job)?;
+                }
+            }
+        }
+        if let (0, Some(m)) = (count, gather) {
+            self.enqueue(m, job)?;
+        }
+        Ok(())
+    }
+
+    /// Puts `src` where `to_block` expects `job`'s data for `to_port`: moved
+    /// when `last`, else copied. A child job reaching a gather merge is filed
+    /// under its parent. Returns the block and job to queue, if data arrived.
+    fn hand_over(
+        &self,
+        src: &Path,
+        to_block: &str,
+        to_port: &str,
+        job: &str,
+        last: bool,
+    ) -> Result<Option<(String, String)>, EngineError> {
+        let gather = self
+            .wf
+            .blocks
+            .iter()
+            .any(|b| b.id == to_block && b.is_gather_merge());
+        let (dest, to_job) = match job.rsplit_once('.') {
+            Some((parent, n)) if gather => (
+                self.workspace(to_block, parent).join("gather").join(n),
+                parent,
+            ),
+            _ => (self.workspace(to_block, job).join("in").join(to_port), job),
+        };
+        if let Some(dir) = dest.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        if !last {
+            if src.exists() && !dest.exists() {
+                copy_into(src, &dest)?;
+            }
+        } else if src.exists() {
+            fs::rename(src, &dest)?;
+        }
+        Ok(dest
+            .exists()
+            .then(|| (to_block.to_owned(), to_job.to_owned())))
+    }
+
     /// A branch-mode `merge` waits until every input port holds data for the
-    /// job; every other block runs on whatever arrived.
+    /// job, a gather-mode one until every child job has delivered; every
+    /// other block runs on whatever arrived.
     fn inputs_ready(&self, block: &str, job: &str) -> bool {
         let Some(b) = self.wf.blocks.iter().find(|b| b.id == block) else {
             return true;
         };
+        if b.is_gather_merge() {
+            let file = self
+                .dir
+                .join("state/gather")
+                .join(block)
+                .join(format!("{job}.json"));
+            let expected = fs::read(file)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Gather>(&bytes).ok());
+            let have = fs::read_dir(self.workspace(block, job).join("gather"))
+                .map_or(0, |d| d.count() as u64);
+            return expected.is_some_and(|g| have >= g.expected);
+        }
         let mode = b.config.get("mode").and_then(Value::as_str);
         if b.kind != "merge" || mode.unwrap_or("branch") != "branch" {
             return true;
