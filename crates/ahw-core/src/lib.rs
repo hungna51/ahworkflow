@@ -5,6 +5,7 @@
 pub mod context;
 pub mod events;
 pub mod model;
+pub mod registry;
 pub mod store;
 pub mod types;
 
