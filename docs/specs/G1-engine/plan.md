@@ -68,7 +68,7 @@ Tokio, mỗi khối một vòng lặp lấy việc từ hàng đợi của nó; 
 
 ## 7. Dòng lệnh
 
-`ahw run <wf>` chạy engine ở tiền cảnh tới khi Ctrl+C (bật theo dõi thư mục). `ahw trigger`, `pause`, `resume`, `step`, `job`, `validate` thao tác trên thư mục workflow; nếu engine đang chạy thì nó thấy thay đổi qua theo dõi thư mục `state/`.
+`ahw run <wf>` chạy engine ở tiền cảnh tới khi Ctrl+C (bật theo dõi thư mục). `ahw trigger`, `pause`, `resume`, `step`, `job`, `validate` thao tác trên thư mục workflow; nếu engine đang chạy thì nó thấy thay đổi ở `state/`. Chốt ở T7: mỗi vòng lặp khối quét hàng đợi của mình mỗi 50 ms (không dùng `notify`, tránh lệch giữa các hệ điều hành; `notify` chỉ dùng cho `folder_watch`, T14).
 
 ## 8. Thư viện thêm vào
 
