@@ -182,7 +182,7 @@ impl Edit {
 }
 
 /// The block part of a `<block>.<port>` endpoint.
-fn block_of(endpoint: &str) -> &str {
+pub(crate) fn block_of(endpoint: &str) -> &str {
     endpoint.split_once('.').map_or(endpoint, |(b, _)| b)
 }
 

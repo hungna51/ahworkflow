@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::change::{Change, ChangeError, Edit};
 use crate::context::Context;
 use crate::events::{Event, EventKind};
+use crate::guard;
 use crate::history::History;
 use crate::model::{Block, ModelError, Port, Position, Wire, Workflow};
 use crate::registry::{self, BlockType, ConfigField, FieldError};
@@ -72,6 +73,9 @@ pub enum CommandError {
     Model(#[from] ModelError),
     #[error(transparent)]
     Config(#[from] FieldError),
+    /// A removed block or wire is still needed by unfinished jobs.
+    #[error("{jobs} unfinished job(s) still need block(s) `{}`", .blocks.join("`, `"))]
+    JobsPending { blocks: Vec<String>, jobs: usize },
     #[error("cannot write workflow.json: {0}")]
     Io(#[from] io::Error),
 }
@@ -153,6 +157,9 @@ impl Editor {
             StoreError::Locked(_) => CommandError::LockedElsewhere,
             StoreError::Io(e) => CommandError::Io(e),
         })?;
+        if let Some((blocks, jobs)) = guard::check(&self.dir, &self.wf, &edits)? {
+            return Err(CommandError::JobsPending { blocks, jobs });
+        }
         let mut next = self.wf.clone();
         next.revision += 1;
         let changes = (edits.into_iter())
