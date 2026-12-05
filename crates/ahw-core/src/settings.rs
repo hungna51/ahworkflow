@@ -56,9 +56,12 @@ pub struct Settings {
     pub window: Option<WindowState>,
     /// Open workflow tabs, by workflow folder name, in tab order.
     pub open_tabs: Vec<String>,
+    /// Width in px of the right-hand Inspector; the app keeps it within its own limits.
+    pub inspector_width: u32,
 }
 
 pub const DEFAULT_ACCENT: &str = "blue";
+pub const DEFAULT_INSPECTOR_WIDTH: u32 = 360;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -68,6 +71,7 @@ impl Default for Settings {
             grid: true,
             window: None,
             open_tabs: Vec::new(),
+            inspector_width: DEFAULT_INSPECTOR_WIDTH,
         }
     }
 }

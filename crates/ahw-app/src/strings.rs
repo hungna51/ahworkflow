@@ -78,6 +78,18 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("palette.output", "Đầu ra"),
     ("palette.plugin_error", "Không nạp được plugin:"),
     ("canvas.add_error", "Không thêm được khối:"),
+    ("canvas.rename_error", "Không đổi được tên khối:"),
+    ("inspector.label", "Chi tiết khối"),
+    (
+        "inspector.empty",
+        "Chọn một khối trên canvas để xem chi tiết",
+    ),
+    ("inspector.title", "Tên hiển thị"),
+    ("inspector.description", "Mô tả"),
+    ("inspector.no_description", "Chưa có mô tả"),
+    ("inspector.kind", "Loại"),
+    ("inspector.id", "Mã"),
+    ("inspector.resize", "Kéo để đổi độ rộng Inspector"),
 ];
 
 /// Looks a string up by key. A missing key returns the key itself so the bug is visible on screen.
