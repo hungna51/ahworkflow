@@ -146,6 +146,7 @@ pub fn DialogBox(
         Dialog::Rename { error, .. } => (t("rename.title"), t("rename.ok"), error),
         Dialog::Delete { error, .. } => (t("delete.title"), t("delete.ok"), error),
     };
+    let is_delete = matches!(dialog, Dialog::Delete { .. });
     rsx! {
         div { class: "fixed inset-0 z-50 flex items-center justify-center bg-black/40",
             div {
@@ -154,6 +155,7 @@ pub fn DialogBox(
                 "aria-modal": "true",
                 "aria-labelledby": "dialog-title",
                 "data-role": "dialog",
+                onkeydown: move |e| if e.key() == Key::Escape { on_answer.call(false) },
                 h2 { id: "dialog-title", class: "mb-3 font-semibold", {title} }
                 match &dialog {
                     Dialog::Delete { name, .. } => rsx! {
@@ -183,6 +185,12 @@ pub fn DialogBox(
                         class: "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]",
                         r#type: "button",
                         "data-role": "dialog-cancel",
+                        // Delete has no field: focus Cancel so the keyboard starts inside the dialog.
+                        onmounted: move |e| async move {
+                            if is_delete {
+                                let _ = e.set_focus(true).await;
+                            }
+                        },
                         onclick: move |_| on_answer.call(false),
                         {t("dialog.cancel")}
                     }

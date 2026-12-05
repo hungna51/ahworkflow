@@ -58,7 +58,7 @@ impl Tabs {
 }
 
 /// Opens `dir` in the system file manager.
-fn open_folder(dir: &Path) {
+pub fn open_folder(dir: &Path) {
     let program = if cfg!(windows) {
         "explorer"
     } else if cfg!(target_os = "macos") {
@@ -109,13 +109,13 @@ pub fn WorkflowList(
                             title: t("list.rename"),
                             "aria-label": format!("{} {}", t("list.rename"), e.name),
                             onclick: move |_| on_rename.call(for_rename.clone()),
-                            "✎"
+                            svg { width: "14", height: "14", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", "aria-hidden": "true", path { d: "M12 20h9" } path { d: "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" } }
                         }
                         button { class: small, r#type: "button", "data-role": "delete-workflow",
                             title: t("list.delete"),
                             "aria-label": format!("{} {}", t("list.delete"), e.name),
                             onclick: move |_| on_delete.call(for_delete.clone()),
-                            "🗑"
+                            svg { width: "14", height: "14", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", "aria-hidden": "true", path { d: "M3 6h18" } path { d: "M8 6V4h8v2" } path { d: "M19 6l-1 14H6L5 6" } }
                         }
                     }
                 }

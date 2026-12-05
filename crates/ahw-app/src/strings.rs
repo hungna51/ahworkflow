@@ -44,6 +44,23 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("import.title", "Chọn thư mục có workflow.json"),
     ("import.renamed", "Tên đã có, workflow được nhập với tên"),
     ("notice.close", "Đóng thông báo"),
+    ("settings.title", "Cài đặt"),
+    ("settings.pages", "Trang cài đặt"),
+    ("settings.appearance", "Giao diện"),
+    ("settings.storage", "Lưu trữ"),
+    ("settings.undo", "Hoàn tác"),
+    ("settings.theme", "Sáng tối"),
+    ("theme.dark", "Tối"),
+    ("theme.light", "Sáng"),
+    ("settings.accent", "Màu nhấn"),
+    ("accent.blue", "Xanh dương"),
+    ("accent.teal", "Xanh ngọc"),
+    ("accent.indigo", "Chàm"),
+    ("accent.purple", "Tím"),
+    ("accent.pink", "Hồng"),
+    ("settings.grid", "Hiện lưới canvas"),
+    ("storage.data_dir", "Thư mục dữ liệu"),
+    ("storage.open", "Mở thư mục"),
 ];
 
 /// Looks a string up by key. A missing key returns the key itself so the bug is visible on screen.

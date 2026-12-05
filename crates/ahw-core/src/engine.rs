@@ -117,6 +117,40 @@ impl Engine {
         if !self.wf.blocks.iter().any(|b| b.id == block) {
             return Err(EngineError::UnknownBlock(block.to_owned()));
         }
+        self.new_job(block, text, file.as_slice())
+    }
+
+    /// Creates jobs at `block` from a text and any number of files, as the
+    /// block's `files_per_job` says: `each` (default) one job per file, each
+    /// with the text; `all` one job with every file. No file: one job.
+    pub fn trigger_files(
+        &self,
+        block: &str,
+        text: Option<&str>,
+        files: &[&Path],
+    ) -> Result<Vec<String>, EngineError> {
+        let b = self
+            .wf
+            .blocks
+            .iter()
+            .find(|b| b.id == block)
+            .ok_or_else(|| EngineError::UnknownBlock(block.to_owned()))?;
+        let all = self.config(b)?.get("files_per_job").and_then(Value::as_str) == Some("all");
+        if all || files.is_empty() {
+            return Ok(vec![self.new_job(block, text, files)?]);
+        }
+        files
+            .iter()
+            .map(|f| self.new_job(block, text, std::slice::from_ref(f)))
+            .collect()
+    }
+
+    fn new_job(
+        &self,
+        block: &str,
+        text: Option<&str>,
+        files: &[&Path],
+    ) -> Result<String, EngineError> {
         let job = ulid::Ulid::generate().to_string();
         let inbox = self.workspace(block, &job).join("in");
         fs::create_dir_all(&inbox)?;
@@ -124,7 +158,7 @@ impl Engine {
             fs::create_dir_all(inbox.join("text"))?;
             write_atomic(&inbox.join("text").join(VALUE), &serde_json::to_vec(t)?)?;
         }
-        if let Some(f) = file {
+        for f in files {
             copy_into(f, &inbox.join("file"))?;
         }
         self.enqueue(block, &job)?;

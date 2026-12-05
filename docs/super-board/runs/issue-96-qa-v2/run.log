@@ -1,0 +1,6 @@
+start: 1 window(s): AHWorkflow
+after Ctrl+, #1: 2 window(s): Cài đặt | AHWorkflow
+after Ctrl+, #2: 2 window(s); settings in front: True
+after closing Settings: 1 window(s): AHWorkflow
+after Ctrl+, #3 (reopen): 2 window(s): Cài đặt | AHWorkflow
+after closing main: process exited=True, windows left=0
