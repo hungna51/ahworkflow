@@ -17,6 +17,10 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("error.reason", "Lý do"),
     ("error.path", "Đường dẫn"),
     ("error.open_folder", "Mở thư mục"),
+    ("settings.title", "Cài đặt"),
+    ("settings.pages", "Trang cài đặt"),
+    ("settings.appearance", "Giao diện"),
+    ("settings.storage", "Lưu trữ"),
 ];
 
 /// Looks a string up by key. A missing key returns the key itself so the bug is visible on screen.

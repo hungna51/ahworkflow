@@ -13,7 +13,7 @@ pub fn theme_name(theme: Theme) -> &'static str {
     }
 }
 
-fn theme_class(theme: Theme) -> &'static str {
+pub fn theme_class(theme: Theme) -> &'static str {
     match theme {
         Theme::Dark => "theme-dark",
         Theme::Light => "theme-light",
