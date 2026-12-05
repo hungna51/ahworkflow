@@ -1,3 +1,4 @@
+mod canvas;
 mod shell;
 mod state;
 mod strings;
