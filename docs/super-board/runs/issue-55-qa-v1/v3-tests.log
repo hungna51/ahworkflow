@@ -1,0 +1,99 @@
+   Compiling windows-link v0.2.1
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling serde_core v1.0.229
+   Compiling cfg-if v1.0.5
+   Compiling autocfg v1.5.1
+   Compiling memchr v2.8.3
+   Compiling getrandom v0.4.3
+   Compiling rand_core v0.10.1
+   Compiling parking_lot_core v0.9.12
+   Compiling serde v1.0.229
+   Compiling siphasher v1.0.4
+   Compiling windows-sys v0.61.2
+   Compiling smallvec v1.16.6
+   Compiling scopeguard v1.2.0
+   Compiling phf_shared v0.12.1
+   Compiling lock_api v0.4.14
+   Compiling num-traits v0.2.19
+   Compiling aho-corasick v1.1.5
+   Compiling once_cell v1.21.4
+   Compiling libc v0.2.191
+   Compiling byteorder v1.5.1
+   Compiling chrono-tz v0.10.4
+   Compiling cpufeatures v0.3.1
+   Compiling zmij v1.0.23
+   Compiling thiserror v2.0.21
+   Compiling regex-syntax v0.8.12
+   Compiling winapi-util v0.1.11
+   Compiling syn v3.0.10
+   Compiling bit-vec v0.10.2
+   Compiling same-file v1.0.6
+   Compiling bit-set v0.11.1
+   Compiling chacha20 v0.10.2
+   Compiling parking_lot v0.12.5
+   Compiling murmur3 v0.4.1
+   Compiling phf v0.12.1
+   Compiling typed-arena v2.0.2
+   Compiling winnow v1.0.5
+   Compiling serde_json v1.0.154
+   Compiling minimal-lexical v0.2.1
+   Compiling notify v9.0.0
+   Compiling uuid v1.29.3
+   Compiling lazy_static v1.5.1
+   Compiling bitflags v2.13.2
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling nom v7.1.3
+   Compiling regex-automata v0.4.19
+   Compiling notify-types v2.3.1
+   Compiling rand v0.10.4
+   Compiling walkdir v2.5.1
+   Compiling antlr4rust v0.6.0
+   Compiling serde_spanned v1.1.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling xxhash-rust v0.8.21
+   Compiling base64 v0.22.1
+   Compiling log v0.4.35
+   Compiling pastey v0.2.3
+   Compiling itoa v1.0.19
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling pin-project-lite v0.2.19
+   Compiling toml v1.2.3+spec-1.1.0
+   Compiling tokio v1.54.1
+   Compiling ulid v3.0.0
+   Compiling fastrand v2.5.0
+   Compiling regex v1.13.2
+   Compiling tempfile v3.27.0
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.21
+   Compiling chrono v0.4.45
+   Compiling cel v0.16.1
+   Compiling ahw-core v0.0.1 (D:\dev\ahworkflow\.claude\worktrees\issue-55-qa\crates\ahw-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 11s
+     Running tests\v3_labels_files_per_job.rs (target\debug\build\ahw-core/7e146ff1ebf5113c\out\v3_labels_files_per_job-7e146ff1ebf5113c.exe)
+
+running 7 tests
+test v3_01_builtins_and_test_plugin_have_vietnamese_labels_and_kinds ... ok
+test v3_unknown_block_is_rejected ... ok
+test v3_02_manual_input_has_files_per_job_each_or_all_default_each ... ok
+test v3_01_every_kind_accepts_its_own_default ... FAILED
+test v3_05_text_only_makes_one_job_like_g1 ... ok
+test v3_04_three_files_all_makes_one_job_with_every_file ... ok
+test v3_03_three_files_each_makes_three_jobs_one_file_each_same_text ... ok
+
+failures:
+
+---- v3_01_every_kind_accepts_its_own_default stdout ----
+
+thread 'v3_01_every_kind_accepts_its_own_default' (49048) panicked at crates\ahw-core\tests\v3_labels_files_per_job.rs:75:17:
+test_echo.command: kind Text rejects its default ["D:\\dev\\ahworkflow\\.claude\\worktrees\\issue-55-qa\\target\\debug\\ahw-test-plugin.exe"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    v3_01_every_kind_accepts_its_own_default
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+
+error: test failed, to rerun pass `-p ahw-core --test v3_labels_files_per_job`
