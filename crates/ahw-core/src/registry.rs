@@ -163,6 +163,16 @@ fn runner(kind: &'static str) -> Runner {
                 .map_err(|e| format!("cannot write to {dir}: {e}"))?;
             Ok(Map::new())
         }),
+        "merge" => Arc::new(|input| {
+            // Branch mode: the engine ran this job because every port has data.
+            match input.config.get("mode").and_then(Value::as_str) {
+                Some("branch") => Ok(Map::from_iter([(
+                    "out".to_owned(),
+                    Value::Object(input.inputs.clone()),
+                )])),
+                _ => Err("merge mode `gather` is not implemented yet".to_owned()),
+            }
+        }),
         _ => Arc::new(move |_| Err(format!("block type `{kind}` is not implemented yet"))),
     }
 }

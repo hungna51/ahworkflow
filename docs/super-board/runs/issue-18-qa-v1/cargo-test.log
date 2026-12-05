@@ -1,0 +1,81 @@
+     Running unittests src\main.rs (target\debug\build\ahw-app/0184c37afa76b884\out\ahw_app-0184c37afa76b884.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\lib.rs (target\debug\build\ahw-core/c0fdb4b8ab4a5b86\out\ahw_core-c0fdb4b8ab4a5b86.exe)
+test context::tests::dropping_listener_that_owns_a_registration_does_not_deadlock ... ok
+test context::tests::replacing_provider_that_owns_a_registration_does_not_deadlock ... ok
+test context::tests::dropping_service_that_owns_a_registration_does_not_deadlock ... ok
+test tests::schema_version_starts_at_one ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\bin\ahw.rs (target\debug\build\ahw-core/d3f2183f8639b2ed\out\ahw-d3f2183f8639b2ed.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\bin\ahw-test-plugin.rs (target\debug\build\ahw-core/3ca94f20b704124e\out\ahw_test_plugin-3ca94f20b704124e.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\registry_qa.rs (target\debug\build\ahw-core/7118b1b93ba3808b\out\registry_qa-7118b1b93ba3808b.exe)
+test kind_can_register_again_after_drop ... ok
+test test_plugin_unknown_mode_fails ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests\registry_test_plugin.rs (target\debug\build\ahw-core/e2b5712fba293d7e\out\registry_test_plugin-e2b5712fba293d7e.exe)
+test builtins_are_listed_with_ports_and_config ... ok
+test duplicate_kind_is_rejected_and_keeps_the_first ... ok
+test plugin_type_registers_like_a_builtin_and_unregisters_on_drop ... ok
+test test_plugin_echoes_inputs_as_outputs ... ok
+test test_plugin_garbage_is_not_json ... ok
+test test_plugin_fails_n_times_then_passes ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests\store_queue.rs (target\debug\build\ahw-core/b6b1b02839cf0531\out\store_queue-b6b1b02839cf0531.exe)
+test t3_01_atomic_write_never_leaves_partial_file ... ok
+test t3_04_second_engine_gets_lock_error_and_leaves_queue_alone ... ok
+test t3_02_queue_keeps_push_order_across_reopen ... ok
+test t3_03_take_moves_to_inflight_and_return_goes_to_front ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests\store_queue_qa.rs (target\debug\build\ahw-core/d3e886cedeb9533c\out\store_queue_qa-d3e886cedeb9533c.exe)
+test job_id_with_underscore_round_trips ... ok
+test return_below_seq_zero_stays_in_front_across_reopen ... ok
+test queue_order_is_numeric_past_ten_jobs ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests\t12_merge_branch.rs (target\debug\build\ahw-core/a4e4a6316835556d\out\t12_merge_branch-a4e4a6316835556d.exe)
+test t12_02_result_holds_each_port_under_its_own_name ... ok
+test t12_01_merge_waits_for_every_port ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+     Running tests\t12_merge_branch_qa.rs (target\debug\build\ahw-core/24bbcf6a4b98bf23\out\t12_merge_branch_qa-24bbcf6a4b98bf23.exe)
+test merge_without_mode_defaults_to_branch_and_waits ... ok
+test other_block_kind_runs_on_partial_input ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests\t2_model.rs (target\debug\build\ahw-core/762db096102e3789\out\t2_model-762db096102e3789.exe)
+test t2_03_cycle_rejected_naming_blocks ... ok
+test t2_03_cycle_lists_only_blocks_in_the_loop ... ok
+test t2_01_valid_workflow_loads_faithfully ... ok
+test t2_02_wrong_type_wire_rejected ... ok
+test t2_04_missing_block_or_port_rejected_naming_it ... ok
+test t2_05_schema_version_newer_rejected_equal_accepted ... ok
+test t2_06_cli_validate_exit_codes ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests\t2_model_qa.rs (target\debug\build\ahw-core/65a0eae24d92a55b\out\t2_model_qa-65a0eae24d92a55b.exe)
+test self_loop_is_a_cycle_of_one_block ... ok
+test unknown_source_block_or_input_used_as_source_rejected ... ok
+test cli_reports_malformed_json_and_missing_file ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests\t4_events_context.rs (target\debug\build\ahw-core/b6ab7bb83c6aa432\out\t4_events_context-b6ab7bb83c6aa432.exe)
+test t4_01_event_reaches_every_listener ... ok
+test t4_03_dropping_registration_removes_listener_and_service ... ok
+test listener_may_drop_its_own_registration_while_handling ... ok
+test dropping_a_replaced_provider_keeps_the_new_one ... ok
+test t4_02_job_events_append_to_jsonl_with_time ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests\t6_engine.rs (target\debug\build\ahw-core/3f03af54a4149467\out\t6_engine-3f03af54a4149467.exe)
+test t6_01_trigger_queues_a_job_and_prints_its_id ... ok
+test t6_04_unwired_output_stays_in_the_producing_block ... ok
+test t6_02_wired_output_is_moved ... ok
+test t6_07_nothing_is_deleted_after_the_job_finishes ... ok
+test t6_03_output_wired_to_two_blocks_is_copied_to_both ... ok
+test t6_05_write_files_copies_bytes_exactly ... ok
+test t6_06_step_runs_exactly_one_job_per_block ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+     Running tests\types_can_connect.rs (target\debug\build\ahw-core/905f55c370777005\out\types_can_connect-905f55c370777005.exe)
+test t1_03_reverse_and_unrelated_rejected ... ok
+test t1_04_unknown_parent_rejected ... ok
+test qa_grandchild_connects_transitively_and_duplicate_rejected ... ok
+test t1_02_child_connects_to_parent ... ok
+test t1_01_same_type_connects ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

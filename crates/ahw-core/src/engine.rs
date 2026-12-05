@@ -1,10 +1,14 @@
 //! Engine: moves jobs through the blocks of one workflow (plan.md section 3).
-//! Covers T6: one job per block per `step`, delivery by move or copy. The
-//! continuous loop, retries, pause and kill recovery come with T7-T9.
+//! Covers T6 (one job per block per `step`, delivery by move or copy) and T7
+//! (`run`: one tokio loop per block, up to `concurrency` jobs at once).
+//! Retries, resume and kill recovery come with T8-T9.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use serde_json::{Map, Value};
 
@@ -14,10 +18,15 @@ use crate::model::{Block, ModelError, Workflow};
 use crate::registry::{self, DuplicateKind, RunInput};
 use crate::store::{EngineLock, Queue, StoreError, copy_into, write_atomic};
 use crate::types::PortTypes;
+use tokio::task::JoinSet;
 
 /// Text and json ports hold a value in `<port>/value.json`; every other port
 /// holds files, and a block sees the port directory as the path.
 const VALUE: &str = "value.json";
+
+/// How often `run` looks at the queues. A separate `ahw trigger` process
+/// only writes files, so polling is how the running engine sees them.
+const POLL: Duration = Duration::from_millis(50);
 
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -107,22 +116,80 @@ impl Engine {
         Ok(ready.len())
     }
 
+    /// Runs until `stop` is set: every block works its own queue, up to its
+    /// `concurrency` jobs at once, and never waits for another block. Holds
+    /// the engine lock while running.
+    pub async fn run(self: Arc<Self>, stop: Arc<AtomicBool>) -> Result<(), EngineError> {
+        let _lock = EngineLock::acquire(&self.dir)?;
+        let mut loops = JoinSet::new();
+        for b in &self.wf.blocks {
+            loops.spawn(Arc::clone(&self).block_loop(b.clone(), Arc::clone(&stop)));
+        }
+        while let Some(done) = loops.join_next().await {
+            done.expect("block loop panicked")?;
+        }
+        Ok(())
+    }
+
+    async fn block_loop(
+        self: Arc<Self>,
+        b: Block,
+        stop: Arc<AtomicBool>,
+    ) -> Result<(), EngineError> {
+        let q = self.queue(&b.id)?;
+        let limit = b
+            .config
+            .get("concurrency")
+            .and_then(Value::as_u64)
+            .map_or(1, |n| n.max(1) as usize);
+        let mut running = JoinSet::new();
+        let mut paused = false;
+        loop {
+            while !paused && !stop.load(Ordering::Relaxed) && running.len() < limit {
+                let Some((job, _)) = q.take()? else { break };
+                let (this, block, queue) = (Arc::clone(&self), b.clone(), q.clone());
+                running.spawn_blocking(move || {
+                    this.run_taken(&block, &queue, &job).map_err(|e| (job, e))
+                });
+            }
+            if running.is_empty() {
+                if paused || stop.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+                tokio::time::sleep(POLL).await;
+            } else if let Ok(Some(done)) = tokio::time::timeout(POLL, running.join_next()).await
+                && let Err((job, e)) = done.expect("job panicked")
+            {
+                // shortcut: the first error pauses the block with no retry;
+                // T8 adds retry, resume and `ahw pause`.
+                let error = e.to_string();
+                self.emit(&job, &b.id, EventKind::BlockPaused { error })?;
+                paused = true;
+            }
+        }
+    }
+
     fn run_job(&self, b: &Block) -> Result<(), EngineError> {
         let q = self.queue(&b.id)?;
         let Some((job, _)) = q.take()? else {
             return Ok(());
         };
-        self.emit(&job, &b.id, EventKind::Started)?;
-        if let Err(e) = self.execute(b, &job) {
-            // shortcut: no retry or pause yet, the job goes back and the error
+        self.run_taken(b, &q, &job)
+    }
+
+    /// Runs a job already taken from `q`; on error it goes back to the front.
+    fn run_taken(&self, b: &Block, q: &Queue, job: &str) -> Result<(), EngineError> {
+        self.emit(job, &b.id, EventKind::Started)?;
+        if let Err(e) = self.execute(b, job) {
+            // shortcut: no retry yet, the job goes back and the error
             // surfaces; T8 replaces this.
-            q.return_front(&job)?;
+            q.return_front(job)?;
             return Err(e);
         }
-        write_atomic(&self.workspace(&b.id, &job).join("done.json"), b"{}")?;
-        self.emit(&job, &b.id, EventKind::Finished)?;
-        self.deliver(b, &job)?;
-        q.complete(&job)?;
+        write_atomic(&self.workspace(&b.id, job).join("done.json"), b"{}")?;
+        self.emit(job, &b.id, EventKind::Finished)?;
+        self.deliver(b, job)?;
+        q.complete(job)?;
         Ok(())
     }
 
@@ -195,9 +262,25 @@ impl Engine {
             }
         }
         for to_block in reached {
-            self.enqueue(to_block, job)?;
+            if self.inputs_ready(to_block, job) {
+                self.enqueue(to_block, job)?;
+            }
         }
         Ok(())
+    }
+
+    /// A branch-mode `merge` waits until every input port holds data for the
+    /// job; every other block runs on whatever arrived.
+    fn inputs_ready(&self, block: &str, job: &str) -> bool {
+        let Some(b) = self.wf.blocks.iter().find(|b| b.id == block) else {
+            return true;
+        };
+        let mode = b.config.get("mode").and_then(Value::as_str);
+        if b.kind != "merge" || mode.unwrap_or("branch") != "branch" {
+            return true;
+        }
+        let inbox = self.workspace(block, job).join("in");
+        b.inputs.iter().all(|p| inbox.join(&p.name).exists())
     }
 
     fn enqueue(&self, block: &str, job: &str) -> Result<(), EngineError> {
