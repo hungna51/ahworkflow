@@ -84,6 +84,18 @@ fn v3_01_every_kind_accepts_its_own_default() {
     }
 }
 
+/// `command` is program plus args: a list of strings is text, a list with a
+/// number is not.
+#[test]
+fn v3_01_text_kind_takes_a_string_list_but_not_mixed() {
+    let ctx = Context::new();
+    let _regs = registry::register_builtins(&ctx).unwrap();
+    let process = registry::get(&ctx, "process").unwrap().fields();
+    let command = process.iter().find(|f| f.key == "command").unwrap();
+    assert!(command.validate(&json!(["prog", "--flag"])).is_ok());
+    assert!(command.validate(&json!(["prog", 1])).is_err());
+}
+
 #[test]
 fn v3_02_manual_input_has_files_per_job_each_or_all_default_each() {
     let ctx = Context::new();

@@ -282,6 +282,7 @@ pub enum PathKind {
 /// The input kind of a config field; decides the form control and the check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FieldKind {
+    /// A string, or a list of strings (a `command` with its args).
     Text,
     Number,
     Bool,
@@ -344,7 +345,14 @@ impl ConfigField {
         let ok = match &self.kind {
             FieldKind::Number => value.is_number(),
             FieldKind::Bool => value.is_boolean(),
-            FieldKind::Text | FieldKind::Path(_) => value.is_string(),
+            // A list of strings is text too: `command` is program plus args.
+            FieldKind::Text => {
+                value.is_string()
+                    || value
+                        .as_array()
+                        .is_some_and(|a| a.iter().all(Value::is_string))
+            }
+            FieldKind::Path(_) => value.is_string(),
             FieldKind::Choice(opts) => value.as_str().is_some_and(|s| opts.iter().any(|o| o == s)),
             FieldKind::Expr => return compile_expr(value).map(drop).map_err(|e| fail(&e)),
         };
