@@ -147,7 +147,7 @@ fn builtins() -> Vec<BlockType> {
     .collect()
 }
 
-// shortcut: the other built-in runners are stubs, each lands with its task.
+// Every built-in kind has a runner; the last arm only catches a kind this list lacks.
 fn runner(kind: &'static str) -> Runner {
     match kind {
         // A source block hands what the trigger gave it on, unchanged.
