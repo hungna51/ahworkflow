@@ -13,7 +13,9 @@ const USAGE: &str = "usage:
   ahw validate <workflow>
   ahw trigger <workflow> <block> [--text <text>] [--file <path>]
   ahw step <workflow>
-  ahw run <workflow>";
+  ahw run <workflow>
+  ahw pause <workflow> <block>
+  ahw resume <workflow> <block>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -42,6 +44,16 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
             .map(|n| println!("stepped {n} block(s)"))
             .map_err(|e| e.to_string()),
         [cmd, wf] if cmd == "run" => run_forever(Path::new(wf)),
+        [cmd, wf, block] if cmd == "pause" || cmd == "resume" => Engine::open(Path::new(wf))
+            .and_then(|e| {
+                if cmd == "pause" {
+                    e.pause(block)
+                } else {
+                    e.resume(block)
+                }
+            })
+            .map(|()| println!("{cmd}d: {block}"))
+            .map_err(|e| e.to_string()),
         [cmd, wf, block, opts @ ..] if cmd == "trigger" => {
             let (mut text, mut file) = (None, None);
             let mut opts = opts.iter();
