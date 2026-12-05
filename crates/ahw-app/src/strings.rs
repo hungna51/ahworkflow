@@ -3,8 +3,20 @@
 /// (key, Vietnamese text). Keys are unique and values are never empty (see tests).
 pub const STRINGS: &[(&str, &str)] = &[
     ("app.title", "AHWorkflow"),
+    ("bell.label", "Thông báo"),
+    ("nav.label", "Điều hướng chính"),
     ("nav.workflow", "Workflow"),
     ("workspace.empty", "Chưa mở workflow nào"),
+    ("workflow.list.label", "Danh sách workflow"),
+    ("tabs.label", "Workflow đang mở"),
+    ("tab.close", "Đóng tab"),
+    ("empty.title", "Chưa có workflow nào"),
+    ("empty.create", "Tạo workflow"),
+    ("empty.import", "Nhập từ thư mục"),
+    ("error.title", "Không mở được workflow"),
+    ("error.reason", "Lý do"),
+    ("error.path", "Đường dẫn"),
+    ("error.open_folder", "Mở thư mục"),
 ];
 
 /// Looks a string up by key. A missing key returns the key itself so the bug is visible on screen.

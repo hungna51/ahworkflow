@@ -94,7 +94,7 @@ fn builtins() -> Vec<BlockType> {
             "manual_input",
             vec![],
             vec![p("text", "text"), p("file", "file")],
-            json!({}),
+            json!({ "files_per_job": "each" }),
         ),
         (
             "folder_watch",
@@ -282,6 +282,7 @@ pub enum PathKind {
 /// The input kind of a config field; decides the form control and the check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FieldKind {
+    /// A string, or a list of strings (a `command` with its args).
     Text,
     Number,
     Bool,
@@ -344,7 +345,14 @@ impl ConfigField {
         let ok = match &self.kind {
             FieldKind::Number => value.is_number(),
             FieldKind::Bool => value.is_boolean(),
-            FieldKind::Text | FieldKind::Path(_) => value.is_string(),
+            // A list of strings is text too: `command` is program plus args.
+            FieldKind::Text => {
+                value.is_string()
+                    || value
+                        .as_array()
+                        .is_some_and(|a| a.iter().all(Value::is_string))
+            }
+            FieldKind::Path(_) => value.is_string(),
             FieldKind::Choice(opts) => value.as_str().is_some_and(|s| opts.iter().any(|o| o == s)),
             FieldKind::Expr => return compile_expr(value).map(drop).map_err(|e| fail(&e)),
         };
@@ -353,6 +361,76 @@ impl ConfigField {
         } else {
             Err(fail("has the wrong kind of value"))
         }
+    }
+}
+
+impl BlockType {
+    /// The type's config described for a form: each key's Vietnamese label,
+    /// help and kind, the type's value as default, and `null` as required.
+    pub fn fields(&self) -> Vec<ConfigField> {
+        self.config
+            .iter()
+            .map(|(key, default)| {
+                let (label, help, kind) = describe(key);
+                ConfigField {
+                    key: key.clone(),
+                    label: label.to_owned(),
+                    help: help.to_owned(),
+                    kind,
+                    default: default.clone(),
+                    required: default.is_null(),
+                }
+            })
+            .collect()
+    }
+}
+
+// shortcut: described by key, so every type (plugins too) shares one meaning
+// per key; store fields per type once a plugin declares its own.
+fn describe(key: &str) -> (&str, &str, FieldKind) {
+    let choice = |opts: &[&str]| FieldKind::Choice(opts.iter().map(|s| (*s).to_owned()).collect());
+    match key {
+        "files_per_job" => (
+            "Số file mỗi job",
+            "each: mỗi file một job; all: tất cả file cùng một job",
+            choice(&["each", "all"]),
+        ),
+        "path" => (
+            "Thư mục theo dõi",
+            "File mới trong thư mục này thành job",
+            FieldKind::Path(PathKind::Dir),
+        ),
+        "settle_ms" => (
+            "Chờ file ổn định (ms)",
+            "File không đổi trong khoảng này mới được nhận",
+            FieldKind::Number,
+        ),
+        "command" => (
+            "Lệnh chạy",
+            "Chương trình và tham số; nhận job qua stdin",
+            FieldKind::Text,
+        ),
+        "timeout_s" => (
+            "Thời gian tối đa (giây)",
+            "Chạy quá thời gian này thì khối báo lỗi",
+            FieldKind::Number,
+        ),
+        "expr" => (
+            "Biểu thức điều kiện",
+            "Biểu thức CEL trên `data` và `files`; đúng thì ra cổng true",
+            FieldKind::Expr,
+        ),
+        "mode" => (
+            "Cách gộp",
+            "branch: chờ đủ các cổng; gather: gom các job con",
+            choice(&["branch", "gather"]),
+        ),
+        "dir" => (
+            "Thư mục ghi ra",
+            "File vào khối được chép vào thư mục này",
+            FieldKind::Path(PathKind::Dir),
+        ),
+        _ => (key, "", FieldKind::Text),
     }
 }
 
