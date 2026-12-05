@@ -58,6 +58,7 @@ crates/ahw-app/
 - **Cửa sổ chính** đặt `set_min_inner_size(1000 x 640)`. Đóng cửa sổ chính thì đóng cả Cài đặt và dừng engine gọn: đặt cờ dừng, chờ `run` kết thúc, tối đa vài giây, rồi thoát.
 - **Cài đặt** đổi là ghi ngay và phát qua kênh `watch`; cửa sổ chính đổi theme tức thì.
 - **Chuông thông báo** giữ trong bộ nhớ. Trạng thái "tạm dừng vì lỗi" lấy lại từ `BlockState` trên đĩa khi mở lại ứng dụng, nên không mất khối đang lỗi.
+- **Bố cục lấp đầy chiều cao** (góp ý của chủ dự án về prototype, còn trống nhiều ở dưới canvas). Khung ứng dụng là cột flex cao đúng bằng cửa sổ; vùng làm việc `flex: 1` với `min-height: 0`; canvas giãn hết phần còn lại, Inspector cao bằng canvas. Chỉ có hai vùng cuộn: bên trong Inspector và bên trong bảng khối, không cuộn cả trang. Không đặt chiều cao cố định bằng pixel cho canvas. Kiểm ở 1000 x 640 và cửa sổ lớn (1920 x 1080) khi làm bước 9.
 - **Bàn phím.** `Ctrl+Z`, `Ctrl+Y`, `Ctrl+,`, Tab theo thứ tự hợp lý, viền focus nhìn thấy, tôn trọng `prefers-reduced-motion`.
 
 ## 5. Cách kiểm (bước 7 sẽ khóa)

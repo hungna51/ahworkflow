@@ -49,6 +49,7 @@ Những việc sau thuộc về G2 vì giao diện và Trợ lý (G5) cùng dự
 - Sửa workflow lúc đang chạy: job mới thấy bản mới, job cũ không bị ngắt (test tự động trong `ahw-core`).
 - Lớp lệnh chung có test tự động; giao diện chỉ gọi lớp này, không gọi thẳng engine.
 - Cửa sổ Cài đặt mở riêng, mở lại thì đưa lên trước.
+- **Bố cục lấp đầy chiều cao cửa sổ.** Canvas và Inspector kéo giãn tới đáy vùng làm việc ở mọi cỡ cửa sổ từ 1000 x 640 trở lên; không để vùng trống lớn bên dưới như prototype hiện tại (chủ dự án góp ý 2026-12-05). Phần có nội dung dài (nhật ký, danh sách job) cuộn bên trong khung của nó, không đẩy trang.
 - Chạy thử ở cả hai theme (tối, sáng) và cửa sổ 1000 x 640, theo `AGENTS.md` bước 9.
 - CI xanh.
 
