@@ -3,6 +3,8 @@
 /// (key, Vietnamese text). Keys are unique and values are never empty (see tests).
 pub const STRINGS: &[(&str, &str)] = &[
     ("app.title", "AHWorkflow"),
+    ("bell.label", "Thông báo"),
+    ("nav.label", "Điều hướng chính"),
     ("nav.workflow", "Workflow"),
     ("workspace.empty", "Chưa mở workflow nào"),
 ];
