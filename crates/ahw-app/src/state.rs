@@ -1,0 +1,194 @@
+//! Engine events to UI state: a reducer, and a bridge that batches every
+//! event that arrived during one frame into a single UI update.
+
+use std::time::Duration;
+
+use ahw_core::context::{Context, Registration};
+use ahw_core::engine::BlockState;
+use ahw_core::events::{Event, EventKind};
+use ahw_core::snapshot::BlockStatus;
+use tokio::sync::mpsc;
+
+/// One UI update at most per frame (60 Hz).
+pub const FRAME: Duration = Duration::from_millis(16);
+
+/// What the UI shows of the running workflow, kept current by [`UiState::apply`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UiState {
+    pub blocks: Vec<BlockStatus>,
+}
+
+impl UiState {
+    /// Folds one engine event in. A block not seen before is added at the end.
+    pub fn apply(&mut self, ev: &Event) {
+        let b = match self.blocks.iter().position(|b| b.id == ev.block) {
+            Some(i) => &mut self.blocks[i],
+            None => {
+                self.blocks.push(BlockStatus {
+                    id: ev.block.clone(),
+                    state: BlockState::Running,
+                    queued: 0,
+                    inflight: 0,
+                });
+                self.blocks.last_mut().expect("just pushed")
+            }
+        };
+        match &ev.kind {
+            EventKind::Queued => b.queued += 1,
+            EventKind::Started => {
+                b.queued = b.queued.saturating_sub(1);
+                b.inflight += 1;
+                b.state = BlockState::Running;
+            }
+            EventKind::Finished => b.inflight = b.inflight.saturating_sub(1),
+            // The failed job goes back to the front of the queue.
+            EventKind::BlockPaused { error } => {
+                b.inflight = b.inflight.saturating_sub(1);
+                b.queued += 1;
+                b.state = BlockState::PausedError {
+                    error: error.clone(),
+                };
+            }
+        }
+    }
+}
+
+/// Listens on a [`Context`] and queues its events for [`Bridge::run`].
+pub struct Bridge {
+    _listener: Registration,
+    rx: mpsc::UnboundedReceiver<Event>,
+}
+
+impl Bridge {
+    pub fn new(ctx: &Context) -> Self {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let listener = ctx.listen(move |ev| {
+            // The receiver is gone only when the UI closed; nothing to tell.
+            let _ = tx.send(ev.clone());
+        });
+        Self {
+            _listener: listener,
+            rx,
+        }
+    }
+
+    /// Waits for an event, folds in every event already queued, calls
+    /// `publish` once, then waits `frame` before the next batch. Returns when
+    /// the context is gone.
+    pub async fn run(
+        mut self,
+        mut state: UiState,
+        frame: Duration,
+        mut publish: impl FnMut(&UiState),
+    ) {
+        while let Some(ev) = self.rx.recv().await {
+            state.apply(&ev);
+            while let Ok(ev) = self.rx.try_recv() {
+                state.apply(&ev);
+            }
+            publish(&state);
+            tokio::time::sleep(frame).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use EventKind::*;
+
+    fn ev(block: &str, kind: EventKind) -> Event {
+        Event {
+            time_ms: 0,
+            job: "j".into(),
+            block: block.into(),
+            kind,
+        }
+    }
+
+    type Case<'a> = (
+        &'a str,
+        &'a [(&'a str, char)],
+        &'a [(&'a str, usize, usize, bool)],
+    );
+
+    /// Events are (block, Q|S|F|P), P pausing with error "x". Expected rows
+    /// are (block, queued, inflight, paused).
+    #[test]
+    fn v16_01_reducer_gives_the_ui_state_for_each_event_sequence() {
+        #[rustfmt::skip]
+        let cases: &[Case] = &[
+            ("no events", &[], &[]),
+            ("queued twice", &[("a", 'Q'), ("a", 'Q')], &[("a", 2, 0, false)]),
+            ("queued, started", &[("a", 'Q'), ("a", 'S')], &[("a", 0, 1, false)]),
+            ("full run", &[("a", 'Q'), ("a", 'S'), ("a", 'F')], &[("a", 0, 0, false)]),
+            ("error requeues, pauses", &[("a", 'Q'), ("a", 'S'), ("a", 'P')], &[("a", 1, 0, true)]),
+            ("start after pause runs", &[("a", 'Q'), ("a", 'S'), ("a", 'P'), ("a", 'S')], &[("a", 0, 1, false)]),
+            ("first-seen order", &[("b", 'Q'), ("a", 'Q'), ("b", 'S')], &[("b", 0, 1, false), ("a", 1, 0, false)]),
+            ("never below zero", &[("a", 'F'), ("a", 'S')], &[("a", 0, 1, false)]),
+        ];
+        for (name, events, want) in cases {
+            let mut s = UiState::default();
+            for (block, k) in *events {
+                let kind = match k {
+                    'Q' => Queued,
+                    'S' => Started,
+                    'F' => Finished,
+                    _ => BlockPaused { error: "x".into() },
+                };
+                s.apply(&ev(block, kind));
+            }
+            let want: Vec<_> = want
+                .iter()
+                .map(|&(id, queued, inflight, paused)| BlockStatus {
+                    id: id.into(),
+                    state: if paused {
+                        BlockState::PausedError { error: "x".into() }
+                    } else {
+                        BlockState::Running
+                    },
+                    queued,
+                    inflight,
+                })
+                .collect();
+            assert_eq!(s.blocks, want, "{name}");
+        }
+    }
+
+    #[test]
+    fn v16_02_a_frame_of_1000_events_is_one_update_with_the_last_event() {
+        let ctx = Context::new();
+        let bridge = Bridge::new(&ctx);
+        for _ in 0..999 {
+            ctx.emit(&ev("a", Queued));
+        }
+        ctx.emit(&ev(
+            "a",
+            BlockPaused {
+                error: "last".into(),
+            },
+        ));
+        drop(ctx);
+
+        let mut updates = Vec::new();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(bridge.run(UiState::default(), FRAME, |s| updates.push(s.clone())));
+
+        assert_eq!(
+            updates.len(),
+            1,
+            "1000 events in one frame must be one update"
+        );
+        let block = &updates[0].blocks[0];
+        assert_eq!(block.queued, 1000);
+        assert_eq!(
+            block.state,
+            BlockState::PausedError {
+                error: "last".into()
+            }
+        );
+    }
+}
