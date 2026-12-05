@@ -61,6 +61,16 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("settings.grid", "Hiện lưới canvas"),
     ("storage.data_dir", "Thư mục dữ liệu"),
     ("storage.open", "Mở thư mục"),
+    ("canvas.label", "Canvas workflow"),
+    ("canvas.fit", "Căn vừa khung"),
+    ("wire.label", "Dây"),
+    ("kind.manual_input", "Đầu vào"),
+    ("kind.folder_watch", "Theo dõi thư mục"),
+    ("kind.process", "Xử lý"),
+    ("kind.if", "Rẽ nhánh"),
+    ("kind.split", "Tách"),
+    ("kind.merge", "Gộp"),
+    ("kind.write_files", "Ghi file"),
 ];
 
 /// Looks a string up by key. A missing key returns the key itself so the bug is visible on screen.
@@ -69,6 +79,15 @@ pub fn t(key: &'static str) -> &'static str {
         .iter()
         .find(|(k, _)| *k == key)
         .map_or(key, |(_, v)| *v)
+}
+
+/// Vietnamese label of a block type; a type without one (a plugin) shows its own name.
+pub fn kind_label(kind: &str) -> String {
+    let key = format!("kind.{kind}");
+    STRINGS
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map_or_else(|| kind.to_owned(), |(_, v)| (*v).to_owned())
 }
 
 #[cfg(test)]

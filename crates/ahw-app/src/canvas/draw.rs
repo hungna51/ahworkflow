@@ -1,0 +1,679 @@
+//! SVG drawing of one workflow: grid, wires, blocks and ports, plus pan, zoom and fit (G2 V20).
+//!
+//! Everything is placed in screen space (`position * zoom + pan`), so the markup itself says
+//! where each block is.
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use ahw_core::catalog;
+use ahw_core::model::{Block, Port, Wire, Workflow};
+use ahw_core::settings::{self, View as SavedView};
+use dioxus::html::InteractionLocation;
+use dioxus::prelude::*;
+
+use super::geometry::{GRID, Point, Rect, Side, View, block_size, port_position, wire_curve};
+use crate::strings::{kind_label, t};
+
+/// Free space kept around the blocks when fitting the view.
+const FIT_MARGIN: f64 = 40.0;
+/// Wheel zoom: one 100px notch multiplies the zoom by this.
+const WHEEL_STEP: f64 = 1.1;
+
+/// One colour per port type: the five built-in types are fixed, a plugin type gets a stable
+/// colour made from its name.
+pub fn port_color(ty: &str) -> String {
+    match ty {
+        "text" => "#38bdf8".to_owned(),
+        "json" => "#fbbf24".to_owned(),
+        "file" => "#a78bfa".to_owned(),
+        "image" => "#f472b6".to_owned(),
+        "folder" => "#34d399".to_owned(),
+        _ => {
+            // FNV-1a, so the colour never changes between runs or versions of Rust.
+            let h = ty.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+                (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+            });
+            format!(
+                "hsl({} {}% {}%)",
+                h % 360,
+                60 + (h / 360) % 3 * 10,
+                50 + (h / 1080) % 3 * 8
+            )
+        }
+    }
+}
+
+/// The block's own title, or its type's label when it has none.
+fn display_name(b: &Block) -> String {
+    if b.title.is_empty() {
+        kind_label(&b.kind)
+    } else {
+        b.title.clone()
+    }
+}
+
+fn ellipsize(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_owned()
+    } else {
+        s.chars().take(max - 1).chain(['…']).collect()
+    }
+}
+
+fn origin(b: &Block) -> Point {
+    Point::new(b.position.x, b.position.y)
+}
+
+/// Where the port `<block>.<port>` sits in canvas coordinates; `None` for a dangling endpoint.
+fn endpoint(wf: &Workflow, end: &str, side: Side) -> Option<Point> {
+    let (block, port) = end.split_once('.')?;
+    let b = wf.blocks.iter().find(|b| b.id == block)?;
+    let ports = match side {
+        Side::Input => &b.inputs,
+        Side::Output => &b.outputs,
+    };
+    let i = ports.iter().position(|p| p.name == port)?;
+    Some(port_position(origin(b), side, i))
+}
+
+fn wire_d(wf: &Workflow, w: &Wire, view: View) -> Option<String> {
+    let c = wire_curve(
+        endpoint(wf, &w.from, Side::Output)?,
+        endpoint(wf, &w.to, Side::Input)?,
+    );
+    let [a, b, c2, d] = [c.start, c.c1, c.c2, c.end].map(|p| view.to_screen(p));
+    Some(format!(
+        "M{:.1} {:.1}C{:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",
+        a.x, a.y, b.x, b.y, c2.x, c2.y, d.x, d.y
+    ))
+}
+
+fn block_rects(wf: &Workflow) -> Vec<Rect> {
+    wf.blocks
+        .iter()
+        .map(|b| {
+            let (w, h) = block_size(b.inputs.len(), b.outputs.len());
+            Rect {
+                x: b.position.x,
+                y: b.position.y,
+                w,
+                h,
+            }
+        })
+        .collect()
+}
+
+/// Grid lines every `GRID` canvas pixels; at low zoom only every fifth line so it stays readable.
+fn grid_layer(view: View) -> Element {
+    let mut step = GRID * view.zoom;
+    if step < 6.0 {
+        step *= 5.0;
+    }
+    rsx! {
+        defs {
+            pattern {
+                id: "ahw-grid",
+                width: "{step:.2}",
+                height: "{step:.2}",
+                x: "{view.pan.x:.2}",
+                y: "{view.pan.y:.2}",
+                pattern_units: "userSpaceOnUse",
+                path {
+                    d: "M{step:.2} 0H0V{step:.2}",
+                    fill: "none",
+                    stroke_width: "1",
+                    style: "stroke:var(--grid-line)",
+                }
+            }
+        }
+        rect {
+            "data-role": "grid",
+            width: "100%",
+            height: "100%",
+            fill: "url(#ahw-grid)",
+            style: "pointer-events:none",
+        }
+    }
+}
+
+fn wire_mark(wf: &Workflow, w: &Wire, view: View) -> Element {
+    let Some(d) = wire_d(wf, w, view) else {
+        return rsx! {};
+    };
+    let stroke = if w.color.is_empty() {
+        "var(--text-muted)"
+    } else {
+        w.color.as_str()
+    };
+    let name = w.name();
+    rsx! {
+        path {
+            key: "{name}",
+            d,
+            fill: "none",
+            stroke_width: "2",
+            style: "stroke:{stroke}",
+            role: "img",
+            "aria-label": "{t(\"wire.label\")} {name}",
+            "data-role": "wire",
+            "data-wire": "{name}",
+        }
+    }
+}
+
+fn port_mark(block: &str, p: &Port, side: Side, i: usize) -> Element {
+    let at = port_position(Point::new(0.0, 0.0), side, i);
+    let (anchor, dx, name) = match side {
+        Side::Input => ("start", 10.0, "in"),
+        Side::Output => ("end", -10.0, "out"),
+    };
+    rsx! {
+        g { key: "{name}{p.name}", "aria-hidden": "true",
+            circle {
+                cx: "{at.x}",
+                cy: "{at.y}",
+                r: "5",
+                fill: "{port_color(&p.port_type)}",
+                style: "stroke:var(--surface)",
+                stroke_width: "1.5",
+                "data-role": "port",
+                "data-port": "{block}.{p.name}",
+                "data-side": name,
+                "data-port-type": "{p.port_type}",
+            }
+            text {
+                x: "{at.x + dx}",
+                y: "{at.y}",
+                text_anchor: anchor,
+                dominant_baseline: "central",
+                font_size: "11",
+                style: "fill:var(--text-muted)",
+                {ellipsize(&p.name, 9)}
+            }
+        }
+    }
+}
+
+fn block_card(b: &Block, view: View) -> Element {
+    let (w, h) = block_size(b.inputs.len(), b.outputs.len());
+    let at = view.to_screen(origin(b));
+    let name = display_name(b);
+    let kind = kind_label(&b.kind);
+    let label = if b.title.is_empty() {
+        name.clone()
+    } else {
+        format!("{name} ({kind})")
+    };
+    rsx! {
+        g {
+            key: "{b.id}",
+            role: "group",
+            "aria-label": "{label}",
+            "data-role": "block",
+            "data-block": "{b.id}",
+            transform: "translate({at.x:.2} {at.y:.2}) scale({view.zoom:.3})",
+            rect {
+                width: "{w}",
+                height: "{h}",
+                rx: "8",
+                stroke_width: "1",
+                style: "fill:var(--surface);stroke:var(--border-c)",
+            }
+            text {
+                x: "12",
+                y: "18",
+                font_size: "13",
+                font_weight: "600",
+                style: "fill:var(--text)",
+                {ellipsize(&name, 20)}
+            }
+            if !b.title.is_empty() {
+                text {
+                    x: "12",
+                    y: "32",
+                    font_size: "11",
+                    style: "fill:var(--text-muted)",
+                    {ellipsize(&kind, 24)}
+                }
+            }
+            {b.inputs.iter().enumerate().map(|(i, p)| port_mark(&b.id, p, Side::Input, i))}
+            {b.outputs.iter().enumerate().map(|(i, p)| port_mark(&b.id, p, Side::Output, i))}
+        }
+    }
+}
+
+/// The picture of `wf` seen through `view`: grid (when `grid`), then wires, then blocks.
+pub fn drawing(wf: &Workflow, view: View, grid: bool) -> Element {
+    rsx! {
+        if grid {
+            {grid_layer(view)}
+        }
+        g { "data-role": "wires", {wf.wires.iter().map(|w| wire_mark(wf, w, view))} }
+        g { "data-role": "blocks", {wf.blocks.iter().map(|b| block_card(b, view))} }
+    }
+}
+
+fn saved_view(dir: &Path) -> View {
+    settings::load_view(dir).map_or_else(
+        |_| View::default(),
+        |v| View::new(Point::new(v.pan_x, v.pan_y), v.zoom),
+    )
+}
+
+fn save_view(dir: &Path, v: View) {
+    let saved = SavedView {
+        pan_x: v.pan.x,
+        pan_y: v.pan.y,
+        zoom: v.zoom,
+    };
+    if let Err(e) = settings::save_view(dir, &saved) {
+        // shortcut: printed only, until the notification bell (V33) can show it.
+        eprintln!("view.json: {e}");
+    }
+}
+
+/// The canvas of the workflow in `dir`: drag the background to pan, wheel to zoom, a button to
+/// fit. The view is remembered in the workflow's `state/view.json`.
+#[component]
+pub fn WorkflowCanvas(dir: PathBuf, grid: bool) -> Element {
+    let path = use_signal(|| dir.clone());
+    let wf = use_signal(|| catalog::open(&dir).map_err(|e| e.to_string()));
+    let mut view = use_signal(|| saved_view(&dir));
+    let mut drag = use_signal(|| None::<(Point, Point)>);
+    let mut mounted = use_signal(|| None::<Rc<MountedData>>);
+
+    let wf = match &*wf.read() {
+        Ok(wf) => wf.clone(),
+        Err(e) => {
+            return rsx! {
+                p { class: "p-6 text-[var(--err)]", role: "alert", "data-role": "canvas-error", {e.as_str()} }
+            };
+        }
+    };
+    let rects = block_rects(&wf);
+
+    let begin_pan = move |e: PointerEvent| {
+        let c = e.client_coordinates();
+        drag.set(Some((Point::new(c.x, c.y), view().pan)));
+    };
+    let pan = move |e: PointerEvent| {
+        if let Some((from, pan0)) = drag() {
+            let c = e.client_coordinates();
+            view.write().pan = Point::new(pan0.x + c.x - from.x, pan0.y + c.y - from.y);
+        }
+    };
+    let end_pan = move |_: PointerEvent| {
+        if drag.take().is_some() {
+            save_view(&path.read(), view());
+        }
+    };
+    let zoom = move |e: WheelEvent| {
+        // The pixel delta; WebView2 reports pixels, so line and page units need no care here.
+        let factor = WHEEL_STEP.powf(-e.delta().strip_units().y / 100.0);
+        let c = e.client_coordinates();
+        let Some(m) = mounted() else { return };
+        spawn(async move {
+            if let Ok(r) = m.get_client_rect().await {
+                let next = view().zoom_at(Point::new(c.x - r.origin.x, c.y - r.origin.y), factor);
+                view.set(next);
+                save_view(&path.read(), next);
+            }
+        });
+    };
+    let fit = move |_| {
+        let Some(m) = mounted() else { return };
+        let rects = rects.clone();
+        spawn(async move {
+            if let Ok(r) = m.get_client_rect().await {
+                let next = View::fit(&rects, (r.width(), r.height()), FIT_MARGIN);
+                view.set(next);
+                save_view(&path.read(), next);
+            }
+        });
+    };
+
+    rsx! {
+        div {
+            class: "relative min-h-0 flex-1 overflow-hidden bg-[var(--bg)]",
+            "data-role": "canvas",
+            onmounted: move |e| mounted.set(Some(e.data())),
+            onwheel: zoom,
+            svg {
+                class: "h-full w-full",
+                role: "group",
+                "aria-label": t("canvas.label"),
+                style: "touch-action:none",
+                onpointermove: pan,
+                onpointerup: end_pan,
+                onpointerleave: end_pan,
+                rect {
+                    "data-role": "canvas-bg",
+                    width: "100%",
+                    height: "100%",
+                    fill: "transparent",
+                    style: "cursor:grab",
+                    onpointerdown: begin_pan,
+                }
+                {drawing(&wf, view(), grid)}
+            }
+            button {
+                class: "absolute bottom-3 right-3 rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm hover:bg-[var(--hover-bg)]",
+                r#type: "button",
+                "data-role": "fit",
+                onclick: fit,
+                {t("canvas.fit")}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::{BTreeSet, HashMap};
+
+    #[component]
+    fn Drawing(workflow: Workflow, view: View, grid: bool) -> Element {
+        rsx! { svg { {drawing(&workflow, view, grid)} } }
+    }
+
+    fn render<P: Clone + 'static>(app: fn(P) -> Element, props: P) -> String {
+        let mut dom = VirtualDom::new_with_props(app, props);
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    fn html(wf: &Workflow, view: View, grid: bool) -> String {
+        render(
+            Drawing,
+            DrawingProps {
+                workflow: wf.clone(),
+                view,
+                grid,
+            },
+        )
+    }
+
+    fn block_json(
+        id: &str,
+        kind: &str,
+        title: &str,
+        x: f64,
+        y: f64,
+        ins: &[&str],
+        outs: &[&str],
+    ) -> String {
+        let ports = |p: &[&str]| {
+            let list: Vec<_> = p
+                .iter()
+                .map(|s| {
+                    let (name, ty) = s.split_once(':').unwrap();
+                    format!(r#"{{"name":"{name}","type":"{ty}"}}"#)
+                })
+                .collect();
+            list.join(",")
+        };
+        format!(
+            r#"{{"id":"{id}","kind":"{kind}","title":"{title}","position":{{"x":{x},"y":{y}}},"inputs":[{}],"outputs":[{}]}}"#,
+            ports(ins),
+            ports(outs)
+        )
+    }
+
+    fn workflow(blocks: &[String], wires: &[(String, String)]) -> Workflow {
+        let wires: Vec<_> = wires
+            .iter()
+            .map(|(f, t)| format!(r#"{{"from":"{f}","to":"{t}"}}"#))
+            .collect();
+        Workflow::from_json(&format!(
+            r#"{{"schema_version":1,"blocks":[{}],"wires":[{}]}}"#,
+            blocks.join(","),
+            wires.join(",")
+        ))
+        .unwrap()
+    }
+
+    /// Opening tag of every element carrying `data-role="<role>"`.
+    fn tags<'a>(html: &'a str, role: &str) -> Vec<&'a str> {
+        let needle = format!("data-role=\"{role}\"");
+        html.match_indices(&needle)
+            .map(|(at, _)| {
+                let start = html[..at].rfind('<').unwrap();
+                &html[start..at + html[at..].find('>').unwrap()]
+            })
+            .collect()
+    }
+
+    fn attr<'a>(tag: &'a str, name: &str) -> &'a str {
+        let from = tag
+            .find(&format!(" {name}=\""))
+            .unwrap_or_else(|| panic!("no {name} in {tag}"))
+            + name.len()
+            + 3;
+        &tag[from..from + tag[from..].find('"').unwrap()]
+    }
+
+    fn two_blocks() -> Workflow {
+        workflow(
+            &[
+                block_json(
+                    "a",
+                    "manual_input",
+                    "Nhập đơn",
+                    30.0,
+                    50.0,
+                    &[],
+                    &["text:json", "file:file"],
+                ),
+                block_json("b", "process", "", 300.0, 80.0, &["in:json"], &["out:json"]),
+            ],
+            &[("a.text".into(), "b.in".into())],
+        )
+    }
+
+    #[test]
+    fn v20_01_each_block_is_a_named_element_and_each_wire_a_path() {
+        let h = html(&two_blocks(), View::default(), false);
+        let blocks = tags(&h, "block");
+        assert_eq!(blocks.len(), 2);
+        assert!(blocks.iter().all(|b| attr(b, "role") == "group"));
+        let (titled, plain) = (attr(blocks[0], "aria-label"), attr(blocks[1], "aria-label"));
+        assert!(
+            titled.contains("Nhập đơn") && titled.contains(&kind_label("manual_input")),
+            "{titled}"
+        );
+        assert_eq!(
+            plain,
+            kind_label("process"),
+            "no title: the type's label names it"
+        );
+        assert_eq!(h.matches("<path").count(), 1);
+        assert_eq!(tags(&h, "wire").len(), 1);
+    }
+
+    #[test]
+    fn v20_02_ports_carry_their_type_and_colour_follows_the_type() {
+        let wf = workflow(
+            &[block_json(
+                "a",
+                "x",
+                "",
+                0.0,
+                0.0,
+                &["a:text", "b:json", "c:file"],
+                &["d:text", "e:image", "f:folder", "g:my_type", "h:other_type"],
+            )],
+            &[],
+        );
+        let h = html(&wf, View::default(), false);
+        let ports = tags(&h, "port");
+        assert_eq!(ports.len(), 8);
+        let mut colours: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+        for p in &ports {
+            colours
+                .entry(attr(p, "data-port-type"))
+                .or_default()
+                .insert(attr(p, "fill"));
+        }
+        assert_eq!(colours.len(), 7);
+        assert!(
+            colours.values().all(|c| c.len() == 1),
+            "same type, same colour"
+        );
+        let all: BTreeSet<_> = colours
+            .values()
+            .map(|c| *c.iter().next().unwrap())
+            .collect();
+        assert_eq!(all.len(), 7, "different types, different colours");
+    }
+
+    #[test]
+    fn v20_03_block_places_are_position_times_zoom_plus_pan() {
+        let view = View::new(Point::new(7.0, 9.0), 2.0);
+        let h = html(&two_blocks(), view, false);
+        let blocks = tags(&h, "block");
+        assert_eq!(
+            attr(blocks[0], "transform"),
+            "translate(67.00 109.00) scale(2.000)"
+        );
+        assert_eq!(
+            attr(blocks[1], "transform"),
+            "translate(607.00 169.00) scale(2.000)"
+        );
+        // The wire starts on the first block's `text` port, also in screen space.
+        let from = port_position(Point::new(30.0, 50.0), Side::Output, 0);
+        let d = attr(tags(&h, "wire")[0], "d");
+        assert!(
+            d.starts_with(&format!(
+                "M{:.1} {:.1}C",
+                from.x * 2.0 + 7.0,
+                from.y * 2.0 + 9.0
+            )),
+            "{d}"
+        );
+    }
+
+    #[test]
+    fn v20_04_the_grid_shows_or_hides_with_the_setting() {
+        let wf = two_blocks();
+        assert_eq!(tags(&html(&wf, View::default(), true), "grid").len(), 1);
+        assert!(tags(&html(&wf, View::default(), false), "grid").is_empty());
+    }
+
+    #[test]
+    fn v20_05_one_hundred_blocks_and_two_hundred_wires_in_one_go() {
+        let blocks: Vec<_> = (0..100)
+            .map(|i| {
+                block_json(
+                    &format!("b{i}"),
+                    "process",
+                    "",
+                    f64::from(i % 10) * 200.0,
+                    f64::from(i / 10) * 100.0,
+                    &["in:json"],
+                    &["out:json"],
+                )
+            })
+            .collect();
+        let wires: Vec<_> = (0..200)
+            .map(|i| {
+                (
+                    format!("b{}.out", i % 100),
+                    format!("b{}.in", (i * 7 + 1) % 100),
+                )
+            })
+            .collect();
+        let h = html(&workflow(&blocks, &wires), View::default(), false);
+        assert_eq!(tags(&h, "block").len(), 100);
+        assert_eq!(h.matches("<path").count(), 200);
+    }
+
+    #[test]
+    fn a_wire_to_a_missing_port_is_left_out() {
+        let wf = workflow(
+            &[block_json("a", "process", "", 0.0, 0.0, &[], &["out:json"])],
+            &[("a.out".into(), "ghost.in".into())],
+        );
+        assert!(tags(&html(&wf, View::default(), false), "wire").is_empty());
+    }
+
+    #[test]
+    fn port_colours_are_stable_and_built_in_types_differ() {
+        assert_eq!(port_color("my_type"), port_color("my_type"));
+        let builtin: BTreeSet<_> = ["text", "json", "file", "image", "folder"]
+            .map(port_color)
+            .into_iter()
+            .collect();
+        assert_eq!(builtin.len(), 5);
+        assert!(!builtin.contains(&port_color("my_type")));
+    }
+
+    #[component]
+    fn Open(dir: PathBuf, grid: bool) -> Element {
+        rsx! { WorkflowCanvas { dir, grid } }
+    }
+
+    #[test]
+    fn the_canvas_draws_the_workflow_folder_with_its_saved_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let wf = two_blocks();
+        std::fs::write(dir.path().join("workflow.json"), serde_json_string(&wf)).unwrap();
+        let saved = SavedView {
+            pan_x: 7.0,
+            pan_y: 9.0,
+            zoom: 2.0,
+        };
+        settings::save_view(dir.path(), &saved).unwrap();
+
+        let h = render(
+            Open,
+            OpenProps {
+                dir: dir.path().to_path_buf(),
+                grid: true,
+            },
+        );
+        assert_eq!(tags(&h, "block").len(), 2);
+        assert_eq!(
+            attr(tags(&h, "block")[0], "transform"),
+            "translate(67.00 109.00) scale(2.000)"
+        );
+        assert_eq!(tags(&h, "fit").len(), 1);
+        assert!(h.contains(t("canvas.fit")));
+
+        let broken = tempfile::tempdir().unwrap();
+        let h = render(
+            Open,
+            OpenProps {
+                dir: broken.path().to_path_buf(),
+                grid: true,
+            },
+        );
+        assert_eq!(tags(&h, "canvas-error").len(), 1);
+    }
+
+    fn serde_json_string(wf: &Workflow) -> String {
+        // The file only has to read back, so the test writes the minimal JSON by hand.
+        let blocks: Vec<_> = wf
+            .blocks
+            .iter()
+            .map(|b| {
+                let ports = |p: &[Port]| p.iter().map(|p| format!(r#"{{"name":"{}","type":"{}"}}"#, p.name, p.port_type)).collect::<Vec<_>>().join(",");
+                format!(
+                    r#"{{"id":"{}","kind":"{}","title":"{}","position":{{"x":{},"y":{}}},"inputs":[{}],"outputs":[{}]}}"#,
+                    b.id, b.kind, b.title, b.position.x, b.position.y, ports(&b.inputs), ports(&b.outputs)
+                )
+            })
+            .collect();
+        let wires: Vec<_> = wf
+            .wires
+            .iter()
+            .map(|w| format!(r#"{{"from":"{}","to":"{}"}}"#, w.from, w.to))
+            .collect();
+        format!(
+            r#"{{"schema_version":1,"blocks":[{}],"wires":[{}]}}"#,
+            blocks.join(","),
+            wires.join(",")
+        )
+    }
+}

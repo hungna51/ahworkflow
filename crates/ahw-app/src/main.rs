@@ -167,6 +167,7 @@ fn app() -> Element {
             Workspace {
                 entries: entries(),
                 tabs: tabs(),
+                grid: look.read().grid,
                 on_open: move |dir| tabs.write().open(dir),
                 on_close: move |dir: PathBuf| tabs.write().close(&dir),
                 on_create: create,
