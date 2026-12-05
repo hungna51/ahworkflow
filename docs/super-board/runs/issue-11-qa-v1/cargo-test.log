@@ -1,0 +1,79 @@
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 4 tests
+test context::tests::dropping_listener_that_owns_a_registration_does_not_deadlock ... ok
+test tests::schema_version_starts_at_one ... ok
+test context::tests::replacing_provider_that_owns_a_registration_does_not_deadlock ... ok
+test context::tests::dropping_service_that_owns_a_registration_does_not_deadlock ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test kind_can_register_again_after_drop ... ok
+test test_plugin_unknown_mode_fails ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+
+running 6 tests
+test builtins_are_listed_with_ports_and_config ... ok
+test duplicate_kind_is_rejected_and_keeps_the_first ... ok
+test plugin_type_registers_like_a_builtin_and_unregisters_on_drop ... ok
+test test_plugin_echoes_inputs_as_outputs ... ok
+test test_plugin_garbage_is_not_json ... ok
+test test_plugin_fails_n_times_then_passes ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+
+running 4 tests
+test t3_01_atomic_write_never_leaves_partial_file ... ok
+test t3_04_second_engine_gets_lock_error_and_leaves_queue_alone ... ok
+test t3_02_queue_keeps_push_order_across_reopen ... ok
+test t3_03_take_moves_to_inflight_and_return_goes_to_front ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+
+running 3 tests
+test job_id_with_underscore_round_trips ... ok
+test return_below_seq_zero_stays_in_front_across_reopen ... ok
+test queue_order_is_numeric_past_ten_jobs ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+
+running 5 tests
+test dropping_a_replaced_provider_keeps_the_new_one ... ok
+test t4_01_event_reaches_every_listener ... ok
+test listener_may_drop_its_own_registration_while_handling ... ok
+test t4_03_dropping_registration_removes_listener_and_service ... ok
+test t4_02_job_events_append_to_jsonl_with_time ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+
+running 5 tests
+test qa_grandchild_connects_transitively_and_duplicate_rejected ... ok
+test t1_01_same_type_connects ... ok
+test t1_04_unknown_parent_rejected ... ok
+test t1_03_reverse_and_unrelated_rejected ... ok
+test t1_02_child_connects_to_parent ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

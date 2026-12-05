@@ -1,0 +1,636 @@
+//! Engine: moves jobs through the blocks of one workflow (plan.md section 3).
+//! Covers T6 (one job per block per `step`, delivery by move or copy) and T7
+//! (`run`: one tokio loop per block, up to `concurrency` jobs at once) and T8
+//! (`retry` with backoff, pause on error, `pause` / `resume`). T9: kill recovery.
+//! T14: `folder_watch`. T13: `split` into child jobs, `merge` in gather mode.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::context::{Context, Registration};
+use crate::events::{self, Event, EventKind};
+use crate::model::{Block, ModelError, Workflow};
+use crate::registry::{self, DuplicateKind, RunInput};
+use crate::store::{EngineLock, Queue, StoreError, copy_into, write_atomic};
+use crate::types::PortTypes;
+use tokio::task::JoinSet;
+
+/// Text and json ports hold a value in `<port>/value.json`; every other port
+/// holds files, and a block sees the port directory as the path.
+pub(crate) const VALUE: &str = "value.json";
+
+/// How often `run` looks at the queues. A separate `ahw trigger` process
+/// only writes files, so polling is how the running engine sees them.
+const POLL: Duration = Duration::from_millis(50);
+
+/// Wait before retry number `n` (0-based): 1s, 2s, 4s... capped at 60s (spec A4).
+fn backoff(n: u32) -> Duration {
+    Duration::from_secs((1u64 << n.min(6)).min(60))
+}
+
+/// What a block does with its queue; stored in `state/blocks/<block>.json`.
+/// A block with no file runs.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum BlockState {
+    #[default]
+    Running,
+    /// A job ran out of retries; it waits at the front of the queue.
+    PausedError { error: String },
+    /// Paused by `ahw pause`.
+    PausedManual,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum EngineError {
+    #[error(transparent)]
+    Model(#[from] ModelError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Registry(#[from] DuplicateKind),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error("block `{0}` does not exist")]
+    UnknownBlock(String),
+    #[error("block `{block}`: {message}")]
+    Block { block: String, message: String },
+}
+
+pub struct Engine {
+    dir: PathBuf,
+    wf: Workflow,
+    ctx: Context,
+    _regs: Vec<Registration>,
+    /// Held while a finished job is handed on; see `deliver`.
+    delivery: Mutex<()>,
+}
+
+/// `state/gather/<merge>/<parent>.json`: how many child jobs the merge waits for.
+#[derive(Serialize, Deserialize)]
+struct Gather {
+    expected: u64,
+}
+
+impl Engine {
+    /// Opens the workflow in `dir` with the built-in block types.
+    pub fn open(dir: &Path) -> Result<Self, EngineError> {
+        let ctx = Context::new();
+        let regs = registry::register_builtins(&ctx)?;
+        Ok(Self {
+            _regs: regs,
+            ..Self::new(dir, ctx)?
+        })
+    }
+
+    /// Opens the workflow in `dir` with whatever block types `ctx` holds.
+    pub fn new(dir: &Path, ctx: Context) -> Result<Self, EngineError> {
+        let wf = Workflow::load(dir)?;
+        wf.validate(&PortTypes::default())?;
+        Ok(Self {
+            dir: dir.to_owned(),
+            wf,
+            ctx,
+            _regs: Vec::new(),
+            delivery: Mutex::new(()),
+        })
+    }
+
+    /// Creates a job at `block` from a text and/or a file and queues it.
+    /// Takes no lock: a running engine finds the job on its next look.
+    pub fn trigger(
+        &self,
+        block: &str,
+        text: Option<&str>,
+        file: Option<&Path>,
+    ) -> Result<String, EngineError> {
+        if !self.wf.blocks.iter().any(|b| b.id == block) {
+            return Err(EngineError::UnknownBlock(block.to_owned()));
+        }
+        let job = ulid::Ulid::generate().to_string();
+        let inbox = self.workspace(block, &job).join("in");
+        fs::create_dir_all(&inbox)?;
+        if let Some(t) = text {
+            fs::create_dir_all(inbox.join("text"))?;
+            write_atomic(&inbox.join("text").join(VALUE), &serde_json::to_vec(t)?)?;
+        }
+        if let Some(f) = file {
+            copy_into(f, &inbox.join("file"))?;
+        }
+        self.enqueue(block, &job)?;
+        Ok(job)
+    }
+
+    /// The block's state; a running engine reads it before taking each job.
+    pub fn block_state(&self, block: &str) -> Result<BlockState, EngineError> {
+        let path = self.state_path(block);
+        if !path.exists() {
+            return Ok(BlockState::Running);
+        }
+        Ok(serde_json::from_slice(&fs::read(path)?)?)
+    }
+
+    /// Stops the block taking jobs; its queue stays as it is.
+    /// Takes no lock, like `trigger`: a running engine sees the file.
+    pub fn pause(&self, block: &str) -> Result<(), EngineError> {
+        self.set_state(block, &BlockState::PausedManual)
+    }
+
+    /// Lets the block work its queue again, in order, whatever paused it.
+    pub fn resume(&self, block: &str) -> Result<(), EngineError> {
+        self.set_state(block, &BlockState::Running)
+    }
+
+    fn set_state(&self, block: &str, state: &BlockState) -> Result<(), EngineError> {
+        if !self.wf.blocks.iter().any(|b| b.id == block) {
+            return Err(EngineError::UnknownBlock(block.to_owned()));
+        }
+        fs::create_dir_all(self.dir.join("state/blocks"))?;
+        Ok(write_atomic(
+            &self.state_path(block),
+            &serde_json::to_vec(state)?,
+        )?)
+    }
+
+    /// Runs one job at every running block that has one waiting; returns how many.
+    pub fn step(&self) -> Result<usize, EngineError> {
+        let _lock = EngineLock::acquire(&self.dir)?;
+        self.recover()?;
+        let mut ready = Vec::new();
+        for b in &self.wf.blocks {
+            if self.block_state(&b.id)? == BlockState::Running
+                && !self.queue(&b.id)?.jobs()?.is_empty()
+            {
+                ready.push(b);
+            }
+        }
+        for b in &ready {
+            self.run_job(b)?;
+        }
+        Ok(ready.len())
+    }
+
+    /// Runs until `stop` is set: every block works its own queue, up to its
+    /// `concurrency` jobs at once, and never waits for another block. Holds
+    /// the engine lock while running.
+    pub async fn run(self: Arc<Self>, stop: Arc<AtomicBool>) -> Result<(), EngineError> {
+        let _lock = EngineLock::acquire(&self.dir)?;
+        self.recover()?;
+        let mut loops = JoinSet::new();
+        for b in &self.wf.blocks {
+            loops.spawn(Arc::clone(&self).block_loop(b.clone(), Arc::clone(&stop)));
+            if b.kind == "folder_watch" {
+                let (this, b, stop) = (Arc::clone(&self), b.clone(), Arc::clone(&stop));
+                loops.spawn(async move {
+                    tokio::task::spawn_blocking(move || this.watch(&b, &stop))
+                        .await
+                        .expect("folder watch panicked")
+                });
+            }
+        }
+        while let Some(done) = loops.join_next().await {
+            done.expect("block loop panicked")?;
+        }
+        Ok(())
+    }
+
+    /// Kill recovery (story 14): with the lock held, anything inflight was
+    /// left by a dead engine. A job its block finished (`done.json`) is only
+    /// delivered; any other goes back to its place in the queue to run again.
+    fn recover(&self) -> Result<(), EngineError> {
+        for b in &self.wf.blocks {
+            let q = self.queue(&b.id)?;
+            for job in q.inflight()? {
+                if self.workspace(&b.id, &job).join("done.json").exists() {
+                    self.deliver(b, &job)?;
+                    q.complete(&job)?;
+                } else {
+                    q.return_front(&job)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn block_loop(
+        self: Arc<Self>,
+        b: Block,
+        stop: Arc<AtomicBool>,
+    ) -> Result<(), EngineError> {
+        let q = self.queue(&b.id)?;
+        let limit = b
+            .config
+            .get("concurrency")
+            .and_then(Value::as_u64)
+            .map_or(1, |n| n.max(1) as usize);
+        let mut running = JoinSet::new();
+        loop {
+            // Read once per pass: a pause, by hand or by a failed job, stops
+            // new takes; jobs already running finish.
+            let open =
+                !stop.load(Ordering::Relaxed) && self.block_state(&b.id)? == BlockState::Running;
+            while open && running.len() < limit {
+                let Some((job, _)) = q.take()? else { break };
+                let (this, block, queue) = (Arc::clone(&self), b.clone(), q.clone());
+                running.spawn_blocking(move || {
+                    this.run_taken(&block, &queue, &job).map_err(|e| (job, e))
+                });
+            }
+            if running.is_empty() {
+                if stop.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
+                tokio::time::sleep(POLL).await;
+            } else if let Ok(Some(done)) = tokio::time::timeout(POLL, running.join_next()).await {
+                // A failed job already paused the block in `run_taken`.
+                let _ = done.expect("job panicked");
+            }
+        }
+    }
+
+    /// Watches the `path` of a `folder_watch` block until `stop`. Files there
+    /// at start are ignored; each new file becomes a job, copied in, once its
+    /// size and modified time have held still for `settle_ms`.
+    fn watch(&self, b: &Block, stop: &AtomicBool) -> Result<(), EngineError> {
+        let config = self.config(b)?;
+        let fail = |message: String| EngineError::Block {
+            block: b.id.clone(),
+            message,
+        };
+        let dir = config.get("path").and_then(Value::as_str);
+        let dir = self
+            .dir
+            .join(dir.ok_or_else(|| fail("`path` must be a string".into()))?);
+        let settle =
+            Duration::from_millis(config.get("settle_ms").and_then(Value::as_u64).unwrap_or(0));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut watcher = notify::recommended_watcher(tx).map_err(|e| fail(e.to_string()))?;
+        notify::Watcher::watch(&mut watcher, &dir, notify::RecursiveMode::NonRecursive)
+            .map_err(|e| fail(format!("cannot watch {}: {e}", dir.display())))?;
+        // Files already there, then files already turned into a job.
+        let mut known: HashSet<OsString> = fs::read_dir(&dir)?
+            .map(|e| e.map(|e| e.file_name()))
+            .collect::<Result<_, _>>()?;
+        type Seen = Option<(u64, Option<SystemTime>)>;
+        let mut pending: HashMap<OsString, (Seen, Instant)> = HashMap::new();
+        while !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(POLL);
+            for event in rx.try_iter().flatten() {
+                for name in event.paths.iter().filter_map(|p| p.file_name()) {
+                    // A file created again under a known name is new.
+                    if event.kind.is_create() {
+                        known.remove(name);
+                    }
+                    if !known.contains(name) {
+                        pending
+                            .entry(name.to_owned())
+                            .or_insert((None, Instant::now()));
+                    }
+                }
+            }
+            let mut settled = Vec::new();
+            pending.retain(|name, (seen, since)| {
+                let Some(meta) = fs::metadata(dir.join(name)).ok().filter(|m| m.is_file()) else {
+                    return false;
+                };
+                let now = Some((meta.len(), meta.modified().ok()));
+                if *seen != now {
+                    (*seen, *since) = (now, Instant::now());
+                    return true;
+                }
+                if since.elapsed() < settle {
+                    return true;
+                }
+                settled.push(name.clone());
+                false
+            });
+            for name in settled {
+                self.trigger(&b.id, None, Some(&dir.join(&name)))?;
+                known.insert(name);
+            }
+        }
+        Ok(())
+    }
+
+    fn run_job(&self, b: &Block) -> Result<(), EngineError> {
+        let q = self.queue(&b.id)?;
+        let Some((job, _)) = q.take()? else {
+            return Ok(());
+        };
+        self.run_taken(b, &q, &job)
+    }
+
+    /// Runs a job already taken from `q`, retrying the block up to its
+    /// `retry`. Any error pauses the block (`paused_error`, `BlockPaused`);
+    /// a job whose block failed goes back to the front of the queue.
+    fn run_taken(&self, b: &Block, q: &Queue, job: &str) -> Result<(), EngineError> {
+        let result = self.emit(job, &b.id, EventKind::Started).and_then(|()| {
+            if let Err(e) = self.execute_with_retry(b, job) {
+                q.return_front(job)?;
+                return Err(e);
+            }
+            self.finish(b, q, job)
+        });
+        if let Err(e) = &result {
+            let error = e.to_string();
+            let state = BlockState::PausedError {
+                error: error.clone(),
+            };
+            self.set_state(&b.id, &state)?;
+            self.emit(job, &b.id, EventKind::BlockPaused { error })?;
+        }
+        result
+    }
+
+    fn execute_with_retry(&self, b: &Block, job: &str) -> Result<(), EngineError> {
+        let retry = b.config.get("retry").and_then(Value::as_u64).unwrap_or(0);
+        let mut tries = 0;
+        loop {
+            match self.execute(b, job) {
+                Err(_) if (tries as u64) < retry => {
+                    std::thread::sleep(backoff(tries));
+                    tries += 1;
+                }
+                result => return result,
+            }
+        }
+    }
+
+    fn finish(&self, b: &Block, q: &Queue, job: &str) -> Result<(), EngineError> {
+        write_atomic(&self.workspace(&b.id, job).join("done.json"), b"{}")?;
+        self.emit(job, &b.id, EventKind::Finished)?;
+        self.deliver(b, job)?;
+        Ok(q.complete(job)?)
+    }
+
+    /// Runs the block on the job's `in/` and stores its result in `out/`.
+    fn execute(&self, b: &Block, job: &str) -> Result<(), EngineError> {
+        let fail = |message: String| EngineError::Block {
+            block: b.id.clone(),
+            message,
+        };
+        let ty = registry::get(&self.ctx, &b.kind)
+            .ok_or_else(|| fail(format!("unknown block type `{}`", b.kind)))?;
+        let ws = self.workspace(&b.id, job);
+        fs::create_dir_all(ws.join("out"))?;
+        let config = self.config(b)?;
+        let inputs = read_inputs(&ws.join("in"))?;
+        let outputs = (ty.run)(&RunInput {
+            job,
+            workspace: &ws,
+            config: &config,
+            inputs: &inputs,
+        })
+        .map_err(fail)?;
+        for (name, value) in outputs {
+            let Some(port) = b.outputs.iter().find(|p| p.name == name) else {
+                return Err(fail(format!("no output port `{name}`")));
+            };
+            let dir = ws.join("out").join(&name);
+            fs::create_dir_all(&dir)?;
+            match (port.port_type.as_str(), value.as_str()) {
+                ("text" | "json", _) => {
+                    write_atomic(&dir.join(VALUE), &serde_json::to_vec(&value)?)?
+                }
+                (_, Some(path)) => copy_into(&ws.join(path), &dir)?,
+                _ => return Err(fail(format!("port `{name}` needs a path"))),
+            }
+        }
+        Ok(())
+    }
+
+    /// The block's config over its type's defaults; every key must be set.
+    fn config(&self, b: &Block) -> Result<Map<String, Value>, EngineError> {
+        let fail = |message: String| EngineError::Block {
+            block: b.id.clone(),
+            message,
+        };
+        let ty = registry::get(&self.ctx, &b.kind)
+            .ok_or_else(|| fail(format!("unknown block type `{}`", b.kind)))?;
+        let mut config = ty.config.clone();
+        if let Value::Object(m) = &b.config {
+            config.extend(m.clone());
+        }
+        if let Some((key, _)) = config.iter().find(|(_, v)| v.is_null()) {
+            return Err(fail(format!("config `{key}` is required")));
+        }
+        Ok(config)
+    }
+
+    /// Hands each output to the blocks wired to it: the last wire gets the
+    /// data moved, earlier ones get a copy; unwired output stays in `out/`.
+    /// Each step checks first, so running it again does not duplicate.
+    fn deliver(&self, b: &Block, job: &str) -> Result<(), EngineError> {
+        // One delivery at a time: two children finishing together must not
+        // both find the gather complete and queue the parent twice.
+        let _one = self.delivery.lock().unwrap_or_else(PoisonError::into_inner);
+        if b.kind == "split" {
+            return self.fan_out(b, job);
+        }
+        let mut reached = BTreeSet::new();
+        for port in &b.outputs {
+            let from = format!("{}.{}", b.id, port.name);
+            let src = self.workspace(&b.id, job).join("out").join(&port.name);
+            let wires: Vec<_> = self.wf.wires.iter().filter(|w| w.from == from).collect();
+            for (i, w) in wires.iter().enumerate() {
+                let (to_block, to_port) = w.to.split_once('.').unwrap_or_default();
+                let last = i + 1 == wires.len();
+                reached.extend(self.hand_over(&src, to_block, to_port, job, last)?);
+            }
+        }
+        for (block, job) in reached {
+            if self.inputs_ready(&block, &job) {
+                self.enqueue(&block, &job)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A finished `split`: each item of its list becomes the child job
+    /// `<job>.<n>` (n from 1) at the blocks wired to it. Tells the gather merge
+    /// behind it how many children to wait for; with none, the parent goes
+    /// straight to that merge.
+    fn fan_out(&self, b: &Block, job: &str) -> Result<(), EngineError> {
+        let fail = |message: String| EngineError::Block {
+            block: b.id.clone(),
+            message,
+        };
+        let items = self.workspace(&b.id, job).join("items");
+        let count: u64 = fs::read_to_string(items.join("count"))?
+            .trim()
+            .parse()
+            .map_err(|_| fail("the split left no item count".into()))?;
+        let gather = self.wf.gather_for(&b.id).map(|m| m.id.as_str());
+        if let Some(m) = gather {
+            let dir = self.dir.join("state/gather").join(m);
+            fs::create_dir_all(&dir)?;
+            let state = serde_json::to_vec(&Gather { expected: count })?;
+            write_atomic(&dir.join(format!("{job}.json")), &state)?;
+        }
+        let wires: Vec<_> = (self.wf.wires.iter())
+            .filter(|w| {
+                b.outputs
+                    .iter()
+                    .any(|p| w.from == format!("{}.{}", b.id, p.name))
+            })
+            .collect();
+        for n in 1..=count {
+            let child = format!("{job}.{n}");
+            let src = items.join(n.to_string());
+            let mut reached = BTreeSet::new();
+            for (i, w) in wires.iter().enumerate() {
+                let (to_block, to_port) = w.to.split_once('.').unwrap_or_default();
+                let last = i + 1 == wires.len();
+                reached.extend(self.hand_over(&src, to_block, to_port, &child, last)?);
+            }
+            for (block, job) in reached {
+                if self.inputs_ready(&block, &job) {
+                    self.enqueue(&block, &job)?;
+                }
+            }
+        }
+        if let (0, Some(m)) = (count, gather) {
+            self.enqueue(m, job)?;
+        }
+        Ok(())
+    }
+
+    /// Puts `src` where `to_block` expects `job`'s data for `to_port`: moved
+    /// when `last`, else copied. A child job reaching a gather merge is filed
+    /// under its parent. Returns the block and job to queue, if data arrived.
+    fn hand_over(
+        &self,
+        src: &Path,
+        to_block: &str,
+        to_port: &str,
+        job: &str,
+        last: bool,
+    ) -> Result<Option<(String, String)>, EngineError> {
+        let gather = self
+            .wf
+            .blocks
+            .iter()
+            .any(|b| b.id == to_block && b.is_gather_merge());
+        let (dest, to_job) = match job.rsplit_once('.') {
+            Some((parent, n)) if gather => (
+                self.workspace(to_block, parent).join("gather").join(n),
+                parent,
+            ),
+            _ => (self.workspace(to_block, job).join("in").join(to_port), job),
+        };
+        if let Some(dir) = dest.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        if !last {
+            if src.exists() && !dest.exists() {
+                copy_into(src, &dest)?;
+            }
+        } else if src.exists() {
+            fs::rename(src, &dest)?;
+        }
+        Ok(dest
+            .exists()
+            .then(|| (to_block.to_owned(), to_job.to_owned())))
+    }
+
+    /// A branch-mode `merge` waits until every input port holds data for the
+    /// job, a gather-mode one until every child job has delivered; every
+    /// other block runs on whatever arrived.
+    fn inputs_ready(&self, block: &str, job: &str) -> bool {
+        let Some(b) = self.wf.blocks.iter().find(|b| b.id == block) else {
+            return true;
+        };
+        if b.is_gather_merge() {
+            let file = self
+                .dir
+                .join("state/gather")
+                .join(block)
+                .join(format!("{job}.json"));
+            let expected = fs::read(file)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Gather>(&bytes).ok());
+            let have = fs::read_dir(self.workspace(block, job).join("gather"))
+                .map_or(0, |d| d.count() as u64);
+            return expected.is_some_and(|g| have >= g.expected);
+        }
+        let mode = b.config.get("mode").and_then(Value::as_str);
+        if b.kind != "merge" || mode.unwrap_or("branch") != "branch" {
+            return true;
+        }
+        let inbox = self.workspace(block, job).join("in");
+        b.inputs.iter().all(|p| inbox.join(&p.name).exists())
+    }
+
+    /// Queues `job` at `block` unless the block already has it queued, running
+    /// or done: a delivery repeated after a kill must not hand it over twice.
+    fn enqueue(&self, block: &str, job: &str) -> Result<(), EngineError> {
+        let q = self.queue(block)?;
+        let has = |jobs: Vec<String>| jobs.iter().any(|j| j == job);
+        let done = self.workspace(block, job).join("done.json").exists();
+        if !done && !has(q.jobs()?) && !has(q.inflight()?) {
+            q.push(job, b"{}")?;
+            self.emit(job, block, EventKind::Queued)?;
+        }
+        Ok(())
+    }
+
+    fn emit(&self, job: &str, block: &str, kind: EventKind) -> Result<(), EngineError> {
+        Ok(events::record(
+            &self.ctx,
+            &self.dir,
+            &Event::now(job, block, kind),
+        )?)
+    }
+
+    fn queue(&self, block: &str) -> Result<Queue, EngineError> {
+        Ok(Queue::open(&self.dir, block)?)
+    }
+
+    fn state_path(&self, block: &str) -> PathBuf {
+        self.dir.join("state/blocks").join(format!("{block}.json"))
+    }
+
+    fn workspace(&self, block: &str, job: &str) -> PathBuf {
+        self.dir.join("workspaces").join(block).join(job)
+    }
+}
+
+/// Port name to the json value (text, json) or the port directory (files).
+fn read_inputs(dir: &Path) -> Result<Map<String, Value>, EngineError> {
+    let mut inputs = Map::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Ok(inputs);
+    };
+    for e in entries {
+        let e = e?;
+        let value = e.path().join(VALUE);
+        let v = if value.exists() {
+            serde_json::from_slice(&fs::read(value)?)?
+        } else {
+            Value::String(e.path().to_string_lossy().into_owned())
+        };
+        inputs.insert(e.file_name().to_string_lossy().into_owned(), v);
+    }
+    Ok(inputs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backoff_doubles_from_one_second_up_to_sixty() {
+        let secs: Vec<u64> = (0..8).map(|n| backoff(n).as_secs()).collect();
+        assert_eq!(secs, [1, 2, 4, 8, 16, 32, 60, 60]);
+    }
+}

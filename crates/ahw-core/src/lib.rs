@@ -2,6 +2,16 @@
 //! port, job, queue, workspace); anything domain-specific is a plugin.
 //! See `docs/decisions.md`.
 
+pub mod context;
+pub mod engine;
+pub mod events;
+pub mod model;
+pub mod plugin;
+pub mod registry;
+pub mod report;
+pub mod store;
+pub mod types;
+
 /// Version of the on-disk `workflow.json` format.
 pub const WORKFLOW_SCHEMA_VERSION: u32 = 1;
 

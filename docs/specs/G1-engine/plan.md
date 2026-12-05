@@ -30,7 +30,7 @@ workflows/<wf>/
   state/
     blocks/<khối>.json           trạng thái khối: running | paused_error | paused_manual, lỗi cuối
     queues/<khối>/<seq>_<job>.json   hàng đợi, seq tăng dần giữ thứ tự
-    inflight/<khối>/<job>.json   job đang chạy (đã lấy khỏi hàng đợi)
+    inflight/<khối>/<seq>_<job>.json   job đang chạy (đã lấy khỏi hàng đợi, giữ seq cũ để trả về đúng chỗ)
     gather/<merge>/<job-cha>.json    Merge chế độ gom: cần bao nhiêu job con, đã có bao nhiêu
   workspaces/<khối>/<job>/
     in/<cổng>/                   đầu vào khối nhận được
@@ -68,7 +68,7 @@ Tokio, mỗi khối một vòng lặp lấy việc từ hàng đợi của nó; 
 
 ## 7. Dòng lệnh
 
-`ahw run <wf>` chạy engine ở tiền cảnh tới khi Ctrl+C (bật theo dõi thư mục). `ahw trigger`, `pause`, `resume`, `step`, `job`, `validate` thao tác trên thư mục workflow; nếu engine đang chạy thì nó thấy thay đổi qua theo dõi thư mục `state/`.
+`ahw run <wf>` chạy engine ở tiền cảnh tới khi Ctrl+C (bật theo dõi thư mục). `ahw trigger`, `pause`, `resume`, `step`, `job`, `validate` thao tác trên thư mục workflow; nếu engine đang chạy thì nó thấy thay đổi ở `state/`. Chốt ở T7: mỗi vòng lặp khối quét hàng đợi của mình mỗi 50 ms (không dùng `notify`, tránh lệch giữa các hệ điều hành; `notify` chỉ dùng cho `folder_watch`, T14).
 
 ## 8. Thư viện thêm vào
 

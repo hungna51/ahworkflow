@@ -1,0 +1,89 @@
+//! Job events: the typed `Event`, the append-only `runs/<job>/events.jsonl`
+//! log, and `record`, which logs an event and then emits it on the bus.
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::context::Context;
+
+/// What happened to a job.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EventKind {
+    /// The job was added to a block's queue.
+    Queued,
+    /// A block started running the job.
+    Started,
+    /// A block finished the job and its outputs were written.
+    Finished,
+    /// A block ran out of retries and paused; the job went back to the queue.
+    BlockPaused { error: String },
+}
+
+/// One line of `events.jsonl`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Event {
+    /// Milliseconds since the Unix epoch.
+    pub time_ms: u64,
+    pub job: String,
+    pub block: String,
+    #[serde(flatten)]
+    pub kind: EventKind,
+}
+
+impl Event {
+    /// An event stamped with the current time.
+    pub fn now(job: impl Into<String>, block: impl Into<String>, kind: EventKind) -> Self {
+        let time_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        Self {
+            time_ms,
+            job: job.into(),
+            block: block.into(),
+            kind,
+        }
+    }
+}
+
+/// `<workflow_dir>/runs/<job>/events.jsonl`.
+pub fn log_path(workflow_dir: &Path, job: &str) -> PathBuf {
+    workflow_dir.join("runs").join(job).join("events.jsonl")
+}
+
+/// Appends `event` as one JSON line to its job's log; never truncates.
+pub fn append(workflow_dir: &Path, event: &Event) -> io::Result<()> {
+    let path = log_path(workflow_dir, &event.job);
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut line = serde_json::to_string(event)?;
+    line.push('\n');
+    // One write call per line so a crash leaves at most one partial last line.
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?
+        .write_all(line.as_bytes())
+}
+
+/// The events of `job` in the order they were logged. A last line cut short by
+/// a crash is skipped; a job with no log is `NotFound`.
+pub fn read(workflow_dir: &Path, job: &str) -> io::Result<Vec<Event>> {
+    let text = fs::read_to_string(log_path(workflow_dir, job))?;
+    Ok(text
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect())
+}
+
+/// Logs `event` to disk first, then emits it on the bus.
+pub fn record(ctx: &Context, workflow_dir: &Path, event: &Event) -> io::Result<()> {
+    append(workflow_dir, event)?;
+    ctx.emit(event);
+    Ok(())
+}

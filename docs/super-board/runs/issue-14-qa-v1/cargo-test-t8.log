@@ -1,0 +1,37 @@
+     Running tests\t8_pause.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/37a766628baba2eb\out\t8_pause-37a766628baba2eb.exe)
+
+running 5 tests
+test t8_05_ahw_resume_after_the_fix_works_the_queue_in_order ... ok
+test t8_03_paused_block_queues_new_jobs_while_upstream_runs_and_downstream_waits ... ok
+test t8_04_ahw_pause_keeps_the_queue_and_stops_work ... ok
+test t8_02_out_of_retries_pauses_the_block_with_the_job_at_the_front ... ok
+test t8_01_retry_waits_one_then_two_seconds_and_the_job_passes ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.09s
+
+     Running tests\t8_pause_qa.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/9dbf62f3bb0d628a\out\t8_pause_qa-9dbf62f3bb0d628a.exe)
+
+running 5 tests
+test qa_pause_and_resume_reject_an_unknown_block ... ok
+test qa_retry_defaults_to_zero_so_one_failure_pauses ... ok
+test qa_manual_pause_then_resume_under_step ... ok
+test qa_concurrent_failures_keep_the_queue_order ... FAILED
+test qa_resume_after_error_lets_step_work_the_queue_in_order ... ok
+
+failures:
+
+---- qa_concurrent_failures_keep_the_queue_order stdout ----
+
+thread 'qa_concurrent_failures_keep_the_queue_order' (37240) panicked at crates\ahw-core\tests\t8_pause_qa.rs:201:5:
+assertion `left == right` failed: queue order after two concurrent failures
+  left: ["01M924YSPF9K99B3AQ5AKE6RH3", "01M924YSNHPH9487WTZPWAR0A9", "01M924YSQ51QJV96FZ6ZK5BWPR"]
+ right: ["01M924YSNHPH9487WTZPWAR0A9", "01M924YSPF9K99B3AQ5AKE6RH3", "01M924YSQ51QJV96FZ6ZK5BWPR"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    qa_concurrent_failures_keep_the_queue_order
+
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.12s
+
+error: test failed, to rerun pass `-p ahw-core --test t8_pause_qa`

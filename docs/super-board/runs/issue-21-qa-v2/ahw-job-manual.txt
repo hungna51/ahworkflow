@@ -1,0 +1,42 @@
+## 1-chain
+ok: <tmp>/tmp.5LrzvseWpD/1-chain
+validate rc=0
+$ ahw job <wf> 01M92B6WA7BST3ASK8H5VN1Y6X
+01M92B6WA7BST3ASK8H5VN1Y6X: passed src, a, b; no block waiting
+rc=0
+## 2-if
+ok: <tmp>/tmp.5LrzvseWpD/2-if
+validate rc=0
+$ ahw job <wf> 01M92B6WYTT5PCZ693XF85NREC
+01M92B6WYTT5PCZ693XF85NREC: passed src, c, yes; no block waiting
+rc=0
+## 3-merge-branch
+ok: <tmp>/tmp.5LrzvseWpD/3-merge-branch
+validate rc=0
+$ ahw job <wf> 01M92B6XMP1BSF8JAN44P5Q847
+01M92B6XMP1BSF8JAN44P5Q847: passed src, w, m; no block waiting
+rc=0
+## 4-split-gather
+ok: <tmp>/tmp.5LrzvseWpD/4-split-gather
+validate rc=0
+$ ahw job <wf> 01M92B6Y9NW5J38RC36H10K0R5
+01M92B6Y9NW5J38RC36H10K0R5: passed src, s, g; no block waiting
+  01M92B6Y9NW5J38RC36H10K0R5.1: passed p; no block waiting
+  01M92B6Y9NW5J38RC36H10K0R5.2: passed p; no block waiting
+  01M92B6Y9NW5J38RC36H10K0R5.3: passed p; no block waiting
+rc=0
+## 5-broken
+ok: <tmp>/tmp.5LrzvseWpD/5-broken
+validate rc=0
+$ ahw job <wf> 01M92B6Z1TRGB6HXBCSY217JBQ
+01M92B6Z1TRGB6HXBCSY217JBQ: passed src; at `c`, paused: block `c`: found no matching overload for '_>_' applied to '(string, int)'
+rc=0
+## R1 fan-out (5-broken + y from src.text)
+01M92B6ZQVXXKE3V7QP2585QF5: passed src, y; at `c`, paused: block `c`: found no matching overload for '_>_' applied to '(string, int)'
+rc=0
+## unknown job
+error: job `nope` has no log in <tmp>/tmp.5LrzvseWpD/fan
+rc=1
+## 1-chain mid-run (1 step)
+01M92B74NGPQ9VBZ9CCYPX5PXV: passed src; at `a`
+rc=0
