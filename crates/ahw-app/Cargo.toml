@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 ahw-core = { path = "../ahw-core" }
 dioxus = { version = "=0.7.10", features = ["desktop"] }
+rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
 tokio = { version = "1.54.1", default-features = false, features = ["rt", "sync", "time"] }
 
 [dev-dependencies]

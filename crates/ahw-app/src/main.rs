@@ -1,4 +1,5 @@
 mod canvas;
+mod dialogs;
 mod settings;
 mod shell;
 mod state;
@@ -17,6 +18,7 @@ use dioxus::desktop::Config;
 use dioxus::prelude::*;
 
 use ahw_core::catalog;
+use dialogs::{Dialog, DialogBox, Done, SystemPicker};
 use shell::{Shell, follow_settings};
 use state::{Bridge, FRAME, UiState};
 use tabs::{Tabs, WorkflowList, Workspace};
@@ -37,9 +39,13 @@ pub fn data_dir() -> PathBuf {
         .join("AHWorkflow")
 }
 
+fn workflows_dir() -> PathBuf {
+    data_dir().join("workflows")
+}
+
 /// The workflows in `<data dir>\workflows`, as the catalog lists them.
 fn load_catalog() -> Vec<catalog::Entry> {
-    catalog::list(&data_dir().join("workflows")).unwrap_or_else(|e| {
+    catalog::list(&workflows_dir()).unwrap_or_else(|e| {
         // shortcut: printed only, until the notification bell (V33) can show it.
         eprintln!("workflows: {e}");
         Vec::new()
@@ -62,8 +68,11 @@ fn main() {
 fn app() -> Element {
     let settings = use_context::<Arc<SettingsStore>>();
     let mut look = use_signal(|| settings.get());
-    let entries = use_signal(load_catalog);
+    let mut entries = use_signal(load_catalog);
     let mut tabs = use_signal(Tabs::default);
+    let mut dialog = use_signal(|| None::<Dialog>);
+    let mut dialog_error = use_signal(|| None::<String>);
+    let mut notice = use_signal(|| None::<String>);
     let mut ui = use_context_provider(|| Signal::new(UiState::default()));
     let windows = use_hook(|| {
         Rc::new(RefCell::new(Windows::new(Desktop {
@@ -90,19 +99,90 @@ fn app() -> Element {
         spawn(bridge.run(UiState::default(), FRAME, move |s| ui.set(s.clone())));
     });
 
+    let create = move |()| {
+        notice.set(None);
+        dialog.set(Some(Dialog::Create {
+            name: String::new(),
+        }))
+    };
+    let import = move |()| {
+        notice.set(None);
+        match dialogs::import(&workflows_dir(), &SystemPicker) {
+            Ok(None) => {}
+            Ok(Some(done)) => {
+                entries.set(load_catalog());
+                tabs.write().open(done.dir);
+                notice.set(done.notice);
+            }
+            Err(e) => notice.set(Some(e)),
+        }
+    };
+    let answer = move |ok: bool| {
+        let Some(d) = dialog() else { return };
+        match d.answer(ok, &workflows_dir(), &catalog::SystemTrash) {
+            Ok(done) => {
+                match done {
+                    Some(Done::Created(dir)) => tabs.write().open(dir),
+                    Some(Done::Deleted(dir)) => tabs.write().close(&dir),
+                    Some(Done::Renamed) | None => {}
+                }
+                entries.set(load_catalog());
+                dialog_error.set(None);
+                dialog.set(None);
+            }
+            Err(e) => dialog_error.set(Some(e)),
+        }
+    };
+
     rsx! {
         style { {APP_CSS} }
         Shell {
             theme: look.read().theme,
             accent: look.read().accent.clone(),
             sidebar: rsx! {
-                WorkflowList { entries: entries(), on_open: move |dir| tabs.write().open(dir) }
+                WorkflowList {
+                    entries: entries(),
+                    on_open: move |dir| tabs.write().open(dir),
+                    on_create: create,
+                    on_import: import,
+                    on_rename: move |e: catalog::Entry| { notice.set(None); dialog.set(Some(Dialog::Rename { dir: e.dir, name: e.name })) },
+                    on_delete: move |e: catalog::Entry| { notice.set(None); dialog.set(Some(Dialog::Delete { dir: e.dir, name: e.name })) },
+                }
             },
+            if let Some(text) = notice() {
+                div {
+                    class: "flex shrink-0 items-center justify-between border-b border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm",
+                    role: "status",
+                    "data-role": "notice",
+                    {text}
+                    button {
+                        class: "rounded p-1 text-[var(--text-muted)] hover:text-[var(--text)]",
+                        r#type: "button",
+                        "aria-label": strings::t("notice.close"),
+                        onclick: move |_| notice.set(None),
+                        "×"
+                    }
+                }
+            }
             Workspace {
                 entries: entries(),
                 tabs: tabs(),
                 on_open: move |dir| tabs.write().open(dir),
                 on_close: move |dir: PathBuf| tabs.write().close(&dir),
+                on_create: create,
+                on_import: import,
+            }
+            if let Some(d) = dialog() {
+                DialogBox {
+                    dialog: d,
+                    error: dialog_error(),
+                    on_edit: move |text: String| {
+                        if let Some(Dialog::Create { name, .. } | Dialog::Rename { name, .. }) = dialog.write().as_mut() {
+                            *name = text;
+                        }
+                    },
+                    on_answer: answer,
+                }
             }
         }
     }
