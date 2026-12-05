@@ -65,6 +65,16 @@ Học theo "Everything is a Plugin" của DeepSeek Harness (Cordis):
 - **Không mất dữ liệu khi tắt ứng dụng.** Job đang chạy dở được chạy lại từ đầu ở khối đó.
 - Engine phát sự kiện khi khối tạm dừng. Giao diện (G2) hiện ở chuông thông báo và tô đỏ khối kèm số job chờ.
 
+## Vai trò của AI (chốt 2026-12-05)
+
+AI là **bộ não**; khối AI là **phòng làm việc** của nó. Vào phòng nào, AI được cấp ngữ cảnh, kỹ năng và công cụ cho việc của phòng đó, nên biết mình cần làm gì.
+
+- **Mỗi phòng một tác nhân.** Mỗi khối AI có tác nhân riêng, với skill, ngữ cảnh và công cụ riêng. Chạy song song và tạm dừng từng phòng như mọi khối khác; hàng đợi và lỗi xử lý giống khối thường. Không có một bộ não duy nhất đi qua cả luồng.
+- **Skill là thư mục file.** Mỗi skill là một thư mục có `SKILL.md` (kiểu skill của Claude Code), gắn vào phòng bằng cấu hình. Soạn bằng tay, không cần biên dịch lại.
+- **Công cụ là plugin của ahw.** Đúng giao thức `plugin.toml` đã có ở G1 (tiến trình riêng, JSON qua stdin/stdout, mã thoát khác 0 là lỗi). Một công cụ viết một lần, dùng được ở khối thường lẫn phòng AI. Chưa hỗ trợ MCP; xét lại ở G4 nếu cần.
+- **AI chỉ đề xuất khi sửa workflow.** Trợ lý nổi (G5) và các tác nhân có thể đề xuất thêm khối, nối dây, sửa cấu hình. Thay đổi chỉ có hiệu lực sau khi người xem và duyệt. Muốn vậy, sửa workflow phải đi qua một thao tác có thể xem trước (diff) và hoàn tác, làm ở G5.
+- **Hệ quả cho G2.** Bảng cấu hình khối trên canvas sinh từ mô tả cấu hình trong bộ đăng ký khối, không cứng theo từng loại khối, để G4 thêm các mục skill, ngữ cảnh, công cụ mà không phải làm lại giao diện.
+
 ## Khối có trong G1 (Q33)
 
 Đầu vào (bấm tay, theo dõi thư mục), Chạy Tool (khối tiến trình theo giao thức plugin), Điều phối (If, Merge, Chia), Đầu ra (ghi file). Cron, Duyệt tay, Phòng AI để sau.
