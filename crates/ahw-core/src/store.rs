@@ -86,7 +86,8 @@ impl EngineLock {
 }
 
 /// Queue of one block: `state/queues/<block>/<seq>_<job>.json`, ordered by
-/// `seq`; a taken job sits in `state/inflight/<block>/<job>.json`.
+/// `seq`; a taken job sits in `state/inflight/<block>/<seq>_<job>.json` and
+/// keeps its `seq`, so a failed job goes back to exactly where it stood.
 #[derive(Debug, Clone)]
 pub struct Queue {
     queue_dir: PathBuf,
@@ -112,57 +113,73 @@ impl Queue {
 
     /// Appends `job` with its `data` at the back.
     pub fn push(&self, job: &str, data: &[u8]) -> io::Result<()> {
-        let seq = self.entries()?.last().map_or(0, |(s, _, _)| s + 1);
+        let last = self.entries()?.last().map(|e| e.0);
+        // Count inflight seqs too: a returning job must not tie with a new one.
+        let inflight = self.inflight_entries()?.into_iter().map(|e| e.0).max();
+        let seq = last.max(inflight).map_or(0, |s| s + 1);
         write_atomic(&self.queue_path(seq, job), data)
     }
 
     /// Moves the front job to inflight; returns its id and data.
     pub fn take(&self) -> io::Result<Option<(String, Vec<u8>)>> {
-        let Some((_, job, path)) = self.entries()?.into_iter().next() else {
+        let Some((seq, job, path)) = self.entries()?.into_iter().next() else {
             return Ok(None);
         };
-        let inflight = self.inflight_path(&job);
+        let inflight = self.inflight_path(seq, &job);
         fs::rename(&path, &inflight)?;
         let data = fs::read(&inflight)?;
         Ok(Some((job, data)))
     }
 
-    /// Puts an inflight job back at the front of the queue.
+    /// Puts an inflight job back at the place it was taken from, which is the
+    /// front unless an earlier job is still inflight: two jobs failing at once
+    /// keep their order.
     pub fn return_front(&self, job: &str) -> io::Result<()> {
-        let seq = self.entries()?.first().map_or(0, |(s, _, _)| s - 1);
-        fs::rename(self.inflight_path(job), self.queue_path(seq, job))
+        let (seq, path) = self.find_inflight(job)?;
+        fs::rename(path, self.queue_path(seq, job))
     }
 
     /// Drops a finished inflight job.
     pub fn complete(&self, job: &str) -> io::Result<()> {
-        fs::remove_file(self.inflight_path(job))
+        fs::remove_file(self.find_inflight(job)?.1)
     }
 
     /// Job ids currently inflight.
     pub fn inflight(&self) -> io::Result<Vec<String>> {
-        let mut jobs = Vec::new();
-        for e in fs::read_dir(&self.inflight_dir)? {
-            let name = e?.file_name().to_string_lossy().into_owned();
-            if let Some(job) = name.strip_suffix(".json") {
-                jobs.push(job.to_owned());
-            }
-        }
+        let mut jobs: Vec<_> = self.inflight_entries()?.into_iter().map(|e| e.1).collect();
         jobs.sort();
         Ok(jobs)
+    }
+
+    fn find_inflight(&self, job: &str) -> io::Result<(i64, PathBuf)> {
+        let found = self.inflight_entries()?.into_iter().find(|e| e.1 == job);
+        found
+            .map(|(seq, _, path)| (seq, path))
+            .ok_or_else(|| io::ErrorKind::NotFound.into())
     }
 
     fn queue_path(&self, seq: i64, job: &str) -> PathBuf {
         self.queue_dir.join(format!("{seq}_{job}.json"))
     }
 
-    fn inflight_path(&self, job: &str) -> PathBuf {
-        self.inflight_dir.join(format!("{job}.json"))
+    fn inflight_path(&self, seq: i64, job: &str) -> PathBuf {
+        self.inflight_dir.join(format!("{seq}_{job}.json"))
     }
 
-    /// `(seq, job, path)` sorted by seq then job; skips temp and foreign files.
+    /// `(seq, job, path)` of the queued jobs, sorted by seq then job; skips
+    /// temp and foreign files.
     fn entries(&self) -> io::Result<Vec<(i64, String, PathBuf)>> {
+        Self::scan(&self.queue_dir)
+    }
+
+    /// Same shape as [`Self::entries`], for the taken jobs.
+    fn inflight_entries(&self) -> io::Result<Vec<(i64, String, PathBuf)>> {
+        Self::scan(&self.inflight_dir)
+    }
+
+    fn scan(dir: &Path) -> io::Result<Vec<(i64, String, PathBuf)>> {
         let mut out = Vec::new();
-        for e in fs::read_dir(&self.queue_dir)? {
+        for e in fs::read_dir(dir)? {
             let e = e?;
             let name = e.file_name().to_string_lossy().into_owned();
             let parsed = name
