@@ -8,6 +8,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 
 use crate::context::{Context, Registration};
+use crate::store::copy_into;
 
 const KEY_PREFIX: &str = "block_type:";
 
@@ -141,12 +142,26 @@ fn builtins() -> Vec<BlockType> {
             Value::Object(m) => m,
             _ => unreachable!("built-in config is a json object"),
         },
-        run: not_implemented(kind),
+        run: runner(kind),
     })
     .collect()
 }
 
-// shortcut: built-in runners are stubs, each lands with its task (T6-T14).
-fn not_implemented(kind: &'static str) -> Runner {
-    Arc::new(move |_| Err(format!("block type `{kind}` is not implemented yet")))
+// shortcut: the other built-in runners are stubs, each lands with its task (T10-T14).
+fn runner(kind: &'static str) -> Runner {
+    match kind {
+        // A source block hands what the trigger gave it on, unchanged.
+        "manual_input" => Arc::new(|input| Ok(input.inputs.clone())),
+        "write_files" => Arc::new(|input| {
+            let src = input.inputs.get("in").and_then(Value::as_str);
+            let dir = input.config.get("dir").and_then(Value::as_str);
+            let (Some(src), Some(dir)) = (src, dir) else {
+                return Err("write_files needs an `in` input and a `dir` config".to_owned());
+            };
+            copy_into(Path::new(src), Path::new(dir))
+                .map_err(|e| format!("cannot write to {dir}: {e}"))?;
+            Ok(Map::new())
+        }),
+        _ => Arc::new(move |_| Err(format!("block type `{kind}` is not implemented yet"))),
+    }
 }

@@ -1,31 +1,59 @@
-//! `ahw` command line. G1 subcommands grow here; `validate` is the first.
+//! `ahw` command line. G1 subcommands grow here.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use ahw_core::engine::Engine;
 use ahw_core::model::Workflow;
 use ahw_core::types::PortTypes;
 
+const USAGE: &str = "usage:
+  ahw validate <workflow>
+  ahw trigger <workflow> <block> [--text <text>] [--file <path>]
+  ahw step <workflow>";
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.as_slice() {
-        [cmd, wf] if cmd == "validate" => {
-            let r =
-                Workflow::load(&PathBuf::from(wf)).and_then(|w| w.validate(&PortTypes::default()));
-            match r {
-                Ok(()) => {
-                    println!("ok: {wf}");
-                    ExitCode::SUCCESS
-                }
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    ExitCode::FAILURE
-                }
-            }
+    match run(&args) {
+        Some(Ok(())) => ExitCode::SUCCESS,
+        Some(Err(e)) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
         }
-        _ => {
-            eprintln!("usage: ahw validate <workflow>");
+        None => {
+            eprintln!("{USAGE}");
             ExitCode::from(2)
         }
     }
+}
+
+/// `None` means the arguments were not understood.
+fn run(args: &[String]) -> Option<Result<(), String>> {
+    Some(match args {
+        [cmd, wf] if cmd == "validate" => Workflow::load(&PathBuf::from(wf))
+            .and_then(|w| w.validate(&PortTypes::default()))
+            .map(|()| println!("ok: {wf}"))
+            .map_err(|e| e.to_string()),
+        [cmd, wf] if cmd == "step" => Engine::open(Path::new(wf))
+            .and_then(|e| e.step())
+            .map(|n| println!("stepped {n} block(s)"))
+            .map_err(|e| e.to_string()),
+        [cmd, wf, block, opts @ ..] if cmd == "trigger" => {
+            let (mut text, mut file) = (None, None);
+            let mut opts = opts.iter();
+            while let Some(flag) = opts.next() {
+                let slot = match flag.as_str() {
+                    "--text" => &mut text,
+                    "--file" => &mut file,
+                    _ => return None,
+                };
+                *slot = Some(opts.next()?.as_str());
+            }
+            Engine::open(Path::new(wf))
+                .and_then(|e| e.trigger(block, text, file.map(Path::new)))
+                .map(|job| println!("{job}"))
+                .map_err(|e| e.to_string())
+        }
+        _ => return None,
+    })
 }
