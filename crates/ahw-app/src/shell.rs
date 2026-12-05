@@ -30,7 +30,7 @@ pub async fn follow_theme(mut rx: watch::Receiver<Settings>, mut on: impl FnMut(
 }
 
 #[component]
-pub fn Shell(theme: Theme, children: Element) -> Element {
+pub fn Shell(theme: Theme, sidebar: Option<Element>, children: Element) -> Element {
     rsx! {
         // The theme class sits on its own element: the CSS check reads only literal class strings.
         div { "data-theme": theme_name(theme), class: theme_class(theme),
@@ -63,7 +63,10 @@ pub fn Shell(theme: Theme, children: Element) -> Element {
                     class: "w-56 shrink-0 border-r border-[var(--border-c)] bg-[var(--sidebar)] p-3 text-sm",
                     "aria-label": t("nav.label"),
                     ul {
-                        li { "data-role": "nav-item", {t("nav.workflow")} }
+                        li { "data-role": "nav-item",
+                            {t("nav.workflow")}
+                            {sidebar}
+                        }
                     }
                 }
                 main { class: "flex min-h-0 min-w-0 flex-1 flex-col", "data-role": "workspace",
