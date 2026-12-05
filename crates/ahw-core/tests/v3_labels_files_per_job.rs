@@ -53,6 +53,37 @@ fn v3_01_builtins_and_test_plugin_have_vietnamese_labels_and_kinds() {
     assert!(iff[0].required);
 }
 
+/// V3-01 "has a kind": the kind must accept the value the type itself ships,
+/// or a form built from it rejects an untouched block.
+#[test]
+fn v3_01_every_kind_accepts_its_own_default() {
+    let ctx = Context::new();
+    let _regs = registry::register_builtins(&ctx).unwrap();
+    let plugins = tempfile::tempdir().unwrap();
+    let dir = plugins.path().join("echo");
+    fs::create_dir(&dir).unwrap();
+    let manifest = format!(
+        "[[block]]\nkind = \"test_echo\"\ncommand = ['{}']\ninputs = [{{ name = \"in\", type = \"json\" }}]\n",
+        env!("CARGO_BIN_EXE_ahw-test-plugin")
+    );
+    fs::write(dir.join("plugin.toml"), manifest).unwrap();
+    let _plugin = plugin::load_dir(&ctx, plugins.path()).unwrap();
+
+    for kind in registry::kinds(&ctx) {
+        for f in registry::get(&ctx, &kind).unwrap().fields() {
+            if !f.required {
+                assert!(
+                    f.validate(&f.default).is_ok(),
+                    "{kind}.{}: kind {:?} rejects its default {}",
+                    f.key,
+                    f.kind,
+                    f.default
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn v3_02_manual_input_has_files_per_job_each_or_all_default_each() {
     let ctx = Context::new();
