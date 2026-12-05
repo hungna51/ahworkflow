@@ -152,6 +152,7 @@ impl Engine {
         files: &[&Path],
     ) -> Result<String, EngineError> {
         let job = ulid::Ulid::generate().to_string();
+        self.pin_revision(&job, self.wf.revision)?;
         let inbox = self.workspace(block, &job).join("in");
         fs::create_dir_all(&inbox)?;
         if let Some(t) = text {
@@ -518,8 +519,12 @@ impl Engine {
                     .any(|p| w.from == format!("{}.{}", b.id, p.name))
             })
             .collect();
+        let revision = self.job_revision(job)?;
         for n in 1..=count {
             let child = format!("{job}.{n}");
+            if !wires.is_empty() {
+                self.pin_revision(&child, revision)?;
+            }
             let src = items.join(n.to_string());
             let mut reached = BTreeSet::new();
             for (i, w) in wires.iter().enumerate() {
@@ -616,6 +621,25 @@ impl Engine {
             self.emit(job, block, EventKind::Queued)?;
         }
         Ok(())
+    }
+
+    /// The workflow revision `job` runs at (`runs/<job>/revision`). A job from
+    /// before revisions were pinned runs at the current one.
+    pub fn job_revision(&self, job: &str) -> Result<u64, EngineError> {
+        match fs::read_to_string(self.dir.join("runs").join(job).join("revision")) {
+            Ok(s) => Ok(s.trim().parse().unwrap_or(self.wf.revision)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(self.wf.revision),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn pin_revision(&self, job: &str, revision: u64) -> Result<(), EngineError> {
+        let dir = self.dir.join("runs").join(job);
+        fs::create_dir_all(&dir)?;
+        Ok(write_atomic(
+            &dir.join("revision"),
+            revision.to_string().as_bytes(),
+        )?)
     }
 
     fn emit(&self, job: &str, block: &str, kind: EventKind) -> Result<(), EngineError> {
