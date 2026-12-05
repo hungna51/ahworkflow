@@ -15,24 +15,13 @@ use ahw_core::registry::{self, BlockType, Port};
 use ahw_core::store::Queue;
 use serde_json::{Map, Value, json};
 
-/// What a `flaky` block saw: one `(job, when)` per try.
+/// What a `flaky` block saw: when each try started, which jobs passed.
 #[derive(Default)]
 struct Flaky {
     /// Fail this many more tries; `usize::MAX` fails until changed.
     fails_left: AtomicUsize,
-    tries: Mutex<Vec<(String, Instant)>>,
+    tries: Mutex<Vec<Instant>>,
     passed: Mutex<Vec<String>>,
-}
-
-impl Flaky {
-    fn tries_of(&self, job: &str) -> Vec<Instant> {
-        let tries = self.tries.lock().unwrap();
-        tries
-            .iter()
-            .filter(|(j, _)| j == job)
-            .map(|(_, t)| *t)
-            .collect()
-    }
 }
 
 /// The built-in block types plus `flaky` (text in, text out, fails as told).
@@ -54,10 +43,7 @@ fn flaky_ctx(fails: usize) -> (Context, Arc<Flaky>, Vec<Registration>) {
                     if input.config.contains_key("sink") {
                         return Ok(Map::new());
                     }
-                    s.tries
-                        .lock()
-                        .unwrap()
-                        .push((input.job.to_owned(), Instant::now()));
+                    s.tries.lock().unwrap().push(Instant::now());
                     let left = s.fails_left.load(Ordering::SeqCst);
                     if left > 0 {
                         if left != usize::MAX {
@@ -100,13 +86,9 @@ fn queue(wf: &Path, block: &str) -> Vec<String> {
     Queue::open(wf, block).unwrap().jobs().unwrap()
 }
 
-fn log(wf: &Path, job: &str) -> String {
-    fs::read_to_string(events::log_path(wf, job)).unwrap_or_default()
-}
-
 fn ran(wf: &Path, job: &str, kind: &str, block: &str) -> bool {
-    log(wf, job)
-        .lines()
+    let log = fs::read_to_string(events::log_path(wf, job)).unwrap_or_default();
+    log.lines()
         .any(|l| l.contains(kind) && l.contains(&format!("\"block\":\"{block}\"")))
 }
 
@@ -150,12 +132,12 @@ fn t8_01_retry_waits_one_then_two_seconds_and_the_job_passes() {
     let job = engine.trigger("f", Some("x"), None).unwrap();
     engine.step().unwrap();
 
-    let tries = flaky.tries_of(&job);
+    let tries = flaky.tries.lock().unwrap().clone();
     assert_eq!(tries.len(), 3);
     assert!(tries[1] - tries[0] >= Duration::from_secs(1));
     assert!(tries[2] - tries[1] >= Duration::from_secs(2));
     assert!(ran(wf, &job, "finished", "f"));
-    assert!(!log(wf, &job).contains("block_paused"));
+    assert!(!ran(wf, &job, "block_paused", "f"));
     assert_eq!(engine.block_state("f").unwrap(), BlockState::Running);
     assert_eq!(queue(wf, "d"), [job]);
 }
@@ -171,7 +153,7 @@ fn t8_02_out_of_retries_pauses_the_block_with_the_job_at_the_front() {
 
     let err = engine.step().unwrap_err().to_string();
     assert!(err.contains("planned failure"), "{err}");
-    assert_eq!(flaky.tries_of(&first).len(), 2);
+    assert_eq!(flaky.tries.lock().unwrap().len(), 2);
     assert!(matches!(
         engine.block_state("f").unwrap(),
         BlockState::PausedError { error } if error.contains("planned failure")
@@ -181,7 +163,7 @@ fn t8_02_out_of_retries_pauses_the_block_with_the_job_at_the_front() {
 
     // A paused block is skipped by `step`.
     assert_eq!(engine.step().unwrap(), 0);
-    assert_eq!(flaky.tries_of(&first).len(), 2);
+    assert_eq!(flaky.tries.lock().unwrap().len(), 2);
 }
 
 #[test]

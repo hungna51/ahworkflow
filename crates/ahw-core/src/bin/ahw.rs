@@ -44,15 +44,13 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
             .map(|n| println!("stepped {n} block(s)"))
             .map_err(|e| e.to_string()),
         [cmd, wf] if cmd == "run" => run_forever(Path::new(wf)),
-        [cmd, wf, block] if cmd == "pause" || cmd == "resume" => Engine::open(Path::new(wf))
-            .and_then(|e| {
-                if cmd == "pause" {
-                    e.pause(block)
-                } else {
-                    e.resume(block)
-                }
-            })
-            .map(|()| println!("{cmd}d: {block}"))
+        [cmd, wf, block] if cmd == "pause" => Engine::open(Path::new(wf))
+            .and_then(|e| e.pause(block))
+            .map(|()| println!("paused: {block}"))
+            .map_err(|e| e.to_string()),
+        [cmd, wf, block] if cmd == "resume" => Engine::open(Path::new(wf))
+            .and_then(|e| e.resume(block))
+            .map(|()| println!("resumed: {block}"))
             .map_err(|e| e.to_string()),
         [cmd, wf, block, opts @ ..] if cmd == "trigger" => {
             let (mut text, mut file) = (None, None);

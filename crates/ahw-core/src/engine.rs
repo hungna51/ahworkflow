@@ -1,8 +1,7 @@
 //! Engine: moves jobs through the blocks of one workflow (plan.md section 3).
 //! Covers T6 (one job per block per `step`, delivery by move or copy) and T7
 //! (`run`: one tokio loop per block, up to `concurrency` jobs at once) and T8
-//! (`retry` with backoff, pause on error, `pause` / `resume`).
-//! Kill recovery comes with T9.
+//! (`retry` with backoff, pause on error, `pause` / `resume`). T9: kill recovery.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -30,12 +29,9 @@ const VALUE: &str = "value.json";
 /// only writes files, so polling is how the running engine sees them.
 const POLL: Duration = Duration::from_millis(50);
 
-/// Longest wait between two tries of a failing job (spec A4).
-const MAX_BACKOFF: Duration = Duration::from_secs(60);
-
-/// Wait before retry number `n` (0-based): 1s, 2s, 4s... capped at 60s.
+/// Wait before retry number `n` (0-based): 1s, 2s, 4s... capped at 60s (spec A4).
 fn backoff(n: u32) -> Duration {
-    Duration::from_secs(1u64 << n.min(6)).min(MAX_BACKOFF)
+    Duration::from_secs((1u64 << n.min(6)).min(60))
 }
 
 /// What a block does with its queue; stored in `state/blocks/<block>.json`.
@@ -107,7 +103,9 @@ impl Engine {
         text: Option<&str>,
         file: Option<&Path>,
     ) -> Result<String, EngineError> {
-        self.check_block(block)?;
+        if !self.wf.blocks.iter().any(|b| b.id == block) {
+            return Err(EngineError::UnknownBlock(block.to_owned()));
+        }
         let job = ulid::Ulid::generate().to_string();
         let inbox = self.workspace(block, &job).join("in");
         fs::create_dir_all(&inbox)?;
@@ -124,12 +122,11 @@ impl Engine {
 
     /// The block's state; a running engine reads it before taking each job.
     pub fn block_state(&self, block: &str) -> Result<BlockState, EngineError> {
-        self.check_block(block)?;
-        match fs::read(self.state_path(block)) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BlockState::Running),
-            Err(e) => Err(e.into()),
+        let path = self.state_path(block);
+        if !path.exists() {
+            return Ok(BlockState::Running);
         }
+        Ok(serde_json::from_slice(&fs::read(path)?)?)
     }
 
     /// Stops the block taking jobs; its queue stays as it is.
@@ -144,18 +141,14 @@ impl Engine {
     }
 
     fn set_state(&self, block: &str, state: &BlockState) -> Result<(), EngineError> {
-        self.check_block(block)?;
-        let path = self.state_path(block);
-        fs::create_dir_all(path.parent().unwrap_or(&self.dir))?;
-        Ok(write_atomic(&path, &serde_json::to_vec(state)?)?)
-    }
-
-    fn check_block(&self, block: &str) -> Result<(), EngineError> {
-        if self.wf.blocks.iter().any(|b| b.id == block) {
-            Ok(())
-        } else {
-            Err(EngineError::UnknownBlock(block.to_owned()))
+        if !self.wf.blocks.iter().any(|b| b.id == block) {
+            return Err(EngineError::UnknownBlock(block.to_owned()));
         }
+        fs::create_dir_all(self.dir.join("state/blocks"))?;
+        Ok(write_atomic(
+            &self.state_path(block),
+            &serde_json::to_vec(state)?,
+        )?)
     }
 
     /// Runs one job at every running block that has one waiting; returns how many.
@@ -247,12 +240,10 @@ impl Engine {
         });
         if let Err(e) = &result {
             let error = e.to_string();
-            self.set_state(
-                &b.id,
-                &BlockState::PausedError {
-                    error: error.clone(),
-                },
-            )?;
+            let state = BlockState::PausedError {
+                error: error.clone(),
+            };
+            self.set_state(&b.id, &state)?;
             self.emit(job, &b.id, EventKind::BlockPaused { error })?;
         }
         result
@@ -391,10 +382,7 @@ impl Engine {
     }
 
     fn state_path(&self, block: &str) -> PathBuf {
-        self.dir
-            .join("state")
-            .join("blocks")
-            .join(format!("{block}.json"))
+        self.dir.join("state/blocks").join(format!("{block}.json"))
     }
 
     fn workspace(&self, block: &str, job: &str) -> PathBuf {
