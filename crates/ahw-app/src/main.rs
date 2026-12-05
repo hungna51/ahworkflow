@@ -1,6 +1,7 @@
 mod canvas;
 mod dialogs;
 mod instance;
+mod palette;
 mod settings;
 mod shell;
 mod state;
@@ -20,7 +21,7 @@ use dioxus::desktop::{Config, WindowEvent, use_wry_event_handler};
 use dioxus::prelude::*;
 use tokio::sync::Notify;
 
-use ahw_core::catalog;
+use ahw_core::{catalog, registry};
 use dialogs::{Dialog, DialogBox, Done, SystemPicker};
 use shell::{Shell, follow_settings};
 use state::{Bridge, FRAME, UiState};
@@ -86,10 +87,15 @@ fn main() {
         // shortcut: printed only, until the notification bell (V33) can show it.
         eprintln!("settings.json: {e}");
     }
+    let ctx = Context::new();
+    // Kept alive for the whole run: dropping a registration unregisters its block type.
+    let _builtins = registry::register_builtins(&ctx).expect("built-in kinds are unique");
+    let (_plugins, plugin_errors) = palette::load_plugins(&ctx, &data_dir().join("plugins"));
     dioxus::LaunchBuilder::desktop()
         .with_cfg(Config::new().with_window(window::main_window()))
         .with_context(Arc::new(settings))
-        .with_context(Context::new())
+        .with_context(ctx)
+        .with_context(palette::PluginErrors(plugin_errors))
         .with_context(focus)
         .launch(app);
 }
@@ -121,7 +127,17 @@ fn app() -> Element {
     });
     let mut dialog = use_signal(|| None::<Dialog>);
     let mut dialog_error = use_signal(|| None::<String>);
-    let mut notice = use_signal(|| None::<String>);
+    // shortcut: plugin load errors show in the notice bar, until the notification bell (V33).
+    let mut notice = use_signal(|| {
+        let errors = consume_context::<palette::PluginErrors>().0;
+        (!errors.is_empty()).then(|| {
+            errors.join(
+                "
+",
+            )
+        })
+    });
+    use_context_provider(|| palette::Dragging(Signal::new(None)));
     let mut ui = use_context_provider(|| Signal::new(UiState::default()));
     let windows = use_hook(|| {
         Rc::new(RefCell::new(Windows::new(Desktop {
