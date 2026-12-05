@@ -111,3 +111,24 @@ fn qa_v5_05_kind_unknown_once_its_registration_is_dropped() {
     assert!(matches!(err, E::UnknownKind(k) if k == "process"));
     assert_eq!(ed.workflow().revision, 1);
 }
+
+#[test]
+fn qa_v5_06_choice_outside_its_options_is_rejected_naming_the_key() {
+    let (tmp, ctx) = setup();
+    let _regs = register_builtins(&ctx).unwrap();
+    let mut ed = editor(tmp.path(), ctx);
+    let id = add(&mut ed, "merge");
+    let before = fs::read(tmp.path().join("workflow.json")).unwrap();
+    let err = ed
+        .apply(C::SetBlockConfig {
+            id,
+            config: serde_json::json!({ "mode": "bogus" }),
+        })
+        .unwrap_err();
+    assert!(
+        matches!(err, E::Config(_)) && err.to_string().contains("mode"),
+        "{err}"
+    );
+    assert_eq!(fs::read(tmp.path().join("workflow.json")).unwrap(), before);
+    assert_eq!(ed.workflow().revision, 1);
+}

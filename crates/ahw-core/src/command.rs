@@ -11,7 +11,7 @@ use crate::change::{Change, ChangeError, Edit};
 use crate::context::Context;
 use crate::events::{Event, EventKind};
 use crate::model::{Block, ModelError, Port, Position, Wire, Workflow};
-use crate::registry::{self, BlockType, ConfigField, FieldError, FieldKind};
+use crate::registry::{self, BlockType, ConfigField, FieldError};
 use crate::store::{EngineLock, StoreError, write_atomic};
 use crate::types::PortTypes;
 
@@ -160,7 +160,16 @@ impl Editor {
                 let ty = self.block_type(&block.kind)?;
                 let map = (config.as_object())
                     .ok_or_else(|| CommandError::ConfigNotObject(id.clone()))?;
-                registry::validate_config(&fields(&ty), map)?;
+                // A half-filled config is fine while editing: check the kind of
+                // each key given, leave "required" to the run-time validation.
+                let given: Vec<_> = (ty.fields().into_iter())
+                    .filter(|f| map.contains_key(&f.key))
+                    .map(|f| ConfigField {
+                        required: false,
+                        ..f
+                    })
+                    .collect();
+                registry::validate_config(&given, map)?;
                 Edit::SetBlockConfig { id, config }
             }
             Command::Connect { from, to } => Edit::Connect {
@@ -195,29 +204,4 @@ impl Editor {
             .find(|id| !taken(id))
             .unwrap_or_default()
     }
-}
-
-// shortcut: the kind is read off the default value (number, bool, text; the
-// `expr` key is an expression), and a type with no default is not checked,
-// until `BlockType::fields()` (#55) describes every key.
-fn fields(ty: &BlockType) -> Vec<ConfigField> {
-    (ty.config.iter())
-        .filter_map(|(key, default)| {
-            let kind = match (key.as_str(), default) {
-                ("expr", _) => FieldKind::Expr,
-                (_, Value::Number(_)) => FieldKind::Number,
-                (_, Value::Bool(_)) => FieldKind::Bool,
-                (_, Value::String(_)) => FieldKind::Text,
-                _ => return None,
-            };
-            Some(ConfigField {
-                key: key.clone(),
-                label: key.clone(),
-                help: String::new(),
-                kind,
-                default: default.clone(),
-                required: false,
-            })
-        })
-        .collect()
 }
