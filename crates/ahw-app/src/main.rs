@@ -1,5 +1,6 @@
 mod canvas;
 mod dialogs;
+mod instance;
 mod settings;
 mod shell;
 mod state;
@@ -13,9 +14,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use ahw_core::context::Context;
-use ahw_core::settings::SettingsStore;
-use dioxus::desktop::Config;
+use ahw_core::settings::{Settings, SettingsStore};
+use dioxus::desktop::tao::event::Event;
+use dioxus::desktop::{Config, WindowEvent, use_wry_event_handler};
 use dioxus::prelude::*;
+use tokio::sync::Notify;
 
 use ahw_core::catalog;
 use dialogs::{Dialog, DialogBox, Done, SystemPicker};
@@ -52,7 +55,32 @@ fn load_catalog() -> Vec<catalog::Entry> {
     })
 }
 
+/// Saves one change to `settings.json`, only when it changes something.
+fn remember(store: &SettingsStore, change: impl FnOnce(&mut Settings)) {
+    let mut next = store.get();
+    change(&mut next);
+    if next != store.get()
+        && let Err(e) = store.save(next)
+    {
+        // shortcut: printed only, until the notification bell (V33) can show it.
+        eprintln!("settings.json: {e}");
+    }
+}
+
 fn main() {
+    let port_file = data_dir().join("instance.port");
+    if instance::ask_running(&port_file) {
+        return;
+    }
+    let focus = Arc::new(Notify::new());
+    match instance::listen(&port_file) {
+        Ok(listener) => {
+            let focus = focus.clone();
+            std::thread::spawn(move || instance::serve(listener, || focus.notify_one()));
+        }
+        // shortcut: printed only, until the notification bell (V33) can show it.
+        Err(e) => eprintln!("instance.port: {e}"),
+    }
     let (settings, err) = SettingsStore::open(data_dir().join("settings.json"));
     if let Some(e) = err {
         // shortcut: printed only, until the notification bell (V33) can show it.
@@ -62,6 +90,7 @@ fn main() {
         .with_cfg(Config::new().with_window(window::main_window()))
         .with_context(Arc::new(settings))
         .with_context(Context::new())
+        .with_context(focus)
         .launch(app);
 }
 
@@ -69,7 +98,27 @@ fn app() -> Element {
     let settings = use_context::<Arc<SettingsStore>>();
     let mut look = use_signal(|| settings.get());
     let mut entries = use_signal(load_catalog);
-    let mut tabs = use_signal(Tabs::default);
+    let mut tabs =
+        use_signal(|| Tabs::restore(&workflows_dir(), &settings.get().open_tabs, &entries.peek()));
+    let store = settings.clone();
+    use_effect(move || {
+        let open = tabs.read().folders();
+        remember(&store, |s| s.open_tabs = open);
+    });
+    let main_window = dioxus::desktop::window();
+    let store = settings.clone();
+    use_wry_event_handler(move |event, _| {
+        if let Event::WindowEvent {
+            event: WindowEvent::CloseRequested,
+            window_id,
+            ..
+        } = event
+            && *window_id == main_window.id()
+            && let Some(at) = window::current(&main_window)
+        {
+            remember(&store, |s| s.window = Some(at));
+        }
+    });
     let mut dialog = use_signal(|| None::<Dialog>);
     let mut dialog_error = use_signal(|| None::<String>);
     let mut notice = use_signal(|| None::<String>);
@@ -83,6 +132,18 @@ fn app() -> Element {
     let on_close = windows.clone();
     use_drop(move || on_close.borrow_mut().close_all());
     use_hook(|| {
+        let main = dioxus::desktop::window();
+        if let Some(saved) = settings.get().window {
+            window::restore(&main, saved);
+        }
+        let focus = consume_context::<Arc<Notify>>();
+        spawn(async move {
+            loop {
+                focus.notified().await;
+                main.set_minimized(false);
+                main.set_focus();
+            }
+        });
         let windows = windows.clone();
         spawn(async move {
             let mut keys = document::eval(CTRL_KEYS_JS);

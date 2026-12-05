@@ -4,7 +4,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use ahw_core::settings::SettingsStore;
+use ahw_core::settings::{SettingsStore, WindowState};
+use dioxus::desktop::tao::dpi::{PhysicalPosition, PhysicalSize};
+use dioxus::desktop::tao::monitor::MonitorHandle;
+use dioxus::desktop::tao::window::Window;
 use dioxus::desktop::{Config, DesktopContext, LogicalSize, WeakDesktopContext, WindowBuilder};
 use dioxus::prelude::*;
 
@@ -25,6 +28,73 @@ fn settings_window() -> WindowBuilder {
     WindowBuilder::new()
         .with_title(t("settings.title"))
         .with_inner_size(LogicalSize::new(760.0, 520.0))
+}
+
+/// True when the two screen rectangles share at least one pixel.
+fn overlaps(a: WindowState, b: WindowState) -> bool {
+    let (ax, ay, bx, by) = (
+        i64::from(a.x),
+        i64::from(a.y),
+        i64::from(b.x),
+        i64::from(b.y),
+    );
+    ax < bx + i64::from(b.width)
+        && bx < ax + i64::from(a.width)
+        && ay < by + i64::from(b.height)
+        && by < ay + i64::from(a.height)
+}
+
+/// The saved window, moved to the primary monitor's corner when no monitor shows any of it.
+pub fn on_screen(
+    saved: WindowState,
+    monitors: &[WindowState],
+    primary: WindowState,
+) -> WindowState {
+    if monitors.iter().any(|&m| overlaps(saved, m)) {
+        saved
+    } else {
+        WindowState {
+            x: primary.x,
+            y: primary.y,
+            ..saved
+        }
+    }
+}
+
+fn area(m: MonitorHandle) -> WindowState {
+    let (p, s) = (m.position(), m.size());
+    WindowState {
+        x: p.x,
+        y: p.y,
+        width: s.width,
+        height: s.height,
+    }
+}
+
+/// Puts the main window back where it was last closed (G2 V37).
+pub fn restore(window: &Window, saved: WindowState) {
+    let monitors: Vec<_> = window.available_monitors().map(area).collect();
+    let primary = window
+        .primary_monitor()
+        .map(area)
+        .or(monitors.first().copied());
+    let at = primary.map_or(saved, |p| on_screen(saved, &monitors, p));
+    window.set_inner_size(PhysicalSize::new(at.width, at.height));
+    window.set_outer_position(PhysicalPosition::new(at.x, at.y));
+}
+
+/// Where the main window is now; `None` while minimized, when there is nothing worth keeping.
+pub fn current(window: &Window) -> Option<WindowState> {
+    if window.is_minimized() {
+        return None;
+    }
+    let (p, s) = (window.outer_position().ok()?, window.inner_size());
+    Some(WindowState {
+        x: p.x,
+        y: p.y,
+        width: s.width,
+        height: s.height,
+    })
 }
 
 /// `Ctrl + ,` opens Settings. `key` is the DOM `KeyboardEvent.key`.
@@ -132,6 +202,45 @@ mod tests {
         let c = main_window().window.inner_size_constraints;
         assert_eq!(c.min_width.unwrap().to_logical::<f64>(1.0).0, MIN_WIDTH);
         assert_eq!(c.min_height.unwrap().to_logical::<f64>(1.0).0, MIN_HEIGHT);
+    }
+
+    fn rect(x: i32, y: i32, width: u32, height: u32) -> WindowState {
+        WindowState {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn v37_02_a_window_off_every_monitor_moves_to_the_primary_one() {
+        let primary = rect(0, 0, 1920, 1080);
+        let left = rect(-1280, 0, 1280, 1024);
+        let monitors = [primary, left];
+
+        let here = rect(100, 50, 1200, 800);
+        assert_eq!(on_screen(here, &monitors, primary), here);
+        let on_left = rect(-1200, 100, 1000, 700);
+        assert_eq!(on_screen(on_left, &monitors, primary), on_left);
+        // Partly visible still counts as on screen.
+        let edge = rect(1900, 1000, 1200, 800);
+        assert_eq!(on_screen(edge, &monitors, primary), edge);
+
+        // The left monitor was unplugged, or the window was minimized (-32000) when saved.
+        for gone in [rect(-1200, 100, 1000, 700), rect(-32000, -32000, 1000, 640)] {
+            let moved = on_screen(gone, &[primary], primary);
+            assert_eq!(moved, rect(0, 0, gone.width, gone.height));
+        }
+        let secondary = rect(1920, 0, 2560, 1440);
+        assert_eq!(
+            on_screen(
+                rect(9000, 9000, 1000, 640),
+                &[secondary, primary],
+                secondary
+            ),
+            rect(1920, 0, 1000, 640)
+        );
     }
 
     /// Records every call; a window is an index into `open`.
