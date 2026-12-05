@@ -36,8 +36,13 @@ fn main() -> ExitCode {
 fn run(args: &[String]) -> Option<Result<(), String>> {
     Some(match args {
         [cmd, wf] if cmd == "validate" => Workflow::load(&PathBuf::from(wf))
-            .and_then(|w| w.validate(&PortTypes::default()))
-            .map(|()| println!("ok: {wf}"))
+            .and_then(|w| w.validate(&PortTypes::default()).map(|()| w))
+            .map(|w| {
+                for warning in w.warnings() {
+                    eprintln!("warning: {warning}");
+                }
+                println!("ok: {wf}");
+            })
             .map_err(|e| e.to_string()),
         [cmd, wf] if cmd == "step" => Engine::open(Path::new(wf))
             .and_then(|e| e.step())

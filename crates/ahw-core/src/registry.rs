@@ -8,7 +8,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 
 use crate::context::{Context, Registration};
-use crate::store::copy_into;
+use crate::store::{copy_into, write_atomic};
 
 const KEY_PREFIX: &str = "block_type:";
 
@@ -147,7 +147,7 @@ fn builtins() -> Vec<BlockType> {
     .collect()
 }
 
-// shortcut: the other built-in runners are stubs, each lands with its task (T13).
+// shortcut: the other built-in runners are stubs, each lands with its task.
 fn runner(kind: &'static str) -> Runner {
     match kind {
         // A source block hands what the trigger gave it on, unchanged.
@@ -181,18 +181,95 @@ fn runner(kind: &'static str) -> Runner {
             };
             Ok(Map::from_iter([(port.to_owned(), data)]))
         }),
+        "split" => Arc::new(split_items),
         "merge" => Arc::new(|input| {
-            // Branch mode: the engine ran this job because every port has data.
-            match input.config.get("mode").and_then(Value::as_str) {
-                Some("branch") => Ok(Map::from_iter([(
-                    "out".to_owned(),
-                    Value::Object(input.inputs.clone()),
-                )])),
-                _ => Err("merge mode `gather` is not implemented yet".to_owned()),
-            }
+            // The engine ran this job because every port (branch) or every
+            // child job (gather) has data.
+            let out = match input.config.get("mode").and_then(Value::as_str) {
+                Some("branch") => Value::Object(input.inputs.clone()),
+                Some("gather") => Value::Array(gathered(&input.workspace.join("gather"))?),
+                mode => return Err(format!("unknown merge mode {mode:?}")),
+            };
+            Ok(Map::from_iter([("out".to_owned(), out)]))
         }),
         _ => Arc::new(move |_| Err(format!("block type `{kind}` is not implemented yet"))),
     }
+}
+
+/// Cuts the `in` list into `items/<n>/` (n from 1), laid out like a port
+/// directory so the engine can hand each one to a child job as it is. The
+/// list is a json array, or a folder whose files go in name order.
+fn split_items(input: &RunInput) -> Result<Map<String, Value>, String> {
+    let items = input.workspace.join("items");
+    let fail = |e: std::io::Error| format!("cannot write the child jobs: {e}");
+    match std::fs::remove_dir_all(&items) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(fail(e)),
+        _ => {}
+    }
+    std::fs::create_dir_all(&items).map_err(fail)?;
+    let data = input.inputs.get("in");
+    // `ahw trigger --text` gives the array as a json string.
+    let list = match data {
+        Some(Value::Array(a)) => Some(a.clone()),
+        Some(Value::String(s)) => serde_json::from_str::<Vec<Value>>(s).ok(),
+        _ => None,
+    };
+    if let Some(list) = list {
+        for (i, v) in list.iter().enumerate() {
+            let bytes = serde_json::to_vec(v).map_err(|e| e.to_string())?;
+            let dir = items.join((i + 1).to_string());
+            std::fs::create_dir_all(&dir).map_err(fail)?;
+            write_atomic(&dir.join(crate::engine::VALUE), &bytes).map_err(fail)?;
+        }
+        write_count(&items, list.len())?;
+        return Ok(Map::new());
+    }
+    let dir = data.and_then(Value::as_str).map(Path::new);
+    let Some(dir) = dir.filter(|d| d.is_dir()) else {
+        return Err("split needs a json array or a folder as `in`".to_owned());
+    };
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .and_then(|rd| {
+            rd.map(|e| e.map(|e| e.path()))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .map_err(|e| format!("cannot list {}: {e}", dir.display()))?;
+    files.retain(|p| p.is_file());
+    files.sort();
+    for (i, f) in files.iter().enumerate() {
+        copy_into(f, &items.join((i + 1).to_string())).map_err(fail)?;
+    }
+    write_count(&items, files.len())?;
+    Ok(Map::new())
+}
+
+/// `items/count` says the split finished and how many items it made; the
+/// engine reads it again if it delivers a second time after a kill.
+fn write_count(items: &Path, n: usize) -> Result<(), String> {
+    write_atomic(&items.join("count"), n.to_string().as_bytes())
+        .map_err(|e| format!("cannot write the child jobs: {e}"))
+}
+
+/// What the children left in `gather/<n>/`, in child order: the json value,
+/// or the path of the directory for files.
+fn gathered(dir: &Path) -> Result<Vec<Value>, String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Ok(Vec::new());
+    };
+    let mut parts: Vec<(u64, std::path::PathBuf)> = entries
+        .filter_map(|e| {
+            let p = e.ok()?.path();
+            Some((p.file_name()?.to_str()?.parse().ok()?, p))
+        })
+        .collect();
+    parts.sort();
+    parts
+        .into_iter()
+        .map(|(_, p)| match std::fs::read(p.join(crate::engine::VALUE)) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+            Err(_) => Ok(Value::String(p.to_string_lossy().into_owned())),
+        })
+        .collect()
 }
 
 /// Compiles the `expr` config of an `if` block.
