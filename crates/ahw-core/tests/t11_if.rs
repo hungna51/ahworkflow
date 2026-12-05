@@ -129,3 +129,21 @@ fn t11_03_runtime_error_is_a_block_error() {
     assert!(!out(wf, &job, "true").exists());
     assert!(!out(wf, &job, "false").exists());
 }
+
+/// Spec story 6: a wrong type at run time, or a result that is not a bool,
+/// is a block error too.
+#[test]
+fn t11_03_wrong_type_or_non_bool_is_a_block_error() {
+    for (expr, data) in [
+        ("data.so_tam > 5", json!({ "so_tam": "bay" })),
+        ("data.so_tam", json!({ "so_tam": 7 })),
+    ] {
+        let (tmp, job, r) = run(expr, data.clone());
+        assert!(
+            matches!(r, Err(EngineError::Block { ref block, .. }) if block == "c"),
+            "{expr} on {data}: {r:?}"
+        );
+        assert!(!out(tmp.path(), &job, "true").exists());
+        assert!(!out(tmp.path(), &job, "false").exists());
+    }
+}
