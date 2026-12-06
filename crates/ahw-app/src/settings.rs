@@ -182,9 +182,10 @@ pub fn SettingsFrame(
 ) -> Element {
     rsx! {
         // Sized by the workspace it sits in; the theme comes from the main window's frame.
-        div { class: "flex min-h-0 flex-1 overflow-hidden", "data-role": "settings",
+        // Below sm (QA tries 375px) the page bar sits above the content instead of beside it.
+        div { class: "flex min-h-0 flex-1 flex-col overflow-hidden sm:flex-row", "data-role": "settings",
             nav {
-                class: "w-56 shrink-0 border-r border-[var(--border-c)] bg-[var(--sidebar)] p-3 text-sm",
+                class: "shrink-0 border-b border-[var(--border-c)] bg-[var(--sidebar)] p-3 text-sm sm:w-56 sm:border-b-0 sm:border-r",
                 "aria-label": t("settings.pages"),
                 button {
                     class: "mb-2 w-full truncate rounded px-2 py-1 text-left text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
@@ -212,7 +213,7 @@ pub fn SettingsFrame(
                     }
                 }
             }
-            main { class: "flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-auto p-6 text-sm", "data-role": "settings-page-{page.id()}",
+            main { class: "flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-auto p-4 text-sm sm:p-6", "data-role": "settings-page-{page.id()}",
                 div { class: "flex items-center justify-between",
                     h1 { class: "text-sm font-semibold", {page.label()} }
                     button {
@@ -420,6 +421,25 @@ mod tests {
             }
             let root = tag(&h, "settings");
             assert!(root.contains("flex-1") && root.contains("min-h-0"));
+        }
+    }
+
+    /// QA v1 on #156: at 375px two fixed `w-56` bars left no room for the Dark/Light buttons.
+    #[test]
+    fn narrow_window_stacks_the_page_bar_above_the_content() {
+        for page in Page::ALL {
+            let h = html(page);
+            let root = tag(&h, "settings");
+            for class in ["flex-col", "sm:flex-row"] {
+                assert!(
+                    root.split(['"', ' ']).any(|c| c == class),
+                    "root lacks {class}"
+                );
+            }
+            assert!(
+                !h.split(['"', ' ']).any(|c| c == "w-56"),
+                "fixed w-56 below sm"
+            );
         }
     }
 

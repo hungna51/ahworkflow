@@ -65,7 +65,7 @@ pub fn Shell(
             }
             div { class: "flex min-h-0 flex-1",
                 nav {
-                    class: "flex w-56 shrink-0 flex-col border-r border-[var(--border-c)] bg-[var(--sidebar)] p-3 text-sm",
+                    class: "flex w-36 shrink-0 flex-col border-r border-[var(--border-c)] bg-[var(--sidebar)] p-3 text-sm sm:w-56",
                     "aria-label": t("nav.label"),
                     ul { class: "flex min-h-0 flex-1 flex-col",
                         li { class: "min-h-0 flex-1 overflow-auto", "data-role": "nav-item",
@@ -268,5 +268,16 @@ mod tests {
             });
         assert_eq!(seen, [Theme::Dark, Theme::Light]);
         assert!(html(*seen.last().unwrap()).contains("data-theme=\"light\""));
+    }
+
+    /// QA v1 on #156: a fixed `w-56` left bar took most of a 375px window.
+    #[test]
+    fn left_bar_is_narrower_below_sm() {
+        let h = html(Theme::Dark);
+        assert!(
+            !h.split(['"', ' ']).any(|c| c == "w-56"),
+            "fixed w-56 below sm"
+        );
+        assert!(h.split(['"', ' ']).any(|c| c == "sm:w-56"));
     }
 }
