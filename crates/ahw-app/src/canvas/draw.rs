@@ -10,7 +10,7 @@ use std::sync::Arc;
 use ahw_core::catalog;
 use ahw_core::command::{Command, CommandError, Editor};
 use ahw_core::context::Context;
-use ahw_core::model::{Block, Port, Position, Wire, Workflow};
+use ahw_core::model::{Block, ModelError, Port, Position, Wire, Workflow};
 use ahw_core::settings::{self, SettingsStore, View as SavedView};
 use ahw_core::types::PortTypes;
 use dioxus::html::InteractionLocation;
@@ -19,7 +19,7 @@ use dioxus::prelude::*;
 use super::geometry::{GRID, Point, Rect, Side, View, block_size, port_position, snap, wire_curve};
 use crate::inspector::{Inspector, Selected, save_width};
 use crate::palette::{Dragging, drop_command};
-use crate::strings::{kind_label, t};
+use crate::strings::{kind_label, t, type_label};
 
 /// Free space kept around the blocks when fitting the view.
 const FIT_MARGIN: f64 = 40.0;
@@ -83,17 +83,70 @@ fn endpoint(wf: &Workflow, end: &str, side: Side) -> Option<Point> {
     Some(port_position(origin(b), side, i))
 }
 
-fn wire_d(wf: &Workflow, w: &Wire, view: View) -> Option<String> {
-    let c = wire_curve(
+/// Canvas points of the output and input port a wire joins.
+fn wire_ends(wf: &Workflow, w: &Wire) -> Option<(Point, Point)> {
+    Some((
         endpoint(wf, &w.from, Side::Output)?,
         endpoint(wf, &w.to, Side::Input)?,
-    );
-    let [a, b, c2, d] = [c.start, c.c1, c.c2, c.end].map(|p| view.to_screen(p));
-    Some(format!(
-        "M{:.1} {:.1}C{:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",
-        a.x, a.y, b.x, b.y, c2.x, c2.y, d.x, d.y
     ))
 }
+
+/// The wire curve as 17 screen points, for a wide press area that is not a second `path`.
+fn curve_points(from: Point, to: Point, view: View) -> String {
+    let c = wire_curve(from, to);
+    let pts: Vec<_> = (0..=16)
+        .map(|i| view.to_screen(c.at(f64::from(i) / 16.0)))
+        .map(|p| format!("{:.1},{:.1}", p.x, p.y))
+        .collect();
+    pts.join(" ")
+}
+
+/// SVG path of the wire curve between two canvas points, in screen space.
+fn curve_d(from: Point, to: Point, view: View) -> String {
+    let c = wire_curve(from, to);
+    let [a, b, c2, d] = [c.start, c.c1, c.c2, c.end].map(|p| view.to_screen(p));
+    format!(
+        "M{:.1} {:.1}C{:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",
+        a.x, a.y, b.x, b.y, c2.x, c2.y, d.x, d.y
+    )
+}
+
+/// Colours a wire can be given (V23-05), with their label key; `""` is the default colour.
+pub const WIRE_COLORS: [(&str, &str); 6] = [
+    ("", "wire.color_default"),
+    ("#3b82f6", "accent.blue"),
+    ("#14b8a6", "accent.teal"),
+    ("#f59e0b", "wire.color_amber"),
+    ("#ef4444", "wire.color_red"),
+    ("#a855f7", "accent.purple"),
+];
+
+/// A wire being drawn from an output port (V23). `line.id` is the `<block>.<port>` it starts
+/// at and `line.start` that port; `to` is the input port the pointer was released on.
+#[derive(Clone, Debug, PartialEq)]
+struct WireDrag {
+    line: BlockDrag,
+    /// Type of the output port, to dim the input ports it cannot feed.
+    ty: String,
+    to: Option<String>,
+}
+
+/// Ends a wire drag: a release on an input port connects to it, anywhere else cancels.
+fn wire_drop(drag: &mut Option<WireDrag>) -> Option<Command> {
+    let d = drag.take()?;
+    Some(Command::Connect {
+        from: d.line.id,
+        to: d.to?,
+    })
+}
+
+/// The wire drag of the open canvas.
+#[derive(Clone, Copy)]
+struct Wiring(Signal<Option<WireDrag>>);
+
+/// The wire selected on the canvas, as `(from, to)`.
+#[derive(Clone, Copy)]
+struct ChosenWire(Signal<Option<(String, String)>>);
 
 fn block_rects(wf: &Workflow) -> Vec<Rect> {
     wf.blocks
@@ -144,38 +197,103 @@ fn grid_layer(view: View) -> Element {
 }
 
 fn wire_mark(wf: &Workflow, w: &Wire, view: View) -> Element {
-    let Some(d) = wire_d(wf, w, view) else {
+    let Some((from, to)) = wire_ends(wf, w) else {
         return rsx! {};
     };
+    let d = curve_d(from, to, view);
     let stroke = if w.color.is_empty() {
         "var(--text-muted)"
     } else {
         w.color.as_str()
     };
     let name = w.name();
+    let chosen_wire = try_consume_context::<ChosenWire>().map(|c| c.0);
+    let select = try_consume_context::<Selected>().map(|s| s.0);
+    let ends = (w.from.clone(), w.to.clone());
+    let chosen = chosen_wire.is_some_and(|c| c.read().as_ref() == Some(&ends));
     rsx! {
-        path {
-            key: "{name}",
-            d,
-            fill: "none",
-            stroke_width: "2",
-            style: "stroke:{stroke}",
-            role: "img",
-            "aria-label": "{t(\"wire.label\")} {name}",
-            "data-role": "wire",
-            "data-wire": "{name}",
+        g { key: "{name}",
+            path {
+                d,
+                fill: "none",
+                stroke_width: if chosen { "4" } else { "2" },
+                style: "stroke:{stroke}",
+                role: "img",
+                "aria-label": "{t(\"wire.label\")} {name}",
+                "data-role": "wire",
+                "data-wire": "{name}",
+                "data-selected": "{chosen}",
+            }
+            // Wider invisible stroke, so a 2px wire is easy to press.
+            polyline {
+                points: curve_points(from, to, view),
+                fill: "none",
+                stroke_width: "12",
+                style: "stroke:transparent;cursor:pointer",
+                "aria-hidden": "true",
+                "data-role": "wire-hit",
+                onpointerdown: move |e: PointerEvent| {
+                    e.stop_propagation();
+                    if let Some(mut c) = chosen_wire {
+                        c.set(Some(ends.clone()));
+                    }
+                    if let Some(mut s) = select {
+                        s.set(None);
+                    }
+                },
+            }
         }
     }
 }
 
-fn port_mark(block: &str, p: &Port, side: Side, i: usize) -> Element {
+/// One port of a block at `origin`. With `movable`, a press on an output port starts a wire
+/// and a release on an input port ends it there; while a wire is drawn, the input ports its
+/// type cannot feed are dimmed (V23-02).
+fn port_mark(block: &str, origin: Point, p: &Port, side: Side, i: usize, movable: bool) -> Element {
     let at = port_position(Point::new(0.0, 0.0), side, i);
     let (anchor, dx, name) = match side {
         Side::Input => ("start", 10.0, "in"),
         Side::Output => ("end", -10.0, "out"),
     };
+    let wiring = try_consume_context::<Wiring>()
+        .map(|w| w.0)
+        .filter(|_| movable);
+    let end = format!("{block}.{}", p.name);
+    let valid = match (
+        side,
+        wiring.and_then(|w| w.read().as_ref().map(|d| d.ty.clone())),
+    ) {
+        (Side::Input, Some(ty)) => PortTypes::default().can_connect(&ty, &p.port_type),
+        _ => true,
+    };
+    let start = port_position(origin, side, i);
+    let ty = p.port_type.clone();
     rsx! {
         g { key: "{name}{p.name}", "aria-hidden": "true",
+            opacity: if !valid { "0.3" },
+            style: if wiring.is_some() && side == Side::Output { "cursor:crosshair" },
+            onpointerdown: move |e: PointerEvent| {
+                if let (Side::Output, Some(mut w)) = (side, wiring) {
+                    // The press starts a wire, not a block drag.
+                    e.stop_propagation();
+                    let c = e.client_coordinates();
+                    w.set(Some(WireDrag {
+                        line: BlockDrag::new(end.clone(), start, Point::new(c.x, c.y)),
+                        ty: ty.clone(),
+                        to: None,
+                    }));
+                }
+            },
+            onpointerup: {
+                let end = format!("{block}.{}", p.name);
+                move |_: PointerEvent| {
+                    if let (Side::Input, Some(mut w)) = (side, wiring)
+                        && let Some(d) = w.write().as_mut()
+                    {
+                        d.to = Some(end.clone());
+                    }
+                }
+            },
             circle {
                 cx: "{at.x}",
                 cy: "{at.y}",
@@ -187,6 +305,7 @@ fn port_mark(block: &str, p: &Port, side: Side, i: usize) -> Element {
                 "data-port": "{block}.{p.name}",
                 "data-side": name,
                 "data-port-type": "{p.port_type}",
+                "data-valid": "{valid}",
             }
             text {
                 x: "{at.x + dx}",
@@ -292,6 +411,7 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
     let kind = kind_label(&b.kind);
     let select = try_consume_context::<Selected>().map(|s| s.0);
     let moving = try_consume_context::<Moving>().map(|m| m.0);
+    let chosen_wire = try_consume_context::<ChosenWire>().map(|c| c.0);
     let chosen = select.is_some_and(|s| s.read().as_deref() == Some(b.id.as_str()));
     let id = b.id.clone();
     let start = origin(b);
@@ -313,6 +433,9 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
             onpointerdown: move |e: PointerEvent| {
                 if let Some(mut s) = select {
                     s.set(Some(id.clone()));
+                }
+                if let Some(mut c) = chosen_wire {
+                    c.set(None);
                 }
                 if let (true, Some(mut m)) = (movable, moving) {
                     let c = e.client_coordinates();
@@ -348,8 +471,8 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
                     {ellipsize(&kind, 24)}
                 }
             }
-            {b.inputs.iter().enumerate().map(|(i, p)| port_mark(&b.id, p, Side::Input, i))}
-            {b.outputs.iter().enumerate().map(|(i, p)| port_mark(&b.id, p, Side::Output, i))}
+            {b.inputs.iter().enumerate().map(|(i, p)| port_mark(&b.id, start, p, Side::Input, i, movable))}
+            {b.outputs.iter().enumerate().map(|(i, p)| port_mark(&b.id, start, p, Side::Output, i, movable))}
         }
     }
 }
@@ -357,12 +480,87 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
 /// The picture of `wf` seen through `view`: grid (when `grid`), then wires, then blocks.
 /// Blocks can be dragged only when `movable`.
 pub fn drawing(wf: &Workflow, view: View, grid: bool, movable: bool) -> Element {
+    let draft = try_consume_context::<Wiring>().and_then(|w| w.0.read().clone());
     rsx! {
         if grid {
             {grid_layer(view)}
         }
         g { "data-role": "wires", {wf.wires.iter().map(|w| wire_mark(wf, w, view))} }
         g { "data-role": "blocks", {wf.blocks.iter().map(|b| block_card(b, view, movable))} }
+        if let Some(d) = draft {
+            // Drawn over the ports but never hit, so the release lands on the port below.
+            path {
+                d: curve_d(d.line.start, d.line.position(view.zoom), view),
+                fill: "none",
+                stroke_width: "2",
+                stroke_dasharray: "6 4",
+                style: "stroke:{port_color(&d.ty)};pointer-events:none",
+                role: "img",
+                "aria-label": t("wire.draft"),
+                "data-role": "wire-draft",
+            }
+        }
+    }
+}
+
+/// Colour swatches from [`WIRE_COLORS`] and a delete button for the selected wire `w` (V23-05).
+/// `act` gets the command and the key of the text shown if it is refused.
+fn wire_tools(w: &Wire, act: Callback<(Command, &'static str)>) -> Element {
+    let (from, to) = (w.from.clone(), w.to.clone());
+    rsx! {
+        div {
+            class: "absolute right-3 top-3 flex items-center gap-1 rounded border border-[var(--border-c)] bg-[var(--surface)] p-1",
+            role: "toolbar",
+            "aria-label": t("wire.tools"),
+            "data-role": "wire-tools",
+            for (color, key) in WIRE_COLORS {
+                button {
+                    key: "{key}",
+                    class: "h-8 w-8 rounded border-2 border-transparent aria-pressed:border-[var(--text)]",
+                    r#type: "button",
+                    title: t(key),
+                    "aria-label": t(key),
+                    "aria-pressed": "{w.color == color}",
+                    "data-role": "wire-color",
+                    "data-color": color,
+                    onclick: {
+                        let (from, to) = (from.clone(), to.clone());
+                        move |_| {
+                            act.call((
+                                Command::SetWireColor {
+                                    from: from.clone(),
+                                    to: to.clone(),
+                                    color: color.to_owned(),
+                                },
+                                "canvas.color_error",
+                            ))
+                        }
+                    },
+                    span {
+                        class: "block h-full w-full rounded",
+                        style: if color.is_empty() { "background:var(--text-muted)" } else { "background:{color}" },
+                    }
+                }
+            }
+            button {
+                class: "rounded px-2 py-1 text-sm hover:bg-[var(--hover-bg)]",
+                r#type: "button",
+                "data-role": "wire-delete",
+                onclick: {
+                    let (from, to) = (from.clone(), to.clone());
+                    move |_| {
+                        act.call((
+                            Command::Disconnect {
+                                from: from.clone(),
+                                to: to.clone(),
+                            },
+                            "canvas.disconnect_error",
+                        ))
+                    }
+                },
+                {t("wire.delete")}
+            }
+        }
     }
 }
 
@@ -396,6 +594,12 @@ fn edit(dir: &Path, ctx: Context, cmd: Command, editable: bool) -> Result<Workfl
         CommandError::JobsPending { blocks, jobs } => t("canvas.jobs_pending")
             .replace("{blocks}", &blocks.join(", "))
             .replace("{jobs}", &jobs.to_string()),
+        CommandError::Model(ModelError::TypeMismatch { from, to, .. }) => t("wire.type_mismatch")
+            .replace("{from}", &type_label(&from))
+            .replace("{to}", &type_label(&to)),
+        CommandError::Model(ModelError::Cycle(blocks)) => {
+            t("wire.cycle").replace("{blocks}", &blocks.join(", "))
+        }
         e => e.to_string(),
     })?;
     Ok(ed.workflow().clone())
@@ -418,12 +622,34 @@ pub fn WorkflowCanvas(
     let mut mounted = use_signal(|| None::<Rc<MountedData>>);
     let mut selected = use_context_provider(|| Selected(Signal::new(None))).0;
     let mut moving = use_context_provider(|| Moving(Signal::new(None))).0;
-    // Why the last move or delete was refused (V22-04).
+    let mut wiring = use_context_provider(|| Wiring(Signal::new(None))).0;
+    let mut chosen_wire = use_context_provider(|| ChosenWire(Signal::new(None))).0;
+    // Why the last move, delete or wire edit was refused (V22-04, V23).
     let mut notice = use_signal(|| None::<String>);
     let store = try_use_context::<Arc<SettingsStore>>();
     let rename_ctx = ctx.clone();
     let move_ctx = ctx.clone();
     let remove_ctx = ctx.clone();
+    let wire_ctx = ctx.clone();
+    // Applies a wire command; a refusal is shown with the reason, prefixed by `why`.
+    let wire_edit = move |cmd: Command, why: &'static str| {
+        let Some(ctx) = wire_ctx.clone() else {
+            return;
+        };
+        let gone = matches!(cmd, Command::Disconnect { .. });
+        match edit(&path.read(), ctx, cmd, editable) {
+            Ok(next) => {
+                loaded.set(Ok(next));
+                notice.set(None);
+                if gone {
+                    chosen_wire.set(None);
+                }
+            }
+            Err(e) => notice.set(Some(format!("{} {e}", t(why)))),
+        }
+    };
+    let mut tool_edit = wire_edit.clone();
+    let act = use_callback(move |(cmd, why)| tool_edit(cmd, why));
 
     let wf = match &*loaded.read() {
         Ok(wf) => wf.clone(),
@@ -439,11 +665,16 @@ pub fn WorkflowCanvas(
         let c = e.client_coordinates();
         drag.set(Some((Point::new(c.x, c.y), view().pan)));
         selected.set(None);
+        chosen_wire.set(None);
         notice.set(None);
     };
     let pan = move |e: PointerEvent| {
         let c = e.client_coordinates();
-        if moving.peek().is_some() {
+        if wiring.peek().is_some() {
+            if let Some(d) = wiring.write().as_mut() {
+                d.line.now = Point::new(c.x, c.y);
+            }
+        } else if moving.peek().is_some() {
             drag_step(
                 &mut moving.write(),
                 DragInput::To(Point::new(c.x, c.y)),
@@ -453,9 +684,16 @@ pub fn WorkflowCanvas(
             view.write().pan = Point::new(pan0.x + c.x - from.x, pan0.y + c.y - from.y);
         }
     };
+    let mut connect = wire_edit.clone();
     let end_pan = move |_: PointerEvent| {
         if drag.take().is_some() {
             save_view(&path.read(), view());
+        }
+        if wiring.peek().is_some() {
+            if let Some(cmd) = wire_drop(&mut wiring.write()) {
+                connect(cmd, "canvas.connect_error");
+            }
+            return;
         }
         if moving.peek().is_none() {
             return;
@@ -487,12 +725,16 @@ pub fn WorkflowCanvas(
     };
     let end_leave = end_pan.clone();
     let mut key_remove = remove.clone();
+    let mut key_disconnect = wire_edit.clone();
     let keys = move |e: KeyboardEvent| match e.key() {
         Key::Escape => {
             drag_step(&mut moving.write(), DragInput::Cancel, 1.0);
+            wiring.set(None);
         }
         Key::Delete if editable => {
-            if let Some(id) = selected() {
+            if let Some((from, to)) = chosen_wire() {
+                key_disconnect(Command::Disconnect { from, to }, "canvas.disconnect_error");
+            } else if let Some(id) = selected() {
                 key_remove(id);
             }
         }
@@ -568,6 +810,12 @@ pub fn WorkflowCanvas(
         .read()
         .as_ref()
         .and_then(|id| wf.blocks.iter().find(|b| &b.id == id).cloned());
+    let tools = chosen_wire
+        .read()
+        .as_ref()
+        .and_then(|(f, to)| wf.wires.iter().find(|w| &w.from == f && &w.to == to))
+        .filter(|_| editable)
+        .map(|w| wire_tools(w, act));
     let fit = move |_| {
         let Some(m) = mounted() else { return };
         let rects = rects.clone();
@@ -617,6 +865,7 @@ pub fn WorkflowCanvas(
                     {n}
                 }
             }
+            {tools}
             button {
                 class: "absolute bottom-3 right-3 rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm hover:bg-[var(--hover-bg)]",
                 r#type: "button",
@@ -1218,6 +1467,269 @@ mod tests {
             3,
             "the same edit goes through when editable"
         );
+    }
+
+    /// `a` feeds `b`; `c` takes json and an image and gives json back.
+    fn wiring_blocks() -> Workflow {
+        workflow(
+            &[
+                block_json(
+                    "a",
+                    "manual_input",
+                    "",
+                    0.0,
+                    0.0,
+                    &[],
+                    &["text:json", "file:file"],
+                ),
+                block_json("b", "process", "", 300.0, 0.0, &["in:json"], &["out:json"]),
+                block_json(
+                    "c",
+                    "process",
+                    "",
+                    600.0,
+                    0.0,
+                    &["in:json", "img:image"],
+                    &["out:json"],
+                ),
+            ],
+            &[("a.text".into(), "b.in".into())],
+        )
+    }
+
+    fn on_disk(wf: &Workflow) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("workflow.json");
+        std::fs::write(&file, serde_json_string(wf)).unwrap();
+        (dir, file)
+    }
+
+    fn wire_from(port: &str, ty: &str, wf: &Workflow) -> WireDrag {
+        let start = endpoint(wf, port, Side::Output).unwrap();
+        WireDrag {
+            line: BlockDrag::new(port.into(), start, Point::new(100.0, 100.0)),
+            ty: ty.into(),
+            to: None,
+        }
+    }
+
+    /// The drawing while `drag` is drawn and `chosen` is the selected wire.
+    #[component]
+    fn Wired(
+        workflow: Workflow,
+        drag: Option<WireDrag>,
+        chosen: Option<(String, String)>,
+    ) -> Element {
+        use_context_provider(|| Wiring(Signal::new(drag)));
+        use_context_provider(|| ChosenWire(Signal::new(chosen)));
+        rsx! { svg { {drawing(&workflow, View::default(), false, true)} } }
+    }
+
+    fn wired(wf: &Workflow, drag: Option<WireDrag>, chosen: Option<(&str, &str)>) -> String {
+        render(
+            Wired,
+            WiredProps {
+                workflow: wf.clone(),
+                drag,
+                chosen: chosen.map(|(f, t)| (f.to_owned(), t.to_owned())),
+            },
+        )
+    }
+
+    /// `data-valid` of each port, by `<block>.<port>`.
+    fn port_valid(h: &str) -> HashMap<String, String> {
+        tags(h, "port")
+            .into_iter()
+            .map(|p| {
+                (
+                    attr(p, "data-port").to_owned(),
+                    attr(p, "data-valid").to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn v23_01_a_wire_follows_the_pointer_and_a_drop_on_a_valid_input_connects() {
+        let wf = wiring_blocks();
+        let mut drag = wire_from("a.text", "json", &wf);
+        let start = drag.line.start;
+        drag.line.now = Point::new(140.0, 120.0);
+        let h = wired(&wf, Some(drag.clone()), None);
+        let draft = tags(&h, "wire-draft");
+        assert_eq!(draft.len(), 1, "a temporary wire is drawn");
+        assert_eq!(
+            attr(draft[0], "d"),
+            curve_d(
+                start,
+                Point::new(start.x + 40.0, start.y + 20.0),
+                View::default()
+            ),
+            "it runs from the port to the pointer"
+        );
+        assert!(attr(draft[0], "style").contains("pointer-events:none"));
+        assert!(tags(&wired(&wf, None, None), "wire-draft").is_empty());
+
+        drag.to = Some("c.in".into());
+        let mut drag = Some(drag);
+        let cmd = wire_drop(&mut drag).unwrap();
+        assert_eq!(
+            cmd,
+            Command::Connect {
+                from: "a.text".into(),
+                to: "c.in".into()
+            }
+        );
+        assert_eq!(drag, None);
+
+        let (dir, _) = on_disk(&wf);
+        let wired = edit(dir.path(), Context::new(), cmd, true).unwrap();
+        assert_eq!(wired.wires.len(), 2);
+        let saved = catalog::open(dir.path()).unwrap();
+        assert!(
+            saved
+                .wires
+                .iter()
+                .any(|w| w.from == "a.text" && w.to == "c.in")
+        );
+    }
+
+    #[test]
+    fn v23_02_inputs_the_type_cannot_feed_are_dimmed_and_a_drop_there_says_why() {
+        let wf = wiring_blocks();
+        let ports = port_valid(&wired(&wf, Some(wire_from("a.file", "file", &wf)), None));
+        assert_eq!(ports["c.img"], "false", "a file is not an image");
+        assert_eq!(ports["c.in"], "false");
+        assert_eq!(ports["a.file"], "true", "outputs are never dimmed");
+        let ports = port_valid(&wired(&wf, Some(wire_from("a.text", "json", &wf)), None));
+        assert_eq!(ports["c.in"], "true");
+        assert_eq!(ports["c.img"], "false");
+        assert!(
+            port_valid(&wired(&wf, None, None))
+                .values()
+                .all(|v| v == "true"),
+            "nothing is dimmed when no wire is drawn"
+        );
+
+        let (dir, file) = on_disk(&wf);
+        let before = std::fs::read(&file).unwrap();
+        let why = edit(
+            dir.path(),
+            Context::new(),
+            Command::Connect {
+                from: "a.file".into(),
+                to: "c.img".into(),
+            },
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(why, "file không nối được vào ảnh.");
+        assert_eq!(std::fs::read(&file).unwrap(), before, "not connected");
+    }
+
+    #[test]
+    fn v23_03_a_drop_that_makes_a_loop_names_the_blocks_and_does_not_connect() {
+        let mut wf = wiring_blocks();
+        wf.wires.push(Wire {
+            from: "b.out".into(),
+            to: "c.in".into(),
+            color: String::new(),
+        });
+        let (dir, file) = on_disk(&wf);
+        let before = std::fs::read(&file).unwrap();
+        let why = edit(
+            dir.path(),
+            Context::new(),
+            Command::Connect {
+                from: "c.out".into(),
+                to: "b.in".into(),
+            },
+            true,
+        )
+        .unwrap_err();
+        let prefix = t("wire.cycle").replace("{blocks}.", "");
+        let blocks = why
+            .strip_prefix(&prefix)
+            .and_then(|r| r.strip_suffix('.'))
+            .unwrap_or_else(|| panic!("not a loop reason: {why}"));
+        let mut blocks: Vec<_> = blocks.split(", ").collect();
+        blocks.sort_unstable();
+        assert_eq!(blocks, ["b", "c"]);
+        assert_eq!(std::fs::read(&file).unwrap(), before, "not connected");
+    }
+
+    #[test]
+    fn v23_04_a_release_away_from_any_port_cancels() {
+        let wf = wiring_blocks();
+        let mut drag = Some(wire_from("a.text", "json", &wf));
+        assert_eq!(wire_drop(&mut drag), None, "no command");
+        assert_eq!(drag, None, "and the temporary wire is gone");
+        assert!(tags(&wired(&wf, drag, None), "wire-draft").is_empty());
+    }
+
+    #[component]
+    fn Tools(wire: Wire) -> Element {
+        wire_tools(&wire, Callback::new(|_: (Command, &'static str)| {}))
+    }
+
+    #[test]
+    fn v23_05_a_chosen_wire_can_be_disconnected_or_given_a_palette_colour() {
+        let wf = wiring_blocks();
+        let h = wired(&wf, None, Some(("a.text", "b.in")));
+        let wire = tags(&h, "wire");
+        assert_eq!(
+            attr(wire[0], "data-selected"),
+            "true",
+            "the chosen wire is marked"
+        );
+        assert_eq!(tags(&h, "wire-hit").len(), 1, "with a wide area to press");
+
+        let mut w = wf.wires[0].clone();
+        w.color = WIRE_COLORS[2].0.into();
+        let h = render(Tools, ToolsProps { wire: w });
+        let swatches = tags(&h, "wire-color");
+        let colors: Vec<_> = swatches.iter().map(|s| attr(s, "data-color")).collect();
+        assert_eq!(colors, WIRE_COLORS.map(|(c, _)| c), "the palette, in order");
+        assert!(swatches.iter().all(|s| !attr(s, "aria-label").is_empty()));
+        let pressed: Vec<_> = swatches
+            .iter()
+            .filter(|s| attr(s, "aria-pressed") == "true")
+            .map(|s| attr(s, "data-color"))
+            .collect();
+        assert_eq!(pressed, [WIRE_COLORS[2].0]);
+        assert_eq!(tags(&h, "wire-delete").len(), 1);
+        for (_, key) in WIRE_COLORS {
+            assert_ne!(t(key), key, "colour {key} has a name");
+        }
+
+        let (dir, _) = on_disk(&wf);
+        let color = WIRE_COLORS[3].0.to_owned();
+        let painted = edit(
+            dir.path(),
+            Context::new(),
+            Command::SetWireColor {
+                from: "a.text".into(),
+                to: "b.in".into(),
+                color: color.clone(),
+            },
+            true,
+        )
+        .unwrap();
+        assert_eq!(painted.wires[0].color, color);
+        assert_eq!(catalog::open(dir.path()).unwrap().wires[0].color, color);
+
+        let gone = edit(
+            dir.path(),
+            Context::new(),
+            Command::Disconnect {
+                from: "a.text".into(),
+                to: "b.in".into(),
+            },
+            true,
+        )
+        .unwrap();
+        assert!(gone.wires.is_empty());
+        assert!(catalog::open(dir.path()).unwrap().wires.is_empty());
     }
 
     // QA (issue #75): edges of V22-02 the builder's tests do not reach.
