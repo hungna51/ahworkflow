@@ -95,6 +95,31 @@ pub fn parse_text(f: &ConfigField, text: &str, list: bool) -> Result<Value, Stri
     check(f, value)
 }
 
+/// `parse_text` for a box whose browser `validity.badInput` is `bad_input`: a number box holding
+/// unfinished text (`1e`, `-`) reports its value as empty, which must not clear the value.
+pub fn parse_box(
+    f: &ConfigField,
+    text: &str,
+    list: bool,
+    bad_input: bool,
+) -> Result<Value, String> {
+    if bad_input {
+        return Err(t("config.not_number").to_owned());
+    }
+    parse_text(f, text, list)
+}
+
+/// An empty value from a number box may hide unfinished text the webview did not pass on.
+fn may_hide(f: &ConfigField, text: &str) -> bool {
+    f.kind == FieldKind::Number && text.trim().is_empty()
+}
+
+/// Whether the box `id` holds text the browser cannot read as a number.
+async fn bad_input(id: &str) -> bool {
+    let js = format!("return document.getElementById({id:?})?.validity.badInput === true;");
+    document::eval(&js).join::<bool>().await.unwrap_or(false)
+}
+
 /// `config` with `key` set to `value`.
 pub fn with_key(config: &Value, key: &str, value: Value) -> Value {
     let mut map: Map<String, Value> = config.as_object().cloned().unwrap_or_default();
@@ -173,15 +198,48 @@ fn FieldRow(
     let id = format!("cfg-{block_id}-{}", field.key);
     let err_id = format!("{id}-err");
     let input = "w-full rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1";
-    let (f, stored) = (field.clone(), value.clone());
+    let (f, stored, box_id) = (field.clone(), value.clone(), id.clone());
     let typed = move |e: FormEvent| {
-        draft.set(Some(e.value()));
-        error.set(parse_text(&f, &e.value(), list).err());
+        let text = e.value();
+        if !may_hide(&f, &text) {
+            draft.set(Some(text.clone()));
+            error.set(parse_text(&f, &text, list).err());
+            return;
+        }
+        let (f, box_id) = (f.clone(), box_id.clone());
+        spawn(async move {
+            let bad = bad_input(&box_id).await;
+            // Keep the draft as it was, so a re-render does not wipe the text in the box.
+            if !bad {
+                draft.set(Some(text.clone()));
+            }
+            error.set(parse_box(&f, &text, list, bad).err());
+        });
     };
-    let (f, stored2) = (field.clone(), stored.clone());
+    let (f, stored2, box_id) = (field.clone(), stored.clone(), id.clone());
     let committed = move |e: FormEvent| {
-        let r = parse_text(&f, &e.value(), list);
-        submit(r, &stored2, draft, error, on_commit);
+        let text = e.value();
+        if !may_hide(&f, &text) {
+            submit(
+                parse_text(&f, &text, list),
+                &stored2,
+                draft,
+                error,
+                on_commit,
+            );
+            return;
+        }
+        let (f, stored2, box_id) = (f.clone(), stored2.clone(), box_id.clone());
+        spawn(async move {
+            let bad = bad_input(&box_id).await;
+            submit(
+                parse_box(&f, &text, list, bad),
+                &stored2,
+                draft,
+                error,
+                on_commit,
+            );
+        });
     };
     let (f, stored3) = (field.clone(), stored.clone());
     let chosen = move |e: FormEvent| {
@@ -395,7 +453,15 @@ mod tests {
             parse_text(&num, "NaN", false),
             Err(t("config.not_number").into())
         );
+        // `1e` or `-` in a number box reaches us as "" with `validity.badInput` set.
+        assert!(may_hide(&num, ""));
+        assert_eq!(
+            parse_box(&num, "", false, true),
+            Err(t("config.not_number").into())
+        );
+        assert_eq!(parse_box(&num, "", false, false), Ok(Value::Null));
         let expr = field("expr", FieldKind::Expr, json!(""), false);
+        assert!(!may_hide(&expr, ""));
         let err = parse_text(&expr, "1 +", false).unwrap_err();
         assert!(err.starts_with(t("config.bad_expr")), "{err}");
         let mode = field("mode", choice(&["a", "b"]), json!("a"), false);
