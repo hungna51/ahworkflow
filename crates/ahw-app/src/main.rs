@@ -2,6 +2,7 @@ mod canvas;
 mod dialogs;
 mod instance;
 mod palette;
+mod run;
 mod settings;
 mod shell;
 mod state;
@@ -138,6 +139,7 @@ fn app() -> Element {
         })
     });
     use_context_provider(|| palette::Dragging(Signal::new(None)));
+    use_context_provider(run::Hosts::default);
     let mut ui = use_context_provider(|| Signal::new(UiState::default()));
     let windows = use_hook(|| {
         Rc::new(RefCell::new(Windows::new(Desktop {
