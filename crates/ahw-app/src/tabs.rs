@@ -7,8 +7,7 @@ use std::process::Command;
 use ahw_core::catalog::Entry;
 use dioxus::prelude::*;
 
-use crate::canvas::draw::WorkflowCanvas;
-use crate::palette::BlockPalette;
+use crate::run::WorkflowPane;
 use crate::strings::t;
 
 /// The open tabs, in opening order, and the selected one. Tabs are workflow folders.
@@ -205,10 +204,7 @@ pub fn Workspace(
         match selected {
             Some(entry) if entry.error.is_some() => rsx! { ErrorCard { entry } },
             Some(entry) => rsx! {
-                div { class: "flex min-h-0 flex-1",
-                    BlockPalette {}
-                    WorkflowCanvas { key: "{entry.dir.display()}", dir: entry.dir, grid }
-                }
+                WorkflowPane { key: "{entry.dir.display()}", dir: entry.dir, grid }
             },
             None => rsx! {
                 div { class: "flex flex-1 items-center justify-center text-[var(--text-muted)]",

@@ -273,13 +273,6 @@ pub fn drawing(wf: &Workflow, view: View, grid: bool) -> Element {
     }
 }
 
-/// Applies `cmd` to the workflow in `dir` and returns the workflow as it is afterwards.
-fn edit(dir: &Path, ctx: Context, cmd: Command) -> Result<Workflow, String> {
-    let mut ed = Editor::open(dir, ctx, PortTypes::default()).map_err(|e| e.to_string())?;
-    ed.apply(cmd).map_err(|e| e.to_string())?;
-    Ok(ed.workflow().clone())
-}
-
 fn saved_view(dir: &Path) -> View {
     settings::load_view(dir).map_or_else(
         |_| View::default(),
@@ -299,10 +292,25 @@ fn save_view(dir: &Path, v: View) {
     }
 }
 
+/// Applies `cmd` to the workflow in `dir` and returns the result. A canvas that is not
+/// `editable` (another process runs the workflow, V30-03) applies nothing.
+fn edit(dir: &Path, ctx: Context, cmd: Command, editable: bool) -> Result<Workflow, String> {
+    if !editable {
+        return Err(t("engine.elsewhere").to_owned());
+    }
+    let mut ed = Editor::open(dir, ctx, PortTypes::default()).map_err(|e| e.to_string())?;
+    ed.apply(cmd).map_err(|e| e.to_string())?;
+    Ok(ed.workflow().clone())
+}
+
 /// The canvas of the workflow in `dir`: drag the background to pan, wheel to zoom, a button to
 /// fit. The view is remembered in the workflow's `state/view.json`.
 #[component]
-pub fn WorkflowCanvas(dir: PathBuf, grid: bool) -> Element {
+pub fn WorkflowCanvas(
+    dir: PathBuf,
+    grid: bool,
+    #[props(default = true)] editable: bool,
+) -> Element {
     let path = use_signal(|| dir.clone());
     let mut loaded = use_signal(|| catalog::open(&dir).map_err(|e| e.to_string()));
     let ctx = try_use_context::<Context>();
@@ -373,7 +381,7 @@ pub fn WorkflowCanvas(dir: PathBuf, grid: bool) -> Element {
             let Some(cmd) = drop_command(&kind, at, (r.width(), r.height()), view()) else {
                 return;
             };
-            let added = edit(&path.read(), ctx, cmd);
+            let added = edit(&path.read(), ctx, cmd, editable);
             match added {
                 Ok(next) => loaded.set(Ok(next)),
                 // shortcut: printed only, until the notification bell (V33) can show it.
@@ -385,7 +393,7 @@ pub fn WorkflowCanvas(dir: PathBuf, grid: bool) -> Element {
         let Some(ctx) = rename_ctx.clone() else {
             return;
         };
-        match edit(&path.read(), ctx, Command::RenameBlock { id, title }) {
+        match edit(&path.read(), ctx, Command::RenameBlock { id, title }, editable) {
             Ok(next) => loaded.set(Ok(next)),
             // shortcut: printed only, until the notification bell (V33) can show it.
             Err(e) => eprintln!("{} {e}", t("canvas.rename_error")),
@@ -755,6 +763,7 @@ mod tests {
                 id: "process-1".into(),
                 title: "Gộp ảnh".into(),
             },
+            true,
         )
         .unwrap();
         assert_eq!(
@@ -812,5 +821,39 @@ mod tests {
             blocks.join(","),
             wires.join(",")
         )
+    }
+
+    #[test]
+    fn v30_03_a_view_only_canvas_applies_no_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("workflow.json");
+        std::fs::write(&file, serde_json_string(&two_blocks())).unwrap();
+        let before = std::fs::read(&file).unwrap();
+        let ctx = Context::new();
+        let _regs = ahw_core::registry::register_builtins(&ctx).unwrap();
+        let add = || {
+            drop_command(
+                "process",
+                Point::new(5.0, 5.0),
+                (100.0, 100.0),
+                View::default(),
+            )
+            .unwrap()
+        };
+
+        let refused = edit(dir.path(), ctx.clone(), add(), false);
+        assert_eq!(refused.unwrap_err(), t("engine.elsewhere"));
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            before,
+            "workflow.json untouched"
+        );
+
+        let added = edit(dir.path(), ctx, add(), true).unwrap();
+        assert_eq!(
+            added.blocks.len(),
+            3,
+            "the same edit goes through when editable"
+        );
     }
 }

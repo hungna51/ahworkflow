@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -69,11 +69,16 @@ pub enum EngineError {
 
 pub struct Engine {
     dir: PathBuf,
-    wf: Workflow,
+    /// The workflow as it is now; `reload` swaps it while the engine runs.
+    wf: RwLock<Arc<Workflow>>,
+    /// Older revisions read back from `state/revisions/`, for jobs pinned to them.
+    past: Mutex<HashMap<u64, Arc<Workflow>>>,
     ctx: Context,
     _regs: Vec<Registration>,
     /// Held while a finished job is handed on; see `deliver`.
     delivery: Mutex<()>,
+    /// Set by `abort`: jobs cut short stay inflight and no block pauses.
+    aborted: AtomicBool,
 }
 
 /// `state/gather/<merge>/<parent>.json`: how many child jobs the merge waits for.
@@ -99,10 +104,12 @@ impl Engine {
         wf.validate(&PortTypes::default())?;
         Ok(Self {
             dir: dir.to_owned(),
-            wf,
+            wf: RwLock::new(Arc::new(wf)),
+            past: Mutex::new(HashMap::new()),
             ctx,
             _regs: Vec::new(),
             delivery: Mutex::new(()),
+            aborted: AtomicBool::new(false),
         })
     }
 
@@ -114,7 +121,7 @@ impl Engine {
         text: Option<&str>,
         file: Option<&Path>,
     ) -> Result<String, EngineError> {
-        if !self.wf.blocks.iter().any(|b| b.id == block) {
+        if !self.current().blocks.iter().any(|b| b.id == block) {
             return Err(EngineError::UnknownBlock(block.to_owned()));
         }
         self.new_job(block, text, file.as_slice())
@@ -129,13 +136,14 @@ impl Engine {
         text: Option<&str>,
         files: &[&Path],
     ) -> Result<Vec<String>, EngineError> {
-        let b = self
-            .wf
-            .blocks
-            .iter()
-            .find(|b| b.id == block)
+        let b = (self.current().blocks.iter().find(|b| b.id == block))
+            .cloned()
             .ok_or_else(|| EngineError::UnknownBlock(block.to_owned()))?;
-        let all = self.config(b)?.get("files_per_job").and_then(Value::as_str) == Some("all");
+        let all = self
+            .config(&b)?
+            .get("files_per_job")
+            .and_then(Value::as_str)
+            == Some("all");
         if all || files.is_empty() {
             return Ok(vec![self.new_job(block, text, files)?]);
         }
@@ -152,6 +160,7 @@ impl Engine {
         files: &[&Path],
     ) -> Result<String, EngineError> {
         let job = ulid::Ulid::generate().to_string();
+        self.pin_revision(&job, self.current().revision)?;
         let inbox = self.workspace(block, &job).join("in");
         fs::create_dir_all(&inbox)?;
         if let Some(t) = text {
@@ -186,7 +195,7 @@ impl Engine {
     }
 
     fn set_state(&self, block: &str, state: &BlockState) -> Result<(), EngineError> {
-        if !self.wf.blocks.iter().any(|b| b.id == block) {
+        if !self.current().blocks.iter().any(|b| b.id == block) {
             return Err(EngineError::UnknownBlock(block.to_owned()));
         }
         fs::create_dir_all(self.dir.join("state/blocks"))?;
@@ -200,8 +209,9 @@ impl Engine {
     pub fn step(&self) -> Result<usize, EngineError> {
         let _lock = EngineLock::acquire(&self.dir)?;
         self.recover()?;
+        let wf = self.current();
         let mut ready = Vec::new();
-        for b in &self.wf.blocks {
+        for b in &wf.blocks {
             if self.block_state(&b.id)? == BlockState::Running
                 && !self.queue(&b.id)?.jobs()?.is_empty()
             {
@@ -218,13 +228,53 @@ impl Engine {
     /// `concurrency` jobs at once, and never waits for another block. Holds
     /// the engine lock while running.
     pub async fn run(self: Arc<Self>, stop: Arc<AtomicBool>) -> Result<(), EngineError> {
-        let _lock = EngineLock::acquire(&self.dir)?;
+        let lock = EngineLock::acquire_running(&self.dir)?;
+        self.run_locked(stop, lock).await
+    }
+
+    /// Like `run`, for a caller that took the engine lock itself, so it can
+    /// report a lock held elsewhere before it starts a thread.
+    pub async fn run_locked(
+        self: Arc<Self>,
+        stop: Arc<AtomicBool>,
+        _lock: EngineLock,
+    ) -> Result<(), EngineError> {
         self.recover()?;
         let mut loops = JoinSet::new();
-        for b in &self.wf.blocks {
-            loops.spawn(Arc::clone(&self).block_loop(b.clone(), Arc::clone(&stop)));
+        let mut spawned = HashSet::new();
+        loop {
+            let stopping = stop.load(Ordering::Relaxed);
+            if !stopping {
+                self.spawn_new(&mut loops, &mut spawned, &stop);
+            }
+            match tokio::time::timeout(POLL, loops.join_next()).await {
+                Ok(Some(done)) => done.expect("block loop panicked")?,
+                Ok(None) if stopping => return Ok(()),
+                Ok(None) => tokio::time::sleep(POLL).await,
+                Err(_) => {}
+            }
+            // A file caught mid-write, or one that does not validate, keeps the
+            // workflow as it is; the next look tries again.
+            if !stopping {
+                let _ = self.reload();
+            }
+        }
+    }
+
+    /// Starts the loop (and folder watch) of every block that has none yet.
+    fn spawn_new(
+        self: &Arc<Self>,
+        loops: &mut JoinSet<Result<(), EngineError>>,
+        spawned: &mut HashSet<String>,
+        stop: &Arc<AtomicBool>,
+    ) {
+        for b in &self.current().blocks {
+            if !spawned.insert(b.id.clone()) {
+                continue;
+            }
+            loops.spawn(Arc::clone(self).block_loop(b.clone(), Arc::clone(stop)));
             if b.kind == "folder_watch" {
-                let (this, b, stop) = (Arc::clone(&self), b.clone(), Arc::clone(&stop));
+                let (this, b, stop) = (Arc::clone(self), b.clone(), Arc::clone(stop));
                 loops.spawn(async move {
                     tokio::task::spawn_blocking(move || this.watch(&b, &stop))
                         .await
@@ -232,21 +282,47 @@ impl Engine {
                 });
             }
         }
-        while let Some(done) = loops.join_next().await {
-            done.expect("block loop panicked")?;
+    }
+
+    /// Takes up `workflow.json` if its `revision` moved: jobs made from now on
+    /// run by it, jobs already made keep the revision they are pinned to.
+    fn reload(&self) -> Result<(), EngineError> {
+        let next = Workflow::load(&self.dir)?;
+        if next.revision == self.current().revision {
+            return Ok(());
         }
+        next.validate(&PortTypes::default())?;
+        *self.wf.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(next);
         Ok(())
+    }
+
+    fn current(&self) -> Arc<Workflow> {
+        Arc::clone(&self.wf.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Kills the process blocks this engine runs now. Their jobs stay inflight
+    /// with the block state untouched, as after a kill, so the next `run`
+    /// recovers them. Call it again until `run` returns: a block can start
+    /// between two calls.
+    pub fn abort(&self) {
+        self.aborted.store(true, Ordering::Relaxed);
+        crate::plugin::kill_under(&self.dir);
+    }
+
+    fn aborted(&self) -> bool {
+        self.aborted.load(Ordering::Relaxed)
     }
 
     /// Kill recovery (story 14): with the lock held, anything inflight was
     /// left by a dead engine. A job its block finished (`done.json`) is only
     /// delivered; any other goes back to its place in the queue to run again.
     fn recover(&self) -> Result<(), EngineError> {
-        for b in &self.wf.blocks {
+        for b in &self.current().blocks {
             let q = self.queue(&b.id)?;
             for job in q.inflight()? {
                 if self.workspace(&b.id, &job).join("done.json").exists() {
-                    self.deliver(b, &job)?;
+                    let wf = self.workflow_for(&job)?;
+                    self.deliver(&wf, block_in(&wf, &b.id)?, &job)?;
                     q.complete(&job)?;
                 } else {
                     q.return_front(&job)?;
@@ -262,13 +338,16 @@ impl Engine {
         stop: Arc<AtomicBool>,
     ) -> Result<(), EngineError> {
         let q = self.queue(&b.id)?;
-        let limit = b
-            .config
-            .get("concurrency")
-            .and_then(Value::as_u64)
-            .map_or(1, |n| n.max(1) as usize);
         let mut running = JoinSet::new();
         loop {
+            // Read per pass: a changed `concurrency` counts from the next take.
+            let wf = self.current();
+            let now = wf.blocks.iter().find(|n| n.id == b.id).unwrap_or(&b);
+            let limit = now
+                .config
+                .get("concurrency")
+                .and_then(Value::as_u64)
+                .map_or(1, |n| n.max(1) as usize);
             // Read once per pass: a pause, by hand or by a failed job, stops
             // new takes; jobs already running finish.
             let open =
@@ -277,7 +356,8 @@ impl Engine {
                 let Some((job, _)) = q.take()? else { break };
                 let (this, block, queue) = (Arc::clone(&self), b.clone(), q.clone());
                 running.spawn_blocking(move || {
-                    this.run_taken(&block, &queue, &job).map_err(|e| (job, e))
+                    this.run_taken(&block.id, &queue, &job)
+                        .map_err(|e| (job, e))
                 });
             }
             if running.is_empty() {
@@ -361,27 +441,35 @@ impl Engine {
         let Some((job, _)) = q.take()? else {
             return Ok(());
         };
-        self.run_taken(b, &q, &job)
+        self.run_taken(&b.id, &q, &job)
     }
 
-    /// Runs a job already taken from `q`, retrying the block up to its
-    /// `retry`. Any error pauses the block (`paused_error`, `BlockPaused`);
-    /// a job whose block failed goes back to the front of the queue.
-    fn run_taken(&self, b: &Block, q: &Queue, job: &str) -> Result<(), EngineError> {
-        let result = self.emit(job, &b.id, EventKind::Started).and_then(|()| {
-            if let Err(e) = self.execute_with_retry(b, job) {
-                q.return_front(job)?;
-                return Err(e);
+    /// Runs a job already taken from `q` at `block`, as that block is in the
+    /// job's own revision, retrying up to its `retry`. Any error pauses the
+    /// block (`paused_error`, `BlockPaused`); a job whose block failed goes
+    /// back to the front of the queue.
+    fn run_taken(&self, block: &str, q: &Queue, job: &str) -> Result<(), EngineError> {
+        let result = self.emit(job, block, EventKind::Started).and_then(|()| {
+            let ran = self.workflow_for(job).and_then(|wf| {
+                self.execute_with_retry(block_in(&wf, block)?, job)?;
+                Ok(wf)
+            });
+            match ran {
+                Ok(wf) => self.finish(&wf, block, q, job),
+                Err(e) if self.aborted() => Err(e),
+                Err(e) => {
+                    q.return_front(job)?;
+                    Err(e)
+                }
             }
-            self.finish(b, q, job)
         });
-        if let Err(e) = &result {
+        if let Some(e) = result.as_ref().err().filter(|_| !self.aborted()) {
             let error = e.to_string();
             let state = BlockState::PausedError {
                 error: error.clone(),
             };
-            self.set_state(&b.id, &state)?;
-            self.emit(job, &b.id, EventKind::BlockPaused { error })?;
+            self.set_state(block, &state)?;
+            self.emit(job, block, EventKind::BlockPaused { error })?;
         }
         result
     }
@@ -390,8 +478,15 @@ impl Engine {
         let retry = b.config.get("retry").and_then(Value::as_u64).unwrap_or(0);
         let mut tries = 0;
         loop {
+            // The wait below may outlast an abort; do not start another try.
+            if self.aborted() {
+                return Err(EngineError::Block {
+                    block: b.id.clone(),
+                    message: "stopped by the host".to_owned(),
+                });
+            }
             match self.execute(b, job) {
-                Err(_) if (tries as u64) < retry => {
+                Err(_) if (tries as u64) < retry && !self.aborted() => {
                     std::thread::sleep(backoff(tries));
                     tries += 1;
                 }
@@ -400,10 +495,10 @@ impl Engine {
         }
     }
 
-    fn finish(&self, b: &Block, q: &Queue, job: &str) -> Result<(), EngineError> {
-        write_atomic(&self.workspace(&b.id, job).join("done.json"), b"{}")?;
-        self.emit(job, &b.id, EventKind::Finished)?;
-        self.deliver(b, job)?;
+    fn finish(&self, wf: &Workflow, block: &str, q: &Queue, job: &str) -> Result<(), EngineError> {
+        write_atomic(&self.workspace(block, job).join("done.json"), b"{}")?;
+        self.emit(job, block, EventKind::Finished)?;
+        self.deliver(wf, block_in(wf, block)?, job)?;
         Ok(q.complete(job)?)
     }
 
@@ -464,26 +559,26 @@ impl Engine {
     /// Hands each output to the blocks wired to it: the last wire gets the
     /// data moved, earlier ones get a copy; unwired output stays in `out/`.
     /// Each step checks first, so running it again does not duplicate.
-    fn deliver(&self, b: &Block, job: &str) -> Result<(), EngineError> {
+    fn deliver(&self, wf: &Workflow, b: &Block, job: &str) -> Result<(), EngineError> {
         // One delivery at a time: two children finishing together must not
         // both find the gather complete and queue the parent twice.
         let _one = self.delivery.lock().unwrap_or_else(PoisonError::into_inner);
         if b.kind == "split" {
-            return self.fan_out(b, job);
+            return self.fan_out(wf, b, job);
         }
         let mut reached = BTreeSet::new();
         for port in &b.outputs {
             let from = format!("{}.{}", b.id, port.name);
             let src = self.workspace(&b.id, job).join("out").join(&port.name);
-            let wires: Vec<_> = self.wf.wires.iter().filter(|w| w.from == from).collect();
+            let wires: Vec<_> = wf.wires.iter().filter(|w| w.from == from).collect();
             for (i, w) in wires.iter().enumerate() {
                 let (to_block, to_port) = w.to.split_once('.').unwrap_or_default();
                 let last = i + 1 == wires.len();
-                reached.extend(self.hand_over(&src, to_block, to_port, job, last)?);
+                reached.extend(self.hand_over(wf, &src, to_block, to_port, job, last)?);
             }
         }
         for (block, job) in reached {
-            if self.inputs_ready(&block, &job) {
+            if self.inputs_ready(wf, &block, &job) {
                 self.enqueue(&block, &job)?;
             }
         }
@@ -494,7 +589,7 @@ impl Engine {
     /// `<job>.<n>` (n from 1) at the blocks wired to it. Tells the gather merge
     /// behind it how many children to wait for; with none, the parent goes
     /// straight to that merge.
-    fn fan_out(&self, b: &Block, job: &str) -> Result<(), EngineError> {
+    fn fan_out(&self, wf: &Workflow, b: &Block, job: &str) -> Result<(), EngineError> {
         let fail = |message: String| EngineError::Block {
             block: b.id.clone(),
             message,
@@ -504,31 +599,35 @@ impl Engine {
             .trim()
             .parse()
             .map_err(|_| fail("the split left no item count".into()))?;
-        let gather = self.wf.gather_for(&b.id).map(|m| m.id.as_str());
+        let gather = wf.gather_for(&b.id).map(|m| m.id.as_str());
         if let Some(m) = gather {
             let dir = self.dir.join("state/gather").join(m);
             fs::create_dir_all(&dir)?;
             let state = serde_json::to_vec(&Gather { expected: count })?;
             write_atomic(&dir.join(format!("{job}.json")), &state)?;
         }
-        let wires: Vec<_> = (self.wf.wires.iter())
+        let wires: Vec<_> = (wf.wires.iter())
             .filter(|w| {
                 b.outputs
                     .iter()
                     .any(|p| w.from == format!("{}.{}", b.id, p.name))
             })
             .collect();
+        let revision = self.job_revision(job)?;
         for n in 1..=count {
             let child = format!("{job}.{n}");
+            if !wires.is_empty() {
+                self.pin_revision(&child, revision)?;
+            }
             let src = items.join(n.to_string());
             let mut reached = BTreeSet::new();
             for (i, w) in wires.iter().enumerate() {
                 let (to_block, to_port) = w.to.split_once('.').unwrap_or_default();
                 let last = i + 1 == wires.len();
-                reached.extend(self.hand_over(&src, to_block, to_port, &child, last)?);
+                reached.extend(self.hand_over(wf, &src, to_block, to_port, &child, last)?);
             }
             for (block, job) in reached {
-                if self.inputs_ready(&block, &job) {
+                if self.inputs_ready(wf, &block, &job) {
                     self.enqueue(&block, &job)?;
                 }
             }
@@ -544,17 +643,14 @@ impl Engine {
     /// under its parent. Returns the block and job to queue, if data arrived.
     fn hand_over(
         &self,
+        wf: &Workflow,
         src: &Path,
         to_block: &str,
         to_port: &str,
         job: &str,
         last: bool,
     ) -> Result<Option<(String, String)>, EngineError> {
-        let gather = self
-            .wf
-            .blocks
-            .iter()
-            .any(|b| b.id == to_block && b.is_gather_merge());
+        let gather = (wf.blocks.iter()).any(|b| b.id == to_block && b.is_gather_merge());
         let (dest, to_job) = match job.rsplit_once('.') {
             Some((parent, n)) if gather => (
                 self.workspace(to_block, parent).join("gather").join(n),
@@ -580,8 +676,8 @@ impl Engine {
     /// A branch-mode `merge` waits until every input port holds data for the
     /// job, a gather-mode one until every child job has delivered; every
     /// other block runs on whatever arrived.
-    fn inputs_ready(&self, block: &str, job: &str) -> bool {
-        let Some(b) = self.wf.blocks.iter().find(|b| b.id == block) else {
+    fn inputs_ready(&self, wf: &Workflow, block: &str, job: &str) -> bool {
+        let Some(b) = wf.blocks.iter().find(|b| b.id == block) else {
             return true;
         };
         if b.is_gather_merge() {
@@ -618,6 +714,43 @@ impl Engine {
         Ok(())
     }
 
+    /// The workflow revision `job` runs at (`runs/<job>/revision`). A job from
+    /// before revisions were pinned runs at the current one.
+    pub fn job_revision(&self, job: &str) -> Result<u64, EngineError> {
+        match fs::read_to_string(self.dir.join("runs").join(job).join("revision")) {
+            Ok(s) => Ok(s.trim().parse().unwrap_or(self.current().revision)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(self.current().revision),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// The workflow `job` runs by: its pinned revision, read back from
+    /// `state/revisions/<n>.json` when the workflow has moved on since.
+    fn workflow_for(&self, job: &str) -> Result<Arc<Workflow>, EngineError> {
+        let revision = self.job_revision(job)?;
+        let now = self.current();
+        if revision == now.revision {
+            return Ok(now);
+        }
+        let mut past = self.past.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(wf) = past.get(&revision) {
+            return Ok(Arc::clone(wf));
+        }
+        let file = self.dir.join(format!("state/revisions/{revision}.json"));
+        let wf = Arc::new(Workflow::load(&file)?);
+        past.insert(revision, Arc::clone(&wf));
+        Ok(wf)
+    }
+
+    fn pin_revision(&self, job: &str, revision: u64) -> Result<(), EngineError> {
+        let dir = self.dir.join("runs").join(job);
+        fs::create_dir_all(&dir)?;
+        Ok(write_atomic(
+            &dir.join("revision"),
+            revision.to_string().as_bytes(),
+        )?)
+    }
+
     fn emit(&self, job: &str, block: &str, kind: EventKind) -> Result<(), EngineError> {
         Ok(events::record(
             &self.ctx,
@@ -637,6 +770,12 @@ impl Engine {
     fn workspace(&self, block: &str, job: &str) -> PathBuf {
         self.dir.join("workspaces").join(block).join(job)
     }
+}
+
+/// `block` as it is in `wf`.
+fn block_in<'a>(wf: &'a Workflow, block: &str) -> Result<&'a Block, EngineError> {
+    (wf.blocks.iter().find(|b| b.id == block))
+        .ok_or_else(|| EngineError::UnknownBlock(block.to_owned()))
 }
 
 /// Port name to the json value (text, json) or the port directory (files).

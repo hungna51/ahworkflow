@@ -90,6 +90,20 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("inspector.kind", "Loại"),
     ("inspector.id", "Mã"),
     ("inspector.resize", "Kéo để đổi độ rộng Inspector"),
+    ("run.label", "Điều khiển chạy"),
+    ("run.run", "Chạy luồng"),
+    ("run.stop", "Dừng"),
+    ("run.step", "Qua 1 nhịp"),
+    (
+        "run.step_note",
+        "Chỉ qua 1 nhịp được khi engine đã dừng. Bấm Dừng trước.",
+    ),
+    ("run.error", "Không chạy được:"),
+    ("engine.stopped", "Đã dừng"),
+    ("engine.running", "Đang chạy"),
+    ("engine.stopping", "Đang dừng..."),
+    ("engine.elsewhere", "Đang chạy ở nơi khác"),
+    ("engine.failed", "Engine dừng vì lỗi"),
 ];
 
 /// Looks a string up by key. A missing key returns the key itself so the bug is visible on screen.
