@@ -1,0 +1,509 @@
+//! The Inspector's status tab (G2 V28): the selected block's state and pause
+//! reason, its queue, the workflow's jobs a page at a time, the block's event
+//! log kept current from the engine events, and a button to its workspace.
+
+use std::collections::VecDeque;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use ahw_core::engine::BlockState;
+use ahw_core::events::{Event, EventKind};
+use ahw_core::snapshot::{self, LOG_LINES};
+use dioxus::html::geometry::PixelsVector2D;
+use dioxus::prelude::*;
+
+use crate::state::{BlockLog, UiState};
+use crate::strings::t;
+use crate::tabs::open_folder;
+
+/// Within this many px of the end counts as reading the end of the log.
+const BOTTOM_SLACK: f64 = 4.0;
+
+/// The folder the engine runs block `id`'s jobs in (`workspaces/<id>/<job>`).
+pub fn workspace(dir: &Path, id: &str) -> PathBuf {
+    dir.join("workspaces").join(id)
+}
+
+/// The log is scrolled to (or near) its end, so new lines should keep it there.
+pub fn at_bottom(scroll_top: f64, scroll_height: i32, client_height: i32) -> bool {
+    f64::from(scroll_height - client_height) - scroll_top <= BOTTOM_SLACK
+}
+
+/// What the tab shows of one block, read from disk then fed the live events.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockView {
+    pub id: String,
+    pub state: BlockState,
+    pub queued: Vec<String>,
+    pub inflight: Vec<String>,
+    /// Top-level jobs, newest first, as many pages as were asked for.
+    pub jobs: Vec<String>,
+    /// Older jobs remain past `jobs`.
+    pub more: bool,
+    /// Oldest first, at most [`LOG_LINES`].
+    pub log: VecDeque<Event>,
+    /// The block's live event count already folded in ([`BlockLog::total`]).
+    seen: u64,
+}
+
+impl BlockView {
+    /// Reads block `id` from disk. `seen` is its live event count right now,
+    /// so later live events are added on top.
+    pub fn load(dir: &Path, id: &str, seen: u64) -> io::Result<Self> {
+        let q = snapshot::block(dir, id)?;
+        let page = snapshot::jobs(dir, None)?;
+        Ok(Self {
+            id: id.to_owned(),
+            state: q.state,
+            queued: q.queued,
+            inflight: q.inflight,
+            jobs: page.jobs,
+            more: page.more,
+            log: snapshot::block_log(dir, id)?.into(),
+            seen,
+        })
+    }
+
+    /// Adds the next page of older jobs.
+    pub fn load_more(&mut self, dir: &Path) -> io::Result<()> {
+        let page = snapshot::jobs(dir, self.jobs.last().map(String::as_str))?;
+        self.jobs.extend(page.jobs);
+        self.more = page.more;
+        Ok(())
+    }
+
+    /// Folds in the live events not seen yet, then rereads the state, the
+    /// queue and the newest jobs. Nothing new: nothing is read.
+    pub fn catch_up(&mut self, dir: &Path, live: &BlockLog) -> io::Result<()> {
+        let fresh = live.total.saturating_sub(self.seen);
+        if fresh == 0 {
+            return Ok(());
+        }
+        self.seen = live.total;
+        let skip = live
+            .lines
+            .len()
+            .saturating_sub(usize::try_from(fresh).unwrap_or(usize::MAX));
+        for ev in live.lines.iter().skip(skip) {
+            // An event can be on disk at load and arrive live just after; keep it once.
+            let dup = self
+                .log
+                .iter()
+                .rev()
+                .take_while(|e| e.time_ms >= ev.time_ms)
+                .any(|e| e == ev);
+            if !dup {
+                self.log.push_back(ev.clone());
+            }
+        }
+        while self.log.len() > LOG_LINES {
+            self.log.pop_front();
+        }
+        let q = snapshot::block(dir, &self.id)?;
+        (self.state, self.queued, self.inflight) = (q.state, q.queued, q.inflight);
+        let page = snapshot::jobs(dir, None)?;
+        match self.jobs.first().cloned() {
+            None => (self.jobs, self.more) = (page.jobs, page.more),
+            Some(newest) => {
+                let newer: Vec<String> = page.jobs.into_iter().filter(|j| *j > newest).collect();
+                self.jobs.splice(0..0, newer);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `HH:MM:SS` of an event time.
+// shortcut: UTC, as std has no local time zone; add a time-zone crate when users ask for local time.
+fn clock(time_ms: u64) -> String {
+    let s = time_ms / 1000;
+    format!("{:02}:{:02}:{:02}", s / 3600 % 24, s / 60 % 60, s % 60)
+}
+
+fn event_text(kind: &EventKind) -> String {
+    match kind {
+        EventKind::Queued => t("status.ev_queued").to_owned(),
+        EventKind::Started => t("status.ev_started").to_owned(),
+        EventKind::Finished => t("status.ev_finished").to_owned(),
+        EventKind::BlockPaused { error } => format!("{} {error}", t("status.ev_paused")),
+        EventKind::WorkflowChanged { revision } => format!("{} {revision}", t("status.ev_changed")),
+    }
+}
+
+/// The tab for block `id` of the workflow in `dir`. Choosing another block
+/// starts it over with that block's data.
+#[component]
+pub fn StatusTab(dir: PathBuf, id: String) -> Element {
+    // A key resets a component only inside a list, so the list holds just this block.
+    rsx! {
+        for id in [id] {
+            Status { key: "{id}", dir: dir.clone(), id }
+        }
+    }
+}
+
+#[component]
+fn Status(dir: PathBuf, id: String) -> Element {
+    let ui = try_use_context::<Signal<UiState>>();
+    let live_total = move |id: &str| ui.map_or(0, |u| u.peek().logs.get(id).map_or(0, |l| l.total));
+    let mut view = use_signal({
+        let (dir, id) = (dir.clone(), id.clone());
+        move || BlockView::load(&dir, &id, live_total(&id)).map_err(|e| e.to_string())
+    });
+    let mut error = use_signal(|| None::<String>);
+    use_effect({
+        let (dir, id) = (dir.clone(), id.clone());
+        move || {
+            let Some(ui) = ui else { return };
+            let ui = ui.read();
+            let Some(live) = ui.logs.get(&id) else { return };
+            if let Ok(v) = view.write().as_mut()
+                && let Err(e) = v.catch_up(&dir, live)
+            {
+                error.set(Some(e.to_string()));
+            }
+        }
+    });
+    let mut log_el = use_signal(|| None::<std::rc::Rc<MountedData>>);
+    let mut follow = use_signal(|| true);
+    let to_end = move || {
+        if let Some(el) = log_el() {
+            spawn(async move {
+                // Clamped to the end by the webview.
+                let _ = el
+                    .scroll(PixelsVector2D::new(0.0, 1e9), ScrollBehavior::Instant)
+                    .await;
+            });
+        }
+    };
+    use_effect(move || {
+        let _lines = view.read().as_ref().map_or(0, |v| v.log.len());
+        if *follow.peek() {
+            to_end();
+        }
+    });
+
+    let v = match &*view.read() {
+        Ok(v) => v.clone(),
+        Err(e) => {
+            return rsx! {
+                p { class: "p-3 text-[var(--err)]", role: "alert", "data-role": "status-error",
+                    "{t(\"status.read_error\")} {e}"
+                }
+            };
+        }
+    };
+    let head = "text-xs font-semibold text-[var(--text-muted)]";
+    let (state_key, chip) = match &v.state {
+        BlockState::Running => ("status.running", "font-semibold text-[var(--ok)]"),
+        BlockState::PausedError { .. } => {
+            ("status.paused_error", "font-semibold text-[var(--err)]")
+        }
+        BlockState::PausedManual => ("status.paused_manual", "font-semibold text-[var(--warn)]"),
+    };
+    let more = {
+        let dir = dir.clone();
+        move |_| {
+            if let Ok(v) = view.write().as_mut()
+                && let Err(e) = v.load_more(&dir)
+            {
+                error.set(Some(e.to_string()));
+            }
+        }
+    };
+    let folder = workspace(&dir, &id);
+    let folder_text = folder.display().to_string();
+    rsx! {
+        div { class: "flex flex-col gap-3 p-3", "data-role": "status-tab",
+            if let Some(e) = error() {
+                p { class: "text-[var(--err)]", role: "alert", "data-role": "status-error",
+                    "{t(\"status.read_error\")} {e}"
+                }
+            }
+            section { class: "flex flex-col gap-1",
+                h3 { class: head, {t("status.state")} }
+                p { class: chip, "data-role": "status-state", "data-state": state_key,
+                    {t(state_key)}
+                }
+                if let BlockState::PausedError { error } = &v.state {
+                    p {
+                        class: "whitespace-pre-wrap break-words rounded border border-[var(--err)] p-2",
+                        "data-role": "status-reason",
+                        span { class: "font-semibold", "{t(\"status.reason\")} " }
+                        {error.as_str()}
+                    }
+                }
+            }
+            section { class: "flex flex-col gap-1",
+                h3 { class: head, {t("status.queue")} }
+                p { "data-role": "status-counts",
+                    "{v.queued.len()} {t(\"status.waiting\")} · {v.inflight.len()} {t(\"status.inflight\")}"
+                }
+                if let Some(first) = v.queued.first() {
+                    p { "data-role": "status-head",
+                        "{t(\"status.head\")} "
+                        span { class: "font-mono", {first.as_str()} }
+                    }
+                }
+            }
+            section { class: "flex flex-col gap-1",
+                h3 { class: head, {t("status.jobs")} }
+                if v.jobs.is_empty() {
+                    p { class: "text-[var(--text-muted)]", {t("status.no_jobs")} }
+                } else {
+                    ul { class: "max-h-48 overflow-y-auto font-mono text-xs", "data-role": "status-jobs",
+                        for j in v.jobs.iter() {
+                            li { key: "{j}", {j.as_str()} }
+                        }
+                    }
+                }
+                if v.more {
+                    button {
+                        class: "self-start rounded border border-[var(--border-c)] px-2 py-1 hover:bg-[var(--hover-bg)]",
+                        r#type: "button",
+                        "data-role": "status-more",
+                        onclick: more,
+                        {t("status.more")}
+                    }
+                }
+            }
+            section { class: "flex flex-col gap-1",
+                h3 { class: head, {t("status.log")} }
+                div {
+                    class: "max-h-64 overflow-y-auto rounded border border-[var(--border-c)] bg-[var(--bg)] p-2 font-mono text-xs",
+                    role: "log",
+                    tabindex: "0",
+                    "aria-label": t("status.log"),
+                    "data-role": "status-log",
+                    onmounted: move |e| {
+                        log_el.set(Some(e.data()));
+                        to_end();
+                    },
+                    onscroll: move |e| follow.set(at_bottom(e.scroll_top(), e.scroll_height(), e.client_height())),
+                    if v.log.is_empty() {
+                        p { class: "text-[var(--text-muted)]", {t("status.no_log")} }
+                    }
+                    for (i, ev) in v.log.iter().enumerate() {
+                        p { key: "{i}", class: "whitespace-pre-wrap break-words", "data-role": "status-line",
+                            "{clock(ev.time_ms)} {ev.job} {event_text(&ev.kind)}"
+                        }
+                    }
+                }
+            }
+            button {
+                class: "self-start rounded border border-[var(--border-c)] px-2 py-1 hover:bg-[var(--hover-bg)]",
+                r#type: "button",
+                title: "{folder_text}",
+                "data-role": "status-open-folder",
+                onclick: move |_| open_folder(&folder),
+                {t("status.open_folder")}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ahw_core::engine::Engine;
+    use dioxus::dioxus_core::NoOpMutations;
+    use std::fs;
+
+    /// A temp copy of `examples/5-broken` after one run: `c` paused on its
+    /// error with the job back in its queue, `after` switched off by hand.
+    fn broken() -> (tempfile::TempDir, String) {
+        let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/5-broken");
+        let tmp = tempfile::tempdir().unwrap();
+        fs::copy(src.join("workflow.json"), tmp.path().join("workflow.json")).unwrap();
+        let engine = Engine::open(tmp.path()).unwrap();
+        let job = engine.trigger("src", Some("x"), None).unwrap();
+        engine.step().unwrap();
+        assert!(engine.step().is_err());
+        engine.pause("after").unwrap();
+        (tmp, job)
+    }
+
+    fn html(dir: &Path, id: &str) -> String {
+        #[component]
+        fn Page(dir: PathBuf, id: String) -> Element {
+            rsx! { StatusTab { dir, id } }
+        }
+        let props = PageProps {
+            dir: dir.to_path_buf(),
+            id: id.to_owned(),
+        };
+        let mut dom = VirtualDom::new_with_props(Page, props);
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    fn tag<'a>(html: &'a str, role: &str) -> &'a str {
+        let at = html
+            .find(&format!("data-role=\"{role}\""))
+            .unwrap_or_else(|| panic!("no {role}"));
+        let start = html[..at].rfind('<').unwrap();
+        &html[start..at + html[at..].find('>').unwrap()]
+    }
+
+    fn ev(time_ms: u64, kind: EventKind) -> Event {
+        Event {
+            time_ms,
+            job: "01J".into(),
+            block: "c".into(),
+            kind,
+        }
+    }
+
+    #[test]
+    fn v28_01_the_three_block_states_and_the_pause_reason_show() {
+        let (tmp, job) = broken();
+        let c = html(tmp.path(), "c");
+        assert!(tag(&c, "status-state").contains("data-state=\"status.paused_error\""));
+        assert!(c.contains(t("status.paused_error")));
+        let reason = &c[c.find("data-role=\"status-reason\"").unwrap()..];
+        assert!(reason.contains(t("status.reason")) && reason.contains("no matching overload"));
+        // The failed job waits in front of the queue.
+        assert!(c[c.find("data-role=\"status-head\"").unwrap()..].contains(&job));
+        assert!(c.contains(&format!("1 {}", t("status.waiting"))));
+
+        let after = html(tmp.path(), "after");
+        assert!(tag(&after, "status-state").contains("data-state=\"status.paused_manual\""));
+        assert!(after.contains(t("status.paused_manual")));
+        assert!(!after.contains("data-role=\"status-reason\""));
+
+        let src = html(tmp.path(), "src");
+        assert!(tag(&src, "status-state").contains("data-state=\"status.running\""));
+        assert!(src.contains(t("status.running")));
+        assert!(!src.contains("data-role=\"status-reason\""));
+        assert!(!src.contains("data-role=\"status-head\""));
+    }
+
+    #[test]
+    fn v28_02_job_list_shows_200_and_load_more_takes_the_next_page() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        // Ids sort like ULIDs: creation order.
+        let mut all: Vec<String> = (0..450).map(|i| format!("01J{i:05}")).collect();
+        for j in &all {
+            fs::create_dir_all(dir.join("runs").join(j)).unwrap();
+        }
+        all.reverse(); // newest first
+
+        let h = html(dir, "c");
+        assert_eq!(h.matches("<li").count(), 200);
+        assert!(h.contains(&all[0]) && h.contains(&all[199]) && !h.contains(&all[200]));
+        let more = tag(&h, "status-more");
+        assert!(more.contains("<button") && h.contains(t("status.more")));
+
+        let mut v = BlockView::load(dir, "c", 0).unwrap();
+        assert_eq!((v.jobs.len(), v.more), (200, true));
+        v.load_more(dir).unwrap();
+        assert_eq!((v.jobs.len(), v.more), (400, true));
+        assert_eq!(v.jobs[..], all[..400]);
+        v.load_more(dir).unwrap();
+        assert_eq!((v.jobs.len(), v.more), (450, false));
+        assert_eq!(v.jobs, all);
+
+        // 200 jobs or fewer: no button.
+        let few = tempfile::tempdir().unwrap();
+        for j in &all[..200] {
+            fs::create_dir_all(few.path().join("runs").join(j)).unwrap();
+        }
+        assert!(!html(few.path(), "c").contains("data-role=\"status-more\""));
+    }
+
+    #[test]
+    fn v28_03_the_log_keeps_500_lines_and_adds_live_ones_at_the_end() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        for i in 0..520 {
+            ahw_core::events::append(dir, &ev(i, EventKind::Queued)).unwrap();
+        }
+        let h = html(dir, "c");
+        assert_eq!(h.matches("data-role=\"status-line\"").count(), LOG_LINES);
+        assert!(tag(&h, "status-log").contains("role=\"log\""));
+
+        let mut v = BlockView::load(dir, "c", 0).unwrap();
+        assert_eq!(v.log.front().unwrap().time_ms, 20);
+        // The last disk line also arrives live (it raced the load): kept once.
+        let mut live = BlockLog::default();
+        for e in [
+            ev(519, EventKind::Queued),
+            ev(520, EventKind::Started),
+            ev(521, EventKind::Finished),
+        ] {
+            live.total += 1;
+            live.lines.push_back(e);
+        }
+        v.catch_up(dir, &live).unwrap();
+        assert_eq!(v.log.len(), LOG_LINES);
+        let tail: Vec<u64> = v.log.iter().rev().take(3).map(|e| e.time_ms).collect();
+        assert_eq!(tail, [521, 520, 519]);
+        assert_eq!(v.log.front().unwrap().time_ms, 22);
+        // Seen already: nothing changes.
+        let before = v.clone();
+        v.catch_up(dir, &live).unwrap();
+        assert_eq!(v, before);
+
+        // Follow new lines only when the user is at the end.
+        assert!(at_bottom(600.0, 800, 200), "at the end");
+        assert!(at_bottom(597.0, 800, 200), "within slack");
+        assert!(!at_bottom(300.0, 800, 200), "reading above");
+        assert!(at_bottom(0.0, 100, 200), "shorter than the box");
+    }
+
+    #[test]
+    fn v28_03_log_lines_read_in_vietnamese_with_time_and_job() {
+        assert_eq!(clock(3_723_000), "01:02:03");
+        let paused = event_text(&EventKind::BlockPaused {
+            error: "hỏng".into(),
+        });
+        assert_eq!(paused, format!("{} hỏng", t("status.ev_paused")));
+        let (tmp, job) = broken();
+        let h = html(tmp.path(), "c");
+        assert!(h.contains(&format!("{job} {}", t("status.ev_queued"))));
+        assert!(h.contains(&format!("{job} {}", t("status.ev_paused"))));
+    }
+
+    #[test]
+    fn v28_04_open_folder_points_at_the_block_workspace() {
+        let (tmp, _) = broken();
+        let want = tmp.path().join("workspaces").join("src");
+        assert_eq!(workspace(tmp.path(), "src"), want);
+        assert!(want.is_dir(), "the engine ran src's job in that folder");
+        let h = html(tmp.path(), "src");
+        let button = tag(&h, "status-open-folder");
+        assert!(button.contains("<button"));
+        assert!(button.contains(&format!("title=\"{}\"", want.display())));
+        assert!(h.contains(t("status.open_folder")));
+    }
+
+    #[test]
+    fn v28_05_choosing_another_block_reloads_everything() {
+        #[component]
+        fn Switch(dir: PathBuf) -> Element {
+            let id = use_context::<Signal<String>>();
+            rsx! { StatusTab { dir, id: id() } }
+        }
+        let (tmp, job) = broken();
+        let mut dom = VirtualDom::new_with_props(
+            Switch,
+            SwitchProps {
+                dir: tmp.path().to_path_buf(),
+            },
+        );
+        let mut id = dom.in_runtime(|| Signal::new_in_scope("c".to_owned(), ScopeId::ROOT));
+        dom.provide_root_context(id);
+        dom.rebuild_in_place();
+        let c = dioxus_ssr::render(&dom);
+        assert!(c.contains("status.paused_error") && c.contains(&job));
+
+        dom.in_runtime(|| id.set("after".to_owned()));
+        dom.mark_dirty(ScopeId::APP);
+        dom.render_immediate(&mut NoOpMutations);
+        let after = dioxus_ssr::render(&dom);
+        assert!(after.contains("data-state=\"status.paused_manual\""));
+        assert!(!after.contains("data-role=\"status-reason\""));
+        assert!(!after.contains("data-role=\"status-head\""));
+    }
+}

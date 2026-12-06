@@ -464,7 +464,7 @@ pub fn WorkflowCanvas(
                 {t("canvas.fit")}
             }
         }
-        Inspector { block: chosen, width, on_width: remember_width, on_rename: rename }
+        Inspector { dir: path(), block: chosen, width, on_width: remember_width, on_rename: rename }
     }
 }
 

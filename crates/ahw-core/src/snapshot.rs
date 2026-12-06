@@ -1,5 +1,5 @@
 //! What the UI shows of a workflow (G2 stories 11-13): block states, queue
-//! sizes, the job list and a job's log. Reads files only and takes no lock,
+//! sizes, the job list, a job's log and a block's log. Reads files only and takes no lock,
 //! so it works whether or not an engine runs. The job report is
 //! [`crate::report::job`].
 
@@ -43,6 +43,50 @@ pub fn blocks(wf_dir: &Path) -> Result<Vec<BlockStatus>, EngineError> {
             })
         })
         .collect()
+}
+
+/// One block's state and the job ids in its queue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockQueue {
+    pub state: BlockState,
+    /// Waiting jobs, the next one to run first.
+    pub queued: Vec<String>,
+    /// Jobs the block has taken and not finished.
+    pub inflight: Vec<String>,
+}
+
+/// The state and queue of block `id`; a block never run has an empty queue.
+pub fn block(wf_dir: &Path, id: &str) -> io::Result<BlockQueue> {
+    let q = Queue::open(wf_dir, id)?;
+    Ok(BlockQueue {
+        state: block_state(wf_dir, id),
+        queued: q.jobs()?,
+        inflight: q.inflight()?,
+    })
+}
+
+/// The newest [`LOG_LINES`] events of block `id` across every job (children
+/// too), oldest first.
+// shortcut: reads every job's log, so it slows with many runs; keep a per-block log if that shows.
+pub fn block_log(wf_dir: &Path, id: &str) -> io::Result<Vec<Event>> {
+    let mut all = Vec::new();
+    match fs::read_dir(wf_dir.join("runs")) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        dir => {
+            for e in dir? {
+                let job = e?.file_name().to_string_lossy().into_owned();
+                match events::read(wf_dir, &job) {
+                    Ok(evs) => all.extend(evs.into_iter().filter(|ev| ev.block == id)),
+                    // A job folder without a log yet.
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+    }
+    all.sort_by_key(|ev| ev.time_ms);
+    all.drain(..all.len().saturating_sub(LOG_LINES));
+    Ok(all)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
