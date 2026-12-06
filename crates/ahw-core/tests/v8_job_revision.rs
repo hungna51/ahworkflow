@@ -136,19 +136,15 @@ fn v8_03_an_old_job_follows_the_wires_of_its_own_revision() {
         eng.trigger("src", Some("go"), None).unwrap() // not run yet
     };
 
-    // The wire moves from x to y before src runs.
-    let (mut ed, _ed_regs) = editor(dir);
-    ed.apply(C::Disconnect {
-        from: "src.text".into(),
-        to: "x.in".into(),
-    })
+    // The wire moves from x to y before src runs. Written to the file: the editor refuses to
+    // move a wire a pending job needs (V10-04), but a hand edit or a restore can still do it.
+    fs::create_dir_all(dir.join("state/revisions")).unwrap();
+    fs::copy(
+        dir.join("workflow.json"),
+        dir.join("state/revisions/1.json"),
+    )
     .unwrap();
-    ed.apply(C::Connect {
-        from: "src.text".into(),
-        to: "y.in".into(),
-    })
-    .unwrap();
-    drop(ed);
+    write_workflow(dir, 2, &[("src.text", "y.in")]);
 
     let (eng, _regs) = engine(dir);
     let fresh = eng.trigger("src", Some("go"), None).unwrap();
