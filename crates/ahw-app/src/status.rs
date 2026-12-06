@@ -42,6 +42,10 @@ pub struct BlockView {
     pub more: bool,
     /// Oldest first, at most [`LOG_LINES`].
     pub log: VecDeque<Event>,
+    /// Lines cut from the front of `log` so far. Plus a line's index it keys
+    /// that line for good, so cutting the top removes nodes rather than
+    /// shifting text, and the webview's scroll anchoring keeps the reader's place.
+    pub dropped: u64,
     /// The block's live event count already folded in ([`BlockLog::total`]).
     seen: u64,
 }
@@ -60,6 +64,7 @@ impl BlockView {
             jobs: page.jobs,
             more: page.more,
             log: snapshot::block_log(dir, id)?.into(),
+            dropped: 0,
             seen,
         })
     }
@@ -98,8 +103,17 @@ impl BlockView {
         }
         while self.log.len() > LOG_LINES {
             self.log.pop_front();
+            self.dropped += 1;
         }
-        let q = snapshot::block(dir, &self.id)?;
+        let mut q = snapshot::block(dir, &self.id)?;
+        // The engine sends `Finished` before it clears the job from in-flight,
+        // and no later event rereads it, so trust the event over the disk.
+        q.inflight.retain(|j| {
+            !self
+                .log
+                .iter()
+                .any(|e| e.job == *j && matches!(e.kind, EventKind::Finished))
+        });
         (self.state, self.queued, self.inflight) = (q.state, q.queued, q.inflight);
         let page = snapshot::jobs(dir, None)?;
         match self.jobs.first().cloned() {
@@ -284,7 +298,7 @@ fn Status(dir: PathBuf, id: String) -> Element {
                         p { class: "text-[var(--text-muted)]", {t("status.no_log")} }
                     }
                     for (i, ev) in v.log.iter().enumerate() {
-                        p { key: "{i}", class: "whitespace-pre-wrap break-words", "data-role": "status-line",
+                        p { key: "{v.dropped + i as u64}", class: "whitespace-pre-wrap break-words", "data-role": "status-line",
                             "{clock(ev.time_ms)} {ev.job} {event_text(&ev.kind)}"
                         }
                     }
@@ -440,6 +454,9 @@ mod tests {
         let tail: Vec<u64> = v.log.iter().rev().take(3).map(|e| e.time_ms).collect();
         assert_eq!(tail, [521, 520, 519]);
         assert_eq!(v.log.front().unwrap().time_ms, 22);
+        // Two lines cut from the top: each line keeps its key (`dropped + index`),
+        // so the webview drops nodes instead of shifting text under the reader.
+        assert_eq!(v.dropped, 2);
         // Seen already: nothing changes.
         let before = v.clone();
         v.catch_up(dir, &live).unwrap();
@@ -450,6 +467,24 @@ mod tests {
         assert!(at_bottom(597.0, 800, 200), "within slack");
         assert!(!at_bottom(300.0, 800, 200), "reading above");
         assert!(at_bottom(0.0, 100, 200), "shorter than the box");
+    }
+
+    #[test]
+    fn a_finished_job_is_not_counted_in_flight_while_the_engine_clears_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let q = ahw_core::store::Queue::open(dir, "c").unwrap();
+        q.push("01J", b"{}").unwrap();
+        q.take().unwrap();
+        let mut v = BlockView::load(dir, "c", 0).unwrap();
+        assert_eq!(v.inflight, ["01J"]);
+        // `Finished` arrives while the job is still in flight on disk.
+        let live = BlockLog {
+            total: 1,
+            lines: [ev(1, EventKind::Finished)].into(),
+        };
+        v.catch_up(dir, &live).unwrap();
+        assert!(v.inflight.is_empty());
     }
 
     #[test]
