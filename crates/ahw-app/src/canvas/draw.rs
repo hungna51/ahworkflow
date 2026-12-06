@@ -1219,4 +1219,34 @@ mod tests {
             "the same edit goes through when editable"
         );
     }
+
+    // QA (issue #75): edges of V22-02 the builder's tests do not reach.
+    #[test]
+    fn qa_v22_02_a_jiggle_that_snaps_back_to_the_same_cell_writes_nothing() {
+        let mut drag = Some(BlockDrag::new(
+            "a".into(),
+            Point::new(30.0, 50.0),
+            Point::new(0.0, 0.0),
+        ));
+        drag_step(&mut drag, DragInput::To(Point::new(4.0, -4.0)), 1.0);
+        assert_eq!(drag_step(&mut drag, DragInput::Release, 1.0), None);
+    }
+
+    #[test]
+    fn qa_v22_02_zoomed_out_the_block_moves_further_than_the_pointer() {
+        let mut drag = Some(BlockDrag::new(
+            "a".into(),
+            Point::new(30.0, 50.0),
+            Point::new(0.0, 0.0),
+        ));
+        drag_step(&mut drag, DragInput::To(Point::new(12.0, -11.0)), 0.5);
+        assert_eq!(
+            drag_step(&mut drag, DragInput::Release, 0.5),
+            Some(Command::MoveBlock {
+                id: "a".into(),
+                position: Position { x: 50.0, y: 30.0 },
+            }),
+            "30 + 12 / 0.5 = 54 snaps to 50; 50 - 11 / 0.5 = 28 snaps to 30"
+        );
+    }
 }
