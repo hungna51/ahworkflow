@@ -1732,6 +1732,66 @@ mod tests {
         assert!(catalog::open(dir.path()).unwrap().wires.is_empty());
     }
 
+    // QA (issue #76): edges of V23 the builder's tests do not reach.
+    #[test]
+    fn qa_v23_03_a_wire_from_a_block_back_into_itself_is_a_loop_naming_that_block() {
+        let wf = wiring_blocks();
+        let (dir, file) = on_disk(&wf);
+        let before = std::fs::read(&file).unwrap();
+        let why = edit(
+            dir.path(),
+            Context::new(),
+            Command::Connect {
+                from: "b.out".into(),
+                to: "b.in".into(),
+            },
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(why, t("wire.cycle").replace("{blocks}", "b"));
+        assert_eq!(std::fs::read(&file).unwrap(), before, "not connected");
+    }
+
+    #[test]
+    fn qa_v23_01_dropping_the_same_wire_again_adds_no_second_wire() {
+        let wf = wiring_blocks();
+        let (dir, file) = on_disk(&wf);
+        let before = std::fs::read(&file).unwrap();
+        let mut drag = wire_from("a.text", "json", &wf);
+        drag.to = Some("b.in".into());
+        let cmd = wire_drop(&mut Some(drag)).unwrap();
+        assert!(edit(dir.path(), Context::new(), cmd, true).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), before, "still one wire");
+    }
+
+    #[test]
+    fn qa_v23_a_canvas_locked_elsewhere_refuses_every_wire_edit() {
+        let wf = wiring_blocks();
+        let (dir, file) = on_disk(&wf);
+        let before = std::fs::read(&file).unwrap();
+        for cmd in [
+            Command::Connect {
+                from: "a.text".into(),
+                to: "c.in".into(),
+            },
+            Command::Disconnect {
+                from: "a.text".into(),
+                to: "b.in".into(),
+            },
+            Command::SetWireColor {
+                from: "a.text".into(),
+                to: "b.in".into(),
+                color: WIRE_COLORS[1].0.into(),
+            },
+        ] {
+            assert_eq!(
+                edit(dir.path(), Context::new(), cmd, false).unwrap_err(),
+                t("engine.elsewhere")
+            );
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+    }
+
     // QA (issue #75): edges of V22-02 the builder's tests do not reach.
     #[test]
     fn qa_v22_02_a_jiggle_that_snaps_back_to_the_same_cell_writes_nothing() {
