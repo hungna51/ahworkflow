@@ -82,7 +82,11 @@ impl Bell {
 
 /// The folder among `dirs` whose job log holds `ev`: engine events do not name their workflow,
 /// but each one is logged to its workflow's folder before it is sent.
+/// Only `BlockPaused` makes a row, so any other event returns `None` without reading a log.
 pub fn workflow_of(dirs: &[PathBuf], ev: &Event) -> Option<PathBuf> {
+    if !matches!(ev.kind, EventKind::BlockPaused { .. }) {
+        return None;
+    }
     dirs.iter()
         .find(|d| events::read(d, &ev.job).is_ok_and(|log| log.iter().rev().any(|e| e == ev)))
         .cloned()
@@ -261,6 +265,20 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn workflow_of_skips_events_other_than_block_paused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("one");
+        let ctx = Context::new();
+        let queued = Event {
+            kind: EventKind::Queued,
+            ..paused("b", "", 1)
+        };
+        events::record(&ctx, &dir, &queued).unwrap();
+        // The event is in the log, so only the kind check keeps it from being found.
+        assert_eq!(workflow_of(&[dir], &queued), None);
     }
 
     #[test]
