@@ -23,8 +23,13 @@ Người dùng mở được Cài đặt bằng một nút nhìn thấy trong ap
 - **Q1.** Cài đặt là trang thay thế vùng làm việc, có nút "Quay lại" về Workflow.
 - **Q2.** Bỏ hẳn cửa sổ Cài đặt riêng.
 - **Q3.** Nút Cài đặt đặt ở cuối thanh bên trái, dưới danh sách workflow.
+- **Q4.** Esc ở trang Cài đặt quay lại Workflow.
+- **Q5.** Ctrl + `,` khi đang kéo khối hoặc có hộp thoại mở thì không đổi trang. Bấm Cài đặt khi đang ở trang Cài đặt thì không đổi gì.
+- **Q6.** Quay lại Workflow giữ nguyên tab đang mở, vùng nhìn và khối đang chọn.
+- **Test khóa:** PO cho phép sửa V16-03 thành "thanh bên có Workflow và Cài đặt" và bỏ các test của cửa sổ Cài đặt riêng (2026-12-06).
 
 ## Tiêu chí nghiệm thu (nháp)
+- Esc quay lại Workflow; canvas giữ nguyên trạng thái khi quay lại; Ctrl + `,` bị bỏ qua khi đang kéo khối hoặc có hộp thoại.
 - Có nút Cài đặt trong khung chính, có tên truy cập; Ctrl + `,` vẫn dùng được.
 - Cài đặt hiện trong cửa sổ chính, không chặn app, có đường quay lại.
 - Đổi theme có hiệu lực ngay; đúng ở hai theme và 375px.
