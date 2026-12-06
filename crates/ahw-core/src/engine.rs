@@ -550,7 +550,9 @@ impl Engine {
         if let Value::Object(m) = &b.config {
             config.extend(m.clone());
         }
-        if let Some((key, _)) = config.iter().find(|(_, v)| v.is_null()) {
+        // Empty as `ConfigField::validate` counts it: `null` or `""`.
+        if let Some((key, _)) = (config.iter()).find(|(_, v)| v.is_null() || v.as_str() == Some(""))
+        {
             return Err(fail(format!("config `{key}` is required")));
         }
         Ok(config)
