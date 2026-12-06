@@ -529,4 +529,11 @@ mod tests {
         assert!(heading(&a).contains(t("settings.appearance")));
         assert!(heading(&s).contains(t("settings.storage")));
     }
+
+    #[test]
+    fn v39_01_every_control_of_every_settings_page_has_a_name() {
+        for page in Page::ALL {
+            crate::a11y::assert_controls_named(&html(page));
+        }
+    }
 }

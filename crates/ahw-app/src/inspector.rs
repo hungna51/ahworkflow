@@ -355,6 +355,13 @@ mod tests {
     }
 
     #[test]
+    fn v39_01_every_control_of_the_inspector_has_a_name() {
+        for block in [None, Some(block("Gộp ảnh", "Ghép các ảnh"))] {
+            crate::a11y::assert_controls_named(&html(block, 360));
+        }
+    }
+
+    #[test]
     fn v26_01_a_selected_block_shows_title_description_type_and_a_read_only_code() {
         let h = html(Some(block("Gộp ảnh", "Ghép các ảnh")), 360);
         assert!(tag(&h, "inspector-title").contains("value=\"Gộp ảnh\""));

@@ -286,6 +286,13 @@ mod tests {
     }
 
     #[test]
+    fn v39_01_every_control_of_the_manual_input_has_a_name() {
+        let mut dom = VirtualDom::new(Form);
+        dom.rebuild_in_place();
+        crate::a11y::assert_controls_named(&dioxus_ssr::render(&dom));
+    }
+
+    #[test]
     fn v32_04_a_gone_file_is_named_and_no_job_is_made() {
         let src = tempfile::tempdir().unwrap();
         let mut files = three_files(src.path());

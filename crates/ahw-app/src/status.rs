@@ -438,6 +438,14 @@ mod tests {
     }
 
     #[test]
+    fn v39_01_every_control_of_the_status_tab_has_a_name() {
+        let (tmp, _job) = broken();
+        for block in ["c", "after"] {
+            crate::a11y::assert_controls_named(&html(tmp.path(), block));
+        }
+    }
+
+    #[test]
     fn v28_01_the_three_block_states_and_the_pause_reason_show() {
         let (tmp, job) = broken();
         let c = html(tmp.path(), "c");
