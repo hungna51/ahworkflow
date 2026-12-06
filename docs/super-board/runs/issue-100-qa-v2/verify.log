@@ -1,0 +1,5 @@
+head 54b37b4
+cargo fmt --all --check: ok
+cargo clippy --workspace --all-targets -- -D warnings: ok
+cargo test --workspace: passed 336 failed 0
+cargo test -p ahw-app --bin ahw-app -- v36 a_rename_from_the_sidebar: 5 passed
