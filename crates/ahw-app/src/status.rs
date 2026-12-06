@@ -12,6 +12,7 @@ use ahw_core::snapshot::{self, LOG_LINES};
 use dioxus::html::geometry::PixelsVector2D;
 use dioxus::prelude::*;
 
+use crate::job_view::JobView;
 use crate::state::{BlockLog, UiState};
 use crate::strings::t;
 use crate::tabs::open_folder;
@@ -165,6 +166,7 @@ fn Status(dir: PathBuf, id: String) -> Element {
         move || BlockView::load(&dir, &id, live_total(&id)).map_err(|e| e.to_string())
     });
     let mut error = use_signal(|| None::<String>);
+    let mut picked = use_signal(|| None::<String>);
     use_effect({
         let (dir, id) = (dir.clone(), id.clone());
         move || {
@@ -208,6 +210,8 @@ fn Status(dir: PathBuf, id: String) -> Element {
         }
     };
     let head = "text-xs font-semibold text-[var(--text-muted)]";
+    // Any engine event can move a job, so the job view reads again after each one.
+    let rev = ui.map_or(0, |u| u.read().logs.values().map(|l| l.total).sum());
     let (state_key, chip) = match &v.state {
         BlockState::Running => ("status.running", "font-semibold text-[var(--ok)]"),
         BlockState::PausedError { .. } => {
@@ -267,9 +271,27 @@ fn Status(dir: PathBuf, id: String) -> Element {
                 } else {
                     ul { class: "max-h-48 overflow-y-auto font-mono text-xs", "data-role": "status-jobs",
                         for j in v.jobs.iter() {
-                            li { key: "{j}", {j.as_str()} }
+                            li { key: "{j}",
+                                button {
+                                    class: "w-full rounded px-1 text-left hover:bg-[var(--hover-bg)] aria-pressed:bg-[var(--hover-bg)]",
+                                    r#type: "button",
+                                    "aria-pressed": "{picked().as_ref() == Some(j)}",
+                                    "data-role": "status-job",
+                                    onclick: {
+                                        let j = j.clone();
+                                        move |_| {
+                                            let same = picked.peek().as_ref() == Some(&j);
+                                            picked.set((!same).then(|| j.clone()));
+                                        }
+                                    },
+                                    {j.as_str()}
+                                }
+                            }
                         }
                     }
+                }
+                if let Some(job) = picked() {
+                    JobView { dir: dir.clone(), job, rev }
                 }
                 if v.more {
                     button {
@@ -424,6 +446,16 @@ mod tests {
             fs::create_dir_all(few.path().join("runs").join(j)).unwrap();
         }
         assert!(!html(few.path(), "c").contains("data-role=\"status-more\""));
+    }
+
+    #[test]
+    fn v29_each_job_in_the_list_is_a_button_and_none_is_open_at_first() {
+        let (tmp, job) = broken();
+        let h = html(tmp.path(), "c");
+        let button = tag(&h, "status-job");
+        assert!(button.contains("<button") && button.contains("aria-pressed=\"false\""));
+        assert!(h[h.find("data-role=\"status-job\"").unwrap()..].contains(&job));
+        assert!(!h.contains("data-role=\"job-view\""));
     }
 
     #[test]
