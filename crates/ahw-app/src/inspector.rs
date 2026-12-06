@@ -45,7 +45,8 @@ pub fn save_width(store: &SettingsStore, width: u32) {
 
 /// `dir` is the workflow folder; `width` is the saved width; `on_width` gets
 /// the new one when a resize ends. `on_rename` gets (block id, new title); `on_config` gets
-/// (block id, the whole new config).
+/// (block id, the whole new config); `on_delete` gets the block id. `locked` (the workflow runs
+/// elsewhere) turns the delete button off.
 #[component]
 pub fn Inspector(
     dir: PathBuf,
@@ -53,7 +54,9 @@ pub fn Inspector(
     width: u32,
     on_width: EventHandler<u32>,
     on_rename: EventHandler<(String, String)>,
-    on_config: EventHandler<(String, Value)>,
+    #[props(default)] on_config: EventHandler<(String, Value)>,
+    #[props(default)] on_delete: EventHandler<String>,
+    #[props(default)] locked: bool,
 ) -> Element {
     let ctx = try_use_context::<Context>();
     let mut live = use_signal(|| clamp_width(f64::from(width)));
@@ -125,7 +128,7 @@ pub fn Inspector(
                             if status_tab() {
                                 StatusTab { dir: dir.clone(), id: b.id.clone() }
                             } else {
-                                {details(&b, on_rename)}
+                                {details(&b, on_rename, on_delete, locked)}
                                 {config_form(ctx.as_ref(), &b, on_config)}
                             }
                         }
@@ -178,8 +181,14 @@ fn tab(label: &str, role: &str, on: bool, pick: impl FnMut(MouseEvent) + 'static
     }
 }
 
-fn details(b: &Block, on_rename: EventHandler<(String, String)>) -> Element {
+fn details(
+    b: &Block,
+    on_rename: EventHandler<(String, String)>,
+    on_delete: EventHandler<String>,
+    locked: bool,
+) -> Element {
     let (id, old) = (b.id.clone(), b.title.clone());
+    let gone = b.id.clone();
     let field = "text-xs font-semibold text-[var(--text-muted)]";
     let input = "w-full rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1";
     rsx! {
@@ -229,6 +238,14 @@ fn details(b: &Block, on_rename: EventHandler<(String, String)>) -> Element {
                     value: "{b.id}",
                 }
             }
+            button {
+                class: "self-start rounded border border-[var(--err)] px-3 py-1.5 text-[var(--err)] hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50",
+                r#type: "button",
+                disabled: locked,
+                "data-role": "inspector-delete",
+                onclick: move |_| on_delete.call(gone.clone()),
+                {t("inspector.delete")}
+            }
         }
     }
 }
@@ -256,6 +273,45 @@ mod tests {
         let mut dom = VirtualDom::new_with_props(Page, PageProps { block, width });
         dom.rebuild_in_place();
         dioxus_ssr::render(&dom)
+    }
+
+    #[component]
+    fn Locked(block: Block, locked: bool) -> Element {
+        rsx! {
+            Inspector {
+                dir: PathBuf::new(),
+                block,
+                width: 360,
+                on_width: |_| {},
+                on_rename: |_| {},
+                locked,
+            }
+        }
+    }
+
+    #[test]
+    fn v22_04_and_05_the_delete_button_is_there_and_off_while_locked_elsewhere() {
+        let render = |locked| {
+            let mut dom = VirtualDom::new_with_props(
+                Locked,
+                LockedProps {
+                    block: block("", ""),
+                    locked,
+                },
+            );
+            dom.rebuild_in_place();
+            dioxus_ssr::render(&dom)
+        };
+        let open = render(false);
+        let button = tag(&open, "inspector-delete");
+        assert!(
+            button.contains("type=\"button\"") && !button.contains(" disabled="),
+            "{button}"
+        );
+        assert!(open.contains(t("inspector.delete")));
+        let locked = render(true);
+        let off = tag(&locked, "inspector-delete");
+        assert!(off.contains(" disabled="), "{off}");
     }
 
     /// The opening tag of the element carrying `data-role="<role>"`.
