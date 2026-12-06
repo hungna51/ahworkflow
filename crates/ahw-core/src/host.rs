@@ -94,7 +94,7 @@ impl Host {
             return Err(HostError::Running);
         }
         // Taken here, not in the thread, so a lock held elsewhere is an error now.
-        let lock = EngineLock::acquire(&self.dir).map_err(locked)?;
+        let lock = EngineLock::acquire_running(&self.dir).map_err(locked)?;
         let engine = Arc::new(Engine::new(&self.dir, self.ctx.clone())?);
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {

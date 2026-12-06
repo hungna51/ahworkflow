@@ -149,10 +149,13 @@ impl Editor {
     /// Applies `edits` as one revision: one write, one event.
     fn commit(&mut self, edits: Vec<Edit>) -> Result<Vec<Change>, CommandError> {
         // Held until the write is done, so an engine cannot start mid-edit.
-        let _lock = EngineLock::acquire(&self.dir).map_err(|e| match e {
-            StoreError::Locked(_) => CommandError::LockedElsewhere,
-            StoreError::Io(e) => CommandError::Io(e),
-        })?;
+        // An engine of this process already holds it and reloads the edit.
+        let _lock = match EngineLock::acquire(&self.dir) {
+            Ok(lock) => Some(lock),
+            Err(StoreError::Locked(_)) if EngineLock::running_here(&self.dir) => None,
+            Err(StoreError::Locked(_)) => return Err(CommandError::LockedElsewhere),
+            Err(StoreError::Io(e)) => return Err(CommandError::Io(e)),
+        };
         let mut next = self.wf.clone();
         next.revision += 1;
         let changes = (edits.into_iter())

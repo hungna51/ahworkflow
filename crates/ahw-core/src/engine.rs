@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -69,7 +69,8 @@ pub enum EngineError {
 
 pub struct Engine {
     dir: PathBuf,
-    wf: Arc<Workflow>,
+    /// The workflow as it is now; `reload` swaps it while the engine runs.
+    wf: RwLock<Arc<Workflow>>,
     /// Older revisions read back from `state/revisions/`, for jobs pinned to them.
     past: Mutex<HashMap<u64, Arc<Workflow>>>,
     ctx: Context,
@@ -103,7 +104,7 @@ impl Engine {
         wf.validate(&PortTypes::default())?;
         Ok(Self {
             dir: dir.to_owned(),
-            wf: Arc::new(wf),
+            wf: RwLock::new(Arc::new(wf)),
             past: Mutex::new(HashMap::new()),
             ctx,
             _regs: Vec::new(),
@@ -120,7 +121,7 @@ impl Engine {
         text: Option<&str>,
         file: Option<&Path>,
     ) -> Result<String, EngineError> {
-        if !self.wf.blocks.iter().any(|b| b.id == block) {
+        if !self.current().blocks.iter().any(|b| b.id == block) {
             return Err(EngineError::UnknownBlock(block.to_owned()));
         }
         self.new_job(block, text, file.as_slice())
@@ -135,13 +136,14 @@ impl Engine {
         text: Option<&str>,
         files: &[&Path],
     ) -> Result<Vec<String>, EngineError> {
-        let b = self
-            .wf
-            .blocks
-            .iter()
-            .find(|b| b.id == block)
+        let b = (self.current().blocks.iter().find(|b| b.id == block))
+            .cloned()
             .ok_or_else(|| EngineError::UnknownBlock(block.to_owned()))?;
-        let all = self.config(b)?.get("files_per_job").and_then(Value::as_str) == Some("all");
+        let all = self
+            .config(&b)?
+            .get("files_per_job")
+            .and_then(Value::as_str)
+            == Some("all");
         if all || files.is_empty() {
             return Ok(vec![self.new_job(block, text, files)?]);
         }
@@ -158,7 +160,7 @@ impl Engine {
         files: &[&Path],
     ) -> Result<String, EngineError> {
         let job = ulid::Ulid::generate().to_string();
-        self.pin_revision(&job, self.wf.revision)?;
+        self.pin_revision(&job, self.current().revision)?;
         let inbox = self.workspace(block, &job).join("in");
         fs::create_dir_all(&inbox)?;
         if let Some(t) = text {
@@ -193,7 +195,7 @@ impl Engine {
     }
 
     fn set_state(&self, block: &str, state: &BlockState) -> Result<(), EngineError> {
-        if !self.wf.blocks.iter().any(|b| b.id == block) {
+        if !self.current().blocks.iter().any(|b| b.id == block) {
             return Err(EngineError::UnknownBlock(block.to_owned()));
         }
         fs::create_dir_all(self.dir.join("state/blocks"))?;
@@ -207,8 +209,9 @@ impl Engine {
     pub fn step(&self) -> Result<usize, EngineError> {
         let _lock = EngineLock::acquire(&self.dir)?;
         self.recover()?;
+        let wf = self.current();
         let mut ready = Vec::new();
-        for b in &self.wf.blocks {
+        for b in &wf.blocks {
             if self.block_state(&b.id)? == BlockState::Running
                 && !self.queue(&b.id)?.jobs()?.is_empty()
             {
@@ -225,7 +228,7 @@ impl Engine {
     /// `concurrency` jobs at once, and never waits for another block. Holds
     /// the engine lock while running.
     pub async fn run(self: Arc<Self>, stop: Arc<AtomicBool>) -> Result<(), EngineError> {
-        let lock = EngineLock::acquire(&self.dir)?;
+        let lock = EngineLock::acquire_running(&self.dir)?;
         self.run_locked(stop, lock).await
     }
 
@@ -238,10 +241,40 @@ impl Engine {
     ) -> Result<(), EngineError> {
         self.recover()?;
         let mut loops = JoinSet::new();
-        for b in &self.wf.blocks {
-            loops.spawn(Arc::clone(&self).block_loop(b.clone(), Arc::clone(&stop)));
+        let mut spawned = HashSet::new();
+        loop {
+            let stopping = stop.load(Ordering::Relaxed);
+            if !stopping {
+                self.spawn_new(&mut loops, &mut spawned, &stop);
+            }
+            match tokio::time::timeout(POLL, loops.join_next()).await {
+                Ok(Some(done)) => done.expect("block loop panicked")?,
+                Ok(None) if stopping => return Ok(()),
+                Ok(None) => tokio::time::sleep(POLL).await,
+                Err(_) => {}
+            }
+            // A file caught mid-write, or one that does not validate, keeps the
+            // workflow as it is; the next look tries again.
+            if !stopping {
+                let _ = self.reload();
+            }
+        }
+    }
+
+    /// Starts the loop (and folder watch) of every block that has none yet.
+    fn spawn_new(
+        self: &Arc<Self>,
+        loops: &mut JoinSet<Result<(), EngineError>>,
+        spawned: &mut HashSet<String>,
+        stop: &Arc<AtomicBool>,
+    ) {
+        for b in &self.current().blocks {
+            if !spawned.insert(b.id.clone()) {
+                continue;
+            }
+            loops.spawn(Arc::clone(self).block_loop(b.clone(), Arc::clone(stop)));
             if b.kind == "folder_watch" {
-                let (this, b, stop) = (Arc::clone(&self), b.clone(), Arc::clone(&stop));
+                let (this, b, stop) = (Arc::clone(self), b.clone(), Arc::clone(stop));
                 loops.spawn(async move {
                     tokio::task::spawn_blocking(move || this.watch(&b, &stop))
                         .await
@@ -249,10 +282,22 @@ impl Engine {
                 });
             }
         }
-        while let Some(done) = loops.join_next().await {
-            done.expect("block loop panicked")?;
+    }
+
+    /// Takes up `workflow.json` if its `revision` moved: jobs made from now on
+    /// run by it, jobs already made keep the revision they are pinned to.
+    fn reload(&self) -> Result<(), EngineError> {
+        let next = Workflow::load(&self.dir)?;
+        if next.revision == self.current().revision {
+            return Ok(());
         }
+        next.validate(&PortTypes::default())?;
+        *self.wf.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(next);
         Ok(())
+    }
+
+    fn current(&self) -> Arc<Workflow> {
+        Arc::clone(&self.wf.read().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Kills the process blocks this engine runs now. Their jobs stay inflight
@@ -272,7 +317,7 @@ impl Engine {
     /// left by a dead engine. A job its block finished (`done.json`) is only
     /// delivered; any other goes back to its place in the queue to run again.
     fn recover(&self) -> Result<(), EngineError> {
-        for b in &self.wf.blocks {
+        for b in &self.current().blocks {
             let q = self.queue(&b.id)?;
             for job in q.inflight()? {
                 if self.workspace(&b.id, &job).join("done.json").exists() {
@@ -293,13 +338,16 @@ impl Engine {
         stop: Arc<AtomicBool>,
     ) -> Result<(), EngineError> {
         let q = self.queue(&b.id)?;
-        let limit = b
-            .config
-            .get("concurrency")
-            .and_then(Value::as_u64)
-            .map_or(1, |n| n.max(1) as usize);
         let mut running = JoinSet::new();
         loop {
+            // Read per pass: a changed `concurrency` counts from the next take.
+            let wf = self.current();
+            let now = wf.blocks.iter().find(|n| n.id == b.id).unwrap_or(&b);
+            let limit = now
+                .config
+                .get("concurrency")
+                .and_then(Value::as_u64)
+                .map_or(1, |n| n.max(1) as usize);
             // Read once per pass: a pause, by hand or by a failed job, stops
             // new takes; jobs already running finish.
             let open =
@@ -670,8 +718,8 @@ impl Engine {
     /// before revisions were pinned runs at the current one.
     pub fn job_revision(&self, job: &str) -> Result<u64, EngineError> {
         match fs::read_to_string(self.dir.join("runs").join(job).join("revision")) {
-            Ok(s) => Ok(s.trim().parse().unwrap_or(self.wf.revision)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(self.wf.revision),
+            Ok(s) => Ok(s.trim().parse().unwrap_or(self.current().revision)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(self.current().revision),
             Err(e) => Err(e.into()),
         }
     }
@@ -680,8 +728,9 @@ impl Engine {
     /// `state/revisions/<n>.json` when the workflow has moved on since.
     fn workflow_for(&self, job: &str) -> Result<Arc<Workflow>, EngineError> {
         let revision = self.job_revision(job)?;
-        if revision == self.wf.revision {
-            return Ok(Arc::clone(&self.wf));
+        let now = self.current();
+        if revision == now.revision {
+            return Ok(now);
         }
         let mut past = self.past.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(wf) = past.get(&revision) {
