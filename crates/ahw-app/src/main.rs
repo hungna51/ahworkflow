@@ -3,6 +3,7 @@ mod config_form;
 mod dialogs;
 mod inspector;
 mod instance;
+mod job_view;
 mod palette;
 mod run;
 mod settings;

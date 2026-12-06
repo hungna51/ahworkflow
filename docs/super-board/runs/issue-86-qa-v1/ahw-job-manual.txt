@@ -1,0 +1,10 @@
+$ ahw trigger/step/step on 5-broken
+job=<id>
+stepped 1 block(s)
+error: block `c`: found no matching overload for '_>_' applied to '(string, int)'
+$ ahw job <wf> <job>
+01M950EDP6M5J7SXJBWAD09034: passed src; at `c`, paused: block `c`: found no matching overload for '_>_' applied to '(string, int)'
+rc=0
+$ ahw job <wf> 01JNEVER (no log)
+error: job `01JNEVER` has no log in C:/Users/oftby/AppData/Local/Temp/tmp.L6kPBIKZLS/b
+rc=1
