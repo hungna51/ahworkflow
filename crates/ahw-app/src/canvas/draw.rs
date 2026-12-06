@@ -1138,7 +1138,8 @@ pub fn WorkflowCanvas(
                 }
             }
             {tools}
-            div { class: "absolute bottom-3 right-3 flex gap-2",
+            // Wraps so no button slides under the palette when the canvas is narrow (1000 x 640).
+            div { class: "absolute bottom-3 right-3 flex flex-wrap justify-end gap-2",
                 {history_buttons(
                     editable && can_step(editor.read().as_ref(), false),
                     editable && can_step(editor.read().as_ref(), true),
