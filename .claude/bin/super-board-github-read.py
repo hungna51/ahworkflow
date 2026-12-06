@@ -41,6 +41,7 @@ FORMS = {
     'body': 'pr view <N> --json body,headRefOid',
     'metadata': 'pr view <N> --json files,labels,body,additions,deletions,changedFiles',
     'state': 'issue view <N> --json state --jq .state',
+    'quota': 'api rate_limit (JSON output; no --jq that prints a plain string)',
 }
 
 
@@ -290,6 +291,11 @@ def read(args, kind='json', meta=None, recovering=False):
                     diagnostic += json.dumps([p.get('errors', []) for p in (payload if isinstance(payload, list) else [payload]) if isinstance(p, dict)])
                 except ValueError:
                     pass
+            # A flag/field gh itself refuses is the caller's malformed read, not an outage: fail this call only.
+            if (result.returncode and kind in FORMS and not os.environ.get('SB_GITHUB_READ_STRICT')
+                    and re.search(r'Unknown JSON field|unknown flag|unknown shorthand flag|unknown command', result.stderr, re.I)):
+                raise ValueError(f'gh rejected the arguments ({' '.join(result.stderr.split())[:600]}); this call failed, '
+                                 f'the run continues. Valid form: --kind {kind} -- {FORMS[kind]}')
             if permanent_error(diagnostic):
                 halt('GitHub rejected a required read (query, authentication, or permission error); fix it before restarting', attempt, operation)
             if result.returncode:

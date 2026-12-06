@@ -65,6 +65,64 @@ Học theo "Everything is a Plugin" của DeepSeek Harness (Cordis):
 - **Không mất dữ liệu khi tắt ứng dụng.** Job đang chạy dở được chạy lại từ đầu ở khối đó.
 - Engine phát sự kiện khi khối tạm dừng. Giao diện (G2) hiện ở chuông thông báo và tô đỏ khối kèm số job chờ.
 
+## Vai trò của AI (chốt 2026-12-05)
+
+AI là **bộ não**; khối AI là **phòng làm việc** của nó. Vào phòng nào, AI được cấp ngữ cảnh, kỹ năng và công cụ cho việc của phòng đó, nên biết mình cần làm gì.
+
+- **Mỗi phòng một tác nhân.** Mỗi khối AI có tác nhân riêng, với skill, ngữ cảnh và công cụ riêng. Chạy song song và tạm dừng từng phòng như mọi khối khác; hàng đợi và lỗi xử lý giống khối thường. Không có một bộ não duy nhất đi qua cả luồng.
+- **Skill là thư mục file.** Mỗi skill là một thư mục có `SKILL.md` (kiểu skill của Claude Code), gắn vào phòng bằng cấu hình. Soạn bằng tay, không cần biên dịch lại.
+- **Công cụ là plugin của ahw.** Đúng giao thức `plugin.toml` đã có ở G1 (tiến trình riêng, JSON qua stdin/stdout, mã thoát khác 0 là lỗi). Một công cụ viết một lần, dùng được ở khối thường lẫn phòng AI. Chưa hỗ trợ MCP; xét lại ở G4 nếu cần.
+- **Sửa workflow do Trợ lý nổi làm.** Quyền hạn, nhật ký và hoàn tác ghi ở mục "Trợ lý nổi" bên dưới. Mục này từng ghi "AI chỉ đề xuất, người duyệt rồi mới áp dụng"; quyết định đó bị thay ngày 2026-12-05. Tác nhân trong phòng AI có được sửa workflow hay không: chưa chốt, mặc định là không.
+- **Hệ quả cho G2.** Bảng cấu hình khối trên canvas sinh từ mô tả cấu hình trong bộ đăng ký khối, không cứng theo từng loại khối, để G4 thêm các mục skill, ngữ cảnh, công cụ mà không phải làm lại giao diện.
+
+## Cài đặt (chốt 2026-12-05)
+
+Thay cho mục 8 của spec gốc (bốn nhóm trong một hộp thoại).
+
+- **Cửa sổ riêng.** Chọn Cài đặt (hoặc `Ctrl + ,`) mở một **cửa sổ riêng**, chạy song song với cửa sổ chính, không chặn công việc đang làm. Mở lần nữa thì đưa cửa sổ đang có lên trước, không mở thêm.
+- **Mọi thứ đổi được đều nằm ở đây.** Nguồn lấy dữ liệu và các thông số có thể thay đổi không cố định trong code; chúng được chỉnh trong Cài đặt, **chia thành từng trang** rõ ràng. Danh sách trang chốt ở spec của giai đoạn làm chúng (G5), dự kiến: Giao diện, Ngôn ngữ và định dạng, Nguồn dữ liệu, Lưu trữ và lưu giữ, Model và API (từ G4), Trợ lý AI (từ G5), Plugin.
+- **Mỗi plugin có trang cài đặt riêng.** Cài đặt của plugin không trộn vào phần cài đặt chung của phần mềm. Mỗi plugin một trang riêng trong mục Plugin; giá trị lưu trong thư mục của chính plugin (`plugins/<plugin>/settings.json`), không lưu vào `settings.json` của phần mềm. Gỡ plugin thì mất cài đặt của nó, không để lại gì trong phần chung.
+- **Plugin khai báo, app tự vẽ.** `plugin.toml` mô tả các mục cài đặt (tên, kiểu: chữ, số, bật/tắt, chọn, thư mục, khóa bí mật, giá trị mặc định). App vẽ thành một trang cùng kiểu dáng với Cài đặt, nên plugin viết bằng ngôn ngữ nào cũng có trang cài đặt mà không phải tự làm giao diện. Giao thức đọc `plugin.toml` ở G1 chưa có phần này; thêm vào không phá plugin cũ (plugin không khai báo thì không có trang). Plugin tự mở cửa sổ cài đặt riêng chưa làm; xét lại khi có plugin cần.
+- **Lưu ngay khi sửa.** Đổi là có hiệu lực, có nút hoàn tác. Mục nguy hiểm (đường dẫn thư mục dữ liệu, khóa API) hỏi xác nhận. Mục kiểu khóa bí mật được che khi hiện; nơi lưu chốt khi làm G5.
+- **Hệ quả cho G2.** Giao diện cần hỗ trợ nhiều cửa sổ ngay từ khung ứng dụng. G2 chỉ cần dựng được cửa sổ Cài đặt riêng với thanh trang và một vài trang rỗng; nội dung từng trang làm theo giai đoạn của tính năng tương ứng.
+
+## Trợ lý nổi (chốt 2026-12-05)
+
+Trợ lý nổi **điều khiển toàn bộ phần mềm và plugin thay người dùng**. Người dùng chỉ ra lệnh và chat. Trợ lý có skill riêng, biết đang cài những plugin nào, dùng được mọi công cụ. Gợi ý thêm khối chỉ là một việc của nó. Mục này thay cho quyết định "AI chỉ đề xuất" ở mục Vai trò của AI.
+
+**Quyền hạn: ba mức.**
+- *Làm thẳng:* xem, chạy, tạm dừng, bật lại khối, mở workflow, đọc nhật ký, tìm file.
+- *Làm thẳng và hoàn tác được:* thêm, bỏ, nối khối; sửa cấu hình khối và cài đặt. Gợi ý thêm khối thuộc mức này.
+- *Hỏi người dùng trước:* xóa dữ liệu hoặc workspace, cài hoặc gỡ plugin, đổi thư mục dữ liệu, sửa khóa API, mọi việc gửi ra ngoài máy hoặc tốn tiền.
+
+**Cách hoạt động.**
+- **Chỉ làm khi có lệnh.** Không tự chạy nền. Khối tạm dừng vì lỗi thì trợ lý cùng lắm báo qua chuông thông báo.
+- **Một lớp lệnh chung.** Mọi thao tác (sửa luồng, chạy, tạm dừng, cài đặt, quản lý plugin) đi qua một lớp lệnh duy nhất trong `ahw-core`; giao diện cũng gọi lớp đó. Trợ lý làm được đúng những gì giao diện làm được.
+- **Dùng chung cơ chế tác nhân với phòng AI.** Skill là thư mục có `SKILL.md` (`assistant/skills/<skill>/SKILL.md`), công cụ là plugin của ahw. Trang Cài đặt "Trợ lý AI": model và nguồn chạy, danh sách skill (thêm, bật tắt, xóa), bật tắt từng công cụ, mức rủi ro của từng công cụ, ngôn ngữ trả lời, ngưỡng nén, bật tắt trợ lý.
+- **Biết plugin nào đang cài** bằng lệnh liệt kê trực tiếp (plugin, công cụ, mô tả, cài đặt), không ghi cứng vào prompt.
+- **Công cụ tự khai báo mức rủi ro.** `plugin.toml` khai báo từng công cụ: tên, mô tả, schema đầu vào, mức (đọc, sửa được hoàn tác, không hoàn tác). Công cụ không khai báo thì coi là hỏi trước. Người dùng đổi được mức từng công cụ trong trang Trợ lý AI, nhưng không hạ được mục luôn hỏi (xóa dữ liệu, sửa khóa API). Khai báo này dùng chung với phòng AI.
+- **Khóa bí mật.** Trợ lý dùng được nhưng không thấy giá trị; app che trong chat và nhật ký.
+- **Lệnh hệ thống (PowerShell, chạy file)** chỉ qua plugin người dùng cài, hiện rõ lệnh và hỏi từng lần. Có thể thêm danh sách lệnh cho phép.
+- **Nhật ký thao tác chung** ghi ai làm (người dùng hay trợ lý), làm gì, lúc nào. Việc mức hai hoàn tác được từ nhật ký; việc đã hỏi xác nhận thì không hoàn tác.
+
+**Ngữ cảnh và trí nhớ (theo kiểu DeepSeek Harness).**
+- Mỗi cuộc chat là một nhật ký sự kiện chỉ ghi thêm (`assistant/sessions/<id>/events.jsonl`); lịch sử gửi cho model được suy ra từ đó; phát lại và nhân bản được.
+- Mỗi lượt app tự thêm ngữ cảnh màn hình (workflow đang mở, khối đang chọn, khối đang lỗi) như một tin riêng, không lẫn vào lịch sử.
+- Nén khi lịch sử đầy 80% cửa sổ của model, giữ khoảng 16% gần nhất, tóm tắt phần cũ; chỉnh được. Dung lượng cửa sổ lấy từ mô tả của model, mỗi model một giá trị. Nhật ký gốc không bị sửa.
+- Không có trí nhớ dài hạn tự động; chỉ có skill và một file ghi chú người dùng xem, sửa được trong Cài đặt.
+
+**Nhiều cuộc chat song song.**
+- Mỗi cuộc chat sửa trên **một bản nháp riêng** của luồng, giống nhánh của Claude Code. Nhánh chính tự gộp các thay đổi vào luồng thật theo đúng từng khối, dây, cấu hình đã đổi (không gộp theo dòng chữ). Không bao giờ có hai phiên bản luồng sống song song. Việc chỉ xem, chạy, tạm dừng không cần bản nháp.
+- Hai cuộc sửa cùng một giá trị thành hai kết quả khác nhau: cuộc sau thắng, ghi nhật ký, báo cả hai cuộc chat, hoàn tác được.
+- Luồng đang chạy: job mới dùng bản mới, job đang chạy xong theo bản cũ. Thay đổi làm hỏng cấu trúc (ví dụ xóa khối đang có job chờ) bị chặn và hỏi người dùng.
+
+**Giai đoạn.**
+- **G2:** lớp lệnh chung; khung nhiều cửa sổ (cửa sổ Cài đặt riêng); mỗi lệnh sửa luồng trả về một đối tượng thay đổi đảo ngược được; luồng có số phiên bản; engine nạp lại luồng giữa hai job (G1 chưa có).
+- **G4:** cơ chế tác nhân cho phòng AI (skill, ngữ cảnh, công cụ, khai báo mức rủi ro).
+- **G5:** Trợ lý nổi dùng lại cơ chế đó, cùng bản nháp và gộp tự động.
+
+**Chưa chốt.** Nơi lưu khóa bí mật (G5). Định dạng đối tượng thay đổi và số cuộc chat chạy song song tối đa (spec G2 và G5). Tác nhân trong phòng AI có được sửa workflow không.
+
 ## Khối có trong G1 (Q33)
 
 Đầu vào (bấm tay, theo dõi thư mục), Chạy Tool (khối tiến trình theo giao thức plugin), Điều phối (If, Merge, Chia), Đầu ra (ghi file). Cron, Duyệt tay, Phòng AI để sau.
