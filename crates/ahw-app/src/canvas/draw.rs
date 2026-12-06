@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ahw_core::catalog;
 use ahw_core::command::{Command, CommandError, Editor};
@@ -19,7 +20,9 @@ use dioxus::html::InteractionLocation;
 use dioxus::prelude::*;
 use serde_json::Value;
 
-use super::geometry::{GRID, Point, Rect, Side, View, block_size, port_position, snap, wire_curve};
+use super::geometry::{
+    GRID, Point, Rect, Side, View, block_size, port_position, snap, tidy, wire_curve,
+};
 use crate::inspector::{Inspector, Selected, save_width};
 use crate::palette::{Dragging, drop_command};
 use crate::run::{Chip, PaneHost, chip, switch_block};
@@ -761,6 +764,39 @@ fn history_step(
     )
 }
 
+/// Xếp gọn (V25): moves every block onto the grid without overlap, as one undo step. `None`
+/// when every block is already in place.
+fn tidy_step(
+    slot: &mut Option<Editor>,
+    dir: &Path,
+    ctx: Context,
+    editable: bool,
+) -> Option<Result<Workflow, String>> {
+    // Each press needs its own drag number, or it would join an earlier tidy left on top.
+    static PRESS: AtomicU64 = AtomicU64::new(0);
+    let press = PRESS.fetch_add(1, Ordering::Relaxed);
+    let mut moved = false;
+    let done = with_editor(slot, dir, ctx, editable, |ed| {
+        let wf = ed.workflow();
+        let moves: Vec<Command> = (wf.blocks.iter())
+            .zip(tidy(&block_rects(wf)))
+            .filter(|(b, p)| b.position.x != p.x || b.position.y != p.y)
+            .map(|(b, p)| Command::MoveBlock {
+                id: b.id.clone(),
+                position: Position { x: p.x, y: p.y },
+            })
+            .collect();
+        moved = !moves.is_empty();
+        moves
+            .into_iter()
+            .try_for_each(|m| ed.apply_drag(m, press).map(drop))
+    });
+    match done {
+        Ok(_) if !moved => None,
+        r => Some(r.map_err(|e| format!("{} {e}", t("canvas.tidy_error")))),
+    }
+}
+
 fn can_step(ed: Option<&Editor>, redo: bool) -> bool {
     ed.is_some_and(|ed| {
         if redo {
@@ -958,6 +994,31 @@ pub fn WorkflowCanvas(
     let end_leave = end_pan.clone();
     let mut key_remove = remove.clone();
     let mut key_disconnect = wire_edit.clone();
+    let tidy_ctx = ctx.clone();
+    let tidy_up = move |_| {
+        let Some(ctx) = tidy_ctx.clone() else { return };
+        match tidy_step(&mut editor.write(), &path.read(), ctx, editable) {
+            Some(Ok(next)) => {
+                loaded.set(Ok(next));
+                notice.set(None);
+            }
+            Some(Err(e)) => notice.set(Some(e)),
+            None => {}
+        }
+    };
+    let mut inspector_hidden =
+        use_signal(|| settings::load_panels(&dir).is_ok_and(|p| p.inspector_hidden));
+    let toggle_inspector = move |_| {
+        let hidden = !inspector_hidden();
+        inspector_hidden.set(hidden);
+        let panels = settings::Panels {
+            inspector_hidden: hidden,
+        };
+        if let Err(e) = settings::save_panels(&path.read(), &panels) {
+            // shortcut: printed only, until the notification bell (V33) can show it.
+            eprintln!("panels.json: {e}");
+        }
+    };
     let history_ctx = ctx.clone();
     let step = use_callback(move |redo: bool| {
         let Some(ctx) = history_ctx.clone() else {
@@ -1152,17 +1213,39 @@ pub fn WorkflowCanvas(
                     onclick: fit,
                     {t("canvas.fit")}
                 }
+                button {
+                    class: "rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm whitespace-nowrap hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50",
+                    r#type: "button",
+                    "data-role": "tidy",
+                    disabled: !editable,
+                    onclick: tidy_up,
+                    {t("canvas.tidy")}
+                }
+                button {
+                    class: "rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm whitespace-nowrap hover:bg-[var(--hover-bg)]",
+                    r#type: "button",
+                    "data-role": "toggle-inspector",
+                    "aria-pressed": (!inspector_hidden()).to_string(),
+                    onclick: toggle_inspector,
+                    if inspector_hidden() {
+                        {t("canvas.show_inspector")}
+                    } else {
+                        {t("canvas.hide_inspector")}
+                    }
+                }
             }
         }
-        Inspector {
-            dir: path(),
-            block: chosen,
-            width,
-            on_width: remember_width,
-            on_rename: rename,
-            on_config: set_config,
-            on_delete: remove,
-            locked: !editable,
+        if !inspector_hidden() {
+            Inspector {
+                dir: path(),
+                block: chosen,
+                width,
+                on_width: remember_width,
+                on_rename: rename,
+                on_config: set_config,
+                on_delete: remove,
+                locked: !editable,
+            }
         }
     }
 }
@@ -2485,6 +2568,121 @@ mod tests {
         assert_eq!(
             attr(tags(&inspector, "inspector-title")[0], "value"),
             "Nhập đơn"
+        );
+    }
+
+    fn positions(wf: &Workflow) -> Vec<(f64, f64)> {
+        wf.blocks
+            .iter()
+            .map(|b| (b.position.x, b.position.y))
+            .collect()
+    }
+
+    #[test]
+    fn v25_01_tidy_is_one_undo_step_and_undo_puts_every_block_back() {
+        // Off the grid, and `b` sits on top of `a`.
+        let messy = workflow(
+            &[
+                block_json("a", "process", "", 13.0, 27.0, &["in:json"], &["out:json"]),
+                block_json("b", "process", "", 21.0, 33.0, &["in:json"], &["out:json"]),
+                block_json("c", "process", "", 404.0, 6.0, &["in:json"], &["out:json"]),
+            ],
+            &[],
+        );
+        let (dir, file) = on_disk(&messy);
+        let before = catalog::open(dir.path()).unwrap();
+        let ctx = Context::new();
+        let mut slot = None;
+
+        let tidied = tidy_step(&mut slot, dir.path(), ctx.clone(), true)
+            .unwrap()
+            .unwrap();
+        for (x, y) in positions(&tidied) {
+            assert!(x % GRID == 0.0 && y % GRID == 0.0, "on the grid: {x},{y}");
+        }
+        assert_ne!(positions(&tidied), positions(&before));
+        assert_eq!(catalog::open(dir.path()).unwrap(), tidied, "saved");
+        assert!(
+            tidy_step(&mut slot, dir.path(), ctx.clone(), true).is_none(),
+            "a second press has nothing to move and adds no step"
+        );
+
+        let undone = history_step(&mut slot, dir.path(), ctx.clone(), true, false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(positions(&undone), positions(&before), "one undo, all back");
+        assert!(!can_step(slot.as_ref(), false), "it was exactly one step");
+        assert_eq!(
+            positions(&catalog::open(dir.path()).unwrap()),
+            positions(&before)
+        );
+
+        // A view-only canvas tidies nothing.
+        let held = std::fs::read(&file).unwrap();
+        let refused = tidy_step(&mut None, dir.path(), ctx, false).unwrap();
+        assert!(refused.unwrap_err().starts_with(t("canvas.tidy_error")));
+        assert_eq!(std::fs::read(&file).unwrap(), held);
+
+        let canvas = render(
+            Open,
+            OpenProps {
+                dir: dir.path().to_path_buf(),
+                grid: false,
+                editable: true,
+            },
+        );
+        assert!(canvas.contains(t("canvas.tidy")));
+        assert!(!tags(&canvas, "tidy")[0].contains(" disabled="));
+    }
+
+    #[test]
+    fn v25_02_hiding_the_inspector_flips_the_button_and_is_kept_per_workflow() {
+        let (a, _) = on_disk(&two_blocks());
+        let (b, _) = on_disk(&two_blocks());
+        let open = |dir: &Path| {
+            render(
+                Open,
+                OpenProps {
+                    dir: dir.to_path_buf(),
+                    grid: false,
+                    editable: true,
+                },
+            )
+        };
+        let toggle = |h: &str| {
+            let tag = tags(h, "toggle-inspector")[0];
+            let at = h.find(tag).unwrap();
+            let label = &h[at + tag.len() + 1..];
+            (
+                attr(tag, "aria-pressed").to_owned(),
+                label[..label.find('<').unwrap()].to_owned(),
+            )
+        };
+
+        let shown = open(a.path());
+        assert!(!tags(&shown, "inspector").is_empty());
+        assert_eq!(
+            toggle(&shown),
+            ("true".into(), t("canvas.hide_inspector").into())
+        );
+
+        let hidden = settings::Panels {
+            inspector_hidden: true,
+        };
+        settings::save_panels(a.path(), &hidden).unwrap();
+        assert_eq!(settings::load_panels(a.path()).unwrap(), hidden);
+        let gone = open(a.path());
+        assert!(tags(&gone, "inspector").is_empty(), "{gone}");
+        assert_eq!(
+            toggle(&gone),
+            ("false".into(), t("canvas.show_inspector").into())
+        );
+
+        // The other workflow keeps its own state.
+        assert!(!tags(&open(b.path()), "inspector").is_empty());
+        assert!(
+            !a.path().join("state").join("revisions").exists(),
+            "hiding is not an edit"
         );
     }
 }
