@@ -137,7 +137,7 @@ impl BlockView {
 
 /// `HH:MM:SS` of an event time.
 // shortcut: UTC, as std has no local time zone; add a time-zone crate when users ask for local time.
-fn clock(time_ms: u64) -> String {
+pub fn clock(time_ms: u64) -> String {
     let s = time_ms / 1000;
     format!("{:02}:{:02}:{:02}", s / 3600 % 24, s / 60 % 60, s % 60)
 }
