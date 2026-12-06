@@ -1,6 +1,6 @@
 # Spec G2b: Cài đặt thành trang trong app
 
-Trạng thái: **NHÁP, chờ PO duyệt (bước 1 và 2)**. Thẻ: #156. Nguồn: bước 9 của G2 (bấm thử app thật).
+Trạng thái: **bước 1 và 2 xong** (PO chốt Q1 đến Q3 ngày 2026-12-06). Tiếp theo: bước 3 (plan), bước 4 (checklist). Thẻ: #156. Nguồn: bước 9 của G2 (bấm thử app thật).
 
 ## Mục tiêu
 Người dùng mở được Cài đặt bằng một nút nhìn thấy trong app, và Cài đặt là một trang trong cửa sổ chính như giao diện mẫu (`docs/prototype/ohta_teams_rust_preview.html`, mục `view-settings`), không phải cửa sổ riêng che app.
@@ -19,10 +19,10 @@ Người dùng mở được Cài đặt bằng một nút nhìn thấy trong ap
 - Thêm mục cài đặt mới (thuộc G5: Files, Plugin, Trợ lý nổi).
 - Các màn Đơn hàng, Plugin, Thử nhanh, Mẫu vẽ.
 
-## Câu hỏi cần PO trả lời (bước 2)
-- **Q1.** Cài đặt mở thành *trang thay thế vùng làm việc* (như mẫu), hay *tab cạnh tab workflow*? Đề xuất: trang thay thế, có nút "Quay lại".
-- **Q2.** Bỏ hẳn cửa sổ Cài đặt riêng, hay giữ làm lựa chọn? Đề xuất: bỏ.
-- **Q3.** Nút Cài đặt đặt ở đâu? Đề xuất: cuối thanh bên trái, dưới danh sách workflow.
+## Quyết định của PO (bước 2)
+- **Q1.** Cài đặt là trang thay thế vùng làm việc, có nút "Quay lại" về Workflow.
+- **Q2.** Bỏ hẳn cửa sổ Cài đặt riêng.
+- **Q3.** Nút Cài đặt đặt ở cuối thanh bên trái, dưới danh sách workflow.
 
 ## Tiêu chí nghiệm thu (nháp)
 - Có nút Cài đặt trong khung chính, có tên truy cập; Ctrl + `,` vẫn dùng được.
