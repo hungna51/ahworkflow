@@ -1,6 +1,6 @@
 # Tests G2b (bước 7, QA duyệt rồi khóa)
 
-Trạng thái: **nháp, chờ QA duyệt**. Test viết ở `crates/ahw-app/src/shell.rs` và `settings.rs`.
+Trạng thái: **đã duyệt và khóa (PO duyệt 2026-12-07)**. Test code viết ở `crates/ahw-app/src/shell.rs` và `settings.rs`; robot viết test code S-01…S-10 từ bảng này trước, rồi mới viết code (thẻ #156), không sửa bảng này.
 
 | Mã | Test |
 |----|------|

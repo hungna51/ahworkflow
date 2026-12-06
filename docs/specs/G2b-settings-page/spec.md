@@ -1,6 +1,6 @@
 # Spec G2b: Cài đặt thành trang trong app
 
-Trạng thái: **bước 1 và 2 xong** (PO chốt Q1 đến Q3 ngày 2026-12-06). Tiếp theo: bước 3 (plan), bước 4 (checklist). Thẻ: #156. Nguồn: bước 9 của G2 (bấm thử app thật).
+Trạng thái: **bước 7 xong** (`tests.md` duyệt 2026-12-07). Tiếp theo: bước 8, robot làm theo thẻ #156. Nguồn: bước 9 của G2 (bấm thử app thật).
 
 ## Mục tiêu
 Người dùng mở được Cài đặt bằng một nút nhìn thấy trong app, và Cài đặt là một trang trong cửa sổ chính như giao diện mẫu (`docs/prototype/ohta_teams_rust_preview.html`, mục `view-settings`), không phải cửa sổ riêng che app.
