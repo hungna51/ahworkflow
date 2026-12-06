@@ -76,6 +76,18 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("wire.color_red", "Đỏ"),
     ("wire.type_mismatch", "{from} không nối được vào {to}."),
     ("wire.cycle", "dây này tạo vòng qua các khối {blocks}."),
+    (
+        "wire.key_from",
+        "Cổng ra {port}. Mũi tên hoặc Tab để đổi, Enter để bắt đầu nối, Esc để hủy.",
+    ),
+    (
+        "wire.key_to",
+        "Nối {from} tới {to}. Mũi tên hoặc Tab để đổi cổng vào, Enter để nối, Esc để hủy.",
+    ),
+    (
+        "wire.key_none",
+        "{from} không có cổng vào nào hợp lệ. Esc để hủy.",
+    ),
     ("type.text", "chữ"),
     ("type.json", "JSON"),
     ("type.file", "file"),

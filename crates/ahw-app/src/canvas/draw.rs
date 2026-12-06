@@ -153,6 +153,206 @@ fn wire_drop(drag: &mut Option<WireDrag>) -> Option<Command> {
 #[derive(Clone, Copy)]
 struct Wiring(Signal<Option<WireDrag>>);
 
+/// Arrow-key move of a block (V24-02), and with Shift.
+const NUDGE: f64 = 10.0;
+const NUDGE_FAR: f64 = 50.0;
+
+/// Ids of the blocks in reading order (V24-01): rows top to bottom, each row left to right.
+/// A block joins the row above when it starts above the middle of that row's first block.
+fn reading_order(wf: &Workflow) -> Vec<String> {
+    let mut by_y: Vec<&Block> = wf.blocks.iter().collect();
+    by_y.sort_by(|a, b| a.position.y.total_cmp(&b.position.y));
+    let mut rows: Vec<Vec<&Block>> = Vec::new();
+    let mut row_end = f64::NEG_INFINITY;
+    for b in by_y {
+        match rows.last_mut() {
+            Some(row) if b.position.y < row_end => row.push(b),
+            _ => {
+                row_end = b.position.y + block_size(b.inputs.len(), b.outputs.len()).1 / 2.0;
+                rows.push(vec![b]);
+            }
+        }
+    }
+    rows.into_iter()
+        .flat_map(|mut row| {
+            row.sort_by(|a, b| a.position.x.total_cmp(&b.position.x));
+            row
+        })
+        .map(|b| b.id.clone())
+        .collect()
+}
+
+/// The block `Tab` (or `Shift + Tab` when `back`) selects after `current`. `None` past either
+/// end, so the focus can leave the canvas.
+fn tab_block(wf: &Workflow, current: Option<&str>, back: bool) -> Option<String> {
+    let order = reading_order(wf);
+    let at = current.and_then(|c| order.iter().position(|id| id == c));
+    let next = match (at, back) {
+        (None, false) => Some(0),
+        (None, true) => order.len().checked_sub(1),
+        (Some(i), false) => Some(i + 1),
+        (Some(i), true) => i.checked_sub(1),
+    };
+    next.and_then(|i| order.get(i).cloned())
+}
+
+/// The move one arrow key gives block `id`: 10px, 50px with Shift (V24-02).
+fn nudge(wf: &Workflow, id: &str, key: &Key, far: bool) -> Option<Command> {
+    let step = if far { NUDGE_FAR } else { NUDGE };
+    let (dx, dy) = match key {
+        Key::ArrowLeft => (-step, 0.0),
+        Key::ArrowRight => (step, 0.0),
+        Key::ArrowUp => (0.0, -step),
+        Key::ArrowDown => (0.0, step),
+        _ => return None,
+    };
+    let b = wf.blocks.iter().find(|b| b.id == id)?;
+    Some(Command::MoveBlock {
+        id: id.to_owned(),
+        position: Position {
+            x: b.position.x + dx,
+            y: b.position.y + dy,
+        },
+    })
+}
+
+/// What `Delete` removes: the chosen wire, else the selected block, with the command the
+/// wire's delete button and the Inspector's delete button send (V24-04).
+fn delete_command(block: Option<String>, wire: Option<(String, String)>) -> Option<Command> {
+    match (wire, block) {
+        (Some((from, to)), _) => Some(Command::Disconnect { from, to }),
+        (None, Some(id)) => Some(Command::RemoveBlock { id }),
+        (None, None) => None,
+    }
+}
+
+/// A wire made with the keyboard (V24-03): first an output port of the selected block, then
+/// one of the input ports its type can feed.
+#[derive(Clone, Debug, PartialEq)]
+enum KeyWire {
+    From {
+        block: String,
+        at: usize,
+    },
+    To {
+        from: String,
+        ty: String,
+        /// Valid inputs as `<block>.<port>`, blocks in reading order.
+        targets: Vec<String>,
+        at: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum WireKey {
+    Enter,
+    Next,
+    Prev,
+    Cancel,
+}
+
+/// `Enter`, `Esc`, and the arrows or `Tab` that step through the ports.
+fn wire_key(key: &Key, back: bool) -> Option<WireKey> {
+    Some(match key {
+        Key::Enter => WireKey::Enter,
+        // Delete while wiring only cancels: the block the wire starts from must outlive the wiring.
+        Key::Escape | Key::Delete => WireKey::Cancel,
+        Key::Tab if back => WireKey::Prev,
+        Key::Tab | Key::ArrowRight | Key::ArrowDown => WireKey::Next,
+        Key::ArrowLeft | Key::ArrowUp => WireKey::Prev,
+        _ => return None,
+    })
+}
+
+/// Steps keyboard wiring. `Enter` on the selected block picks among its outputs, `Enter` on an
+/// output picks among the valid inputs, `Enter` there connects; `Esc` drops it with no command.
+fn key_wire(
+    wf: &Workflow,
+    state: &mut Option<KeyWire>,
+    selected: Option<&str>,
+    key: WireKey,
+) -> Option<Command> {
+    let step = |at: usize, len: usize| match key {
+        _ if len == 0 => 0,
+        WireKey::Prev => (at + len - 1) % len,
+        _ => (at + 1) % len,
+    };
+    let find = |id: &str| wf.blocks.iter().find(|b| b.id == id);
+    match (state.take(), key) {
+        (_, WireKey::Cancel) | (None, WireKey::Next | WireKey::Prev) => None,
+        (None, WireKey::Enter) => {
+            let b = find(selected?)?;
+            if !b.outputs.is_empty() {
+                *state = Some(KeyWire::From {
+                    block: b.id.clone(),
+                    at: 0,
+                });
+            }
+            None
+        }
+        (Some(KeyWire::From { block, at }), WireKey::Enter) => {
+            let out = find(&block)?.outputs.get(at)?;
+            let types = PortTypes::default();
+            let targets = reading_order(wf)
+                .iter()
+                .filter(|id| **id != block)
+                .filter_map(|id| find(id))
+                .flat_map(|b| {
+                    b.inputs
+                        .iter()
+                        .filter(|i| types.can_connect(&out.port_type, &i.port_type))
+                        .map(move |i| format!("{}.{}", b.id, i.name))
+                })
+                .collect();
+            *state = Some(KeyWire::To {
+                from: format!("{block}.{}", out.name),
+                ty: out.port_type.clone(),
+                targets,
+                at: 0,
+            });
+            None
+        }
+        (Some(KeyWire::From { block, at }), _) => {
+            let len = find(&block).map_or(0, |b| b.outputs.len());
+            *state = Some(KeyWire::From {
+                at: step(at, len),
+                block,
+            });
+            None
+        }
+        (
+            Some(KeyWire::To {
+                from, targets, at, ..
+            }),
+            WireKey::Enter,
+        ) => Some(Command::Connect {
+            from,
+            to: targets.get(at)?.clone(),
+        }),
+        (
+            Some(KeyWire::To {
+                from,
+                ty,
+                targets,
+                at,
+            }),
+            _,
+        ) => {
+            *state = Some(KeyWire::To {
+                at: step(at, targets.len()),
+                from,
+                ty,
+                targets,
+            });
+            None
+        }
+    }
+}
+
+/// The keyboard wiring of the open canvas.
+#[derive(Clone, Copy)]
+struct KeyWiring(Signal<Option<KeyWire>>);
+
 /// The wire selected on the canvas, as `(from, to)`.
 #[derive(Clone, Copy)]
 struct ChosenWire(Signal<Option<(String, String)>>);
@@ -268,12 +468,23 @@ fn port_mark(block: &str, origin: Point, p: &Port, side: Side, i: usize, movable
         .map(|w| w.0)
         .filter(|_| movable);
     let end = format!("{block}.{}", p.name);
+    let keyed = try_consume_context::<KeyWiring>()
+        .filter(|_| movable)
+        .and_then(|k| k.0.read().clone());
     let valid = match (
         side,
+        &keyed,
         wiring.and_then(|w| w.read().as_ref().map(|d| d.ty.clone())),
     ) {
-        (Side::Input, Some(ty)) => PortTypes::default().can_connect(&ty, &p.port_type),
+        (Side::Input, Some(KeyWire::To { targets, .. }), _) => targets.contains(&end),
+        (Side::Input, _, Some(ty)) => PortTypes::default().can_connect(&ty, &p.port_type),
         _ => true,
+    };
+    // The port keyboard wiring points at (V24-03).
+    let focus = match (side, &keyed) {
+        (Side::Output, Some(KeyWire::From { block: b, at })) => b == block && *at == i,
+        (Side::Input, Some(KeyWire::To { targets, at, .. })) => targets.get(*at) == Some(&end),
+        _ => false,
     };
     let start = port_position(origin, side, i);
     let ty = p.port_type.clone();
@@ -303,6 +514,17 @@ fn port_mark(block: &str, origin: Point, p: &Port, side: Side, i: usize, movable
                     }
                 }
             },
+            if focus {
+                circle {
+                    cx: "{at.x}",
+                    cy: "{at.y}",
+                    r: "9",
+                    fill: "none",
+                    stroke_width: "2",
+                    style: "stroke:var(--accent-c)",
+                    "data-role": "port-focus",
+                }
+            }
             circle {
                 cx: "{at.x}",
                 cy: "{at.y}",
@@ -449,6 +671,8 @@ fn switch_mark(id: &str, w: f64, on: bool, flip: Option<Callback<String>>) -> El
                 }
             },
             onkeydown: move |e: KeyboardEvent| {
+                // Its Tab and Enter are its own, not the canvas's (V24).
+                e.stop_propagation();
                 let press = e.key() == Key::Enter || e.key() == Key::Character(" ".into());
                 if let (true, Some(f)) = (press, flip) {
                     e.prevent_default();
@@ -566,21 +790,40 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
 /// The picture of `wf` seen through `view`: grid (when `grid`), then wires, then blocks.
 /// Blocks can be dragged only when `movable`.
 pub fn drawing(wf: &Workflow, view: View, grid: bool, movable: bool) -> Element {
-    let draft = try_consume_context::<Wiring>().and_then(|w| w.0.read().clone());
+    let draft = try_consume_context::<Wiring>()
+        .and_then(|w| w.0.read().clone())
+        .map(|d| (d.line.start, d.line.position(view.zoom), d.ty))
+        .or_else(|| {
+            let k = try_consume_context::<KeyWiring>()?;
+            let Some(KeyWire::To {
+                from,
+                ty,
+                targets,
+                at,
+            }) = &*k.0.read()
+            else {
+                return None;
+            };
+            Some((
+                endpoint(wf, from, Side::Output)?,
+                endpoint(wf, targets.get(*at)?, Side::Input)?,
+                ty.clone(),
+            ))
+        });
     rsx! {
         if grid {
             {grid_layer(view)}
         }
         g { "data-role": "wires", {wf.wires.iter().map(|w| wire_mark(wf, w, view))} }
         g { "data-role": "blocks", {wf.blocks.iter().map(|b| block_card(b, view, movable))} }
-        if let Some(d) = draft {
+        if let Some((from, to, ty)) = draft {
             // Drawn over the ports but never hit, so the release lands on the port below.
             path {
-                d: curve_d(d.line.start, d.line.position(view.zoom), view),
+                d: curve_d(from, to, view),
                 fill: "none",
                 stroke_width: "2",
                 stroke_dasharray: "6 4",
-                style: "stroke:{port_color(&d.ty)};pointer-events:none",
+                style: "stroke:{port_color(&ty)};pointer-events:none",
                 role: "img",
                 "aria-label": t("wire.draft"),
                 "data-role": "wire-draft",
@@ -863,6 +1106,7 @@ pub fn WorkflowCanvas(
     let mut moving = use_context_provider(|| Moving(Signal::new(None))).0;
     let mut wiring = use_context_provider(|| Wiring(Signal::new(None))).0;
     let mut chosen_wire = use_context_provider(|| ChosenWire(Signal::new(None))).0;
+    let mut key_wiring = use_context_provider(|| KeyWiring(Signal::new(None))).0;
     // Why the last move, delete or wire edit was refused (V22-04, V23).
     let mut notice = use_signal(|| None::<String>);
     // Kept while the canvas is open, so its undo history is too (V36).
@@ -1003,7 +1247,7 @@ pub fn WorkflowCanvas(
     };
     let end_leave = end_pan.clone();
     let mut key_remove = remove.clone();
-    let mut key_disconnect = wire_edit.clone();
+    let mut key_edit = wire_edit.clone();
     let tidy_ctx = ctx.clone();
     let tidy_up = move |_| {
         let Some(ctx) = tidy_ctx.clone() else { return };
@@ -1043,28 +1287,71 @@ pub fn WorkflowCanvas(
             None => {}
         }
     });
-    // Bound on the canvas only: the Inspector's text boxes sit outside it and keep their own
-    // `Ctrl + Z` (V36-03).
+    // Bound on the drawing only: the Inspector's text boxes and the canvas buttons sit outside
+    // it and keep their own `Ctrl + Z`, `Tab` and `Enter` (V36-03, V24).
     let keys = move |e: KeyboardEvent| {
         if let Some(redo) = history_key(&e.key(), e.modifiers()) {
             e.prevent_default();
             step.call(redo);
             return;
         }
-        match e.key() {
+        let Ok(wf) = loaded.peek().clone() else {
+            return;
+        };
+        let key = e.key();
+        let shift = e.modifiers().contains(Modifiers::SHIFT);
+        if (key_wiring.peek().is_some() || (editable && key == Key::Enter))
+            && let Some(k) = wire_key(&key, shift)
+        {
+            e.prevent_default();
+            let sel = selected.peek().clone();
+            let cmd = key_wire(&wf, &mut key_wiring.write(), sel.as_deref(), k);
+            if let Some(cmd) = cmd {
+                key_edit(cmd, "canvas.connect_error");
+            }
+            return;
+        }
+        match key {
             Key::Escape => {
                 drag_step(&mut moving.write(), DragInput::Cancel, 1.0);
                 wiring.set(None);
             }
-            Key::Delete if editable => {
-                if let Some((from, to)) = chosen_wire() {
-                    key_disconnect(Command::Disconnect { from, to }, "canvas.disconnect_error");
-                } else if let Some(id) = selected() {
-                    key_remove(id);
+            Key::Delete if editable => match delete_command(selected(), chosen_wire()) {
+                Some(Command::RemoveBlock { id }) => key_remove(id),
+                Some(cmd) => key_edit(cmd, "canvas.disconnect_error"),
+                None => {}
+            },
+            Key::Tab => {
+                // Past the last block the focus leaves the canvas as usual.
+                if let Some(id) = tab_block(&wf, selected().as_deref(), shift) {
+                    e.prevent_default();
+                    selected.set(Some(id));
+                    chosen_wire.set(None);
+                }
+            }
+            _ if editable => {
+                if let Some(cmd) = selected().and_then(|id| nudge(&wf, &id, &key, shift)) {
+                    e.prevent_default();
+                    key_edit(cmd, "canvas.move_error");
                 }
             }
             _ => {}
         }
+    };
+    let key_hint = match &*key_wiring.read() {
+        Some(KeyWire::From { block, at }) => wf
+            .blocks
+            .iter()
+            .find(|b| &b.id == block)
+            .and_then(|b| b.outputs.get(*at))
+            .map(|p| t("wire.key_from").replace("{port}", &format!("{block}.{}", p.name))),
+        Some(KeyWire::To {
+            from, targets, at, ..
+        }) => Some(match targets.get(*at) {
+            Some(to) => t("wire.key_to").replace("{from}", from).replace("{to}", to),
+            None => t("wire.key_none").replace("{from}", from),
+        }),
+        None => None,
     };
     let zoom = move |e: WheelEvent| {
         // The pixel delta; WebView2 reports pixels, so line and page units need no care here.
@@ -1175,18 +1462,19 @@ pub fn WorkflowCanvas(
         div {
             class: "relative min-h-0 flex-1 overflow-hidden bg-[var(--bg)]",
             "data-role": "canvas",
-            // Focusable, so `Delete` and `Esc` reach it after a block is pressed.
-            tabindex: "0",
             onmounted: move |e| mounted.set(Some(e.data())),
             onwheel: zoom,
             onpointerdown: cancel_drag,
             onpointerup: drop_block,
-            onkeydown: keys,
             svg {
                 class: "h-full w-full",
                 role: "group",
                 "aria-label": t("canvas.label"),
                 style: "touch-action:none",
+                // Focusable, so the keys reach it after a block is pressed or on `Tab` (V24).
+                tabindex: "0",
+                "data-role": "canvas-keys",
+                onkeydown: keys,
                 onpointermove: pan,
                 onpointerup: end_pan,
                 onpointerleave: end_leave,
@@ -1200,12 +1488,23 @@ pub fn WorkflowCanvas(
                 }
                 {drawing(&shown(&wf, moving.read().as_ref(), view().zoom), view(), grid, editable)}
             }
-            if let Some(n) = notice() {
-                p {
-                    class: "absolute left-3 top-3 max-w-[60%] rounded border border-[var(--err)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--err)]",
-                    role: "alert",
-                    "data-role": "canvas-notice",
-                    {n}
+            // Top left, stacked: the bottom corner holds the undo/redo/fit buttons, which wrap over a hint at 1000 x 640.
+            div { class: "absolute left-3 top-3 flex max-w-[60%] flex-col items-start gap-2",
+                if let Some(n) = notice() {
+                    p {
+                        class: "rounded border border-[var(--err)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--err)]",
+                        role: "alert",
+                        "data-role": "canvas-notice",
+                        {n}
+                    }
+                }
+                if let Some(h) = key_hint {
+                    p {
+                        class: "rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm",
+                        role: "status",
+                        "data-role": "key-wire-hint",
+                        {h}
+                    }
                 }
             }
             {tools}
@@ -2579,6 +2878,239 @@ mod tests {
             attr(tags(&inspector, "inspector-title")[0], "value"),
             "Nhập đơn"
         );
+    }
+
+    // V24: the canvas by keyboard.
+
+    #[test]
+    fn v24_01_tab_walks_the_blocks_in_reading_order() {
+        let at = |id: &str, x: f64, y: f64| block_json(id, "process", "", x, y, &[], &[]);
+        // `r` sits a little lower than `p` and `q` but in the same row; `s` is a row below.
+        let wf = workflow(
+            &[
+                at("q", 600.0, 0.0),
+                at("s", 0.0, 200.0),
+                at("r", 0.0, 10.0),
+                at("p", 300.0, 0.0),
+            ],
+            &[],
+        );
+        assert_eq!(reading_order(&wf), ["r", "p", "q", "s"]);
+        let mut seen = vec![];
+        let mut cur = None;
+        while let Some(next) = tab_block(&wf, cur.as_deref(), false) {
+            seen.push(next.clone());
+            cur = Some(next);
+        }
+        assert_eq!(
+            seen,
+            ["r", "p", "q", "s"],
+            "then the focus leaves the canvas"
+        );
+        assert_eq!(
+            tab_block(&wf, None, true).as_deref(),
+            Some("s"),
+            "Shift + Tab from the end"
+        );
+        assert_eq!(tab_block(&wf, Some("p"), true).as_deref(), Some("r"));
+        assert_eq!(tab_block(&wf, Some("r"), true), None);
+        assert_eq!(tab_block(&workflow(&[], &[]), None, false), None);
+    }
+
+    #[test]
+    fn v24_02_arrows_move_10px_or_50px_with_shift_one_command_per_press() {
+        let wf = two_blocks();
+        let to = |x: f64, y: f64| {
+            Some(Command::MoveBlock {
+                id: "a".into(),
+                position: Position { x, y },
+            })
+        };
+        assert_eq!(nudge(&wf, "a", &Key::ArrowRight, false), to(40.0, 50.0));
+        assert_eq!(nudge(&wf, "a", &Key::ArrowLeft, false), to(20.0, 50.0));
+        assert_eq!(nudge(&wf, "a", &Key::ArrowUp, false), to(30.0, 40.0));
+        assert_eq!(nudge(&wf, "a", &Key::ArrowDown, false), to(30.0, 60.0));
+        assert_eq!(nudge(&wf, "a", &Key::ArrowRight, true), to(80.0, 50.0));
+        assert_eq!(nudge(&wf, "a", &Key::ArrowUp, true), to(30.0, 0.0));
+        assert_eq!(nudge(&wf, "a", &Key::Enter, false), None);
+        assert_eq!(nudge(&wf, "gone", &Key::ArrowUp, false), None);
+
+        let (dir, _) = on_disk(&wf);
+        let start = catalog::open(dir.path()).unwrap().revision;
+        let mut now = wf;
+        for press in 1..=3 {
+            let cmd = nudge(&now, "a", &Key::ArrowRight, press == 3).unwrap();
+            now = edit(dir.path(), Context::new(), cmd, true).unwrap();
+            assert_eq!(
+                catalog::open(dir.path()).unwrap().revision,
+                start + press,
+                "one write per press"
+            );
+        }
+        assert_eq!(now.blocks[0].position.x, 30.0 + 10.0 + 10.0 + 50.0);
+    }
+
+    fn key_wired(wf: &Workflow, state: Option<KeyWire>) -> String {
+        render(
+            KeyWired,
+            KeyWiredProps {
+                workflow: wf.clone(),
+                state,
+            },
+        )
+    }
+
+    #[component]
+    fn KeyWired(workflow: Workflow, state: Option<KeyWire>) -> Element {
+        use_context_provider(|| KeyWiring(Signal::new(state)));
+        rsx! { svg { {drawing(&workflow, View::default(), false, true)} } }
+    }
+
+    fn focused(h: &str) -> Vec<String> {
+        // The focus mark is drawn just before the port it circles.
+        tags(h, "port-focus")
+            .iter()
+            .map(|mark| {
+                let after = &h[h.find(mark).unwrap()..];
+                attr(tags(after, "port")[0], "data-port").to_owned()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn v24_03_enter_starts_at_an_output_steps_through_valid_inputs_and_connects() {
+        let wf = wiring_blocks();
+        assert_eq!(wire_key(&Key::Enter, false), Some(WireKey::Enter));
+        assert_eq!(wire_key(&Key::Escape, false), Some(WireKey::Cancel));
+        assert_eq!(wire_key(&Key::Tab, false), Some(WireKey::Next));
+        assert_eq!(wire_key(&Key::Tab, true), Some(WireKey::Prev));
+        assert_eq!(wire_key(&Key::ArrowDown, false), Some(WireKey::Next));
+        assert_eq!(wire_key(&Key::ArrowRight, false), Some(WireKey::Next));
+        assert_eq!(wire_key(&Key::ArrowUp, false), Some(WireKey::Prev));
+        assert_eq!(wire_key(&Key::ArrowLeft, false), Some(WireKey::Prev));
+        assert_eq!(wire_key(&Key::Delete, false), Some(WireKey::Cancel));
+        assert_eq!(wire_key(&Key::Character("a".into()), false), None);
+
+        let mut state = None;
+        let press = |state: &mut Option<KeyWire>, k| key_wire(&wf, state, Some("a"), k);
+        assert_eq!(press(&mut state, WireKey::Enter), None);
+        assert_eq!(
+            state,
+            Some(KeyWire::From {
+                block: "a".into(),
+                at: 0
+            })
+        );
+        assert_eq!(focused(&key_wired(&wf, state.clone())), ["a.text"]);
+        press(&mut state, WireKey::Next);
+        assert_eq!(focused(&key_wired(&wf, state.clone())), ["a.file"]);
+        press(&mut state, WireKey::Next);
+        assert_eq!(
+            focused(&key_wired(&wf, state.clone())),
+            ["a.text"],
+            "it wraps"
+        );
+        press(&mut state, WireKey::Prev);
+        assert_eq!(
+            focused(&key_wired(&wf, state.clone())),
+            ["a.file"],
+            "back wraps too"
+        );
+        press(&mut state, WireKey::Prev);
+        assert_eq!(focused(&key_wired(&wf, state.clone())), ["a.text"]);
+
+        // Enter on the output: only inputs its type can feed, never its own block.
+        assert_eq!(press(&mut state, WireKey::Enter), None);
+        let Some(KeyWire::To { from, targets, .. }) = state.clone() else {
+            panic!("not choosing an input: {state:?}");
+        };
+        assert_eq!(from, "a.text");
+        assert_eq!(targets, ["b.in", "c.in"]);
+        let h = key_wired(&wf, state.clone());
+        assert_eq!(focused(&h), ["b.in"]);
+        let valid = port_valid(&h);
+        assert_eq!(valid["c.img"], "false", "an image input is dimmed");
+        assert_eq!(valid["c.in"], "true");
+        assert_eq!(
+            tags(&h, "wire-draft").len(),
+            1,
+            "a temporary wire shows the choice"
+        );
+        press(&mut state, WireKey::Next);
+        assert_eq!(focused(&key_wired(&wf, state.clone())), ["c.in"]);
+        press(&mut state, WireKey::Prev);
+        assert_eq!(focused(&key_wired(&wf, state.clone())), ["b.in"]);
+        press(&mut state, WireKey::Prev);
+        assert_eq!(
+            focused(&key_wired(&wf, state.clone())),
+            ["c.in"],
+            "back wraps at the inputs"
+        );
+
+        assert_eq!(
+            press(&mut state, WireKey::Enter),
+            Some(Command::Connect {
+                from: "a.text".into(),
+                to: "c.in".into()
+            })
+        );
+        assert_eq!(state, None);
+        assert!(tags(&key_wired(&wf, None), "wire-draft").is_empty());
+
+        // Esc or Delete at either step drops it and sends nothing; Delete removes no block.
+        for (steps, key) in [1, 2]
+            .into_iter()
+            .flat_map(|s| [(s, Key::Escape), (s, Key::Delete)])
+        {
+            let mut state = None;
+            for _ in 0..steps {
+                press(&mut state, WireKey::Enter);
+            }
+            assert!(state.is_some());
+            let k = wire_key(&key, false).unwrap();
+            assert_eq!(press(&mut state, k), None, "{key:?}");
+            assert_eq!(state, None);
+        }
+        // Nothing selected, or a block with no output: Enter starts nothing.
+        let mut none = None;
+        assert_eq!(key_wire(&wf, &mut none, None, WireKey::Enter), None);
+        let lone = workflow(
+            &[block_json("x", "process", "", 0.0, 0.0, &["in:json"], &[])],
+            &[],
+        );
+        assert_eq!(key_wire(&lone, &mut none, Some("x"), WireKey::Enter), None);
+        assert_eq!(none, None);
+    }
+
+    #[test]
+    fn v24_04_delete_removes_the_chosen_wire_or_block_like_the_mouse() {
+        assert_eq!(delete_command(None, None), None);
+        assert_eq!(
+            delete_command(Some("a".into()), None),
+            Some(Command::RemoveBlock { id: "a".into() }),
+            "what the Inspector's delete button sends"
+        );
+        assert_eq!(
+            delete_command(None, Some(("a.text".into(), "b.in".into()))),
+            Some(Command::Disconnect {
+                from: "a.text".into(),
+                to: "b.in".into()
+            }),
+            "what the wire's delete button sends"
+        );
+
+        let wf = wiring_blocks();
+        let (dir, _) = on_disk(&wf);
+        let cmd = delete_command(None, Some(("a.text".into(), "b.in".into()))).unwrap();
+        assert!(
+            edit(dir.path(), Context::new(), cmd, true)
+                .unwrap()
+                .wires
+                .is_empty()
+        );
+        let cmd = delete_command(Some("c".into()), None).unwrap();
+        let left = edit(dir.path(), Context::new(), cmd, true).unwrap();
+        assert!(left.blocks.iter().all(|b| b.id != "c"));
     }
 
     fn positions(wf: &Workflow) -> Vec<(f64, f64)> {
