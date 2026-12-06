@@ -172,6 +172,30 @@ pub fn save_view(workflow_dir: &Path, view: &View) -> io::Result<()> {
     write_atomic(&path, &serde_json::to_vec_pretty(view)?)
 }
 
+/// Panels a workflow's canvas hides, in `state/panels.json`, beside the view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Panels {
+    pub inspector_hidden: bool,
+}
+
+fn panels_path(workflow_dir: &Path) -> PathBuf {
+    workflow_dir.join("state").join("panels.json")
+}
+
+/// Reads `state/panels.json`; missing gives every panel shown.
+pub fn load_panels(workflow_dir: &Path) -> Result<Panels, SettingsError> {
+    read_json(&panels_path(workflow_dir))
+}
+
+pub fn save_panels(workflow_dir: &Path, panels: &Panels) -> io::Result<()> {
+    fs::create_dir_all(workflow_dir.join("state"))?;
+    write_atomic(
+        &panels_path(workflow_dir),
+        &serde_json::to_vec_pretty(panels)?,
+    )
+}
+
 fn read_json<T: Default + for<'de> Deserialize<'de>>(path: &Path) -> Result<T, SettingsError> {
     match fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|source| SettingsError::Parse {
