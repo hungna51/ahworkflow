@@ -255,7 +255,8 @@ enum WireKey {
 fn wire_key(key: &Key, back: bool) -> Option<WireKey> {
     Some(match key {
         Key::Enter => WireKey::Enter,
-        Key::Escape => WireKey::Cancel,
+        // Delete while wiring only cancels: the block the wire starts from must outlive the wiring.
+        Key::Escape | Key::Delete => WireKey::Cancel,
         Key::Tab if back => WireKey::Prev,
         Key::Tab | Key::ArrowRight | Key::ArrowDown => WireKey::Next,
         Key::ArrowLeft | Key::ArrowUp => WireKey::Prev,
@@ -2966,11 +2967,11 @@ mod tests {
     }
 
     fn focused(h: &str) -> Vec<String> {
-        // The ring is drawn just before the port it circles.
+        // The focus mark is drawn just before the port it circles.
         tags(h, "port-focus")
             .iter()
-            .map(|ring| {
-                let after = &h[h.find(ring).unwrap()..];
+            .map(|mark| {
+                let after = &h[h.find(mark).unwrap()..];
                 attr(tags(after, "port")[0], "data-port").to_owned()
             })
             .collect()
@@ -2987,7 +2988,8 @@ mod tests {
         assert_eq!(wire_key(&Key::ArrowRight, false), Some(WireKey::Next));
         assert_eq!(wire_key(&Key::ArrowUp, false), Some(WireKey::Prev));
         assert_eq!(wire_key(&Key::ArrowLeft, false), Some(WireKey::Prev));
-        assert_eq!(wire_key(&Key::Delete, false), None);
+        assert_eq!(wire_key(&Key::Delete, false), Some(WireKey::Cancel));
+        assert_eq!(wire_key(&Key::Character("a".into()), false), None);
 
         let mut state = None;
         let press = |state: &mut Option<KeyWire>, k| key_wire(&wf, state, Some("a"), k);
@@ -3039,14 +3041,18 @@ mod tests {
         assert_eq!(state, None);
         assert!(tags(&key_wired(&wf, None), "wire-draft").is_empty());
 
-        // Esc at either step drops it and sends nothing.
-        for steps in [1, 2] {
+        // Esc or Delete at either step drops it and sends nothing; Delete removes no block.
+        for (steps, key) in [1, 2]
+            .into_iter()
+            .flat_map(|s| [(s, Key::Escape), (s, Key::Delete)])
+        {
             let mut state = None;
             for _ in 0..steps {
                 press(&mut state, WireKey::Enter);
             }
             assert!(state.is_some());
-            assert_eq!(press(&mut state, WireKey::Cancel), None);
+            let k = wire_key(&key, false).unwrap();
+            assert_eq!(press(&mut state, k), None, "{key:?}");
             assert_eq!(state, None);
         }
         // Nothing selected, or a block with no output: Enter starts nothing.
