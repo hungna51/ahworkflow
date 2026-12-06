@@ -64,6 +64,19 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("canvas.label", "Canvas workflow"),
     ("canvas.fit", "Căn vừa khung"),
     ("wire.label", "Dây"),
+    ("wire.draft", "Dây đang nối"),
+    ("wire.tools", "Dây đang chọn"),
+    ("wire.delete", "Xóa dây"),
+    ("wire.color_default", "Màu mặc định"),
+    ("wire.color_amber", "Vàng"),
+    ("wire.color_red", "Đỏ"),
+    ("wire.type_mismatch", "{from} không nối được vào {to}."),
+    ("wire.cycle", "dây này tạo vòng qua các khối {blocks}."),
+    ("type.text", "chữ"),
+    ("type.json", "JSON"),
+    ("type.file", "file"),
+    ("type.image", "ảnh"),
+    ("type.folder", "thư mục"),
     ("kind.manual_input", "Đầu vào"),
     ("kind.folder_watch", "Theo dõi thư mục"),
     ("kind.process", "Xử lý"),
@@ -81,6 +94,9 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("canvas.rename_error", "Không đổi được tên khối:"),
     ("canvas.move_error", "Không di chuyển được khối:"),
     ("canvas.remove_error", "Không xóa được khối:"),
+    ("canvas.connect_error", "Không nối được dây:"),
+    ("canvas.disconnect_error", "Không gỡ được dây:"),
+    ("canvas.color_error", "Không đổi được màu dây:"),
     (
         "canvas.jobs_pending",
         "khối {blocks} còn {jobs} job chưa xong. Chờ job chạy xong rồi xóa.",
@@ -147,11 +163,20 @@ pub fn t(key: &'static str) -> &'static str {
 
 /// Vietnamese label of a block type; a type without one (a plugin) shows its own name.
 pub fn kind_label(kind: &str) -> String {
-    let key = format!("kind.{kind}");
+    label("kind", kind)
+}
+
+/// Vietnamese name of a port type; a plugin type shows its own name.
+pub fn type_label(ty: &str) -> String {
+    label("type", ty)
+}
+
+fn label(prefix: &str, name: &str) -> String {
+    let key = format!("{prefix}.{name}");
     STRINGS
         .iter()
         .find(|(k, _)| *k == key)
-        .map_or_else(|| kind.to_owned(), |(_, v)| (*v).to_owned())
+        .map_or_else(|| name.to_owned(), |(_, v)| (*v).to_owned())
 }
 
 #[cfg(test)]
