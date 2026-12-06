@@ -1,0 +1,379 @@
+     Running unittests src\main.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-app/62b3061d1d00865b\out\ahw_app-62b3061d1d00865b.exe)
+test canvas::geometry::tests::v19_01_screen_and_canvas_are_inverse ... ok
+test canvas::geometry::tests::v19_02_zoom_at_cursor_keeps_the_point_under_it ... ok
+test canvas::draw::tests::port_colours_are_stable_and_built_in_types_differ ... ok
+test canvas::geometry::tests::v19_03_zoom_is_clamped ... ok
+test canvas::geometry::tests::v19_04_snap_to_the_10px_grid ... ok
+test canvas::geometry::tests::v19_05_ports_are_spread_down_the_edges_in_port_order ... ok
+test canvas::geometry::tests::v19_06_port_under_the_cursor ... ok
+test canvas::geometry::tests::v19_07_fit_puts_every_block_inside_the_viewport_with_margin ... ok
+test canvas::geometry::tests::v19_08_wire_runs_from_output_to_input ... ok
+test canvas::geometry::tests::v19_09_tidy_snaps_without_overlap_and_keeps_left_to_right_order ... ok
+test canvas::draw::tests::a_wire_to_a_missing_port_is_left_out ... ok
+test canvas::draw::tests::v20_01_each_block_is_a_named_element_and_each_wire_a_path ... ok
+test canvas::draw::tests::v20_02_ports_carry_their_type_and_colour_follows_the_type ... ok
+test canvas::draw::tests::v20_03_block_places_are_position_times_zoom_plus_pan ... ok
+test canvas::draw::tests::v20_04_the_grid_shows_or_hides_with_the_setting ... ok
+test dialogs::tests::v18_01_create_rejects_empty_and_forbidden_names_with_a_reason ... ok
+test dialogs::tests::v18_02_delete_names_the_workflow_and_says_recycle_bin ... ok
+test palette::tests::v21_02_drop_on_canvas_adds_the_block_at_the_snapped_canvas_point ... ok
+test palette::tests::v21_01_palette_lists_registered_kinds_in_four_groups_with_prototype_colours ... ok
+test palette::tests::v21_03_missing_plugins_folder_is_not_an_error ... ok
+test palette::tests::v21_04_drop_outside_the_canvas_gives_no_command ... ok
+test run::tests::v30_01_button_table ... ok
+test run::tests::v30_01_every_status_draws_its_own_badge ... ok
+test dialogs::tests::v18_01_a_valid_name_creates_the_workflow_in_the_catalog ... ok
+test canvas::draw::tests::v20_05_one_hundred_blocks_and_two_hundred_wires_in_one_go ... ok
+test canvas::draw::tests::the_canvas_draws_the_workflow_folder_with_its_saved_view ... ok
+test canvas::draw::tests::v37_04_pan_and_zoom_come_back_per_workflow ... ok
+test dialogs::tests::v18_02_cancel_does_not_touch_the_catalog ... ok
+test palette::tests::v21_03_valid_plugin_joins_the_tool_group_and_a_broken_one_gives_one_error ... ok
+test run::tests::v38_01_closing_shows_stopping_and_finds_the_running_host ... ok
+test settings::tests::v34_05_choosing_a_page_changes_the_content ... ok
+test dialogs::tests::v18_04_delete_is_refused_while_an_engine_holds_the_lock ... ok
+test dialogs::tests::v18_01_rename_checks_the_name_and_changes_the_display_name ... ok
+test settings::tests::v34_05_page_bar_lists_two_pages_and_marks_the_current_one ... ok
+test settings::tests::v35_04_storage_page_shows_the_data_folder_and_open_button_no_path_field ... ok
+test shell::tests::v16_03_frame_has_title_bar_left_bar_with_only_workflow_and_workspace ... ok
+test settings::tests::v35_05_accent_takes_only_palette_values ... ok
+test shell::tests::v16_04_workspace_stretches_and_nothing_has_a_fixed_pixel_height ... ok
+test state::tests::v16_01_reducer_gives_the_ui_state_for_each_event_sequence ... ok
+test state::tests::workflow_changed_adds_no_block ... ok
+test strings::tests::v15_01_keys_are_unique_and_values_not_empty ... ok
+test strings::tests::v15_01_lookup_returns_value_or_key ... ok
+test run::tests::v30_03_the_pane_hides_the_palette_while_locked_elsewhere ... ok
+test canvas::draw::tests::v30_03_a_view_only_canvas_applies_no_edit ... ok
+test dialogs::tests::v18_03_import_copies_the_chosen_folder_and_tells_a_numbered_name ... ok
+test shell::tests::v16_05_data_theme_follows_settings_and_changes_with_them ... ok
+test tabs::tests::v17_02_no_workflow_shows_create_and_import_buttons ... ok
+test run::tests::v30_04_an_invalid_workflow_does_not_run_and_says_why ... ok
+test tabs::tests::v17_03_a_broken_workflow_shows_reason_path_open_folder_and_no_run_button ... ok
+test state::tests::v16_02_a_frame_of_1000_events_is_one_update_with_the_last_event ... ok
+test window::tests::v15_04_min_size_is_1000_by_640_and_used_by_the_window ... ok
+test window::tests::v34_01_open_creates_once_then_brings_the_same_window_forward ... ok
+test run::tests::v30_02_badge_follows_the_host ... ok
+test window::tests::v34_02_closing_the_main_window_closes_settings ... ok
+test window::tests::v34_03_reopening_after_settings_was_closed_creates_a_new_window ... ok
+test window::tests::v34_04_ctrl_comma_opens_settings ... ok
+test window::tests::v37_02_a_window_off_every_monitor_moves_to_the_primary_one ... ok
+test settings::tests::v35_03_main_window_gets_the_new_values_over_watch_at_once ... ok
+test tabs::tests::v17_01_the_left_bar_lists_every_catalog_workflow ... ok
+test tabs::tests::v17_01_the_tab_bar_marks_the_selected_tab_and_labels_each_close_button ... ok
+test settings::tests::v35_01_each_change_is_written_at_once_and_there_is_no_save_button ... ok
+test tabs::tests::v18_the_left_bar_offers_create_import_and_per_workflow_rename_delete ... ok
+test tabs::tests::v17_01_tabs_are_named_by_the_catalog_open_selects_close_picks_a_neighbour ... ok
+test tabs::tests::v17_04_opening_the_same_workflow_twice_keeps_one_tab ... ok
+test tabs::tests::v37_03_tabs_come_back_in_order_and_a_deleted_workflow_is_skipped ... ok
+test settings::tests::v35_02_undo_writes_back_the_previous_values_one_step_at_a_time ... ok
+test instance::tests::a_second_start_reaches_the_running_app_and_a_stale_file_does_not ... ok
+test result: ok. 67 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.05s
+     Running tests\v15_shell.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-app/7f0f6a98b0dfacce\out\v15_shell-7f0f6a98b0dfacce.exe)
+test v15_03_css_has_prototype_colour_variables_for_both_themes ... ok
+test v15_05_watch_delivers_to_two_listeners_on_different_threads ... ok
+test v15_02_regenerating_css_gives_the_committed_file_with_every_used_class ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.51s
+     Running tests\v37_single_instance.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-app/bf1462b0fcf2c74f\out\v37_single_instance-bf1462b0fcf2c74f.exe)
+test v37_01_a_second_start_brings_the_first_window_forward_and_exits_0 ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.79s
+     Running unittests src\lib.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/44b454b777467b76\out\ahw_core-44b454b777467b76.exe)
+test context::tests::dropping_listener_that_owns_a_registration_does_not_deadlock ... ok
+test context::tests::dropping_service_that_owns_a_registration_does_not_deadlock ... ok
+test context::tests::replacing_provider_that_owns_a_registration_does_not_deadlock ... ok
+test engine::tests::backoff_doubles_from_one_second_up_to_sixty ... ok
+test tests::schema_version_starts_at_one ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\bin\ahw.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/ebe39b4ec91f58c6\out\ahw-ebe39b4ec91f58c6.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\bin\ahw-test-plugin.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/227c9bd828789b12\out\ahw_test_plugin-227c9bd828789b12.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\registry_qa.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/5a41acf07bb45c0a\out\registry_qa-5a41acf07bb45c0a.exe)
+test kind_can_register_again_after_drop ... ok
+test test_plugin_unknown_mode_fails ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+     Running tests\registry_test_plugin.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/8bb34a36976d9eb3\out\registry_test_plugin-8bb34a36976d9eb3.exe)
+test builtins_are_listed_with_ports_and_config ... ok
+test duplicate_kind_is_rejected_and_keeps_the_first ... ok
+test plugin_type_registers_like_a_builtin_and_unregisters_on_drop ... ok
+test test_plugin_echoes_inputs_as_outputs ... ok
+test test_plugin_garbage_is_not_json ... ok
+test test_plugin_fails_n_times_then_passes ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+     Running tests\store_queue.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/a3c866b1ec8256f7\out\store_queue-a3c866b1ec8256f7.exe)
+test t3_01_atomic_write_never_leaves_partial_file ... ok
+test t3_04_second_engine_gets_lock_error_and_leaves_queue_alone ... ok
+test t3_02_queue_keeps_push_order_across_reopen ... ok
+test t3_03_take_moves_to_inflight_and_return_goes_to_front ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests\store_queue_qa.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/d6ce8b7ae47b443f\out\store_queue_qa-d6ce8b7ae47b443f.exe)
+test job_id_with_underscore_round_trips ... ok
+test return_below_seq_zero_stays_in_front_across_reopen ... ok
+test queue_order_is_numeric_past_ten_jobs ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests\t10_process.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/952f445aeb9a3224\out\t10_process-952f445aeb9a3224.exe)
+test t10_01_plugin_gets_the_job_json_on_stdin_and_runs_in_the_job_workspace ... ok
+test t10_02_plugin_outputs_reach_the_next_block ... ok
+test t10_05_plugin_toml_block_and_builtin_share_the_registry_and_run_alike ... ok
+test t10_03_nonzero_exit_or_bad_stdout_is_a_block_error_with_stderr ... ok
+test t10_04_plugin_past_its_timeout_is_killed_and_is_an_error ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.70s
+     Running tests\t10_process_qa.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/9d2f9c1b0e168f07\out\t10_process_qa-9d2f9c1b0e168f07.exe)
+test plugin_toml_kind_clashing_with_a_builtin_is_rejected ... ok
+test process_block_without_command_is_a_block_error ... ok
+test plugin_toml_relative_command_resolves_in_plugin_folder_and_timeout_applies ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.89s
+     Running tests\t11_if.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/f99c40269e69f8f9\out\t11_if-f99c40269e69f8f9.exe)
+test if_without_expr_is_refused_at_load ... ok
+test t11_03_runtime_error_is_a_block_error ... ok
+test t11_03_wrong_type_or_non_bool_is_a_block_error ... ok
+test t11_02_expression_picks_the_port_from_the_data ... ok
+test t11_01_bad_syntax_is_refused_at_load ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.51s
+     Running tests\t11_if_qa.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/5bf6af942d1d8464\out\t11_if_qa-5bf6af942d1d8464.exe)
+test non_string_expr_is_refused_at_load ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests\t12_merge_branch.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/5ea2c4cf019fbe4c\out\t12_merge_branch-5ea2c4cf019fbe4c.exe)
+test t12_01_merge_waits_for_every_port ... ok
+test t12_02_result_holds_each_port_under_its_own_name ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+     Running tests\t12_merge_branch_qa.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/22aabbc485d01567\out\t12_merge_branch_qa-22aabbc485d01567.exe)
+test merge_without_mode_defaults_to_branch_and_waits ... ok
+test other_block_kind_runs_on_partial_input ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests\t13_split_gather.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/eccaa268798d418a\out\t13_split_gather-eccaa268798d418a.exe)
+test t13_03_empty_list_has_no_children_and_the_merge_gets_an_empty_package ... ok
+test t13_01_folder_becomes_one_child_job_per_file_in_name_order ... ok
+test t13_01_array_becomes_one_child_job_per_element ... ok
+test t13_05_a_failed_child_pauses_its_block_and_the_merge_keeps_waiting ... ok
+test t13_04_split_without_a_gather_merge_only_warns ... ok
+test t13_02_gather_merges_in_order_when_children_finish_out_of_order ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.00s
+     Running tests\t14_folder_watch.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/fbf8775fe318b426\out\t14_folder_watch-fbf8775fe318b426.exe)
+test t14_03_the_file_is_copied_into_the_job_and_the_original_stays ... ok
+test t14_01_a_file_there_at_start_stays_ignored_when_written_to ... ok
+test t14_01_files_there_at_start_make_no_job ... ok
+test t14_02_a_new_file_makes_one_job_after_two_quiet_seconds ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.10s
+     Running tests\t15_examples.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/8d480b6929dd8688\out\t15_examples-8d480b6929dd8688.exe)
+test t15_02_examples_run_to_their_expected_results ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.82s
+     Running tests\t15_job.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/f69fd4194a811df8\out\t15_job-f69fd4194a811df8.exe)
+test t15_01_says_why_a_job_is_stopped ... ok
+test t15_01_lists_passed_blocks_the_current_block_and_child_jobs ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.05s
+     Running tests\t15_job_qa.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/ad9e5942829e6ad4\out\t15_job_qa-ad9e5942829e6ad4.exe)
+test t15_01_qa_unknown_job_names_the_job ... ok
+test t15_01_qa_a_log_cut_mid_line_is_skipped_and_a_plain_job_has_one_line ... ok
+test t15_01_fan_out_keeps_the_paused_branch_after_the_other_finishes ... ok
+test t15_01_qa_children_are_listed_in_numeric_order ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.91s
+     Running tests\t2_model.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/855f5a391950fc4d\out\t2_model-855f5a391950fc4d.exe)
+test t2_05_schema_version_newer_rejected_equal_accepted ... ok
+test t2_02_wrong_type_wire_rejected ... ok
+test t2_03_cycle_lists_only_blocks_in_the_loop ... ok
+test t2_03_cycle_rejected_naming_blocks ... ok
+test t2_01_valid_workflow_loads_faithfully ... ok
+test t2_04_missing_block_or_port_rejected_naming_it ... ok
+test t2_06_cli_validate_exit_codes ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.58s
+     Running tests\t2_model_qa.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/adf5ab97e9d74e1a\out\t2_model_qa-adf5ab97e9d74e1a.exe)
+test self_loop_is_a_cycle_of_one_block ... ok
+test unknown_source_block_or_input_used_as_source_rejected ... ok
+test cli_reports_malformed_json_and_missing_file ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.58s
+     Running tests\t4_events_context.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/83e30c8788688984\out\t4_events_context-83e30c8788688984.exe)
+test dropping_a_replaced_provider_keeps_the_new_one ... ok
+test listener_may_drop_its_own_registration_while_handling ... ok
+test t4_03_dropping_registration_removes_listener_and_service ... ok
+test t4_01_event_reaches_every_listener ... ok
+test t4_02_job_events_append_to_jsonl_with_time ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests\t6_engine.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/29662ac84e6a6164\out\t6_engine-29662ac84e6a6164.exe)
+test t6_04_unwired_output_stays_in_the_producing_block ... ok
+test t6_02_wired_output_is_moved ... ok
+test t6_07_nothing_is_deleted_after_the_job_finishes ... ok
+test t6_03_output_wired_to_two_blocks_is_copied_to_both ... ok
+test t6_06_step_runs_exactly_one_job_per_block ... ok
+test t6_01_trigger_queues_a_job_and_prints_its_id ... ok
+test t6_05_write_files_copies_bytes_exactly ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s
+     Running tests\t7_run.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/56e83e8c022bd151\out\t7_run-56e83e8c022bd151.exe)
+test t7_02_a_failing_branch_does_not_stop_the_other ... ok
+test t7_01_run_processes_a_job_triggered_by_another_process ... ok
+test t7_03_concurrency_caps_parallel_jobs ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.82s
+     Running tests\t7_run_qa.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/ccc8582ccf720090\out\t7_run_qa-ccc8582ccf720090.exe)
+test block_without_concurrency_runs_one_job_at_a_time ... ok
+test second_ahw_run_on_the_same_workflow_is_refused ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.62s
+     Running tests\t8_pause.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/5efba69b5f849a10\out\t8_pause-5efba69b5f849a10.exe)
+test t8_03_paused_block_queues_new_jobs_while_upstream_runs_and_downstream_waits ... ok
+test t8_05_ahw_resume_after_the_fix_works_the_queue_in_order ... ok
+test t8_02_out_of_retries_pauses_the_block_with_the_job_at_the_front ... ok
+test t8_04_ahw_pause_keeps_the_queue_and_stops_work ... ok
+test t8_01_retry_waits_one_then_two_seconds_and_the_job_passes ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.07s
+     Running tests\t8_pause_qa.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/18095ed976612a90\out\t8_pause_qa-18095ed976612a90.exe)
+test qa_retry_defaults_to_zero_so_one_failure_pauses ... ok
+test qa_manual_pause_then_resume_under_step ... ok
+test qa_concurrent_failures_keep_the_queue_order ... ok
+test qa_pause_and_resume_reject_an_unknown_block ... ok
+test qa_resume_after_error_lets_step_work_the_queue_in_order ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.11s
+     Running tests\t9_recover.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/597659701255dc0f\out\t9_recover-597659701255dc0f.exe)
+test t9_02_job_with_done_is_only_delivered_and_each_block_gets_one_copy ... ok
+test t9_01_job_inflight_without_done_runs_again_at_the_same_block ... ok
+test t9_03_pause_and_queue_order_survive_a_kill ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.02s
+     Running tests\types_can_connect.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/b9186c53056b947f\out\types_can_connect-b9186c53056b947f.exe)
+test qa_grandchild_connects_transitively_and_duplicate_rejected ... ok
+test t1_01_same_type_connects ... ok
+test t1_03_reverse_and_unrelated_rejected ... ok
+test t1_02_child_connects_to_parent ... ok
+test t1_04_unknown_parent_rejected ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\v11_catalog.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/c4a049ff8ba1926b\out\v11_catalog-c4a049ff8ba1926b.exe)
+test v11_08_import_without_workflow_json_errors ... ok
+test v11_01_list_names_and_block_counts_skips_folders_without_workflow ... ok
+test v11_05_delete_refused_while_engine_lock_held ... ok
+test v11_07_open_broken_workflow_names_reason_and_path ... ok
+test v11_04_delete_calls_trash_with_path_and_keeps_folder_on_failure ... ok
+test v11_03_rename_changes_name_only ... ok
+test v11_06_import_copies_files_skips_run_data_numbers_duplicates ... ok
+test v11_02_create_makes_valid_empty_workflow_clean_unique_folder ... ok
+test v11_09_all_examples_import_and_open ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+     Running tests\v12_settings.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/39ced5d39067cb6d\out\v12_settings-39ced5d39067cb6d.exe)
+test v12_01_missing_file_reads_defaults ... ok
+test v12_03_broken_file_gives_defaults_and_error ... ok
+test v12_02_failed_write_keeps_old_file_and_value ... ok
+test v12_06_window_and_tabs_round_trip ... ok
+test v12_04_watchers_get_every_write ... ok
+test v12_07_zoom_out_of_range_is_clamped ... ok
+test v12_05_view_round_trip_without_revision ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests\v13_snapshot.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/fad813e11b0cb3ee\out\v13_snapshot-fad813e11b0cb3ee.exe)
+test v13_03_empty_workflow_has_no_jobs ... ok
+test v13_06_snapshot_reads_without_a_running_engine ... ok
+test v13_02_counts_queued_and_inflight_jobs_apart ... ok
+test v13_01_block_states_match_block_state ... ok
+test v13_05_structured_report_carries_what_ahw_job_prints ... ok
+test v13_04_log_keeps_the_newest_500_lines_and_skips_cut_ones ... ok
+test v13_03_job_list_pages_of_200_newest_first ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.10s
+     Running tests\v14_host.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/9d4eb0ce9923dca0\out\v14_host-9d4eb0ce9923dca0.exe)
+test v14_05_step_only_when_stopped_and_never_hangs ... ok
+test v14_08_trigger_makes_jobs_by_files_per_job ... ok
+test v14_02_stop_when_idle_takes_under_a_second ... ok
+test v14_07_lock_held_by_ahw_run_is_reported_and_noticed_again_when_it_exits ... ok
+test v14_06_pause_and_resume_set_the_same_block_state_as_ahw ... ok
+test v14_01_start_runs_a_triggered_job_to_the_end ... ok
+test v14_03_stop_waits_for_a_running_job_to_finish ... ok
+test v14_09_other_calls_answer_while_a_job_runs_in_the_background ... ok
+test v14_04_stop_kills_a_hung_plugin_and_the_job_runs_again_when_reopened ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.36s
+     Running tests\v14_qa_host.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/3ba88fe2914593c3\out\v14_qa_host-3ba88fe2914593c3.exe)
+test start_twice_is_refused_not_a_second_engine ... ok
+test stop_takes_no_new_job_and_other_calls_say_stopping ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.23s
+     Running tests\v1_model_fields.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/9a96dfb031f12fa0\out\v1_model_fields-9a96dfb031f12fa0.exe)
+test v1_01_old_workflow_reads_with_defaults ... ok
+test v1_03_unknown_fields_are_ignored_and_schema_stays_1 ... ok
+test v1_02_new_fields_round_trip ... ok
+test v1_04_examples_still_validate ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests\v1_qa_gaps.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/914dc485a9396e5b\out\v1_qa_gaps-914dc485a9396e5b.exe)
+test revision_keeps_u64_max_through_round_trip ... ok
+test defaults_are_not_written_back ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\v2_config_field.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/31cef4d7af30a7bd\out\v2_config_field-31cef4d7af30a7bd.exe)
+test v2_03_required_field_left_empty_is_rejected ... ok
+test v2_01_defaults_map_keys_to_defaults_and_null_for_required ... ok
+test v2_04_defaults_match_the_config_g1_blocks_read ... ok
+test v2_02_values_are_checked_by_kind ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests\v38_close.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/4f385710edeed470\out\v38_close-4f385710edeed470.exe)
+test v38_02_closing_when_idle_exits_now ... ok
+test v38_01_closing_while_running_stops_and_exits_when_done_or_after_5_seconds ... ok
+test v38_03_the_job_running_at_close_runs_on_at_the_same_block_when_reopened ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.35s
+     Running tests\v3_labels_files_per_job.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/fa81ab07df99deae\out\v3_labels_files_per_job-fa81ab07df99deae.exe)
+test v3_01_text_kind_takes_a_string_list_but_not_mixed ... ok
+test v3_02_manual_input_has_files_per_job_each_or_all_default_each ... ok
+test v3_unknown_block_is_rejected ... ok
+test v3_01_every_kind_accepts_its_own_default ... ok
+test v3_01_builtins_and_test_plugin_have_vietnamese_labels_and_kinds ... ok
+test v3_04_three_files_all_makes_one_job_with_every_file ... ok
+test v3_05_text_only_makes_one_job_like_g1 ... ok
+test v3_03_three_files_each_makes_three_jobs_one_file_each_same_text ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+     Running tests\v4_change.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/a47200b6466b5b37\out\v4_change-a47200b6466b5b37.exe)
+test v4_03_remove_block_takes_its_wires_and_inverse_restores_order ... ok
+test v4_04_unknown_block_is_an_error_naming_it ... ok
+test v4_05_edits_leave_unrelated_blocks_and_wires_alone ... ok
+test v4_02_forward_after_inverse_redoes ... ok
+test v4_01_inverse_restores_every_field ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\v5_command.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/aea02e88200c214d\out\v5_command-aea02e88200c214d.exe)
+test v5_05_add_block_takes_ports_and_config_from_the_registry ... ok
+test v5_08_success_announces_once_and_rejection_announces_nothing ... ok
+test v5_01_valid_command_writes_atomically_bumps_revision_returns_change ... ok
+test v5_03_wire_making_a_cycle_is_rejected_naming_the_blocks ... ok
+test v5_02_wrong_type_wire_is_rejected_naming_wire_and_types ... ok
+test v5_07_engine_lock_held_elsewhere_refuses_every_edit_but_reading_works ... ok
+test v5_09_rename_changes_only_the_title ... ok
+test v5_06_set_block_config_rejects_wrong_kind_naming_the_key ... ok
+test v5_04_new_ids_are_unique_and_skip_workspaces_left_on_disk ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+     Running tests\v5_command_qa.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/f53056a81fc1fc0b\out\v5_command_qa-f53056a81fc1fc0b.exe)
+test qa_v5_05_kind_unknown_once_its_registration_is_dropped ... ok
+test qa_v5_06_choice_outside_its_options_is_rejected_naming_the_key ... ok
+test qa_v5_06_valid_choice_with_other_keys_unset_is_accepted_and_written ... ok
+test qa_v5_01_revision_survives_reopen_and_lock_is_released_after_each_edit ... ok
+test qa_v5_03_longer_cycle_names_every_block_and_self_loop_is_rejected ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests\v6_history.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/6236fd3d00655474\out\v6_history-6236fd3d00655474.exe)
+test v6_02_a_new_edit_after_undo_clears_redo ... ok
+test v6_05_history_is_per_workflow_and_empty_after_reopen ... ok
+test v6_06_run_stop_pause_and_new_jobs_are_not_in_history ... ok
+test v6_04_a_blocked_undo_gives_the_reason_and_keeps_history ... ok
+test v6_03_moves_of_one_drag_are_one_undo_step ... ok
+test v6_01_do_undo_redo_walks_every_state_and_revision_never_goes_back ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+     Running tests\v6_history_qa.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/e89da6f368457ab9\out\v6_history_qa-e89da6f368457ab9.exe)
+test qa_a_failed_command_neither_records_nor_clears_redo ... ok
+test qa_undo_of_a_drag_sends_one_event_and_a_blocked_undo_sends_none ... ok
+test qa_undo_of_removing_a_wired_block_brings_back_block_and_wire ... ok
+test qa_same_drag_id_split_by_another_edit_is_two_steps ... ok
+test qa_a_drag_after_redo_does_not_join_the_redone_step ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+     Running tests\v7_revision.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/d16703fb310933ae\out\v7_revision-d16703fb310933ae.exe)
+test v7_02_a_new_job_pins_the_current_revision ... ok
+test v7_01_each_edit_snapshots_the_new_workflow ... ok
+test v7_04_a_never_edited_workflow_runs_at_revision_0 ... ok
+test v7_03_split_children_inherit_the_parent_revision ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+     Running tests\v8_job_revision.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/134be3a467034217\out\v8_job_revision-134be3a467034217.exe)
+test v8_04_a_job_run_again_after_a_kill_keeps_its_pinned_revision ... ok
+test v8_02_a_job_created_after_the_edit_uses_the_new_config ... ok
+test v8_01_a_running_job_finishes_with_the_config_it_started_with ... ok
+test v8_03_an_old_job_follows_the_wires_of_its_own_revision ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+     Running tests\v8_job_revision_qa.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/759a0ab47d370bc7\out\v8_job_revision_qa-759a0ab47d370bc7.exe)
+test v8_qa_02_a_job_missing_its_revision_snapshot_fails_loudly ... ok
+test v8_qa_01_split_children_and_gather_keep_the_parent_revision ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+     Running tests\v9_reload.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/f0b7b95020a5d533\out\v9_reload-f0b7b95020a5d533.exe)
+test v9_06_a_lock_held_by_someone_else_still_refuses_edits ... ok
+test v9_03_a_block_added_while_running_has_its_own_loop ... ok
+test v9_05_a_rejected_command_leaves_the_engine_as_it_was ... ok
+test v9_01_a_job_goes_through_a_block_and_wire_added_while_running ... ok
+test v9_02_an_inflight_job_is_not_interrupted_by_an_edit ... ok
+test v9_04_new_concurrency_and_retry_apply_to_new_jobs ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s
+     Running tests\v9_reload_qa.rs (D:/dev/ahworkflow/target/qa-wt\debug\build\ahw-core/4db8d404d40700e9\out\v9_reload_qa-4db8d404d40700e9.exe)
+test qa_a_block_removed_while_running_does_not_stop_the_engine ... ok
+test qa_an_inflight_job_ends_by_the_config_it_started_with ... ok
+test qa_a_bad_workflow_file_keeps_the_running_one_and_a_good_edit_recovers ... ok
+test qa_lowering_concurrency_applies_to_new_takes ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.12s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

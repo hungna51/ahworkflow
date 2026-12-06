@@ -3,7 +3,7 @@
 //! every call here returns without waiting for it, except `stop` and `step`.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -216,6 +216,47 @@ impl Host {
 
     fn inner(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The stops that closing the app starts (G2 V38): each host that runs stops on
+/// its own thread, and the app exits when all are done or [`STOP_GRACE`] passed.
+pub struct Shutdown {
+    left: Arc<AtomicUsize>,
+}
+
+impl Shutdown {
+    /// Starts `stop` on every host that runs or is stopping; `None` when none
+    /// does, so the app can exit now.
+    pub fn begin(hosts: &[Arc<Host>]) -> Option<Self> {
+        let busy: Vec<_> = hosts
+            .iter()
+            .filter(|h| matches!(h.status(), Status::Running | Status::Stopping))
+            .cloned()
+            .collect();
+        if busy.is_empty() {
+            return None;
+        }
+        let left = Arc::new(AtomicUsize::new(busy.len()));
+        for host in busy {
+            let left = Arc::clone(&left);
+            thread::spawn(move || {
+                // An error here changes nothing: the jobs stay inflight and run on reopen.
+                let _ = host.stop();
+                // A stop the Stop button began returns at once above; wait for it too.
+                while host.status() == Status::Stopping {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                left.fetch_sub(1, Ordering::SeqCst);
+            });
+        }
+        Some(Self { left })
+    }
+
+    /// The app may exit: every stop is done, or the caller's clock says
+    /// `waited` reached [`STOP_GRACE`].
+    pub fn may_exit(&self, waited: Duration) -> bool {
+        waited >= STOP_GRACE || self.left.load(Ordering::SeqCst) == 0
     }
 }
 

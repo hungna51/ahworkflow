@@ -82,6 +82,24 @@ impl Hosts {
                 .or_insert_with(|| Arc::new(Host::new(dir, ctx))),
         )
     }
+
+    /// Every host opened so far, for closing the app (V38).
+    pub fn all(&self) -> Vec<Arc<Host>> {
+        self.0.borrow().values().cloned().collect()
+    }
+}
+
+/// Covers the window while closing waits for engines to stop (V38-01).
+#[component]
+pub fn ClosingNotice() -> Element {
+    rsx! {
+        div {
+            class: "fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg)] text-sm",
+            role: "status",
+            "data-role": "closing",
+            {badge(&Status::Stopping)}
+        }
+    }
 }
 
 /// The run bar: three buttons, the engine badge and the last error.
@@ -351,6 +369,24 @@ mod tests {
         assert!(!enabled(&h, "run") && !enabled(&h, "stop") && !enabled(&h, "step"));
         assert!(h.contains(badge(&Status::LockedElsewhere)));
         drop(held);
+    }
+
+    #[test]
+    fn v38_01_closing_shows_stopping_and_finds_the_running_host() {
+        let mut dom = VirtualDom::new(ClosingNotice);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert!(
+            h.contains("Đang dừng...") && h.contains("role=\"status\""),
+            "{h}"
+        );
+
+        let dir = workflow("");
+        let hosts = Hosts::default();
+        let host = hosts.get(dir.path(), Context::new());
+        hosts.get(dir.path(), Context::new());
+        assert_eq!(hosts.all().len(), 1, "one host per folder");
+        assert!(Arc::ptr_eq(&hosts.all()[0], &host));
     }
 
     #[test]
