@@ -155,8 +155,13 @@ impl Workflow {
             if !ids.insert(b.id.as_str()) {
                 return Err(ModelError::DuplicateBlock(b.id.clone()));
             }
-            if b.kind == "if" {
-                let expr = b.config.get("expr").unwrap_or(&serde_json::Value::Null);
+            // `"expr": null` or `""` is the placeholder of a block not
+            // configured yet: it opens, and the engine names the key when a
+            // job reaches it. A missing `expr` key is still refused (T11).
+            let expr = b.config.get("expr");
+            let placeholder = expr.is_some_and(|e| e.is_null() || e.as_str() == Some(""));
+            if b.kind == "if" && !placeholder {
+                let expr = expr.unwrap_or(&serde_json::Value::Null);
                 crate::registry::compile_expr(expr).map_err(|message| ModelError::BadExpr {
                     block: b.id.clone(),
                     message,
