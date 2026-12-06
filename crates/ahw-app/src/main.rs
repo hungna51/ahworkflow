@@ -114,6 +114,13 @@ fn main() {
         .launch(app);
 }
 
+/// Opens `dir` as a tab and shows the workflow page, so a tab opened from the left bar,
+/// the bell, create or import is never hidden behind Settings.
+fn show_tab(mut tabs: Signal<Tabs>, mut view: Signal<View>, dir: PathBuf) {
+    tabs.write().open(dir);
+    view.set(View::Workflow);
+}
+
 fn app() -> Element {
     let settings = use_context::<Arc<SettingsStore>>();
     let mut look = use_signal(|| settings.get());
@@ -243,10 +250,14 @@ fn app() -> Element {
             Ok(None) => {}
             Ok(Some(done)) => {
                 entries.set(load_catalog());
-                tabs.write().open(done.dir);
+                show_tab(tabs, view, done.dir);
                 notice.set(done.notice);
             }
-            Err(e) => notice.set(Some(e)),
+            Err(e) => {
+                // The notice lives in the workflow page, so it must be the one showing.
+                view.set(View::Workflow);
+                notice.set(Some(e));
+            }
         }
     };
     let answer = move |ok: bool| {
@@ -254,7 +265,7 @@ fn app() -> Element {
         match d.answer(ok, &workflows_dir(), &catalog::SystemTrash) {
             Ok(done) => {
                 match done {
-                    Some(Done::Created(dir)) => tabs.write().open(dir),
+                    Some(Done::Created(dir)) => show_tab(tabs, view, dir),
                     Some(Done::Deleted(dir)) => tabs.write().close(&dir),
                     Some(Done::Renamed) | None => {}
                 }
@@ -274,8 +285,7 @@ fn app() -> Element {
             bell: bell(),
             on_bell: move |i| {
                 if let Some((dir, block)) = bell.write().open(i) {
-                    view.set(View::Workflow);
-                    tabs.write().open(dir.clone());
+                    show_tab(tabs, view, dir.clone());
                     focus.set(Some((dir, block)));
                 }
             },
@@ -305,10 +315,7 @@ fn app() -> Element {
             sidebar: rsx! {
                 WorkflowList {
                     entries: entries(),
-                    on_open: move |dir| {
-                        tabs.write().open(dir);
-                        view.set(View::Workflow);
-                    },
+                    on_open: move |dir| show_tab(tabs, view, dir),
                     on_create: create,
                     on_import: import,
                     on_rename: move |e: catalog::Entry| { notice.set(None); dialog.set(Some(Dialog::Rename { dir: e.dir, name: e.name })) },
@@ -340,5 +347,25 @@ fn app() -> Element {
                 on_import: import,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[component]
+    fn Probe() -> Element {
+        let tabs = use_signal(Tabs::default);
+        let view = use_signal(|| View::Settings);
+        use_hook(|| show_tab(tabs, view, PathBuf::from("wf")));
+        rsx! { "{view():?} {tabs.read().folders().len()}" }
+    }
+
+    #[test]
+    fn show_tab_leaves_settings_for_the_opened_workflow() {
+        let mut dom = VirtualDom::new(Probe);
+        dom.rebuild_in_place();
+        assert_eq!(dioxus_ssr::render(&dom), "Workflow 1");
     }
 }
