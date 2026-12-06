@@ -184,6 +184,7 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("manual.created", "Đã tạo job:"),
     ("manual.error", "Không tạo được job:"),
     ("manual.missing", "File không còn tồn tại:"),
+    ("manual.no_run", "chưa có phiên chạy nào"),
     ("watch.path", "Đang theo dõi:"),
     ("watch.none", "Chưa chọn thư mục theo dõi"),
 ];

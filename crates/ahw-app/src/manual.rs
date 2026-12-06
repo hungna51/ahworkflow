@@ -44,6 +44,8 @@ pub fn ManualInput(block: String) -> Element {
     let mut text = use_signal(String::new);
     let mut files = use_signal(Vec::<PathBuf>::new);
     let mut outcome = use_signal(|| None::<Result<usize, String>>);
+    // Off while a create is running, so a double click cannot make the jobs twice.
+    let mut busy = use_signal(|| false);
     let mut add = move |more: Vec<PathBuf>| {
         let mut list = files.write();
         for f in more {
@@ -54,10 +56,13 @@ pub fn ManualInput(block: String) -> Element {
     };
     let create = move |_| {
         let Some(PaneHost(host)) = host.clone() else {
+            let why = format!("{} {}", t("manual.error"), t("manual.no_run"));
+            outcome.set(Some(Err(why)));
             return;
         };
         let (block, body, list) = (block.clone(), text(), files());
         outcome.set(None);
+        busy.set(true);
         // Copying files can take a while, so it runs off the UI thread.
         spawn(async move {
             let made =
@@ -68,6 +73,7 @@ pub fn ManualInput(block: String) -> Element {
                 files.set(Vec::new());
             }
             outcome.set(Some(made.map(|jobs| jobs.len())));
+            busy.set(false);
         });
     };
     let button = "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]";
@@ -120,7 +126,7 @@ pub fn ManualInput(block: String) -> Element {
                     }
                 }
                 button { class: button, r#type: "button", "data-role": "manual-create",
-                    disabled: !can_create(&text(), &files()),
+                    disabled: busy() || !can_create(&text(), &files()),
                     onclick: create,
                     {t("manual.create")}
                 }
