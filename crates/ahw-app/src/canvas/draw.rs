@@ -1416,23 +1416,26 @@ pub fn WorkflowCanvas(
                 }
                 {drawing(&shown(&wf, moving.read().as_ref(), view().zoom), view(), grid, editable)}
             }
-            if let Some(n) = notice() {
-                p {
-                    class: "absolute left-3 top-3 max-w-[60%] rounded border border-[var(--err)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--err)]",
-                    role: "alert",
-                    "data-role": "canvas-notice",
-                    {n}
+            // Top left, stacked: the bottom corner holds the undo/redo/fit buttons, which wrap over a hint at 1000 x 640.
+            div { class: "absolute left-3 top-3 flex max-w-[60%] flex-col items-start gap-2",
+                if let Some(n) = notice() {
+                    p {
+                        class: "rounded border border-[var(--err)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--err)]",
+                        role: "alert",
+                        "data-role": "canvas-notice",
+                        {n}
+                    }
+                }
+                if let Some(h) = key_hint {
+                    p {
+                        class: "rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm",
+                        role: "status",
+                        "data-role": "key-wire-hint",
+                        {h}
+                    }
                 }
             }
             {tools}
-            if let Some(h) = key_hint {
-                p {
-                    class: "absolute bottom-3 left-3 max-w-[60%] rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm",
-                    role: "status",
-                    "data-role": "key-wire-hint",
-                    {h}
-                }
-            }
             // Wraps so no button slides under the palette when the canvas is narrow (1000 x 640).
             div { class: "absolute bottom-3 right-3 flex flex-wrap justify-end gap-2",
                 {history_buttons(
