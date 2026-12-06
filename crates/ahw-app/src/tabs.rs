@@ -80,6 +80,20 @@ impl Tabs {
     }
 }
 
+/// Opens a folder for the user; tests pass a fake.
+pub trait OpenFolder {
+    fn open_folder(&self, dir: &Path);
+}
+
+/// The system file manager.
+pub struct SystemOpener;
+
+impl OpenFolder for SystemOpener {
+    fn open_folder(&self, dir: &Path) {
+        open_folder(dir);
+    }
+}
+
 /// Opens `dir` in the system file manager.
 pub fn open_folder(dir: &Path) {
     let program = if cfg!(windows) {
