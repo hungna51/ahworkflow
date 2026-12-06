@@ -4,6 +4,7 @@ use ahw_core::settings::{Settings, Theme};
 use dioxus::prelude::*;
 use tokio::sync::watch;
 
+use crate::bell::{Bell, BellMenu};
 use crate::settings::accent_style;
 use crate::strings::t;
 
@@ -38,6 +39,9 @@ pub async fn follow_settings(mut rx: watch::Receiver<Settings>, mut on: impl FnM
 pub fn Shell(
     theme: Theme,
     #[props(default)] accent: String,
+    #[props(default)] bell: Bell,
+    on_bell: Option<EventHandler<usize>>,
+    on_read_all: Option<EventHandler<()>>,
     sidebar: Option<Element>,
     children: Element,
 ) -> Element {
@@ -49,24 +53,7 @@ pub fn Shell(
                 span { class: "text-sm font-semibold", "aria-label": t("app.title"), "data-role": "logo",
                     {t("app.title")}
                 }
-                button {
-                    class: "rounded p-1.5 text-[var(--text-muted)] hover:text-[var(--text)]",
-                    r#type: "button",
-                    title: t("bell.label"),
-                    "aria-label": t("bell.label"),
-                    "data-role": "bell",
-                    svg {
-                        width: "18",
-                        height: "18",
-                        view_box: "0 0 24 24",
-                        fill: "none",
-                        stroke: "currentColor",
-                        stroke_width: "2",
-                        "aria-hidden": "true",
-                        path { d: "M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" }
-                        path { d: "M10.3 21a1.94 1.94 0 0 0 3.4 0" }
-                    }
-                }
+                BellMenu { bell, on_open: on_bell, on_read_all }
             }
             div { class: "flex min-h-0 flex-1",
                 nav {

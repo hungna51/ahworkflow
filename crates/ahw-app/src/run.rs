@@ -121,6 +121,11 @@ impl Hosts {
     pub fn all(&self) -> Vec<Arc<Host>> {
         self.0.borrow().values().cloned().collect()
     }
+
+    /// The folder of every host opened so far: only these can send engine events.
+    pub fn dirs(&self) -> Vec<PathBuf> {
+        self.0.borrow().keys().cloned().collect()
+    }
 }
 
 /// Covers the window while closing waits for engines to stop (V38-01).
