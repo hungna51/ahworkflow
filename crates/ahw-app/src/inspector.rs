@@ -4,11 +4,15 @@
 
 use std::path::PathBuf;
 
+use ahw_core::context::Context;
 use ahw_core::model::Block;
+use ahw_core::registry;
 use ahw_core::settings::SettingsStore;
 use dioxus::html::InteractionLocation;
 use dioxus::prelude::*;
+use serde_json::Value;
 
+use crate::config_form::{ConfigForm, form_fields};
 use crate::status::StatusTab;
 use crate::strings::{kind_label, t};
 
@@ -40,7 +44,8 @@ pub fn save_width(store: &SettingsStore, width: u32) {
 }
 
 /// `dir` is the workflow folder; `width` is the saved width; `on_width` gets
-/// the new one when a resize ends. `on_rename` gets (block id, new title).
+/// the new one when a resize ends. `on_rename` gets (block id, new title); `on_config` gets
+/// (block id, the whole new config).
 #[component]
 pub fn Inspector(
     dir: PathBuf,
@@ -48,7 +53,9 @@ pub fn Inspector(
     width: u32,
     on_width: EventHandler<u32>,
     on_rename: EventHandler<(String, String)>,
+    on_config: EventHandler<(String, Value)>,
 ) -> Element {
+    let ctx = try_use_context::<Context>();
     let mut live = use_signal(|| clamp_width(f64::from(width)));
     // Pointer x and width at the start of a drag.
     let mut drag = use_signal(|| None::<(f64, u32)>);
@@ -119,6 +126,7 @@ pub fn Inspector(
                                 StatusTab { dir: dir.clone(), id: b.id.clone() }
                             } else {
                                 {details(&b, on_rename)}
+                                {config_form(ctx.as_ref(), &b, on_config)}
                             }
                         }
                     },
@@ -129,6 +137,24 @@ pub fn Inspector(
                     },
                 }
             }
+        }
+    }
+}
+
+/// The config form of `b`, from its registered type; nothing for a block with no config.
+fn config_form(
+    ctx: Option<&Context>,
+    b: &Block,
+    on_config: EventHandler<(String, Value)>,
+) -> Element {
+    let ty = ctx.and_then(|c| registry::get(c, &b.kind));
+    let fields = form_fields(ty.as_deref(), &b.config);
+    if fields.is_empty() {
+        return rsx! {};
+    }
+    rsx! {
+        div { class: "border-t border-[var(--border-c)] p-3",
+            ConfigForm { key: "{b.id}", block_id: b.id.clone(), fields, config: b.config.clone(), on_config }
         }
     }
 }
@@ -223,7 +249,7 @@ mod tests {
 
     #[component]
     fn Page(block: Option<Block>, width: u32) -> Element {
-        rsx! { Inspector { dir: PathBuf::new(), block, width, on_width: |_| {}, on_rename: |_| {} } }
+        rsx! { Inspector { dir: PathBuf::new(), block, width, on_width: |_| {}, on_rename: |_| {}, on_config: |_| {} } }
     }
 
     fn html(block: Option<Block>, width: u32) -> String {
@@ -326,6 +352,38 @@ mod tests {
         assert!(tag(&h, "inspector-tab-status").contains("aria-selected=\"false\""));
         assert!(h.contains(t("inspector.tab_status")));
         assert!(!html(None, 360).contains("role=\"tablist\""));
+    }
+
+    #[component]
+    fn WithTypes(block: Block) -> Element {
+        use_context_provider(|| {
+            let ctx = Context::new();
+            // Leaked on purpose: the types stay registered for this one render.
+            std::mem::forget(registry::register_builtins(&ctx).unwrap());
+            ctx
+        });
+        rsx! { Inspector { dir: PathBuf::new(), block: Some(block), width: 360, on_width: |_| {}, on_rename: |_| {}, on_config: |_| {} } }
+    }
+
+    #[test]
+    fn v27_the_info_tab_ends_with_the_config_form_of_the_block_type() {
+        let wf = ahw_core::model::Workflow::from_json(
+            r#"{"schema_version":1,"blocks":[{"id":"if-1","kind":"if","config":{"expr":""}}]}"#,
+        )
+        .unwrap();
+        let mut dom = VirtualDom::new_with_props(
+            WithTypes,
+            WithTypesProps {
+                block: wf.blocks[0].clone(),
+            },
+        );
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert!(h.contains("data-role=\"config-form\"") && h.contains("data-key=\"expr\""));
+        // `expr` is required and empty, so it is marked.
+        assert!(h.contains(t("config.required")));
+        // Without a registered type the block's own keys still make a form.
+        assert!(!html(Some(block("", "")), 360).contains("config-form"));
     }
 
     #[test]

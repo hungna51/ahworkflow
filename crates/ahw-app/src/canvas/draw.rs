@@ -15,6 +15,7 @@ use ahw_core::settings::{self, SettingsStore, View as SavedView};
 use ahw_core::types::PortTypes;
 use dioxus::html::InteractionLocation;
 use dioxus::prelude::*;
+use serde_json::Value;
 
 use super::geometry::{GRID, Point, Rect, Side, View, block_size, port_position, wire_curve};
 use crate::inspector::{Inspector, Selected, save_width};
@@ -321,6 +322,7 @@ pub fn WorkflowCanvas(
     let mut selected = use_context_provider(|| Selected(Signal::new(None))).0;
     let store = try_use_context::<Arc<SettingsStore>>();
     let rename_ctx = ctx.clone();
+    let config_ctx = ctx.clone();
 
     let wf = match &*loaded.read() {
         Ok(wf) => wf.clone(),
@@ -404,6 +406,21 @@ pub fn WorkflowCanvas(
             Err(e) => eprintln!("{} {e}", t("canvas.rename_error")),
         }
     };
+    let set_config = move |(id, config): (String, Value)| {
+        let Some(ctx) = config_ctx.clone() else {
+            return;
+        };
+        match edit(
+            &path.read(),
+            ctx,
+            Command::SetBlockConfig { id, config },
+            editable,
+        ) {
+            Ok(next) => loaded.set(Ok(next)),
+            // shortcut: printed only, until the notification bell (V33) can show it.
+            Err(e) => eprintln!("{} {e}", t("canvas.config_error")),
+        }
+    };
     let width = store
         .as_ref()
         .map_or(settings::DEFAULT_INSPECTOR_WIDTH, |s| {
@@ -464,7 +481,7 @@ pub fn WorkflowCanvas(
                 {t("canvas.fit")}
             }
         }
-        Inspector { dir: path(), block: chosen, width, on_width: remember_width, on_rename: rename }
+        Inspector { dir: path(), block: chosen, width, on_width: remember_width, on_rename: rename, on_config: set_config }
     }
 }
 
