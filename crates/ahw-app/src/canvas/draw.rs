@@ -612,6 +612,16 @@ fn with_editor(
     if !editable {
         return Err(t("engine.elsewhere").to_owned());
     }
+    // Something else (the sidebar rename) changed the file since: start again from disk, so a
+    // stale copy is never written back. Its history goes with it. Bytes, not a parsed
+    // `Workflow`: a float read back may differ in its last bit.
+    let stale = |ed: &Editor| {
+        std::fs::read(dir.join("workflow.json")).ok()
+            != serde_json::to_vec_pretty(ed.workflow()).ok()
+    };
+    if slot.as_ref().is_some_and(stale) {
+        *slot = None;
+    }
     let ed = match slot {
         Some(ed) => ed,
         None => {
@@ -682,7 +692,7 @@ fn can_step(ed: Option<&Editor>, redo: bool) -> bool {
 
 /// The undo and redo buttons; one with nothing to do is turned off.
 fn history_buttons(can_undo: bool, can_redo: bool, step: Callback<bool>) -> Element {
-    let class = "rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50";
+    let class = "rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm whitespace-nowrap hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50";
     rsx! {
         button {
             class,
@@ -1024,7 +1034,7 @@ pub fn WorkflowCanvas(
                     step,
                 )}
                 button {
-                    class: "rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm hover:bg-[var(--hover-bg)]",
+                    class: "rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm whitespace-nowrap hover:bg-[var(--hover-bg)]",
                     r#type: "button",
                     "data-role": "fit",
                     onclick: fit,
@@ -2145,6 +2155,38 @@ mod tests {
         assert!(!canvas.contains(r#"data-role="inspector""#), "{canvas}");
         assert!(!canvas.contains("<input") && !canvas.contains("<textarea"));
         assert!(h[end..].contains(r#"data-role="inspector""#));
+    }
+
+    #[test]
+    fn a_rename_from_the_sidebar_survives_undo_and_later_edits() {
+        let (dir, _file) = on_disk(&two_blocks());
+        let ctx = Context::new();
+        let mut slot = None;
+        edit_in(
+            &mut slot,
+            dir.path(),
+            ctx.clone(),
+            renamed("a", "Mới"),
+            true,
+        )
+        .unwrap();
+        catalog::rename(dir.path(), "Tên mới").unwrap();
+
+        let wf = history_step(&mut slot, dir.path(), ctx.clone(), true, false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(wf.name, "Tên mới", "the canvas shows the renamed file");
+        assert_eq!(catalog::open(dir.path()).unwrap().name, "Tên mới");
+
+        edit_in(
+            &mut slot,
+            dir.path(),
+            ctx,
+            Command::RemoveBlock { id: "b".into() },
+            true,
+        )
+        .unwrap();
+        assert_eq!(catalog::open(dir.path()).unwrap().name, "Tên mới");
     }
 
     #[component]
