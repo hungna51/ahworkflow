@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><title>anchor</title>
+<style>.log{max-height:16rem;overflow-y:auto;font:12px monospace;padding:8px;border:1px solid #888;width:600px}.log p{margin:0;white-space:pre-wrap}</style>
+<div id="keyed" class="log"></div><div id="shift" class="log"></div>
+<script>
+const line = n => `00:00:${String(n%60).padStart(2,'0')} 01J${String(n).padStart(5,'0')} Đã xong`;
+for (const id of ['keyed','shift']) { const el = document.getElementById(id); for (let n=0;n<500;n++){const p=document.createElement('p');p.textContent=line(n);el.append(p);} }
+function firstVisible(el){const top=el.getBoundingClientRect().top;for(const p of el.children){if(p.getBoundingClientRect().bottom>top+1)return p.textContent;}}
+async function run(){
+  const out={};
+  for (const id of ['keyed','shift']) { const el=document.getElementById(id); el.scrollTop=3000; await new Promise(r=>requestAnimationFrame(()=>r())); out[id]={before:firstVisible(el),scrollBefore:el.scrollTop}; }
+  // keyed (fix): drop the 2 oldest nodes, append 2 new nodes
+  const k=document.getElementById('keyed'); k.children[0].remove(); k.children[0].remove(); for(const n of [500,501]){const p=document.createElement('p');p.textContent=line(n);k.append(p);}
+  // index keys (v1): same nodes, every text moves up by 2
+  const s=document.getElementById('shift'); const ps=[...s.children]; ps.forEach((p,i)=>p.textContent=line(i+2));
+  await new Promise(r=>setTimeout(r,100));
+  for (const id of ['keyed','shift']) { const el=document.getElementById(id); out[id].after=firstVisible(el); out[id].scrollAfter=el.scrollTop; out[id].kept = out[id].before===out[id].after; }
+  return out;
+}
+</script>
