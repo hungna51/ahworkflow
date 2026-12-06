@@ -76,6 +76,8 @@ pub struct Engine {
     _regs: Vec<Registration>,
     /// Held while a finished job is handed on; see `deliver`.
     delivery: Mutex<()>,
+    /// Set by `abort`: jobs cut short stay inflight and no block pauses.
+    aborted: AtomicBool,
 }
 
 /// `state/gather/<merge>/<parent>.json`: how many child jobs the merge waits for.
@@ -106,6 +108,7 @@ impl Engine {
             ctx,
             _regs: Vec::new(),
             delivery: Mutex::new(()),
+            aborted: AtomicBool::new(false),
         })
     }
 
@@ -222,7 +225,17 @@ impl Engine {
     /// `concurrency` jobs at once, and never waits for another block. Holds
     /// the engine lock while running.
     pub async fn run(self: Arc<Self>, stop: Arc<AtomicBool>) -> Result<(), EngineError> {
-        let _lock = EngineLock::acquire(&self.dir)?;
+        let lock = EngineLock::acquire(&self.dir)?;
+        self.run_locked(stop, lock).await
+    }
+
+    /// Like `run`, for a caller that took the engine lock itself, so it can
+    /// report a lock held elsewhere before it starts a thread.
+    pub async fn run_locked(
+        self: Arc<Self>,
+        stop: Arc<AtomicBool>,
+        _lock: EngineLock,
+    ) -> Result<(), EngineError> {
         self.recover()?;
         let mut loops = JoinSet::new();
         for b in &self.wf.blocks {
@@ -240,6 +253,19 @@ impl Engine {
             done.expect("block loop panicked")?;
         }
         Ok(())
+    }
+
+    /// Kills the process blocks this engine runs now. Their jobs stay inflight
+    /// with the block state untouched, as after a kill, so the next `run`
+    /// recovers them. Call it again until `run` returns: a block can start
+    /// between two calls.
+    pub fn abort(&self) {
+        self.aborted.store(true, Ordering::Relaxed);
+        crate::plugin::kill_under(&self.dir);
+    }
+
+    fn aborted(&self) -> bool {
+        self.aborted.load(Ordering::Relaxed)
     }
 
     /// Kill recovery (story 14): with the lock held, anything inflight was
@@ -382,13 +408,14 @@ impl Engine {
             });
             match ran {
                 Ok(wf) => self.finish(&wf, block, q, job),
+                Err(e) if self.aborted() => Err(e),
                 Err(e) => {
                     q.return_front(job)?;
                     Err(e)
                 }
             }
         });
-        if let Err(e) = &result {
+        if let Some(e) = result.as_ref().err().filter(|_| !self.aborted()) {
             let error = e.to_string();
             let state = BlockState::PausedError {
                 error: error.clone(),
@@ -403,8 +430,15 @@ impl Engine {
         let retry = b.config.get("retry").and_then(Value::as_u64).unwrap_or(0);
         let mut tries = 0;
         loop {
+            // The wait below may outlast an abort; do not start another try.
+            if self.aborted() {
+                return Err(EngineError::Block {
+                    block: b.id.clone(),
+                    message: "stopped by the host".to_owned(),
+                });
+            }
             match self.execute(b, job) {
-                Err(_) if (tries as u64) < retry => {
+                Err(_) if (tries as u64) < retry && !self.aborted() => {
                     std::thread::sleep(backoff(tries));
                     tries += 1;
                 }

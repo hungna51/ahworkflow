@@ -5,12 +5,15 @@
 //!   request   outputs = { "request": <the whole stdin json> }
 //!   fail <n>  exit 1 on the first n runs in this working directory, then echo
 //!   hang      never return (for timeout tests)
+//!   hang_once never return the first run in this working directory, then echo
+//!   sleep <s> wait <s> seconds, then echo
 //!   garbage   print text that is not json
 
 use std::io::Read;
 use std::process::ExitCode;
 
 const ATTEMPTS_FILE: &str = ".ahw-test-plugin-attempts";
+const HUNG_FILE: &str = ".ahw-test-plugin-hung";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -27,6 +30,7 @@ fn main() -> ExitCode {
         }
     };
 
+    let hung_before = std::path::Path::new(HUNG_FILE).exists();
     match args.first().map(String::as_str).unwrap_or("echo") {
         "echo" => {}
         "request" => {
@@ -55,6 +59,18 @@ fn main() -> ExitCode {
         "hang" => loop {
             std::thread::sleep(std::time::Duration::from_secs(3600));
         },
+        "hang_once" => {
+            if !hung_before {
+                let _ = std::fs::write(HUNG_FILE, "");
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(3600));
+                }
+            }
+        }
+        "sleep" => {
+            let secs: f64 = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(1.0);
+            std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+        }
         "garbage" => {
             println!("this is not json");
             return ExitCode::SUCCESS;
