@@ -7,6 +7,7 @@ mod run;
 mod settings;
 mod shell;
 mod state;
+mod status;
 mod strings;
 mod tabs;
 mod window;

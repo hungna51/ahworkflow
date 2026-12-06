@@ -1,11 +1,15 @@
 //! Inspector: the panel right of the canvas (G2 V26). It shows the selected block's name,
-//! description, type and code, and is resized by dragging its left edge.
+//! description, type and code, and is resized by dragging its left edge. Its
+//! status tab is [`crate::status`] (V28).
+
+use std::path::PathBuf;
 
 use ahw_core::model::Block;
 use ahw_core::settings::SettingsStore;
 use dioxus::html::InteractionLocation;
 use dioxus::prelude::*;
 
+use crate::status::StatusTab;
 use crate::strings::{kind_label, t};
 
 /// The Inspector width stays within these px, whatever `settings.json` says.
@@ -35,10 +39,11 @@ pub fn save_width(store: &SettingsStore, width: u32) {
     }
 }
 
-/// `width` is the saved width; `on_width` gets the new one when a resize ends.
-/// `on_rename` gets (block id, new title).
+/// `dir` is the workflow folder; `width` is the saved width; `on_width` gets
+/// the new one when a resize ends. `on_rename` gets (block id, new title).
 #[component]
 pub fn Inspector(
+    dir: PathBuf,
     block: Option<Block>,
     width: u32,
     on_width: EventHandler<u32>,
@@ -47,6 +52,7 @@ pub fn Inspector(
     let mut live = use_signal(|| clamp_width(f64::from(width)));
     // Pointer x and width at the start of a drag.
     let mut drag = use_signal(|| None::<(f64, u32)>);
+    let mut status_tab = use_signal(|| false);
     let begin = move |e: PointerEvent| drag.set(Some((e.client_coordinates().x, live())));
     let moved = move |e: PointerEvent| {
         if let Some((x0, w0)) = drag() {
@@ -102,7 +108,20 @@ pub fn Inspector(
             }
             div { class: "min-h-0 flex-1 overflow-y-auto",
                 match block {
-                    Some(b) => details(&b, on_rename),
+                    Some(b) => rsx! {
+                        div { class: "flex border-b border-[var(--border-c)]", role: "tablist",
+                            "aria-label": t("inspector.tabs"),
+                            {tab(t("inspector.tab_info"), "inspector-tab-info", !status_tab(), move |_| status_tab.set(false))}
+                            {tab(t("inspector.tab_status"), "inspector-tab-status", status_tab(), move |_| status_tab.set(true))}
+                        }
+                        div { role: "tabpanel",
+                            if status_tab() {
+                                StatusTab { dir: dir.clone(), id: b.id.clone() }
+                            } else {
+                                {details(&b, on_rename)}
+                            }
+                        }
+                    },
                     None => rsx! {
                         p { class: "p-3 text-[var(--text-muted)]", "data-role": "inspector-empty",
                             {t("inspector.empty")}
@@ -110,6 +129,25 @@ pub fn Inspector(
                     },
                 }
             }
+        }
+    }
+}
+
+fn tab(label: &str, role: &str, on: bool, pick: impl FnMut(MouseEvent) + 'static) -> Element {
+    let class = if on {
+        "border-b-2 border-[var(--accent-c)] px-3 py-2 font-semibold hover:bg-[var(--hover-bg)]"
+    } else {
+        "border-b-2 border-transparent px-3 py-2 text-[var(--text-muted)] hover:bg-[var(--hover-bg)]"
+    };
+    rsx! {
+        button {
+            class,
+            r#type: "button",
+            role: "tab",
+            "aria-selected": "{on}",
+            "data-role": role,
+            onclick: pick,
+            {label}
         }
     }
 }
@@ -185,7 +223,7 @@ mod tests {
 
     #[component]
     fn Page(block: Option<Block>, width: u32) -> Element {
-        rsx! { Inspector { block, width, on_width: |_| {}, on_rename: |_| {} } }
+        rsx! { Inspector { dir: PathBuf::new(), block, width, on_width: |_| {}, on_rename: |_| {} } }
     }
 
     fn html(block: Option<Block>, width: u32) -> String {
@@ -278,6 +316,16 @@ mod tests {
             std::fs::metadata(&path).unwrap().modified().unwrap(),
             before
         );
+    }
+
+    #[test]
+    fn v28_a_selected_block_has_info_and_status_tabs_info_first() {
+        let h = html(Some(block("", "")), 360);
+        assert!(h.contains("role=\"tablist\"") && h.contains("role=\"tabpanel\""));
+        assert!(tag(&h, "inspector-tab-info").contains("aria-selected=\"true\""));
+        assert!(tag(&h, "inspector-tab-status").contains("aria-selected=\"false\""));
+        assert!(h.contains(t("inspector.tab_status")));
+        assert!(!html(None, 360).contains("role=\"tablist\""));
     }
 
     #[test]

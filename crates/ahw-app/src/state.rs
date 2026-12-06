@@ -1,12 +1,13 @@
 //! Engine events to UI state: a reducer, and a bridge that batches every
 //! event that arrived during one frame into a single UI update.
 
+use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
 use ahw_core::context::{Context, Registration};
 use ahw_core::engine::BlockState;
 use ahw_core::events::{Event, EventKind};
-use ahw_core::snapshot::BlockStatus;
+use ahw_core::snapshot::{BlockStatus, LOG_LINES};
 use tokio::sync::mpsc;
 
 /// One UI update at most per frame (60 Hz).
@@ -16,6 +17,15 @@ pub const FRAME: Duration = Duration::from_millis(16);
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UiState {
     pub blocks: Vec<BlockStatus>,
+    /// Events seen per block since the app started, by block id.
+    pub logs: HashMap<String, BlockLog>,
+}
+
+/// The newest [`LOG_LINES`] events of one block, and how many came in all.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BlockLog {
+    pub total: u64,
+    pub lines: VecDeque<Event>,
 }
 
 impl UiState {
@@ -24,6 +34,12 @@ impl UiState {
         // Not about a block; the workflow view reloads on its own.
         if let EventKind::WorkflowChanged { .. } = ev.kind {
             return;
+        }
+        let log = self.logs.entry(ev.block.clone()).or_default();
+        log.total += 1;
+        log.lines.push_back(ev.clone());
+        if log.lines.len() > LOG_LINES {
+            log.lines.pop_front();
         }
         let b = match self.blocks.iter().position(|b| b.id == ev.block) {
             Some(i) => &mut self.blocks[i],
@@ -158,6 +174,25 @@ mod tests {
                 .collect();
             assert_eq!(s.blocks, want, "{name}");
         }
+    }
+
+    #[test]
+    fn v28_03_each_block_keeps_its_newest_500_live_events_and_a_count() {
+        let mut s = UiState::default();
+        for i in 0..600 {
+            s.apply(&Event {
+                time_ms: i,
+                ..ev("a", Queued)
+            });
+        }
+        s.apply(&ev("b", Started));
+        s.apply(&ev("", WorkflowChanged { revision: 1 }));
+        let a = &s.logs["a"];
+        assert_eq!((a.total, a.lines.len()), (600, LOG_LINES));
+        assert_eq!(a.lines.front().unwrap().time_ms, 100);
+        assert_eq!(a.lines.back().unwrap().time_ms, 599);
+        assert_eq!(s.logs["b"].total, 1);
+        assert!(!s.logs.contains_key(""));
     }
 
     #[test]
