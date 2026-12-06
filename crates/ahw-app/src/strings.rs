@@ -171,6 +171,17 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("engine.stopping", "Đang dừng..."),
     ("engine.elsewhere", "Đang chạy ở nơi khác"),
     ("engine.failed", "Engine dừng vì lỗi"),
+    ("manual.label", "Tạo job"),
+    ("manual.text", "Nội dung"),
+    ("manual.drop", "Thả file vào đây"),
+    ("manual.pick", "Chọn file"),
+    ("manual.clear", "Bỏ file"),
+    ("manual.create", "Tạo"),
+    ("manual.created", "Đã tạo job:"),
+    ("manual.error", "Không tạo được job:"),
+    ("manual.missing", "File không còn tồn tại:"),
+    ("watch.path", "Đang theo dõi:"),
+    ("watch.none", "Chưa chọn thư mục theo dõi"),
 ];
 
 /// Looks a string up by key. A missing key returns the key itself so the bug is visible on screen.

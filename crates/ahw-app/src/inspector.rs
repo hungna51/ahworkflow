@@ -13,6 +13,7 @@ use dioxus::prelude::*;
 use serde_json::Value;
 
 use crate::config_form::{ConfigForm, form_fields};
+use crate::manual::{ManualInput, watch_path};
 use crate::status::StatusTab;
 use crate::strings::{kind_label, t};
 
@@ -129,6 +130,12 @@ pub fn Inspector(
                                 StatusTab { dir: dir.clone(), id: b.id.clone() }
                             } else {
                                 {details(&b, on_rename, on_delete, locked)}
+                                if b.kind == "manual_input" {
+                                    ManualInput { key: "{b.id}", block: b.id.clone() }
+                                }
+                                if b.kind == "folder_watch" {
+                                    {watch_path(&b.config)}
+                                }
                                 {config_form(ctx.as_ref(), &b, on_config)}
                             }
                         }
@@ -287,6 +294,30 @@ mod tests {
                 locked,
             }
         }
+    }
+
+    fn of_kind(kind: &str, config: &str) -> Block {
+        let wf = Workflow::from_json(&format!(
+            r#"{{"schema_version":1,"blocks":[{{"id":"b","kind":"{kind}","config":{config}}}]}}"#
+        ))
+        .unwrap();
+        wf.blocks[0].clone()
+    }
+
+    #[test]
+    fn v32_the_inspector_shows_the_manual_form_and_the_watched_folder_on_their_blocks() {
+        let h = html(Some(of_kind("manual_input", "{}")), 360);
+        assert!(h.contains("data-role=\"manual-input\"") && !h.contains("watch-path"));
+
+        let h = html(Some(of_kind("folder_watch", r#"{"path":"D:/vao"}"#)), 360);
+        assert!(
+            h.contains("data-role=\"watch-path\"") && h.contains("D:/vao"),
+            "{h}"
+        );
+        assert!(!h.contains("manual-input"));
+
+        let h = html(Some(block("", "")), 360);
+        assert!(!h.contains("manual-input") && !h.contains("watch-path"));
     }
 
     #[test]
