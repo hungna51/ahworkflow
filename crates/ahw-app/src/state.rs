@@ -13,6 +13,28 @@ use tokio::sync::mpsc;
 /// One UI update at most per frame (60 Hz).
 pub const FRAME: Duration = Duration::from_millis(16);
 
+/// Which page the workspace shows (G2b).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum View {
+    #[default]
+    Workflow,
+    Settings,
+}
+
+impl View {
+    /// The page after a key press: `Ctrl + ,` opens Settings, Esc goes back to Workflow.
+    /// `busy` (a drag or an open dialog) leaves the page as it is. `key` is the DOM
+    /// `KeyboardEvent.key`.
+    pub fn on_key(self, key: &str, ctrl: bool, busy: bool) -> View {
+        match key {
+            _ if busy => self,
+            "," if ctrl => View::Settings,
+            "Escape" => View::Workflow,
+            _ => self,
+        }
+    }
+}
+
 /// What the UI shows of the running workflow, kept current by [`UiState::apply`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UiState {
