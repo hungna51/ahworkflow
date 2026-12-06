@@ -79,6 +79,13 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("palette.plugin_error", "Không nạp được plugin:"),
     ("canvas.add_error", "Không thêm được khối:"),
     ("canvas.rename_error", "Không đổi được tên khối:"),
+    ("canvas.move_error", "Không di chuyển được khối:"),
+    ("canvas.remove_error", "Không xóa được khối:"),
+    (
+        "canvas.jobs_pending",
+        "khối {blocks} còn {jobs} job chưa xong. Chờ job chạy xong rồi xóa.",
+    ),
+    ("inspector.delete", "Xóa khối"),
     ("inspector.label", "Chi tiết khối"),
     (
         "inspector.empty",

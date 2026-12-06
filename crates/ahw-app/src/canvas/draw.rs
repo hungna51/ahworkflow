@@ -8,15 +8,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use ahw_core::catalog;
-use ahw_core::command::{Command, Editor};
+use ahw_core::command::{Command, CommandError, Editor};
 use ahw_core::context::Context;
-use ahw_core::model::{Block, Port, Wire, Workflow};
+use ahw_core::model::{Block, Port, Position, Wire, Workflow};
 use ahw_core::settings::{self, SettingsStore, View as SavedView};
 use ahw_core::types::PortTypes;
 use dioxus::html::InteractionLocation;
 use dioxus::prelude::*;
 
-use super::geometry::{GRID, Point, Rect, Side, View, block_size, port_position, wire_curve};
+use super::geometry::{GRID, Point, Rect, Side, View, block_size, port_position, snap, wire_curve};
 use crate::inspector::{Inspector, Selected, save_width};
 use crate::palette::{Dragging, drop_command};
 use crate::strings::{kind_label, t};
@@ -201,14 +201,100 @@ fn port_mark(block: &str, p: &Port, side: Side, i: usize) -> Element {
     }
 }
 
-fn block_card(b: &Block, view: View) -> Element {
+/// A block being dragged (V22): it follows the pointer divided by the zoom and lands on the grid.
+#[derive(Clone, Debug, PartialEq)]
+struct BlockDrag {
+    id: String,
+    /// The block's canvas position when the drag began.
+    start: Point,
+    /// Pointer (client px) when the drag began, and now.
+    grab: Point,
+    now: Point,
+}
+
+impl BlockDrag {
+    fn new(id: String, start: Point, grab: Point) -> Self {
+        Self {
+            id,
+            start,
+            grab,
+            now: grab,
+        }
+    }
+
+    /// Where the block is drawn while dragging: not yet on the grid.
+    fn position(&self, zoom: f64) -> Point {
+        Point::new(
+            self.start.x + (self.now.x - self.grab.x) / zoom,
+            self.start.y + (self.now.y - self.grab.y) / zoom,
+        )
+    }
+}
+
+/// What the pointer or keyboard does to a block drag.
+enum DragInput {
+    To(Point),
+    Release,
+    Cancel,
+}
+
+/// Steps a block drag. Only a release that moves the block gives a command, so one drag
+/// writes one `MoveBlock`; a cancel (`Esc`) leaves the block where it was.
+fn drag_step(drag: &mut Option<BlockDrag>, input: DragInput, zoom: f64) -> Option<Command> {
+    match input {
+        DragInput::To(p) => {
+            if let Some(d) = drag {
+                d.now = p;
+            }
+            None
+        }
+        DragInput::Cancel => {
+            *drag = None;
+            None
+        }
+        DragInput::Release => {
+            let d = drag.take()?;
+            let p = d.position(zoom);
+            let at = Position {
+                x: snap(p.x),
+                y: snap(p.y),
+            };
+            (d.now != d.grab && (at.x, at.y) != (d.start.x, d.start.y)).then_some(
+                Command::MoveBlock {
+                    id: d.id,
+                    position: at,
+                },
+            )
+        }
+    }
+}
+
+/// The workflow as drawn: the dragged block where the pointer has it.
+fn shown(wf: &Workflow, drag: Option<&BlockDrag>, zoom: f64) -> Workflow {
+    let mut wf = wf.clone();
+    if let Some(d) = drag
+        && let Some(b) = wf.blocks.iter_mut().find(|b| b.id == d.id)
+    {
+        let p = d.position(zoom);
+        b.position = Position { x: p.x, y: p.y };
+    }
+    wf
+}
+
+/// The block drag of the open canvas, started by pressing a block.
+#[derive(Clone, Copy)]
+struct Moving(Signal<Option<BlockDrag>>);
+
+fn block_card(b: &Block, view: View, movable: bool) -> Element {
     let (w, h) = block_size(b.inputs.len(), b.outputs.len());
     let at = view.to_screen(origin(b));
     let name = display_name(b);
     let kind = kind_label(&b.kind);
     let select = try_consume_context::<Selected>().map(|s| s.0);
+    let moving = try_consume_context::<Moving>().map(|m| m.0);
     let chosen = select.is_some_and(|s| s.read().as_deref() == Some(b.id.as_str()));
     let id = b.id.clone();
+    let start = origin(b);
     let label = if b.title.is_empty() {
         name.clone()
     } else {
@@ -222,9 +308,15 @@ fn block_card(b: &Block, view: View) -> Element {
             "data-role": "block",
             "data-block": "{b.id}",
             "data-selected": "{chosen}",
-            onpointerdown: move |_| {
+            "data-movable": "{movable}",
+            style: if movable { "cursor:move" },
+            onpointerdown: move |e: PointerEvent| {
                 if let Some(mut s) = select {
                     s.set(Some(id.clone()));
+                }
+                if let (true, Some(mut m)) = (movable, moving) {
+                    let c = e.client_coordinates();
+                    m.set(Some(BlockDrag::new(id.clone(), start, Point::new(c.x, c.y))));
                 }
             },
             transform: "translate({at.x:.2} {at.y:.2}) scale({view.zoom:.3})",
@@ -263,13 +355,14 @@ fn block_card(b: &Block, view: View) -> Element {
 }
 
 /// The picture of `wf` seen through `view`: grid (when `grid`), then wires, then blocks.
-pub fn drawing(wf: &Workflow, view: View, grid: bool) -> Element {
+/// Blocks can be dragged only when `movable`.
+pub fn drawing(wf: &Workflow, view: View, grid: bool, movable: bool) -> Element {
     rsx! {
         if grid {
             {grid_layer(view)}
         }
         g { "data-role": "wires", {wf.wires.iter().map(|w| wire_mark(wf, w, view))} }
-        g { "data-role": "blocks", {wf.blocks.iter().map(|b| block_card(b, view))} }
+        g { "data-role": "blocks", {wf.blocks.iter().map(|b| block_card(b, view, movable))} }
     }
 }
 
@@ -299,7 +392,12 @@ fn edit(dir: &Path, ctx: Context, cmd: Command, editable: bool) -> Result<Workfl
         return Err(t("engine.elsewhere").to_owned());
     }
     let mut ed = Editor::open(dir, ctx, PortTypes::default()).map_err(|e| e.to_string())?;
-    ed.apply(cmd).map_err(|e| e.to_string())?;
+    ed.apply(cmd).map_err(|e| match e {
+        CommandError::JobsPending { blocks, jobs } => t("canvas.jobs_pending")
+            .replace("{blocks}", &blocks.join(", "))
+            .replace("{jobs}", &jobs.to_string()),
+        e => e.to_string(),
+    })?;
     Ok(ed.workflow().clone())
 }
 
@@ -319,8 +417,13 @@ pub fn WorkflowCanvas(
     let mut drag = use_signal(|| None::<(Point, Point)>);
     let mut mounted = use_signal(|| None::<Rc<MountedData>>);
     let mut selected = use_context_provider(|| Selected(Signal::new(None))).0;
+    let mut moving = use_context_provider(|| Moving(Signal::new(None))).0;
+    // Why the last move or delete was refused (V22-04).
+    let mut notice = use_signal(|| None::<String>);
     let store = try_use_context::<Arc<SettingsStore>>();
     let rename_ctx = ctx.clone();
+    let move_ctx = ctx.clone();
+    let remove_ctx = ctx.clone();
 
     let wf = match &*loaded.read() {
         Ok(wf) => wf.clone(),
@@ -336,10 +439,17 @@ pub fn WorkflowCanvas(
         let c = e.client_coordinates();
         drag.set(Some((Point::new(c.x, c.y), view().pan)));
         selected.set(None);
+        notice.set(None);
     };
     let pan = move |e: PointerEvent| {
-        if let Some((from, pan0)) = drag() {
-            let c = e.client_coordinates();
+        let c = e.client_coordinates();
+        if moving.peek().is_some() {
+            drag_step(
+                &mut moving.write(),
+                DragInput::To(Point::new(c.x, c.y)),
+                view().zoom,
+            );
+        } else if let Some((from, pan0)) = drag() {
             view.write().pan = Point::new(pan0.x + c.x - from.x, pan0.y + c.y - from.y);
         }
     };
@@ -347,6 +457,46 @@ pub fn WorkflowCanvas(
         if drag.take().is_some() {
             save_view(&path.read(), view());
         }
+        if moving.peek().is_none() {
+            return;
+        }
+        let Some(cmd) = drag_step(&mut moving.write(), DragInput::Release, view().zoom) else {
+            return;
+        };
+        let Some(ctx) = move_ctx.clone() else { return };
+        match edit(&path.read(), ctx, cmd, editable) {
+            Ok(next) => {
+                loaded.set(Ok(next));
+                notice.set(None);
+            }
+            Err(e) => notice.set(Some(format!("{} {e}", t("canvas.move_error")))),
+        }
+    };
+    let remove = move |id: String| {
+        let Some(ctx) = remove_ctx.clone() else {
+            return;
+        };
+        match edit(&path.read(), ctx, Command::RemoveBlock { id }, editable) {
+            Ok(next) => {
+                loaded.set(Ok(next));
+                selected.set(None);
+                notice.set(None);
+            }
+            Err(e) => notice.set(Some(format!("{} {e}", t("canvas.remove_error")))),
+        }
+    };
+    let end_leave = end_pan.clone();
+    let mut key_remove = remove.clone();
+    let keys = move |e: KeyboardEvent| match e.key() {
+        Key::Escape => {
+            drag_step(&mut moving.write(), DragInput::Cancel, 1.0);
+        }
+        Key::Delete if editable => {
+            if let Some(id) = selected() {
+                key_remove(id);
+            }
+        }
+        _ => {}
     };
     let zoom = move |e: WheelEvent| {
         // The pixel delta; WebView2 reports pixels, so line and page units need no care here.
@@ -434,10 +584,13 @@ pub fn WorkflowCanvas(
         div {
             class: "relative min-h-0 flex-1 overflow-hidden bg-[var(--bg)]",
             "data-role": "canvas",
+            // Focusable, so `Delete` and `Esc` reach it after a block is pressed.
+            tabindex: "0",
             onmounted: move |e| mounted.set(Some(e.data())),
             onwheel: zoom,
             onpointerdown: cancel_drag,
             onpointerup: drop_block,
+            onkeydown: keys,
             svg {
                 class: "h-full w-full",
                 role: "group",
@@ -445,7 +598,7 @@ pub fn WorkflowCanvas(
                 style: "touch-action:none",
                 onpointermove: pan,
                 onpointerup: end_pan,
-                onpointerleave: end_pan,
+                onpointerleave: end_leave,
                 rect {
                     "data-role": "canvas-bg",
                     width: "100%",
@@ -454,7 +607,15 @@ pub fn WorkflowCanvas(
                     style: "cursor:grab",
                     onpointerdown: begin_pan,
                 }
-                {drawing(&wf, view(), grid)}
+                {drawing(&shown(&wf, moving.read().as_ref(), view().zoom), view(), grid, editable)}
+            }
+            if let Some(n) = notice() {
+                p {
+                    class: "absolute left-3 top-3 max-w-[60%] rounded border border-[var(--err)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--err)]",
+                    role: "alert",
+                    "data-role": "canvas-notice",
+                    {n}
+                }
             }
             button {
                 class: "absolute bottom-3 right-3 rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm hover:bg-[var(--hover-bg)]",
@@ -464,7 +625,15 @@ pub fn WorkflowCanvas(
                 {t("canvas.fit")}
             }
         }
-        Inspector { dir: path(), block: chosen, width, on_width: remember_width, on_rename: rename }
+        Inspector {
+            dir: path(),
+            block: chosen,
+            width,
+            on_width: remember_width,
+            on_rename: rename,
+            on_delete: remove,
+            locked: !editable,
+        }
     }
 }
 
@@ -475,7 +644,7 @@ mod tests {
 
     #[component]
     fn Drawing(workflow: Workflow, view: View, grid: bool) -> Element {
-        rsx! { svg { {drawing(&workflow, view, grid)} } }
+        rsx! { svg { {drawing(&workflow, view, grid, true)} } }
     }
 
     fn render<P: Clone + 'static>(app: fn(P) -> Element, props: P) -> String {
@@ -710,8 +879,195 @@ mod tests {
     }
 
     #[component]
-    fn Open(dir: PathBuf, grid: bool) -> Element {
-        rsx! { WorkflowCanvas { dir, grid } }
+    fn Open(dir: PathBuf, grid: bool, editable: bool) -> Element {
+        rsx! { WorkflowCanvas { dir, grid, editable } }
+    }
+
+    /// The drawing with block `chosen` selected, as a press on it leaves it.
+    #[component]
+    fn Chosen(workflow: Workflow, chosen: Option<String>) -> Element {
+        use_context_provider(|| Selected(Signal::new(chosen)));
+        rsx! { svg { {drawing(&workflow, View::default(), false, true)} } }
+    }
+
+    fn selected_blocks(wf: &Workflow, chosen: Option<&str>) -> Vec<String> {
+        let h = render(
+            Chosen,
+            ChosenProps {
+                workflow: wf.clone(),
+                chosen: chosen.map(str::to_owned),
+            },
+        );
+        tags(&h, "block")
+            .into_iter()
+            .filter(|b| attr(b, "data-selected") == "true")
+            .map(|b| attr(b, "data-block").to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn v22_01_the_pressed_block_is_marked_and_a_background_press_clears_it() {
+        let wf = two_blocks();
+        assert_eq!(selected_blocks(&wf, Some("b")), ["b"]);
+        // A press on the background sets the selection to none: nothing is marked.
+        assert!(selected_blocks(&wf, None).is_empty());
+        let h = html(&wf, View::default(), false);
+        assert!(
+            tags(&h, "block")
+                .iter()
+                .all(|b| attr(b, "data-selected") == "false")
+        );
+    }
+
+    #[test]
+    fn v22_02_a_drag_follows_the_pointer_over_zoom_and_writes_one_snapped_move_on_release() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("workflow.json"),
+            serde_json_string(&two_blocks()),
+        )
+        .unwrap();
+        let wf = catalog::open(dir.path()).unwrap();
+        let zoom = 2.0;
+        let mut drag = Some(BlockDrag::new(
+            "a".into(),
+            Point::new(30.0, 50.0),
+            Point::new(100.0, 100.0),
+        ));
+        for p in [(120.0, 110.0), (140.0, 125.0), (150.0, 131.0)] {
+            assert_eq!(
+                drag_step(&mut drag, DragInput::To(Point::new(p.0, p.1)), zoom),
+                None,
+                "no command while the pointer moves"
+            );
+        }
+        let live = shown(&wf, drag.as_ref(), zoom);
+        assert_eq!(
+            (live.blocks[0].position.x, live.blocks[0].position.y),
+            (55.0, 65.5),
+            "30 + 50 / 2, 50 + 31 / 2: not yet on the grid"
+        );
+        let cmd = drag_step(&mut drag, DragInput::Release, zoom);
+        assert_eq!(
+            cmd,
+            Some(Command::MoveBlock {
+                id: "a".into(),
+                position: Position { x: 60.0, y: 70.0 },
+            })
+        );
+        assert_eq!(drag, None);
+        assert_eq!(
+            drag_step(&mut drag, DragInput::Release, zoom),
+            None,
+            "one drag, one command"
+        );
+
+        let moved = edit(dir.path(), Context::new(), cmd.unwrap(), true).unwrap();
+        assert_eq!(
+            (moved.blocks[0].position.x, moved.blocks[0].position.y),
+            (60.0, 70.0)
+        );
+        let on_disk = catalog::open(dir.path()).unwrap();
+        assert_eq!(on_disk.blocks[0].position.x, 60.0, "the place is saved");
+        assert_eq!(on_disk.revision, wf.revision + 1, "one write");
+
+        // A press without a move writes nothing.
+        let mut click = Some(BlockDrag::new(
+            "b".into(),
+            Point::new(300.0, 80.0),
+            Point::new(5.0, 5.0),
+        ));
+        assert_eq!(drag_step(&mut click, DragInput::Release, 1.0), None);
+    }
+
+    #[test]
+    fn v22_03_esc_while_dragging_puts_the_block_back_and_sends_nothing() {
+        let wf = two_blocks();
+        let mut drag = Some(BlockDrag::new(
+            "a".into(),
+            Point::new(30.0, 50.0),
+            Point::new(0.0, 0.0),
+        ));
+        drag_step(&mut drag, DragInput::To(Point::new(200.0, 90.0)), 1.0);
+        assert_ne!(shown(&wf, drag.as_ref(), 1.0), wf, "it moved while dragged");
+        assert_eq!(drag_step(&mut drag, DragInput::Cancel, 1.0), None);
+        assert_eq!(drag, None);
+        assert_eq!(shown(&wf, drag.as_ref(), 1.0), wf, "back where it was");
+        assert_eq!(
+            drag_step(&mut drag, DragInput::Release, 1.0),
+            None,
+            "the release after Esc sends nothing"
+        );
+    }
+
+    #[test]
+    fn v22_04_delete_removes_the_block_and_a_guard_refusal_says_why_and_keeps_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("workflow.json");
+        std::fs::write(&file, serde_json_string(&two_blocks())).unwrap();
+        let remove = |id: &str| Command::RemoveBlock { id: id.into() };
+
+        ahw_core::store::Queue::open(dir.path(), "b")
+            .unwrap()
+            .push("job-1", b"{}")
+            .unwrap();
+        let before = std::fs::read(&file).unwrap();
+        let why = edit(dir.path(), Context::new(), remove("b"), true).unwrap_err();
+        assert_eq!(
+            why,
+            t("canvas.jobs_pending")
+                .replace("{blocks}", "b")
+                .replace("{jobs}", "1")
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), before, "the block stays");
+
+        let left = edit(dir.path(), Context::new(), remove("a"), true).unwrap();
+        assert_eq!(left.blocks.len(), 1);
+        assert_eq!(left.blocks[0].id, "b");
+        assert!(left.wires.is_empty(), "its wires go with it");
+        assert_eq!(catalog::open(dir.path()).unwrap().blocks.len(), 1);
+    }
+
+    #[test]
+    fn v22_05_a_canvas_locked_elsewhere_cannot_drag_or_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("workflow.json");
+        std::fs::write(&file, serde_json_string(&two_blocks())).unwrap();
+        let open = |editable| {
+            render(
+                Open,
+                OpenProps {
+                    dir: dir.path().to_path_buf(),
+                    grid: false,
+                    editable,
+                },
+            )
+        };
+        let locked = open(false);
+        let blocks = tags(&locked, "block");
+        assert_eq!(blocks.len(), 2);
+        assert!(blocks.iter().all(|b| attr(b, "data-movable") == "false"));
+        assert!(!locked.contains("cursor:move"));
+        assert!(
+            tags(&open(true), "block")
+                .iter()
+                .all(|b| attr(b, "data-movable") == "true")
+        );
+
+        let before = std::fs::read(&file).unwrap();
+        for cmd in [
+            Command::MoveBlock {
+                id: "a".into(),
+                position: Position { x: 0.0, y: 0.0 },
+            },
+            Command::RemoveBlock { id: "a".into() },
+        ] {
+            assert_eq!(
+                edit(dir.path(), Context::new(), cmd, false).unwrap_err(),
+                t("engine.elsewhere")
+            );
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), before);
     }
 
     #[test]
@@ -731,6 +1087,7 @@ mod tests {
             OpenProps {
                 dir: dir.path().to_path_buf(),
                 grid: true,
+                editable: true,
             },
         );
         assert_eq!(tags(&h, "block").len(), 2);
@@ -747,6 +1104,7 @@ mod tests {
             OpenProps {
                 dir: broken.path().to_path_buf(),
                 grid: true,
+                editable: true,
             },
         );
         assert_eq!(tags(&h, "canvas-error").len(), 1);
