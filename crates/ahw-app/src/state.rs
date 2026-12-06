@@ -111,6 +111,13 @@ impl Bridge {
             tokio::time::sleep(frame).await;
         }
     }
+
+    /// Calls `on` with each event as it arrives, until the context is gone.
+    pub async fn each(mut self, mut on: impl FnMut(Event)) {
+        while let Some(ev) = self.rx.recv().await {
+            on(ev);
+        }
+    }
 }
 
 #[cfg(test)]
