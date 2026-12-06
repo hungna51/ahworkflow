@@ -133,6 +133,12 @@ mod tests {
     }
 
     #[test]
+    fn v39_01_every_control_of_the_job_view_has_a_name() {
+        let (tmp, job) = broken();
+        crate::a11y::assert_controls_named(&html(tmp.path(), &job));
+    }
+
+    #[test]
     fn v29_01_a_job_shows_passed_blocks_where_it_waits_and_why() {
         let (tmp, job) = broken();
         let h = html(tmp.path(), &job);

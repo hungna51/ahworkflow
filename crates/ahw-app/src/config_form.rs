@@ -386,6 +386,19 @@ mod tests {
     }
 
     #[test]
+    fn v39_01_every_kind_of_config_control_has_a_name() {
+        let fields = vec![
+            field("name", FieldKind::Text, json!("x"), false),
+            field("n", FieldKind::Number, json!(3), false),
+            field("on", FieldKind::Bool, json!(true), false),
+            field("mode", choice(&["each", "all"]), json!("each"), false),
+            field("dir", FieldKind::Path(PathKind::Dir), json!(""), false),
+            field("expr", FieldKind::Expr, json!(""), true),
+        ];
+        crate::a11y::assert_controls_named(&html(fields, json!({})));
+    }
+
+    #[test]
     fn v27_01_each_kind_gets_its_own_control() {
         let fields = vec![
             field("name", FieldKind::Text, json!("x"), false),

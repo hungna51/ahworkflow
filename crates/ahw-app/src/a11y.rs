@@ -1,0 +1,360 @@
+//! V39: accessibility checks. `unnamed_controls` is shared by the screen tests of every
+//! module; the CSS checks compute contrast from the colour variables of `assets/app.css`.
+//! Locked tests, see docs/specs/G2-canvas/tests.md.
+
+/// End of the tag that starts at `from` (index of its `>`), skipping `>` inside quotes.
+fn tag_end(html: &str, from: usize) -> usize {
+    let mut quoted = false;
+    for (i, c) in html[from..].char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '>' if !quoted => return from + i,
+            _ => {}
+        }
+    }
+    html.len()
+}
+
+/// Value of attribute `name` in an opening tag, if present.
+fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let key = format!(" {name}=\"");
+    let at = tag.find(&key)? + key.len();
+    Some(&tag[at..at + tag[at..].find('"')?])
+}
+
+/// Text of an HTML fragment with its tags removed.
+fn text(fragment: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for c in fragment.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Opening tag of every `button`, `input`, `select` and `textarea` in `html` that has no
+/// accessible name: no `aria-label`, no `aria-labelledby`, no `<label>` for it or around it,
+/// and (buttons only) no text.
+pub fn unnamed_controls(html: &str) -> Vec<String> {
+    let mut bad = Vec::new();
+    let mut at = 0;
+    while let Some(i) = html[at..].find('<') {
+        let start = at + i;
+        at = start + 1;
+        let name: String = html[at..]
+            .chars()
+            .take_while(char::is_ascii_alphabetic)
+            .collect();
+        if !matches!(name.as_str(), "button" | "input" | "select" | "textarea") {
+            continue;
+        }
+        let end = tag_end(html, start);
+        let tag = &html[start..end];
+        if name == "input" && attr(tag, "type") == Some("hidden") {
+            continue;
+        }
+        let labelled = ["aria-label", "aria-labelledby"]
+            .iter()
+            .any(|a| attr(tag, a).is_some_and(|v| !v.trim().is_empty()));
+        let by_for = attr(tag, "id").is_some_and(|id| {
+            let key = format!(" for=\"{id}\"");
+            html.match_indices(&key).any(|(i, _)| {
+                html[..i]
+                    .rfind('<')
+                    .is_some_and(|o| html[o..].starts_with("<label"))
+            })
+        });
+        let before = &html[..start];
+        let wrapped = before.matches("<label").count() > before.matches("</label>").count();
+        let has_text = name == "button"
+            && html[end..]
+                .find("</button>")
+                .is_some_and(|close| !text(&html[end + 1..end + close]).trim().is_empty());
+        if !(labelled || by_for || wrapped || has_text) {
+            bad.push(tag.to_owned());
+        }
+    }
+    bad
+}
+
+/// Panics naming every control in `html` without an accessible name.
+pub fn assert_controls_named(html: &str) {
+    let bad = unnamed_controls(html);
+    assert!(bad.is_empty(), "controls without a name: {bad:#?}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    use ahw_core::catalog;
+    use ahw_core::context::Context;
+    use ahw_core::settings::Theme;
+    use dioxus::prelude::*;
+
+    use crate::run::Hosts;
+    use crate::shell::Shell;
+    use crate::tabs::{Tabs, WorkflowList, Workspace};
+
+    const CSS: &str = include_str!("../assets/app.css");
+    const BACKGROUNDS: [&str; 5] = [
+        "--bg",
+        "--surface",
+        "--surface-2",
+        "--sidebar",
+        "--hover-bg",
+    ];
+
+    #[test]
+    fn the_checker_finds_unnamed_controls_and_accepts_named_ones() {
+        let named = r#"<button>Chạy</button><button aria-label="Đóng"><svg></svg></button>
+            <input aria-label="Tên"/><label class="x" for="n">Tên</label><input id="n"/>
+            <label>Lưới <input type="checkbox"/></label><input type="hidden"/>
+            <select aria-labelledby="h"><option>a</option></select><button title="x>y">Ok</button>"#;
+        assert!(unnamed_controls(named).is_empty(), "{named}");
+
+        let unnamed = r#"<button><svg></svg></button><input id="z"/><select><option>a</option></select>
+            <textarea></textarea><button aria-label=" ">x</button>"#;
+        assert_eq!(unnamed_controls(unnamed).len(), 4, "{unnamed}");
+    }
+
+    /// `--name: #rrggbb` variables of the block that starts at `selector`.
+    fn theme(selector: &str) -> HashMap<String, [f64; 3]> {
+        let start = CSS
+            .find(&format!("{selector} {{"))
+            .unwrap_or_else(|| panic!("{selector} missing"));
+        let block = &CSS[start..start + CSS[start..].find('}').unwrap()];
+        block
+            .split(';')
+            .filter_map(|decl| {
+                let (name, value) = decl.split_once(':')?;
+                let hex = value.trim().strip_prefix('#')?;
+                let channel = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+                let rgb = [channel(0)?, channel(2)?, channel(4)?].map(f64::from);
+                let name = name.trim();
+                Some((name[name.find("--")?..].to_owned(), rgb))
+            })
+            .collect()
+    }
+
+    /// WCAG 2 contrast ratio of two sRGB colours.
+    fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
+        let lum = |c: [f64; 3]| {
+            let lin = c.map(|v| {
+                let v = v / 255.0;
+                if v <= 0.040_45 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+        };
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    fn assert_contrast(fg: &str, min: f64) {
+        for selector in [".theme-dark", ".theme-light"] {
+            let vars = theme(selector);
+            let colour = |n: &str| {
+                *vars
+                    .get(n)
+                    .unwrap_or_else(|| panic!("{selector} lacks {n}"))
+            };
+            for bg in BACKGROUNDS {
+                let ratio = contrast(colour(fg), colour(bg));
+                assert!(
+                    ratio >= min,
+                    "{selector}: {fg} on {bg} is {ratio:.2}:1, want {min}:1"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_contrast_formula_matches_known_values() {
+        let (black, white) = ([0.0; 3], [255.0; 3]);
+        assert!((contrast(black, white) - 21.0).abs() < 1e-9);
+        assert!((contrast(white, white) - 1.0).abs() < 1e-9);
+        // #767676 on white is the WCAG reference grey at 4.54:1.
+        assert!((contrast([118.0; 3], white) - 4.54).abs() < 0.01);
+    }
+
+    #[test]
+    fn v39_03_focus_visible_draws_an_outline_of_3_to_1_in_both_themes() {
+        let at = CSS.find(":focus-visible {").expect(":focus-visible rule");
+        let rule = &CSS[at..at + CSS[at..].find('}').unwrap()];
+        let outline = rule
+            .split(';')
+            .find(|d| d.contains("outline:"))
+            .expect("focus outline");
+        assert!(!outline.contains("none"), "{outline}");
+        let var = outline
+            .split("var(")
+            .nth(1)
+            .and_then(|v| v.split(')').next())
+            .expect("outline colour comes from a variable");
+        assert_contrast(var, 3.0);
+    }
+
+    #[test]
+    fn v39_04_main_and_muted_text_reach_4_5_to_1_in_both_themes() {
+        assert_contrast("--text", 4.5);
+        assert_contrast("--text-muted", 4.5);
+    }
+
+    #[test]
+    fn v39_05_reduced_motion_turns_animation_and_transition_off() {
+        let at = CSS
+            .find("@media (prefers-reduced-motion: reduce)")
+            .expect("reduced-motion media query");
+        let block = &CSS[at..at + CSS[at..].find("}\n").unwrap()];
+        assert!(block.contains("*, *::before, *::after"), "{block}");
+        for prop in [
+            "animation-duration: 0.01ms !important",
+            "transition-duration: 0.01ms !important",
+        ] {
+            assert!(block.contains(prop), "{prop} missing: {block}");
+        }
+    }
+
+    #[component]
+    fn MainFrame(entries: Vec<catalog::Entry>, tabs: Tabs) -> Element {
+        use_context_provider(Hosts::default);
+        use_context_provider(Context::new);
+        let sidebar_entries = entries.clone();
+        rsx! {
+            Shell {
+                theme: Theme::Dark,
+                sidebar: rsx! {
+                    WorkflowList {
+                        entries: sidebar_entries,
+                        on_open: |_| {},
+                        on_create: |_| {},
+                        on_import: |_| {},
+                        on_rename: |_| {},
+                        on_delete: |_| {},
+                    }
+                },
+                Workspace { entries, tabs, grid: true, on_open: |_| {}, on_close: |_| {}, on_create: |_| {}, on_import: |_| {} }
+            }
+        }
+    }
+
+    /// The main window with one open workflow of two wired blocks.
+    fn main_frame() -> (tempfile::TempDir, String) {
+        let root = tempfile::tempdir().unwrap();
+        let dir: PathBuf = catalog::create(root.path(), "Alpha").unwrap();
+        std::fs::write(
+            dir.join("workflow.json"),
+            r#"{"schema_version":1,"blocks":[
+                {"id":"a","kind":"manual_input","title":"Nhập đơn","position":{"x":40,"y":40},
+                 "outputs":[{"name":"text","type":"text"}]},
+                {"id":"b","kind":"process","position":{"x":300,"y":40},
+                 "inputs":[{"name":"in","type":"text"}]}],
+               "wires":[{"from":"a.text","to":"b.in"}]}"#,
+        )
+        .unwrap();
+        let entries = catalog::list(root.path()).unwrap();
+        let mut tabs = Tabs::default();
+        tabs.open(dir);
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let _in_rt = rt.enter();
+        let mut dom = VirtualDom::new_with_props(MainFrame, MainFrameProps { entries, tabs });
+        dom.rebuild_in_place();
+        (root, dioxus_ssr::render(&dom))
+    }
+
+    #[test]
+    fn v39_01_every_control_of_the_main_window_has_a_name() {
+        let (_root, h) = main_frame();
+        assert!(h.contains("data-role=\"palette\""), "pane rendered: {h}");
+        assert_controls_named(&h);
+
+        let mut dom = VirtualDom::new_with_props(
+            MainFrame,
+            MainFrameProps {
+                entries: Vec::new(),
+                tabs: Tabs::default(),
+            },
+        );
+        dom.rebuild_in_place();
+        let empty = dioxus_ssr::render(&dom);
+        assert!(empty.contains("data-role=\"no-workflows\""), "{empty}");
+        assert_controls_named(&empty);
+    }
+
+    #[test]
+    fn v39_02_tab_order_of_the_main_window_follows_reading_order() {
+        let (_root, h) = main_frame();
+        // No positive tabindex: Tab then walks the DOM, which is laid out in reading order.
+        let mut from = 0;
+        while let Some(i) = h[from..].find("tabindex=\"") {
+            let at = from + i + "tabindex=\"".len();
+            let value: i32 = h[at..at + h[at..].find('"').unwrap()].parse().unwrap();
+            assert!(value <= 0, "tabindex={value} breaks reading order");
+            from = at;
+        }
+        // Title bar, left bar, tabs, run bar, palette, canvas, inspector: top to bottom, left to right.
+        let order = [
+            "data-role=\"logo\"",
+            "data-role=\"bell\"",
+            "data-role=\"list-create\"",
+            "data-role=\"tab\"",
+            "data-role=\"run\"",
+            "data-role=\"palette\"",
+            "data-role=\"block\"",
+            "data-role=\"inspector\"",
+        ];
+        let positions: Vec<usize> = order
+            .iter()
+            .map(|m| h.find(m).unwrap_or_else(|| panic!("{m} missing")))
+            .collect();
+        for (pair, names) in positions.windows(2).zip(order.windows(2)) {
+            assert!(pair[0] < pair[1], "{} comes after {}", names[0], names[1]);
+        }
+    }
+
+    #[test]
+    fn v39_06_blocks_and_wires_have_descriptive_labels() {
+        let (_root, h) = main_frame();
+        let labels = |role: &str| -> Vec<String> {
+            let mut out = Vec::new();
+            let mut from = 0;
+            let key = format!("data-role=\"{role}\"");
+            while let Some(i) = h[from..].find(&key) {
+                let at = from + i;
+                let start = h[..at].rfind('<').unwrap();
+                let tag = &h[start..tag_end(&h, start)];
+                out.push(attr(tag, "aria-label").unwrap_or_default().to_owned());
+                from = at + key.len();
+            }
+            out
+        };
+        let blocks = labels("block");
+        assert_eq!(blocks.len(), 2);
+        assert!(blocks[0].contains("Nhập đơn"), "named by title: {blocks:?}");
+        assert!(
+            !blocks[1].trim().is_empty(),
+            "untitled block named by its type"
+        );
+        let wires = labels("wire");
+        assert_eq!(wires.len(), 1);
+        assert!(
+            wires[0].contains("a.text") && wires[0].contains("b.in"),
+            "a wire names both ends: {wires:?}"
+        );
+    }
+}

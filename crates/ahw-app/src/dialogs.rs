@@ -255,6 +255,17 @@ mod tests {
     }
 
     #[test]
+    fn v39_01_every_control_of_every_dialog_has_a_name() {
+        let rename = Dialog::Rename {
+            dir: "workflows/alpha".into(),
+            name: "Alpha".into(),
+        };
+        for dialog in [create(""), rename, delete_of(Path::new("workflows/alpha"))] {
+            crate::a11y::assert_controls_named(&html(dialog, Some("lỗi".into())));
+        }
+    }
+
+    #[test]
     fn v18_01_create_rejects_empty_and_forbidden_names_with_a_reason() {
         let root = tempfile::tempdir().unwrap();
         let trash = FakeTrash::default();

@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod a11y;
 mod bell;
 mod canvas;
 mod config_form;

@@ -295,6 +295,15 @@ mod tests {
     }
 
     #[test]
+    fn v39_01_every_control_of_the_open_bell_has_a_name() {
+        let mut bell = Bell::default();
+        bell.push(row(3_723_000));
+        bell.push(Row::plugin_error("bad: hỏng".into(), 0));
+        let h = dioxus_ssr::render_element(rsx! { BellMenu { bell, expanded: true } });
+        crate::a11y::assert_controls_named(&h);
+    }
+
+    #[test]
     fn v33_02_a_plugin_that_fails_to_load_adds_a_row() {
         let tmp = tempfile::tempdir().unwrap();
         let bad = tmp.path().join("bad");
