@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use ahw_core::catalog::{self, CatalogError, Trash};
+use ahw_core::registry::PathKind;
 use dioxus::prelude::*;
 
 use crate::strings::t;
@@ -41,6 +42,15 @@ impl PickFolder for SystemPicker {
         rfd::FileDialog::new()
             .set_title(t("import.title"))
             .pick_folder()
+    }
+}
+
+/// The system dialog for a config path: a folder or a file.
+pub fn pick_path(kind: PathKind) -> Option<PathBuf> {
+    let dialog = rfd::FileDialog::new();
+    match kind {
+        PathKind::Dir => dialog.set_title(t("config.pick_dir")).pick_folder(),
+        PathKind::File => dialog.set_title(t("config.pick_file")).pick_file(),
     }
 }
 

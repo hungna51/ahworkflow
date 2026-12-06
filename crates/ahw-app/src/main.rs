@@ -1,4 +1,5 @@
 mod canvas;
+mod config_form;
 mod dialogs;
 mod inspector;
 mod instance;

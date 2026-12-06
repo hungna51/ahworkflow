@@ -25,6 +25,7 @@ dependencies = [
  "dioxus",
  "dioxus-ssr",
  "rfd",
+ "serde_json",
  "tempfile",
  "tokio",
 ]
