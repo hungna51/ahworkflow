@@ -587,11 +587,38 @@ fn save_view(dir: &Path, v: View) {
 /// Applies `cmd` to the workflow in `dir` and returns the result. A canvas that is not
 /// `editable` (another process runs the workflow, V30-03) applies nothing.
 fn edit(dir: &Path, ctx: Context, cmd: Command, editable: bool) -> Result<Workflow, String> {
+    edit_in(&mut None, dir, ctx, cmd, editable)
+}
+
+/// Like [`edit`], with the canvas's own editor in `slot` (opened on first use), so the edit
+/// joins its undo history.
+fn edit_in(
+    slot: &mut Option<Editor>,
+    dir: &Path,
+    ctx: Context,
+    cmd: Command,
+    editable: bool,
+) -> Result<Workflow, String> {
+    with_editor(slot, dir, ctx, editable, |ed| ed.apply(cmd).map(drop))
+}
+
+fn with_editor(
+    slot: &mut Option<Editor>,
+    dir: &Path,
+    ctx: Context,
+    editable: bool,
+    f: impl FnOnce(&mut Editor) -> Result<(), CommandError>,
+) -> Result<Workflow, String> {
     if !editable {
         return Err(t("engine.elsewhere").to_owned());
     }
-    let mut ed = Editor::open(dir, ctx, PortTypes::default()).map_err(|e| e.to_string())?;
-    ed.apply(cmd).map_err(|e| match e {
+    let ed = match slot {
+        Some(ed) => ed,
+        None => {
+            slot.insert(Editor::open(dir, ctx, PortTypes::default()).map_err(|e| e.to_string())?)
+        }
+    };
+    f(ed).map_err(|e| match e {
         CommandError::JobsPending { blocks, jobs } => t("canvas.jobs_pending")
             .replace("{blocks}", &blocks.join(", "))
             .replace("{jobs}", &jobs.to_string()),
@@ -604,6 +631,80 @@ fn edit(dir: &Path, ctx: Context, cmd: Command, editable: bool) -> Result<Workfl
         e => e.to_string(),
     })?;
     Ok(ed.workflow().clone())
+}
+
+/// `Ctrl + Z` undoes, `Ctrl + Y` redoes: `Some(true)` for redo, `Some(false)` for undo.
+fn history_key(key: &Key, mods: Modifiers) -> Option<bool> {
+    if mods != Modifiers::CONTROL {
+        return None;
+    }
+    match key {
+        Key::Character(c) if c.eq_ignore_ascii_case("z") => Some(false),
+        Key::Character(c) if c.eq_ignore_ascii_case("y") => Some(true),
+        _ => None,
+    }
+}
+
+/// Undoes (or redoes) one step of the editor in `slot`. `None` when there is nothing to do;
+/// a refusal carries the reason, ready to show.
+fn history_step(
+    slot: &mut Option<Editor>,
+    dir: &Path,
+    ctx: Context,
+    editable: bool,
+    redo: bool,
+) -> Option<Result<Workflow, String>> {
+    if !can_step(slot.as_ref(), redo) {
+        return None;
+    }
+    let why = if redo {
+        "canvas.redo_error"
+    } else {
+        "canvas.undo_error"
+    };
+    Some(
+        with_editor(slot, dir, ctx, editable, |ed| {
+            if redo { ed.redo() } else { ed.undo() }.map(drop)
+        })
+        .map_err(|e| format!("{} {e}", t(why))),
+    )
+}
+
+fn can_step(ed: Option<&Editor>, redo: bool) -> bool {
+    ed.is_some_and(|ed| {
+        if redo {
+            ed.history().can_redo()
+        } else {
+            ed.history().can_undo()
+        }
+    })
+}
+
+/// The undo and redo buttons; one with nothing to do is turned off.
+fn history_buttons(can_undo: bool, can_redo: bool, step: Callback<bool>) -> Element {
+    let class = "rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50";
+    rsx! {
+        button {
+            class,
+            r#type: "button",
+            "data-role": "undo",
+            "aria-keyshortcuts": "Control+Z",
+            title: format!("{} (Ctrl + Z)", t("canvas.undo")),
+            disabled: !can_undo,
+            onclick: move |_| step.call(false),
+            {t("canvas.undo")}
+        }
+        button {
+            class,
+            r#type: "button",
+            "data-role": "redo",
+            "aria-keyshortcuts": "Control+Y",
+            title: format!("{} (Ctrl + Y)", t("canvas.redo")),
+            disabled: !can_redo,
+            onclick: move |_| step.call(true),
+            {t("canvas.redo")}
+        }
+    }
 }
 
 /// The canvas of the workflow in `dir`: drag the background to pan, wheel to zoom, a button to
@@ -627,6 +728,8 @@ pub fn WorkflowCanvas(
     let mut chosen_wire = use_context_provider(|| ChosenWire(Signal::new(None))).0;
     // Why the last move, delete or wire edit was refused (V22-04, V23).
     let mut notice = use_signal(|| None::<String>);
+    // Kept while the canvas is open, so its undo history is too (V36).
+    let mut editor = use_signal(|| None::<Editor>);
     let store = try_use_context::<Arc<SettingsStore>>();
     let rename_ctx = ctx.clone();
     let config_ctx = ctx.clone();
@@ -639,7 +742,7 @@ pub fn WorkflowCanvas(
             return;
         };
         let gone = matches!(cmd, Command::Disconnect { .. });
-        match edit(&path.read(), ctx, cmd, editable) {
+        match edit_in(&mut editor.write(), &path.read(), ctx, cmd, editable) {
             Ok(next) => {
                 loaded.set(Ok(next));
                 notice.set(None);
@@ -704,7 +807,7 @@ pub fn WorkflowCanvas(
             return;
         };
         let Some(ctx) = move_ctx.clone() else { return };
-        match edit(&path.read(), ctx, cmd, editable) {
+        match edit_in(&mut editor.write(), &path.read(), ctx, cmd, editable) {
             Ok(next) => {
                 loaded.set(Ok(next));
                 notice.set(None);
@@ -716,7 +819,13 @@ pub fn WorkflowCanvas(
         let Some(ctx) = remove_ctx.clone() else {
             return;
         };
-        match edit(&path.read(), ctx, Command::RemoveBlock { id }, editable) {
+        match edit_in(
+            &mut editor.write(),
+            &path.read(),
+            ctx,
+            Command::RemoveBlock { id },
+            editable,
+        ) {
             Ok(next) => {
                 loaded.set(Ok(next));
                 selected.set(None);
@@ -728,19 +837,42 @@ pub fn WorkflowCanvas(
     let end_leave = end_pan.clone();
     let mut key_remove = remove.clone();
     let mut key_disconnect = wire_edit.clone();
-    let keys = move |e: KeyboardEvent| match e.key() {
-        Key::Escape => {
-            drag_step(&mut moving.write(), DragInput::Cancel, 1.0);
-            wiring.set(None);
-        }
-        Key::Delete if editable => {
-            if let Some((from, to)) = chosen_wire() {
-                key_disconnect(Command::Disconnect { from, to }, "canvas.disconnect_error");
-            } else if let Some(id) = selected() {
-                key_remove(id);
+    let history_ctx = ctx.clone();
+    let step = use_callback(move |redo: bool| {
+        let Some(ctx) = history_ctx.clone() else {
+            return;
+        };
+        match history_step(&mut editor.write(), &path.read(), ctx, editable, redo) {
+            Some(Ok(next)) => {
+                loaded.set(Ok(next));
+                notice.set(None);
             }
+            Some(Err(e)) => notice.set(Some(e)),
+            None => {}
         }
-        _ => {}
+    });
+    // Bound on the canvas only: the Inspector's text boxes sit outside it and keep their own
+    // `Ctrl + Z` (V36-03).
+    let keys = move |e: KeyboardEvent| {
+        if let Some(redo) = history_key(&e.key(), e.modifiers()) {
+            e.prevent_default();
+            step.call(redo);
+            return;
+        }
+        match e.key() {
+            Key::Escape => {
+                drag_step(&mut moving.write(), DragInput::Cancel, 1.0);
+                wiring.set(None);
+            }
+            Key::Delete if editable => {
+                if let Some((from, to)) = chosen_wire() {
+                    key_disconnect(Command::Disconnect { from, to }, "canvas.disconnect_error");
+                } else if let Some(id) = selected() {
+                    key_remove(id);
+                }
+            }
+            _ => {}
+        }
     };
     let zoom = move |e: WheelEvent| {
         // The pixel delta; WebView2 reports pixels, so line and page units need no care here.
@@ -775,7 +907,7 @@ pub fn WorkflowCanvas(
             let Some(cmd) = drop_command(&kind, at, (r.width(), r.height()), view()) else {
                 return;
             };
-            let added = edit(&path.read(), ctx, cmd, editable);
+            let added = edit_in(&mut editor.write(), &path.read(), ctx, cmd, editable);
             match added {
                 Ok(next) => loaded.set(Ok(next)),
                 // shortcut: printed only, until the notification bell (V33) can show it.
@@ -787,7 +919,8 @@ pub fn WorkflowCanvas(
         let Some(ctx) = rename_ctx.clone() else {
             return;
         };
-        match edit(
+        match edit_in(
+            &mut editor.write(),
             &path.read(),
             ctx,
             Command::RenameBlock { id, title },
@@ -802,7 +935,8 @@ pub fn WorkflowCanvas(
         let Some(ctx) = config_ctx.clone() else {
             return;
         };
-        match edit(
+        match edit_in(
+            &mut editor.write(),
             &path.read(),
             ctx,
             Command::SetBlockConfig { id, config },
@@ -883,12 +1017,19 @@ pub fn WorkflowCanvas(
                 }
             }
             {tools}
-            button {
-                class: "absolute bottom-3 right-3 rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm hover:bg-[var(--hover-bg)]",
-                r#type: "button",
-                "data-role": "fit",
-                onclick: fit,
-                {t("canvas.fit")}
+            div { class: "absolute bottom-3 right-3 flex gap-2",
+                {history_buttons(
+                    editable && can_step(editor.read().as_ref(), false),
+                    editable && can_step(editor.read().as_ref(), true),
+                    step,
+                )}
+                button {
+                    class: "rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm hover:bg-[var(--hover-bg)]",
+                    r#type: "button",
+                    "data-role": "fit",
+                    onclick: fit,
+                    {t("canvas.fit")}
+                }
             }
         }
         Inspector {
@@ -1837,6 +1978,231 @@ mod tests {
                 position: Position { x: 50.0, y: 30.0 },
             }),
             "30 + 12 / 0.5 = 54 snaps to 50; 50 - 11 / 0.5 = 28 snaps to 30"
+        );
+    }
+
+    #[component]
+    fn Buttons(can_undo: bool, can_redo: bool) -> Element {
+        history_buttons(can_undo, can_redo, Callback::new(|_| {}))
+    }
+
+    fn buttons(can_undo: bool, can_redo: bool) -> String {
+        render(Buttons, ButtonsProps { can_undo, can_redo })
+    }
+
+    fn renamed(id: &str, title: &str) -> Command {
+        Command::RenameBlock {
+            id: id.into(),
+            title: title.into(),
+        }
+    }
+
+    #[test]
+    fn v36_01_ctrl_z_and_ctrl_y_step_the_history_and_do_nothing_at_the_end() {
+        let ch = |c: &str| Key::Character(c.into());
+        assert_eq!(history_key(&ch("z"), Modifiers::CONTROL), Some(false));
+        assert_eq!(history_key(&ch("y"), Modifiers::CONTROL), Some(true));
+        assert_eq!(history_key(&ch("Z"), Modifiers::CONTROL), Some(false));
+        assert_eq!(history_key(&ch("z"), Modifiers::empty()), None);
+        assert_eq!(
+            history_key(&ch("z"), Modifiers::CONTROL | Modifiers::ALT),
+            None
+        );
+        assert_eq!(history_key(&ch("x"), Modifiers::CONTROL), None);
+
+        let (dir, file) = on_disk(&two_blocks());
+        let mut slot = None;
+        let ctx = Context::new();
+        let step = |slot: &mut Option<Editor>, redo| {
+            history_step(slot, dir.path(), ctx.clone(), true, redo)
+        };
+        assert!(step(&mut slot, false).is_none(), "nothing to undo yet");
+        assert!(step(&mut slot, true).is_none(), "nothing to redo yet");
+        let before = std::fs::read(&file).unwrap();
+
+        edit_in(
+            &mut slot,
+            dir.path(),
+            ctx.clone(),
+            renamed("a", "Mới"),
+            true,
+        )
+        .unwrap();
+        assert!(can_step(slot.as_ref(), false) && !can_step(slot.as_ref(), true));
+        let undone = step(&mut slot, false).unwrap().unwrap();
+        assert_eq!(undone.blocks[0].title, "Nhập đơn");
+        assert!(!can_step(slot.as_ref(), false) && can_step(slot.as_ref(), true));
+        let after_undo = std::fs::read(&file).unwrap();
+        assert!(
+            step(&mut slot, false).is_none(),
+            "the key does nothing at the end"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), after_undo, "no write");
+        assert_ne!(after_undo, before, "undo is a new revision");
+
+        let redone = step(&mut slot, true).unwrap().unwrap();
+        assert_eq!(redone.blocks[0].title, "Mới");
+        assert!(step(&mut slot, true).is_none());
+
+        let off = |h: &str, role: &str| tags(h, role)[0].contains(" disabled=");
+        let h = buttons(false, false);
+        assert!(off(&h, "undo") && off(&h, "redo"), "both dimmed: {h}");
+        let h = buttons(true, false);
+        assert!(!off(&h, "undo") && off(&h, "redo"));
+        assert_eq!(attr(tags(&h, "undo")[0], "aria-keyshortcuts"), "Control+Z");
+        assert_eq!(attr(tags(&h, "redo")[0], "aria-keyshortcuts"), "Control+Y");
+
+        // A fresh canvas has nothing to undo: both buttons are off.
+        let canvas = render(
+            Open,
+            OpenProps {
+                dir: dir.path().to_path_buf(),
+                grid: false,
+                editable: true,
+            },
+        );
+        assert!(off(&canvas, "undo") && off(&canvas, "redo"));
+    }
+
+    #[test]
+    fn v36_02_a_blocked_undo_says_why_and_changes_nothing() {
+        let (dir, file) = on_disk(&two_blocks());
+        let ctx = Context::new();
+        let _regs = ahw_core::registry::register_builtins(&ctx).unwrap();
+        let mut slot = None;
+        let add = drop_command(
+            "process",
+            Point::new(5.0, 5.0),
+            (100.0, 100.0),
+            View::default(),
+        )
+        .unwrap();
+        let added = edit_in(&mut slot, dir.path(), ctx.clone(), add, true).unwrap();
+        let new = (added.blocks.iter())
+            .find(|b| b.id != "a" && b.id != "b")
+            .unwrap()
+            .id
+            .clone();
+        ahw_core::store::Queue::open(dir.path(), &new)
+            .unwrap()
+            .push("job-1", b"{}")
+            .unwrap();
+        let before = std::fs::read(&file).unwrap();
+
+        let why = history_step(&mut slot, dir.path(), ctx, true, false)
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            why,
+            format!(
+                "{} {}",
+                t("canvas.undo_error"),
+                t("canvas.jobs_pending")
+                    .replace("{blocks}", &new)
+                    .replace("{jobs}", "1")
+            )
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), before, "the block stays");
+        assert!(
+            can_step(slot.as_ref(), false),
+            "the step can be tried again"
+        );
+    }
+
+    #[test]
+    fn v36_03_the_shortcuts_live_on_the_canvas_not_around_the_inspector_text_boxes() {
+        let (dir, _file) = on_disk(&two_blocks());
+        let h = render(
+            Open,
+            OpenProps {
+                dir: dir.path().to_path_buf(),
+                grid: false,
+                editable: true,
+            },
+        );
+        // The canvas element (the one with the key handler) closes before the Inspector starts.
+        let start = h.find(r#"data-role="canvas""#).unwrap();
+        let start = h[..start].rfind("<div").unwrap();
+        let (mut depth, mut at) = (0usize, start);
+        let end = loop {
+            let open = h[at..].find("<div").map(|i| at + i);
+            let close = h[at..].find("</div>").map(|i| at + i).unwrap();
+            match open {
+                Some(o) if o < close => {
+                    depth += 1;
+                    at = o + 4;
+                }
+                _ => {
+                    depth -= 1;
+                    at = close + 6;
+                    if depth == 0 {
+                        break at;
+                    }
+                }
+            }
+        };
+        let canvas = &h[start..end];
+        assert!(!canvas.contains(r#"data-role="inspector""#), "{canvas}");
+        assert!(!canvas.contains("<input") && !canvas.contains("<textarea"));
+        assert!(h[end..].contains(r#"data-role="inspector""#));
+    }
+
+    #[component]
+    fn Shown(block: Block) -> Element {
+        rsx! { Inspector { dir: PathBuf::new(), block: Some(block), width: 320, on_width: |_| {}, on_rename: |_| {} } }
+    }
+
+    #[test]
+    fn v36_04_after_undo_the_canvas_and_inspector_match_the_workflow() {
+        let (dir, _file) = on_disk(&two_blocks());
+        let ctx = Context::new();
+        let mut slot = None;
+        edit_in(
+            &mut slot,
+            dir.path(),
+            ctx.clone(),
+            renamed("a", "Mới"),
+            true,
+        )
+        .unwrap();
+        edit_in(
+            &mut slot,
+            dir.path(),
+            ctx.clone(),
+            Command::RemoveBlock { id: "b".into() },
+            true,
+        )
+        .unwrap();
+        history_step(&mut slot, dir.path(), ctx.clone(), true, false)
+            .unwrap()
+            .unwrap();
+        let wf = history_step(&mut slot, dir.path(), ctx, true, false)
+            .unwrap()
+            .unwrap();
+        let disk = catalog::open(dir.path()).unwrap();
+        assert_eq!(wf, disk, "what the canvas holds is the saved workflow");
+        assert_eq!(wf.blocks.len(), 2);
+        assert_eq!(wf.wires.len(), 1, "the wire came back with the block");
+
+        let canvas = render(
+            Open,
+            OpenProps {
+                dir: dir.path().to_path_buf(),
+                grid: false,
+                editable: true,
+            },
+        );
+        assert_eq!(tags(&canvas, "block").len(), 2);
+        assert!(attr(tags(&canvas, "block")[0], "aria-label").contains("Nhập đơn"));
+        let inspector = render(
+            Shown,
+            ShownProps {
+                block: wf.blocks[0].clone(),
+            },
+        );
+        assert_eq!(
+            attr(tags(&inspector, "inspector-title")[0], "value"),
+            "Nhập đơn"
         );
     }
 }
