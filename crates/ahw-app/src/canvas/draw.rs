@@ -393,7 +393,12 @@ pub fn WorkflowCanvas(
         let Some(ctx) = rename_ctx.clone() else {
             return;
         };
-        match edit(&path.read(), ctx, Command::RenameBlock { id, title }, editable) {
+        match edit(
+            &path.read(),
+            ctx,
+            Command::RenameBlock { id, title },
+            editable,
+        ) {
             Ok(next) => loaded.set(Ok(next)),
             // shortcut: printed only, until the notification bell (V33) can show it.
             Err(e) => eprintln!("{} {e}", t("canvas.rename_error")),
