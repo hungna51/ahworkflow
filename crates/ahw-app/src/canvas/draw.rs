@@ -20,6 +20,7 @@ use dioxus::prelude::*;
 use serde_json::Value;
 
 use super::geometry::{GRID, Point, Rect, Side, View, block_size, port_position, snap, wire_curve};
+use crate::bell::{Focus, focus_for};
 use crate::inspector::{Inspector, Selected, save_width};
 use crate::palette::{Dragging, drop_command};
 use crate::run::{Chip, PaneHost, chip, switch_block};
@@ -814,6 +815,15 @@ pub fn WorkflowCanvas(
     let mut drag = use_signal(|| None::<(Point, Point)>);
     let mut mounted = use_signal(|| None::<Rc<MountedData>>);
     let mut selected = use_context_provider(|| Selected(Signal::new(None))).0;
+    let focus = try_use_context::<Focus>();
+    // A bell row pressed for a block of this workflow selects that block (V33-03).
+    use_effect(move || {
+        let Some(Focus(mut f)) = focus else { return };
+        let here = f.read().as_ref().is_some_and(|(d, _)| *d == *path.peek());
+        if here && let Some(block) = focus_for(&mut f.write(), &path.peek()) {
+            selected.set(Some(block));
+        }
+    });
     let mut moving = use_context_provider(|| Moving(Signal::new(None))).0;
     let mut wiring = use_context_provider(|| Wiring(Signal::new(None))).0;
     let mut chosen_wire = use_context_provider(|| ChosenWire(Signal::new(None))).0;
