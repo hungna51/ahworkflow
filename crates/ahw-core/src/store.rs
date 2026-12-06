@@ -5,6 +5,7 @@
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -65,6 +66,19 @@ pub fn copy_into(src: &Path, dest_dir: &Path) -> io::Result<()> {
 #[derive(Debug)]
 pub struct EngineLock {
     _file: File,
+    /// Set when an engine of this process holds the lock: see `running_here`.
+    running: Option<PathBuf>,
+}
+
+/// Workflow folders whose engine runs in this process.
+static RUNNING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn running_list() -> MutexGuard<'static, Vec<PathBuf>> {
+    RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn running_key(dir: &Path) -> PathBuf {
+    fs::canonicalize(dir).unwrap_or_else(|_| dir.to_owned())
 }
 
 impl EngineLock {
@@ -78,9 +92,39 @@ impl EngineLock {
             .write(true)
             .open(&path)?;
         match file.try_lock() {
-            Ok(()) => Ok(Self { _file: file }),
+            Ok(()) => Ok(Self {
+                _file: file,
+                running: None,
+            }),
             Err(TryLockError::WouldBlock) => Err(StoreError::Locked(path)),
             Err(TryLockError::Error(e)) => Err(e.into()),
+        }
+    }
+
+    /// Takes the lock for an engine that runs in this process, so an edit made
+    /// here is let through (the engine reloads it) where one made by another
+    /// process, or by a lock taken with `acquire`, is refused.
+    pub fn acquire_running(wf_dir: &Path) -> Result<Self, StoreError> {
+        let mut lock = Self::acquire(wf_dir)?;
+        let key = running_key(wf_dir);
+        running_list().push(key.clone());
+        lock.running = Some(key);
+        Ok(lock)
+    }
+
+    /// Whether an engine of this process holds the lock of `wf_dir`.
+    pub fn running_here(wf_dir: &Path) -> bool {
+        running_list().contains(&running_key(wf_dir))
+    }
+}
+
+impl Drop for EngineLock {
+    fn drop(&mut self) {
+        if let Some(key) = &self.running {
+            let mut list = running_list();
+            if let Some(i) = list.iter().position(|k| k == key) {
+                list.swap_remove(i);
+            }
         }
     }
 }

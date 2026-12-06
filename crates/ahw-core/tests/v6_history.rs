@@ -204,6 +204,7 @@ fn v6_06_run_stop_pause_and_new_jobs_are_not_in_history() {
     engine.pause(&a).unwrap();
     engine.resume(&a).unwrap();
     engine.trigger(&a, Some("x"), None).unwrap();
+    engine.step().unwrap();
     drop(engine);
 
     assert!(fx.ed.history().can_undo());

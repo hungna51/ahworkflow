@@ -10,6 +10,7 @@ pub mod engine;
 pub mod events;
 mod guard;
 pub mod history;
+pub mod host;
 pub mod model;
 pub mod plugin;
 pub mod registry;
