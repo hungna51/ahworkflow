@@ -10,8 +10,10 @@ use std::sync::Arc;
 use ahw_core::catalog;
 use ahw_core::command::{Command, CommandError, Editor};
 use ahw_core::context::Context;
+use ahw_core::engine::BlockState;
 use ahw_core::model::{Block, ModelError, Port, Position, Wire, Workflow};
 use ahw_core::settings::{self, SettingsStore, View as SavedView};
+use ahw_core::snapshot::{self, BlockStatus};
 use ahw_core::types::PortTypes;
 use dioxus::html::InteractionLocation;
 use dioxus::prelude::*;
@@ -20,6 +22,8 @@ use serde_json::Value;
 use super::geometry::{GRID, Point, Rect, Side, View, block_size, port_position, snap, wire_curve};
 use crate::inspector::{Inspector, Selected, save_width};
 use crate::palette::{Dragging, drop_command};
+use crate::run::{Chip, PaneHost, chip, switch_block};
+use crate::state::UiState;
 use crate::strings::{kind_label, t, type_label};
 
 /// Free space kept around the blocks when fitting the view.
@@ -405,6 +409,69 @@ fn shown(wf: &Workflow, drag: Option<&BlockDrag>, zoom: f64) -> Workflow {
 #[derive(Clone, Copy)]
 struct Moving(Signal<Option<BlockDrag>>);
 
+/// State and queue of each block of the open canvas, read from disk (V31-02).
+#[derive(Clone, Copy)]
+pub struct BlockStates(pub Signal<Vec<BlockStatus>>);
+
+impl BlockStates {
+    /// Reads every block of the workflow in `dir` again; an unreadable one shows as running.
+    pub fn reload(&mut self, dir: &Path) {
+        self.0.set(snapshot::blocks(dir).unwrap_or_default());
+    }
+}
+
+/// Flips the switch of a block, by id (V31-01).
+#[derive(Clone, Copy)]
+struct Switch(Callback<String>);
+
+/// The on/off switch at the top right of a card (V31-01). Pressing it neither selects nor drags.
+fn switch_mark(id: &str, w: f64, on: bool, flip: Option<Callback<String>>) -> Element {
+    let (id, key_id) = (id.to_owned(), id.to_owned());
+    let knob = if on { w - 20.0 } else { w - 32.0 };
+    let track = if on { "var(--ok)" } else { "var(--border-c)" };
+    rsx! {
+        g {
+            role: "switch",
+            "aria-checked": "{on}",
+            "aria-label": t("block.switch"),
+            "aria-disabled": "{flip.is_none()}",
+            "data-role": "block-switch",
+            tabindex: if flip.is_some() { "0" },
+            style: if flip.is_some() { "cursor:pointer" },
+            onpointerdown: |e: PointerEvent| e.stop_propagation(),
+            onclick: move |_| {
+                if let Some(f) = flip {
+                    f.call(id.clone());
+                }
+            },
+            onkeydown: move |e: KeyboardEvent| {
+                let press = e.key() == Key::Enter || e.key() == Key::Character(" ".into());
+                if let (true, Some(f)) = (press, flip) {
+                    e.prevent_default();
+                    f.call(key_id.clone());
+                }
+            },
+            rect { x: "{w - 40.0}", y: "10", width: "28", height: "16", rx: "8", style: "fill:{track}" }
+            circle { cx: "{knob + 6.0}", cy: "18", r: "6", style: "fill:var(--surface)" }
+        }
+    }
+}
+
+/// The state chip above a card: "Tắt" when switched off, red with the waiting jobs on an error.
+fn chip_mark(chip: Chip) -> Element {
+    let (text, color) = match chip {
+        Chip::Off => (t("block.off").to_owned(), "var(--warn)"),
+        Chip::Error(n) => (format!("{n} {}", t("status.waiting")), "var(--err)"),
+    };
+    let width = 16.0 + 7.0 * text.chars().count() as f64;
+    rsx! {
+        g { "data-role": "block-chip", "data-chip": if matches!(chip, Chip::Off) { "off" } else { "error" },
+            rect { x: "0", y: "-24", width: "{width}", height: "20", rx: "10", style: "fill:{color}" }
+            text { x: "8", y: "-10", font_size: "12", font_weight: "600", style: "fill:var(--accent-fg)", {text} }
+        }
+    }
+}
+
 fn block_card(b: &Block, view: View, movable: bool) -> Element {
     let (w, h) = block_size(b.inputs.len(), b.outputs.len());
     let at = view.to_screen(origin(b));
@@ -414,6 +481,14 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
     let moving = try_consume_context::<Moving>().map(|m| m.0);
     let chosen_wire = try_consume_context::<ChosenWire>().map(|c| c.0);
     let chosen = select.is_some_and(|s| s.read().as_deref() == Some(b.id.as_str()));
+    let (state, queued) = try_consume_context::<BlockStates>()
+        .and_then(|s| s.0.read().iter().find(|x| x.id == b.id).cloned())
+        .map_or((BlockState::Running, 0), |s| (s.state, s.queued));
+    let chip = chip(&state, queued);
+    let failed = matches!(chip, Some(Chip::Error(_)));
+    let flip = try_consume_context::<Switch>()
+        .filter(|_| movable)
+        .map(|s| s.0);
     let id = b.id.clone();
     let start = origin(b);
     let label = if b.title.is_empty() {
@@ -430,6 +505,7 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
             "data-block": "{b.id}",
             "data-selected": "{chosen}",
             "data-movable": "{movable}",
+            "data-failed": "{failed}",
             style: if movable { "cursor:move" },
             onpointerdown: move |e: PointerEvent| {
                 if let Some(mut s) = select {
@@ -448,11 +524,12 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
                 width: "{w}",
                 height: "{h}",
                 rx: "8",
-                stroke_width: if chosen { "2" } else { "1" },
-                style: if chosen {
-                    "fill:var(--surface);stroke:var(--accent-c)"
-                } else {
-                    "fill:var(--surface);stroke:var(--border-c)"
+                stroke_width: if chosen || failed { "2" } else { "1" },
+                style: match (chosen, failed) {
+                    (true, true) => "fill:color-mix(in srgb, var(--err) 14%, var(--surface));stroke:var(--accent-c)",
+                    (true, false) => "fill:var(--surface);stroke:var(--accent-c)",
+                    (false, true) => "fill:color-mix(in srgb, var(--err) 14%, var(--surface));stroke:var(--err)",
+                    (false, false) => "fill:var(--surface);stroke:var(--border-c)",
                 },
             }
             text {
@@ -461,7 +538,11 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
                 font_size: "13",
                 font_weight: "600",
                 style: "fill:var(--text)",
-                {ellipsize(&name, 20)}
+                {ellipsize(&name, 14)}
+            }
+            {switch_mark(&b.id, w, state == BlockState::Running, flip)}
+            if let Some(c) = chip {
+                {chip_mark(c)}
             }
             if !b.title.is_empty() {
                 text {
@@ -627,6 +708,36 @@ pub fn WorkflowCanvas(
     let mut chosen_wire = use_context_provider(|| ChosenWire(Signal::new(None))).0;
     // Why the last move, delete or wire edit was refused (V22-04, V23).
     let mut notice = use_signal(|| None::<String>);
+    let mut states = use_context_provider(|| {
+        BlockStates(Signal::new(snapshot::blocks(&dir).unwrap_or_default()))
+    });
+    let ui = try_use_context::<Signal<UiState>>();
+    // Any engine event can move a queue or pause a block.
+    use_effect(move || {
+        if let Some(ui) = ui {
+            ui.read();
+        }
+        states.reload(&path.peek());
+    });
+    let pane_host = try_use_context::<PaneHost>();
+    let flip = use_callback(move |id: String| {
+        let Some(PaneHost(host)) = &pane_host else {
+            return;
+        };
+        let on = states
+            .0
+            .peek()
+            .iter()
+            .any(|s| s.id == id && s.state != BlockState::Running);
+        match switch_block(host, &path.peek(), &id, on) {
+            Ok(_) => {
+                states.reload(&path.peek());
+                notice.set(None);
+            }
+            Err(e) => notice.set(Some(e)),
+        }
+    });
+    use_context_provider(|| Switch(flip));
     let store = try_use_context::<Arc<SettingsStore>>();
     let rename_ctx = ctx.clone();
     let config_ctx = ctx.clone();
@@ -1375,6 +1486,134 @@ mod tests {
             },
         );
         assert_eq!(tags(&h, "canvas-error").len(), 1);
+    }
+
+    #[component]
+    fn Stated(workflow: Workflow, states: Vec<BlockStatus>, movable: bool) -> Element {
+        use_context_provider(|| BlockStates(Signal::new(states.clone())));
+        rsx! { svg { {drawing(&workflow, View::default(), false, movable)} } }
+    }
+
+    /// The markup of block `id`'s card, up to the next card.
+    fn card<'a>(h: &'a str, id: &str) -> &'a str {
+        let from = h.find(&format!("data-block=\"{id}\"")).unwrap();
+        let rest = &h[from + 1..];
+        &h[from..from + 1 + rest.find("data-block=\"").unwrap_or(rest.len())]
+    }
+
+    fn three_states() -> (Workflow, Vec<BlockStatus>) {
+        let wf = workflow(
+            &[
+                block_json("a", "process", "", 0.0, 0.0, &[], &[]),
+                block_json("b", "process", "", 200.0, 0.0, &[], &[]),
+                block_json("c", "process", "", 400.0, 0.0, &[], &[]),
+            ],
+            &[],
+        );
+        let status = |id: &str, state, queued| BlockStatus {
+            id: id.into(),
+            state,
+            queued,
+            inflight: 0,
+        };
+        let states = vec![
+            status("a", BlockState::Running, 2),
+            status("b", BlockState::PausedManual, 1),
+            status(
+                "c",
+                BlockState::PausedError {
+                    error: "hỏng".into(),
+                },
+                3,
+            ),
+        ];
+        (wf, states)
+    }
+
+    #[test]
+    fn v31_02_running_shows_no_chip_off_says_tat_an_error_is_red_with_its_queue() {
+        let (workflow, states) = three_states();
+        let h = render(
+            Stated,
+            StatedProps {
+                workflow,
+                states,
+                movable: true,
+            },
+        );
+        let a = card(&h, "a");
+        assert!(!a.contains("block-chip"), "a running block has no chip");
+        assert!(a.contains("data-failed=\"false\""));
+
+        let b = card(&h, "b");
+        assert!(b.contains("data-chip=\"off\"") && b.contains(&format!(">{}<", t("block.off"))));
+        assert_eq!(t("block.off"), "Tắt");
+        assert!(b.contains("data-failed=\"false\""));
+
+        let c = card(&h, "c");
+        assert!(c.contains("data-chip=\"error\""));
+        assert!(c.contains(&format!("3 {}", t("status.waiting"))), "{c}");
+        assert!(c.contains("data-failed=\"true\"") && c.contains("stroke:var(--err)"));
+    }
+
+    #[test]
+    fn v31_01_the_switch_shows_on_only_while_the_block_runs() {
+        let (workflow, states) = three_states();
+        let h = render(
+            Stated,
+            StatedProps {
+                workflow: workflow.clone(),
+                states: states.clone(),
+                movable: true,
+            },
+        );
+        let checked = |h: &str, id: &str| {
+            let s = card(h, id);
+            let at = s.find("data-role=\"block-switch\"").unwrap();
+            let open = &s[s[..at].rfind('<').unwrap()..at];
+            (
+                attr(open, "aria-checked") == "true",
+                attr(open, "aria-disabled") == "true",
+            )
+        };
+        assert!(
+            tags(&h, "block-switch")
+                .iter()
+                .all(|s| attr(s, "role") == "switch")
+        );
+        assert!(checked(&h, "a").0);
+        assert!(!checked(&h, "b").0 && !checked(&h, "c").0);
+
+        // The switch flips through the canvas only, so a drawing alone cannot use it.
+        assert!(checked(&h, "a").1);
+    }
+
+    #[test]
+    fn v31_01_the_canvas_draws_the_state_the_host_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("workflow.json"),
+            serde_json_string(&two_blocks()),
+        )
+        .unwrap();
+        let ctx = Context::new();
+        let _regs = ahw_core::registry::register_builtins(&ctx).unwrap();
+        let host = ahw_core::host::Host::new(dir.path(), ctx);
+        assert_eq!(
+            switch_block(&host, dir.path(), "b", false).unwrap(),
+            BlockState::PausedManual
+        );
+        let h = render(
+            Open,
+            OpenProps {
+                dir: dir.path().to_path_buf(),
+                grid: false,
+                editable: true,
+            },
+        );
+        assert!(card(&h, "b").contains("aria-checked=\"false\""));
+        assert!(card(&h, "b").contains("data-chip=\"off\""));
+        assert!(card(&h, "a").contains("aria-checked=\"true\""));
     }
 
     #[test]

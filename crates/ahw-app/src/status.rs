@@ -12,10 +12,12 @@ use ahw_core::snapshot::{self, LOG_LINES};
 use dioxus::html::geometry::PixelsVector2D;
 use dioxus::prelude::*;
 
+use crate::canvas::draw::BlockStates;
 use crate::job_view::JobView;
+use crate::run::{PaneHost, switch_block};
 use crate::state::{BlockLog, UiState};
 use crate::strings::t;
-use crate::tabs::open_folder;
+use crate::tabs::{OpenFolder, SystemOpener};
 
 /// Within this many px of the end counts as reading the end of the log.
 const BOTTOM_SLACK: f64 = 4.0;
@@ -23,6 +25,11 @@ const BOTTOM_SLACK: f64 = 4.0;
 /// The folder the engine runs block `id`'s jobs in (`workspaces/<id>/<job>`).
 pub fn workspace(dir: &Path, id: &str) -> PathBuf {
     dir.join("workspaces").join(id)
+}
+
+/// What the Open folder button does (V31-04).
+pub fn open_workspace(opener: &dyn OpenFolder, dir: &Path, id: &str) {
+    opener.open_folder(&workspace(dir, id));
 }
 
 /// The log is scrolled to (or near) its end, so new lines should keep it there.
@@ -167,6 +174,9 @@ fn Status(dir: PathBuf, id: String) -> Element {
     });
     let mut error = use_signal(|| None::<String>);
     let mut picked = use_signal(|| None::<String>);
+    // The canvas's block states are the freshest: they follow the switch too.
+    let states = try_use_context::<BlockStates>();
+    let host = try_use_context::<PaneHost>();
     use_effect({
         let (dir, id) = (dir.clone(), id.clone());
         move || {
@@ -212,7 +222,32 @@ fn Status(dir: PathBuf, id: String) -> Element {
     let head = "text-xs font-semibold text-[var(--text-muted)]";
     // Any engine event can move a job, so the job view reads again after each one.
     let rev = ui.map_or(0, |u| u.read().logs.values().map(|l| l.total).sum());
-    let (state_key, chip) = match &v.state {
+    let state = states
+        .and_then(|s| {
+            s.0.read()
+                .iter()
+                .find(|b| b.id == id)
+                .map(|b| b.state.clone())
+        })
+        .unwrap_or_else(|| v.state.clone());
+    let resume = {
+        let (dir, id) = (dir.clone(), id.clone());
+        move |_| {
+            let Some(PaneHost(host)) = &host else { return };
+            match switch_block(host, &dir, &id, true) {
+                Ok(_) => {
+                    if let Some(mut s) = states {
+                        s.reload(&dir);
+                    }
+                    view.set(
+                        BlockView::load(&dir, &id, live_total(&id)).map_err(|e| e.to_string()),
+                    );
+                }
+                Err(e) => error.set(Some(e)),
+            }
+        }
+    };
+    let (state_key, chip) = match &state {
         BlockState::Running => ("status.running", "font-semibold text-[var(--ok)]"),
         BlockState::PausedError { .. } => {
             ("status.paused_error", "font-semibold text-[var(--err)]")
@@ -229,8 +264,11 @@ fn Status(dir: PathBuf, id: String) -> Element {
             }
         }
     };
-    let folder = workspace(&dir, &id);
-    let folder_text = folder.display().to_string();
+    let folder_text = workspace(&dir, &id).display().to_string();
+    let open = {
+        let (dir, id) = (dir.clone(), id.clone());
+        move |_| open_workspace(&SystemOpener, &dir, &id)
+    };
     rsx! {
         div { class: "flex flex-col gap-3 p-3", "data-role": "status-tab",
             if let Some(e) = error() {
@@ -243,12 +281,21 @@ fn Status(dir: PathBuf, id: String) -> Element {
                 p { class: chip, "data-role": "status-state", "data-state": state_key,
                     {t(state_key)}
                 }
-                if let BlockState::PausedError { error } = &v.state {
+                if let BlockState::PausedError { error } = &state {
                     p {
                         class: "whitespace-pre-wrap break-words rounded border border-[var(--err)] p-2",
                         "data-role": "status-reason",
                         span { class: "font-semibold", "{t(\"status.reason\")} " }
                         {error.as_str()}
+                    }
+                }
+                if state != BlockState::Running {
+                    button {
+                        class: "self-start rounded border border-[var(--border-c)] px-2 py-1 hover:bg-[var(--hover-bg)]",
+                        r#type: "button",
+                        "data-role": "status-resume",
+                        onclick: resume,
+                        {t("status.resume")}
                     }
                 }
             }
@@ -331,7 +378,7 @@ fn Status(dir: PathBuf, id: String) -> Element {
                 r#type: "button",
                 title: "{folder_text}",
                 "data-role": "status-open-folder",
-                onclick: move |_| open_folder(&folder),
+                onclick: open,
                 {t("status.open_folder")}
             }
         }
@@ -543,6 +590,47 @@ mod tests {
         assert!(button.contains("<button"));
         assert!(button.contains(&format!("title=\"{}\"", want.display())));
         assert!(h.contains(t("status.open_folder")));
+    }
+
+    #[test]
+    fn v31_03_resume_shows_only_while_paused_and_resumes_the_block() {
+        let (tmp, _) = broken();
+        for id in ["c", "after"] {
+            let h = html(tmp.path(), id);
+            assert!(tag(&h, "status-resume").starts_with("<button"), "{id}");
+            assert!(h.contains(t("status.resume")));
+        }
+        assert!(!html(tmp.path(), "src").contains("status-resume"));
+
+        let ctx = ahw_core::context::Context::new();
+        let _regs = ahw_core::registry::register_builtins(&ctx).unwrap();
+        let host = ahw_core::host::Host::new(tmp.path(), ctx);
+        assert_eq!(
+            switch_block(&host, tmp.path(), "c", true).unwrap(),
+            BlockState::Running
+        );
+        assert!(!html(tmp.path(), "c").contains("status-resume"));
+    }
+
+    #[derive(Default)]
+    struct FakeOpener(std::cell::RefCell<Vec<PathBuf>>);
+
+    impl OpenFolder for FakeOpener {
+        fn open_folder(&self, dir: &Path) {
+            self.0.borrow_mut().push(dir.to_owned());
+        }
+    }
+
+    #[test]
+    fn v31_04_open_folder_calls_the_opener_with_the_block_workspace() {
+        let (tmp, _) = broken();
+        let fake = FakeOpener::default();
+        open_workspace(&fake, tmp.path(), "src");
+        assert_eq!(
+            *fake.0.borrow(),
+            [tmp.path().join("workspaces").join("src")]
+        );
+        assert!(tag(&html(tmp.path(), "src"), "status-open-folder").starts_with("<button"));
     }
 
     #[test]

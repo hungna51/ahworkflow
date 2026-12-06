@@ -9,7 +9,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ahw_core::context::Context;
+use ahw_core::engine::BlockState;
 use ahw_core::host::{Host, HostError, Status};
+use ahw_core::snapshot;
 use dioxus::prelude::*;
 
 use crate::canvas::draw::WorkflowCanvas;
@@ -68,6 +70,38 @@ fn reason(e: &HostError) -> String {
 pub fn run(host: &Host) -> Result<(), String> {
     host.start().map_err(|e| reason(&e))
 }
+
+/// The chip a block card shows (V31-02); a running block shows none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chip {
+    /// Switched off by hand.
+    Off,
+    /// Paused on an error, with its waiting jobs.
+    Error(usize),
+}
+
+pub fn chip(state: &BlockState, queued: usize) -> Option<Chip> {
+    match state {
+        BlockState::Running => None,
+        BlockState::PausedManual => Some(Chip::Off),
+        BlockState::PausedError { .. } => Some(Chip::Error(queued)),
+    }
+}
+
+/// Resumes (`on`) or pauses block `id` through the host, then reads the state back,
+/// so the UI shows what the host did, not what was asked (V31-01, V31-03).
+pub fn switch_block(host: &Host, dir: &Path, id: &str, on: bool) -> Result<BlockState, String> {
+    let done = if on { host.resume(id) } else { host.pause(id) };
+    let why = |e: String| format!("{} {e}", t("block.switch_error"));
+    done.map_err(|e| why(e.to_string()))?;
+    Ok(snapshot::block(dir, id)
+        .map_err(|e| why(e.to_string()))?
+        .state)
+}
+
+/// The host of the open workflow tab, for the block switch and Resume (V31).
+#[derive(Clone)]
+pub struct PaneHost(pub Arc<Host>);
 
 /// One host per workflow folder for the whole app, so switching tabs keeps an engine running.
 #[derive(Clone, Default)]
@@ -151,6 +185,7 @@ pub fn WorkflowPane(dir: PathBuf, grid: bool) -> Element {
     let hosts = use_context::<Hosts>();
     let ctx = use_context::<Context>();
     let host = use_hook(|| hosts.get(&dir, ctx));
+    use_context_provider(|| PaneHost(host.clone()));
     let mut status = use_signal(|| host.status());
     let mut error = use_signal(|| None::<String>);
     let poll = host.clone();
@@ -387,6 +422,28 @@ mod tests {
         hosts.get(dir.path(), Context::new());
         assert_eq!(hosts.all().len(), 1, "one host per folder");
         assert!(Arc::ptr_eq(&hosts.all()[0], &host));
+    }
+
+    #[test]
+    fn v31_01_the_switch_calls_pause_or_resume_and_returns_what_the_host_wrote() {
+        let dir = workflow("");
+        let (host, _regs) = host(dir.path());
+        let off = switch_block(&host, dir.path(), "a", false).unwrap();
+        assert_eq!(off, BlockState::PausedManual);
+        assert_eq!(snapshot::block(dir.path(), "a").unwrap().state, off);
+        assert_eq!(chip(&off, 0), Some(Chip::Off));
+
+        let on = switch_block(&host, dir.path(), "a", true).unwrap();
+        assert_eq!(on, BlockState::Running);
+        assert_eq!(chip(&on, 4), None);
+
+        // A refusal says why and leaves the state as it was.
+        let why = switch_block(&host, dir.path(), "nowhere", false).unwrap_err();
+        assert!(why.starts_with(t("block.switch_error")) && why.contains("nowhere"));
+        assert_eq!(
+            snapshot::block(dir.path(), "a").unwrap().state,
+            BlockState::Running
+        );
     }
 
     #[test]
