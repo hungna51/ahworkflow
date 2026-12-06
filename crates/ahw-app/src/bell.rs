@@ -1,0 +1,372 @@
+//! The notification bell (G2 V33): one row each time a block pauses on an error and one per
+//! plugin that failed to load. Kept in memory only; a block's error state stays on disk.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+
+use ahw_core::events::{self, Event, EventKind};
+use dioxus::prelude::*;
+
+use crate::status::clock;
+use crate::strings::t;
+
+/// Rows kept; a new row past this pushes the oldest out.
+pub const ROWS: usize = 100;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    /// Folder and name of the workflow; `None` for a plugin that failed to load.
+    pub workflow: Option<(PathBuf, String)>,
+    pub block: String,
+    pub reason: String,
+    pub time_ms: u64,
+    pub read: bool,
+}
+
+impl Row {
+    /// The row for a `BlockPaused` event of `workflow`; other events give none.
+    pub fn paused(ev: &Event, workflow: Option<(PathBuf, String)>) -> Option<Self> {
+        let EventKind::BlockPaused { error } = &ev.kind else {
+            return None;
+        };
+        Some(Self {
+            workflow,
+            block: ev.block.clone(),
+            reason: error.clone(),
+            time_ms: ev.time_ms,
+            read: false,
+        })
+    }
+
+    pub fn plugin_error(message: String, time_ms: u64) -> Self {
+        Self {
+            workflow: None,
+            block: String::new(),
+            reason: message,
+            time_ms,
+            read: false,
+        }
+    }
+}
+
+/// The rows, newest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Bell {
+    pub rows: VecDeque<Row>,
+}
+
+impl Bell {
+    pub fn push(&mut self, row: Row) {
+        self.rows.push_front(row);
+        self.rows.truncate(ROWS);
+    }
+
+    pub fn unread(&self) -> usize {
+        self.rows.iter().filter(|r| !r.read).count()
+    }
+
+    /// Marks row `i` read and returns the workflow folder and block it points at.
+    pub fn open(&mut self, i: usize) -> Option<(PathBuf, String)> {
+        let row = self.rows.get_mut(i)?;
+        row.read = true;
+        let (dir, _) = row.workflow.as_ref()?;
+        Some((dir.clone(), row.block.clone()))
+    }
+
+    pub fn read_all(&mut self) {
+        for r in &mut self.rows {
+            r.read = true;
+        }
+    }
+}
+
+/// The folder among `dirs` whose job log holds `ev`: engine events do not name their workflow,
+/// but each one is logged to its workflow's folder before it is sent.
+pub fn workflow_of(dirs: &[PathBuf], ev: &Event) -> Option<PathBuf> {
+    dirs.iter()
+        .find(|d| events::read(d, &ev.job).is_ok_and(|log| log.iter().rev().any(|e| e == ev)))
+        .cloned()
+}
+
+/// A block of a workflow to select once its canvas is shown, set by a bell row.
+#[derive(Clone, Copy)]
+pub struct Focus(pub Signal<Option<(PathBuf, String)>>);
+
+/// Takes the block waiting in `focus` when it belongs to the workflow in `dir`.
+pub fn focus_for(focus: &mut Option<(PathBuf, String)>, dir: &Path) -> Option<String> {
+    if focus.as_ref()?.0 != dir {
+        return None;
+    }
+    focus.take().map(|(_, block)| block)
+}
+
+/// The bell button in the title bar, its unread count and the list it opens.
+#[component]
+pub fn BellMenu(
+    #[props(default)] bell: Bell,
+    on_open: Option<EventHandler<usize>>,
+    on_read_all: Option<EventHandler<()>>,
+    /// Whether the list starts open.
+    #[props(default)]
+    expanded: bool,
+) -> Element {
+    let mut shown = use_signal(|| expanded);
+    let unread = bell.unread();
+    rsx! {
+        div { class: "relative",
+            button {
+                class: "relative rounded p-1.5 text-[var(--text-muted)] hover:text-[var(--text)]",
+                r#type: "button",
+                title: t("bell.label"),
+                "aria-label": t("bell.label"),
+                "aria-expanded": "{shown}",
+                "data-role": "bell",
+                onclick: move |_| shown.toggle(),
+                svg {
+                    width: "18",
+                    height: "18",
+                    view_box: "0 0 24 24",
+                    fill: "none",
+                    stroke: "currentColor",
+                    stroke_width: "2",
+                    "aria-hidden": "true",
+                    path { d: "M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" }
+                    path { d: "M10.3 21a1.94 1.94 0 0 0 3.4 0" }
+                }
+                if unread > 0 {
+                    span {
+                        class: "absolute -right-1 -top-1 rounded-full bg-[var(--err)] px-1 text-xs text-white",
+                        "data-role": "bell-unread",
+                        "aria-label": "{unread} {t(\"bell.unread\")}",
+                        "{unread}"
+                    }
+                }
+            }
+            if shown() {
+                div {
+                    class: "absolute right-0 top-full z-40 mt-1 flex max-h-96 w-80 flex-col overflow-hidden rounded border border-[var(--border-c)] bg-[var(--surface)] text-sm shadow-lg",
+                    role: "dialog",
+                    "aria-label": t("bell.label"),
+                    "data-role": "bell-list",
+                    div { class: "flex items-center justify-between border-b border-[var(--border-c)] px-3 py-1.5",
+                        span { class: "font-semibold", {t("bell.label")} }
+                        button {
+                            class: "rounded px-2 py-0.5 text-xs hover:bg-[var(--hover-bg)]",
+                            r#type: "button",
+                            "data-role": "bell-read-all",
+                            disabled: unread == 0,
+                            onclick: move |_| if let Some(h) = on_read_all { h.call(()) },
+                            {t("bell.read_all")}
+                        }
+                    }
+                    if bell.rows.is_empty() {
+                        p { class: "px-3 py-2 text-[var(--text-muted)]", "data-role": "bell-empty", {t("bell.empty")} }
+                    }
+                    ul { class: "overflow-auto",
+                        for (i, r) in bell.rows.iter().enumerate() {
+                            li { key: "{i}",
+                                button {
+                                    class: if r.read { "w-full px-3 py-1.5 text-left text-[var(--text-muted)] hover:bg-[var(--hover-bg)]" } else { "w-full px-3 py-1.5 text-left font-semibold hover:bg-[var(--hover-bg)]" },
+                                    r#type: "button",
+                                    "data-role": "bell-row",
+                                    "data-read": "{r.read}",
+                                    onclick: move |_| {
+                                        shown.set(false);
+                                        if let Some(h) = on_open {
+                                            h.call(i);
+                                        }
+                                    },
+                                    span { class: "block",
+                                        match &r.workflow {
+                                            Some((_, name)) => rsx! { "{name} · {r.block}" },
+                                            None => rsx! { {t("bell.plugin")} },
+                                        }
+                                    }
+                                    span { class: "block text-xs text-[var(--text-muted)]", "{clock(r.time_ms)} · {r.reason}" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ahw_core::context::Context;
+    use ahw_core::engine::BlockState;
+
+    use crate::state::Bridge;
+
+    fn paused(block: &str, error: &str, time_ms: u64) -> Event {
+        Event {
+            time_ms,
+            job: "1".into(),
+            block: block.into(),
+            kind: EventKind::BlockPaused {
+                error: error.into(),
+            },
+        }
+    }
+
+    fn row(i: u64) -> Row {
+        Row::paused(
+            &paused("b", &format!("e{i}"), i),
+            Some(("wf".into(), "Luồng".into())),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn v33_01_a_block_paused_event_adds_a_row_with_workflow_block_reason_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (one, two) = (tmp.path().join("one"), tmp.path().join("two"));
+        let ctx = Context::new();
+        let bridge = Bridge::new(&ctx);
+        // Same job and block in both folders: only the event's own log names its workflow.
+        events::record(&ctx, &one, &paused("b", "khác", 1_000)).unwrap();
+        events::record(&ctx, &two, &paused("b", "hỏng", 3_723_000)).unwrap();
+        drop(ctx);
+
+        let dirs = [one.clone(), two.clone()];
+        let mut bell = Bell::default();
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(bridge.each(|ev| {
+                let dir = workflow_of(&dirs, &ev).unwrap();
+                bell.push(Row::paused(&ev, Some((dir, "Luồng".into()))).unwrap());
+            }));
+
+        assert_eq!(bell.unread(), 2);
+        let r = &bell.rows[0];
+        assert_eq!(r.workflow, Some((two, "Luồng".into())));
+        assert_eq!((r.block.as_str(), r.reason.as_str()), ("b", "hỏng"));
+        assert_eq!(r.time_ms, 3_723_000);
+        assert_eq!(bell.rows[1].workflow.as_ref().unwrap().0, one);
+
+        let h = dioxus_ssr::render_element(rsx! { BellMenu { bell: bell.clone() } });
+        assert!(h.contains("data-role=\"bell-unread\""), "{h}");
+        assert!(h.contains(">2<"), "unread count on the bell: {h}");
+        assert_eq!(
+            Row::paused(
+                &Event {
+                    kind: EventKind::Queued,
+                    ..paused("b", "", 0)
+                },
+                None
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn v33_01_a_row_shows_workflow_block_reason_and_time() {
+        let mut bell = Bell::default();
+        bell.push(row(3_723_000));
+        bell.push(Row::plugin_error("bad: hỏng".into(), 0));
+        let h = dioxus_ssr::render_element(rsx! { BellMenu { bell, expanded: true } });
+        let rows: Vec<_> = h.split("data-role=\"bell-row\"").skip(1).collect();
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].contains(t("bell.plugin")) && rows[0].contains("bad: hỏng"));
+        assert!(rows[1].contains("Luồng · b"), "{}", rows[1]);
+        assert!(rows[1].contains("01:02:03 · e3723000"), "{}", rows[1]);
+    }
+
+    #[test]
+    fn v33_02_a_plugin_that_fails_to_load_adds_a_row() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bad = tmp.path().join("bad");
+        std::fs::create_dir_all(&bad).unwrap();
+        std::fs::write(bad.join("plugin.toml"), "[[block]\nkind = \"broken\"\n").unwrap();
+        let (_regs, errors) = crate::palette::load_plugins(&Context::new(), tmp.path());
+
+        let mut bell = Bell::default();
+        for e in errors {
+            bell.push(Row::plugin_error(e, 0));
+        }
+        assert_eq!(bell.rows.len(), 1);
+        assert_eq!(bell.unread(), 1);
+        assert!(bell.rows[0].workflow.is_none());
+        assert!(bell.rows[0].reason.contains("bad"));
+    }
+
+    #[test]
+    fn v33_03_pressing_a_row_targets_its_workflow_and_block_and_marks_it_read() {
+        let mut bell = Bell::default();
+        bell.push(Row::paused(&paused("x", "e", 0), Some(("one".into(), "Một".into()))).unwrap());
+        bell.push(Row::paused(&paused("y", "e", 0), Some(("two".into(), "Hai".into()))).unwrap());
+
+        let target = bell.open(1);
+        assert_eq!(target, Some(("one".into(), "x".into())));
+        assert!(bell.rows[1].read && !bell.rows[0].read);
+        assert_eq!(bell.unread(), 1);
+
+        // The canvas of another workflow leaves the target; its own canvas selects the block.
+        let mut focus = target;
+        assert_eq!(focus_for(&mut focus, Path::new("two")), None);
+        assert!(focus.is_some());
+        assert_eq!(focus_for(&mut focus, Path::new("one")), Some("x".into()));
+        assert!(focus.is_none());
+
+        // A plugin row points at nothing but is read once pressed.
+        bell.push(Row::plugin_error("p".into(), 0));
+        assert_eq!(bell.open(0), None);
+        assert!(bell.rows[0].read);
+    }
+
+    #[test]
+    fn v33_04_mark_all_read_brings_unread_to_zero() {
+        let mut bell = Bell::default();
+        for i in 0..5 {
+            bell.push(row(i));
+        }
+        assert_eq!(bell.unread(), 5);
+        bell.read_all();
+        assert_eq!(bell.unread(), 0);
+        let h = dioxus_ssr::render_element(rsx! { BellMenu { bell } });
+        assert!(!h.contains("bell-unread"));
+    }
+
+    #[test]
+    fn v33_05_the_101st_row_pushes_out_the_oldest() {
+        let mut bell = Bell::default();
+        for i in 0..=100 {
+            bell.push(row(i));
+        }
+        assert_eq!(bell.rows.len(), ROWS);
+        assert_eq!(bell.rows.front().unwrap().time_ms, 100);
+        assert_eq!(bell.rows.back().unwrap().time_ms, 1, "row 0 was pushed out");
+    }
+
+    #[test]
+    fn v33_06_after_a_restart_the_list_is_empty_but_the_failed_block_is_still_red() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        std::fs::write(
+            dir.join("workflow.json"),
+            r#"{"schema_version":1,"blocks":[{"id":"a","kind":"process","title":"","position":{"x":0,"y":0},"inputs":[],"outputs":[]}],"wires":[]}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.join("state/blocks")).unwrap();
+        let state = BlockState::PausedError {
+            error: "hỏng".into(),
+        };
+        std::fs::write(
+            dir.join("state/blocks/a.json"),
+            serde_json::to_vec(&state).unwrap(),
+        )
+        .unwrap();
+
+        // A fresh app starts with an empty bell.
+        assert_eq!(Bell::default().unread(), 0);
+        let dir = dir.to_path_buf();
+        let h = dioxus_ssr::render_element(rsx! {
+            crate::canvas::draw::WorkflowCanvas { dir, grid: false }
+        });
+        assert!(h.contains("data-failed=\"true\""), "{h}");
+    }
+}

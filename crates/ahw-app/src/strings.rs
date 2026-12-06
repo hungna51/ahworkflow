@@ -4,6 +4,10 @@
 pub const STRINGS: &[(&str, &str)] = &[
     ("app.title", "AHWorkflow"),
     ("bell.label", "Thông báo"),
+    ("bell.unread", "chưa đọc"),
+    ("bell.read_all", "Đánh dấu đã đọc"),
+    ("bell.empty", "Chưa có thông báo"),
+    ("bell.plugin", "Plugin không nạp được"),
     ("nav.label", "Điều hướng chính"),
     ("nav.workflow", "Workflow"),
     ("workspace.empty", "Chưa mở workflow nào"),

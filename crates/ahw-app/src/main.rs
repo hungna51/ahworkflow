@@ -1,3 +1,4 @@
+mod bell;
 mod canvas;
 mod config_form;
 mod dialogs;
@@ -29,6 +30,7 @@ use dioxus::prelude::*;
 use tokio::sync::Notify;
 
 use ahw_core::{catalog, registry};
+use bell::{Bell, Focus, Row};
 use dialogs::{Dialog, DialogBox, Done, SystemPicker};
 use shell::{Shell, follow_settings};
 use state::{Bridge, FRAME, UiState};
@@ -160,16 +162,18 @@ fn app() -> Element {
     });
     let mut dialog = use_signal(|| None::<Dialog>);
     let mut dialog_error = use_signal(|| None::<String>);
-    // shortcut: plugin load errors show in the notice bar, until the notification bell (V33).
-    let mut notice = use_signal(|| {
-        let errors = consume_context::<palette::PluginErrors>().0;
-        (!errors.is_empty()).then(|| {
-            errors.join(
-                "
-",
-            )
-        })
+    let mut notice = use_signal(|| None::<String>);
+    let mut bell = use_signal(|| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        let mut b = Bell::default();
+        for e in consume_context::<palette::PluginErrors>().0 {
+            b.push(Row::plugin_error(e, now));
+        }
+        b
     });
+    let mut focus = use_context_provider(|| Focus(Signal::new(None))).0;
     use_context_provider(|| palette::Dragging(Signal::new(None)));
     let mut ui = use_context_provider(|| Signal::new(UiState::default()));
     let windows = use_hook(|| {
@@ -207,6 +211,25 @@ fn app() -> Element {
         }));
         let bridge = Bridge::new(&consume_context::<Context>());
         spawn(bridge.run(UiState::default(), FRAME, move |s| ui.set(s.clone())));
+        let pauses = Bridge::new(&consume_context::<Context>());
+        let hosts = consume_context::<run::Hosts>();
+        spawn(pauses.each(move |ev| {
+            let workflow = bell::workflow_of(&hosts.dirs(), &ev).map(|dir| {
+                let name = entries.peek().iter().find(|e| e.dir == dir).map_or_else(
+                    || {
+                        dir.file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned()
+                    },
+                    |e| e.name.clone(),
+                );
+                (dir, name)
+            });
+            if let Some(row) = Row::paused(&ev, workflow) {
+                bell.write().push(row);
+            }
+        }));
     });
 
     let create = move |()| {
@@ -249,6 +272,14 @@ fn app() -> Element {
         Shell {
             theme: look.read().theme,
             accent: look.read().accent.clone(),
+            bell: bell(),
+            on_bell: move |i| {
+                if let Some((dir, block)) = bell.write().open(i) {
+                    tabs.write().open(dir.clone());
+                    focus.set(Some((dir, block)));
+                }
+            },
+            on_read_all: move |()| bell.write().read_all(),
             sidebar: rsx! {
                 WorkflowList {
                     entries: entries(),
