@@ -3010,6 +3010,14 @@ mod tests {
             ["a.text"],
             "it wraps"
         );
+        press(&mut state, WireKey::Prev);
+        assert_eq!(
+            focused(&key_wired(&wf, state.clone())),
+            ["a.file"],
+            "back wraps too"
+        );
+        press(&mut state, WireKey::Prev);
+        assert_eq!(focused(&key_wired(&wf, state.clone())), ["a.text"]);
 
         // Enter on the output: only inputs its type can feed, never its own block.
         assert_eq!(press(&mut state, WireKey::Enter), None);
@@ -3030,6 +3038,14 @@ mod tests {
         );
         press(&mut state, WireKey::Next);
         assert_eq!(focused(&key_wired(&wf, state.clone())), ["c.in"]);
+        press(&mut state, WireKey::Prev);
+        assert_eq!(focused(&key_wired(&wf, state.clone())), ["b.in"]);
+        press(&mut state, WireKey::Prev);
+        assert_eq!(
+            focused(&key_wired(&wf, state.clone())),
+            ["c.in"],
+            "back wraps at the inputs"
+        );
 
         assert_eq!(
             press(&mut state, WireKey::Enter),
