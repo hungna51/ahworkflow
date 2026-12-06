@@ -5,17 +5,19 @@
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use ahw_core::catalog;
 use ahw_core::command::{Command, Editor};
 use ahw_core::context::Context;
 use ahw_core::model::{Block, Port, Wire, Workflow};
-use ahw_core::settings::{self, View as SavedView};
+use ahw_core::settings::{self, SettingsStore, View as SavedView};
 use ahw_core::types::PortTypes;
 use dioxus::html::InteractionLocation;
 use dioxus::prelude::*;
 
 use super::geometry::{GRID, Point, Rect, Side, View, block_size, port_position, wire_curve};
+use crate::inspector::{Inspector, Selected, save_width};
 use crate::palette::{Dragging, drop_command};
 use crate::strings::{kind_label, t};
 
@@ -204,6 +206,9 @@ fn block_card(b: &Block, view: View) -> Element {
     let at = view.to_screen(origin(b));
     let name = display_name(b);
     let kind = kind_label(&b.kind);
+    let select = try_consume_context::<Selected>().map(|s| s.0);
+    let chosen = select.is_some_and(|s| s.read().as_deref() == Some(b.id.as_str()));
+    let id = b.id.clone();
     let label = if b.title.is_empty() {
         name.clone()
     } else {
@@ -216,13 +221,23 @@ fn block_card(b: &Block, view: View) -> Element {
             "aria-label": "{label}",
             "data-role": "block",
             "data-block": "{b.id}",
+            "data-selected": "{chosen}",
+            onpointerdown: move |_| {
+                if let Some(mut s) = select {
+                    s.set(Some(id.clone()));
+                }
+            },
             transform: "translate({at.x:.2} {at.y:.2}) scale({view.zoom:.3})",
             rect {
                 width: "{w}",
                 height: "{h}",
                 rx: "8",
-                stroke_width: "1",
-                style: "fill:var(--surface);stroke:var(--border-c)",
+                stroke_width: if chosen { "2" } else { "1" },
+                style: if chosen {
+                    "fill:var(--surface);stroke:var(--accent-c)"
+                } else {
+                    "fill:var(--surface);stroke:var(--border-c)"
+                },
             }
             text {
                 x: "12",
@@ -303,6 +318,9 @@ pub fn WorkflowCanvas(
     let mut view = use_signal(|| saved_view(&dir));
     let mut drag = use_signal(|| None::<(Point, Point)>);
     let mut mounted = use_signal(|| None::<Rc<MountedData>>);
+    let mut selected = use_context_provider(|| Selected(Signal::new(None))).0;
+    let store = try_use_context::<Arc<SettingsStore>>();
+    let rename_ctx = ctx.clone();
 
     let wf = match &*loaded.read() {
         Ok(wf) => wf.clone(),
@@ -317,6 +335,7 @@ pub fn WorkflowCanvas(
     let begin_pan = move |e: PointerEvent| {
         let c = e.client_coordinates();
         drag.set(Some((Point::new(c.x, c.y), view().pan)));
+        selected.set(None);
     };
     let pan = move |e: PointerEvent| {
         if let Some((from, pan0)) = drag() {
@@ -362,13 +381,43 @@ pub fn WorkflowCanvas(
             let Some(cmd) = drop_command(&kind, at, (r.width(), r.height()), view()) else {
                 return;
             };
-            match edit(&path(), ctx, cmd, editable) {
+            let added = edit(&path.read(), ctx, cmd, editable);
+            match added {
                 Ok(next) => loaded.set(Ok(next)),
                 // shortcut: printed only, until the notification bell (V33) can show it.
                 Err(e) => eprintln!("{} {e}", t("canvas.add_error")),
             }
         });
     };
+    let rename = move |(id, title): (String, String)| {
+        let Some(ctx) = rename_ctx.clone() else {
+            return;
+        };
+        match edit(
+            &path.read(),
+            ctx,
+            Command::RenameBlock { id, title },
+            editable,
+        ) {
+            Ok(next) => loaded.set(Ok(next)),
+            // shortcut: printed only, until the notification bell (V33) can show it.
+            Err(e) => eprintln!("{} {e}", t("canvas.rename_error")),
+        }
+    };
+    let width = store
+        .as_ref()
+        .map_or(settings::DEFAULT_INSPECTOR_WIDTH, |s| {
+            s.get().inspector_width
+        });
+    let remember_width = move |w: u32| {
+        if let Some(s) = &store {
+            save_width(s, w);
+        }
+    };
+    let chosen = selected
+        .read()
+        .as_ref()
+        .and_then(|id| wf.blocks.iter().find(|b| &b.id == id).cloned());
     let fit = move |_| {
         let Some(m) = mounted() else { return };
         let rects = rects.clone();
@@ -415,6 +464,7 @@ pub fn WorkflowCanvas(
                 {t("canvas.fit")}
             }
         }
+        Inspector { block: chosen, width, on_width: remember_width, on_rename: rename }
     }
 }
 
@@ -700,6 +750,38 @@ mod tests {
             },
         );
         assert_eq!(tags(&h, "canvas-error").len(), 1);
+    }
+
+    #[test]
+    fn v26_02_renaming_calls_rename_block_and_the_code_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let wf = workflow(
+            &[block_json("process-1", "process", "", 0.0, 0.0, &[], &[])],
+            &[],
+        );
+        std::fs::write(dir.path().join("workflow.json"), serde_json_string(&wf)).unwrap();
+
+        let renamed = edit(
+            dir.path(),
+            Context::new(),
+            Command::RenameBlock {
+                id: "process-1".into(),
+                title: "Gộp ảnh".into(),
+            },
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                renamed.blocks[0].id.as_str(),
+                renamed.blocks[0].title.as_str()
+            ),
+            ("process-1", "Gộp ảnh")
+        );
+        // Written to the workflow file, not only returned.
+        let on_disk = catalog::open(dir.path()).unwrap();
+        assert_eq!(on_disk.blocks[0].title, "Gộp ảnh");
+        assert_eq!(on_disk.blocks[0].id, "process-1");
     }
 
     #[test]

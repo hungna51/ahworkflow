@@ -1,5 +1,6 @@
 mod canvas;
 mod dialogs;
+mod inspector;
 mod instance;
 mod palette;
 mod run;
@@ -14,11 +15,13 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use ahw_core::context::Context;
+use ahw_core::host::Shutdown;
 use ahw_core::settings::{Settings, SettingsStore};
 use dioxus::desktop::tao::event::Event;
-use dioxus::desktop::{Config, WindowEvent, use_wry_event_handler};
+use dioxus::desktop::{Config, WindowCloseBehaviour, WindowEvent, use_wry_event_handler};
 use dioxus::prelude::*;
 use tokio::sync::Notify;
 
@@ -112,19 +115,45 @@ fn app() -> Element {
         let open = tabs.read().folders();
         remember(&store, |s| s.open_tabs = open);
     });
+    let hosts = use_context_provider(run::Hosts::default);
+    let mut closing = use_signal(|| false);
     let main_window = dioxus::desktop::window();
+    // Closing hides the window unless the handler below lets it close (V38).
+    use_hook(|| main_window.set_close_behavior(WindowCloseBehaviour::WindowHides));
     let store = settings.clone();
     use_wry_event_handler(move |event, _| {
-        if let Event::WindowEvent {
+        let Event::WindowEvent {
             event: WindowEvent::CloseRequested,
             window_id,
             ..
         } = event
-            && *window_id == main_window.id()
-            && let Some(at) = window::current(&main_window)
-        {
+        else {
+            return;
+        };
+        if *window_id != main_window.id() || closing() {
+            return;
+        }
+        if let Some(at) = window::current(&main_window) {
             remember(&store, |s| s.window = Some(at));
         }
+        let Some(stops) = Shutdown::begin(&hosts.all()) else {
+            // Runs before dioxus handles the request, so the window closes now (V38-02).
+            main_window.set_close_behavior(WindowCloseBehaviour::WindowCloses);
+            return;
+        };
+        closing.set(true);
+        let main = main_window.clone();
+        spawn(async move {
+            // shortcut: dioxus hides the window before this runs, so it flashes once; dioxus
+            // 0.7 has no way to refuse a close request.
+            main.set_visible(true);
+            let since = Instant::now();
+            while !stops.may_exit(since.elapsed()) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            main.set_close_behavior(WindowCloseBehaviour::WindowCloses);
+            main.close();
+        });
     });
     let mut dialog = use_signal(|| None::<Dialog>);
     let mut dialog_error = use_signal(|| None::<String>);
@@ -139,7 +168,6 @@ fn app() -> Element {
         })
     });
     use_context_provider(|| palette::Dragging(Signal::new(None)));
-    use_context_provider(run::Hosts::default);
     let mut ui = use_context_provider(|| Signal::new(UiState::default()));
     let windows = use_hook(|| {
         Rc::new(RefCell::new(Windows::new(Desktop {
@@ -251,6 +279,9 @@ fn app() -> Element {
                 on_close: move |dir: PathBuf| tabs.write().close(&dir),
                 on_create: create,
                 on_import: import,
+            }
+            if closing() {
+                run::ClosingNotice {}
             }
             if let Some(d) = dialog() {
                 DialogBox {
