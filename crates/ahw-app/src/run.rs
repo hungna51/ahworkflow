@@ -308,6 +308,51 @@ mod tests {
         assert_eq!(shown(&host), badge(&Status::Stopped));
     }
 
+    #[component]
+    fn Pane(dir: PathBuf) -> Element {
+        use_context_provider(Hosts::default);
+        use_context_provider(Context::new);
+        rsx! { WorkflowPane { dir, grid: false } }
+    }
+
+    fn pane(dir: &Path) -> String {
+        let mut dom = VirtualDom::new_with_props(
+            Pane,
+            PaneProps {
+                dir: dir.to_owned(),
+            },
+        );
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    #[test]
+    fn v30_03_the_pane_hides_the_palette_while_locked_elsewhere() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let _in_rt = rt.enter();
+        let dir = workflow("");
+
+        let h = pane(dir.path());
+        assert!(
+            h.contains("data-role=\"palette\""),
+            "editable pane shows the palette"
+        );
+        assert!(enabled(&h, "run"));
+
+        let held = EngineLock::acquire(dir.path()).unwrap();
+        let h = pane(dir.path());
+        assert!(
+            !h.contains("data-role=\"palette\""),
+            "a view-only pane offers no block to add"
+        );
+        assert!(!enabled(&h, "run") && !enabled(&h, "stop") && !enabled(&h, "step"));
+        assert!(h.contains(badge(&Status::LockedElsewhere)));
+        drop(held);
+    }
+
     #[test]
     fn v30_04_an_invalid_workflow_does_not_run_and_says_why() {
         let dir = workflow(r#"{"from":"a.text","to":"nowhere.text"}"#);
