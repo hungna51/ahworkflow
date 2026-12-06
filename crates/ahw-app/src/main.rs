@@ -5,6 +5,7 @@ mod dialogs;
 mod inspector;
 mod instance;
 mod job_view;
+mod manual;
 mod palette;
 mod run;
 mod settings;
