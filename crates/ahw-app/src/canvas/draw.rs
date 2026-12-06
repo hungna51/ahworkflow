@@ -1460,7 +1460,7 @@ pub fn WorkflowCanvas(
 
     rsx! {
         div {
-            class: "relative min-h-0 flex-1 overflow-hidden bg-[var(--bg)]",
+            class: "relative min-h-0 flex-1 select-none overflow-hidden bg-[var(--bg)]",
             "data-role": "canvas",
             onmounted: move |e| mounted.set(Some(e.data())),
             onwheel: zoom,
@@ -2787,6 +2787,26 @@ mod tests {
         assert!(!canvas.contains(r#"data-role="inspector""#), "{canvas}");
         assert!(!canvas.contains("<input") && !canvas.contains("<textarea"));
         assert!(h[end..].contains(r#"data-role="inspector""#));
+    }
+
+    #[test]
+    fn the_canvas_text_is_not_selectable_but_the_rule_comes_with_the_app_css() {
+        let (dir, _file) = on_disk(&two_blocks());
+        let h = render(
+            Open,
+            OpenProps {
+                dir: dir.path().to_path_buf(),
+                grid: false,
+                editable: true,
+            },
+        );
+        let at = h.find(r#"data-role="canvas""#).unwrap();
+        let tag = &h[h[..at].rfind("<div").unwrap()..at];
+        assert!(tag.contains("select-none"), "{tag}");
+        let css = include_str!("../../assets/app.css");
+        assert!(css.contains(
+            ".select-none{-webkit-user-select:none;-moz-user-select:none;user-select:none}"
+        ));
     }
 
     #[test]
