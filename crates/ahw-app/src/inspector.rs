@@ -1,0 +1,293 @@
+//! Inspector: the panel right of the canvas (G2 V26). It shows the selected block's name,
+//! description, type and code, and is resized by dragging its left edge.
+
+use ahw_core::model::Block;
+use ahw_core::settings::SettingsStore;
+use dioxus::html::InteractionLocation;
+use dioxus::prelude::*;
+
+use crate::strings::{kind_label, t};
+
+/// The Inspector width stays within these px, whatever `settings.json` says.
+pub const MIN_WIDTH: u32 = 280;
+pub const MAX_WIDTH: u32 = 560;
+/// Arrow keys on the resize handle move it by this many px.
+const KEY_STEP: u32 = 10;
+
+/// The block chosen on the canvas, shared by the canvas and the Inspector.
+#[derive(Clone, Copy)]
+pub struct Selected(pub Signal<Option<String>>);
+
+pub fn clamp_width(w: f64) -> u32 {
+    // Within 280..=560 after the clamp, so the cast cannot lose anything.
+    w.round().clamp(f64::from(MIN_WIDTH), f64::from(MAX_WIDTH)) as u32
+}
+
+/// Remembers the width in `settings.json`, only when it changes something.
+pub fn save_width(store: &SettingsStore, width: u32) {
+    let mut next = store.get();
+    next.inspector_width = width;
+    if next != store.get()
+        && let Err(e) = store.save(next)
+    {
+        // shortcut: printed only, until the notification bell (V33) can show it.
+        eprintln!("settings.json: {e}");
+    }
+}
+
+/// `width` is the saved width; `on_width` gets the new one when a resize ends.
+/// `on_rename` gets (block id, new title).
+#[component]
+pub fn Inspector(
+    block: Option<Block>,
+    width: u32,
+    on_width: EventHandler<u32>,
+    on_rename: EventHandler<(String, String)>,
+) -> Element {
+    let mut live = use_signal(|| clamp_width(f64::from(width)));
+    // Pointer x and width at the start of a drag.
+    let mut drag = use_signal(|| None::<(f64, u32)>);
+    let begin = move |e: PointerEvent| drag.set(Some((e.client_coordinates().x, live())));
+    let moved = move |e: PointerEvent| {
+        if let Some((x0, w0)) = drag() {
+            // The panel is on the right, so moving left widens it.
+            live.set(clamp_width(f64::from(w0) + x0 - e.client_coordinates().x));
+        }
+    };
+    let end = move |_: PointerEvent| {
+        if drag.take().is_some() {
+            on_width.call(live());
+        }
+    };
+    let step = move |e: KeyboardEvent| {
+        let next = match e.key() {
+            Key::ArrowLeft => live() + KEY_STEP,
+            Key::ArrowRight => live().saturating_sub(KEY_STEP),
+            _ => return,
+        };
+        let next = clamp_width(f64::from(next));
+        live.set(next);
+        on_width.call(next);
+    };
+    let w = live();
+    rsx! {
+        aside {
+            class: "relative flex shrink-0 flex-col border-l border-[var(--border-c)] bg-[var(--surface)] text-sm",
+            style: "width:{w}px",
+            "aria-label": t("inspector.label"),
+            "data-role": "inspector",
+            div {
+                class: "absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize hover:bg-[var(--accent-c)]",
+                style: "touch-action:none",
+                role: "separator",
+                tabindex: "0",
+                "aria-orientation": "vertical",
+                "aria-label": t("inspector.resize"),
+                "aria-valuemin": "{MIN_WIDTH}",
+                "aria-valuemax": "{MAX_WIDTH}",
+                "aria-valuenow": "{w}",
+                "data-role": "inspector-resizer",
+                onpointerdown: begin,
+                onkeydown: step,
+            }
+            // While dragging, this covers the page so the pointer cannot leave the drag.
+            if drag().is_some() {
+                div {
+                    class: "fixed inset-0 z-50 cursor-col-resize",
+                    "data-role": "inspector-drag",
+                    onpointermove: moved,
+                    onpointerup: end,
+                    onpointerleave: end,
+                }
+            }
+            div { class: "min-h-0 flex-1 overflow-y-auto",
+                match block {
+                    Some(b) => details(&b, on_rename),
+                    None => rsx! {
+                        p { class: "p-3 text-[var(--text-muted)]", "data-role": "inspector-empty",
+                            {t("inspector.empty")}
+                        }
+                    },
+                }
+            }
+        }
+    }
+}
+
+fn details(b: &Block, on_rename: EventHandler<(String, String)>) -> Element {
+    let (id, old) = (b.id.clone(), b.title.clone());
+    let field = "text-xs font-semibold text-[var(--text-muted)]";
+    let input = "w-full rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1";
+    rsx! {
+        div {
+            key: "{b.id}",
+            class: "flex flex-col gap-3 p-3",
+            "data-role": "inspector-block",
+            label { class: "flex flex-col gap-1",
+                span { class: field, {t("inspector.title")} }
+                input {
+                    class: input,
+                    r#type: "text",
+                    "data-role": "inspector-title",
+                    value: "{b.title}",
+                    placeholder: kind_label(&b.kind),
+                    onchange: move |e| {
+                        let title = e.value().trim().to_owned();
+                        if title != old {
+                            on_rename.call((id.clone(), title));
+                        }
+                    },
+                }
+            }
+            dl { class: "flex flex-col gap-1",
+                dt { class: field, {t("inspector.description")} }
+                if b.description.is_empty() {
+                    dd { class: "text-[var(--text-muted)]", "data-role": "inspector-description",
+                        {t("inspector.no_description")}
+                    }
+                } else {
+                    dd { class: "whitespace-pre-wrap break-words", "data-role": "inspector-description",
+                        {b.description.as_str()}
+                    }
+                }
+            }
+            dl { class: "flex flex-col gap-1",
+                dt { class: field, {t("inspector.kind")} }
+                dd { "data-role": "inspector-kind", {kind_label(&b.kind)} }
+            }
+            label { class: "flex flex-col gap-1",
+                span { class: field, {t("inspector.id")} }
+                input {
+                    class: "w-full rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1 font-mono",
+                    r#type: "text",
+                    readonly: true,
+                    "data-role": "inspector-id",
+                    value: "{b.id}",
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ahw_core::model::Workflow;
+
+    fn block(title: &str, description: &str) -> Block {
+        let wf = Workflow::from_json(&format!(
+            r#"{{"schema_version":1,"blocks":[{{"id":"process-1","kind":"process",
+            "title":"{title}","description":"{description}"}}]}}"#
+        ))
+        .unwrap();
+        wf.blocks[0].clone()
+    }
+
+    #[component]
+    fn Page(block: Option<Block>, width: u32) -> Element {
+        rsx! { Inspector { block, width, on_width: |_| {}, on_rename: |_| {} } }
+    }
+
+    fn html(block: Option<Block>, width: u32) -> String {
+        let mut dom = VirtualDom::new_with_props(Page, PageProps { block, width });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    /// The opening tag of the element carrying `data-role="<role>"`.
+    fn tag<'a>(html: &'a str, role: &str) -> &'a str {
+        let at = html
+            .find(&format!("data-role=\"{role}\""))
+            .unwrap_or_else(|| panic!("no {role}"));
+        let start = html[..at].rfind('<').unwrap();
+        &html[start..at + html[at..].find('>').unwrap()]
+    }
+
+    #[test]
+    fn v26_01_a_selected_block_shows_title_description_type_and_a_read_only_code() {
+        let h = html(Some(block("Gộp ảnh", "Ghép các ảnh")), 360);
+        assert!(tag(&h, "inspector-title").contains("value=\"Gộp ảnh\""));
+        assert!(!tag(&h, "inspector-title").contains("readonly"));
+        assert!(h.contains(">Ghép các ảnh<"), "description");
+        assert!(h.contains(&format!(">{}<", kind_label("process"))), "type");
+        let id = tag(&h, "inspector-id");
+        assert!(id.contains("value=\"process-1\"") && id.contains("readonly"));
+        assert!(!h.contains("data-role=\"inspector-empty\""));
+        for key in [
+            "inspector.title",
+            "inspector.description",
+            "inspector.kind",
+            "inspector.id",
+        ] {
+            assert!(h.contains(t(key)), "{key}");
+        }
+    }
+
+    #[test]
+    fn v26_01_a_block_without_title_or_description_says_so() {
+        let h = html(Some(block("", "")), 360);
+        assert!(tag(&h, "inspector-title").contains("value=\"\""));
+        assert!(
+            tag(&h, "inspector-title")
+                .contains(&format!("placeholder=\"{}\"", kind_label("process")))
+        );
+        assert!(h.contains(t("inspector.no_description")));
+    }
+
+    #[test]
+    fn v26_03_the_width_is_kept_between_280_and_560() {
+        for (asked, want) in [
+            (0.0, 280),
+            (279.4, 280),
+            (280.0, 280),
+            (400.0, 400),
+            (560.0, 560),
+            (561.0, 560),
+            (9999.0, 560),
+        ] {
+            assert_eq!(clamp_width(asked), want, "{asked}");
+        }
+        // A saved width outside the limits is brought back on opening.
+        for (saved, want) in [(100, 280), (360, 360), (9999, 560)] {
+            let h = html(None, saved);
+            assert!(h.contains(&format!("width:{want}px")), "{saved}");
+            assert!(h.contains(&format!("aria-valuenow=\"{want}\"")), "{saved}");
+        }
+        let h = html(None, 360);
+        let handle = tag(&h, "inspector-resizer");
+        assert!(handle.contains("role=\"separator\"") && handle.contains("tabindex=\"0\""));
+        assert!(
+            handle.contains("aria-valuemin=\"280\"") && handle.contains("aria-valuemax=\"560\"")
+        );
+    }
+
+    #[test]
+    fn v26_03_the_width_comes_back_after_the_app_is_reopened() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let (store, _) = SettingsStore::open(&path);
+        assert_eq!(store.get().inspector_width, 360, "default");
+        save_width(&store, 480);
+        let (again, err) = SettingsStore::open(&path);
+        assert!(err.is_none());
+        assert_eq!(again.get().inspector_width, 480);
+        // Saving the same width again writes nothing.
+        let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+        save_width(&again, 480);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            before
+        );
+    }
+
+    #[test]
+    fn v26_04_nothing_selected_shows_the_hint_and_no_fields() {
+        let h = html(None, 360);
+        assert!(tag(&h, "inspector-empty").contains("<p"));
+        assert!(h.contains(t("inspector.empty")));
+        assert!(
+            !h.contains("data-role=\"inspector-title\"")
+                && !h.contains("data-role=\"inspector-id\"")
+        );
+    }
+}

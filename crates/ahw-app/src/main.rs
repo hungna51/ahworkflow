@@ -1,5 +1,6 @@
 mod canvas;
 mod dialogs;
+mod inspector;
 mod instance;
 mod palette;
 mod run;
