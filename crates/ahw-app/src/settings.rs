@@ -1,4 +1,4 @@
-//! The Settings window: page bar on the left, the chosen page on the right.
+//! The Settings page: page bar on the left, the chosen page on the right.
 //! Every change is written at once (no Save button) and has its own Undo.
 
 use std::io;
@@ -7,7 +7,6 @@ use std::sync::Arc;
 use ahw_core::settings::{Settings, SettingsStore, Theme};
 use dioxus::prelude::*;
 
-use crate::shell::{follow_settings, theme_class, theme_name};
 use crate::strings::t;
 
 /// The accent palette: (name stored in `settings.json`, colour on dark, colour on light).
@@ -47,12 +46,12 @@ fn accent_label(name: &str) -> &'static str {
     }
 }
 
-/// The Settings window's undo: the settings before each change, newest last.
+/// The Settings page's undo: the settings before each change, newest last.
 /// Lives in memory only, like the workflow undo.
 #[derive(Default)]
 pub struct History(Vec<Settings>);
 
-/// `base` with the fields the Settings window edits taken from `from`.
+/// `base` with the fields the Settings page edits taken from `from`.
 /// Window size and open tabs belong to the main window and are kept.
 fn with_appearance(mut base: Settings, from: &Settings) -> Settings {
     base.theme = from.theme;
@@ -146,32 +145,27 @@ impl Page {
     }
 }
 
-/// Root of the Settings window's own `VirtualDom`; follows the settings like the main window.
-pub fn settings_app() -> Element {
+/// The Settings page in the main window's workspace. `settings` are the current ones; the
+/// main window follows the store, so a change shows at once.
+#[component]
+pub fn SettingsView(settings: Settings, on_back: EventHandler<()>) -> Element {
     let store = use_context::<Arc<SettingsStore>>();
-    let mut current = use_signal(|| store.get());
     let mut page = use_signal(|| Page::Appearance);
     let mut history = use_signal(History::default);
-    let follow = store.clone();
-    use_hook(move || {
-        spawn(follow_settings(follow.subscribe(), move |s| {
-            current.set(s.clone())
-        }));
-    });
     let changer = store.clone();
     rsx! {
-        style { {crate::APP_CSS} }
         SettingsFrame {
-            settings: current(),
+            settings,
             page: page(),
             can_undo: history.read().can_undo(),
             on_select: move |p| page.set(p),
             on_change: move |edit: Edit| {
-                let mut next = current();
+                let mut next = changer.get();
                 edit.apply(&mut next);
                 report(history.write().change(&changer, &next));
             },
             on_undo: move |_| report(history.write().undo(&store)),
+            on_back,
         }
     }
 }
@@ -184,15 +178,21 @@ pub fn SettingsFrame(
     on_select: EventHandler<Page>,
     on_change: EventHandler<Edit>,
     on_undo: EventHandler<()>,
+    on_back: EventHandler<()>,
 ) -> Element {
-    let theme = settings.theme;
-    let accent = accent_style(theme, &settings.accent);
     rsx! {
-        div { "data-theme": theme_name(theme), class: theme_class(theme), style: accent,
-        div { class: "flex h-screen w-screen overflow-hidden bg-[var(--bg)] text-[var(--text)]",
+        // Sized by the workspace it sits in; the theme comes from the main window's frame.
+        div { class: "flex min-h-0 flex-1 overflow-hidden", "data-role": "settings",
             nav {
                 class: "w-56 shrink-0 border-r border-[var(--border-c)] bg-[var(--sidebar)] p-3 text-sm",
                 "aria-label": t("settings.pages"),
+                button {
+                    class: "mb-2 w-full truncate rounded px-2 py-1 text-left text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
+                    r#type: "button",
+                    "data-role": "settings-back",
+                    onclick: move |_| on_back.call(()),
+                    {t("settings.back")}
+                }
                 ul { class: "mt-1 space-y-0.5",
                     for p in Page::ALL {
                         li { key: "{p.id()}",
@@ -229,7 +229,6 @@ pub fn SettingsFrame(
                     Page::Storage => rsx! { StoragePage {} },
                 }
             }
-        }
         }
     }
 }
@@ -310,6 +309,9 @@ mod tests {
 
     use ahw_core::settings::load_settings;
 
+    use crate::shell::{Shell, follow_settings};
+    use crate::state::View;
+
     // Event handlers can only be built inside a runtime, so the frame renders under a VirtualDom.
     #[component]
     fn Frame(page: Page, settings: Settings, can_undo: bool) -> Element {
@@ -321,8 +323,110 @@ mod tests {
                 on_select: |_| {},
                 on_change: |_| {},
                 on_undo: |_| {},
+                on_back: |_| {},
             }
         }
+    }
+
+    /// The main window frame showing the Settings page, as the app renders it.
+    #[component]
+    fn InShell(settings: Settings) -> Element {
+        rsx! {
+            Shell { theme: settings.theme, accent: settings.accent.clone(), view: View::Settings,
+                settings: rsx! { Frame { page: Page::Appearance, settings, can_undo: false } },
+                "canvas"
+            }
+        }
+    }
+
+    fn in_shell(settings: Settings) -> String {
+        let mut dom = VirtualDom::new_with_props(InShell, InShellProps { settings });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    #[test]
+    fn s03_settings_page_has_a_named_back_button() {
+        for page in Page::ALL {
+            let h = html(page);
+            assert!(tag(&h, "settings-back").starts_with("<button"));
+            assert!(h.contains(&format!(">{}</button>", t("settings.back"))));
+        }
+    }
+
+    #[test]
+    fn s07_theme_change_on_the_page_switches_the_frame_data_theme_at_once() {
+        let (_dir, store) = store();
+        let rx = store.subscribe();
+        let mut seen = Vec::new();
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let change = async {
+                    let mut history = History::default();
+                    for th in [Theme::Light, Theme::Dark, Theme::Light] {
+                        history
+                            .change(&store, &edited(&store, Edit::Theme(th)))
+                            .unwrap();
+                    }
+                    drop(store);
+                };
+                tokio::join!(follow_settings(rx, |s| seen.push(s.clone())), change);
+            });
+        // A watch keeps only the newest value, so the middle steps may be skipped.
+        assert_eq!(seen.first().unwrap().theme, Theme::Dark);
+        assert_eq!(seen.last().unwrap().theme, Theme::Light);
+        for s in seen {
+            let h = in_shell(s.clone());
+            let name = crate::shell::theme_name(s.theme);
+            // The outermost element is the frame, and the page is inside it.
+            assert!(h.starts_with(&format!("<div data-theme=\"{name}\"")), "{h}");
+            assert!(h.contains("data-role=\"settings-page-appearance\""));
+            assert_eq!(h.matches("data-theme=").count(), 1, "page has no own theme");
+        }
+    }
+
+    #[test]
+    fn s08_there_is_no_separate_settings_window_left() {
+        let sources = [
+            include_str!("main.rs"),
+            include_str!("window.rs"),
+            include_str!("settings.rs"),
+            include_str!("shell.rs"),
+        ];
+        // Built from parts so this test does not find itself.
+        let gone = [
+            ["fn settings", "_app"].concat(),
+            ["struct Win", "dows"].concat(),
+            ["trait Window", "Host"].concat(),
+            ["Window", "Host"].concat(),
+            ["settings", "_window()"].concat(),
+            ["new", "_window("].concat(),
+        ];
+        for src in sources {
+            for word in &gone {
+                assert!(!src.contains(word.as_str()), "{word} is still in the code");
+            }
+        }
+    }
+
+    #[test]
+    fn s09_embedded_page_has_no_screen_size_or_pixel_height() {
+        for page in Page::ALL {
+            let h = html(page);
+            for bad in ["h-screen", "w-screen", "h-[", "height:"] {
+                assert!(!h.contains(bad), "{bad} in the Settings page");
+            }
+            let root = tag(&h, "settings");
+            assert!(root.contains("flex-1") && root.contains("min-h-0"));
+        }
+    }
+
+    #[test]
+    fn s10_new_strings_are_vietnamese_in_strings_rs() {
+        assert_eq!(t("settings.title"), "Cài đặt");
+        assert_eq!(t("settings.back"), "Quay lại Workflow");
     }
 
     fn render(page: Page, settings: Settings, can_undo: bool) -> String {
