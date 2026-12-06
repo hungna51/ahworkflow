@@ -1,0 +1,14 @@
+a11y::tests::v39_05_reduced_motion_turns_animation_and_transition_off ... ok
+a11y::tests::v39_03_focus_visible_draws_an_outline_of_3_to_1_in_both_themes ... ok
+a11y::tests::v39_04_main_and_muted_text_reach_4_5_to_1_in_both_themes ... ok
+bell::tests::v39_01_every_control_of_the_open_bell_has_a_name ... ok
+a11y::tests::v39_02_tab_order_of_the_main_window_follows_reading_order ... ok
+a11y::tests::v39_06_blocks_and_wires_have_descriptive_labels ... ok
+a11y::tests::v39_01_every_control_of_the_main_window_has_a_name ... ok
+config_form::tests::v39_01_every_kind_of_config_control_has_a_name ... ok
+dialogs::tests::v39_01_every_control_of_every_dialog_has_a_name ... ok
+inspector::tests::v39_01_every_control_of_the_inspector_has_a_name ... ok
+manual::tests::v39_01_every_control_of_the_manual_input_has_a_name ... ok
+settings::tests::v39_01_every_control_of_every_settings_page_has_a_name ... ok
+job_view::tests::v39_01_every_control_of_the_job_view_has_a_name ... ok
+status::tests::v39_01_every_control_of_the_status_tab_has_a_name ... ok
