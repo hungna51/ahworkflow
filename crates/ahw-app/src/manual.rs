@@ -236,6 +236,28 @@ mod tests {
         assert_eq!(text_of(dir.path(), &jobs[0]), json!("ghi chú"));
     }
 
+    #[test]
+    fn v32_qa_text_alone_makes_one_job_in_all_mode_too() {
+        let (dir, host, _regs) = setup("all");
+        let jobs = create_jobs(&host, "a", "đơn 2", &[]).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(queued(dir.path()), jobs);
+        assert_eq!(text_of(dir.path(), &jobs[0]), json!("đơn 2"));
+    }
+
+    #[test]
+    fn v32_qa_files_without_text_make_jobs_with_no_text_input() {
+        let src = tempfile::tempdir().unwrap();
+        let files = three_files(src.path());
+        let (dir, host, _regs) = setup("each");
+        let jobs = create_jobs(&host, "a", "  ", &files).unwrap();
+        assert_eq!(jobs.len(), 3);
+        for job in &jobs {
+            assert_eq!(files_of(dir.path(), job), 1);
+            assert!(!inbox(dir.path(), job).join("text").exists(), "{job}");
+        }
+    }
+
     #[component]
     fn Form() -> Element {
         rsx! { ManualInput { block: "a" } }
