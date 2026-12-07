@@ -1,6 +1,6 @@
 # Spec G2c: Màn Workflow giống giao diện mẫu
 
-Trạng thái: **bước 1 xong, chờ PO duyệt và trả lời câu hỏi (bước 2)**. Nguồn: bước 9 của G2, PO ngày 2026-12-07: "còn khác xa bản mẫu". Mẫu: `docs/prototype/ohta_teams_rust_preview.html`, mục `view-workflow`.
+Trạng thái: **bước 1 và 2 xong** (PO chốt Q1 đến Q5 ngày 2026-12-07). Tiếp theo: bước 3 (plan) và bước 4 (checklist) cho **bước nhỏ 1: thanh bên**; các bước nhỏ còn lại viết sau khi PO duyệt ảnh của bước 1. Nguồn: bước 9 của G2, PO ngày 2026-12-07: "còn khác xa bản mẫu". Mẫu: `docs/prototype/ohta_teams_rust_preview.html`, mục `view-workflow`.
 
 ## Mục tiêu
 Màn Workflow của app nhìn giống màn Workflow của mẫu ở cả hai theme: màu, cỡ chữ, cỡ khối, thanh bên, thanh công cụ. Không đổi hành vi, không thêm tính năng.
@@ -27,9 +27,12 @@ Màn khác (Đơn hàng, Plugin, Thử nhanh, Mẫu vẽ), nút chưa có chức
 - **Q1.** Mức giống: giống mắt nhìn (màu, cỡ, bố cục) và bỏ qua hiệu ứng phụ (đổ bóng, chuyển động) có được không?
 - **Q2.** Thứ tự sáu bước như trên có đúng ý không?
 - **Q4 (PO chốt 2026-12-07: làm luôn nút Thu gọn).** Nút Thu gọn ở cuối thanh bên: bấm thì thanh bên co thành cột chỉ có biểu tượng (có tên truy cập và gợi ý khi rê chuột), bấm lại thì mở rộng. Thu gọn không đổi trang đang mở. Đề xuất: trạng thái thu gọn chỉ giữ trong lúc app đang chạy, không lưu vào cài đặt (không đổi cấu trúc settings). Đơn hàng, Plugin, ô chọn dự án và tên người dùng của ảnh mẫu vẫn không vẽ vì chưa có chức năng. Có đúng không?
-- **Q5 (PO nêu 2026-12-07).** Thanh bên không hiện danh sách workflow nữa (mau, test, nút sửa, xóa, "+ Tạo workflow", "Nhập từ thư mục"), vì tên workflow đã có ở thanh tab. Việc tạo, nhập, đổi tên, xóa vẫn phải làm được, nên cần chỗ mới. Đề xuất: nút **+** ở cuối thanh tab mở một menu nhỏ gồm danh sách workflow (bấm để mở thành tab), "Tạo workflow", "Nhập từ thư mục"; đổi tên và xóa làm trong menu chuột phải hoặc nút ⋯ của tab. Test khóa của G2 về danh sách ở thanh bên cần PO cho phép sửa. Có đúng không?
-- **Q3.** Mỗi bước dừng lại chờ PO duyệt ảnh chụp rồi mới làm bước sau, đúng không?
+- **Q5 (PO nêu 2026-12-07).** Thanh bên không hiện danh sách workflow nữa (mau, test, nút sửa, xóa, "+ Tạo workflow", "Nhập từ thư mục"), vì tên workflow đã có ở thanh tab. Việc tạo, nhập, đổi tên, xóa vẫn phải làm được, nên cần chỗ mới. Đề xuất: nút **+** ở cuối thanh tab mở một menu nhỏ gồm danh sách workflow (bấm để mở thành tab), "Tạo workflow", "Nhập từ thư mục"; đổi tên và xóa làm trong menu chuột phải hoặc nút ⋯ của tab. Test khóa của G2 về danh sách ở thanh bên cần PO cho phép sửa. - **Q3.** Mỗi bước dừng lại chờ PO duyệt ảnh chụp rồi mới làm bước sau, đúng không?
 
 ## Tiêu chí nghiệm thu (nháp)
 - Mỗi bước có ảnh chụp app thật ở theme tối, theme sáng và cửa sổ nhỏ nhất (1000 x 640), PO duyệt từng ảnh.
 - Test khóa của G2 không bị sửa; mọi class màu dùng biến của giao diện, không màu cứng.
+
+## Quyết định của PO (bước 2, chốt 2026-12-07)
+Q1 đến Q5 đều theo đề xuất ở trên (PO: "Đồng ý"; Q3 chính là yêu cầu của PO "từng bước một, chụp ảnh lại để tôi kiểm tra"; Q4 PO yêu cầu "làm luôn nút Thu gọn").
+- **Test khóa được phép sửa (2026-12-07):** `v17_01_the_left_bar_lists_every_catalog_workflow` và `v18_the_left_bar_offers_create_import_and_per_workflow_rename_delete` trong `crates/ahw-app/src/tabs.rs`, đổi thành "danh sách, tạo, nhập, đổi tên, xóa nằm ở menu của nút + trên thanh tab"; `v16_03`/S-01 của thanh bên đổi cho khớp (có Workflow, Cài đặt, nút Thu gọn). Không sửa test khóa nào khác.
