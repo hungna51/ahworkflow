@@ -13,6 +13,7 @@ Màn Workflow của app nhìn giống màn Workflow của mẫu ở cả hai the
 ## Cách làm theo từng bước (PO yêu cầu)
 Mỗi bước chỉ đổi một vùng, rồi chụp màn hình app thật, PO kiểm tra bằng mắt rồi mới sang bước sau.
 1. **Thanh bên trái (PO chọn làm đầu tiên, ảnh mẫu ngày 2026-12-07):** logo AHWorkflow ở đầu thanh, mục Workflow có biểu tượng và vạch xanh khi đang chọn, mục Cài đặt ở cuối thanh theo mẫu của Plugin, nút Thu gọn co thanh về cột biểu tượng, chữ và khoảng cách như mẫu, hai theme.
+   Thanh bên không còn danh sách workflow và các nút Tạo, Nhập, sửa, xóa (xem Q5).
 2. **Khung và màu:** nền, thanh tiêu đề, viền, màu chữ theo biến của mẫu ở hai theme.
 3. **Khối trên canvas:** rộng 228, tên, mô tả, cổng, công tắc đúng cỡ như mẫu.
 4. **Dây và cổng:** nét dây, màu theo kiểu, cổng.
@@ -26,6 +27,7 @@ Màn khác (Đơn hàng, Plugin, Thử nhanh, Mẫu vẽ), nút chưa có chức
 - **Q1.** Mức giống: giống mắt nhìn (màu, cỡ, bố cục) và bỏ qua hiệu ứng phụ (đổ bóng, chuyển động) có được không?
 - **Q2.** Thứ tự sáu bước như trên có đúng ý không?
 - **Q4 (PO chốt 2026-12-07: làm luôn nút Thu gọn).** Nút Thu gọn ở cuối thanh bên: bấm thì thanh bên co thành cột chỉ có biểu tượng (có tên truy cập và gợi ý khi rê chuột), bấm lại thì mở rộng. Thu gọn không đổi trang đang mở. Đề xuất: trạng thái thu gọn chỉ giữ trong lúc app đang chạy, không lưu vào cài đặt (không đổi cấu trúc settings). Đơn hàng, Plugin, ô chọn dự án và tên người dùng của ảnh mẫu vẫn không vẽ vì chưa có chức năng. Có đúng không?
+- **Q5 (PO nêu 2026-12-07).** Thanh bên không hiện danh sách workflow nữa (mau, test, nút sửa, xóa, "+ Tạo workflow", "Nhập từ thư mục"), vì tên workflow đã có ở thanh tab. Việc tạo, nhập, đổi tên, xóa vẫn phải làm được, nên cần chỗ mới. Đề xuất: nút **+** ở cuối thanh tab mở một menu nhỏ gồm danh sách workflow (bấm để mở thành tab), "Tạo workflow", "Nhập từ thư mục"; đổi tên và xóa làm trong menu chuột phải hoặc nút ⋯ của tab. Test khóa của G2 về danh sách ở thanh bên cần PO cho phép sửa. Có đúng không?
 - **Q3.** Mỗi bước dừng lại chờ PO duyệt ảnh chụp rồi mới làm bước sau, đúng không?
 
 ## Tiêu chí nghiệm thu (nháp)
