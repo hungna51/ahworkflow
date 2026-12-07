@@ -1,6 +1,6 @@
 # Spec G2c: Màn Workflow giống giao diện mẫu
 
-Trạng thái: **bước 1 và 2 xong** (PO chốt Q1 đến Q5 ngày 2026-12-07). Tiếp theo: bước 3 (plan) và bước 4 (checklist) cho **bước nhỏ 1: thanh bên**; các bước nhỏ còn lại viết sau khi PO duyệt ảnh của bước 1. Nguồn: bước 9 của G2, PO ngày 2026-12-07: "còn khác xa bản mẫu". Mẫu: `docs/prototype/ohta_teams_rust_preview.html`, mục `view-workflow`.
+Trạng thái: **bước 7 xong** (`tests.md` duyệt 2026-12-07). Tiếp theo: bước 8, robot làm bước nhỏ 1 (thanh bên) theo thẻ trên board. Nguồn: bước 9 của G2 (PO so với giao diện mẫu).
 
 ## Mục tiêu
 Màn Workflow của app nhìn giống màn Workflow của mẫu ở cả hai theme: màu, cỡ chữ, cỡ khối, thanh bên, thanh công cụ. Không đổi hành vi, không thêm tính năng.

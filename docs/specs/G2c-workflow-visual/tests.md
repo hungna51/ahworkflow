@@ -1,6 +1,6 @@
 # Tests G2c, bước nhỏ 1: thanh bên (bước 7, QA duyệt rồi khóa)
 
-Trạng thái: **nháp, chờ QA duyệt**. Test viết ở `crates/ahw-app/src/shell.rs` và `tabs.rs`; `tools/check-ui.mjs` cho phần CSS.
+Trạng thái: **đã duyệt và khóa (QA, 2026-12-07)**. Robot viết test code T-01…T-10 từ bảng này trước, rồi mới viết code; không sửa bảng này. Test viết ở `crates/ahw-app/src/shell.rs` và `tabs.rs`; `tools/check-ui.mjs` cho phần CSS.
 
 | Mã | Test |
 |----|------|
