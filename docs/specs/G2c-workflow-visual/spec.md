@@ -1,0 +1,31 @@
+# Spec G2c: Màn Workflow giống giao diện mẫu
+
+Trạng thái: **bước 1 xong, chờ PO duyệt và trả lời câu hỏi (bước 2)**. Nguồn: bước 9 của G2, PO ngày 2026-12-07: "còn khác xa bản mẫu". Mẫu: `docs/prototype/ohta_teams_rust_preview.html`, mục `view-workflow`.
+
+## Mục tiêu
+Màn Workflow của app nhìn giống màn Workflow của mẫu ở cả hai theme: màu, cỡ chữ, cỡ khối, thanh bên, thanh công cụ. Không đổi hành vi, không thêm tính năng.
+
+## Hiện trạng (chụp ảnh app ngày 2026-12-07, theme sáng, cửa sổ 1280 x 800)
+- Khối trên canvas có chữ tên rất to, bị cắt ("...ôi thư ..."), công tắc xanh lớn; khối trong mẫu rộng 228 px, chữ nhỏ.
+- Thanh bên, thanh tab, thanh công cụ, bảng khối trông như danh sách thô, chưa có bố cục của mẫu.
+- Thanh tiêu đề trắng trơn, chưa có phong cách của mẫu.
+
+## Cách làm theo từng bước (PO yêu cầu)
+Mỗi bước chỉ đổi một vùng, rồi chụp màn hình app thật, PO kiểm tra bằng mắt rồi mới sang bước sau.
+1. **Khung và màu:** nền, thanh tiêu đề, thanh bên, viền, màu chữ theo biến của mẫu ở hai theme.
+2. **Khối trên canvas:** rộng 228, tên, mô tả, cổng, công tắc đúng cỡ như mẫu.
+3. **Dây và cổng:** nét dây, màu theo kiểu, cổng.
+4. **Bảng khối và thanh công cụ:** nhóm khối, nút Chạy, Dừng, Qua 1 nhịp, Hoàn tác, Xếp gọn.
+5. **Tab và Inspector:** thanh tab, ô cấu hình bên phải.
+
+## Ngoài phạm vi
+Màn khác (Đơn hàng, Plugin, Thử nhanh, Mẫu vẽ), nút chưa có chức năng của mẫu, đổi hành vi.
+
+## Câu hỏi cho PO (bước 2)
+- **Q1.** Mức giống: giống mắt nhìn (màu, cỡ, bố cục) và bỏ qua hiệu ứng phụ (đổ bóng, chuyển động) có được không?
+- **Q2.** Thứ tự năm bước như trên có đúng ý không?
+- **Q3.** Mỗi bước dừng lại chờ PO duyệt ảnh chụp rồi mới làm bước sau, đúng không?
+
+## Tiêu chí nghiệm thu (nháp)
+- Mỗi bước có ảnh chụp app thật ở theme tối, theme sáng và cửa sổ nhỏ nhất (1000 x 640), PO duyệt từng ảnh.
+- Test khóa của G2 không bị sửa; mọi class màu dùng biến của giao diện, không màu cứng.
