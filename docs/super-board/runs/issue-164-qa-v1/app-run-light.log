@@ -1,0 +1,81 @@
+theme=light window=40,40,1016,699
+theme=light
+--- 1. empty state, bar open
+open: workflowBtn w=207 x=56 | collapseBtn w=207 name=Thu gọn | settingsBtn w= | nav width ~ 224
+buttons in bar: Thông báo ; Workflow ; Workflow ; Cài đặt ; Cài đặt ; Thu gọn ; Thu gọn ; Tạo workflow ; Nhập từ thư mục
+fake items count: 0
+--- 2. create Alpha from the empty state
+invoked ^Tạo workflow$
+set Alpha
+invoked ^Tạo$
+--- 3. + menu
+clicked ^Thêm workflow$
+Thông báo ; Workflow ; Workflow ; Cài đặt ; Cài đặt ; Thu gọn ; Thu gọn ; Tùy chọn tab Alpha ; Đóng tab Alpha ; Thêm workflow ; + Tạo workflow ; Nhập từ thư mục ; Alpha ; Alpha ; Chạy luồng ; Dừng ; Qua 1 nhịp ; Theo dõi thư mục ; Đầu vào ; Xử lý ; Rẽ nhánh ; Gộp ; Tách ; Ghi file ; Hoàn tác ; Làm lại ; Căn vừa khung ; Xếp gọn ; Ẩn hoạt động
++ Tạo workflow: x=377 y=179 w=183 h=28
+Nhập từ thư mục: x=377 y=207 w=183 h=28
+--- 3b. Esc closes the menu
+after Esc: False
+--- 3c. outside click closes the menu
+clicked ^Thêm workflow$
+menu open: True
+after outside click: False
+--- 3d. create Beta from the + menu
+clicked ^Thêm workflow$
+invoked ^\+ Tạo workflow$
+dialog: True
+set Beta
+invoked ^Tạo$
+tabs: Thông báo ; Workflow ; Workflow ; Cài đặt ; Cài đặt ; Thu gọn ; Thu gọn ; Tùy chọn tab Alpha ; Đóng tab Alpha ; Tùy chọn tab Beta ; Đóng tab Beta ; Thêm workflow ; Chạy luồng ; Dừng ; Qua 1 nhịp ; Theo dõi thư mục ; Đầu vào ; Xử lý ; Rẽ nhánh ; Gộp ; Tách ; Ghi file ; Hoàn tác ; Làm lại ; Căn vừa khung ; Xếp gọn ; Ẩn hoạt động
+--- 3e. pick Alpha in the + menu opens/keeps one tab
+clicked ^Thêm workflow$
+Thông báo ; Workflow ; Workflow ; Cài đặt ; Cài đặt ; Thu gọn ; Thu gọn ; Tùy chọn tab Alpha ; Đóng tab Alpha ; Tùy chọn tab Beta ; Đóng tab Beta ; Thêm workflow ; + Tạo workflow ; Nhập từ thư mục ; Alpha ; Alpha ; Beta ; Beta ; Chạy luồng ; Dừng ; Qua 1 nhịp ; Theo dõi thư mục ; Đầu vào ; Xử lý ; Rẽ nhánh ; Gộp ; Tách ; Ghi file ; Hoàn tác ; Làm lại ; Căn vừa khung ; Xếp gọn ; Ẩn hoạt động
+clicked ^Alpha$
+tabs after pick: Tùy chọn tab Alpha ; Tùy chọn tab Beta
+--- 4. tab menu
+clicked ^Tùy chọn tab Beta$
+Thông báo ; Workflow ; Workflow ; Cài đặt ; Cài đặt ; Thu gọn ; Thu gọn ; Tùy chọn tab Alpha ; Đóng tab Alpha ; Tùy chọn tab Beta ; Đóng tab Beta ; Đổi tên Beta ; Xóa Beta ; Thêm workflow ; Chạy luồng ; Dừng ; Qua 1 nhịp ; Theo dõi thư mục ; Đầu vào ; Xử lý ; Rẽ nhánh ; Gộp ; Tách ; Ghi file ; Hoàn tác ; Làm lại ; Căn vừa khung ; Xếp gọn ; Ẩn hoạt động
+Đổi tên Beta: x=377 y=179 w=119 h=28
+Xóa Beta: x=377 y=207 w=119 h=28
+after Esc tab menu open: False
+clicked ^Tùy chọn tab Beta$
+invoked ^Đổi tên
+rename dialog: Đổi tên workflow
+invoked ^Hủy$
+clicked ^Tùy chọn tab Beta$
+invoked ^Xóa
+delete dialog: Xóa workflow;Xóa workflow;Xóa workflow;Beta;? Cả thư mục (hàng đợi, dữ liệu job) sẽ được chuyển vào Thùng rác.
+invoked ^Hủy$
+tabs still: Tùy chọn tab Alpha ; Tùy chọn tab Beta
+--- 5. collapse
+clicked ^Thu gọn$
+folded: workflowBtn w=39 x=56 | collapseBtn w=39 name=Mở rộng | settingsBtn w= | nav width ~ 56
+names folded: Thông báo ; Workflow ; Cài đặt ; Mở rộng ; Tùy chọn tab Alpha ; Đóng tab Alpha ; Tùy chọn tab Beta ; Đóng tab Beta ; Thêm workflow ; Chạy luồng ; Dừng ; Qua 1 nhịp ; Theo dõi thư mục ; Đầu vào ; Xử lý ; Rẽ nhánh ; Gộp ; Tách ; Ghi file ; Hoàn tác ; Làm lại ; Căn vừa khung ; Xếp gọn ; Ẩn hoạt động
+labels folded: Workflow ; Cài đặt ; Mở rộng
+tab still there: True
+clicked ^Mở
+reopened: workflowBtn w=207 x=56 | collapseBtn w=207 name=Thu gọn | settingsBtn w= | nav width ~ 224
+--- 6. settings + collapse keeps page
+invoked ^Cài đặt$
+settings page controls: Thông báo ; Workflow ; Cài đặt ; Thu gọn ; Quay lại Workflow ; Giao diện ; Lưu trữ ; Hoàn tác ; Tối ; Sáng ; Xanh dương ; Xanh ngọc ; Chàm ; Tím ; Hồng
+clicked ^Thu gọn$
+folded on settings: workflowBtn w=39 x=56 | collapseBtn w=39 name=Mở rộng | settingsBtn w= | nav width ~ 56
+clicked ^Mở
+invoked ^Workflow$
+back to workflow, tab bar: True
+--- 7. settings.json after collapse
+{
+  "theme": "light",
+  "accent": "blue",
+  "grid": true,
+  "window": {
+    "x": 40,
+    "y": 40,
+    "width": 1000,
+    "height": 640
+  },
+  "open_tabs": [
+    "Alpha",
+    "Beta"
+  ],
+  "inspector_width": 360
+}

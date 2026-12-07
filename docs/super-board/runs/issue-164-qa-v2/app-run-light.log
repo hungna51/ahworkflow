@@ -1,0 +1,10 @@
+theme=light client=1000x640 at 48,91 workflows=25
++ button y=141
++ button y after open=141 (page did not shift: True)
+menu entries found=50 lowest bottom=992 window bottom=731
+shot light-1000x640-add-menu-25-workflows.png
+after wheel: + button y=141; last entry y=525 bottom=553 (client y=434) inside window=True
+shot light-1000x640-add-menu-25-workflows-scrolled.png
+clicked last entry; tab opened: True
+shot light-1000x640-last-workflow-opened.png
+done
