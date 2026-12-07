@@ -1,6 +1,6 @@
 # Plan G2c, bước nhỏ 1: thanh bên
 
-Trạng thái: nháp, chờ Tech lead duyệt (bước 3). Làm theo `spec.md` mục "Cách làm", bước 1 và Q4, Q5. Không đổi engine, không đổi cấu trúc settings.
+Trạng thái: **đã duyệt** (Tech lead, 2026-12-07). Làm theo `spec.md` mục "Cách làm", bước 1 và Q4, Q5. Không đổi engine, không đổi cấu trúc settings.
 
 ## Cách làm
 1. **Thanh bên** (`shell.rs`): bỏ phần `sidebar` (danh sách workflow) khỏi `Shell`; thanh bên chỉ còn logo ở đầu, mục Workflow (biểu tượng, vạch xanh khi đang chọn), mục Cài đặt ở cuối, nút Thu gọn dưới cùng. Màu và khoảng cách theo biến của mẫu (`--sidebar`, `--border-c`, `--text`); nền thanh bên khác nền vùng làm việc như mẫu.
