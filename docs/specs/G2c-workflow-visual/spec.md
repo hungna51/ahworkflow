@@ -12,7 +12,7 @@ Màn Workflow của app nhìn giống màn Workflow của mẫu ở cả hai the
 
 ## Cách làm theo từng bước (PO yêu cầu)
 Mỗi bước chỉ đổi một vùng, rồi chụp màn hình app thật, PO kiểm tra bằng mắt rồi mới sang bước sau.
-1. **Thanh bên trái (PO chọn làm đầu tiên, ảnh mẫu ngày 2026-12-07):** logo AHWorkflow ở đầu thanh, mục Workflow có biểu tượng và vạch xanh khi đang chọn, mục Cài đặt ở cuối thanh theo mẫu của Plugin, chữ và khoảng cách như mẫu, hai theme.
+1. **Thanh bên trái (PO chọn làm đầu tiên, ảnh mẫu ngày 2026-12-07):** logo AHWorkflow ở đầu thanh, mục Workflow có biểu tượng và vạch xanh khi đang chọn, mục Cài đặt ở cuối thanh theo mẫu của Plugin, nút Thu gọn co thanh về cột biểu tượng, chữ và khoảng cách như mẫu, hai theme.
 2. **Khung và màu:** nền, thanh tiêu đề, viền, màu chữ theo biến của mẫu ở hai theme.
 3. **Khối trên canvas:** rộng 228, tên, mô tả, cổng, công tắc đúng cỡ như mẫu.
 4. **Dây và cổng:** nét dây, màu theo kiểu, cổng.
@@ -25,7 +25,7 @@ Màn khác (Đơn hàng, Plugin, Thử nhanh, Mẫu vẽ), nút chưa có chức
 ## Câu hỏi cho PO (bước 2)
 - **Q1.** Mức giống: giống mắt nhìn (màu, cỡ, bố cục) và bỏ qua hiệu ứng phụ (đổ bóng, chuyển động) có được không?
 - **Q2.** Thứ tự sáu bước như trên có đúng ý không?
-- **Q4.** Ảnh mẫu thanh bên có phần chưa có chức năng trong app: mục Đơn hàng và Plugin (G5), chọn dự án ở đầu thanh, tên người dùng "Hùng Nguyễn", nút Thu gọn. Theo quy tắc "không có nút giả", đề nghị bước 1 chỉ làm giống về hình dáng cho phần có chức năng (logo, Workflow, Cài đặt) và **không** vẽ các phần trên; nút Thu gọn làm khi có chức năng thật (thu thanh bên về biểu tượng). Có đúng không?
+- **Q4 (PO chốt 2026-12-07: làm luôn nút Thu gọn).** Nút Thu gọn ở cuối thanh bên: bấm thì thanh bên co thành cột chỉ có biểu tượng (có tên truy cập và gợi ý khi rê chuột), bấm lại thì mở rộng. Thu gọn không đổi trang đang mở. Đề xuất: trạng thái thu gọn chỉ giữ trong lúc app đang chạy, không lưu vào cài đặt (không đổi cấu trúc settings). Đơn hàng, Plugin, ô chọn dự án và tên người dùng của ảnh mẫu vẫn không vẽ vì chưa có chức năng. Có đúng không?
 - **Q3.** Mỗi bước dừng lại chờ PO duyệt ảnh chụp rồi mới làm bước sau, đúng không?
 
 ## Tiêu chí nghiệm thu (nháp)
