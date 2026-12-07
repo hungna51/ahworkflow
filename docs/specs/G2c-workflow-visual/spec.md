@@ -20,6 +20,9 @@ Mỗi bước chỉ đổi một vùng, rồi chụp màn hình app thật, PO k
 5. **Bảng khối và thanh công cụ:** nhóm khối, nút Chạy, Dừng, Qua 1 nhịp, Hoàn tác, Xếp gọn.
 6. **Tab và Inspector:** thanh tab, ô cấu hình bên phải.
 
+## Ảnh chuẩn và cách tự kiểm (PO yêu cầu 2026-12-07)
+Ảnh chuẩn nằm ở `docs/prototype/screens/`: `workflow-toan-man-hinh.png` (cả màn Workflow của mẫu, theme tối) và `thanh-ben.png` (thanh bên). Mỗi bước nhỏ làm xong thì robot: (1) chụp app thật, (2) mở ảnh chuẩn đặt cạnh ảnh chụp, so đúng vùng vừa làm, (3) chưa giống thì làm lại rồi chụp lại, (4) báo PO rõ phần nào còn lệch, rồi mới đưa ảnh cho PO duyệt. Ảnh chụp lưu ở `docs/specs/G2c-workflow-visual/shots/`.
+
 ## Ngoài phạm vi
 Màn khác (Đơn hàng, Plugin, Thử nhanh, Mẫu vẽ), nút chưa có chức năng của mẫu, đổi hành vi.
 
