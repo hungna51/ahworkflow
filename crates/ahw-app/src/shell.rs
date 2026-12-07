@@ -36,6 +36,74 @@ pub async fn follow_settings(mut rx: watch::Receiver<Settings>, mut on: impl FnM
     }
 }
 
+/// Keeps an icon from shrinking inside a button.
+const ICON: &str = "shrink-0";
+
+/// A thin line icon from 24 x 24 paths; `currentColor` so it follows the theme.
+fn icon(paths: Element) -> Element {
+    rsx! {
+        svg {
+            class: ICON,
+            width: "16",
+            height: "16",
+            view_box: "0 0 24 24",
+            fill: "none",
+            stroke: "currentColor",
+            stroke_width: "2",
+            stroke_linecap: "round",
+            stroke_linejoin: "round",
+            "aria-hidden": "true",
+            {paths}
+        }
+    }
+}
+
+/// One entry of the left bar. Folded, only the icon shows, and the name moves to
+/// `aria-label` and `title`.
+#[component]
+fn NavButton(
+    role: &'static str,
+    label: &'static str,
+    #[props(default)] current: bool,
+    #[props(default)] collapsed: bool,
+    expanded: Option<bool>,
+    onclick: EventHandler<()>,
+    children: Element,
+) -> Element {
+    let class = format!(
+        "relative flex w-full items-center rounded border px-2 py-1 {} {}",
+        if current {
+            "border-[var(--border-c)] bg-[var(--hover-bg)] font-semibold text-[var(--text)]"
+        } else {
+            "border-transparent text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]"
+        },
+        if collapsed { "justify-center" } else { "gap-2" },
+    );
+    rsx! {
+        button {
+            class,
+            r#type: "button",
+            "aria-label": label,
+            title: collapsed.then_some(label),
+            "aria-current": current.then_some("page"),
+            "aria-expanded": expanded.map(|e| e.to_string()),
+            "data-role": role,
+            onclick: move |_| onclick.call(()),
+            if current {
+                span {
+                    class: "absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded bg-[var(--accent-c)]",
+                    "data-role": "nav-mark",
+                    "aria-hidden": "true",
+                }
+            }
+            {children}
+            if !collapsed {
+                span { class: "truncate", {label} }
+            }
+        }
+    }
+}
+
 #[component]
 pub fn Shell(
     theme: Theme,
@@ -43,9 +111,15 @@ pub fn Shell(
     #[props(default)] bell: Bell,
     on_bell: Option<EventHandler<usize>>,
     on_read_all: Option<EventHandler<()>>,
+    /// Extra content under the Workflow item. The app passes none: the workflows are in the
+    /// tab bar's + menu (G2c).
     sidebar: Option<Element>,
     #[props(default)] view: View,
     on_view: Option<EventHandler<View>>,
+    /// True when the left bar is folded to its icon column; the app keeps it while it runs.
+    #[props(default)]
+    collapsed: bool,
+    on_collapse: Option<EventHandler<()>>,
     /// The Settings page, shown in the workspace when `view` is Settings.
     settings: Option<Element>,
     /// Dialogs and notices that cover the window whatever the page.
@@ -53,41 +127,110 @@ pub fn Shell(
     children: Element,
 ) -> Element {
     let on_settings = view == View::Settings;
+    let go = move |to: View| {
+        move |()| {
+            if let Some(h) = on_view {
+                h.call(to);
+            }
+        }
+    };
     rsx! {
         // The theme class sits on its own element: the CSS check reads only literal class strings.
         div { "data-theme": theme_name(theme), class: theme_class(theme), style: accent_style(theme, &accent),
         div { class: "flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]",
-            header { class: "flex h-11 shrink-0 items-center justify-between border-b border-[var(--border-c)] bg-[var(--surface)] px-3",
-                span { class: "text-sm font-semibold", "aria-label": t("app.title"), "data-role": "logo",
-                    {t("app.title")}
+            header { class: "flex h-11 shrink-0 items-center border-b border-[var(--border-c)] bg-[var(--surface)]",
+                // The head of the left bar: as wide as the bar below it.
+                div {
+                    class: if collapsed {
+                        "flex h-full w-14 shrink-0 items-center justify-center border-r border-[var(--border-c)] bg-[var(--sidebar)]"
+                    } else {
+                        "flex h-full w-36 shrink-0 items-center gap-2 border-r border-[var(--border-c)] bg-[var(--sidebar)] px-3 text-sm font-semibold sm:w-56"
+                    },
+                    role: "img",
+                    "aria-label": t("app.title"),
+                    title: collapsed.then(|| t("app.title")),
+                    "data-role": "logo",
+                    svg {
+                        class: ICON,
+                        width: "32",
+                        height: "22",
+                        view_box: "50 190 930 640",
+                        fill: "none",
+                        stroke: "currentColor",
+                        stroke_width: "36",
+                        stroke_linecap: "round",
+                        stroke_linejoin: "round",
+                        "aria-hidden": "true",
+                        rect { x: "280", y: "215", width: "110", height: "110", rx: "26" }
+                        rect { x: "510", y: "215", width: "110", height: "110", rx: "26" }
+                        rect { x: "185", y: "460", width: "100", height: "100", rx: "26" }
+                        rect { x: "510", y: "460", width: "110", height: "110", rx: "26" }
+                        rect { x: "80", y: "700", width: "110", height: "110", rx: "26" }
+                        rect { x: "290", y: "700", width: "100", height: "110", rx: "26" }
+                        rect { x: "510", y: "700", width: "110", height: "110", rx: "26" }
+                        path { d: "M335 325V700M565 325V700M290 510H510M300 330l-55 125M215 565l-70 135" }
+                        path { d: "M590 690L755 470 775 610 935 330", stroke_width: "44" }
+                    }
+                    if !collapsed {
+                        span { class: "truncate", {t("app.title")} }
+                    }
                 }
-                BellMenu { bell, on_open: on_bell, on_read_all }
+                div { class: "ml-auto px-3", BellMenu { bell, on_open: on_bell, on_read_all } }
             }
             div { class: "flex min-h-0 flex-1",
                 nav {
-                    class: "flex w-36 shrink-0 flex-col border-r border-[var(--border-c)] bg-[var(--sidebar)] p-3 text-sm sm:w-56",
+                    class: if collapsed {
+                        "flex w-14 shrink-0 flex-col border-r border-[var(--border-c)] bg-[var(--sidebar)] p-2 text-sm"
+                    } else {
+                        "flex w-36 shrink-0 flex-col border-r border-[var(--border-c)] bg-[var(--sidebar)] p-2 text-sm sm:w-56"
+                    },
                     "aria-label": t("nav.label"),
                     ul { class: "flex min-h-0 flex-1 flex-col",
                         li { class: "min-h-0 flex-1 overflow-auto", "data-role": "nav-item",
-                            {t("nav.workflow")}
+                            NavButton {
+                                role: "nav-workflow",
+                                label: t("nav.workflow"),
+                                current: !on_settings,
+                                collapsed,
+                                onclick: go(View::Workflow),
+                                {icon(rsx! {
+                                    rect { x: "3", y: "3", width: "8", height: "8", rx: "2" }
+                                    path { d: "M7 11v4a2 2 0 0 0 2 2h4" }
+                                    rect { x: "13", y: "13", width: "8", height: "8", rx: "2" }
+                                })}
+                            }
                             {sidebar}
                         }
-                        li { class: "pt-3", "data-role": "nav-item",
-                            button {
-                                class: if on_settings {
-                                    "w-full truncate rounded px-2 py-1 text-left bg-[var(--hover-bg)] text-[var(--text)]"
-                                } else {
-                                    "w-full truncate rounded px-2 py-1 text-left text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]"
-                                },
-                                r#type: "button",
-                                "aria-current": on_settings.then_some("page"),
-                                "data-role": "nav-settings",
-                                onclick: move |_| {
-                                    if let Some(h) = on_view {
-                                        h.call(View::Settings);
+                    }
+                    ul { class: "space-y-0.5 border-t border-[var(--border-c)] pt-2",
+                        li { "data-role": "nav-item",
+                            NavButton {
+                                role: "nav-settings",
+                                label: t("settings.title"),
+                                current: on_settings,
+                                collapsed,
+                                onclick: go(View::Settings),
+                                {icon(rsx! {
+                                    path { d: "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" }
+                                    circle { cx: "12", cy: "12", r: "3" }
+                                })}
+                            }
+                        }
+                        li {
+                            NavButton {
+                                role: "nav-collapse",
+                                label: if collapsed { t("nav.expand") } else { t("nav.collapse") },
+                                collapsed,
+                                expanded: !collapsed,
+                                onclick: move |()| {
+                                    if let Some(h) = on_collapse {
+                                        h.call(());
                                     }
                                 },
-                                {t("settings.title")}
+                                {icon(rsx! {
+                                    rect { x: "3", y: "3", width: "18", height: "18", rx: "2" }
+                                    path { d: "M9 3v18" }
+                                })}
                             }
                         }
                     }
@@ -148,27 +291,222 @@ mod tests {
         &html[start..]
     }
 
+    /// The shell with the left bar open or folded, on the Workflow page or on Settings.
+    fn bar(collapsed: bool, view: View) -> String {
+        dioxus_ssr::render_element(rsx! {
+            Shell { theme: Theme::Dark, collapsed, view, "x" }
+        })
+    }
+
+    /// The left bar: from `<nav` to `</nav>`.
+    fn nav_of(h: &str) -> &str {
+        &h[h.find("<nav").expect("left bar")..h.find("</nav>").unwrap()]
+    }
+
+    /// Every class token of the tag, split on spaces.
+    fn has_class(tag: &str, class: &str) -> bool {
+        let at = tag.find("class=\"").expect("class") + "class=\"".len();
+        tag[at..][..tag[at..].find('"').unwrap()]
+            .split(' ')
+            .any(|c| c == class)
+    }
+
     #[test]
     fn s01_v16_03_frame_has_title_bar_left_bar_with_workflow_and_settings_and_workspace() {
         let h = html(Theme::Dark);
         let header = &h[h.find("<header").expect("title bar")..h.find("</header>").unwrap()];
-        assert!(header.contains("data-role=\"logo\""), "logo in title bar");
+        assert!(
+            header.contains("data-role=\"logo\""),
+            "logo heads the left bar"
+        );
         assert!(header.contains(t("app.title")));
         assert!(header.contains("data-role=\"bell\""), "bell in title bar");
         assert!(tag(&h, "bell").contains(&format!("aria-label=\"{}\"", t("bell.label"))));
 
-        let nav = &h[h.find("<nav").expect("left bar")..h.find("</nav>").unwrap()];
+        let nav = nav_of(&h);
         assert_eq!(nav.matches("data-role=\"nav-item\"").count(), 2);
-        let workflow = nav.find(t("nav.workflow")).expect("Workflow item");
+        let workflow = nav
+            .find("data-role=\"nav-workflow\"")
+            .expect("Workflow item");
         let settings = nav
             .find("data-role=\"nav-settings\"")
             .expect("Settings item");
-        assert!(workflow < settings, "Settings comes last");
+        let collapse = nav
+            .find("data-role=\"nav-collapse\"")
+            .expect("Collapse button");
+        assert!(
+            workflow < settings && settings < collapse,
+            "Collapse comes last"
+        );
+        assert!(nav.contains(t("nav.workflow")));
         assert!(tag(&h, "nav-settings").starts_with("<button"));
-        assert!(nav.contains(&format!(">{}</button>", t("settings.title"))));
+        assert!(nav.contains(&format!(
+            "<span class=\"truncate\">{}</span>",
+            t("settings.title")
+        )));
+        assert!(nav.contains(t("nav.collapse")));
         crate::a11y::assert_controls_named(nav);
 
         assert!(tag(&h, "workspace").starts_with("<main"));
+    }
+
+    /// T-01, T-02: the bar has the logo, Workflow, Settings and Collapse, and nothing else.
+    #[test]
+    fn t01_t02_the_left_bar_has_four_things_and_no_fake_items() {
+        let h = html(Theme::Dark);
+        let nav = nav_of(&h);
+        assert_eq!(
+            nav.matches("<button").count(),
+            3,
+            "Workflow, Settings, Collapse"
+        );
+        assert!(h.contains("data-role=\"logo\""));
+        // The workflow list moved to the tab bar's + menu (G2c).
+        for gone in [
+            "catalog-item",
+            "list-create",
+            "list-import",
+            "rename-workflow",
+            "delete-workflow",
+            t("list.create"),
+            t("list.import"),
+        ] {
+            assert!(!h.contains(gone), "{gone} is not in the left bar");
+        }
+        // Items of the prototype that have no feature yet.
+        for fake in ["Đơn hàng", "Plugin", "Hùng Nguyễn", "<select", "<input"] {
+            assert!(!h.contains(fake), "no fake {fake}");
+        }
+    }
+
+    /// T-03: the current page has `aria-current` and the accent mark; Settings sits between
+    /// Workflow and Collapse.
+    #[test]
+    fn t03_the_current_item_is_marked_and_settings_sits_above_collapse() {
+        for (view, current, other) in [
+            (View::Workflow, "nav-workflow", "nav-settings"),
+            (View::Settings, "nav-settings", "nav-workflow"),
+        ] {
+            let h = bar(false, view);
+            let nav = nav_of(&h);
+            assert!(
+                tag(&h, current).contains("aria-current=\"page\""),
+                "{current}"
+            );
+            assert!(!tag(&h, other).contains("aria-current"), "{other}");
+            assert_eq!(nav.matches("aria-current=\"page\"").count(), 1);
+            assert_eq!(nav.matches("data-role=\"nav-mark\"").count(), 1);
+            let at = nav.find(&format!("data-role=\"{current}\"")).unwrap();
+            assert!(
+                nav[at..].find("nav-mark").unwrap() < nav[at..].find("</button>").unwrap(),
+                "the mark is inside the current item"
+            );
+            assert!(
+                nav.contains("bg-[var(--accent-c)]"),
+                "the mark is the accent colour"
+            );
+        }
+    }
+
+    /// T-04: every control is named, and every icon follows the theme.
+    #[test]
+    fn t04_items_are_named_buttons_and_icons_use_current_colour() {
+        for collapsed in [false, true] {
+            let h = bar(collapsed, View::Workflow);
+            let nav = nav_of(&h);
+            let logo =
+                &h[h.find("data-role=\"logo\"").unwrap()..h.find("data-role=\"bell\"").unwrap()];
+            crate::a11y::assert_controls_named(nav);
+            for part in [nav, logo] {
+                let icons = part.matches("<svg").count();
+                assert!(icons > 0);
+                assert_eq!(part.matches("stroke=\"currentColor\"").count(), icons);
+                for hard in ["#", "rgb(", "fill=\"black\"", "fill=\"white\""] {
+                    assert!(!part.contains(hard), "{hard} is a hard-coded colour");
+                }
+            }
+            assert_eq!(
+                nav.matches("<svg").count(),
+                3,
+                "Workflow, Settings, Collapse"
+            );
+        }
+    }
+
+    /// T-05: Collapse folds the bar to a 56 px icon column, open again it is 224 px, and the
+    /// page does not change.
+    #[test]
+    fn t05_collapse_folds_to_an_icon_column_and_opens_again() {
+        let open = bar(false, View::Settings);
+        let folded = bar(true, View::Settings);
+
+        let (n, f) = (nav_of(&open), nav_of(&folded));
+        assert!(has_class(n, "sm:w-56"), "224 px open");
+        assert!(
+            has_class(f, "w-14") && !f.contains("sm:w-56"),
+            "56 px folded"
+        );
+        assert!(
+            has_class(tag(&folded, "logo"), "w-14"),
+            "the logo cell folds with the bar"
+        );
+        assert!(has_class(tag(&open, "logo"), "sm:w-56"));
+
+        for (role, name) in [
+            ("nav-workflow", t("nav.workflow")),
+            ("nav-settings", t("settings.title")),
+            ("nav-collapse", t("nav.expand")),
+            ("logo", t("app.title")),
+        ] {
+            let el = tag(&folded, role);
+            assert!(
+                el.contains(&format!("aria-label=\"{name}\"")),
+                "{role} aria-label"
+            );
+            assert!(el.contains(&format!("title=\"{name}\"")), "{role} title");
+        }
+        // Names are hidden, not drawn.
+        for name in [t("nav.workflow"), t("settings.title"), t("nav.collapse")] {
+            assert!(
+                !f.contains(&format!(">{name}<")),
+                "{name} is hidden when folded"
+            );
+        }
+        assert!(tag(&folded, "nav-collapse").contains("aria-expanded=\"false\""));
+        assert!(tag(&open, "nav-collapse").contains("aria-expanded=\"true\""));
+        assert!(nav_of(&open).contains(&format!(">{}<", t("nav.collapse"))));
+
+        // The same page, folded or not.
+        for h in [&open, &folded] {
+            assert!(tag(h, "nav-settings").contains("aria-current=\"page\""));
+            assert!(tag(h, "workflow-view").contains("class=\"hidden\""));
+        }
+    }
+
+    /// T-06: folding is kept only while the app runs.
+    #[test]
+    fn t06_folding_is_not_a_saved_setting() {
+        let saved = serde_json::to_string(&Settings::default()).unwrap();
+        for word in ["collapse", "sidebar", "fold"] {
+            assert!(
+                !saved.contains(word),
+                "settings.json would keep {word}: {saved}"
+            );
+        }
+        assert!(!nav_of(&bar(false, View::Workflow)).contains(t("nav.expand")));
+    }
+
+    /// T-10: the bar and its logo cell are fixed columns and the workspace may shrink, so no
+    /// width pushes the window into a horizontal scroll at 1000 x 640.
+    #[test]
+    fn t10_the_bar_does_not_push_the_workspace_out_of_the_window() {
+        for collapsed in [false, true] {
+            let h = bar(collapsed, View::Workflow);
+            assert!(has_class(&h[h.find("<nav").unwrap()..], "shrink-0"));
+            assert!(has_class(tag(&h, "workspace"), "min-w-0"));
+            let root = &h[h.find("class=\"flex h-screen").unwrap()..];
+            assert!(root[..root.find('>').unwrap()].contains("overflow-hidden"));
+        }
     }
 
     #[test]
