@@ -353,7 +353,7 @@ pub fn Workspace(
                         onclick: move |_| menu.set(Menu::Closed),
                     }
                     div {
-                        class: "absolute left-0 top-full z-20 mt-1 min-w-48 focus-visible:outline-none rounded border border-[var(--border-c)] bg-[var(--surface)] p-1 text-sm shadow",
+                        class: "absolute left-0 top-full z-20 mt-1 min-w-48 max-h-96 overflow-y-auto focus-visible:outline-none rounded border border-[var(--border-c)] bg-[var(--surface)] p-1 text-sm shadow",
                         tabindex: "-1",
                         "data-role": "add-menu",
                         onmounted: move |e| async move {
