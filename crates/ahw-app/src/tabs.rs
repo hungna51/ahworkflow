@@ -769,4 +769,17 @@ mod tests {
         assert_eq!(back.folders(), [saved[0].clone(), saved[1].clone()]);
         assert_eq!(Tabs::restore(dir.path(), &[], &entries), Tabs::default());
     }
+
+    /// QA gap: the + menu lists every workflow, so on a 640 px window with many workflows it
+    /// must scroll inside itself. The left bar's list used to (`overflow-auto`); a menu that
+    /// grows past the window pushes the page up and hides the last workflows.
+    #[test]
+    fn qa_the_add_menu_scrolls_inside_itself_when_the_catalog_is_long() {
+        let src = include_str!("tabs.rs");
+        let at = src.find("\"data-role\": \"add-menu\"").expect("add menu");
+        let class = src[..at].rsplit("class: \"").next().unwrap();
+        let class = &class[..class.find('"').unwrap()];
+        assert!(class.contains("overflow-y-auto"), "menu class: {class}");
+        assert!(class.contains("max-h-"), "menu class: {class}");
+    }
 }
