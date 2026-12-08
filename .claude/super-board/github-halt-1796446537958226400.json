@@ -1,0 +1,1 @@
+{"reason": "GitHub required read returned incomplete evidence: issue/PR identity or body missing; stopped after 3 failed attempts", "attempts": 3, "at": 1796446511, "operation": {"args": ["issue", "list", "--repo", "hungna51/ahworkflow", "--state", "closed", "--limit", "100", "--json", "number,title,stateReason"], "kind": "issues-closed", "meta": null}}

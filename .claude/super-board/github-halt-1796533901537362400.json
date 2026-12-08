@@ -1,0 +1,1 @@
+{"reason": "GitHub required read failed; stopped after 3 failed attempts", "attempts": 3, "at": 1796533875, "operation": {"args": ["pr", "view", "144", "--json", "comments,reviewThreads,statusCheckRollup,additions,deletions,changedFiles,files,labels"], "kind": "json", "meta": null}}
