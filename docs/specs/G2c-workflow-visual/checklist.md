@@ -1,9 +1,15 @@
-# Checklist G2c, bước nhỏ 1: thanh bên (bước 4, QA duyệt 2026-12-07; cột 224 và 56 px chốt theo ảnh mẫu)
+# Checklist G2c, bước nhỏ 2: khung và màu (bước 4, PO duyệt 2026-12-08)
 
-- [x] Việc cần làm nói rõ được: thanh bên chỉ còn Workflow, Cài đặt, Thu gọn; danh sách workflow chuyển sang menu nút +.
-- [x] Không có nút giả: Đơn hàng, Plugin, chọn dự án, tên người dùng không vẽ (Q4).
-- [x] Hành vi Thu gọn rõ: co thành cột biểu tượng, có tên truy cập, không đổi trang, không lưu.
-- [x] Việc tạo, nhập, đổi tên, xóa vẫn làm được và có chỗ mới (Q5).
-- [x] Test khóa bị ảnh hưởng đã liệt kê và PO đã cho phép sửa.
-- [x] Hai theme và 375px/1000 x 640 nằm trong tiêu chí nghiệm thu; mỗi bước có ảnh chụp app thật để PO duyệt.
-- [x] Kích thước cột thu gọn và thanh bên mở rộng (px). Đề xuất lấy theo ảnh mẫu của PO: mở rộng 224, thu gọn 56. QA xác nhận.
+- [x] Thanh tiêu đề chạy hết chiều ngang, có logo xanh-lục giống mẫu, `AHWorkflow`, `Harness · Workflow · Plugin` và Chuông; không có nút giả.
+- [x] Thanh menu hệ điều hành ("Window Edit Help") được tắt (`with_menu(None)`).
+- [x] Chữ thanh bên rõ (`text-sm font-medium`), khoảng cách nút `px-2.5 py-2 gap-2.5 rounded-md`; mục đang chọn có nền `--surface`, viền `--border-c` và vạch xanh `w-1 h-4 rounded-full`.
+- [x] Hai theme tối và sáng dùng đúng biến màu của mẫu (`--bg`, `--surface`, `--surface-2`, `--sidebar`, `--border-c`, `--text`, `--text-muted`, `--accent-c`), không có màu cứng.
+- [x] Test khóa bị ảnh hưởng (`t04`, `t05`) đã liệt kê và PO đã cho phép sửa.
+- [x] Cửa sổ 1000 × 640 và hai theme nằm trong tiêu chí nghiệm thu; có ảnh chụp app thật để PO duyệt.
+
+---
+
+## Lịch sử: Bước nhỏ 1 — thanh bên (đã xong)
+- [x] Thanh bên chỉ còn Workflow, Cài đặt, Thu gọn; danh sách workflow chuyển sang menu nút +.
+- [x] Không có nút giả.
+- [x] Kích thước cột mở rộng 224 px, thu gọn 56 px.

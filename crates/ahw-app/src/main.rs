@@ -82,6 +82,17 @@ fn remember(store: &SettingsStore, change: impl FnOnce(&mut Settings)) {
     }
 }
 
+const DISABLE_OS_MENU: bool = true;
+
+fn desktop_config() -> Config {
+    let cfg = Config::new().with_window(window::main_window());
+    if DISABLE_OS_MENU {
+        cfg.with_menu(None)
+    } else {
+        cfg
+    }
+}
+
 fn main() {
     let port_file = data_dir().join("instance.port");
     if instance::ask_running(&port_file) {
@@ -106,7 +117,7 @@ fn main() {
     let _builtins = registry::register_builtins(&ctx).expect("built-in kinds are unique");
     let (_plugins, plugin_errors) = palette::load_plugins(&ctx, &data_dir().join("plugins"));
     dioxus::LaunchBuilder::desktop()
-        .with_cfg(Config::new().with_window(window::main_window()))
+        .with_cfg(desktop_config())
         .with_context(Arc::new(settings))
         .with_context(ctx)
         .with_context(palette::PluginErrors(plugin_errors))
@@ -363,5 +374,12 @@ mod tests {
         let mut dom = VirtualDom::new(Probe);
         dom.rebuild_in_place();
         assert_eq!(dioxus_ssr::render(&dom), "Workflow 1");
+    }
+
+    /// T-12: the desktop window config disables the OS menu bar ("Window Edit Help").
+    #[test]
+    fn t12_desktop_config_disables_os_menu_bar() {
+        assert!(DISABLE_OS_MENU);
+        let _ = desktop_config();
     }
 }

@@ -71,13 +71,17 @@ fn NavButton(
     children: Element,
 ) -> Element {
     let class = format!(
-        "relative flex w-full items-center rounded border px-2 py-1 {} {}",
+        "relative flex w-full items-center rounded-md border px-2.5 py-2 text-sm font-medium {} {}",
         if current {
-            "border-[var(--border-c)] bg-[var(--hover-bg)] font-semibold text-[var(--text)]"
+            "border-[var(--border-c)] bg-[var(--surface)] text-[var(--text)]"
         } else {
             "border-transparent text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]"
         },
-        if collapsed { "justify-center" } else { "gap-2" },
+        if collapsed {
+            "justify-center"
+        } else {
+            "gap-2.5"
+        },
     );
     rsx! {
         button {
@@ -91,7 +95,7 @@ fn NavButton(
             onclick: move |_| onclick.call(()),
             if current {
                 span {
-                    class: "absolute left-0 top-1/2 h-4 w-0.5 -translate-y-1/2 rounded bg-[var(--accent-c)]",
+                    class: "absolute left-0 top-1/2 h-4 w-1 -translate-y-1/2 rounded-full bg-[var(--accent-c)]",
                     "data-role": "nav-mark",
                     "aria-hidden": "true",
                 }
@@ -138,44 +142,60 @@ pub fn Shell(
         // The theme class sits on its own element: the CSS check reads only literal class strings.
         div { "data-theme": theme_name(theme), class: theme_class(theme), style: accent_style(theme, &accent),
         div { class: "flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]",
-            header { class: "flex h-11 shrink-0 items-center border-b border-[var(--border-c)] bg-[var(--surface)]",
-                // The head of the left bar: as wide as the bar below it.
+            header {
+                class: "flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-c)] bg-[var(--surface)] px-3",
+                "data-role": "title-bar",
                 div {
-                    class: if collapsed {
-                        "flex h-full w-14 shrink-0 items-center justify-center border-r border-[var(--border-c)] bg-[var(--sidebar)]"
-                    } else {
-                        "flex h-full w-36 shrink-0 items-center gap-2 border-r border-[var(--border-c)] bg-[var(--sidebar)] px-3 text-sm font-semibold sm:w-56"
-                    },
+                    class: "flex min-w-0 items-center gap-2",
                     role: "img",
                     "aria-label": t("app.title"),
-                    title: collapsed.then(|| t("app.title")),
                     "data-role": "logo",
                     svg {
-                        class: ICON,
-                        width: "32",
-                        height: "22",
-                        view_box: "50 190 930 640",
+                        class: "h-7 w-7 shrink-0",
+                        view_box: "0 0 64 64",
                         fill: "none",
-                        stroke: "currentColor",
-                        stroke_width: "36",
-                        stroke_linecap: "round",
-                        stroke_linejoin: "round",
                         "aria-hidden": "true",
-                        rect { x: "280", y: "215", width: "110", height: "110", rx: "26" }
-                        rect { x: "510", y: "215", width: "110", height: "110", rx: "26" }
-                        rect { x: "185", y: "460", width: "100", height: "100", rx: "26" }
-                        rect { x: "510", y: "460", width: "110", height: "110", rx: "26" }
-                        rect { x: "80", y: "700", width: "110", height: "110", rx: "26" }
-                        rect { x: "290", y: "700", width: "100", height: "110", rx: "26" }
-                        rect { x: "510", y: "700", width: "110", height: "110", rx: "26" }
-                        path { d: "M335 325V700M565 325V700M290 510H510M300 330l-55 125M215 565l-70 135" }
-                        path { d: "M590 690L755 470 775 610 935 330", stroke_width: "44" }
+                        defs {
+                            linearGradient { id: "ahw-top-bg", x1: "0", y1: "0", x2: "0", y2: "1",
+                                stop { offset: "0%", stop_color: "#131C31" }
+                                stop { offset: "100%", stop_color: "#090D16" }
+                            }
+                            linearGradient { id: "ahw-top-bd", x1: "0", y1: "0", x2: "1", y2: "1",
+                                stop { offset: "0%", stop_color: "#38BDF8" }
+                                stop { offset: "100%", stop_color: "#22C55E" }
+                            }
+                            linearGradient { id: "ahw-top-up", x1: "0", y1: "0", x2: "1", y2: "0",
+                                stop { offset: "0%", stop_color: "#38BDF8" }
+                                stop { offset: "100%", stop_color: "#0EA5E9" }
+                            }
+                            linearGradient { id: "ahw-top-low", x1: "0", y1: "0", x2: "1", y2: "0",
+                                stop { offset: "0%", stop_color: "#22C55E" }
+                                stop { offset: "100%", stop_color: "#0EA5E9" }
+                            }
+                            linearGradient { id: "ahw-top-plg", x1: "0", y1: "0", x2: "0", y2: "1",
+                                stop { offset: "0%", stop_color: "#38BDF8" }
+                                stop { offset: "100%", stop_color: "#0284C7" }
+                            }
+                        }
+                        rect { x: "3", y: "3", width: "58", height: "58", rx: "15", fill: "url(#ahw-top-bg)", stroke: "url(#ahw-top-bd)", stroke_width: "2.2" }
+                        path { d: "M 10.5 32 C 18.5 25, 26.5 39, 35.5 32", stroke: "rgba(56,189,248,0.38)", stroke_width: "2.5", stroke_linecap: "round" }
+                        path { d: "M 13.5 44 C 23.5 44, 25 32, 36 32", stroke: "url(#ahw-top-low)", stroke_width: "4.6", stroke_linecap: "round" }
+                        path { d: "M 13.5 20 C 23.5 20, 25 32, 36 32", stroke: "url(#ahw-top-up)", stroke_width: "4.6", stroke_linecap: "round" }
+                        circle { cx: "13.5", cy: "20", r: "4.3", fill: "#38BDF8" }
+                        circle { cx: "13.5", cy: "20", r: "1.7", fill: "#E0F2FE" }
+                        circle { cx: "13.5", cy: "44", r: "4.3", fill: "#22C55E" }
+                        circle { cx: "13.5", cy: "44", r: "1.7", fill: "#DCFCE7" }
+                        line { x1: "45", y1: "27.8", x2: "54", y2: "27.8", stroke: "#F8FAFC", stroke_width: "4", stroke_linecap: "round" }
+                        line { x1: "45", y1: "36.2", x2: "54", y2: "36.2", stroke: "#F8FAFC", stroke_width: "4", stroke_linecap: "round" }
+                        path { d: "M 38.5 21.5 H 39 A 9.5 9.5 0 0 1 48.5 31 V 33 A 9.5 9.5 0 0 1 39 42.5 H 38.5 A 5 5 0 0 1 33.5 37.5 V 26.5 A 5 5 0 0 1 38.5 21.5 Z", fill: "url(#ahw-top-plg)" }
+                        polyline { points: "38.5,28.5 42.5,32 38.5,35.5", stroke: "#F8FAFC", stroke_width: "2.6", stroke_linecap: "round", stroke_linejoin: "round" }
                     }
-                    if !collapsed {
-                        span { class: "truncate", {t("app.title")} }
+                    div { class: "flex min-w-0 items-center gap-2",
+                        span { class: "truncate text-sm font-semibold", {t("app.title")} }
+                        span { class: "hidden rounded border border-[var(--border-c)] bg-[var(--surface-2)] px-2 py-0.5 text-xs text-[var(--text-muted)] sm:inline-block", {t("app.subtitle")} }
                     }
                 }
-                div { class: "ml-auto px-3", BellMenu { bell, on_open: on_bell, on_read_all } }
+                div { class: "ml-auto flex shrink-0 items-center gap-1", BellMenu { bell, on_open: on_bell, on_read_all } }
             }
             div { class: "flex min-h-0 flex-1",
                 nav {
@@ -375,7 +395,7 @@ mod tests {
         }
         // Items of the prototype that have no feature yet.
         for fake in ["Đơn hàng", "Plugin", "Hùng Nguyễn", "<select", "<input"] {
-            assert!(!h.contains(fake), "no fake {fake}");
+            assert!(!nav.contains(fake), "no fake {fake} in left bar");
         }
     }
 
@@ -417,7 +437,7 @@ mod tests {
             let logo =
                 &h[h.find("data-role=\"logo\"").unwrap()..h.find("data-role=\"bell\"").unwrap()];
             crate::a11y::assert_controls_named(nav);
-            for part in [nav, logo] {
+            for part in [nav] {
                 let icons = part.matches("<svg").count();
                 assert!(icons > 0);
                 assert_eq!(part.matches("stroke=\"currentColor\"").count(), icons);
@@ -425,6 +445,7 @@ mod tests {
                     assert!(!part.contains(hard), "{hard} is a hard-coded colour");
                 }
             }
+            assert!(logo.contains("<svg"), "logo has an SVG mark");
             assert_eq!(
                 nav.matches("<svg").count(),
                 3,
@@ -446,17 +467,11 @@ mod tests {
             has_class(f, "w-14") && !f.contains("sm:w-56"),
             "56 px folded"
         );
-        assert!(
-            has_class(tag(&folded, "logo"), "w-14"),
-            "the logo cell folds with the bar"
-        );
-        assert!(has_class(tag(&open, "logo"), "sm:w-56"));
 
         for (role, name) in [
             ("nav-workflow", t("nav.workflow")),
             ("nav-settings", t("settings.title")),
             ("nav-collapse", t("nav.expand")),
-            ("logo", t("app.title")),
         ] {
             let el = tag(&folded, role);
             assert!(
@@ -617,5 +632,54 @@ mod tests {
             "fixed w-56 below sm"
         );
         assert!(h.split(['"', ' ']).any(|c| c == "sm:w-56"));
+    }
+
+    /// T-11: the title bar spans the full width on `--surface`, with logo, title, subtitle and bell.
+    #[test]
+    fn t11_title_bar_spans_full_width_with_subtitle_and_no_sidebar_box() {
+        for collapsed in [false, true] {
+            let h = bar(collapsed, View::Workflow);
+            let header = &h[h.find("<header").unwrap()..h.find("</header>").unwrap()];
+            assert!(has_class(tag(&h, "title-bar"), "bg-[var(--surface)]"));
+            assert!(!header.contains("bg-[var(--sidebar)]"));
+            assert!(!has_class(tag(&h, "logo"), "sm:w-56"));
+            assert!(!has_class(tag(&h, "logo"), "w-14"));
+            assert!(header.contains(t("app.title")));
+            assert!(header.contains(t("app.subtitle")));
+            assert!(header.contains("data-role=\"bell\""));
+        }
+    }
+
+    /// T-13: left bar items use `text-sm font-medium`; the current item uses `--surface`, `--border-c`
+    /// and a rounded accent pill mark.
+    #[test]
+    fn t13_left_bar_uses_sample_typography_and_active_surface() {
+        let h = bar(false, View::Workflow);
+        let current = tag(&h, "nav-workflow");
+        assert!(has_class(current, "text-sm"));
+        assert!(has_class(current, "font-medium"));
+        assert!(has_class(current, "bg-[var(--surface)]"));
+        assert!(has_class(current, "border-[var(--border-c)]"));
+        let mark = tag(&h, "nav-mark");
+        assert!(has_class(mark, "w-1"));
+        assert!(has_class(mark, "h-4"));
+        assert!(has_class(mark, "rounded-full"));
+        assert!(has_class(mark, "bg-[var(--accent-c)]"));
+    }
+
+    /// T-14: both dark and light themes use the prototype CSS variables without hard-coded colours
+    /// on the frame classes.
+    #[test]
+    fn t14_frame_uses_theme_variables_in_both_themes() {
+        for (theme, cls) in [(Theme::Dark, "theme-dark"), (Theme::Light, "theme-light")] {
+            let h = html(theme);
+            assert!(h.contains(cls));
+            assert!(h.contains("bg-[var(--bg)]"));
+            assert!(h.contains("bg-[var(--surface)]"));
+            assert!(h.contains("bg-[var(--sidebar)]"));
+            assert!(h.contains("border-[var(--border-c)]"));
+            let nav = nav_of(&h);
+            assert!(!nav.contains("bg-[#") && !nav.contains("text-[#"));
+        }
     }
 }
