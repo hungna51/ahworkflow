@@ -95,7 +95,11 @@ fn NavButton(
             onclick: move |_| onclick.call(()),
             if current {
                 span {
-                    class: "absolute left-0 top-1/2 h-4 w-1 -translate-y-1/2 rounded-full bg-[var(--accent-c)]",
+                    class: if collapsed {
+                        "absolute left-1 top-1/2 h-4 w-1 -translate-y-1/2 rounded-full bg-[var(--accent-c)]"
+                    } else {
+                        "h-4 w-1 shrink-0 rounded-full bg-[var(--accent-c)]"
+                    },
                     "data-role": "nav-mark",
                     "aria-hidden": "true",
                 }

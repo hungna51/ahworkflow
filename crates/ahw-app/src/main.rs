@@ -379,7 +379,7 @@ mod tests {
     /// T-12: the desktop window config disables the OS menu bar ("Window Edit Help").
     #[test]
     fn t12_desktop_config_disables_os_menu_bar() {
-        assert!(DISABLE_OS_MENU);
+        const { assert!(DISABLE_OS_MENU) };
         let _ = desktop_config();
     }
 }
