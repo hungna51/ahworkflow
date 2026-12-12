@@ -82,6 +82,8 @@ pub fn parse_text(f: &ConfigField, text: &str, list: bool) -> Result<Value, Stri
         } else {
             Value::String(String::new())
         }
+    } else if f.kind == FieldKind::Map {
+        serde_json::from_str(text).map_err(|_| t("config.bad_value").to_owned())?
     } else if f.kind == FieldKind::Number {
         let n = text.parse::<i64>().map(Number::from).ok();
         let n = n.or_else(|| text.parse::<f64>().ok().and_then(Number::from_f64));

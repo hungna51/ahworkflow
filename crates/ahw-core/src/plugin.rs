@@ -64,9 +64,23 @@ pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
         Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
         _ => vec![],
     };
-    let Some((program, args)) = command.split_first() else {
+    if command.is_empty() {
         return Err("process needs a `command` config (string or array of strings)".to_owned());
-    };
+    }
+    let command = command
+        .iter()
+        .map(|c| expand(c, input.inputs))
+        .collect::<Result<Vec<_>, _>>()?;
+    let (program, args) = command.split_first().expect("checked non-empty");
+    let mut envs = Vec::new();
+    if let Some(Value::Object(env)) = input.config.get("env") {
+        for (k, v) in env {
+            let v = v
+                .as_str()
+                .ok_or_else(|| format!("`env.{k}` must be a string"))?;
+            envs.push((k, expand(v, input.inputs)?));
+        }
+    }
     let timeout_s = input
         .config
         .get("timeout_s")
@@ -77,6 +91,7 @@ pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
 
     let mut child = Command::new(program)
         .args(args)
+        .envs(envs)
         .current_dir(input.workspace)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -114,6 +129,61 @@ pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
             "`{program}` stdout is not a json object: {stdout}"
         ))),
     }
+}
+
+/// Replaces each `{{in.<port>[.<path>]}}` in `text` with that value of the job
+/// inputs: a string as it is, anything else as compact json. A path step is an
+/// object key or an array index; on a file port a number picks the n-th file
+/// (by name, from 0) of its folder. A name that does not resolve is an error,
+/// so a typo never runs the tool. The result is one argument, never a shell line.
+fn expand(text: &str, inputs: &Map<String, Value>) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            return Err(format!("unclosed `{{{{` in `{text}`"));
+        };
+        let name = after[..end].trim();
+        let path = name
+            .strip_prefix("in.")
+            .ok_or_else(|| format!("unknown variable `{name}` (use `in.<port>`)"))?;
+        let mut steps = path.split('.');
+        let port = steps.next().unwrap_or_default();
+        let mut value = inputs
+            .get(port)
+            .cloned()
+            .ok_or_else(|| format!("unknown variable `{name}`: no input port `{port}`"))?;
+        for step in steps {
+            value = match &value {
+                Value::Object(m) => m.get(step).cloned(),
+                Value::Array(a) => step.parse::<usize>().ok().and_then(|i| a.get(i).cloned()),
+                Value::String(dir) if Path::new(dir).is_dir() => nth_file(Path::new(dir), step),
+                _ => None,
+            }
+            .ok_or_else(|| format!("unknown variable `{name}`: nothing at `{step}`"))?;
+        }
+        match value {
+            Value::String(s) => out.push_str(&s),
+            other => out.push_str(&other.to_string()),
+        }
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// The `n`-th file (by name, from 0) directly inside `dir`, as a path string.
+fn nth_file(dir: &Path, n: &str) -> Option<Value> {
+    let mut files: Vec<PathBuf> = fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_file())
+        .collect();
+    files.sort();
+    let path = files.get(n.parse::<usize>().ok()?)?;
+    Some(Value::String(path.to_string_lossy().into_owned()))
 }
 
 /// Waits for `child`, killing it once `timeout` has passed or `kill` is set.
@@ -190,6 +260,9 @@ struct BlockDecl {
     #[serde(default)]
     outputs: Vec<PortDecl>,
     timeout_s: Option<f64>,
+    /// Environment variables of the child; values may use `{{in.<port>}}`.
+    #[serde(default)]
+    env: Map<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -244,6 +317,11 @@ pub fn load(ctx: &Context, plugin_dir: &Path) -> Result<Vec<Registration>, Plugi
             config.insert("command".to_owned(), json!(command));
             let timeout = b.timeout_s.unwrap_or(DEFAULT_TIMEOUT_S as f64);
             config.insert("timeout_s".to_owned(), json!(timeout));
+            // Only when declared: the type's config keys are its form fields (V3-01),
+            // and a block may still set `env` by hand in its own config.
+            if !b.env.is_empty() {
+                config.insert("env".to_owned(), Value::Object(b.env));
+            }
             registry::register(
                 ctx,
                 BlockType {
