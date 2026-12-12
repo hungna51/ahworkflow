@@ -12,3 +12,6 @@ Trạng thái: **đã duyệt và khóa (QA, 2026-12-12)**. Robot viết test co
 | B-06 | Nhãn cổng vào căn trái, cổng ra căn phải, không nhãn nào tràn ra ngoài khối (cắt theo bề rộng nửa khối). |
 | B-07 | 100 khối và 200 dây vẫn vẽ một lượt; test khóa của G2 về khối (v19, v20, v22, v31) vẫn xanh. |
 | B-08 | Phần đồ họa của khối không có màu cứng (chỉ biến CSS hoặc `color-mix` của biến), đúng ở hai theme. |
+
+## Ghi chú sau khi khóa (PO, 2026-12-12)
+Hai test khóa của G2 được phép sửa số liệu (xem `b3-plan.md`, mục "Cho phép sửa test khóa"): `v19_09` và `v19_07`. Bảng B-01…B-08 ở trên không đổi.
