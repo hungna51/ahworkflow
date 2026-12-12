@@ -1,6 +1,6 @@
 # Checklist G2c, bước nhỏ 4: dây và cổng
 
-Trạng thái: **nháp, chờ QA duyệt** (bước 4).
+Trạng thái: **đã duyệt (2026-12-12)**.
 
 - [ ] Dây là đường gấp khúc vuông góc bo góc, không còn đường cong; đầu cuối có đoạn nhô ra khỏi cổng.
 - [ ] Dây đi vòng qua khối nằm giữa hai đầu, không cắt qua khối nào (đo bằng test hình học, không bằng mắt).

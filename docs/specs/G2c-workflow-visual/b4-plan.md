@@ -1,6 +1,6 @@
 # Plan G2c, bước nhỏ 4: dây và cổng
 
-Trạng thái: **nháp, chờ PO duyệt** (bước 3). Spec: `b4-spec.md`.
+Trạng thái: **plan đã duyệt (PO, 2026-12-12)**. Nháp, chờ QA duyệt checklist và test.
 
 ## Cách làm
 Mọi tính toán hình học viết thành hàm thuần trong `canvas/geometry.rs` (dễ test, không cần giao diện); `canvas/draw.rs` chỉ gọi và vẽ.
