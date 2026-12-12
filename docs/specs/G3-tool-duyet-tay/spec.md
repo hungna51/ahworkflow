@@ -1,6 +1,6 @@
 # G3: khối Chạy Tool đầy đủ và Duyệt tay
 
-Trạng thái: **bản nháp bước 1 và 2, chờ PO trả lời Q1 đến Q10.** Chưa có plan, tasks, tests.
+Trạng thái: **bước 2 xong** (PO chốt Q1 đến Q10 theo đề xuất, 2026-12-12). Bước 3 đến 7 là bản nháp chờ duyệt: `plan.md`, `checklist.md`, `tasks.md`, `tests.md`.
 Nguồn: `docs/decisions.md` (mục Quy trình, Plugin, Vai trò của AI), `docs/spec/AHWorkflow_Spec.md` mục 2.2, `docs/prototype/ohta_teams_rust_preview.html`, `docs/specs/G1-engine/`, `docs/specs/G2-canvas/`. Tài liệu này nói G3 **làm gì**, không nói làm thế nào.
 
 ## Mục tiêu
@@ -78,7 +78,11 @@ Phòng AI, model, chi phí (G4). Duyệt qua Teams/email/di động; Trợ lý n
 11. Chạy thử trên giao diện ở cả hai theme và cửa sổ 1000 x 640 (`AGENTS.md` bước 9); mọi điều khiển mới dùng được bằng bàn phím.
 12. Mẫu mới trong `examples/` (ví dụ `6-approval`) chạy được và có `expected/`; 5 mẫu cũ không đổi kết quả. CI xanh.
 
-## Câu hỏi cho PO
+## Quyết định của PO (bước 2, chốt 2026-12-12)
+
+PO nói trong chat: "không cần trả lời, bạn tự viết giúp". Hiểu là **chấp nhận đề xuất của cả 10 câu** Q1 đến Q10 như viết bên dưới. Hệ quả: **Cron không thuộc G3** (Q1; mục C và Q2 chỉ để tham khảo, không làm); Q3 đến Q10 theo đề xuất. Muốn đổi câu nào thì sửa ở đây.
+
+## Câu hỏi cho PO (đề xuất, đã chấp nhận)
 
 Mỗi câu: "đồng ý" nghĩa là chấp nhận đề xuất.
 
