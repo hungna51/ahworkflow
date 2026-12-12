@@ -37,15 +37,15 @@ Trạng thái: **chưa xong.** Đối chiếu code với `spec.md` làm xong (20
 | 7 | Duyệt, Từ chối đúng cổng | `w05_03`, `w05_04` | Xong |
 | 8 | Kill app khi 3 job chờ, mở lại vẫn chờ | `w05_05` mô phỏng | **Chưa kiểm bằng app thật** |
 | 9 | Duyệt hai lần: từ chối, không job thừa | `w05_06` (cả hai luồng cùng lúc) | Xong |
-| 10 | Giao diện và dòng lệnh cùng kết quả | `w07_01` + `Host` gọi cùng `Engine` | **Thiếu test cho `Host`** |
-| 11 | Hai theme, 1000 x 640, bàn phím | Chạy tay hai theme (xem dưới) | **Làm một phần**: chưa thử 1000 x 640 và bàn phím |
+| 10 | Giao diện và dòng lệnh cùng kết quả | `w07_01`, `w05_08` (`Host` gọi cùng `Engine`) | Xong (#202) |
+| 11 | Hai theme, 1000 x 640, bàn phím | Chạy tay hai theme (xem dưới) | **Làm một phần**: chưa thử đúng 1000 x 640 và bàn phím |
 | 12 | Mẫu mới chạy đúng; 5 mẫu cũ không đổi; CI xanh | `t15_examples` (6 mẫu), `v11_catalog`; CI xanh từng PR | Xong (làm `6-approval`, bỏ `7-tool-args`) |
 
 ## Test khóa đã sửa (PO cho phép, 2026-12-12)
 `palette v21_01` (năm nhóm), `t15_examples` (6 mẫu, đọc `expected/approve.json`), `v11_catalog` v11-09 (6 mẫu). Không test nào bị nới điều kiện hay xóa.
 
 ## Kết quả chạy tay trên app thật (2026-12-13)
-Bản dựng debug của nhánh `fix/g3-continuous-approval`, dữ liệu ở thư mục tạm, workflow `6-approval`.
+Bản dựng debug, dữ liệu ở thư mục tạm, workflow `6-approval`.
 
 | Việc | Kết quả |
 |------|---------|
@@ -56,14 +56,14 @@ Bản dựng debug của nhánh `fix/g3-continuous-approval`, dữ liệu ở th
 | Từ chối `beta` kèm lý do | Sang nhánh `no`, có `{"reason":"sai dinh dang"}` |
 | Hủy job (bấm hai lần để xác nhận) | Đúng, job biến khỏi danh sách |
 | Theme tối và theme sáng | Đọc được, không vỡ |
-| **Bấm "Chạy luồng"** | **Lỗi**: khối Duyệt tay báo "decided by a person, not run" và tự tắt. Đã sửa ở #201 (`block_loop` không đỗ job), có test `w05_09`; thử lại trên app thật thì đúng |
-| Cửa sổ khoảng 375px | Inspector bị cắt bên phải, canvas gần như mất. Cả ô "Tên hiển thị" cũng bị cắt nên không riêng khối duyệt; chưa sửa |
+| **Bấm "Chạy luồng"** | **Lỗi**: khối Duyệt tay báo "decided by a person, not run" và tự tắt. Đã sửa và gộp ở #201 (`block_loop` không đỗ job), có test `w05_09`; thử lại trên app thật thì đúng |
+| Cửa sổ khoảng 375px | Inspector bị cắt bên phải, canvas gần như mất. Cả ô "Tên hiển thị" cũng bị cắt nên không riêng khối duyệt. Đã sửa và gộp ở #203 (cột icon bên trái, Inspector nằm dưới bảng lắp ráp dưới 640px); xem lại trên app thật ở 375px thì đúng |
 
 Chưa thử: cửa sổ đúng 1000 x 640, bàn phím, kill app khi có 3 job chờ rồi mở lại (đã có test `w05_05`), công cụ đang chạy rồi hủy trên giao diện (đã có test `w04`), ảnh chụp chưa lưu vào repo.
 
 ## Việc còn lại để đóng G3
-1. **Chạy tay trên app thật** (bước 9): hai theme, cửa sổ 1000 x 640, bàn phím; ba job chờ duyệt rồi kill app và mở lại; duyệt, từ chối, hủy bằng chuột; một công cụ đang chạy rồi hủy. Ghi ảnh vào file này. Chưa làm được vì phiên chạy qua Remote Control, chưa thiết lập điều khiển màn hình trên máy.
-2. Test cổng file `{{in.files.N}}` và test `Host::approve/reject`.
-3. Giới hạn 200 job trong màn hình duyệt; ô nhập `env` cho khối `process`.
-4. Quyết định có nâng cấp `taskkill` lên Job Object bằng crate an toàn (`win32job`) hay không.
-5. Khóa `tests.md` sau khi QA duyệt (#180).
+1. **Chạy tay phần còn thiếu** (bước 9): cửa sổ đúng 1000 x 640, bàn phím; ba job chờ duyệt rồi kill app và mở lại; một công cụ đang chạy rồi hủy trên giao diện. Ghi ảnh vào file này (chưa lưu ảnh nào vào repo).
+2. Quyết định có nâng cấp `taskkill` lên Job Object bằng crate an toàn (`win32job`) hay không.
+3. Khóa `tests.md` sau khi QA duyệt (#180).
+
+Đã xong từ bản nháp trước: test cổng file `{{in.files.N}}` và `Host::approve/reject` (#202), giới hạn 200 job trong màn hình duyệt (#194), ô nhập `env` cho khối `process` (#198; sửa thêm test khóa `v2_04` và `v27_04` theo phép của PO), "Chạy luồng" đỗ job chờ duyệt (#201), bố cục 375px (#203).
