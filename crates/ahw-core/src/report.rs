@@ -32,14 +32,20 @@ pub fn job(wf_dir: &Path, job: &str) -> io::Result<JobReport> {
                 passed.push(e.block);
             }
             // A paused job goes back to the queue, so it still waits at its block.
-            EventKind::Queued | EventKind::Started | EventKind::BlockPaused { .. } => {
+            EventKind::Queued
+            | EventKind::Started
+            | EventKind::AwaitingApproval { .. }
+            | EventKind::BlockPaused { .. } => {
                 if !waiting.contains(&e.block) {
                     waiting.push(e.block);
                 }
             }
             // A cancelled job no longer waits at the block it was cancelled at.
             EventKind::Cancelled { .. } => waiting.retain(|b| *b != e.block),
-            EventKind::ToolRun { .. } | EventKind::WorkflowChanged { .. } => {}
+            EventKind::ToolRun { .. }
+            | EventKind::Approved { .. }
+            | EventKind::Rejected { .. }
+            | EventKind::WorkflowChanged { .. } => {}
         }
     }
     let waiting = waiting

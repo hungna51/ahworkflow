@@ -77,7 +77,7 @@ impl UiState {
         };
         match &ev.kind {
             EventKind::Queued => b.queued += 1,
-            EventKind::Started => {
+            EventKind::Started | EventKind::AwaitingApproval { .. } => {
                 b.queued = b.queued.saturating_sub(1);
                 b.inflight += 1;
                 b.state = BlockState::Running;
@@ -99,7 +99,10 @@ impl UiState {
                 };
                 *n = n.saturating_sub(1);
             }
-            EventKind::ToolRun { .. } | EventKind::WorkflowChanged { .. } => {}
+            EventKind::ToolRun { .. }
+            | EventKind::Approved { .. }
+            | EventKind::Rejected { .. }
+            | EventKind::WorkflowChanged { .. } => {}
         }
     }
 }

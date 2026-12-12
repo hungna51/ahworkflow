@@ -148,6 +148,11 @@ fn event_text(kind: &EventKind) -> String {
         EventKind::Started => t("status.ev_started").to_owned(),
         EventKind::Finished => t("status.ev_finished").to_owned(),
         EventKind::BlockPaused { error } => format!("{} {error}", t("status.ev_paused")),
+        EventKind::AwaitingApproval { .. } => t("status.ev_awaiting").to_owned(),
+        EventKind::Approved { by } => format!("{} ({by})", t("status.ev_approved")),
+        EventKind::Rejected { by, reason } => {
+            format!("{} ({by}) {reason}", t("status.ev_rejected"))
+        }
         EventKind::Cancelled { .. } => t("status.ev_cancelled").to_owned(),
         EventKind::ToolRun {
             exit_code,

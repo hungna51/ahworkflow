@@ -36,6 +36,12 @@ pub enum EventKind {
     },
     /// The job was cancelled at this block; `running` if it was being run.
     Cancelled { running: bool },
+    /// A job reached an `approval` block and waits for a person.
+    AwaitingApproval { prompt: String },
+    /// A person (`by`: `user` or `assistant`) approved the job.
+    Approved { by: String },
+    /// A person rejected the job, with a reason (may be empty).
+    Rejected { by: String, reason: String },
     /// An edit was saved; `job` and `block` are empty.
     WorkflowChanged { revision: u64 },
 }

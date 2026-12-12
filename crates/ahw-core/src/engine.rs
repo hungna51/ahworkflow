@@ -65,6 +65,8 @@ pub enum EngineError {
     UnknownBlock(String),
     #[error("job `{0}` does not exist")]
     UnknownJob(String),
+    #[error("job `{job}` is not waiting for approval at block `{block}`")]
+    NotWaiting { block: String, job: String },
     #[error("block `{block}`: {message}")]
     Block { block: String, message: String },
 }
@@ -83,6 +85,33 @@ pub struct Engine {
     aborted: AtomicBool,
 }
 
+/// Who decided a job at an `approval` block (written to the log as `by`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Actor {
+    User,
+    Assistant,
+}
+
+impl Actor {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+        }
+    }
+}
+
+/// A job waiting at an `approval` block (`state/waiting/<block>/<job>.json`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pending {
+    #[serde(skip)]
+    pub block: String,
+    #[serde(skip)]
+    pub job: String,
+    pub since_ms: u64,
+    pub prompt: String,
+}
+
 /// `state/gather/<merge>/<parent>.json`: how many child jobs the merge waits for.
 #[derive(Serialize, Deserialize)]
 struct Gather {
@@ -93,7 +122,8 @@ impl Engine {
     /// Opens the workflow in `dir` with the built-in block types.
     pub fn open(dir: &Path) -> Result<Self, EngineError> {
         let ctx = Context::new();
-        let regs = registry::register_builtins(&ctx)?;
+        let mut regs = registry::register_builtins(&ctx)?;
+        regs.push(registry::register_approval(&ctx)?);
         Ok(Self {
             _regs: regs,
             ..Self::new(dir, ctx)?
@@ -322,6 +352,10 @@ impl Engine {
         for b in &self.current().blocks {
             let q = self.queue(&b.id)?;
             for job in q.inflight()? {
+                // Waiting for a person is not a crash: it stays where it is.
+                if self.waiting_path(&b.id, &job).exists() {
+                    continue;
+                }
                 if self.workspace(&b.id, &job).join("done.json").exists() {
                     let wf = self.workflow_for(&job)?;
                     self.deliver(&wf, block_in(&wf, &b.id)?, &job)?;
@@ -443,6 +477,9 @@ impl Engine {
         let Some((job, _)) = q.take()? else {
             return Ok(());
         };
+        if b.kind == "approval" {
+            return self.park(b, &job);
+        }
         self.run_taken(&b.id, &q, &job)
     }
 
@@ -547,6 +584,120 @@ impl Engine {
         Ok(())
     }
 
+    fn waiting_path(&self, block: &str, job: &str) -> PathBuf {
+        (self.dir.join("state").join("waiting").join(block)).join(format!("{job}.json"))
+    }
+
+    /// The job stays inflight at its `approval` block, marked waiting, so the block
+    /// goes on with other jobs and a restart does not run it again.
+    fn park(&self, b: &Block, job: &str) -> Result<(), EngineError> {
+        let prompt = (self.config(b)?.get("prompt"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let since_ms = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let pending = Pending {
+            block: String::new(),
+            job: String::new(),
+            since_ms,
+            prompt: prompt.clone(),
+        };
+        let mark = self.waiting_path(&b.id, job);
+        fs::create_dir_all(mark.parent().expect("waiting file has a folder"))?;
+        write_atomic(&mark, &serde_json::to_vec(&pending)?)?;
+        self.emit(job, &b.id, EventKind::AwaitingApproval { prompt })
+    }
+
+    /// Jobs waiting for a person at any `approval` block, oldest first.
+    pub fn pending(&self) -> Result<Vec<Pending>, EngineError> {
+        let mut all = Vec::new();
+        let Ok(blocks) = fs::read_dir(self.dir.join("state").join("waiting")) else {
+            return Ok(all);
+        };
+        for block in blocks.flatten() {
+            let block_id = block.file_name().to_string_lossy().into_owned();
+            for f in fs::read_dir(block.path())?.flatten() {
+                let name = f.file_name().to_string_lossy().into_owned();
+                let Some(job) = name.strip_suffix(".json") else {
+                    continue;
+                };
+                let mut p: Pending = serde_json::from_slice(&fs::read(f.path())?)?;
+                (p.block, p.job) = (block_id.clone(), job.to_owned());
+                all.push(p);
+            }
+        }
+        all.sort_by(|a, b| (a.since_ms, &a.job).cmp(&(b.since_ms, &b.job)));
+        Ok(all)
+    }
+
+    /// Approves `job` at `block`: its data goes out of `approved`.
+    pub fn approve(&self, block: &str, job: &str, by: Actor) -> Result<(), EngineError> {
+        self.decide(block, job, true, by, "")
+    }
+
+    /// Rejects `job` at `block`: its data goes out of `rejected` with `reason`.
+    pub fn reject(
+        &self,
+        block: &str,
+        job: &str,
+        by: Actor,
+        reason: Option<&str>,
+    ) -> Result<(), EngineError> {
+        self.decide(block, job, false, by, reason.unwrap_or_default())
+    }
+
+    /// Takes the waiting mark by renaming it, so of two decisions made together
+    /// exactly one finds it; the loser gets `NotWaiting`.
+    fn decide(
+        &self,
+        block: &str,
+        job: &str,
+        approved: bool,
+        by: Actor,
+        reason: &str,
+    ) -> Result<(), EngineError> {
+        let wf = self.workflow_for(job)?;
+        let b = block_in(&wf, block)?;
+        let mark = self.waiting_path(block, job);
+        let claim = mark.with_extension("deciding");
+        if b.kind != "approval" || fs::rename(&mark, &claim).is_err() {
+            return Err(EngineError::NotWaiting {
+                block: block.to_owned(),
+                job: job.to_owned(),
+            });
+        }
+        let done = (|| -> Result<(), EngineError> {
+            let ws = self.workspace(block, job);
+            let port = if approved { "approved" } else { "rejected" };
+            let out = ws.join("out").join(port);
+            fs::create_dir_all(&out)?;
+            let input = b.inputs.first().map_or("in", |p| p.name.as_str());
+            fs::copy(ws.join("in").join(input).join(VALUE), out.join(VALUE))?;
+            let by = by.as_str().to_owned();
+            let kind = if approved {
+                EventKind::Approved { by }
+            } else {
+                write_atomic(
+                    &out.join("reason.json"),
+                    &serde_json::to_vec(&serde_json::json!({ "reason": reason }))?,
+                )?;
+                EventKind::Rejected {
+                    by,
+                    reason: reason.to_owned(),
+                }
+            };
+            self.emit(job, block, kind)?;
+            self.finish(&wf, block, &self.queue(block)?, job)
+        })();
+        match &done {
+            Ok(()) => drop(fs::remove_file(&claim)),
+            Err(_) => drop(fs::rename(&claim, &mark)),
+        }
+        done
+    }
+
     /// Logs the `run.json` a process block left, as a `ToolRun` event.
     fn log_tool_run(&self, job: &str, block: &str, ws: &Path) -> Result<(), EngineError> {
         #[derive(Deserialize)]
@@ -622,6 +773,9 @@ impl Engine {
             if *running {
                 crate::plugin::kill_under(&self.workspace(block, id));
                 let _ = q.complete(id);
+                let mark = self.waiting_path(block, id);
+                let _ = fs::remove_file(&mark);
+                let _ = fs::remove_file(mark.with_extension("deciding"));
             } else {
                 q.remove(id)?;
             }
