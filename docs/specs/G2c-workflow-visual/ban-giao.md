@@ -15,14 +15,14 @@ Màn Workflow của app (Rust, Dioxus desktop, Windows 11) nhìn giống màn Wo
 - Bước nhỏ 1 làm xong, thẻ #164, gộp qua PR #165 (`f77913f`): thanh bên chỉ có logo, Workflow, Cài đặt, nút Thu gọn (co thành cột 56 px, mở 224 px, không lưu); danh sách workflow chuyển sang menu nút `+` và nút `⋯` của tab. Ảnh chụp của robot: `docs/specs/G2c-workflow-visual/shots/b1-*.png`.
 - Trang Cài đặt nằm trong cửa sổ chính (G2b, PR #162).
 
-## Còn lại (PO chưa duyệt bước 1)
-PO chưa trả lời bước 1 đạt hay chưa. Điểm còn lệch so với mẫu:
-- Logo trong mẫu nằm ở thanh tiêu đề chạy hết chiều ngang; app đặt logo ở đầu cột thanh bên.
-- Thanh "Window Edit Help" của hệ điều hành vẫn hiện, mẫu không có.
-- Chữ thanh bên hơi nhỏ hơn mẫu.
+- Bước nhỏ 2 (khung và màu, thanh tiêu đề giống mẫu) làm xong, PR #167 (`745f228`), PO duyệt plan và checklist 2026-12-08. Có logo, `AHWorkflow`, chip `Harness · Workflow · Plugin`, Chuông; tắt thanh menu hệ điều hành; chữ thanh bên rõ hơn; ảnh chụp `shots/b2-*.png`.
+
+## Còn lại
+Điểm còn lệch nhỏ của bước 1 và 2 so với ảnh chuẩn (chưa sửa, hỏi PO có cần). Lưu ý: vạch chọn của Workflow lấy màu nhấn trong Cài đặt (mặc định xanh dương, giống mẫu); ảnh chụp bước 2 màu tím vì dữ liệu thử đặt màu nhấn tím, không phải lỗi code.
+- Cột thanh bên rộng 224 px, mẫu hẹp hơn một chút.
+- Mẫu có chấm đỏ số trên Chuông và nút bật/tắt khung Files; app chưa có chức năng nên không vẽ.
 
 Các bước nhỏ sau (mỗi bước làm xong dừng, chụp ảnh, PO duyệt rồi mới làm bước sau):
-2. Khung và màu (nền, thanh tiêu đề, viền, màu chữ, hai theme).
 3. Khối trên canvas (rộng 228, chữ nhỏ, không bị cắt, công tắc đúng cỡ). Hiện khối to, tên bị cắt ("Theo dõi thư ...").
 4. Dây và cổng.
 5. Bảng khối và thanh công cụ.
