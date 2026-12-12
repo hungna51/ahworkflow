@@ -1,0 +1,20 @@
+fmt: ok
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.88s
+cargo test --workspace: passed 417 failed 0
+test canvas::geometry::tests::b01_blocks_are_228_wide_with_ports_on_the_edges_and_grow_with_port_rows ... ok
+test canvas::geometry::tests::v19_03_zoom_is_clamped ... ok
+test canvas::geometry::tests::v19_02_zoom_at_cursor_keeps_the_point_under_it ... ok
+test canvas::geometry::tests::v19_04_snap_to_the_10px_grid ... ok
+test canvas::geometry::tests::v19_01_screen_and_canvas_are_inverse ... ok
+test canvas::geometry::tests::v19_05_ports_are_spread_down_the_edges_in_port_order ... ok
+test canvas::geometry::tests::v19_06_port_under_the_cursor ... ok
+test canvas::geometry::tests::v19_07_fit_puts_every_block_inside_the_viewport_with_margin ... ok
+test canvas::geometry::tests::v19_08_wire_runs_from_output_to_input ... ok
+test canvas::geometry::tests::v19_09_tidy_snaps_without_overlap_and_keeps_left_to_right_order ... ok
+test canvas::draw::tests::b03_name_12_bold_note_11_cut_to_the_width_and_the_full_name_on_hover ... ok
+test canvas::draw::tests::b04_the_switch_sits_at_the_right_of_the_header_inside_the_card ... ok
+test canvas::draw::tests::b06_input_labels_left_output_labels_right_none_past_half_the_card ... ok
+test canvas::draw::tests::b02_the_header_names_the_group_in_its_palette_colour_and_the_kind_in_monospace ... ok
+test canvas::draw::tests::b05_off_is_45_percent_running_is_not_chosen_is_accent_failed_is_red ... ok
+test canvas::draw::tests::b08_card_graphics_use_theme_variables_only ... ok
+test canvas::draw::tests::b07_one_hundred_titled_blocks_of_every_group_draw_in_one_go ... ok
