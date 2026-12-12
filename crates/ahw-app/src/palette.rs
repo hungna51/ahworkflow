@@ -168,8 +168,12 @@ pub fn add_drawer(
 ) -> Element {
     rsx! {
         div {
-            class: "space-y-2.5 rounded-lg border border-[var(--border-c)] bg-[var(--surface-2)] p-3",
+            // Lies over the top of the canvas (it sits inside that frame), at most half as tall, so it
+            // never pushes the board down; the press stops here, as the canvas would cancel the drag.
+            class: "absolute inset-x-3 top-3 z-20 max-h-[50%] space-y-2.5 overflow-auto rounded-lg border border-[var(--border-c)] bg-[var(--surface-2)] p-3 shadow-lg",
             "data-role": "add-drawer",
+            onpointerdown: |e| e.stop_propagation(),
+            onpointerup: |e| e.stop_propagation(),
             div { class: "flex items-center justify-between text-xs",
                 span { class: "font-semibold", {t("palette.title")} }
                 button {
@@ -336,6 +340,21 @@ mod tests {
         }
         // The same entries as the old column: dragged with a press, so each one has a kind.
         assert_eq!(html.matches("data-role=\"palette-item\"").count(), 7);
+    }
+
+    /// G2c-7: the drawer lies over the canvas and takes at most half of it, so it never pushes the
+    /// board down.
+    #[test]
+    fn g2c7_the_drawer_overlays_the_canvas_and_is_at_most_half_as_tall() {
+        let html = drawer_html(Vec::new());
+        let at = html.find("data-role=\"add-drawer\"").unwrap();
+        let tag = &html[html[..at].rfind('<').unwrap()..at];
+        let class = |c: &str| tag.split(['"', ' ']).any(|x| x == c);
+        assert!(
+            class("absolute") && class("max-h-[50%]") && class("overflow-auto"),
+            "{tag}"
+        );
+        assert!(class("z-20"), "above the wires and blocks: {tag}");
     }
 
     #[test]

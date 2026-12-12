@@ -8,6 +8,7 @@ use ahw_core::context::{Context, Registration};
 use ahw_core::engine::BlockState;
 use ahw_core::events::{Event, EventKind};
 use ahw_core::snapshot::{BlockStatus, LOG_LINES};
+use dioxus::prelude::*;
 use tokio::sync::mpsc;
 
 /// One UI update at most per frame (60 Hz).
@@ -33,6 +34,27 @@ impl View {
             _ => self,
         }
     }
+}
+
+/// Counts the Esc presses of the whole app (see `KEYS_JS` in `main.rs`), so a panel that is not
+/// on a focused element can still close on Esc.
+#[derive(Clone, Copy)]
+pub struct EscapePress(pub Signal<u64>);
+
+impl EscapePress {
+    pub fn press(mut self) {
+        *self.0.write() += 1;
+    }
+}
+
+/// Shuts `open` at every Esc press. Does nothing where the app gave no [`EscapePress`].
+pub fn close_on_escape(mut open: Signal<bool>) {
+    let esc = try_use_context::<EscapePress>();
+    use_effect(move || {
+        if esc.is_some_and(|e| (e.0)() > 0) {
+            open.set(false);
+        }
+    });
 }
 
 /// What the UI shows of the running workflow, kept current by [`UiState::apply`].
@@ -165,6 +187,35 @@ mod tests {
             block: block.into(),
             kind,
         }
+    }
+
+    #[component]
+    fn Panel() -> Element {
+        let open = use_signal(|| true);
+        close_on_escape(open);
+        rsx! { if open() { span { "data-role": "panel" } } }
+    }
+
+    #[component]
+    fn Page() -> Element {
+        use_context_provider(|| EscapePress(Signal::new(0)));
+        rsx! { Panel {} }
+    }
+
+    /// G2c-7: Esc anywhere in the app shuts the "+ Thêm khối" drawer and the bell list.
+    #[test]
+    fn g2c7_esc_closes_what_is_open() {
+        let mut dom = VirtualDom::new(Page);
+        dom.rebuild_in_place();
+        assert!(dioxus_ssr::render(&dom).contains("panel"), "open at first");
+        // A panel with no Esc context (a test page, a window without the hook) stays as it is.
+        let mut lone = VirtualDom::new(Panel);
+        lone.rebuild_in_place();
+        assert!(dioxus_ssr::render(&lone).contains("panel"));
+
+        dom.in_scope(ScopeId::APP, || consume_context::<EscapePress>().press());
+        dom.render_immediate(&mut dioxus_core::NoOpMutations);
+        assert!(!dioxus_ssr::render(&dom).contains("panel"), "Esc closed it");
     }
 
     type Case<'a> = (

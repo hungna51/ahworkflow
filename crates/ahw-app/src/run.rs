@@ -187,9 +187,9 @@ pub fn RunBar(
     let accent = "bg-[var(--accent-c)] text-[var(--accent-fg)]";
     rsx! {
         div {
-            class: "flex shrink-0 items-center gap-3 border-b border-[var(--border-c)] bg-[var(--surface)] px-3 py-2",
+            class: "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--border-c)] bg-[var(--surface)] px-3 py-2",
             "data-role": "workflow-header",
-            div { class: "flex min-w-0 flex-1 flex-col",
+            div { class: "flex min-w-0 flex-1 basis-40 flex-col",
                 h2 { class: "flex min-w-0 items-center gap-1.5 text-sm font-semibold",
                     title: "{name}",
                     "data-role": "workflow-name",
@@ -206,7 +206,7 @@ pub fn RunBar(
                 }
             }
             div {
-                class: "flex shrink-0 items-center gap-2 text-xs",
+                class: "flex flex-wrap items-center gap-2 text-xs",
                 role: "toolbar",
                 "aria-label": t("run.label"),
                 "data-role": "run-bar",
@@ -296,8 +296,9 @@ pub fn WorkflowPane(dir: PathBuf, grid: bool, #[props(default)] name: String) ->
                 on_stop: move |()| blocking(for_stop.clone(), Host::stop),
                 on_step: move |()| blocking(for_step.clone(), |h| h.step().map(drop)),
             }
-            // Below sm (375px) the board and the Inspector stack instead of sitting side by side.
-            div { class: "flex min-h-0 flex-1 flex-col sm:flex-row",
+            // Below sm (375px) the board and the Inspector stack instead of sitting side by side,
+            // and the pane scrolls rather than squeeze the board to nothing.
+            div { class: "flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto sm:flex-row sm:overflow-visible",
                 WorkflowCanvas { dir, grid, editable: c.edit }
             }
         }
@@ -341,6 +342,19 @@ mod tests {
 
     fn enabled(html: &str, role: &str) -> bool {
         !tag(html, role).contains("disabled")
+    }
+
+    /// G2c-7: in a 375px window the three buttons wrap onto a second line instead of running off.
+    #[test]
+    fn g2c7_the_run_bar_wraps_instead_of_running_off_a_narrow_window() {
+        let h = bar(Status::Stopped, None);
+        let classes = |role: &str| -> Vec<String> {
+            tag(&h, role).split(['"', ' ']).map(str::to_owned).collect()
+        };
+        assert!(classes("workflow-header").contains(&"flex-wrap".into()));
+        let bar = classes("run-bar");
+        assert!(bar.contains(&"flex-wrap".into()), "{bar:?}");
+        assert!(!bar.contains(&"shrink-0".into()), "{bar:?}");
     }
 
     #[test]

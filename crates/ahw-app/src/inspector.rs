@@ -91,7 +91,7 @@ pub fn Inspector(
     let w = live();
     rsx! {
         aside {
-            class: "relative mx-3 mb-3 flex max-h-[35vh] max-w-full shrink-0 flex-col overflow-hidden sm:mx-0 sm:mb-0 sm:my-3 sm:mr-3 sm:max-h-none sm:max-w-[33vw] rounded-lg border border-[var(--border-c)] bg-[var(--surface)] text-sm",
+            class: "relative mx-3 mb-3 flex max-h-[35vh] max-w-full shrink-0 max-sm:!w-auto flex-col overflow-hidden sm:mx-0 sm:mb-0 sm:my-3 sm:mr-3 sm:max-h-none sm:max-w-[33vw] rounded-lg border border-[var(--border-c)] bg-[var(--surface)] text-sm",
             style: "width:{w}px",
             "aria-label": t("inspector.label"),
             "data-role": "inspector",
@@ -232,7 +232,7 @@ fn details(
     let (id, old) = (b.id.clone(), b.title.clone());
     let gone = b.id.clone();
     let field = "text-xs font-semibold text-[var(--text-muted)]";
-    let input = "w-full rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1";
+    let input = "w-full rounded border border-[var(--border-c)] bg-[var(--surface-2)] px-2 py-1 text-[var(--text)] placeholder:text-[var(--text-muted)]";
     rsx! {
         div {
             key: "{b.id}",
@@ -273,7 +273,7 @@ fn details(
             label { class: "flex flex-col gap-1",
                 span { class: field, {t("inspector.id")} }
                 input {
-                    class: "w-full rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1 font-mono",
+                    class: "w-full rounded border border-[var(--border-c)] bg-[var(--surface-2)] px-2 py-1 font-mono text-[var(--text)]",
                     r#type: "text",
                     readonly: true,
                     "data-role": "inspector-id",
@@ -590,6 +590,27 @@ mod tests {
             h.contains("hidden w-1.5"),
             "the resize handle needs a side-by-side layout"
         );
+    }
+
+    /// G2c-7: the name and the id boxes keep the theme's text and placeholder colours (4.5:1 in
+    /// both themes, see `a11y`), so a light-theme box does not read as switched off.
+    #[test]
+    fn g2c7_the_name_and_id_boxes_set_their_text_and_placeholder_colours() {
+        let h = html(Some(block("", "")), 360);
+        for role in ["inspector-title", "inspector-id"] {
+            let at = h.find(&format!("data-role=\"{role}\"")).unwrap();
+            let tag = &h[h[..at].rfind('<').unwrap()..at];
+            let class = |c: &str| tag.split(['"', ' ']).any(|x| x == c);
+            assert!(class("text-[var(--text)]"), "{role}: {tag}");
+            // Almost white in the light theme (`--bg` there is a grey that reads as disabled);
+            // the same colour as `--bg` in the dark one.
+            assert!(class("bg-[var(--surface-2)]"), "{role}: {tag}");
+            // Only the name box can show a placeholder (the block type's label).
+            assert!(
+                role == "inspector-id" || class("placeholder:text-[var(--text-muted)]"),
+                "{role}: {tag}"
+            );
+        }
     }
 
     #[test]

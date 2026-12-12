@@ -363,6 +363,42 @@ mod tests {
         }
     }
 
+    /// G2c-7: in a 375px window the Inspector stacks under the board, the pane scrolls, and the
+    /// board keeps a floor of height, so nothing is squeezed to nothing or cut off.
+    #[test]
+    fn g2c7_a_narrow_window_stacks_scrolls_and_keeps_the_board_a_height() {
+        let (_root, h) = main_frame();
+        let open = |role: &str| {
+            let at = h
+                .find(&format!("data-role=\"{role}\""))
+                .unwrap_or_else(|| panic!("no {role}"));
+            let tag = &h[h[..at].rfind('<').unwrap()..at];
+            tag.split(['"', ' ']).map(str::to_owned).collect::<Vec<_>>()
+        };
+        let has = |role: &str, class: &str| open(role).iter().any(|c| c == class);
+        assert!(has("canvas-frame", "max-sm:flex-none"));
+        assert!(has("canvas", "max-sm:min-h-64"));
+        // Its saved width is an inline style; this wins over it, so the panel is not wider than the pane.
+        assert!(has("inspector", "max-sm:!w-auto"));
+        // The row that holds the frame and the Inspector: found as the parent of the frame.
+        let at = h.find("data-role=\"canvas-frame\"").unwrap();
+        let before = &h[..h[..at].rfind('<').unwrap()];
+        let row = &before[before.rfind("<div").unwrap()..];
+        let row = &row[..row.find('>').unwrap()];
+        for class in [
+            "flex-col",
+            "sm:flex-row",
+            "overflow-x-hidden",
+            "overflow-y-auto",
+            "sm:overflow-visible",
+        ] {
+            assert!(
+                row.split(['"', ' ']).any(|c| c == class),
+                "{class} in {row}"
+            );
+        }
+    }
+
     #[test]
     fn v39_06_blocks_and_wires_have_descriptive_labels() {
         let (_root, h) = main_frame();
