@@ -21,12 +21,12 @@ use dioxus::prelude::*;
 use serde_json::Value;
 
 use super::geometry::{
-    BLOCK_WIDTH, CORNER, GRID, Point, Rect, Route, Segment, Side, View, block_size, port_position,
-    rounded_path, route_wire, snap, tidy, wire_curve,
+    BLOCK_WIDTH, CORNER, GRID, Point, Rect, Route, Segment, Side, View, ZOOM_STEP, block_size,
+    port_position, rounded_path, route_wire, snap, tidy, wire_curve, zoom_percent,
 };
 use crate::bell::{Focus, focus_for};
 use crate::inspector::{Inspector, Selected, save_width};
-use crate::palette::{Dragging, Group, drop_command};
+use crate::palette::{AddDrawer, Dragging, Group, drop_command};
 use crate::run::{Chip, PaneHost, chip, switch_block};
 use crate::state::UiState;
 use crate::strings::{kind_label, t, type_label};
@@ -1179,9 +1179,19 @@ fn can_step(ed: Option<&Editor>, redo: bool) -> bool {
     })
 }
 
+/// The chip beside the frame title: how many blocks and wires the workflow has.
+fn count_label(wf: &Workflow) -> String {
+    t("canvas.count")
+        .replace("{blocks}", &wf.blocks.len().to_string())
+        .replace("{wires}", &wf.wires.len().to_string())
+}
+
+/// A toolbar button of the frame head (32 high, 12 px text, as in the prototype).
+const BUTTON: &str = "h-8 whitespace-nowrap rounded-md border border-[var(--border-c)] bg-[var(--surface-2)] px-2.5 text-xs font-medium hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50";
+
 /// The undo and redo buttons; one with nothing to do is turned off.
 fn history_buttons(can_undo: bool, can_redo: bool, step: Callback<bool>) -> Element {
-    let class = "rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm whitespace-nowrap hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50";
+    let class = BUTTON;
     rsx! {
         button {
             class,
@@ -1388,6 +1398,8 @@ pub fn WorkflowCanvas(
             None => {}
         }
     };
+    // The "Thêm khối" drawer: kept in memory only, closed at every start.
+    let mut adding = use_signal(|| false);
     let mut inspector_hidden =
         use_signal(|| settings::load_panels(&dir).is_ok_and(|p| p.inspector_hidden));
     let toggle_inspector = move |_| {
@@ -1586,9 +1598,122 @@ pub fn WorkflowCanvas(
         });
     };
 
+    // `-`, `+` and the percent button zoom about the middle of the drawing area.
+    let set_zoom = move |next: fn(f64) -> f64| {
+        let Some(m) = mounted() else { return };
+        spawn(async move {
+            if let Ok(r) = m.get_client_rect().await {
+                let v = view();
+                let next = v.zoom_to(Point::new(r.width() / 2.0, r.height() / 2.0), next(v.zoom));
+                view.set(next);
+                save_view(&path.read(), next);
+            }
+        });
+    };
+    let title = t("canvas.title");
+    let button = BUTTON;
+    let zoom_button = "h-8 px-2 hover:bg-[var(--hover-bg)]";
+
     rsx! {
+        section {
+            class: "m-3 flex min-h-0 min-w-0 flex-1 flex-col gap-3 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] p-3",
+            "aria-label": title,
+            "data-role": "canvas-frame",
+            div {
+                class: "flex flex-wrap items-start justify-between gap-2",
+                "data-role": "frame-head",
+                div {
+                    div { class: "flex flex-wrap items-center gap-2",
+                        h2 { class: "text-sm font-semibold", {title} }
+                        span {
+                            class: "rounded border border-[var(--border-c)] bg-[var(--surface-2)] px-2 py-0.5 font-mono text-xs tabular-nums text-[var(--text-muted)]",
+                            "data-role": "count",
+                            {count_label(&wf)}
+                        }
+                    }
+                    p { class: "mt-0.5 text-xs text-[var(--text-muted)]", {t("canvas.hint")} }
+                }
+                div {
+                    class: "ml-auto flex flex-wrap items-center gap-1.5",
+                    role: "toolbar",
+                    "aria-label": t("canvas.toolbar"),
+                    "data-role": "frame-toolbar",
+                    div { class: "inline-flex items-center overflow-hidden rounded-md border border-[var(--border-c)] bg-[var(--surface-2)] text-xs",
+                        button {
+                            class: zoom_button,
+                            r#type: "button",
+                            "data-role": "zoom-out",
+                            "aria-label": t("canvas.zoom_out"),
+                            title: t("canvas.zoom_out"),
+                            onclick: move |_| set_zoom(|z| z - ZOOM_STEP),
+                            "-"
+                        }
+                        button {
+                            class: "h-8 border-x border-[var(--border-c)] px-2 font-mono tabular-nums hover:bg-[var(--hover-bg)]",
+                            r#type: "button",
+                            "data-role": "zoom-pct",
+                            title: t("canvas.zoom_reset"),
+                            onclick: move |_| set_zoom(|_| 1.0),
+                            {format!("{}%", zoom_percent(view().zoom))}
+                        }
+                        button {
+                            class: zoom_button,
+                            r#type: "button",
+                            "data-role": "zoom-in",
+                            "aria-label": t("canvas.zoom_in"),
+                            title: t("canvas.zoom_in"),
+                            onclick: move |_| set_zoom(|z| z + ZOOM_STEP),
+                            "+"
+                        }
+                    }
+                    button {
+                        class: button,
+                        r#type: "button",
+                        "data-role": "fit",
+                        onclick: fit,
+                        {t("canvas.fit")}
+                    }
+                    button {
+                        class: button,
+                        r#type: "button",
+                        "data-role": "toggle-inspector",
+                        "aria-pressed": (!inspector_hidden()).to_string(),
+                        onclick: toggle_inspector,
+                        if inspector_hidden() {
+                            {t("canvas.show_inspector")}
+                        } else {
+                            {t("canvas.hide_inspector")}
+                        }
+                    }
+                    button {
+                        class: "h-8 whitespace-nowrap rounded-md bg-[var(--accent-c)] px-2.5 text-xs font-medium text-[var(--accent-fg)] disabled:cursor-not-allowed disabled:opacity-50",
+                        r#type: "button",
+                        "data-role": "add-block",
+                        "aria-expanded": adding().to_string(),
+                        disabled: !editable,
+                        onclick: move |_| adding.set(!adding()),
+                        {t("canvas.add")}
+                    }
+                    button {
+                        class: button,
+                        r#type: "button",
+                        "data-role": "tidy",
+                        disabled: !editable,
+                        onclick: tidy_up,
+                        {t("canvas.tidy")}
+                    }
+                    {history_buttons(
+                        editable && can_step(editor.read().as_ref(), false),
+                        editable && can_step(editor.read().as_ref(), true),
+                        step,
+                    )}
+                }
+            }
+            if adding() && editable {
+                AddDrawer { on_close: move |()| adding.set(false) }
+            }
         div {
-            class: "relative min-h-0 flex-1 select-none overflow-hidden bg-[var(--bg)]",
+            class: "relative min-h-0 flex-1 select-none overflow-hidden rounded-lg border border-[var(--border-c)] bg-[var(--bg)]",
             "data-role": "canvas",
             onmounted: move |e| mounted.set(Some(e.data())),
             onwheel: zoom,
@@ -1616,7 +1741,6 @@ pub fn WorkflowCanvas(
                 }
                 {drawing(&shown(&wf, moving.read().as_ref(), view().zoom), view(), grid, editable)}
             }
-            // Top left, stacked: the bottom corner holds the undo/redo/fit buttons, which wrap over a hint at 1000 x 640.
             div { class: "absolute left-3 top-3 flex max-w-[60%] flex-col items-start gap-2",
                 if let Some(n) = notice() {
                     p {
@@ -1636,41 +1760,7 @@ pub fn WorkflowCanvas(
                 }
             }
             {tools}
-            // Wraps so no button slides under the palette when the canvas is narrow (1000 x 640).
-            div { class: "absolute bottom-3 right-3 flex flex-wrap justify-end gap-2",
-                {history_buttons(
-                    editable && can_step(editor.read().as_ref(), false),
-                    editable && can_step(editor.read().as_ref(), true),
-                    step,
-                )}
-                button {
-                    class: "rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm whitespace-nowrap hover:bg-[var(--hover-bg)]",
-                    r#type: "button",
-                    "data-role": "fit",
-                    onclick: fit,
-                    {t("canvas.fit")}
-                }
-                button {
-                    class: "rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm whitespace-nowrap hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50",
-                    r#type: "button",
-                    "data-role": "tidy",
-                    disabled: !editable,
-                    onclick: tidy_up,
-                    {t("canvas.tidy")}
-                }
-                button {
-                    class: "rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm whitespace-nowrap hover:bg-[var(--hover-bg)]",
-                    r#type: "button",
-                    "data-role": "toggle-inspector",
-                    "aria-pressed": (!inspector_hidden()).to_string(),
-                    onclick: toggle_inspector,
-                    if inspector_hidden() {
-                        {t("canvas.show_inspector")}
-                    } else {
-                        {t("canvas.hide_inspector")}
-                    }
-                }
-            }
+        }
         }
         if !inspector_hidden() {
             Inspector {
@@ -3838,6 +3928,228 @@ mod tests {
         let took = start.elapsed();
         assert_eq!(h.matches("<path").count(), 200);
         assert_eq!(tags(&h, "wire-arrow").len(), 200);
+        assert!(took.as_secs_f64() < 5.0, "{took:?}");
+    }
+
+    // G2c step 5 (P-01 to P-03, P-05, P-08): the frame "Bảng lắp ráp Workflow".
+
+    /// The canvas of `wf` as the app opens it, with the view saved in `zoom` when given.
+    fn frame(wf: &Workflow, zoom: Option<f64>) -> String {
+        let (dir, _) = on_disk(wf);
+        if let Some(zoom) = zoom {
+            let saved = SavedView {
+                pan_x: 0.0,
+                pan_y: 0.0,
+                zoom,
+            };
+            settings::save_view(dir.path(), &saved).unwrap();
+        }
+        render(
+            Open,
+            OpenProps {
+                dir: dir.path().to_path_buf(),
+                grid: false,
+                editable: true,
+            },
+        )
+    }
+
+    /// The first row of the frame: everything before the drawing area.
+    fn head(h: &str) -> &str {
+        let from = h.find("data-role=\"frame-head\"").expect("frame head");
+        let to = h.find("data-role=\"canvas\"").expect("canvas");
+        assert!(from < to, "the head comes before the canvas");
+        &h[from..to]
+    }
+
+    /// What a screen reader says for the button `role`: its label, else its text.
+    fn name(h: &str, role: &str) -> String {
+        let tag = tags(h, role)[0];
+        if tag.contains(" aria-label=\"") {
+            return attr(tag, "aria-label").to_owned();
+        }
+        let at = h.find(tag).unwrap() + tag.len() + 1;
+        h[at..at + h[at..].find('<').unwrap()].to_owned()
+    }
+
+    #[test]
+    fn p01_no_fixed_palette_column_and_the_frame_is_titled() {
+        let h = frame(&two_blocks(), None);
+        assert!(tags(&h, "palette").is_empty(), "{h}");
+        assert_eq!(tags(&h, "canvas-frame").len(), 1);
+        let head = head(&h);
+        assert!(head.contains("Bảng lắp ráp Workflow"), "{head}");
+        assert!(head.contains("<h2"), "the title is a heading");
+        // The frame holds the drawing; the Inspector sits beside it, not inside.
+        let inspector = h.find("data-role=\"inspector\"").expect("inspector");
+        assert!(h.find("data-role=\"canvas\"").unwrap() < inspector);
+    }
+
+    #[test]
+    fn p02_the_count_chip_shows_the_real_number_of_blocks_and_wires() {
+        let wf = two_blocks();
+        assert_eq!(count_label(&wf), "2 khối · 1 dây nối");
+        let h = frame(&wf, None);
+        let chip = tags(&h, "count");
+        assert_eq!(chip.len(), 1);
+        let at = h.find(chip[0]).unwrap() + chip[0].len() + 1;
+        assert!(
+            h[at..].starts_with("2 khối · 1 dây nối"),
+            "{}",
+            &h[at..at + 40]
+        );
+
+        // One more block, then one wire less.
+        let mut blocks = vec![
+            block_json("a", "manual_input", "", 30.0, 50.0, &[], &["text:json"]),
+            block_json("b", "process", "", 300.0, 80.0, &["in:json"], &["out:json"]),
+        ];
+        blocks.push(block_json(
+            "c",
+            "process",
+            "",
+            600.0,
+            80.0,
+            &["in:json"],
+            &[],
+        ));
+        let wired = [("a.text".to_owned(), "b.in".to_owned())];
+        assert_eq!(
+            count_label(&workflow(&blocks, &wired)),
+            "3 khối · 1 dây nối"
+        );
+        assert_eq!(count_label(&workflow(&blocks, &[])), "3 khối · 0 dây nối");
+        assert_eq!(count_label(&workflow(&[], &[])), "0 khối · 0 dây nối");
+        assert!(frame(&workflow(&blocks, &[]), None).contains("3 khối · 0 dây nối"));
+    }
+
+    #[test]
+    fn p03_the_toolbar_is_in_the_head_with_every_button_in_order_and_named() {
+        let h = frame(&two_blocks(), Some(1.5));
+        let head = head(&h);
+        let bars = tags(head, "frame-toolbar");
+        assert_eq!(bars.len(), 1);
+        assert_eq!(attr(bars[0], "role"), "toolbar");
+        assert!(!attr(bars[0], "aria-label").is_empty());
+
+        let order = [
+            ("zoom-out", "Thu nhỏ sơ đồ"),
+            ("zoom-pct", "150%"),
+            ("zoom-in", "Phóng to sơ đồ"),
+            ("fit", "Vừa khung"),
+            ("toggle-inspector", "Ẩn hoạt động"),
+            ("add-block", "+ Thêm khối"),
+            ("tidy", "Xếp gọn"),
+            ("undo", "Hoàn tác"),
+            ("redo", "Làm lại"),
+        ];
+        let mut last = head.find("data-role=\"frame-toolbar\"").unwrap();
+        for (role, label) in order {
+            let at = head
+                .find(&format!("data-role=\"{role}\""))
+                .unwrap_or_else(|| panic!("no {role} in the head"));
+            assert!(at > last, "{role} is out of order");
+            last = at;
+            assert_eq!(name(head, role), label, "{role}");
+        }
+        // `-` and `+` show their sign.
+        for (role, sign) in [("zoom-out", ">-<"), ("zoom-in", ">+<")] {
+            let tag = tags(head, role)[0];
+            let at = head.find(tag).unwrap();
+            assert!(head[at..].starts_with(&format!("{tag}{sign}")), "{role}");
+        }
+        assert_eq!(tags(&h, "palette").len(), 0);
+    }
+
+    #[test]
+    fn p05_the_add_drawer_starts_closed_and_nothing_about_it_is_saved() {
+        let (dir, _) = on_disk(&two_blocks());
+        let files = |dir: &Path| {
+            let mut all = Vec::new();
+            let mut todo = vec![dir.to_path_buf()];
+            while let Some(d) = todo.pop() {
+                for e in std::fs::read_dir(d).unwrap().flatten() {
+                    match e.path() {
+                        p if p.is_dir() => todo.push(p),
+                        p => all.push((p.clone(), std::fs::read(&p).unwrap())),
+                    }
+                }
+            }
+            all.sort();
+            all
+        };
+        let before = files(dir.path());
+        let h = render(
+            Open,
+            OpenProps {
+                dir: dir.path().to_path_buf(),
+                grid: false,
+                editable: true,
+            },
+        );
+        assert!(tags(&h, "add-drawer").is_empty(), "closed at the start");
+        assert!(tags(&h, "palette").is_empty());
+        let add = tags(&h, "add-block")[0];
+        assert_eq!(attr(add, "aria-expanded"), "false");
+        assert!(!add.contains(" disabled="), "an editable canvas can add");
+        assert_eq!(files(dir.path()), before, "opening a canvas writes nothing");
+
+        // A canvas held by another process cannot add, so its button is off.
+        let held = render(
+            Open,
+            OpenProps {
+                dir: dir.path().to_path_buf(),
+                grid: false,
+                editable: false,
+            },
+        );
+        assert!(tags(&held, "add-block")[0].contains(" disabled="));
+    }
+
+    #[test]
+    fn p08_the_head_uses_theme_colours_only_and_a_big_workflow_still_draws_in_time() {
+        let h = frame(&two_blocks(), None);
+        let head = head(&h);
+        for fixed in ["#", "rgb", "hsl"] {
+            assert!(!head.contains(fixed), "fixed colour {fixed} in {head}");
+        }
+        assert!(
+            head.contains("var(--accent-c)"),
+            "the add button takes the accent"
+        );
+        assert!(head.contains("var(--surface-2)"));
+        assert!(head.contains("var(--border-c)"));
+
+        // Three inputs and outputs per block, so 294 wires reach 100 blocks without a loop.
+        let blocks: Vec<_> = (0..100)
+            .map(|i| {
+                block_json(
+                    &format!("b{i}"),
+                    "process",
+                    "",
+                    f64::from(i % 10) * 200.0,
+                    f64::from(i / 10) * 100.0,
+                    &["a:json", "b:json", "c:json"],
+                    &["o:json", "p:json", "q:json"],
+                )
+            })
+            .collect();
+        let wires: Vec<_> = (1..=3)
+            .flat_map(|d| {
+                (0..100 - d).map(move |i| {
+                    let port = ["a", "b", "c"][d - 1];
+                    let out = ["o", "p", "q"][d - 1];
+                    (format!("b{i}.{out}"), format!("b{}.{port}", i + d))
+                })
+            })
+            .collect();
+        assert_eq!(wires.len(), 294);
+        let big = workflow(&blocks, &wires);
+        let start = std::time::Instant::now();
+        let h = frame(&big, None);
+        let took = start.elapsed();
+        assert!(h.contains("100 khối · 294 dây nối"), "{}", &h[..300]);
+        assert_eq!(tags(&h, "block").len(), 100);
         assert!(took.as_secs_f64() < 5.0, "{took:?}");
     }
 }

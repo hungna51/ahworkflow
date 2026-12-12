@@ -47,8 +47,16 @@ impl Rect {
     }
 }
 
+/// One press of the `+` or `-` button changes the zoom by this much (10 percentage points).
+pub const ZOOM_STEP: f64 = 0.1;
+
 pub fn clamp_zoom(zoom: f64) -> f64 {
     zoom.clamp(MIN_ZOOM, MAX_ZOOM)
+}
+
+/// The zoom as the toolbar shows it: 1.0 is 100.
+pub fn zoom_percent(zoom: f64) -> u32 {
+    (zoom * 100.0).round() as u32
 }
 
 /// Nearest grid line; halves go away from zero (15 -> 20, -15 -> -20). `+ 0.0` turns -0.0 into 0.0.
@@ -92,8 +100,13 @@ impl View {
 
     /// Multiply the zoom (clamped) while the canvas point under `cursor` stays under it.
     pub fn zoom_at(&self, cursor: Point, factor: f64) -> View {
+        self.zoom_to(cursor, self.zoom * factor)
+    }
+
+    /// Set the zoom (clamped) while the canvas point under `cursor` stays under it.
+    pub fn zoom_to(&self, cursor: Point, zoom: f64) -> View {
         let anchor = self.to_canvas(cursor);
-        let zoom = clamp_zoom(self.zoom * factor);
+        let zoom = clamp_zoom(zoom);
         View {
             pan: Point::new(cursor.x - anchor.x * zoom, cursor.y - anchor.y * zoom),
             zoom,
@@ -645,6 +658,38 @@ mod tests {
                 assert!(near(after.to_canvas(cursor), v.to_canvas(cursor)));
             }
         }
+    }
+
+    // G2c step 5 (P-04): the `-`, percent and `+` buttons.
+    #[test]
+    fn p04_zoom_buttons_step_inside_the_limits_and_the_percent_resets_to_100() {
+        let centre = p(400.0, 300.0);
+        let v = View::new(p(30.0, 20.0), 1.0);
+
+        let up = v.zoom_to(centre, v.zoom + ZOOM_STEP);
+        assert_eq!(zoom_percent(up.zoom), 110);
+        assert!(
+            near(up.to_canvas(centre), v.to_canvas(centre)),
+            "centre stays"
+        );
+        let down = v.zoom_to(centre, v.zoom - ZOOM_STEP);
+        assert_eq!(zoom_percent(down.zoom), 90);
+
+        let (mut hi, mut lo) = (v, v);
+        for _ in 0..40 {
+            hi = hi.zoom_to(centre, hi.zoom + ZOOM_STEP);
+            lo = lo.zoom_to(centre, lo.zoom - ZOOM_STEP);
+        }
+        assert_eq!((zoom_percent(hi.zoom), zoom_percent(lo.zoom)), (300, 25));
+
+        let far = View::new(p(-80.0, 5.0), 2.4);
+        let back = far.zoom_to(centre, 1.0);
+        assert_eq!((back.zoom, zoom_percent(back.zoom)), (1.0, 100));
+        assert!(near(back.to_canvas(centre), far.to_canvas(centre)));
+
+        assert_eq!(zoom_percent(1.234), 123);
+        assert_eq!(zoom_percent(0.25), 25);
+        assert_eq!(zoom_percent(3.0), 300);
     }
 
     #[test]
