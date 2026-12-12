@@ -1611,6 +1611,14 @@ pub fn WorkflowCanvas(
         });
     };
     let title = t("canvas.title");
+    let workflow_name = if wf.name.is_empty() {
+        path.read()
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    } else {
+        wf.name.clone()
+    };
     let button = BUTTON;
     let zoom_button = "h-8 px-2 hover:bg-[var(--hover-bg)]";
 
@@ -1772,6 +1780,7 @@ pub fn WorkflowCanvas(
                 on_config: set_config,
                 on_delete: remove,
                 locked: !editable,
+                workflow: workflow_name,
             }
         }
     }

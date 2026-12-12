@@ -381,7 +381,7 @@ pub fn Workspace(
         match selected {
             Some(entry) if entry.error.is_some() => rsx! { ErrorCard { entry } },
             Some(entry) => rsx! {
-                WorkflowPane { key: "{entry.dir.display()}", dir: entry.dir, grid }
+                WorkflowPane { key: "{entry.dir.display()}", dir: entry.dir, grid, name: entry.name }
             },
             None => rsx! {
                 div { class: "flex flex-1 items-center justify-center text-[var(--text-muted)]",
