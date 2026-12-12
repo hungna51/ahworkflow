@@ -15,3 +15,9 @@ Cần rà (bước 6) các test trong `canvas/draw.rs` kiểm chữ hoặc vị 
 
 ## Rủi ro
 Vừa: khối rộng hơn làm dây và vùng nhìn đổi, khối cũ có thể chồng nhau (PO chấp nhận, dùng Xếp gọn). Tên cổng dài phải cắt theo bề rộng để không tràn.
+
+## Cho phép sửa test khóa (PO, 2026-12-12)
+Khi làm thật, đổi `BLOCK_WIDTH` lên 228 làm đỏ thêm hai test khóa của G2 mà plan trên chưa liệt kê (lỗi của plan). PO chọn phương án A: **chỉ được sửa số liệu** của hai test, không đổi logic hay bớt assert:
+- `v19_09` (`geometry.rs`, Xếp gọn giữ chỗ): `rect(200,0)` thành `rect(300,0)`, cả hai chỗ trong assert, vì hai khối rộng 228 cách 200 thì chồng nhau.
+- `v19_07` (`geometry.rs`, fit vào khung): khung 400x300 thành 480x300 (tăng thêm nếu vẫn tràn ở zoom nhỏ nhất), vì ba khối rộng hơn trải ra từ x = -300.
+Cùng `v19_05` (đã cho phép). Test khóa nào khác còn đỏ thì dừng và hỏi PO.
