@@ -91,12 +91,12 @@ pub fn Inspector(
     let w = live();
     rsx! {
         aside {
-            class: "relative my-3 mr-3 flex max-w-[33vw] shrink-0 flex-col overflow-hidden rounded-lg border border-[var(--border-c)] bg-[var(--surface)] text-sm",
+            class: "relative mx-3 mb-3 flex max-h-[35vh] max-w-full shrink-0 flex-col overflow-hidden sm:mx-0 sm:mb-0 sm:my-3 sm:mr-3 sm:max-h-none sm:max-w-[33vw] rounded-lg border border-[var(--border-c)] bg-[var(--surface)] text-sm",
             style: "width:{w}px",
             "aria-label": t("inspector.label"),
             "data-role": "inspector",
             div {
-                class: "absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize hover:bg-[var(--accent-c)]",
+                class: "absolute inset-y-0 left-0 z-10 hidden w-1.5 cursor-col-resize hover:bg-[var(--accent-c)] sm:block",
                 style: "touch-action:none",
                 role: "separator",
                 tabindex: "0",
@@ -571,6 +571,25 @@ mod tests {
         let h = named(Some(block("Gộp ảnh", "")));
         assert!(h.contains(">Gộp ảnh<"), "the title wins over the type");
         assert!(!named(None).contains("inspector-group"));
+    }
+
+    /// A 375px window: the Inspector sits under the board and may not be wider than it; the
+    /// side-by-side look starts at `sm`.
+    #[test]
+    fn narrow_window_stacks_the_inspector_under_the_board() {
+        let h = html(None, 360);
+        let aside = &h[h.find("<aside").unwrap()..];
+        let aside = &aside[..aside.find('>').unwrap()];
+        let class = |c: &str| aside.split(['"', ' ']).any(|x| x == c);
+        assert!(class("max-w-full") && class("sm:max-w-[33vw]"), "{aside}");
+        assert!(
+            !class("max-w-[33vw]") && !class("my-3") && !class("mr-3"),
+            "{aside}"
+        );
+        assert!(
+            h.contains("hidden w-1.5"),
+            "the resize handle needs a side-by-side layout"
+        );
     }
 
     #[test]

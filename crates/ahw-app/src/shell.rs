@@ -80,7 +80,7 @@ fn NavButton(
         if collapsed {
             "justify-center"
         } else {
-            "gap-2.5"
+            "gap-2.5 max-sm:justify-center max-sm:gap-0 max-sm:text-[0px]"
         },
     );
     rsx! {
@@ -206,7 +206,7 @@ pub fn Shell(
                     class: if collapsed {
                         "flex w-14 shrink-0 flex-col border-r border-[var(--border-c)] bg-[var(--sidebar)] p-2 text-sm"
                     } else {
-                        "flex w-36 shrink-0 flex-col border-r border-[var(--border-c)] bg-[var(--sidebar)] p-2 text-sm sm:w-56"
+                        "flex w-14 shrink-0 flex-col border-r border-[var(--border-c)] bg-[var(--sidebar)] p-2 text-sm sm:w-56"
                     },
                     "aria-label": t("nav.label"),
                     ul { class: "flex min-h-0 flex-1 flex-col",
@@ -636,6 +636,18 @@ mod tests {
             "fixed w-56 below sm"
         );
         assert!(h.split(['"', ' ']).any(|c| c == "sm:w-56"));
+    }
+
+    /// A 375px window: the open bar is an icon column below `sm`, so the board keeps its room.
+    #[test]
+    fn open_left_bar_is_an_icon_column_below_sm() {
+        let h = bar(false, View::Workflow);
+        let classes: Vec<&str> = h.split(['"', ' ']).collect();
+        assert!(classes.contains(&"w-14") && classes.contains(&"sm:w-56"));
+        assert!(
+            classes.contains(&"max-sm:text-[0px]"),
+            "labels shrink to nothing"
+        );
     }
 
     /// T-11: the title bar spans the full width on `--surface`, with logo, title, subtitle and bell.
