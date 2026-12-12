@@ -8,6 +8,11 @@
 //!   hang_once never return the first run in this working directory, then echo
 //!   sleep <s> wait <s> seconds, then echo
 //!   garbage   print text that is not json
+//!   exit <n>  print a note on stderr and exit with code <n>
+//!   noise <n> write <n> bytes on stderr, then echo
+//!   idle      sleep forever without reading stdin (a helper process)
+//!   tree      start an `idle` child (pid in `child.pid`) that shares our pipes, then hang
+//!   argv ...  outputs = { "argv": <the arguments after `argv`>, "env": <$AHW_T or null> }
 
 use std::io::Read;
 use std::process::ExitCode;
@@ -17,6 +22,11 @@ const HUNG_FILE: &str = ".ahw-test-plugin-hung";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("idle") {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(3600));
+        }
+    }
     let mut stdin = String::new();
     if let Err(e) = std::io::stdin().read_to_string(&mut stdin) {
         eprintln!("ahw-test-plugin: cannot read stdin: {e}");
@@ -70,6 +80,33 @@ fn main() -> ExitCode {
         "sleep" => {
             let secs: f64 = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(1.0);
             std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+        }
+        "tree" => {
+            let mut child = std::process::Command::new(std::env::current_exe().expect("own path"))
+                .arg("idle")
+                .spawn()
+                .expect("start child");
+            let _ = std::fs::write("child.pid", child.id().to_string());
+            // Blocks for good, like the real tool a cancel or timeout must stop.
+            let _ = child.wait();
+            return ExitCode::SUCCESS;
+        }
+        "exit" => {
+            let code: u8 = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(1);
+            eprintln!("ahw-test-plugin: exiting with {code}");
+            return ExitCode::from(code);
+        }
+        "noise" => {
+            let n: usize = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(0);
+            let _ = std::io::Write::write_all(&mut std::io::stderr(), &vec![b'x'; n]);
+        }
+        "argv" => {
+            let env = std::env::var("AHW_T").ok();
+            println!(
+                "{}",
+                serde_json::json!({ "outputs": { "argv": &args[1..], "env": env } })
+            );
+            return ExitCode::SUCCESS;
         }
         "garbage" => {
             println!("this is not json");

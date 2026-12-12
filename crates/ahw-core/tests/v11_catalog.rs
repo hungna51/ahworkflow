@@ -205,6 +205,6 @@ fn v11_09_all_examples_import_and_open() {
         catalog::open(&dir).unwrap_or_else(|e| panic!("{}: {e}", src.display()));
         n += 1;
     }
-    assert_eq!(n, 5);
-    assert_eq!(catalog::list(root.path()).unwrap().len(), 5);
+    assert_eq!(n, 6);
+    assert_eq!(catalog::list(root.path()).unwrap().len(), 6);
 }

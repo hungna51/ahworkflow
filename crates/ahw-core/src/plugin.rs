@@ -64,9 +64,23 @@ pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
         Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
         _ => vec![],
     };
-    let Some((program, args)) = command.split_first() else {
+    if command.is_empty() {
         return Err("process needs a `command` config (string or array of strings)".to_owned());
-    };
+    }
+    let command = command
+        .iter()
+        .map(|c| expand(c, input.inputs))
+        .collect::<Result<Vec<_>, _>>()?;
+    let (program, args) = command.split_first().expect("checked non-empty");
+    let mut envs = Vec::new();
+    if let Some(Value::Object(env)) = input.config.get("env") {
+        for (k, v) in env {
+            let v = v
+                .as_str()
+                .ok_or_else(|| format!("`env.{k}` must be a string"))?;
+            envs.push((k, expand(v, input.inputs)?));
+        }
+    }
     let timeout_s = input
         .config
         .get("timeout_s")
@@ -75,8 +89,10 @@ pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
     let timeout = Duration::try_from_secs_f64(timeout_s)
         .map_err(|_| format!("bad `timeout_s` {timeout_s}"))?;
 
+    let started = Instant::now();
     let mut child = Command::new(program)
         .args(args)
+        .envs(envs)
         .current_dir(input.workspace)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -92,31 +108,193 @@ pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
     let stderr = drain(child.stderr.take());
 
     let status = wait(&mut child, timeout, &live.0);
-    // shortcut: a grandchild that inherited the pipes keeps these joins waiting
-    // after a kill; kill the process tree if plugins start spawning helpers.
     let (stdout, stderr) = (join(stdout), join(stderr));
+    let (exit_code, mut outcome) = match &status {
+        Ok(s) => (s.code(), if s.success() { "ok" } else { "exit" }),
+        Err(m) if m.starts_with("timed out") => (None, "timeout"),
+        Err(m) if m.starts_with("stopped") => (None, "cancelled"),
+        Err(_) => (None, "error"),
+    };
     let with_stderr = |msg: String| match stderr.trim() {
         "" => msg,
         err => format!("{msg}\nstderr:\n{err}"),
     };
-    let status = status.map_err(with_stderr)?;
-    if !status.success() {
-        return Err(with_stderr(format!("`{program}` exited with {status}")));
-    }
-    match serde_json::from_str::<Value>(&stdout) {
-        Ok(Value::Object(mut reply)) => match reply.remove("outputs") {
-            Some(Value::Object(outputs)) => Ok(outputs),
+    let result = status.map_err(with_stderr).and_then(|status| {
+        if !status.success() {
+            return Err(with_stderr(format!("`{program}` exited with {status}")));
+        }
+        match serde_json::from_str::<Value>(&stdout) {
+            Ok(Value::Object(mut reply)) => match reply.remove("outputs") {
+                Some(Value::Object(outputs)) => Ok(outputs),
+                _ => Err(with_stderr(format!(
+                    "`{program}` reply has no `outputs` object: {stdout}"
+                ))),
+            },
             _ => Err(with_stderr(format!(
-                "`{program}` reply has no `outputs` object: {stdout}"
+                "`{program}` stdout is not a json object: {stdout}"
             ))),
-        },
-        _ => Err(with_stderr(format!(
-            "`{program}` stdout is not a json object: {stdout}"
-        ))),
+        }
+    });
+    if outcome == "ok" && result.is_err() {
+        outcome = "bad_output";
+    }
+    let report = RunReport {
+        command: &command,
+        exit_code,
+        duration_ms: started.elapsed().as_millis() as u64,
+        outcome,
+        stdout: &stdout,
+        stderr: &stderr,
+    };
+    report.write(input.workspace);
+    result
+}
+
+/// File the engine reads after a run to log it; one attempt, overwritten.
+pub const REPORT_FILE: &str = "run.json";
+/// Per stream, the most that goes into the job log; the full text is in `run.log`.
+const LOG_LIMIT: usize = 1 << 20;
+
+/// What one run of a process block did (spec G3, A4 and A6).
+struct RunReport<'a> {
+    command: &'a [String],
+    exit_code: Option<i32>,
+    duration_ms: u64,
+    outcome: &'a str,
+    stdout: &'a str,
+    stderr: &'a str,
+}
+
+impl RunReport<'_> {
+    /// Appends the full streams to `run.log` and leaves `run.json` for the
+    /// engine. Best effort: a workspace that cannot be written to must not
+    /// turn a good run into a failure.
+    fn write(&self, workspace: &Path) {
+        let log = format!(
+            "$ {}\n[{}] exit {:?} in {} ms\n--- stdout ---\n{}\n--- stderr ---\n{}\n\n",
+            self.command.join(" "),
+            self.outcome,
+            self.exit_code,
+            self.duration_ms,
+            self.stdout,
+            self.stderr,
+        );
+        if let Ok(mut f) = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(workspace.join("run.log"))
+        {
+            let _ = f.write_all(log.as_bytes());
+        }
+        let (stdout, cut_out) = cut(self.stdout);
+        let (stderr, cut_err) = cut(self.stderr);
+        let json = json!({
+            "command": self.command, "exit_code": self.exit_code,
+            "duration_ms": self.duration_ms, "outcome": self.outcome,
+            "stdout": stdout, "stderr": stderr, "truncated": cut_out || cut_err,
+        });
+        let _ = fs::write(workspace.join(REPORT_FILE), json.to_string());
     }
 }
 
-/// Waits for `child`, killing it once `timeout` has passed or `kill` is set.
+/// `text` as it goes into the job log: kept whole up to 1 MB, else its first and
+/// last half with a marker between; the flag says it was cut.
+fn cut(text: &str) -> (String, bool) {
+    if text.len() <= LOG_LIMIT {
+        return (text.to_owned(), false);
+    }
+    let mut head = LOG_LIMIT / 2;
+    while !text.is_char_boundary(head) {
+        head -= 1;
+    }
+    let mut tail = text.len() - LOG_LIMIT / 2;
+    while !text.is_char_boundary(tail) {
+        tail += 1;
+    }
+    let skipped = tail - head;
+    (
+        format!(
+            "{}\n... {skipped} bytes cut, see run.log ...\n{}",
+            &text[..head],
+            &text[tail..]
+        ),
+        true,
+    )
+}
+
+/// Replaces each `{{in.<port>[.<path>]}}` in `text` with that value of the job
+/// inputs: a string as it is, anything else as compact json. A path step is an
+/// object key or an array index; on a file port a number picks the n-th file
+/// (by name, from 0) of its folder. A name that does not resolve is an error,
+/// so a typo never runs the tool. The result is one argument, never a shell line.
+fn expand(text: &str, inputs: &Map<String, Value>) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            return Err(format!("unclosed `{{{{` in `{text}`"));
+        };
+        let name = after[..end].trim();
+        let path = name
+            .strip_prefix("in.")
+            .ok_or_else(|| format!("unknown variable `{name}` (use `in.<port>`)"))?;
+        let mut steps = path.split('.');
+        let port = steps.next().unwrap_or_default();
+        let mut value = inputs
+            .get(port)
+            .cloned()
+            .ok_or_else(|| format!("unknown variable `{name}`: no input port `{port}`"))?;
+        for step in steps {
+            value = match &value {
+                Value::Object(m) => m.get(step).cloned(),
+                Value::Array(a) => step.parse::<usize>().ok().and_then(|i| a.get(i).cloned()),
+                Value::String(dir) if Path::new(dir).is_dir() => nth_file(Path::new(dir), step),
+                _ => None,
+            }
+            .ok_or_else(|| format!("unknown variable `{name}`: nothing at `{step}`"))?;
+        }
+        match value {
+            Value::String(s) => out.push_str(&s),
+            other => out.push_str(&other.to_string()),
+        }
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// The `n`-th file (by name, from 0) directly inside `dir`, as a path string.
+fn nth_file(dir: &Path, n: &str) -> Option<Value> {
+    let mut files: Vec<PathBuf> = fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_file())
+        .collect();
+    files.sort();
+    let path = files.get(n.parse::<usize>().ok()?)?;
+    Some(Value::String(path.to_string_lossy().into_owned()))
+}
+
+/// Ends `child` and the helpers it started. `unsafe_code` is forbidden here, so
+/// there is no Job Object: on Windows `taskkill /T` walks the tree from the live
+/// parent. `shortcut:` a helper whose parent already exited is not reached, and
+/// one left after a normal exit keeps the pipes open; switch to a Job Object
+/// (a safe crate such as `win32job`) if tools start doing that.
+fn kill_tree(child: &mut Child) {
+    #[cfg(windows)]
+    let _ = Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &child.id().to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Waits for `child`, killing it (and its `tree`) once `timeout` has passed or `kill` is set.
 fn wait(
     child: &mut Child,
     timeout: Duration,
@@ -127,13 +305,11 @@ fn wait(
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
             Ok(None) if kill.load(Ordering::Relaxed) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_tree(child);
                 return Err("stopped by the host".to_owned());
             }
             Ok(None) if start.elapsed() >= timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_tree(child);
                 return Err(format!("timed out after {}s", timeout.as_secs_f64()));
             }
             Ok(None) => thread::sleep(Duration::from_millis(20)),
@@ -190,6 +366,9 @@ struct BlockDecl {
     #[serde(default)]
     outputs: Vec<PortDecl>,
     timeout_s: Option<f64>,
+    /// Environment variables of the child; values may use `{{in.<port>}}`.
+    #[serde(default)]
+    env: Map<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -244,6 +423,11 @@ pub fn load(ctx: &Context, plugin_dir: &Path) -> Result<Vec<Registration>, Plugi
             config.insert("command".to_owned(), json!(command));
             let timeout = b.timeout_s.unwrap_or(DEFAULT_TIMEOUT_S as f64);
             config.insert("timeout_s".to_owned(), json!(timeout));
+            // Only when declared: the type's config keys are its form fields (V3-01),
+            // and a block may still set `env` by hand in its own config.
+            if !b.env.is_empty() {
+                config.insert("env".to_owned(), Value::Object(b.env));
+            }
             registry::register(
                 ctx,
                 BlockType {
