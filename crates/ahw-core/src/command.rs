@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::ai::models::{
+    Affected, ModelChange, ModelDef, ModelEdit, Models, ModelsError, blocks_using,
+};
 use crate::change::{Change, ChangeError, Edit};
 use crate::context::Context;
 use crate::events::{Event, EventKind};
@@ -273,4 +276,48 @@ impl Editor {
             .find(|id| !taken(id))
             .unwrap_or_default()
     }
+}
+
+// The app-wide model list (G4). Not a workflow edit: it has its own change
+// object, which `undo_model` applies back.
+
+pub fn list_models(models: &Models) -> Result<Vec<ModelDef>, ModelsError> {
+    models.list()
+}
+
+pub fn add_model(models: &Models, def: ModelDef) -> Result<ModelChange, ModelsError> {
+    let index = models.list()?.len();
+    models.apply(ModelEdit::Insert { index, def })
+}
+
+/// Replaces the model with the same `id`.
+pub fn update_model(models: &Models, def: ModelDef) -> Result<ModelChange, ModelsError> {
+    models.apply(ModelEdit::Replace(def))
+}
+
+/// A removed model and the blocks that were using it. Those blocks are not
+/// changed: they report "chưa chọn model" when they run.
+#[derive(Debug)]
+pub struct Removed {
+    pub change: ModelChange,
+    pub affected: Vec<Affected>,
+}
+
+/// Removes model `id`; `workflows` are the workflow folders to look in for
+/// blocks that use it.
+pub fn remove_model(
+    models: &Models,
+    id: &str,
+    workflows: &[&Path],
+) -> Result<Removed, ModelsError> {
+    let change = models.apply(ModelEdit::Remove { id: id.to_owned() })?;
+    Ok(Removed {
+        change,
+        affected: blocks_using(id, workflows),
+    })
+}
+
+/// Applies the inverse of `change`.
+pub fn undo_model(models: &Models, change: &ModelChange) -> Result<ModelChange, ModelsError> {
+    models.apply(change.inverse.clone())
 }
