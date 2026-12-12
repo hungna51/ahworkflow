@@ -280,7 +280,10 @@ mod tests {
     #[test]
     fn v39_01_every_control_of_the_main_window_has_a_name() {
         let (_root, h) = main_frame();
-        assert!(h.contains("data-role=\"palette\""), "pane rendered: {h}");
+        assert!(
+            h.contains("data-role=\"frame-toolbar\""),
+            "pane rendered: {h}"
+        );
         assert_controls_named(&h);
 
         let mut dom = VirtualDom::new_with_props(
@@ -314,7 +317,7 @@ mod tests {
             "data-role=\"list-create\"",
             "data-role=\"tab\"",
             "data-role=\"run\"",
-            "data-role=\"palette\"",
+            "data-role=\"frame-toolbar\"",
             "data-role=\"block\"",
             "data-role=\"inspector\"",
         ];

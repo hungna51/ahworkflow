@@ -390,18 +390,14 @@ mod tests {
         let dir = workflow("");
 
         let h = pane(dir.path());
-        assert!(
-            h.contains("data-role=\"palette\""),
-            "editable pane shows the palette"
-        );
+        // The button's class carries `disabled:` variants, so look for the attribute.
+        let add_off = |h: &str| tag(h, "add-block").contains(" disabled=");
+        assert!(!add_off(&h), "editable pane offers Add block");
         assert!(enabled(&h, "run"));
 
         let held = EngineLock::acquire(dir.path()).unwrap();
         let h = pane(dir.path());
-        assert!(
-            !h.contains("data-role=\"palette\""),
-            "a view-only pane offers no block to add"
-        );
+        assert!(add_off(&h), "a view-only pane offers no block to add");
         assert!(!enabled(&h, "run") && !enabled(&h, "stop") && !enabled(&h, "step"));
         assert!(h.contains(badge(&Status::LockedElsewhere)));
         drop(held);
