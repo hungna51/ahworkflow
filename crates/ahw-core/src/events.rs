@@ -22,6 +22,20 @@ pub enum EventKind {
     Finished,
     /// A block ran out of retries and paused; the job went back to the queue.
     BlockPaused { error: String },
+    /// One run of a process block: how it ended and what it printed, each
+    /// stream cut to 1 MB (the whole text is in the workspace `run.log`).
+    /// `outcome`: `ok`, `exit`, `timeout`, `cancelled`, `bad_output`, `error`.
+    ToolRun {
+        command: Vec<String>,
+        exit_code: Option<i32>,
+        duration_ms: u64,
+        outcome: String,
+        stdout: String,
+        stderr: String,
+        truncated: bool,
+    },
+    /// The job was cancelled at this block; `running` if it was being run.
+    Cancelled { running: bool },
     /// An edit was saved; `job` and `block` are empty.
     WorkflowChanged { revision: u64 },
 }
