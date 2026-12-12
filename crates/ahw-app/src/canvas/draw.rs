@@ -1634,7 +1634,7 @@ pub fn WorkflowCanvas(
                     p { class: "mt-0.5 text-xs text-[var(--text-muted)]", {t("canvas.hint")} }
                 }
                 div {
-                    class: "flex flex-wrap items-center gap-1.5",
+                    class: "ml-auto flex flex-wrap items-center gap-1.5",
                     role: "toolbar",
                     "aria-label": t("canvas.toolbar"),
                     "data-role": "frame-toolbar",
