@@ -296,7 +296,8 @@ pub fn WorkflowPane(dir: PathBuf, grid: bool, #[props(default)] name: String) ->
                 on_stop: move |()| blocking(for_stop.clone(), Host::stop),
                 on_step: move |()| blocking(for_step.clone(), |h| h.step().map(drop)),
             }
-            div { class: "flex min-h-0 flex-1",
+            // Below sm (375px) the board and the Inspector stack instead of sitting side by side.
+            div { class: "flex min-h-0 flex-1 flex-col sm:flex-row",
                 WorkflowCanvas { dir, grid, editable: c.edit }
             }
         }
