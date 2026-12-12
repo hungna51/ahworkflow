@@ -133,6 +133,9 @@ pub fn Inspector(
                                 if b.kind == "manual_input" {
                                     ManualInput { key: "{b.id}", block: b.id.clone() }
                                 }
+                                if b.kind == "approval" {
+                                    crate::approval::ApprovalPanel { key: "{b.id}", dir: dir.clone(), block: b.id.clone() }
+                                }
                                 if b.kind == "folder_watch" {
                                     {watch_path(&b.config)}
                                 }

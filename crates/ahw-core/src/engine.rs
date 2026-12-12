@@ -112,6 +112,29 @@ pub struct Pending {
     pub prompt: String,
 }
 
+/// The jobs waiting at `approval` blocks of the workflow in `dir`, oldest first; read from
+/// disk, so a viewer needs no engine.
+pub fn pending_in(dir: &Path) -> Result<Vec<Pending>, EngineError> {
+    let mut all = Vec::new();
+    let Ok(blocks) = fs::read_dir(dir.join("state").join("waiting")) else {
+        return Ok(all);
+    };
+    for block in blocks.flatten() {
+        let block_id = block.file_name().to_string_lossy().into_owned();
+        for f in fs::read_dir(block.path())?.flatten() {
+            let name = f.file_name().to_string_lossy().into_owned();
+            let Some(job) = name.strip_suffix(".json") else {
+                continue;
+            };
+            let mut p: Pending = serde_json::from_slice(&fs::read(f.path())?)?;
+            (p.block, p.job) = (block_id.clone(), job.to_owned());
+            all.push(p);
+        }
+    }
+    all.sort_by(|a, b| (a.since_ms, &a.job).cmp(&(b.since_ms, &b.job)));
+    Ok(all)
+}
+
 /// `state/gather/<merge>/<parent>.json`: how many child jobs the merge waits for.
 #[derive(Serialize, Deserialize)]
 struct Gather {
@@ -612,24 +635,7 @@ impl Engine {
 
     /// Jobs waiting for a person at any `approval` block, oldest first.
     pub fn pending(&self) -> Result<Vec<Pending>, EngineError> {
-        let mut all = Vec::new();
-        let Ok(blocks) = fs::read_dir(self.dir.join("state").join("waiting")) else {
-            return Ok(all);
-        };
-        for block in blocks.flatten() {
-            let block_id = block.file_name().to_string_lossy().into_owned();
-            for f in fs::read_dir(block.path())?.flatten() {
-                let name = f.file_name().to_string_lossy().into_owned();
-                let Some(job) = name.strip_suffix(".json") else {
-                    continue;
-                };
-                let mut p: Pending = serde_json::from_slice(&fs::read(f.path())?)?;
-                (p.block, p.job) = (block_id.clone(), job.to_owned());
-                all.push(p);
-            }
-        }
-        all.sort_by(|a, b| (a.since_ms, &a.job).cmp(&(b.since_ms, &b.job)));
-        Ok(all)
+        pending_in(&self.dir)
     }
 
     /// Approves `job` at `block`: its data goes out of `approved`.

@@ -12,16 +12,23 @@ use dioxus::prelude::*;
 use crate::canvas::geometry::{Point, View, snap};
 use crate::strings::{kind_label, t};
 
-/// The four palette groups, in display order.
+/// The palette groups, in display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Input,
     Tool,
     Flow,
+    Approval,
     Output,
 }
 
-pub const GROUPS: [Group; 4] = [Group::Input, Group::Tool, Group::Flow, Group::Output];
+pub const GROUPS: [Group; 5] = [
+    Group::Input,
+    Group::Tool,
+    Group::Flow,
+    Group::Approval,
+    Group::Output,
+];
 
 impl Group {
     /// Built-in types are placed by name; anything else (process, every plugin) runs a tool.
@@ -29,6 +36,7 @@ impl Group {
         match kind {
             "manual_input" | "folder_watch" => Self::Input,
             "if" | "split" | "merge" => Self::Flow,
+            "approval" => Self::Approval,
             "write_files" => Self::Output,
             _ => Self::Tool,
         }
@@ -39,6 +47,7 @@ impl Group {
             Self::Input => "palette.input",
             Self::Tool => "palette.tool",
             Self::Flow => "palette.flow",
+            Self::Approval => "palette.approval",
             Self::Output => "palette.output",
         })
     }
@@ -49,6 +58,7 @@ impl Group {
             Self::Input => "#22c55e",
             Self::Tool => "#f59e0b",
             Self::Flow => "#a855f7",
+            Self::Approval => "#ec4899",
             Self::Output => "#06b6d4",
         }
     }
@@ -189,9 +199,10 @@ mod tests {
     }
 
     #[test]
-    fn v21_01_palette_lists_registered_kinds_in_four_groups_with_prototype_colours() {
+    fn v21_01_palette_lists_registered_kinds_in_five_groups_with_prototype_colours() {
         let ctx = Context::new();
         let _regs = registry::register_builtins(&ctx).unwrap();
+        let _approval = registry::register_approval(&ctx).unwrap();
         let html = html(registry::kinds(&ctx));
         let s = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         assert_eq!(
@@ -200,6 +211,7 @@ mod tests {
                 ("#22c55e".to_owned(), s(&["folder_watch", "manual_input"])),
                 ("#f59e0b".to_owned(), s(&["process"])),
                 ("#a855f7".to_owned(), s(&["if", "merge", "split"])),
+                ("#ec4899".to_owned(), s(&["approval"])),
                 ("#06b6d4".to_owned(), s(&["write_files"])),
             ]
         );

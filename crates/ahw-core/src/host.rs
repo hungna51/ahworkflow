@@ -9,7 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::context::{Context, Registration};
-use crate::engine::{Engine, EngineError};
+use crate::engine::{Actor, Engine, EngineError, Pending};
 use crate::registry;
 use crate::store::{EngineLock, StoreError};
 
@@ -66,7 +66,8 @@ impl Host {
     /// A host with the built-in block types.
     pub fn open(dir: &Path) -> Result<Self, HostError> {
         let ctx = Context::new();
-        let regs = registry::register_builtins(&ctx).map_err(EngineError::from)?;
+        let mut regs = registry::register_builtins(&ctx).map_err(EngineError::from)?;
+        regs.push(registry::register_approval(&ctx).map_err(EngineError::from)?);
         Ok(Self {
             _regs: regs,
             ..Self::new(dir, ctx)
@@ -181,6 +182,26 @@ impl Host {
         files: &[&Path],
     ) -> Result<Vec<String>, HostError> {
         Ok(self.engine()?.trigger_files(block, text, files)?)
+    }
+
+    /// Jobs waiting at `approval` blocks.
+    pub fn pending(&self) -> Result<Vec<Pending>, HostError> {
+        Ok(self.engine()?.pending()?)
+    }
+
+    /// Approves `job` at `block` as the user; works with the engine stopped or running.
+    pub fn approve(&self, block: &str, job: &str) -> Result<(), HostError> {
+        Ok(self.engine()?.approve(block, job, Actor::User)?)
+    }
+
+    /// Rejects `job` at `block` as the user, with an optional reason.
+    pub fn reject(&self, block: &str, job: &str, reason: Option<&str>) -> Result<(), HostError> {
+        Ok(self.engine()?.reject(block, job, Actor::User, reason)?)
+    }
+
+    /// Cancels `job` and its child jobs; a running tool is killed.
+    pub fn cancel(&self, job: &str) -> Result<usize, HostError> {
+        Ok(self.engine()?.cancel(job)?)
     }
 
     /// The engine's state now. When it is not running, asks the lock again each
