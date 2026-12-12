@@ -63,6 +63,8 @@ pub enum EngineError {
     Json(#[from] serde_json::Error),
     #[error("block `{0}` does not exist")]
     UnknownBlock(String),
+    #[error("job `{0}` does not exist")]
+    UnknownJob(String),
     #[error("block `{block}`: {message}")]
     Block { block: String, message: String },
 }
@@ -457,6 +459,8 @@ impl Engine {
             match ran {
                 Ok(wf) => self.finish(&wf, block, q, job),
                 Err(e) if self.aborted() => Err(e),
+                // `cancel` already took the job off the queue.
+                Err(_) if self.is_cancelled(job) => Ok(()),
                 Err(e) => {
                     q.return_front(job)?;
                     Err(e)
@@ -479,14 +483,14 @@ impl Engine {
         let mut tries = 0;
         loop {
             // The wait below may outlast an abort; do not start another try.
-            if self.aborted() {
+            if self.aborted() || self.is_cancelled(job) {
                 return Err(EngineError::Block {
                     block: b.id.clone(),
                     message: "stopped by the host".to_owned(),
                 });
             }
             match self.execute(b, job) {
-                Err(_) if (tries as u64) < retry && !self.aborted() => {
+                Err(_) if (tries as u64) < retry && !self.aborted() && !self.is_cancelled(job) => {
                     std::thread::sleep(backoff(tries));
                     tries += 1;
                 }
@@ -496,6 +500,9 @@ impl Engine {
     }
 
     fn finish(&self, wf: &Workflow, block: &str, q: &Queue, job: &str) -> Result<(), EngineError> {
+        if self.is_cancelled(job) {
+            return Ok(());
+        }
         write_atomic(&self.workspace(block, job).join("done.json"), b"{}")?;
         self.emit(job, block, EventKind::Finished)?;
         self.deliver(wf, block_in(wf, block)?, job)?;
@@ -514,13 +521,15 @@ impl Engine {
         fs::create_dir_all(ws.join("out"))?;
         let config = self.config(b)?;
         let inputs = read_inputs(&ws.join("in"))?;
-        let outputs = (ty.run)(&RunInput {
+        let _ = fs::remove_file(ws.join(crate::plugin::REPORT_FILE));
+        let ran = (ty.run)(&RunInput {
             job,
             workspace: &ws,
             config: &config,
             inputs: &inputs,
-        })
-        .map_err(fail)?;
+        });
+        self.log_tool_run(job, &b.id, &ws)?;
+        let outputs = ran.map_err(fail)?;
         for (name, value) in outputs {
             let Some(port) = b.outputs.iter().find(|p| p.name == name) else {
                 return Err(fail(format!("no output port `{name}`")));
@@ -536,6 +545,110 @@ impl Engine {
             }
         }
         Ok(())
+    }
+
+    /// Logs the `run.json` a process block left, as a `ToolRun` event.
+    fn log_tool_run(&self, job: &str, block: &str, ws: &Path) -> Result<(), EngineError> {
+        #[derive(Deserialize)]
+        struct Report {
+            command: Vec<String>,
+            exit_code: Option<i32>,
+            duration_ms: u64,
+            outcome: String,
+            stdout: String,
+            stderr: String,
+            truncated: bool,
+        }
+        let path = ws.join(crate::plugin::REPORT_FILE);
+        let Ok(bytes) = fs::read(&path) else {
+            return Ok(());
+        };
+        let r: Report = serde_json::from_slice(&bytes)?;
+        let _ = fs::remove_file(path);
+        self.emit(
+            job,
+            block,
+            EventKind::ToolRun {
+                command: r.command,
+                exit_code: r.exit_code,
+                duration_ms: r.duration_ms,
+                outcome: r.outcome,
+                stdout: r.stdout,
+                stderr: r.stderr,
+                truncated: r.truncated,
+            },
+        )
+    }
+
+    /// Cancels `job` and its child jobs `<job>.<n>`: queued ones leave their queue,
+    /// running ones are killed, none is handed on and no block pauses. Workspaces
+    /// and logs stay. Returns how many (job, block) pairs were cancelled.
+    pub fn cancel(&self, job: &str) -> Result<usize, EngineError> {
+        if !events::log_path(&self.dir, job).exists() {
+            return Err(EngineError::UnknownJob(job.to_owned()));
+        }
+        let mine = |id: &str| {
+            id == job
+                || id
+                    .strip_prefix(job)
+                    .is_some_and(|rest| rest.starts_with('.'))
+        };
+        let wf = self.current();
+        let mut hits = Vec::new();
+        for b in &wf.blocks {
+            let q = self.queue(&b.id)?;
+            hits.extend(
+                q.jobs()?
+                    .into_iter()
+                    .filter(|i| mine(i))
+                    .map(|i| (&b.id, i, false)),
+            );
+            hits.extend(
+                q.inflight()?
+                    .into_iter()
+                    .filter(|i| mine(i))
+                    .map(|i| (&b.id, i, true)),
+            );
+        }
+        // Marked first, so a block whose tool dies below does not count it a failure.
+        let marks = self.dir.join("state").join("cancelled");
+        fs::create_dir_all(&marks)?;
+        write_atomic(&marks.join(job), b"")?;
+        for (_, id, _) in &hits {
+            write_atomic(&marks.join(id), b"")?;
+        }
+        for (block, id, running) in &hits {
+            let q = self.queue(block)?;
+            if *running {
+                crate::plugin::kill_under(&self.workspace(block, id));
+                let _ = q.complete(id);
+            } else {
+                q.remove(id)?;
+            }
+            self.emit(id, block, EventKind::Cancelled { running: *running })?;
+        }
+        // A gather merge waiting for this job's children has nothing to wait for.
+        if let Ok(merges) = fs::read_dir(self.dir.join("state").join("gather")) {
+            for m in merges.flatten() {
+                let _ = fs::remove_file(m.path().join(format!("{job}.json")));
+            }
+        }
+        Ok(hits.len())
+    }
+
+    /// Whether `job`, or the parent it is a child of, was cancelled.
+    fn is_cancelled(&self, job: &str) -> bool {
+        let marks = self.dir.join("state").join("cancelled");
+        let mut id = job;
+        loop {
+            if marks.join(id).exists() {
+                return true;
+            }
+            match id.rsplit_once('.') {
+                Some((parent, _)) => id = parent,
+                None => return false,
+            }
+        }
     }
 
     /// The block's config over its type's defaults; every key must be set.

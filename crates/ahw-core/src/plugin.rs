@@ -89,6 +89,7 @@ pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
     let timeout = Duration::try_from_secs_f64(timeout_s)
         .map_err(|_| format!("bad `timeout_s` {timeout_s}"))?;
 
+    let started = Instant::now();
     let mut child = Command::new(program)
         .args(args)
         .envs(envs)
@@ -110,25 +111,117 @@ pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
     // shortcut: a grandchild that inherited the pipes keeps these joins waiting
     // after a kill; kill the process tree if plugins start spawning helpers.
     let (stdout, stderr) = (join(stdout), join(stderr));
+    let (exit_code, mut outcome) = match &status {
+        Ok(s) => (s.code(), if s.success() { "ok" } else { "exit" }),
+        Err(m) if m.starts_with("timed out") => (None, "timeout"),
+        Err(m) if m.starts_with("stopped") => (None, "cancelled"),
+        Err(_) => (None, "error"),
+    };
     let with_stderr = |msg: String| match stderr.trim() {
         "" => msg,
         err => format!("{msg}\nstderr:\n{err}"),
     };
-    let status = status.map_err(with_stderr)?;
-    if !status.success() {
-        return Err(with_stderr(format!("`{program}` exited with {status}")));
-    }
-    match serde_json::from_str::<Value>(&stdout) {
-        Ok(Value::Object(mut reply)) => match reply.remove("outputs") {
-            Some(Value::Object(outputs)) => Ok(outputs),
+    let result = status.map_err(with_stderr).and_then(|status| {
+        if !status.success() {
+            return Err(with_stderr(format!("`{program}` exited with {status}")));
+        }
+        match serde_json::from_str::<Value>(&stdout) {
+            Ok(Value::Object(mut reply)) => match reply.remove("outputs") {
+                Some(Value::Object(outputs)) => Ok(outputs),
+                _ => Err(with_stderr(format!(
+                    "`{program}` reply has no `outputs` object: {stdout}"
+                ))),
+            },
             _ => Err(with_stderr(format!(
-                "`{program}` reply has no `outputs` object: {stdout}"
+                "`{program}` stdout is not a json object: {stdout}"
             ))),
-        },
-        _ => Err(with_stderr(format!(
-            "`{program}` stdout is not a json object: {stdout}"
-        ))),
+        }
+    });
+    if outcome == "ok" && result.is_err() {
+        outcome = "bad_output";
     }
+    let report = RunReport {
+        command: &command,
+        exit_code,
+        duration_ms: started.elapsed().as_millis() as u64,
+        outcome,
+        stdout: &stdout,
+        stderr: &stderr,
+    };
+    report.write(input.workspace);
+    result
+}
+
+/// File the engine reads after a run to log it; one attempt, overwritten.
+pub const REPORT_FILE: &str = "run.json";
+/// Per stream, the most that goes into the job log; the full text is in `run.log`.
+const LOG_LIMIT: usize = 1 << 20;
+
+/// What one run of a process block did (spec G3, A4 and A6).
+struct RunReport<'a> {
+    command: &'a [String],
+    exit_code: Option<i32>,
+    duration_ms: u64,
+    outcome: &'a str,
+    stdout: &'a str,
+    stderr: &'a str,
+}
+
+impl RunReport<'_> {
+    /// Appends the full streams to `run.log` and leaves `run.json` for the
+    /// engine. Best effort: a workspace that cannot be written to must not
+    /// turn a good run into a failure.
+    fn write(&self, workspace: &Path) {
+        let log = format!(
+            "$ {}\n[{}] exit {:?} in {} ms\n--- stdout ---\n{}\n--- stderr ---\n{}\n\n",
+            self.command.join(" "),
+            self.outcome,
+            self.exit_code,
+            self.duration_ms,
+            self.stdout,
+            self.stderr,
+        );
+        if let Ok(mut f) = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(workspace.join("run.log"))
+        {
+            let _ = f.write_all(log.as_bytes());
+        }
+        let (stdout, cut_out) = cut(self.stdout);
+        let (stderr, cut_err) = cut(self.stderr);
+        let json = json!({
+            "command": self.command, "exit_code": self.exit_code,
+            "duration_ms": self.duration_ms, "outcome": self.outcome,
+            "stdout": stdout, "stderr": stderr, "truncated": cut_out || cut_err,
+        });
+        let _ = fs::write(workspace.join(REPORT_FILE), json.to_string());
+    }
+}
+
+/// `text` as it goes into the job log: kept whole up to 1 MB, else its first and
+/// last half with a marker between; the flag says it was cut.
+fn cut(text: &str) -> (String, bool) {
+    if text.len() <= LOG_LIMIT {
+        return (text.to_owned(), false);
+    }
+    let mut head = LOG_LIMIT / 2;
+    while !text.is_char_boundary(head) {
+        head -= 1;
+    }
+    let mut tail = text.len() - LOG_LIMIT / 2;
+    while !text.is_char_boundary(tail) {
+        tail += 1;
+    }
+    let skipped = tail - head;
+    (
+        format!(
+            "{}\n... {skipped} bytes cut, see run.log ...\n{}",
+            &text[..head],
+            &text[tail..]
+        ),
+        true,
+    )
 }
 
 /// Replaces each `{{in.<port>[.<path>]}}` in `text` with that value of the job

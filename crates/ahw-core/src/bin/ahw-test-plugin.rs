@@ -8,6 +8,8 @@
 //!   hang_once never return the first run in this working directory, then echo
 //!   sleep <s> wait <s> seconds, then echo
 //!   garbage   print text that is not json
+//!   exit <n>  print a note on stderr and exit with code <n>
+//!   noise <n> write <n> bytes on stderr, then echo
 //!   argv ...  outputs = { "argv": <the arguments after `argv`>, "env": <$AHW_T or null> }
 
 use std::io::Read;
@@ -71,6 +73,15 @@ fn main() -> ExitCode {
         "sleep" => {
             let secs: f64 = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(1.0);
             std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+        }
+        "exit" => {
+            let code: u8 = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(1);
+            eprintln!("ahw-test-plugin: exiting with {code}");
+            return ExitCode::from(code);
+        }
+        "noise" => {
+            let n: usize = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(0);
+            let _ = std::io::Write::write_all(&mut std::io::stderr(), &vec![b'x'; n]);
         }
         "argv" => {
             let env = std::env::var("AHW_T").ok();

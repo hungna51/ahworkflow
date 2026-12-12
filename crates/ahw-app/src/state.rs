@@ -91,7 +91,15 @@ impl UiState {
                     error: error.clone(),
                 };
             }
-            EventKind::WorkflowChanged { .. } => {}
+            EventKind::Cancelled { running } => {
+                let n = if *running {
+                    &mut b.inflight
+                } else {
+                    &mut b.queued
+                };
+                *n = n.saturating_sub(1);
+            }
+            EventKind::ToolRun { .. } | EventKind::WorkflowChanged { .. } => {}
         }
     }
 }

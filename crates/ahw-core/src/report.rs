@@ -37,7 +37,9 @@ pub fn job(wf_dir: &Path, job: &str) -> io::Result<JobReport> {
                     waiting.push(e.block);
                 }
             }
-            EventKind::WorkflowChanged { .. } => {}
+            // A cancelled job no longer waits at the block it was cancelled at.
+            EventKind::Cancelled { .. } => waiting.retain(|b| *b != e.block),
+            EventKind::ToolRun { .. } | EventKind::WorkflowChanged { .. } => {}
         }
     }
     let waiting = waiting
