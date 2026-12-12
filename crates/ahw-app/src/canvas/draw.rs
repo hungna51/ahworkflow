@@ -21,7 +21,8 @@ use dioxus::prelude::*;
 use serde_json::Value;
 
 use super::geometry::{
-    BLOCK_WIDTH, GRID, Point, Rect, Side, View, block_size, port_position, snap, tidy, wire_curve,
+    BLOCK_WIDTH, CORNER, GRID, Point, Rect, Route, Segment, Side, View, block_size, port_position,
+    rounded_path, route_wire, snap, tidy, wire_curve,
 };
 use crate::bell::{Focus, focus_for};
 use crate::inspector::{Inspector, Selected, save_width};
@@ -106,17 +107,7 @@ fn wire_ends(wf: &Workflow, w: &Wire) -> Option<(Point, Point)> {
     ))
 }
 
-/// The wire curve as 17 screen points, for a wide press area that is not a second `path`.
-fn curve_points(from: Point, to: Point, view: View) -> String {
-    let c = wire_curve(from, to);
-    let pts: Vec<_> = (0..=16)
-        .map(|i| view.to_screen(c.at(f64::from(i) / 16.0)))
-        .map(|p| format!("{:.1},{:.1}", p.x, p.y))
-        .collect();
-    pts.join(" ")
-}
-
-/// SVG path of the wire curve between two canvas points, in screen space.
+/// SVG path of the curve the temporary wire follows from a port to the pointer, in screen space.
 fn curve_d(from: Point, to: Point, view: View) -> String {
     let c = wire_curve(from, to);
     let [a, b, c2, d] = [c.start, c.c1, c.c2, c.end].map(|p| view.to_screen(p));
@@ -134,6 +125,11 @@ pub const WIRE_COLORS: [(&str, &str); 6] = [
     ("#f59e0b", "wire.color_amber"),
     ("#ef4444", "wire.color_red"),
     ("#a855f7", "accent.purple"),
+];
+
+/// The colours the wires without a colour of their own take in turn (the prototype's `FLOW_COLORS`).
+pub const FLOW_COLORS: [&str; 8] = [
+    "#7aaaff", "#5eead4", "#fbbf24", "#c084fc", "#fb7185", "#67e8f9", "#a3e635", "#f472b6",
 ];
 
 /// A wire being drawn from an output port (V23). `line.id` is the `<block>.<port>` it starts
@@ -411,16 +407,34 @@ fn grid_layer(view: View) -> Element {
     }
 }
 
-fn wire_mark(wf: &Workflow, w: &Wire, view: View) -> Element {
-    let Some((from, to)) = wire_ends(wf, w) else {
-        return rsx! {};
-    };
-    let d = curve_d(from, to, view);
+/// Whether the block a wire starts at is switched on (a block with no recorded state counts as on).
+fn source_runs(w: &Wire) -> bool {
+    let block = w.from.split_once('.').map_or(w.from.as_str(), |(b, _)| b);
+    try_consume_context::<BlockStates>().is_none_or(|s| {
+        s.0.read()
+            .iter()
+            .find(|x| x.id == block)
+            .is_none_or(|x| x.state == BlockState::Running)
+    })
+}
+
+/// Wire number `index` (from 0) along `route`: a square-cornered line in its own colour, with a
+/// triangle and its number in the middle. One from a switched-off block is dashed and faint.
+fn wire_mark(w: &Wire, index: usize, route: &Route, view: View) -> Element {
+    let points: Vec<Point> = route.points.iter().map(|&p| view.to_screen(p)).collect();
+    let d = rounded_path(&points, CORNER * view.zoom);
+    let hit: Vec<String> = points
+        .iter()
+        .map(|p| format!("{:.1},{:.1}", p.x, p.y))
+        .collect();
     let stroke = if w.color.is_empty() {
-        "var(--text-muted)"
+        FLOW_COLORS[index % FLOW_COLORS.len()]
     } else {
         w.color.as_str()
     };
+    let running = source_runs(w);
+    let opacity = if running { "1" } else { "0.35" };
+    let mid = view.to_screen(route.mid);
     let name = w.name();
     let chosen_wire = try_consume_context::<ChosenWire>().map(|c| c.0);
     let select = try_consume_context::<Selected>().map(|s| s.0);
@@ -432,6 +446,8 @@ fn wire_mark(wf: &Workflow, w: &Wire, view: View) -> Element {
                 d,
                 fill: "none",
                 stroke_width: if chosen { "4" } else { "2" },
+                stroke_dasharray: if !running { "5 5" },
+                opacity,
                 style: "stroke:{stroke}",
                 role: "img",
                 "aria-label": "{t(\"wire.label\")} {name}",
@@ -441,7 +457,7 @@ fn wire_mark(wf: &Workflow, w: &Wire, view: View) -> Element {
             }
             // Wider invisible stroke, so a 2px wire is easy to press.
             polyline {
-                points: curve_points(from, to, view),
+                points: hit.join(" "),
                 fill: "none",
                 stroke_width: "12",
                 style: "stroke:transparent;cursor:pointer",
@@ -457,9 +473,41 @@ fn wire_mark(wf: &Workflow, w: &Wire, view: View) -> Element {
                     }
                 },
             }
+            // The mark in the middle points the way the data flows; the press goes through it.
+            polygon {
+                points: "-7,-10 14,0 -7,10",
+                transform: "translate({mid.x:.1} {mid.y:.1}) rotate({route.angle:.1}) scale({view.zoom:.3})",
+                fill: "var(--surface)",
+                stroke_width: "1.5",
+                stroke_linejoin: "round",
+                opacity,
+                style: "stroke:{stroke};pointer-events:none",
+                "aria-hidden": "true",
+                "data-role": "wire-arrow",
+            }
+            text {
+                x: "{mid.x:.1}",
+                y: "{mid.y:.1}",
+                text_anchor: "middle",
+                dominant_baseline: "central",
+                font_size: "{9.0 * view.zoom:.2}",
+                font_family: "ui-monospace, Consolas, monospace",
+                font_weight: "700",
+                opacity,
+                style: "fill:var(--text);pointer-events:none",
+                "aria-hidden": "true",
+                "data-role": "wire-number",
+                "{index + 1}"
+            }
         }
     }
 }
+
+/// Width of a port mark: an input is a square of this size, an output a circle of this diameter.
+const PORT_SIZE: f64 = 14.0;
+/// A port is the card's colour at rest and takes its type colour (`--port`) under the pointer. The
+/// `fill` attribute holds the type colour too, for where the style sheet is missing.
+const PORT_CLASS: &str = "[fill:var(--surface)] hover:[fill:var(--port)]";
 
 /// One port of a block at `origin`. With `movable`, a press on an output port starts a wire
 /// and a release on an input port ends it there; while a wire is drawn, the input ports its
@@ -467,8 +515,8 @@ fn wire_mark(wf: &Workflow, w: &Wire, view: View) -> Element {
 fn port_mark(block: &str, origin: Point, p: &Port, side: Side, i: usize, movable: bool) -> Element {
     let at = port_position(Point::new(0.0, 0.0), side, i);
     let (anchor, dx, name) = match side {
-        Side::Input => ("start", 10.0, "in"),
-        Side::Output => ("end", -10.0, "out"),
+        Side::Input => ("start", 12.0, "in"),
+        Side::Output => ("end", -12.0, "out"),
     };
     let wiring = try_consume_context::<Wiring>()
         .map(|w| w.0)
@@ -494,6 +542,7 @@ fn port_mark(block: &str, origin: Point, p: &Port, side: Side, i: usize, movable
     };
     let start = port_position(origin, side, i);
     let ty = p.port_type.clone();
+    let color = port_color(&p.port_type);
     rsx! {
         g { key: "{name}{p.name}", "aria-hidden": "true",
             opacity: if !valid { "0.3" },
@@ -524,25 +573,45 @@ fn port_mark(block: &str, origin: Point, p: &Port, side: Side, i: usize, movable
                 circle {
                     cx: "{at.x}",
                     cy: "{at.y}",
-                    r: "9",
+                    r: "11",
                     fill: "none",
                     stroke_width: "2",
                     style: "stroke:var(--accent-c)",
                     "data-role": "port-focus",
                 }
             }
-            circle {
-                cx: "{at.x}",
-                cy: "{at.y}",
-                r: "5",
-                fill: "{port_color(&p.port_type)}",
-                style: "stroke:var(--surface)",
-                stroke_width: "1.5",
-                "data-role": "port",
-                "data-port": "{block}.{p.name}",
-                "data-side": name,
-                "data-port-type": "{p.port_type}",
-                "data-valid": "{valid}",
+            if side == Side::Input {
+                rect {
+                    x: "{at.x - PORT_SIZE / 2.0}",
+                    y: "{at.y - PORT_SIZE / 2.0}",
+                    width: "{PORT_SIZE}",
+                    height: "{PORT_SIZE}",
+                    rx: "3",
+                    class: PORT_CLASS,
+                    fill: "{color}",
+                    stroke_width: "2",
+                    style: "--port:{color};stroke:{color}",
+                    "data-role": "port",
+                    "data-port": "{block}.{p.name}",
+                    "data-side": name,
+                    "data-port-type": "{p.port_type}",
+                    "data-valid": "{valid}",
+                }
+            } else {
+                circle {
+                    cx: "{at.x}",
+                    cy: "{at.y}",
+                    r: "{PORT_SIZE / 2.0}",
+                    class: PORT_CLASS,
+                    fill: "{color}",
+                    stroke_width: "2",
+                    style: "--port:{color};stroke:{color}",
+                    "data-role": "port",
+                    "data-port": "{block}.{p.name}",
+                    "data-side": name,
+                    "data-port-type": "{p.port_type}",
+                    "data-valid": "{valid}",
+                }
             }
             text {
                 x: "{at.x + dx}",
@@ -855,11 +924,25 @@ pub fn drawing(wf: &Workflow, view: View, grid: bool, movable: bool) -> Element 
                 ty.clone(),
             ))
         });
+    // Wires are routed in turn: each keeps off the lanes the ones before it took.
+    let blocks = block_rects(wf);
+    let mut taken: Vec<Segment> = Vec::new();
+    let wires: Vec<Element> = wf
+        .wires
+        .iter()
+        .enumerate()
+        .filter_map(|(i, w)| {
+            let (from, to) = wire_ends(wf, w)?;
+            let route = route_wire(from, to, &blocks, &taken);
+            taken.extend(route.lanes());
+            Some(wire_mark(w, i, &route, view))
+        })
+        .collect();
     rsx! {
         if grid {
             {grid_layer(view)}
         }
-        g { "data-role": "wires", {wf.wires.iter().map(|w| wire_mark(wf, w, view))} }
+        g { "data-role": "wires", {wires.into_iter()} }
         g { "data-role": "blocks", {wf.blocks.iter().map(|b| block_card(b, view, movable))} }
         if let Some((from, to, ty)) = draft {
             // Drawn over the ports but never hit, so the release lands on the port below.
@@ -3511,5 +3594,250 @@ mod tests {
             !a.path().join("state").join("revisions").exists(),
             "hiding is not an edit"
         );
+    }
+
+    // G2c step 4 (W-06 to W-10): wires and ports as the prototype draws them.
+
+    fn flow_workflow() -> Workflow {
+        let mut blocks = vec![block_json("a", "process", "", 0.0, 0.0, &[], &["o:json"])];
+        blocks.extend((0..10).map(|i| {
+            block_json(
+                &format!("t{i}"),
+                "process",
+                "",
+                500.0,
+                f64::from(i) * 150.0,
+                &["in:json"],
+                &[],
+            )
+        }));
+        let wires: Vec<_> = (0..10)
+            .map(|i| ("a.o".to_owned(), format!("t{i}.in")))
+            .collect();
+        let mut wf = workflow(&blocks, &wires);
+        wf.wires[3].color = "#123456".into();
+        wf
+    }
+
+    #[test]
+    fn w06_wires_take_the_flow_colours_in_turn_unless_they_have_their_own() {
+        // The table is the prototype's own.
+        let proto = include_str!("../../../../docs/prototype/ohta_teams_rust_preview.html");
+        let line = proto
+            .lines()
+            .find(|l| l.contains("const FLOW_COLORS"))
+            .unwrap();
+        let theirs: Vec<&str> = line.split('\'').skip(1).step_by(2).collect();
+        assert_eq!(theirs, FLOW_COLORS);
+
+        let h = html(&flow_workflow(), View::default(), false);
+        let (wires, arrows) = (tags(&h, "wire"), tags(&h, "wire-arrow"));
+        assert_eq!((wires.len(), arrows.len()), (10, 10));
+        for i in 0..10 {
+            let want = if i == 3 {
+                "#123456"
+            } else {
+                FLOW_COLORS[i % 8]
+            };
+            assert_eq!(
+                attr(wires[i], "style"),
+                format!("stroke:{want}"),
+                "wire {i}"
+            );
+            assert!(
+                attr(arrows[i], "style").contains(&format!("stroke:{want};")),
+                "arrow {i}"
+            );
+        }
+        // The colours live in the table, not in the drawing.
+        let source = include_str!("draw.rs");
+        let mark =
+            &source[source.find("fn wire_mark").unwrap()..source.find("const PORT_SIZE").unwrap()];
+        assert!(!mark.contains('#'), "hard-coded colour in wire_mark");
+    }
+
+    #[test]
+    fn w07_a_wire_from_a_switched_off_block_is_dashed_and_faint_a_chosen_one_is_thick() {
+        let wf = workflow(
+            &[
+                block_json("a", "process", "", 0.0, 0.0, &[], &["o:json"]),
+                block_json("b", "process", "", 0.0, 200.0, &[], &["o:json"]),
+                block_json("t", "process", "", 500.0, 100.0, &["x:json", "y:json"], &[]),
+            ],
+            &[("a.o".into(), "t.x".into()), ("b.o".into(), "t.y".into())],
+        );
+        let status = |id: &str, state| BlockStatus {
+            id: id.into(),
+            state,
+            queued: 0,
+            inflight: 0,
+        };
+        let h = render(
+            Stated,
+            StatedProps {
+                workflow: wf.clone(),
+                states: vec![
+                    status("a", BlockState::PausedManual),
+                    status("b", BlockState::Running),
+                ],
+                movable: true,
+            },
+        );
+        let (wires, arrows) = (tags(&h, "wire"), tags(&h, "wire-arrow"));
+        assert_eq!(attr(wires[0], "stroke-dasharray"), "5 5");
+        assert_eq!(attr(wires[0], "opacity"), "0.35");
+        assert_eq!(attr(arrows[0], "opacity"), "0.35");
+        assert!(!wires[1].contains("stroke-dasharray"), "on: a solid line");
+        assert_eq!(attr(wires[1], "opacity"), "1");
+        assert_eq!(attr(arrows[1], "opacity"), "1");
+        let widths = |h: &str| -> Vec<String> {
+            tags(h, "wire")
+                .iter()
+                .map(|w| attr(w, "stroke-width").to_owned())
+                .collect()
+        };
+        assert_eq!(widths(&h), ["2", "2"]);
+        assert_eq!(widths(&wired(&wf, None, Some(("b.o", "t.y")))), ["2", "4"]);
+    }
+
+    #[test]
+    fn w08_each_wire_has_one_turning_arrow_with_its_number_and_no_delete_button() {
+        let wf = workflow(
+            &[
+                block_json("a", "process", "", 0.0, 0.0, &[], &["o:json"]),
+                block_json("b", "process", "", 500.0, 0.0, &["in:json"], &[]),
+                block_json("c", "process", "", 500.0, 300.0, &["in:json"], &[]),
+            ],
+            &[("a.o".into(), "b.in".into()), ("a.o".into(), "c.in".into())],
+        );
+        let h = html(&wf, View::default(), false);
+        let arrows = tags(&h, "wire-arrow");
+        assert_eq!(arrows.len(), 2);
+        let numbers: Vec<&str> = h
+            .match_indices("data-role=\"wire-number\"")
+            .map(|(at, _)| {
+                let open = at + h[at..].find('>').unwrap() + 1;
+                &h[open..open + h[open..].find('<').unwrap()]
+            })
+            .collect();
+        assert_eq!(numbers, ["1", "2"], "in workflow order, from 1");
+
+        let blocks = block_rects(&wf);
+        let mut taken = vec![];
+        let mut angles = vec![];
+        for (i, w) in wf.wires.iter().enumerate() {
+            let (from, to) = wire_ends(&wf, w).unwrap();
+            let route = route_wire(from, to, &blocks, &taken);
+            taken.extend(route.lanes());
+            assert_eq!(
+                attr(arrows[i], "transform"),
+                format!(
+                    "translate({:.1} {:.1}) rotate({:.1}) scale(1.000)",
+                    route.mid.x, route.mid.y, route.angle
+                )
+            );
+            angles.push(route.angle);
+        }
+        assert_eq!(angles, [0.0, 90.0], "level, then down the middle piece");
+        assert!(!h.contains('×') && tags(&h, "wire-delete").is_empty());
+    }
+
+    #[test]
+    fn w09_an_input_is_a_14_square_and_an_output_a_round_dot_on_the_block_edge() {
+        let wf = workflow(
+            &[block_json(
+                "a",
+                "process",
+                "",
+                0.0,
+                0.0,
+                &["i:text", "j:json"],
+                &["o:image"],
+            )],
+            &[],
+        );
+        let h = html(&wf, View::default(), false);
+        let ports = tags(&h, "port");
+        assert_eq!(ports.len(), 3);
+        let num = |t: &str, name: &str| attr(t, name).parse::<f64>().unwrap();
+        for (i, (name, ty)) in [("a.i", "text"), ("a.j", "json")].into_iter().enumerate() {
+            let t = ports.iter().find(|t| attr(t, "data-port") == name).unwrap();
+            let at = port_position(Point::new(0.0, 0.0), Side::Input, i);
+            assert!(t.starts_with("<rect"), "{t}");
+            assert_eq!(
+                (num(t, "width"), num(t, "height"), num(t, "rx")),
+                (14.0, 14.0, 3.0)
+            );
+            assert_eq!((num(t, "x"), num(t, "y")), (at.x - 7.0, at.y - 7.0));
+            assert_eq!(attr(t, "data-side"), "in");
+            assert_eq!(attr(t, "data-port-type"), ty);
+            assert_eq!(attr(t, "data-valid"), "true");
+            assert_eq!(attr(t, "stroke-width"), "2");
+            assert!(attr(t, "style").contains(&format!("stroke:{}", port_color(ty))));
+        }
+        let t = ports
+            .iter()
+            .find(|t| attr(t, "data-port") == "a.o")
+            .unwrap();
+        let at = port_position(Point::new(0.0, 0.0), Side::Output, 0);
+        assert!(t.starts_with("<circle"), "{t}");
+        assert_eq!((num(t, "cx"), num(t, "cy"), num(t, "r")), (at.x, at.y, 7.0));
+        assert_eq!(attr(t, "data-side"), "out");
+        assert_eq!(attr(t, "data-port-type"), "image");
+        assert_eq!(attr(t, "stroke-width"), "2");
+        assert!(attr(t, "style").contains(&format!("stroke:{}", port_color("image"))));
+        // Nothing narrower to press than the old dot of radius 5.
+        assert!(7.0 >= 5.0 && num(ports[0], "width") / 2.0 >= 5.0);
+    }
+
+    #[test]
+    fn w10_the_press_area_follows_the_route_and_200_wires_draw_in_time() {
+        let wf = two_blocks();
+        let h = html(&wf, View::default(), false);
+        let hit = tags(&h, "wire-hit");
+        assert_eq!(hit.len(), 1);
+        assert_eq!(attr(hit[0], "stroke-width"), "12");
+        let pts: Vec<(f64, f64)> = attr(hit[0], "points")
+            .split(' ')
+            .map(|p| {
+                let (x, y) = p.split_once(',').unwrap();
+                (x.parse().unwrap(), y.parse().unwrap())
+            })
+            .collect();
+        let (from, to) = wire_ends(&wf, &wf.wires[0]).unwrap();
+        assert_eq!(
+            (pts[0], *pts.last().unwrap()),
+            ((from.x, from.y), (to.x, to.y))
+        );
+        assert!(pts.windows(2).all(|w| w[0].0 == w[1].0 || w[0].1 == w[1].1));
+
+        let blocks: Vec<_> = (0..100)
+            .map(|i| {
+                block_json(
+                    &format!("b{i}"),
+                    "process",
+                    "",
+                    f64::from(i % 10) * 200.0,
+                    f64::from(i / 10) * 100.0,
+                    &["in:json"],
+                    &["out:json"],
+                )
+            })
+            .collect();
+        let wires: Vec<_> = (0..200)
+            .map(|i| {
+                (
+                    format!("b{}.out", i % 100),
+                    format!("b{}.in", (i * 7 + 1) % 100),
+                )
+            })
+            .collect();
+        let wf = workflow(&blocks, &wires);
+        let start = std::time::Instant::now();
+        let h = html(&wf, View::default(), false);
+        let took = start.elapsed();
+        assert_eq!(h.matches("<path").count(), 200);
+        assert_eq!(tags(&h, "wire-arrow").len(), 200);
+        assert!(took.as_secs_f64() < 5.0, "{took:?}");
     }
 }
