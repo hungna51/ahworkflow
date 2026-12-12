@@ -1,6 +1,6 @@
-# Tests G4 (bước 7, bản nháp chờ QA khóa)
+# Tests G4 (bước 7, đã khóa)
 
-Trạng thái: **bản nháp, chờ QA duyệt và khóa** (PO ủy quyền AI duyệt ngày 2026-12-13 khi nào AI khóa thì ghi ở đây). Sau khi khóa: robot viết test code từ bảng này trước, rồi mới viết code; **không sửa bảng này và không sửa test để cho code qua**. Nếu một test cũ đỏ vì G4 thì dừng, lập danh sách test thật sự đỏ và xin PO.
+Trạng thái: **đã duyệt và khóa (QA, PO ủy quyền AI, 2026-12-13)**. Sau khi khóa: robot viết test code từ bảng này trước, rồi mới viết code; **không sửa bảng này và không sửa test để cho code qua**. Nếu một test cũ đỏ vì G4 thì dừng, lập danh sách test thật sự đỏ và xin PO.
 
 Mọi test dùng **model giả** và **CLI giả** (`tests/support/fake_model.rs`, `ahw-test-plugin`); không gọi mạng thật. Số token do kịch bản quyết định. Cột "Tiêu chí" là số thứ tự trong `spec.md`.
 

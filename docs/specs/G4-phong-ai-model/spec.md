@@ -1,6 +1,6 @@
 # G4: Phòng AI, Model và Chi phí
 
-Trạng thái: **bước 1 và 2 xong, chờ PO xem** (các quyết định Q1 đến Q14 do AI chốt theo ủy quyền của PO ngày 2026-12-12 "bạn tự quyết các phương án"; PO muốn đổi câu nào thì sửa ở mục Quyết định). Tiếp theo: bước 3 (`plan.md`), 4 (`checklist.md`), 5 và 6 (`tasks.md`), 7 (`tests.md`), mỗi bước một PR riêng.
+Trạng thái: **bước 1 đến 7 xong, đã duyệt và khóa test (2026-12-13)**; bước 8 do robot làm theo thẻ trên board (các quyết định Q1 đến Q14 do AI chốt theo ủy quyền của PO ngày 2026-12-12 "bạn tự quyết các phương án"; PO muốn đổi câu nào thì sửa ở mục Quyết định). Tiếp theo: bước 3 (`plan.md`), 4 (`checklist.md`), 5 và 6 (`tasks.md`), 7 (`tests.md`), mỗi bước một PR riêng.
 Nguồn: `docs/decisions.md` (mục Vai trò của AI, Cài đặt, Trợ lý nổi), `docs/spec/AHWorkflow_Spec.md` mục 2.2 và 3, `docs/prototype/ohta_teams_rust_preview.html` (`ROOM_TYPES.ai`, `aiModels`, tab Model & Chi phí), `docs/specs/G1-engine/` đến `G3-tool-duyet-tay/`. Tài liệu này nói G4 **làm gì**, không nói làm thế nào.
 
 ## Mục tiêu
@@ -104,3 +104,12 @@ Mỗi câu ghi quyết định và lý do ngắn; PO sửa trực tiếp ở đ�
 - Giới hạn 20 KB mỗi skill, 20 bước, 4 cuộc gọi song song, 95% cửa sổ là con số do người viết đặt, chưa có nguồn.
 - Công thức chi phí ước tính (trung bình 50 lần gần nhất) là đề xuất; nếu workflow có nhánh rẽ thì khối ít chạy sẽ bị ước tính sai.
 - Chưa có phiên bản chạy thật với một nhà cung cấp; kiểm thử chỉ dùng model giả. Cần một lần chạy tay có khóa thật ở bước 9 (PO cung cấp khóa qua biến môi trường).
+
+## Bổ sung từ checklist (bước 4, 2026-12-13)
+
+Bốn mục QA hỏi, áp dụng đề xuất:
+
+- **Hết giờ giữa lúc công cụ đã chạy một phần:** giữ file đã ghi (G1 không tự xóa); job vào luồng retry như mọi lỗi.
+- **Retry:** chạy lại cả vòng tác nhân từ đầu; chi phí mọi lần thử đều tính vào tổng.
+- **Song song:** giới hạn `max_parallel` tính chung toàn app theo model, không riêng từng workflow.
+- **Chi phí khi lỗi giữa chừng:** tính vào chi phí thật (đã phát sinh); chi phí ước tính chỉ lấy job có `AiFinal`.

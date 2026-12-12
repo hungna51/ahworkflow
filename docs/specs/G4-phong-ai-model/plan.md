@@ -1,4 +1,4 @@
-# G4: Kế hoạch (bước 3, bản nháp chờ Tech lead duyệt)
+# G4: Kế hoạch (bước 3, đã duyệt: PO ủy quyền AI, 2026-12-13)
 
 Cách làm cho `spec.md`. Chủ yếu đổi `ahw-core` (khối `ai`, lớp model, tính chi phí, lệnh, `ahw`) và `ahw-app` (trang Model và API, tab Model & Chi phí, Inspector khối AI). Thêm **một** phụ thuộc: `ureq` (xem 1). Đọc từ `engine.rs`, `plugin.rs`, `registry.rs`, `events.rs`, `context.rs`, `Cargo.toml` ngày 2026-12-13.
 
