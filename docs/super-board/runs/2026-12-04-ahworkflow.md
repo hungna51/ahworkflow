@@ -120,3 +120,13 @@
 | 156 | review | advanced | Done | PR #162 merge vào staging (2b69b71) sau duyệt của chủ dự án |
 | 164 | qa | bounced | Ready | PR #165 QA v1: AC1, AC2 qua; menu + thiếu max-h/overflow-y-auto, 25 workflow không với tới (AC3, AC4); loop:rebuild-1 |
 | 164 | review | advanced | Done | PR #165 merge vào staging (f77913f); R1 menu + thiếu role="menu", R2 test đọc mã nguồn (không chặn) |
+| 170 | build | blocked | Blocked | đổi BLOCK_WIDTH 160 → 228 làm đỏ test khóa v19_09 (tidy) và v19_07 (fit); không sửa test khóa, hỏi chủ dự án; chưa có PR |
+| 170 | build → qa → review | advanced | Done | PR #181 merge vào staging (be99aa0) qua cổng; chỉ sửa số liệu v19_07, v19_09 (PO phương án A); PO còn phải duyệt ảnh K8 |
+| 174 | build | blocked | Blocked | PR #185 (draft) có W-01..W-10 xanh; 1 test khóa G2 đỏ: v20_03 (đường dây bắt đầu bằng M..C); không sửa, hỏi PO |
+| 174 | build → qa → review | advanced | Done | PR #185 merge vào staging (2dd03a4); chỉ sửa 1 dòng assert v20_03 (PO duyệt); R1 dây cách 1-2 px trông như chạm, R2 chưa chạy tay app (không chặn) |
+| 190 | build | blocked | Blocked | code + P-01..P-08 xanh, đã đẩy nhánh, chưa PR; 3 test khóa G2 đỏ: v39_01, v39_02 (a11y), v30_03 (run) vì cột bảng khối cố định bị bỏ; hỏi PO; chưa chụp ảnh b5 |
+| 190 | build | blocked | Blocked | builder từ chối sửa 3 test khóa (v39_01, v39_02, v30_03): lời cho phép PO chỉ có trong thân issue/comment, không trong chat của builder; chưa PR |
+| 190 | build → qa → review | advanced | Done | PR #195 merge vào staging (a3bee1b); 3 test khóa sửa đúng phạm vi PO (d426e6a); review không finding; cleanup hook của cổng xóa worktree ahworkflow-v3 và nhánh v3 không liên quan |
+| 196 | review | bounced | Ready | PR #197 review vòng 1: R1 nút "Chạy luồng" bị tắt vẫn trông bật khi rê chuột (hover:opacity-90 đè opacity-50, run.rs:176); loop:rebuild |
+| 196 | review | human-gate | Blocked | PR #197 sạch (R1 đã sửa, 445 test xanh, 4/4 AC); cổng merge exit 7: 3363 > 1500 dòng; chờ người merge hoặc comment done |
+| 196 | review | merged | Done | PR #197 gộp tay (PO ủy quyền), fc0aa1c nằm trong origin/staging; 4/4 AC, 445 test xanh |
