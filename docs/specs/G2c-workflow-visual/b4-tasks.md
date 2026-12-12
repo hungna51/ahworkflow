@@ -1,6 +1,6 @@
 # Tasks G2c, bước nhỏ 4: dây và cổng
 
-Trạng thái: **nháp**. Làm sau khi bước 3 (#170) vào `staging`.
+Trạng thái: **đã duyệt (PO, 2026-12-12)**. Làm sau khi bước 3 (#170) vào `staging`.
 
 | # | Việc | Phụ thuộc |
 |---|------|-----------|

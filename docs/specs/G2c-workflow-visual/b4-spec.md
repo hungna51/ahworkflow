@@ -1,6 +1,6 @@
 # Spec G2c, bước nhỏ 4: dây và cổng
 
-Trạng thái: **bước 3 và 4 xong** (plan và checklist duyệt 2026-12-12). Tiếp theo: bước 7, `b4-tests.md` chờ QA duyệt rồi khóa.
+Trạng thái: **bước 7 xong** (`b4-tests.md` duyệt 2026-12-12). Tiếp theo: bước 8, robot làm theo thẻ trên board sau khi bước 3 (#170) vào `staging`.
 
 ## Mục tiêu
 Dây nối và cổng trên canvas nhìn giống mẫu. Không đổi hành vi (kéo dây từ cổng ra sang cổng vào, luật kiểu cổng, chọn dây, xóa dây).

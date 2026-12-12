@@ -1,6 +1,6 @@
 # Tests G2c, bước nhỏ 4: dây và cổng (bước 7)
 
-Trạng thái: **nháp, chờ QA duyệt rồi khóa**. Robot viết test code W-01…W-10 từ bảng này **trước**, rồi mới viết code. Hàm tìm đường test ở `canvas/geometry.rs`; phần vẽ test ở `canvas/draw.rs`. Không sửa test khóa nào của G2 nếu PO chưa cho phép bằng văn bản.
+Trạng thái: **đã duyệt và khóa (QA, 2026-12-12)**. Robot viết test code W-01…W-10 từ bảng này trước, rồi mới viết code; không sửa bảng này.
 
 | Mã | Test |
 |----|------|
