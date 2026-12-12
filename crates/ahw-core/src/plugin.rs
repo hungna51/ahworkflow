@@ -108,8 +108,6 @@ pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
     let stderr = drain(child.stderr.take());
 
     let status = wait(&mut child, timeout, &live.0);
-    // shortcut: a grandchild that inherited the pipes keeps these joins waiting
-    // after a kill; kill the process tree if plugins start spawning helpers.
     let (stdout, stderr) = (join(stdout), join(stderr));
     let (exit_code, mut outcome) = match &status {
         Ok(s) => (s.code(), if s.success() { "ok" } else { "exit" }),
@@ -279,7 +277,24 @@ fn nth_file(dir: &Path, n: &str) -> Option<Value> {
     Some(Value::String(path.to_string_lossy().into_owned()))
 }
 
-/// Waits for `child`, killing it once `timeout` has passed or `kill` is set.
+/// Ends `child` and the helpers it started. `unsafe_code` is forbidden here, so
+/// there is no Job Object: on Windows `taskkill /T` walks the tree from the live
+/// parent. `shortcut:` a helper whose parent already exited is not reached, and
+/// one left after a normal exit keeps the pipes open; switch to a Job Object
+/// (a safe crate such as `win32job`) if tools start doing that.
+fn kill_tree(child: &mut Child) {
+    #[cfg(windows)]
+    let _ = Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &child.id().to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Waits for `child`, killing it (and its `tree`) once `timeout` has passed or `kill` is set.
 fn wait(
     child: &mut Child,
     timeout: Duration,
@@ -290,13 +305,11 @@ fn wait(
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
             Ok(None) if kill.load(Ordering::Relaxed) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_tree(child);
                 return Err("stopped by the host".to_owned());
             }
             Ok(None) if start.elapsed() >= timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_tree(child);
                 return Err(format!("timed out after {}s", timeout.as_secs_f64()));
             }
             Ok(None) => thread::sleep(Duration::from_millis(20)),
