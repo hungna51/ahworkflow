@@ -2,7 +2,9 @@
 //! commands, ends as `examples/<name>/expected/` says.
 //! `input.json` lists the texts to trigger at `src`; each `expected/<block>.<port>.json`
 //! lists, in trigger order, what that unwired output holds; `paused.json` names the
-//! block that must stop with an error.
+//! block that must stop with an error. `approve.json` (G3) names an `approval` block and
+//! one decision (`approve` or `reject`) per job, in trigger order; they are made once the
+//! run has gone idle, then the run goes on.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -44,11 +46,24 @@ fn run_example(name: &str) -> (tempfile::TempDir, Vec<String>, bool) {
         jobs.push(String::from_utf8(out.stdout).unwrap().trim().to_owned());
     }
     let mut stopped = false;
-    for _ in 0..50 {
-        let out = ahw(&["step"], tmp.path());
-        stopped = !out.status.success();
-        if stopped || String::from_utf8_lossy(&out.stdout).contains("stepped 0 ") {
-            break;
+    let decisions = src.join("expected/approve.json");
+    // The first pass ends when the run is idle (jobs may wait for a person);
+    // with decisions to make, a second pass follows them.
+    for pass in 0..if decisions.exists() { 2 } else { 1 } {
+        if pass == 1 {
+            let d = read_json(&decisions);
+            let block = d["block"].as_str().unwrap();
+            for (job, what) in jobs.iter().zip(d["decisions"].as_array().unwrap()) {
+                let out = ahw(&[what.as_str().unwrap(), block, job], tmp.path());
+                assert!(out.status.success(), "{name}: {what} {job}");
+            }
+        }
+        for _ in 0..50 {
+            let out = ahw(&["step"], tmp.path());
+            stopped = !out.status.success();
+            if stopped || String::from_utf8_lossy(&out.stdout).contains("stepped 0 ") {
+                break;
+            }
         }
     }
     (tmp, jobs, stopped)
@@ -104,7 +119,7 @@ fn t15_02_examples_run_to_their_expected_results() {
         .filter(|n| root.join(n).join("workflow.json").exists())
         .collect();
     names.sort();
-    assert_eq!(names.len(), 5, "{names:?}");
+    assert_eq!(names.len(), 6, "{names:?}");
 
     for name in names {
         let (tmp, jobs, stopped) = run_example(&name);
@@ -120,7 +135,7 @@ fn t15_02_examples_run_to_their_expected_results() {
         for e in fs::read_dir(&expected).unwrap() {
             let path = e.unwrap().path();
             let stem = path.file_stem().unwrap().to_str().unwrap().to_owned();
-            if stem != "paused" {
+            if stem != "paused" && stem != "approve" {
                 want.insert(stem, read_json(&path));
             }
         }

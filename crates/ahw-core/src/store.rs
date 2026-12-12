@@ -183,6 +183,14 @@ impl Queue {
         fs::rename(path, self.queue_path(seq, job))
     }
 
+    /// Takes `job` out of the queue (not from inflight); false if it was not queued.
+    pub fn remove(&self, job: &str) -> io::Result<bool> {
+        match self.entries()?.into_iter().find(|e| e.1 == job) {
+            Some((_, _, path)) => fs::remove_file(path).map(|()| true),
+            None => Ok(false),
+        }
+    }
+
     /// Drops a finished inflight job.
     pub fn complete(&self, job: &str) -> io::Result<()> {
         fs::remove_file(self.find_inflight(job)?.1)

@@ -148,9 +148,36 @@ fn event_text(kind: &EventKind) -> String {
         EventKind::Started => t("status.ev_started").to_owned(),
         EventKind::Finished => t("status.ev_finished").to_owned(),
         EventKind::BlockPaused { error } => format!("{} {error}", t("status.ev_paused")),
+        EventKind::AwaitingApproval { .. } => t("status.ev_awaiting").to_owned(),
+        EventKind::Approved { by } => format!("{} ({by})", t("status.ev_approved")),
+        EventKind::Rejected { by, reason } => {
+            format!("{} ({by}) {reason}", t("status.ev_rejected"))
+        }
+        EventKind::Cancelled { .. } => t("status.ev_cancelled").to_owned(),
+        EventKind::ToolRun {
+            exit_code,
+            duration_ms,
+            outcome,
+            ..
+        } => format!(
+            "{} {outcome}, {} {}, {duration_ms} ms",
+            t("status.ev_tool_run"),
+            t("status.ev_exit"),
+            exit_code.map_or("-".to_owned(), |c| c.to_string()),
+        ),
         EventKind::WorkflowChanged { revision } => format!("{} {revision}", t("status.ev_changed")),
     }
 }
+
+/// The newest `ToolRun` event of a block log, if the block ran a tool.
+pub fn last_tool_run(log: &VecDeque<Event>) -> Option<&Event> {
+    log.iter()
+        .rev()
+        .find(|e| matches!(e.kind, EventKind::ToolRun { .. }))
+}
+
+/// The most jobs that get a Cancel button in the tab: the ones nearest the front.
+const CANCELABLE: usize = 5;
 
 /// The tab for block `id` of the workflow in `dir`. Choosing another block
 /// starts it over with that block's data.
@@ -174,6 +201,8 @@ fn Status(dir: PathBuf, id: String) -> Element {
     });
     let mut error = use_signal(|| None::<String>);
     let mut picked = use_signal(|| None::<String>);
+    // The job whose Cancel was pressed once; a second press cancels.
+    let mut confirm = use_signal(|| None::<String>);
     // The canvas's block states are the freshest: they follow the switch too.
     let states = try_use_context::<BlockStates>();
     let host = try_use_context::<PaneHost>();
@@ -231,7 +260,7 @@ fn Status(dir: PathBuf, id: String) -> Element {
         })
         .unwrap_or_else(|| v.state.clone());
     let resume = {
-        let (dir, id) = (dir.clone(), id.clone());
+        let (dir, id, host) = (dir.clone(), id.clone(), host.clone());
         move |_| {
             let Some(PaneHost(host)) = &host else { return };
             match switch_block(host, &dir, &id, true) {
@@ -310,6 +339,31 @@ fn Status(dir: PathBuf, id: String) -> Element {
                         span { class: "font-mono", {first.as_str()} }
                     }
                 }
+                for j in v.inflight.iter().chain(v.queued.iter()).take(CANCELABLE) {
+                    {
+                        let armed = confirm().as_deref() == Some(j.as_str());
+                        let (host, job) = (host.clone(), j.clone());
+                        rsx! {
+                            button {
+                                key: "{j}",
+                                class: "self-start rounded border border-[var(--border-c)] px-2 py-1 hover:bg-[var(--hover-bg)]",
+                                r#type: "button",
+                                "data-role": "status-cancel",
+                                title: "{job}",
+                                onclick: move |_| {
+                                    if confirm().as_deref() != Some(job.as_str()) {
+                                        confirm.set(Some(job.clone()));
+                                        return;
+                                    }
+                                    confirm.set(None);
+                                    let Some(PaneHost(host)) = &host else { return };
+                                    error.set(host.cancel(&job).err().map(|e| e.to_string()));
+                                },
+                                if armed { {t("approval.confirm_cancel")} } else { "{t(\"approval.cancel\")} {j}" }
+                            }
+                        }
+                    }
+                }
             }
             section { class: "flex flex-col gap-1",
                 h3 { class: head, {t("status.jobs")} }
@@ -347,6 +401,22 @@ fn Status(dir: PathBuf, id: String) -> Element {
                         "data-role": "status-more",
                         onclick: more,
                         {t("status.more")}
+                    }
+                }
+            }
+            if let Some(Event { kind: EventKind::ToolRun { command, exit_code, duration_ms, outcome, stdout, stderr, truncated }, job, .. }) = last_tool_run(&v.log) {
+                section { class: "flex flex-col gap-1", "data-role": "status-tool-run",
+                    h3 { class: head, {t("status.tool_run")} }
+                    p { class: "font-mono break-all", "{command.join(\" \")}" }
+                    p { "{job} · {outcome} · {t(\"status.ev_exit\")} {exit_code.map_or(\"-\".to_owned(), |c| c.to_string())} · {duration_ms} ms" }
+                    if *truncated {
+                        p { class: "text-[var(--warn)]", {t("status.cut")} }
+                    }
+                    if !stdout.is_empty() {
+                        pre { class: "max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--bg)] p-1 text-xs", "data-role": "status-stdout", {stdout.as_str()} }
+                    }
+                    if !stderr.is_empty() {
+                        pre { class: "max-h-32 overflow-auto whitespace-pre-wrap break-words rounded border border-[var(--err)] bg-[var(--bg)] p-1 text-xs", "data-role": "status-stderr", {stderr.as_str()} }
                     }
                 }
             }
@@ -443,6 +513,41 @@ mod tests {
         for block in ["c", "after"] {
             crate::a11y::assert_controls_named(&html(tmp.path(), block));
         }
+    }
+
+    /// W-24: the tab shows how the last tool run ended and what it printed, and a Cancel
+    /// button for each job at the front of the block.
+    #[test]
+    fn w24_01_tool_run_details_and_cancel_buttons_show() {
+        let (tmp, job) = broken();
+        ahw_core::events::append(
+            tmp.path(),
+            &Event::now(
+                &job,
+                "c",
+                EventKind::ToolRun {
+                    command: vec!["tool".to_owned(), "--x".to_owned()],
+                    exit_code: Some(3),
+                    duration_ms: 42,
+                    outcome: "exit".to_owned(),
+                    stdout: "out text".to_owned(),
+                    stderr: "boom".to_owned(),
+                    truncated: true,
+                },
+            ),
+        )
+        .unwrap();
+        let html = html(tmp.path(), "c");
+        assert!(html.contains("data-role=\"status-tool-run\""));
+        for part in ["tool --x", "42 ms", "exit"] {
+            assert!(html.contains(part), "{part}");
+        }
+        assert!(html.contains("data-role=\"status-stdout\"") && html.contains("out text"));
+        assert!(html.contains("data-role=\"status-stderr\"") && html.contains("boom"));
+        assert!(html.contains(t("status.cut")));
+        assert!(html.contains("data-role=\"status-cancel\""));
+        // A block that never ran a tool shows no such section.
+        assert!(!self::html(tmp.path(), "src").contains("status-tool-run"));
     }
 
     #[test]

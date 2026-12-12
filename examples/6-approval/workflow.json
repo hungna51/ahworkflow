@@ -1,0 +1,13 @@
+{ "schema_version": 1,
+  "blocks": [
+    {"id": "src", "kind": "manual_input", "outputs": [{"name": "text", "type": "json"}]},
+    {"id": "ap", "kind": "approval", "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "approved", "type": "json"}, {"name": "rejected", "type": "json"}]},
+    {"id": "ok", "kind": "merge", "config": {"mode": "branch"}, "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "out", "type": "json"}]},
+    {"id": "no", "kind": "merge", "config": {"mode": "branch"}, "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "out", "type": "json"}]}
+  ],
+  "wires": [
+    {"from": "src.text", "to": "ap.in"},
+    {"from": "ap.approved", "to": "ok.in"},
+    {"from": "ap.rejected", "to": "no.in"}
+  ]
+}

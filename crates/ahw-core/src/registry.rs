@@ -87,6 +87,27 @@ pub fn register_builtins(ctx: &Context) -> Result<Vec<Registration>, DuplicateKi
     builtins().into_iter().map(|ty| register(ctx, ty)).collect()
 }
 
+/// Registers the `approval` block type (G3). Kept apart from `register_builtins`,
+/// which lists the G1 set that the locked tests count; the engine registers both.
+pub fn register_approval(ctx: &Context) -> Result<Registration, DuplicateKind> {
+    let mut config = Map::new();
+    config.insert(
+        "prompt".to_owned(),
+        json!("Xem dữ liệu rồi chọn Duyệt hoặc Từ chối"),
+    );
+    register(
+        ctx,
+        BlockType {
+            kind: "approval".to_owned(),
+            inputs: vec![Port::new("in", "json")],
+            outputs: vec![Port::new("approved", "json"), Port::new("rejected", "json")],
+            config,
+            // The engine parks the job here and never runs it; a person decides.
+            run: Arc::new(|_| Err("an approval block is decided by a person, not run".to_owned())),
+        },
+    )
+}
+
 fn builtins() -> Vec<BlockType> {
     let p = Port::new;
     [
@@ -153,6 +174,10 @@ fn runner(kind: &'static str) -> Runner {
         // A source block hands what the trigger gave it on, unchanged.
         "manual_input" | "folder_watch" => Arc::new(|input| Ok(input.inputs.clone())),
         "process" => Arc::new(crate::plugin::run_process),
+        // The engine parks the job at this block and never runs it (G3).
+        "approval" => {
+            Arc::new(|_| Err("an approval block is decided by a person, not run".to_owned()))
+        }
         "write_files" => Arc::new(|input| {
             let src = input.inputs.get("in").and_then(Value::as_str);
             let dir = input.config.get("dir").and_then(Value::as_str);
@@ -291,6 +316,8 @@ pub enum FieldKind {
     Path(PathKind),
     /// A CEL expression, checked with `compile_expr`.
     Expr,
+    /// A json object of strings, such as the environment of a tool.
+    Map,
 }
 
 /// One config entry of a block type, described well enough to build a form.
@@ -353,6 +380,9 @@ impl ConfigField {
                         .is_some_and(|a| a.iter().all(Value::is_string))
             }
             FieldKind::Path(_) => value.is_string(),
+            FieldKind::Map => value
+                .as_object()
+                .is_some_and(|m| m.values().all(Value::is_string)),
             FieldKind::Choice(opts) => value.as_str().is_some_and(|s| opts.iter().any(|o| o == s)),
             FieldKind::Expr => return compile_expr(value).map(drop).map_err(|e| fail(&e)),
         };
@@ -407,7 +437,17 @@ fn describe(key: &str) -> (&str, &str, FieldKind) {
         ),
         "command" => (
             "Lệnh chạy",
-            "Chương trình và tham số; nhận job qua stdin",
+            "Chương trình và tham số; nhận job qua stdin. Dùng {{in.tên-cổng}} để đưa dữ liệu của job vào tham số",
+            FieldKind::Text,
+        ),
+        "env" => (
+            "Biến môi trường",
+            "Đối tượng json tên → giá trị; giá trị dùng được {{in.<cổng>}}",
+            FieldKind::Map,
+        ),
+        "prompt" => (
+            "Lời nhắc cho người duyệt",
+            "Hiện cạnh job đang chờ để người duyệt biết cần xem gì",
             FieldKind::Text,
         ),
         "timeout_s" => (
