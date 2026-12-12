@@ -15,7 +15,6 @@ use ahw_core::snapshot;
 use dioxus::prelude::*;
 
 use crate::canvas::draw::WorkflowCanvas;
-use crate::palette::BlockPalette;
 use crate::strings::t;
 
 /// How often the badge asks the host for its status.
@@ -183,8 +182,8 @@ pub fn RunBar(
     }
 }
 
-/// A workflow tab: run bar, palette and canvas. While another process runs the workflow
-/// the palette is hidden and the canvas applies no edit (V30-03).
+/// A workflow tab: run bar and canvas. While another process runs the workflow
+/// the canvas applies no edit and cannot add blocks (V30-03).
 #[component]
 pub fn WorkflowPane(dir: PathBuf, grid: bool) -> Element {
     let hosts = use_context::<Hosts>();
@@ -233,9 +232,6 @@ pub fn WorkflowPane(dir: PathBuf, grid: bool) -> Element {
                 on_step: move |()| blocking(for_step.clone(), |h| h.step().map(drop)),
             }
             div { class: "flex min-h-0 flex-1",
-                if c.edit {
-                    BlockPalette {}
-                }
                 WorkflowCanvas { dir, grid, editable: c.edit }
             }
         }
