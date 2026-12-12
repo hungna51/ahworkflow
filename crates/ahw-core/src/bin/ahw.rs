@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use ahw_core::engine::Engine;
+use ahw_core::engine::{Actor, Engine};
 use ahw_core::model::Workflow;
 use ahw_core::types::PortTypes;
 
@@ -16,7 +16,11 @@ const USAGE: &str = "usage:
   ahw run <workflow>
   ahw pause <workflow> <block>
   ahw resume <workflow> <block>
-  ahw job <workflow> <job>";
+  ahw job <workflow> <job>
+  ahw pending <workflow>
+  ahw approve <workflow> <block> <job>
+  ahw reject <workflow> <block> <job> [--reason <text>]
+  ahw cancel <workflow> <job>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -57,6 +61,33 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
         [cmd, wf, block] if cmd == "resume" => Engine::open(Path::new(wf))
             .and_then(|e| e.resume(block))
             .map(|()| println!("resumed: {block}"))
+            .map_err(|e| e.to_string()),
+        [cmd, wf] if cmd == "pending" => Engine::open(Path::new(wf))
+            .and_then(|e| e.pending())
+            .map(|list| {
+                for p in list {
+                    println!("{}\t{}\t{}", p.block, p.job, p.prompt);
+                }
+            })
+            .map_err(|e| e.to_string()),
+        [cmd, wf, block, job] if cmd == "approve" => Engine::open(Path::new(wf))
+            .and_then(|e| e.approve(block, job, Actor::User))
+            .map(|()| println!("approved: {job}"))
+            .map_err(|e| e.to_string()),
+        [cmd, wf, block, job, opts @ ..] if cmd == "reject" => {
+            let reason = match opts {
+                [] => None,
+                [flag, text] if flag == "--reason" => Some(text.as_str()),
+                _ => return None,
+            };
+            Engine::open(Path::new(wf))
+                .and_then(|e| e.reject(block, job, Actor::User, reason))
+                .map(|()| println!("rejected: {job}"))
+                .map_err(|e| e.to_string())
+        }
+        [cmd, wf, job] if cmd == "cancel" => Engine::open(Path::new(wf))
+            .and_then(|e| e.cancel(job))
+            .map(|n| println!("cancelled: {job} ({n})"))
             .map_err(|e| e.to_string()),
         [cmd, wf, job] if cmd == "job" => ahw_core::report::render(Path::new(wf), job)
             .map(|text| print!("{text}"))

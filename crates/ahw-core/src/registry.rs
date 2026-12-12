@@ -87,6 +87,27 @@ pub fn register_builtins(ctx: &Context) -> Result<Vec<Registration>, DuplicateKi
     builtins().into_iter().map(|ty| register(ctx, ty)).collect()
 }
 
+/// Registers the `approval` block type (G3). Kept apart from `register_builtins`,
+/// which lists the G1 set that the locked tests count; the engine registers both.
+pub fn register_approval(ctx: &Context) -> Result<Registration, DuplicateKind> {
+    let mut config = Map::new();
+    config.insert(
+        "prompt".to_owned(),
+        json!("Xem dữ liệu rồi chọn Duyệt hoặc Từ chối"),
+    );
+    register(
+        ctx,
+        BlockType {
+            kind: "approval".to_owned(),
+            inputs: vec![Port::new("in", "json")],
+            outputs: vec![Port::new("approved", "json"), Port::new("rejected", "json")],
+            config,
+            // The engine parks the job here and never runs it; a person decides.
+            run: Arc::new(|_| Err("an approval block is decided by a person, not run".to_owned())),
+        },
+    )
+}
+
 fn builtins() -> Vec<BlockType> {
     let p = Port::new;
     [
@@ -106,7 +127,7 @@ fn builtins() -> Vec<BlockType> {
             "process",
             vec![p("in", "json")],
             vec![p("out", "json")],
-            json!({ "command": null, "timeout_s": crate::plugin::DEFAULT_TIMEOUT_S }),
+            json!({ "command": null, "timeout_s": crate::plugin::DEFAULT_TIMEOUT_S, "env": {} }),
         ),
         (
             "if",
@@ -153,6 +174,10 @@ fn runner(kind: &'static str) -> Runner {
         // A source block hands what the trigger gave it on, unchanged.
         "manual_input" | "folder_watch" => Arc::new(|input| Ok(input.inputs.clone())),
         "process" => Arc::new(crate::plugin::run_process),
+        // The engine parks the job at this block and never runs it (G3).
+        "approval" => {
+            Arc::new(|_| Err("an approval block is decided by a person, not run".to_owned()))
+        }
         "write_files" => Arc::new(|input| {
             let src = input.inputs.get("in").and_then(Value::as_str);
             let dir = input.config.get("dir").and_then(Value::as_str);
@@ -412,13 +437,18 @@ fn describe(key: &str) -> (&str, &str, FieldKind) {
         ),
         "command" => (
             "Lệnh chạy",
-            "Chương trình và tham số; nhận job qua stdin",
+            "Chương trình và tham số; nhận job qua stdin. Dùng {{in.tên-cổng}} để đưa dữ liệu của job vào tham số",
             FieldKind::Text,
         ),
         "env" => (
             "Biến môi trường",
-            "Đối tượng json tên → giá trị; giá trị dùng được {{in.<cổng>}}",
+            "Đối tượng json tên → giá trị; giá trị dùng được {{in.tên-cổng}}",
             FieldKind::Map,
+        ),
+        "prompt" => (
+            "Lời nhắc cho người duyệt",
+            "Hiện cạnh job đang chờ để người duyệt biết cần xem gì",
+            FieldKind::Text,
         ),
         "timeout_s" => (
             "Thời gian tối đa (giây)",

@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod a11y;
+mod approval;
 mod bell;
 mod canvas;
 mod config_form;
@@ -115,6 +116,7 @@ fn main() {
     let ctx = Context::new();
     // Kept alive for the whole run: dropping a registration unregisters its block type.
     let _builtins = registry::register_builtins(&ctx).expect("built-in kinds are unique");
+    let _approval = registry::register_approval(&ctx).expect("built-in kinds are unique");
     let (_plugins, plugin_errors) = palette::load_plugins(&ctx, &data_dir().join("plugins"));
     dioxus::LaunchBuilder::desktop()
         .with_cfg(desktop_config())

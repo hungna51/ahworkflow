@@ -77,7 +77,7 @@ impl UiState {
         };
         match &ev.kind {
             EventKind::Queued => b.queued += 1,
-            EventKind::Started => {
+            EventKind::Started | EventKind::AwaitingApproval { .. } => {
                 b.queued = b.queued.saturating_sub(1);
                 b.inflight += 1;
                 b.state = BlockState::Running;
@@ -91,7 +91,18 @@ impl UiState {
                     error: error.clone(),
                 };
             }
-            EventKind::WorkflowChanged { .. } => {}
+            EventKind::Cancelled { running } => {
+                let n = if *running {
+                    &mut b.inflight
+                } else {
+                    &mut b.queued
+                };
+                *n = n.saturating_sub(1);
+            }
+            EventKind::ToolRun { .. }
+            | EventKind::Approved { .. }
+            | EventKind::Rejected { .. }
+            | EventKind::WorkflowChanged { .. } => {}
         }
     }
 }

@@ -24,15 +24,17 @@ pub struct Row {
 }
 
 impl Row {
-    /// The row for a `BlockPaused` event of `workflow`; other events give none.
+    /// The row for a `BlockPaused` or `AwaitingApproval` event of `workflow`; other events give none.
     pub fn paused(ev: &Event, workflow: Option<(PathBuf, String)>) -> Option<Self> {
-        let EventKind::BlockPaused { error } = &ev.kind else {
-            return None;
+        let error = match &ev.kind {
+            EventKind::BlockPaused { error } => error.clone(),
+            EventKind::AwaitingApproval { prompt } => format!("{} {prompt}", t("approval.label")),
+            _ => return None,
         };
         Some(Self {
             workflow,
             block: ev.block.clone(),
-            reason: error.clone(),
+            reason: error,
             time_ms: ev.time_ms,
             read: false,
         })
@@ -82,9 +84,13 @@ impl Bell {
 
 /// The folder among `dirs` whose job log holds `ev`: engine events do not name their workflow,
 /// but each one is logged to its workflow's folder before it is sent.
-/// Only `BlockPaused` makes a row, so any other event returns `None` without reading a log.
+/// Only `BlockPaused` and `AwaitingApproval` make a row, so any other event returns `None`
+/// without reading a log.
 pub fn workflow_of(dirs: &[PathBuf], ev: &Event) -> Option<PathBuf> {
-    if !matches!(ev.kind, EventKind::BlockPaused { .. }) {
+    if !matches!(
+        ev.kind,
+        EventKind::BlockPaused { .. } | EventKind::AwaitingApproval { .. }
+    ) {
         return None;
     }
     dirs.iter()
@@ -395,5 +401,33 @@ mod tests {
             crate::canvas::draw::WorkflowCanvas { dir, grid: false }
         });
         assert!(h.contains("data-failed=\"true\""), "{h}");
+    }
+}
+
+#[cfg(test)]
+mod g3_tests {
+    use super::*;
+
+    /// W-23: a job reaching an approval block is a bell row; a plain `Started` is not.
+    #[test]
+    fn w23_01_a_job_awaiting_approval_makes_an_unread_row_that_points_at_the_block() {
+        let awaiting = Event::now(
+            "j1",
+            "ap",
+            EventKind::AwaitingApproval {
+                prompt: "check it".to_owned(),
+            },
+        );
+        let wf = Some((PathBuf::from("wf"), "Flow".to_owned()));
+        let row = Row::paused(&awaiting, wf).expect("a row");
+        assert_eq!(row.block, "ap");
+        assert!(row.reason.contains("check it"));
+        let mut bell = Bell::default();
+        bell.push(row);
+        assert_eq!(bell.unread(), 1);
+        assert_eq!(bell.open(0), Some((PathBuf::from("wf"), "ap".to_owned())));
+        assert_eq!(bell.unread(), 0);
+        assert!(Row::paused(&Event::now("j1", "ap", EventKind::Started), None).is_none());
+        assert!(workflow_of(&[], &Event::now("j1", "ap", EventKind::Started)).is_none());
     }
 }
