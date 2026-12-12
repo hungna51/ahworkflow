@@ -16,6 +16,16 @@ use crate::tabs::{OpenFolder, SystemOpener};
 /// The most of a job's data shown inline; the rest is in its folder.
 const PREVIEW_CHARS: usize = 2000;
 
+/// The most waiting jobs listed at once; the newest ones, as in the job list (G2).
+const MAX_SHOWN: usize = 200;
+
+/// The newest [`MAX_SHOWN`] of `list` (oldest first), and how many were left out.
+pub fn newest(mut list: Vec<Pending>) -> (Vec<Pending>, usize) {
+    let hidden = list.len().saturating_sub(MAX_SHOWN);
+    list.drain(..hidden);
+    (list, hidden)
+}
+
 /// The waiting jobs of `block` in the workflow at `dir`, oldest first.
 pub fn waiting(dir: &Path, block: &str) -> Vec<Pending> {
     pending_in(dir)
@@ -62,7 +72,7 @@ pub fn ApprovalPanel(dir: PathBuf, block: String) -> Element {
     let mut reason = use_signal(String::new);
     // The job whose Cancel was pressed once; a second press cancels.
     let mut confirm = use_signal(|| None::<String>);
-    let list = use_memo({
+    let all = use_memo({
         let (dir, block) = (dir.clone(), block.clone());
         move || {
             // Any engine event can add or take a waiting job.
@@ -73,17 +83,24 @@ pub fn ApprovalPanel(dir: PathBuf, block: String) -> Element {
             waiting(&dir, &block)
         }
     });
+    let (list, hidden) = {
+        let (list, hidden) = newest(all());
+        (list, hidden)
+    };
     let button = "rounded border border-[var(--border-c)] px-2 py-1 hover:bg-[var(--hover-bg)]";
     rsx! {
         section {
             class: "flex flex-col gap-2 border-t border-[var(--border-c)] p-3",
             "aria-label": t("approval.label"),
             "data-role": "approval-panel",
-            h3 { class: "text-xs font-semibold text-[var(--text-muted)]", {t("approval.label")} " ({list().len()})" }
+            h3 { class: "text-xs font-semibold text-[var(--text-muted)]", {t("approval.label")} " ({all().len()})" }
             if let Some(e) = error() {
                 p { class: "text-[var(--err)]", role: "alert", "data-role": "approval-error", "{t(\"approval.error\")} {e}" }
             }
-            if list().is_empty() {
+            if hidden > 0 {
+                p { class: "text-xs text-[var(--text-muted)]", "data-role": "approval-hidden", "{hidden} {t(\"approval.hidden\")}" }
+            }
+            if list.is_empty() {
                 p { class: "text-[var(--text-muted)]", "data-role": "approval-none", {t("approval.none")} }
             } else {
                 label { class: "flex flex-col gap-1",
@@ -96,7 +113,7 @@ pub fn ApprovalPanel(dir: PathBuf, block: String) -> Element {
                     }
                 }
             }
-            for p in list() {
+            for p in list {
                 {
                     let job = p.job.clone();
                     let decide = {
@@ -234,6 +251,23 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[test]
+    fn w22_04_only_the_newest_200_waiting_jobs_are_listed() {
+        let job = |n: u64| Pending {
+            block: "ap".to_owned(),
+            job: format!("j{n:03}"),
+            since_ms: n,
+            prompt: String::new(),
+        };
+        let (kept, hidden) = newest((0..205).map(job).collect());
+        assert_eq!((kept.len(), hidden), (200, 5));
+        assert_eq!(
+            (kept[0].job.as_str(), kept[199].job.as_str()),
+            ("j005", "j204")
+        );
+        assert_eq!(newest((0..3).map(job).collect()).1, 0);
     }
 
     #[test]

@@ -114,6 +114,10 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("palette.approval", "Duyệt tay"),
     ("kind.approval", "Duyệt tay"),
     ("approval.label", "Chờ duyệt"),
+    (
+        "approval.hidden",
+        "job cũ hơn không hiện ở đây; dùng ahw pending để xem đủ",
+    ),
     ("approval.none", "Không có job nào đang chờ duyệt"),
     ("approval.since", "tới lúc"),
     ("approval.data", "Dữ liệu"),
