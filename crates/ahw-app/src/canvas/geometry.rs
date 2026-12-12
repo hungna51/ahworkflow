@@ -4,8 +4,8 @@ pub const GRID: f64 = 10.0;
 pub const MIN_ZOOM: f64 = 0.25;
 pub const MAX_ZOOM: f64 = 3.0;
 
-pub const BLOCK_WIDTH: f64 = 160.0;
-const HEADER_HEIGHT: f64 = 40.0;
+pub const BLOCK_WIDTH: f64 = 228.0;
+const HEADER_HEIGHT: f64 = 56.0;
 const PORT_PITCH: f64 = 20.0;
 const MIN_WIRE_REACH: f64 = 40.0;
 
@@ -329,7 +329,7 @@ mod tests {
     fn v19_07_fit_puts_every_block_inside_the_viewport_with_margin() {
         let blocks = [rect(-300.0, 40.0), rect(900.0, 600.0), rect(200.0, -100.0)];
         let margin = 24.0;
-        for (vw, vh) in [(1000.0, 640.0), (400.0, 300.0), (1920.0, 1080.0)] {
+        for (vw, vh) in [(1000.0, 640.0), (480.0, 300.0), (1920.0, 1080.0)] {
             let v = View::fit(&blocks, (vw, vh), margin);
             for b in &blocks {
                 let tl = v.to_screen(p(b.x, b.y));
@@ -381,9 +381,20 @@ mod tests {
         assert!(by_x.windows(2).all(|w| out[w[0]].x <= out[w[1]].x));
         // Already tidy and apart: nothing moves.
         assert_eq!(
-            tidy(&[rect(0.0, 0.0), rect(200.0, 0.0)]),
-            [p(0.0, 0.0), p(200.0, 0.0)]
+            tidy(&[rect(0.0, 0.0), rect(300.0, 0.0)]),
+            [p(0.0, 0.0), p(300.0, 0.0)]
         );
         assert!(tidy(&[]).is_empty());
+    }
+
+    #[test]
+    fn b01_blocks_are_228_wide_with_ports_on_the_edges_and_grow_with_port_rows() {
+        let origin = p(40.0, 20.0);
+        assert_eq!(block_size(0, 0), (228.0, 60.0));
+        assert_eq!(block_size(2, 3).0, 228.0);
+        assert_eq!(port_position(origin, Side::Input, 1).x, origin.x);
+        assert_eq!(port_position(origin, Side::Output, 1).x, origin.x + 228.0);
+        assert!(block_size(3, 1).1 > block_size(2, 1).1);
+        assert!(block_size(1, 4).1 > block_size(1, 3).1);
     }
 }

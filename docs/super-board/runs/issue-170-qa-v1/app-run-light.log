@@ -1,0 +1,5 @@
+theme=light client=1000x640 at 48,71
+shot light-1000x640.png
+shot light-1000x640-fit.png
+theme=light client=1600x900 at 48,71
+shot light-1600x900.png

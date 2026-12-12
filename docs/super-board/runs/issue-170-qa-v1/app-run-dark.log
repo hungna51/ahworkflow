@@ -1,0 +1,5 @@
+theme=dark client=1000x640 at 48,71
+shot dark-1000x640.png
+shot dark-1000x640-fit.png
+theme=dark client=1600x900 at 48,71
+shot dark-1600x900.png
