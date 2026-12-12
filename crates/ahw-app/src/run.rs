@@ -142,15 +142,16 @@ pub fn ClosingNotice() -> Element {
 }
 
 /// Classes of a header button; an off button is dimmed. Not a `disabled:` variant, so the
-/// `disabled` attribute stays the only "disabled" in the tag.
-fn button_class(base: &str, on: bool) -> String {
-    let off = if on {
-        ""
+/// `disabled` attribute stays the only "disabled" in the tag. The hover class goes on only
+/// while the button is on: `:hover` outranks `.opacity-50` and would light an off button.
+fn button_class(base: &str, hover: &str, on: bool) -> String {
+    let state = if on {
+        hover
     } else {
-        " cursor-not-allowed opacity-50"
+        "cursor-not-allowed opacity-50"
     };
     format!(
-        "inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-xs font-semibold {base}{off}"
+        "inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-xs font-semibold {base} {state}"
     )
 }
 
@@ -172,8 +173,9 @@ pub fn RunBar(
         Status::Failed(e) => Some(e.clone()),
         _ => None,
     };
-    let plain = "border border-[var(--border-c)] bg-[var(--surface-2)] hover:bg-[var(--hover-bg)]";
-    let accent = "bg-[var(--accent-c)] text-[var(--accent-fg)] hover:opacity-90";
+    let plain = "border border-[var(--border-c)] bg-[var(--surface-2)]";
+    let plain_hover = "hover:bg-[var(--hover-bg)]";
+    let accent = "bg-[var(--accent-c)] text-[var(--accent-fg)]";
     rsx! {
         div {
             class: "flex shrink-0 items-center gap-3 border-b border-[var(--border-c)] bg-[var(--surface)] px-3 py-2",
@@ -199,17 +201,17 @@ pub fn RunBar(
                 role: "toolbar",
                 "aria-label": t("run.label"),
                 "data-role": "run-bar",
-                button { class: button_class(accent, c.run), r#type: "button", "data-role": "run", disabled: !c.run,
+                button { class: button_class(accent, "hover:opacity-90", c.run), r#type: "button", "data-role": "run", disabled: !c.run,
                     onclick: move |_| on_run.call(()),
                     svg { width: "10", height: "10", view_box: "0 0 10 10", "aria-hidden": "true",
                         path { d: "M2 1l7 4-7 4z", fill: "currentColor" }
                     }
                     {t("run.run")}
                 }
-                button { class: button_class(plain, c.stop), r#type: "button", "data-role": "stop", disabled: !c.stop,
+                button { class: button_class(plain, plain_hover, c.stop), r#type: "button", "data-role": "stop", disabled: !c.stop,
                     onclick: move |_| on_stop.call(()), {t("run.stop")}
                 }
-                button { class: button_class(plain, c.step), r#type: "button", "data-role": "step", disabled: !c.step,
+                button { class: button_class(plain, plain_hover, c.step), r#type: "button", "data-role": "step", disabled: !c.step,
                     title: step_note, onclick: move |_| on_step.call(()), {t("run.step")}
                 }
                 span { class: "text-[var(--text-muted)]", role: "status", "data-role": "engine-status",
@@ -559,6 +561,17 @@ mod tests {
         assert!(enabled(&h, "stop") && !enabled(&h, "run") && !enabled(&h, "step"));
         let h = head(Status::LockedElsewhere, "Alpha", "");
         assert!(!enabled(&h, "run") && !enabled(&h, "stop") && !enabled(&h, "step"));
+    }
+
+    #[test]
+    fn an_off_header_button_does_not_light_up_on_hover() {
+        let h = head(Status::Running, "Alpha", "");
+        assert!(!tag(&h, "run").contains("hover:"), "{}", tag(&h, "run"));
+        assert!(!tag(&h, "step").contains("hover:"), "{}", tag(&h, "step"));
+        assert!(tag(&h, "stop").contains("hover:"), "{}", tag(&h, "stop"));
+        let h = head(Status::Stopped, "Alpha", "");
+        assert!(tag(&h, "run").contains("hover:"), "{}", tag(&h, "run"));
+        assert!(!tag(&h, "stop").contains("hover:"), "{}", tag(&h, "stop"));
     }
 
     #[test]
