@@ -38,11 +38,28 @@ Trạng thái: **chưa xong.** Đối chiếu code với `spec.md` làm xong (20
 | 8 | Kill app khi 3 job chờ, mở lại vẫn chờ | `w05_05` mô phỏng | **Chưa kiểm bằng app thật** |
 | 9 | Duyệt hai lần: từ chối, không job thừa | `w05_06` (cả hai luồng cùng lúc) | Xong |
 | 10 | Giao diện và dòng lệnh cùng kết quả | `w07_01` + `Host` gọi cùng `Engine` | **Thiếu test cho `Host`** |
-| 11 | Hai theme, 1000 x 640, bàn phím | Chưa có | **Chưa làm** (cần chạy app) |
+| 11 | Hai theme, 1000 x 640, bàn phím | Chạy tay hai theme (xem dưới) | **Làm một phần**: chưa thử 1000 x 640 và bàn phím |
 | 12 | Mẫu mới chạy đúng; 5 mẫu cũ không đổi; CI xanh | `t15_examples` (6 mẫu), `v11_catalog`; CI xanh từng PR | Xong (làm `6-approval`, bỏ `7-tool-args`) |
 
 ## Test khóa đã sửa (PO cho phép, 2026-12-12)
 `palette v21_01` (năm nhóm), `t15_examples` (6 mẫu, đọc `expected/approve.json`), `v11_catalog` v11-09 (6 mẫu). Không test nào bị nới điều kiện hay xóa.
+
+## Kết quả chạy tay trên app thật (2026-12-13)
+Bản dựng debug của nhánh `fix/g3-continuous-approval`, dữ liệu ở thư mục tạm, workflow `6-approval`.
+
+| Việc | Kết quả |
+|------|---------|
+| Nhóm "Duyệt tay" trong bảng khối (màu hồng) | Đúng |
+| Chip "Chờ duyệt (N)" trên khối, số giảm khi duyệt | Đúng |
+| Màn hình duyệt: mã job, giờ, dữ liệu, Duyệt / Từ chối / Hủy job / Mở thư mục | Đúng |
+| Duyệt `alpha` | Sang nhánh `ok`, đúng dữ liệu |
+| Từ chối `beta` kèm lý do | Sang nhánh `no`, có `{"reason":"sai dinh dang"}` |
+| Hủy job (bấm hai lần để xác nhận) | Đúng, job biến khỏi danh sách |
+| Theme tối và theme sáng | Đọc được, không vỡ |
+| **Bấm "Chạy luồng"** | **Lỗi**: khối Duyệt tay báo "decided by a person, not run" và tự tắt. Đã sửa ở #201 (`block_loop` không đỗ job), có test `w05_09`; thử lại trên app thật thì đúng |
+| Cửa sổ khoảng 375px | Inspector bị cắt bên phải, canvas gần như mất. Cả ô "Tên hiển thị" cũng bị cắt nên không riêng khối duyệt; chưa sửa |
+
+Chưa thử: cửa sổ đúng 1000 x 640, bàn phím, kill app khi có 3 job chờ rồi mở lại (đã có test `w05_05`), công cụ đang chạy rồi hủy trên giao diện (đã có test `w04`), ảnh chụp chưa lưu vào repo.
 
 ## Việc còn lại để đóng G3
 1. **Chạy tay trên app thật** (bước 9): hai theme, cửa sổ 1000 x 640, bàn phím; ba job chờ duyệt rồi kill app và mở lại; duyệt, từ chối, hủy bằng chuột; một công cụ đang chạy rồi hủy. Ghi ảnh vào file này. Chưa làm được vì phiên chạy qua Remote Control, chưa thiết lập điều khiển màn hình trên máy.
