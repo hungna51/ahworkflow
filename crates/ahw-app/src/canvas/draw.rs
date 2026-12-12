@@ -26,7 +26,7 @@ use super::geometry::{
 use crate::bell::{Focus, focus_for};
 use crate::inspector::{Inspector, Selected, save_width};
 use crate::palette::{Dragging, drop_command};
-use crate::run::{Chip, PaneHost, chip, switch_block};
+use crate::run::{Chip, PaneHost, block_chip, switch_block};
 use crate::state::UiState;
 use crate::strings::{kind_label, t, type_label};
 
@@ -690,10 +690,14 @@ fn chip_mark(chip: Chip) -> Element {
     let (text, color) = match chip {
         Chip::Off => (t("block.off").to_owned(), "var(--warn)"),
         Chip::Error(n) => (format!("{n} {}", t("status.waiting")), "var(--err)"),
+        Chip::Awaiting(n) => (
+            format!("{} ({n})", t("approval.label")),
+            crate::palette::Group::Approval.color(),
+        ),
     };
     let width = 16.0 + 7.0 * text.chars().count() as f64;
     rsx! {
-        g { "data-role": "block-chip", "data-chip": if matches!(chip, Chip::Off) { "off" } else { "error" },
+        g { "data-role": "block-chip", "data-chip": match chip { Chip::Off => "off", Chip::Error(_) => "error", Chip::Awaiting(_) => "awaiting" },
             rect { x: "0", y: "-24", width: "{width}", height: "20", rx: "10", style: "fill:{color}" }
             text { x: "8", y: "-10", font_size: "12", font_weight: "600", style: "fill:var(--accent-fg)", {text} }
         }
@@ -709,10 +713,12 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
     let moving = try_consume_context::<Moving>().map(|m| m.0);
     let chosen_wire = try_consume_context::<ChosenWire>().map(|c| c.0);
     let chosen = select.is_some_and(|s| s.read().as_deref() == Some(b.id.as_str()));
-    let (state, queued) = try_consume_context::<BlockStates>()
+    let (state, queued, inflight) = try_consume_context::<BlockStates>()
         .and_then(|s| s.0.read().iter().find(|x| x.id == b.id).cloned())
-        .map_or((BlockState::Running, 0), |s| (s.state, s.queued));
-    let chip = chip(&state, queued);
+        .map_or((BlockState::Running, 0, 0), |s| {
+            (s.state, s.queued, s.inflight)
+        });
+    let chip = block_chip(&b.kind, &state, queued, inflight);
     let failed = matches!(chip, Some(Chip::Error(_)));
     let flip = try_consume_context::<Switch>()
         .filter(|_| movable)

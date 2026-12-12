@@ -78,6 +78,8 @@ pub enum Chip {
     Off,
     /// Paused on an error, with its waiting jobs.
     Error(usize),
+    /// An `approval` block with this many jobs waiting for a person; not an error.
+    Awaiting(usize),
 }
 
 pub fn chip(state: &BlockState, queued: usize) -> Option<Chip> {
@@ -86,6 +88,13 @@ pub fn chip(state: &BlockState, queued: usize) -> Option<Chip> {
         BlockState::PausedManual => Some(Chip::Off),
         BlockState::PausedError { .. } => Some(Chip::Error(queued)),
     }
+}
+
+/// The chip of a block of `kind`: its pause chip, else, for an `approval` block, the jobs it
+/// holds for a person (they stay inflight there).
+pub fn block_chip(kind: &str, state: &BlockState, queued: usize, inflight: usize) -> Option<Chip> {
+    chip(state, queued)
+        .or_else(|| (kind == "approval" && inflight > 0).then_some(Chip::Awaiting(inflight)))
 }
 
 /// Resumes (`on`) or pauses block `id` through the host, then reads the state back,
@@ -466,5 +475,27 @@ mod tests {
         let h = bar(host.status(), Some(why.clone()));
         assert!(tag(&h, "run-error").contains("role=\"alert\""));
         assert!(h.contains(t("run.error")) && h.contains("nowhere"), "{h}");
+    }
+}
+
+#[cfg(test)]
+mod g3_tests {
+    use super::*;
+
+    /// W-22: jobs held at an approval block show a chip that is not the error chip.
+    #[test]
+    fn w22_03_approval_block_with_waiting_jobs_shows_the_awaiting_chip_only_when_running() {
+        let running = BlockState::Running;
+        assert_eq!(
+            block_chip("approval", &running, 0, 3),
+            Some(Chip::Awaiting(3))
+        );
+        assert_eq!(block_chip("approval", &running, 0, 0), None);
+        assert_eq!(block_chip("process", &running, 0, 3), None);
+        // A pause chip still wins: an off or failed block says so first.
+        assert_eq!(
+            block_chip("approval", &BlockState::PausedManual, 0, 3),
+            Some(Chip::Off)
+        );
     }
 }

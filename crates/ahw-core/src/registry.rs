@@ -437,7 +437,7 @@ fn describe(key: &str) -> (&str, &str, FieldKind) {
         ),
         "command" => (
             "Lệnh chạy",
-            "Chương trình và tham số; nhận job qua stdin",
+            "Chương trình và tham số; nhận job qua stdin. Dùng {{in.tên-cổng}} để đưa dữ liệu của job vào tham số",
             FieldKind::Text,
         ),
         "env" => (

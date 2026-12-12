@@ -171,6 +171,11 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("status.ev_finished", "chạy xong"),
     ("status.ev_paused", "tạm dừng vì lỗi:"),
     ("status.ev_cancelled", "đã hủy"),
+    ("status.tool_run", "Lần chạy công cụ gần nhất"),
+    (
+        "status.cut",
+        "Đầu ra dài, đã cắt; toàn văn ở run.log trong thư mục job",
+    ),
     ("status.ev_awaiting", "chờ duyệt"),
     ("status.ev_approved", "đã duyệt"),
     ("status.ev_rejected", "đã từ chối"),
