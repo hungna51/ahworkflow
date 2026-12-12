@@ -280,7 +280,10 @@ mod tests {
     #[test]
     fn v39_01_every_control_of_the_main_window_has_a_name() {
         let (_root, h) = main_frame();
-        assert!(h.contains("data-role=\"palette\""), "pane rendered: {h}");
+        assert!(
+            h.contains("data-role=\"frame-toolbar\""),
+            "pane rendered: {h}"
+        );
         assert_controls_named(&h);
 
         let mut dom = VirtualDom::new_with_props(
@@ -314,7 +317,7 @@ mod tests {
             "data-role=\"list-create\"",
             "data-role=\"tab\"",
             "data-role=\"run\"",
-            "data-role=\"palette\"",
+            "data-role=\"frame-toolbar\"",
             "data-role=\"block\"",
             "data-role=\"inspector\"",
         ];
@@ -324,6 +327,39 @@ mod tests {
             .collect();
         for (pair, names) in positions.windows(2).zip(order.windows(2)) {
             assert!(pair[0] < pair[1], "{} comes after {}", names[0], names[1]);
+        }
+    }
+
+    #[test]
+    fn h07_canvas_and_inspector_frames_12px_apart_theme_colours_and_no_fake_features() {
+        let (_root, h) = main_frame();
+        let open = |role: &str| {
+            let at = h
+                .find(&format!("data-role=\"{role}\""))
+                .unwrap_or_else(|| panic!("no {role}"));
+            &h[h[..at].rfind('<').unwrap()..at + h[at..].find('>').unwrap()]
+        };
+        // The canvas frame has a 12px margin all round; the Inspector adds none on its left.
+        assert!(open("canvas-frame").contains(" m-3 ") || open("canvas-frame").contains("\"m-3 "));
+        let inspector = open("inspector");
+        assert!(
+            inspector.contains("my-3") && inspector.contains("mr-3") && !inspector.contains("ml-"),
+            "{inspector}"
+        );
+        // Header to the end of the pane: theme variables only, and no tab, Files,
+        // bell or assistant the app does not have yet.
+        let pane = &h[h.find("data-role=\"workflow-header\"").unwrap()..];
+        let header = &pane[..pane.find("data-role=\"canvas-frame\"").unwrap()];
+        let side = &h[h.find("data-role=\"inspector\"").unwrap()..];
+        assert!(!header.contains('#') && !side.contains('#'), "a raw colour");
+        for fake in [
+            "Model &amp; Chi phí",
+            "Quản lý",
+            "Files",
+            "data-role=\"bell\"",
+            "assistant",
+        ] {
+            assert!(!pane.contains(fake), "{fake}");
         }
     }
 

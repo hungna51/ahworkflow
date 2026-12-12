@@ -423,7 +423,7 @@ fn Status(dir: PathBuf, id: String) -> Element {
             section { class: "flex flex-col gap-1",
                 h3 { class: head, {t("status.log")} }
                 div {
-                    class: "max-h-64 overflow-y-auto rounded border border-[var(--border-c)] bg-[var(--bg)] p-2 font-mono text-xs",
+                    class: "max-h-64 overflow-y-auto rounded border border-[var(--border-c)] bg-[var(--surface-2)] p-2 font-mono text-xs",
                     role: "log",
                     tabindex: "0",
                     "aria-label": t("status.log"),
@@ -505,6 +505,23 @@ mod tests {
             block: "c".into(),
             kind,
         }
+    }
+
+    #[test]
+    fn h06_the_block_log_is_a_terminal_frame_of_the_real_events() {
+        let (tmp, _job) = broken();
+        let h = html(tmp.path(), "c");
+        let log = tag(&h, "status-log");
+        for class in ["font-mono", "bg-[var(--surface-2)]", "overflow-y-auto"] {
+            assert!(log.contains(class), "{class}: {log}");
+        }
+        let lines = snapshot::block_log(tmp.path(), "c").unwrap();
+        assert!(!lines.is_empty());
+        assert_eq!(
+            h.matches("data-role=\"status-line\"").count(),
+            lines.len(),
+            "one line per logged event"
+        );
     }
 
     #[test]

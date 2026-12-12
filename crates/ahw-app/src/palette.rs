@@ -109,19 +109,22 @@ pub fn drop_command(kind: &str, at: Point, size: (f64, f64), view: View) -> Opti
     })
 }
 
-/// The palette for `kinds`: one titled list per group, in group order.
+/// The block types for `kinds`: one titled list per group, in group order.
 pub fn palette(kinds: &[String], mut dragging: Option<Dragging>) -> Element {
     rsx! {
         nav {
-            class: "w-48 shrink-0 overflow-y-auto border-r border-[var(--border-c)] bg-[var(--surface)] p-2 text-sm",
+            class: "flex flex-wrap gap-x-6 gap-y-2 text-xs",
             "aria-label": t("palette.label"),
             "data-role": "palette",
             {GROUPS.iter().map(|&g| {
                 let items: Vec<&String> = kinds.iter().filter(|k| Group::of(k) == g).collect();
+                if items.is_empty() {
+                    return rsx! {};
+                }
                 rsx! {
                     section {
                         key: "{g.label()}",
-                        class: "mb-3",
+                        class: "min-w-36",
                         "data-role": "palette-group",
                         "data-color": g.color(),
                         h2 {
@@ -129,13 +132,13 @@ pub fn palette(kinds: &[String], mut dragging: Option<Dragging>) -> Element {
                             style: "border-color:{g.color()}",
                             {g.label()}
                         }
-                        ul {
+                        ul { class: "flex flex-wrap gap-1",
                             {items.into_iter().map(|k| {
                                 let kind = k.clone();
                                 rsx! {
                                     li {
                                         key: "{k}",
-                                        class: "mb-1 cursor-grab select-none rounded border border-[var(--border-c)] px-2 py-1 hover:bg-[var(--hover-bg)]",
+                                        class: "cursor-grab select-none rounded-md border border-[var(--border-c)] bg-[var(--surface)] px-2 py-1 hover:bg-[var(--hover-bg)]",
                                         style: "border-left:4px solid {g.color()};touch-action:none",
                                         "data-role": "palette-item",
                                         "data-kind": "{k}",
@@ -156,14 +159,40 @@ pub fn palette(kinds: &[String], mut dragging: Option<Dragging>) -> Element {
     }
 }
 
-/// The palette of the types registered in the app's [`Context`].
+/// The "Thêm khối" drawer: the palette under a title and a close button. Dragging an entry onto
+/// the canvas adds the block, as the fixed column did.
+pub fn add_drawer(
+    kinds: &[String],
+    dragging: Option<Dragging>,
+    on_close: impl FnMut(MouseEvent) + 'static,
+) -> Element {
+    rsx! {
+        div {
+            class: "space-y-2.5 rounded-lg border border-[var(--border-c)] bg-[var(--surface-2)] p-3",
+            "data-role": "add-drawer",
+            div { class: "flex items-center justify-between text-xs",
+                span { class: "font-semibold", {t("palette.title")} }
+                button {
+                    class: "rounded border border-[var(--border-c)] px-2 py-0.5 hover:bg-[var(--hover-bg)]",
+                    r#type: "button",
+                    "data-role": "drawer-close",
+                    onclick: on_close,
+                    {t("palette.close")}
+                }
+            }
+            {palette(kinds, dragging)}
+        }
+    }
+}
+
+/// The drawer of the types registered in the app's [`Context`].
 #[component]
-pub fn BlockPalette() -> Element {
+pub fn AddDrawer(on_close: EventHandler<()>) -> Element {
     let kinds = try_use_context::<Context>()
         .map(|ctx| registry::kinds(&ctx))
         .unwrap_or_default();
     let dragging = try_use_context::<Dragging>();
-    palette(&kinds, dragging)
+    add_drawer(&kinds, dragging, move |_| on_close.call(()))
 }
 
 #[cfg(test)]
@@ -271,6 +300,80 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (regs, errors) = load_plugins(&Context::new(), &tmp.path().join("plugins"));
         assert!(regs.is_empty() && errors.is_empty());
+    }
+
+    // G2c step 5 (P-05 to P-07): the "Thêm khối" drawer replaces the fixed palette column.
+
+    #[component]
+    fn Drawer(kinds: Vec<String>) -> Element {
+        add_drawer(&kinds, None, |_| {})
+    }
+
+    fn drawer_html(kinds: Vec<String>) -> String {
+        let mut dom = VirtualDom::new_with_props(Drawer, DrawerProps { kinds });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    #[test]
+    fn p06_the_open_drawer_lists_the_registered_kinds_in_four_coloured_groups() {
+        let ctx = Context::new();
+        let _regs = registry::register_builtins(&ctx).unwrap();
+        let html = drawer_html(registry::kinds(&ctx));
+        assert!(html.contains("data-role=\"add-drawer\""), "{html}");
+        let s = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            groups(&html),
+            vec![
+                ("#22c55e".to_owned(), s(&["folder_watch", "manual_input"])),
+                ("#f59e0b".to_owned(), s(&["process"])),
+                ("#a855f7".to_owned(), s(&["if", "merge", "split"])),
+                ("#06b6d4".to_owned(), s(&["write_files"])),
+            ]
+        );
+        for title in ["Đầu vào", "Chạy Tool", "Điều phối", "Đầu ra"] {
+            assert!(html.contains(title), "missing group title {title}");
+        }
+        // The same entries as the old column: dragged with a press, so each one has a kind.
+        assert_eq!(html.matches("data-role=\"palette-item\"").count(), 7);
+    }
+
+    #[test]
+    fn p05_the_drawer_has_a_title_and_a_close_button() {
+        let html = drawer_html(Vec::new());
+        assert!(html.contains("Thêm khối"), "{html}");
+        let close = html
+            .find("data-role=\"drawer-close\"")
+            .expect("close button");
+        assert!(html[close..].contains("Đóng"));
+        assert!(html[..close].rfind("<button").is_some());
+    }
+
+    #[test]
+    fn p07_a_drop_lands_where_the_pointer_is_at_any_zoom_and_pan() {
+        let size = (900.0, 500.0);
+        let at = Point::new(333.0, 207.0);
+        for (pan, zoom) in [
+            (Point::new(0.0, 0.0), 1.0),
+            (Point::new(100.0, 50.0), 2.0),
+            (Point::new(-250.0, 80.0), 0.5),
+            (Point::new(40.0, -300.0), 3.0),
+            (Point::new(7.0, 9.0), 0.25),
+        ] {
+            let view = View::new(pan, zoom);
+            let want = Command::AddBlock {
+                kind: "split".to_owned(),
+                position: Position {
+                    x: snap((at.x - pan.x) / zoom),
+                    y: snap((at.y - pan.y) / zoom),
+                },
+            };
+            assert_eq!(
+                drop_command("split", at, size, view),
+                Some(want),
+                "pan {pan:?} zoom {zoom}"
+            );
+        }
     }
 
     #[test]

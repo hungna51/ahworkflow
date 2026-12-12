@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::config_form::{ConfigForm, form_fields};
 use crate::manual::{ManualInput, watch_path};
+use crate::palette::Group;
 use crate::status::StatusTab;
 use crate::strings::{kind_label, t};
 
@@ -58,6 +59,7 @@ pub fn Inspector(
     #[props(default)] on_config: EventHandler<(String, Value)>,
     #[props(default)] on_delete: EventHandler<String>,
     #[props(default)] locked: bool,
+    #[props(default)] workflow: String,
 ) -> Element {
     let ctx = try_use_context::<Context>();
     let mut live = use_signal(|| clamp_width(f64::from(width)));
@@ -89,7 +91,7 @@ pub fn Inspector(
     let w = live();
     rsx! {
         aside {
-            class: "relative flex shrink-0 flex-col border-l border-[var(--border-c)] bg-[var(--surface)] text-sm",
+            class: "relative my-3 mr-3 flex max-w-[33vw] shrink-0 flex-col overflow-hidden rounded-lg border border-[var(--border-c)] bg-[var(--surface)] text-sm",
             style: "width:{w}px",
             "aria-label": t("inspector.label"),
             "data-role": "inspector",
@@ -117,9 +119,18 @@ pub fn Inspector(
                     onpointerleave: end,
                 }
             }
+            div {
+                class: "flex min-w-0 items-baseline gap-2 border-b border-[var(--border-c)] px-3 py-2.5",
+                "data-role": "inspector-head",
+                h2 { class: "shrink-0 font-semibold", {t("inspector.activity")} }
+                span { class: "truncate font-mono text-xs text-[var(--text-muted)]", title: "{workflow}",
+                    {workflow.as_str()}
+                }
+            }
             div { class: "min-h-0 flex-1 overflow-y-auto",
                 match block {
                     Some(b) => rsx! {
+                        {heading(&b)}
                         div { class: "flex border-b border-[var(--border-c)]", role: "tablist",
                             "aria-label": t("inspector.tabs"),
                             {tab(t("inspector.tab_info"), "inspector-tab-info", !status_tab(), move |_| status_tab.set(false))}
@@ -168,6 +179,27 @@ fn config_form(
     rsx! {
         div { class: "border-t border-[var(--border-c)] p-3",
             ConfigForm { key: "{b.id}", block_id: b.id.clone(), fields, config: b.config.clone(), on_config }
+        }
+    }
+}
+
+/// The group chip in the palette colour of the block's group, then the block's name.
+fn heading(b: &Block) -> Element {
+    let group = Group::of(&b.kind);
+    let name = if b.title.is_empty() {
+        kind_label(&b.kind)
+    } else {
+        b.title.clone()
+    };
+    rsx! {
+        div { class: "flex min-w-0 flex-col items-start gap-1.5 px-3 pt-3",
+            span {
+                class: "rounded border border-[var(--group)] px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-[var(--group)]",
+                style: "--group:{group.color()}",
+                "data-role": "inspector-group",
+                {group.label().to_uppercase()}
+            }
+            h3 { class: "w-full truncate text-sm font-semibold", title: "{name}", "data-role": "inspector-name", {name.as_str()} }
         }
     }
 }
@@ -481,6 +513,64 @@ mod tests {
         assert!(h.contains(t("config.required")));
         // Without a registered type the block's own keys still make a form.
         assert!(!html(Some(block("", "")), 360).contains("config-form"));
+    }
+
+    #[component]
+    fn Named(block: Option<Block>) -> Element {
+        rsx! { Inspector { dir: PathBuf::new(), workflow: "Alpha", block, width: 360, on_width: |_| {}, on_rename: |_| {} } }
+    }
+
+    fn named(block: Option<Block>) -> String {
+        let mut dom = VirtualDom::new_with_props(Named, NamedProps { block });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    #[test]
+    fn h05_the_inspector_is_a_frame_headed_block_activity_with_the_workflow_name() {
+        let h = named(None);
+        let frame = tag(&h, "inspector");
+        for class in [
+            "rounded-lg",
+            "border-[var(--border-c)]",
+            "bg-[var(--surface)]",
+        ] {
+            assert!(frame.contains(class), "{class}: {frame}");
+        }
+        let at = h.find("data-role=\"inspector-head\"").unwrap();
+        let head = &h[at..];
+        let head = &head[..head.find("</div>").unwrap()];
+        assert!(head.contains(t("inspector.activity")), "{head}");
+        assert!(
+            head.contains("font-mono") && head.contains(">Alpha<"),
+            "{head}"
+        );
+        assert!(h.contains(t("inspector.empty")), "the hint stays");
+        crate::a11y::assert_controls_named(&h);
+    }
+
+    #[test]
+    fn h06_a_selected_block_shows_its_group_chip_in_the_group_colour_and_its_name() {
+        for (kind, group) in [
+            ("process", Group::Tool),
+            ("manual_input", Group::Input),
+            ("if", Group::Flow),
+            ("write_files", Group::Output),
+        ] {
+            let h = named(Some(of_kind(kind, "{}")));
+            let chip = tag(&h, "inspector-group");
+            assert!(chip.contains(group.color()), "{kind}: {chip}");
+            assert!(
+                h.contains(&format!(">{}<", group.label().to_uppercase())),
+                "{kind}"
+            );
+            let name = tag(&h, "inspector-name");
+            assert!(name.contains("<h3"), "{name}");
+            assert!(h.contains(&format!(">{}<", kind_label(kind))), "{kind}");
+        }
+        let h = named(Some(block("Gộp ảnh", "")));
+        assert!(h.contains(">Gộp ảnh<"), "the title wins over the type");
+        assert!(!named(None).contains("inspector-group"));
     }
 
     #[test]
