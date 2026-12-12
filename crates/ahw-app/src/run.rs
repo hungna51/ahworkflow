@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ahw_core::catalog;
 use ahw_core::context::Context;
 use ahw_core::engine::BlockState;
 use ahw_core::host::{Host, HostError, Status};
@@ -140,11 +141,27 @@ pub fn ClosingNotice() -> Element {
     }
 }
 
-/// The run bar: three buttons, the engine badge and the last error.
+/// Classes of a header button; an off button is dimmed. Not a `disabled:` variant, so the
+/// `disabled` attribute stays the only "disabled" in the tag.
+fn button_class(base: &str, on: bool) -> String {
+    let off = if on {
+        ""
+    } else {
+        " cursor-not-allowed opacity-50"
+    };
+    format!(
+        "inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-xs font-semibold {base}{off}"
+    )
+}
+
+/// The workflow header: name, optional description, then the run bar (three buttons, the
+/// engine badge and the last error).
 #[component]
 pub fn RunBar(
     status: Status,
     error: Option<String>,
+    #[props(default)] name: String,
+    #[props(default)] description: String,
     on_run: EventHandler<()>,
     on_stop: EventHandler<()>,
     on_step: EventHandler<()>,
@@ -155,28 +172,52 @@ pub fn RunBar(
         Status::Failed(e) => Some(e.clone()),
         _ => None,
     };
-    let button =
-        "rounded border border-[var(--border-c)] px-3 py-1.5 text-sm hover:bg-[var(--hover-bg)]";
+    let plain = "border border-[var(--border-c)] bg-[var(--surface-2)] hover:bg-[var(--hover-bg)]";
+    let accent = "bg-[var(--accent-c)] text-[var(--accent-fg)] hover:opacity-90";
     rsx! {
         div {
-            class: "flex shrink-0 items-center gap-2 border-b border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm",
-            role: "toolbar",
-            "aria-label": t("run.label"),
-            "data-role": "run-bar",
-            button { class: button, r#type: "button", "data-role": "run", disabled: !c.run,
-                onclick: move |_| on_run.call(()), {t("run.run")}
+            class: "flex shrink-0 items-center gap-3 border-b border-[var(--border-c)] bg-[var(--surface)] px-3 py-2",
+            "data-role": "workflow-header",
+            div { class: "flex min-w-0 flex-1 flex-col",
+                h2 { class: "flex min-w-0 items-center gap-1.5 text-sm font-semibold",
+                    title: "{name}",
+                    "data-role": "workflow-name",
+                    svg { class: "shrink-0 text-[var(--text-muted)]", width: "14", height: "14",
+                        view_box: "0 0 14 14", "aria-hidden": "true",
+                        path { d: "M2 3h4l1 1.5h5v6.5H2z", fill: "none", stroke: "currentColor", stroke_width: "1.2" }
+                    }
+                    span { class: "truncate", {name.as_str()} }
+                }
+                if !description.is_empty() {
+                    p { class: "truncate text-xs text-[var(--text-muted)]", title: "{description}",
+                        "data-role": "workflow-description", {description.as_str()}
+                    }
+                }
             }
-            button { class: button, r#type: "button", "data-role": "stop", disabled: !c.stop,
-                onclick: move |_| on_stop.call(()), {t("run.stop")}
-            }
-            button { class: button, r#type: "button", "data-role": "step", disabled: !c.step,
-                title: step_note, onclick: move |_| on_step.call(()), {t("run.step")}
-            }
-            span { class: "text-[var(--text-muted)]", role: "status", "data-role": "engine-status",
-                title: detail, {badge(&status)}
-            }
-            if let Some(e) = error {
-                span { class: "text-[var(--err)]", role: "alert", "data-role": "run-error", {e} }
+            div {
+                class: "flex shrink-0 items-center gap-2 text-xs",
+                role: "toolbar",
+                "aria-label": t("run.label"),
+                "data-role": "run-bar",
+                button { class: button_class(accent, c.run), r#type: "button", "data-role": "run", disabled: !c.run,
+                    onclick: move |_| on_run.call(()),
+                    svg { width: "10", height: "10", view_box: "0 0 10 10", "aria-hidden": "true",
+                        path { d: "M2 1l7 4-7 4z", fill: "currentColor" }
+                    }
+                    {t("run.run")}
+                }
+                button { class: button_class(plain, c.stop), r#type: "button", "data-role": "stop", disabled: !c.stop,
+                    onclick: move |_| on_stop.call(()), {t("run.stop")}
+                }
+                button { class: button_class(plain, c.step), r#type: "button", "data-role": "step", disabled: !c.step,
+                    title: step_note, onclick: move |_| on_step.call(()), {t("run.step")}
+                }
+                span { class: "text-[var(--text-muted)]", role: "status", "data-role": "engine-status",
+                    title: detail, {badge(&status)}
+                }
+                if let Some(e) = error {
+                    span { class: "text-[var(--err)]", role: "alert", "data-role": "run-error", {e} }
+                }
             }
         }
     }
@@ -184,8 +225,19 @@ pub fn RunBar(
 
 /// A workflow tab: run bar and canvas. While another process runs the workflow
 /// the canvas applies no edit and cannot add blocks (V30-03).
+/// `name` is the catalog's name of the workflow; empty means "read it from `workflow.json`".
 #[component]
-pub fn WorkflowPane(dir: PathBuf, grid: bool) -> Element {
+pub fn WorkflowPane(dir: PathBuf, grid: bool, #[props(default)] name: String) -> Element {
+    // Only the name changes while the tab is open (rename); the pane is keyed by folder.
+    let (own_name, description) = use_hook(|| {
+        let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned());
+        match catalog::open(&dir) {
+            Ok(wf) if !wf.name.is_empty() => (wf.name, wf.description),
+            Ok(wf) => (folder.unwrap_or_default(), wf.description),
+            Err(_) => (folder.unwrap_or_default(), String::new()),
+        }
+    });
+    let name = if name.is_empty() { own_name } else { name };
     let hosts = use_context::<Hosts>();
     let ctx = use_context::<Context>();
     let host = use_hook(|| hosts.get(&dir, ctx));
@@ -224,6 +276,8 @@ pub fn WorkflowPane(dir: PathBuf, grid: bool) -> Element {
             RunBar {
                 status: status(),
                 error: error(),
+                name,
+                description,
                 on_run: move |()| {
                     error.set(run(&for_run).err());
                     status.set(for_run.status());
@@ -441,6 +495,95 @@ mod tests {
             snapshot::block(dir.path(), "a").unwrap().state,
             BlockState::Running
         );
+    }
+
+    #[component]
+    fn Head(status: Status, name: String, description: String) -> Element {
+        rsx! {
+            RunBar { status, error: None, name, description, on_run: |()| {}, on_stop: |()| {}, on_step: |()| {} }
+        }
+    }
+
+    fn head(status: Status, name: &str, description: &str) -> String {
+        let props = HeadProps {
+            status,
+            name: name.to_owned(),
+            description: description.to_owned(),
+        };
+        let mut dom = VirtualDom::new_with_props(Head, props);
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    #[test]
+    fn h01_the_header_shows_the_workflow_name_cut_with_an_ellipsis_and_a_full_title() {
+        let long = "Báo giá kim loại tấm cho đơn hàng rất dài của khách Nhật";
+        let h = head(Status::Stopped, long, "");
+        let name = tag(&h, "workflow-name");
+        assert!(name.contains(&format!("title=\"{long}\"")), "{name}");
+        assert!(h.contains(&format!(">{long}<")), "{h}");
+        let at = h.find("data-role=\"workflow-name\"").unwrap();
+        assert!(
+            h[at..].contains("truncate"),
+            "the name is cut with an ellipsis"
+        );
+    }
+
+    #[test]
+    fn h02_run_stop_step_and_status_in_order_named_run_in_accent_with_an_icon() {
+        let h = head(Status::Stopped, "Alpha", "");
+        let at = |role: &str| h.find(&format!("data-role=\"{role}\"")).unwrap();
+        assert!(at("workflow-name") < at("run"));
+        assert!(at("run") < at("stop") && at("stop") < at("step"));
+        assert!(at("step") < at("engine-status"));
+        crate::a11y::assert_controls_named(&h);
+        let run = tag(&h, "run");
+        assert!(
+            run.contains("bg-[var(--accent-c)]") && run.contains("text-[var(--accent-fg)]"),
+            "{run}"
+        );
+        let body = &h[at("run")..];
+        let body = &body[..body.find("</button>").unwrap()];
+        assert!(
+            body.contains("<svg") && body.contains("aria-hidden=\"true\""),
+            "{body}"
+        );
+        assert!(body.contains(t("run.run")));
+    }
+
+    #[test]
+    fn h03_the_header_buttons_follow_the_engine_like_v30_01() {
+        let h = head(Status::Stopped, "Alpha", "");
+        assert!(enabled(&h, "run") && enabled(&h, "step") && !enabled(&h, "stop"));
+        let h = head(Status::Running, "Alpha", "");
+        assert!(enabled(&h, "stop") && !enabled(&h, "run") && !enabled(&h, "step"));
+        let h = head(Status::LockedElsewhere, "Alpha", "");
+        assert!(!enabled(&h, "run") && !enabled(&h, "stop") && !enabled(&h, "step"));
+    }
+
+    #[test]
+    fn h04_the_description_line_shows_only_when_there_is_one() {
+        let h = head(Status::Stopped, "Alpha", "");
+        assert!(!h.contains("data-role=\"workflow-description\""), "{h}");
+        let h = head(Status::Stopped, "Alpha", "Tính giá từ bản vẽ");
+        assert!(tag(&h, "workflow-description").contains("<p"));
+        assert!(h.contains(">Tính giá từ bản vẽ<"), "{h}");
+
+        // The pane reads it from `workflow.json`.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let _in_rt = rt.enter();
+        let dir = workflow("");
+        assert!(!pane(dir.path()).contains("workflow-description"));
+        std::fs::write(
+            dir.path().join("workflow.json"),
+            r#"{"schema_version":1,"name":"Alpha","description":"Mô tả thật","blocks":[]}"#,
+        )
+        .unwrap();
+        let h = pane(dir.path());
+        assert!(h.contains(">Mô tả thật<") && h.contains(">Alpha<"), "{h}");
     }
 
     #[test]

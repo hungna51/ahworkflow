@@ -331,6 +331,39 @@ mod tests {
     }
 
     #[test]
+    fn h07_canvas_and_inspector_frames_12px_apart_theme_colours_and_no_fake_features() {
+        let (_root, h) = main_frame();
+        let open = |role: &str| {
+            let at = h
+                .find(&format!("data-role=\"{role}\""))
+                .unwrap_or_else(|| panic!("no {role}"));
+            &h[h[..at].rfind('<').unwrap()..at + h[at..].find('>').unwrap()]
+        };
+        // The canvas frame has a 12px margin all round; the Inspector adds none on its left.
+        assert!(open("canvas-frame").contains(" m-3 ") || open("canvas-frame").contains("\"m-3 "));
+        let inspector = open("inspector");
+        assert!(
+            inspector.contains("my-3") && inspector.contains("mr-3") && !inspector.contains("ml-"),
+            "{inspector}"
+        );
+        // Header to the end of the pane: theme variables only, and no tab, Files,
+        // bell or assistant the app does not have yet.
+        let pane = &h[h.find("data-role=\"workflow-header\"").unwrap()..];
+        let header = &pane[..pane.find("data-role=\"canvas-frame\"").unwrap()];
+        let side = &h[h.find("data-role=\"inspector\"").unwrap()..];
+        assert!(!header.contains('#') && !side.contains('#'), "a raw colour");
+        for fake in [
+            "Model &amp; Chi phí",
+            "Quản lý",
+            "Files",
+            "data-role=\"bell\"",
+            "assistant",
+        ] {
+            assert!(!pane.contains(fake), "{fake}");
+        }
+    }
+
+    #[test]
     fn v39_06_blocks_and_wires_have_descriptive_labels() {
         let (_root, h) = main_frame();
         let labels = |role: &str| -> Vec<String> {
