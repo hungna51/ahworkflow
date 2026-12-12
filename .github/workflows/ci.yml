@@ -6,16 +6,17 @@ on:
     branches: [main]
 
 jobs:
-  check:
-    runs-on: windows-latest
+  # PR chỉ đổi docs/ thì bỏ hai job nặng bên dưới (cổng gộp của super-board tự chạy lệnh kiểm tra ở máy, không đọc tên job).
+  # docs/prototype/ vẫn chạy đủ: app.css được sinh từ CSS tay trong bản mẫu (test v15_02).
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      heavy: ${{ steps.scope.outputs.heavy }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      # PR chỉ đổi docs/ thì khỏi cài Rust, biên dịch và test. Job `check` vẫn báo xanh để cổng gộp thấy.
-      # docs/prototype/ vẫn chạy đủ: app.css được sinh từ CSS tay trong bản mẫu (test v15_02).
       - id: scope
-        shell: bash
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -29,15 +30,27 @@ jobs:
           fi
           echo "heavy=$heavy" >> "$GITHUB_OUTPUT"
           echo "chạy đủ kiểm tra: $heavy"
-      - if: steps.scope.outputs.heavy == 'true'
-        uses: dtolnay/rust-toolchain@stable
+
+  # Hai job chạy song song trên hai máy: mỗi job tự biên dịch, nhưng tổng thời gian chờ chỉ bằng job lâu hơn.
+  check:
+    needs: scope
+    if: needs.scope.outputs.heavy == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace
+
+  lint:
+    needs: scope
+    if: needs.scope.outputs.heavy == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - if: steps.scope.outputs.heavy == 'true'
-        uses: Swatinem/rust-cache@v2
-      - if: steps.scope.outputs.heavy == 'true'
-        run: cargo fmt --all --check
-      - if: steps.scope.outputs.heavy == 'true'
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - if: steps.scope.outputs.heavy == 'true'
-        run: cargo test --workspace
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
