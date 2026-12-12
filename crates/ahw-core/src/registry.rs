@@ -127,7 +127,7 @@ fn builtins() -> Vec<BlockType> {
             "process",
             vec![p("in", "json")],
             vec![p("out", "json")],
-            json!({ "command": null, "timeout_s": crate::plugin::DEFAULT_TIMEOUT_S }),
+            json!({ "command": null, "timeout_s": crate::plugin::DEFAULT_TIMEOUT_S, "env": {} }),
         ),
         (
             "if",
@@ -442,7 +442,7 @@ fn describe(key: &str) -> (&str, &str, FieldKind) {
         ),
         "env" => (
             "Biến môi trường",
-            "Đối tượng json tên → giá trị; giá trị dùng được {{in.<cổng>}}",
+            "Đối tượng json tên → giá trị; giá trị dùng được {{in.tên-cổng}}",
             FieldKind::Map,
         ),
         "prompt" => (

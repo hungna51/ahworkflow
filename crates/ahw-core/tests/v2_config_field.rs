@@ -112,6 +112,7 @@ fn v2_04_defaults_match_the_config_g1_blocks_read() {
     let process = [
         field("command", FieldKind::Text, json!(null), true),
         field("timeout_s", FieldKind::Number, json!(600), false),
+        field("env", FieldKind::Map, json!({}), false),
     ];
     let ty = registry::get(&ctx, "process").unwrap();
     assert_eq!(defaults(&process), ty.config);

@@ -528,7 +528,7 @@ mod tests {
         );
         let (_tmp, mut ed, id, _regs) = editor();
         let whole = with_key(&ed.workflow().blocks[0].config, "timeout_s", json!(90));
-        assert_eq!(whole, json!({"command": null, "timeout_s": 90}));
+        assert_eq!(whole, json!({"command": null, "timeout_s": 90, "env": {}}));
         ed.apply(Command::SetBlockConfig { id, config: whole })
             .unwrap();
         assert_eq!(ed.workflow().blocks[0].config["timeout_s"], json!(90));
