@@ -10,10 +10,34 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+        with:
+          fetch-depth: 0
+      # PR chỉ đổi docs/ thì khỏi cài Rust, biên dịch và test. Job `check` vẫn báo xanh để cổng gộp thấy.
+      # docs/prototype/ vẫn chạy đủ: app.css được sinh từ CSS tay trong bản mẫu (test v15_02).
+      - id: scope
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          heavy=true
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git diff --name-only "$BASE" HEAD)
+            other=$(echo "$files" | grep -vE '^docs/' || true)
+            proto=$(echo "$files" | grep -E '^docs/prototype/' || true)
+            if [ -n "$files" ] && [ -z "$other" ] && [ -z "$proto" ]; then heavy=false; fi
+          fi
+          echo "heavy=$heavy" >> "$GITHUB_OUTPUT"
+          echo "chạy đủ kiểm tra: $heavy"
+      - if: steps.scope.outputs.heavy == 'true'
+        uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - if: steps.scope.outputs.heavy == 'true'
+        uses: Swatinem/rust-cache@v2
+      - if: steps.scope.outputs.heavy == 'true'
+        run: cargo fmt --all --check
+      - if: steps.scope.outputs.heavy == 'true'
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - if: steps.scope.outputs.heavy == 'true'
+        run: cargo test --workspace
