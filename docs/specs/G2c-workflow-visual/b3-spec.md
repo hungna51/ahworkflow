@@ -15,7 +15,7 @@ Rộng 228; viền mảnh bo góc 8; đầu thẻ có nền chuyển màu nhẹ 
 
 ## Phạm vi bước này
 1. Khối rộng 228 (đổi `BLOCK_WIDTH`), chiều cao tính theo đầu thẻ và số hàng cổng.
-2. Đầu thẻ: nhãn loại khối (theo nhóm: Đầu vào, Chạy Tool, Điều phối, Đầu ra) với màu nhóm đã có ở bảng khối; công tắc bên phải đúng cỡ mẫu.
+2. Viền khối pha màu nhóm (khoảng 40%) như mẫu, khi không chọn; đầu thẻ: nhãn loại khối (theo nhóm: Đầu vào, Chạy Tool, Điều phối, Đầu ra) với màu nhóm đã có ở bảng khối; công tắc bên phải đúng cỡ mẫu.
 3. Tên khối và mô tả theo cỡ chữ của mẫu; tên dài thì cắt bằng dấu ba chấm, có `title` hiện đủ tên khi rê chuột.
 4. Cổng vào ở mép trái, cổng ra ở mép phải, nhãn cổng cạnh chấm; màu chấm theo kiểu cổng (đã có).
 5. Khối tắt mờ 45%; khối chọn viền màu nhấn; khối lỗi giữ viền đỏ như G2.
@@ -34,3 +34,10 @@ Test hình học dùng `BLOCK_WIDTH`/kích thước khối ở `canvas/geometry.
 
 ## Quyết định của PO (bước 2, chốt 2026-12-12)
 PO "Đồng ý cả bốn" theo đề xuất: Q1 rộng 228 và nhãn nhóm tô màu; Q2 mã loại khối chữ đơn cách màu xám; Q3 khối tắt mờ 45%; Q4 chỉ dùng nút **Xếp gọn** có sẵn, không tự dãn vị trí.
+
+## Đối chiếu lại với mẫu đã dựng (2026-12-12)
+Robot đã dựng mẫu HTML bằng Edge ẩn danh và chụp ở 1920 x 1080 để xem tận mắt (ảnh chuẩn của PO ở `docs/prototype/screens/` cùng nội dung). Kết luận: spec trên khớp mẫu ở bề rộng, đầu thẻ tô màu theo nhóm, tên/mô tả/mã loại, công tắc bên phải, khối tắt mờ. Bổ sung sau khi xem:
+- Viền khối pha màu nhóm (đã thêm vào phạm vi mục 2).
+- Cổng **vào** của mẫu là ô vuông bo góc, cổng **ra** là chấm tròn; đây thuộc **bước 4 (dây và cổng)**, không làm ở bước 3.
+- Mẫu mở ở mức phóng 66%, nên khối trông nhỏ; mức phóng mặc định của app thuộc bước riêng nếu PO muốn.
+- Chip công cụ, thanh trượt M1 đến M5, tên mô hình vẫn ngoài phạm vi (app chưa có dữ liệu).
