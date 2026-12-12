@@ -1,0 +1,14 @@
+{ "schema_version": 1,
+  "name": "Báo giá đơn OHTA từ bản vẽ khách có tên rất dài để thử cắt chữ bằng dấu ba chấm",
+  "description": "Đọc bản vẽ khách, chạy công cụ, kiểm tra kết quả rồi ghi file",
+  "blocks": [
+    {"id": "src", "kind": "manual_input", "title": "Nhập bản vẽ khách", "position": {"x": 20, "y": 20}, "outputs": [{"name": "text", "type": "json"}]},
+    {"id": "run", "kind": "process", "title": "Chạy công cụ đọc bản vẽ", "position": {"x": 20, "y": 200}, "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "out", "type": "json"}], "config": {"command": "echo"}},
+    {"id": "c", "kind": "if", "title": "Kiểm tra kết quả", "position": {"x": 300, "y": 20}, "config": {"expr": "data.ok"}, "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "true", "type": "json"}, {"name": "false", "type": "json"}]},
+    {"id": "out", "kind": "write_files", "title": "Ghi file kết quả", "position": {"x": 300, "y": 200}, "inputs": [{"name": "in", "type": "file"}], "config": {"dir": "out"}}
+  ],
+  "wires": [
+    {"from": "src.text", "to": "run.in"},
+    {"from": "run.out", "to": "c.in"}
+  ]
+}
