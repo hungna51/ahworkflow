@@ -1,6 +1,6 @@
 # Tests G2c, bước nhỏ 3: khối trên canvas (bước 7, QA duyệt rồi khóa)
 
-Trạng thái: **nháp, chờ QA duyệt**. Test viết ở `crates/ahw-app/src/canvas/geometry.rs` và `draw.rs`.
+Trạng thái: **đã duyệt và khóa (QA, 2026-12-12)**. Robot viết test code B-01…B-08 từ bảng này trước, rồi mới viết code; không sửa bảng này. Test viết ở `crates/ahw-app/src/canvas/geometry.rs` và `draw.rs`.
 
 | Mã | Test |
 |----|------|

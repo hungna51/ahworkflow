@@ -1,6 +1,6 @@
 # Plan G2c, bước nhỏ 3: khối trên canvas
 
-Trạng thái: nháp, chờ Tech lead duyệt (bước 3). Làm theo `b3-spec.md`. Chỉ đổi cách vẽ khối; không đổi engine, không đổi hành vi kéo, nối, chọn, bật tắt.
+Trạng thái: **đã duyệt** (Tech lead, 2026-12-12). Làm theo `b3-spec.md`. Chỉ đổi cách vẽ khối; không đổi engine, không đổi hành vi kéo, nối, chọn, bật tắt.
 
 ## Cách làm
 1. **Kích thước** (`canvas/geometry.rs`): `BLOCK_WIDTH` 160 thành 228; `HEADER_HEIGHT` 40 thành 56 (nhãn nhóm 14, tên 16, mô tả 14, đệm). `block_size(0,0).1` vẫn 60 (đầu thẻ 56 nhỏ hơn mức tối thiểu 60), nên test v19_05 không phải sửa.

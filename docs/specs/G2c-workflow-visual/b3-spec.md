@@ -1,6 +1,6 @@
 # Spec G2c, bước nhỏ 3: khối trên canvas
 
-Trạng thái: **bước 1 và 2 xong** (PO chốt Q1 đến Q4 ngày 2026-12-12). Tiếp theo: bước 3 (plan), 4 (checklist), rồi 5 đến 7. Thuộc `spec.md` của G2c. Ảnh chuẩn: `docs/prototype/screens/workflow-toan-man-hinh.png` (vùng "Bảng lắp ráp Workflow"); mẫu: `ohta_teams_rust_preview.html` dòng 1148 (`NODE_W = 228`) và 1753 đến 1781 (thẻ khối).
+Trạng thái: **bước 7 xong** (`b3-tests.md` duyệt 2026-12-12). Tiếp theo: bước 8, robot làm theo thẻ trên board.
 
 ## Mục tiêu
 Khối trên canvas nhìn giống thẻ khối của mẫu: đủ rộng để đọc tên, gọn, có phần đầu thẻ theo màu nhóm, cổng nằm thành hàng có nhãn. Không đổi hành vi (kéo, nối dây, bật tắt, chọn).
