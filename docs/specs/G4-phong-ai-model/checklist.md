@@ -1,4 +1,4 @@
-# Checklist G4 (bước 4, bản nháp chờ QA duyệt)
+# Checklist G4 (bước 4, đã duyệt: PO ủy quyền AI, 2026-12-13; 4 mục chưa tick đã áp dụng đề xuất, ghi ở spec.md mục Bổ sung)
 
 Soát `spec.md` đủ và rõ chưa. Mục chưa tick quay lại bước 2.
 
