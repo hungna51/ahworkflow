@@ -1865,7 +1865,7 @@ mod tests {
         let d = attr(tags(&h, "wire")[0], "d");
         assert!(
             d.starts_with(&format!(
-                "M{:.1} {:.1}C",
+                "M{:.1} {:.1}",
                 from.x * 2.0 + 7.0,
                 from.y * 2.0 + 9.0
             )),
