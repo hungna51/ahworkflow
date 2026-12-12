@@ -1,6 +1,6 @@
 # Spec G2c, bước nhỏ 4: dây và cổng
 
-Trạng thái: **nháp, chờ PO trả lời Q1 đến Q4** (bước 1 và 2). Làm sau bước 3 (thẻ #170).
+Trạng thái: **bước 2 xong** (PO trả lời Q1 đến Q4 ngày 2026-12-12). Tiếp theo: bước 3 và 4 (plan, checklist), chờ PO và QA duyệt. Làm sau bước 3 (thẻ #170).
 
 ## Mục tiêu
 Dây nối và cổng trên canvas nhìn giống mẫu. Không đổi hành vi (kéo dây từ cổng ra sang cổng vào, luật kiểu cổng, chọn dây, xóa dây).
@@ -18,7 +18,7 @@ Dây nối và cổng trên canvas nhìn giống mẫu. Không đổi hành vi (
 - Cổng vào là ô vuông bo 3 px, 14 x 14, viền 2 px xám, nằm đè lên mép trái; cổng ra là chấm tròn 14 x 14, viền 2 px màu nhấn, nằm đè lên mép phải. Rê chuột thì viền và nền đổi màu nhấn.
 
 ## Phạm vi bước này
-1. Dây vuông góc ba đoạn (ngang, dọc, ngang) bo góc nhẹ, không tính đường tránh khối.
+1. Dây là đường gấp khúc vuông góc, bo góc nhẹ, **tự tránh các khối** (đi vòng quanh khối nằm giữa hai đầu), như mẫu. Hai dây không chạy đè lên nhau khi có đường khác.
 2. Màu dây: dây chưa có màu riêng lấy màu xoay vòng theo thứ tự như mẫu; dây đã có màu riêng giữ màu đó.
 3. Tam giác chỉ chiều và số thứ tự ở giữa dây; số là thứ tự dây trong workflow.
 4. Dây từ khối đang tắt: nét đứt, mờ 35%.
@@ -26,15 +26,14 @@ Dây nối và cổng trên canvas nhìn giống mẫu. Không đổi hành vi (
 6. Dây đang được chọn nét 4 px như hiện nay; cổng không hợp kiểu vẫn mờ khi đang kéo dây.
 
 ## Ngoài phạm vi
-- Đường dây tự tránh các khối (mẫu có, khá phức tạp); làm riêng nếu PO cần.
 - Nút × ở giữa dây: app đã có thanh công cụ dây (`wire_tools`) để xóa và đổi màu, giữ nguyên.
 - Đổi cách kéo, nối, chọn, luật kiểu, bàn phím nối dây.
 
-## Câu hỏi cho PO (bước 2)
-- **Q1.** Dây đổi từ đường cong sang đường gấp khúc vuông góc ba đoạn như mẫu (không tránh khối), có đúng ý không?
-- **Q2.** Thêm tam giác chỉ chiều và số thứ tự ở giữa dây như mẫu, có đúng ý không?
-- **Q3.** Dây chưa có màu riêng lấy màu xoay vòng như mẫu (thay vì xám), có đúng ý không?
-- **Q4.** Cổng vào là ô vuông, cổng ra là chấm tròn như mẫu; viền vẫn theo màu kiểu cổng của app (mẫu chỉ có xám và xanh). Có đúng không?
+## Quyết định của PO (bước 2, chốt 2026-12-12)
+- **Q1.** Dây vuông góc **và tự tránh khối** (PO chọn khác đề xuất ban đầu, đề xuất là ba đoạn không tránh khối). Phần tìm đường là việc lớn nhất của bước này.
+- **Q2.** Có tam giác chỉ chiều và số thứ tự dây ở giữa dây.
+- **Q3.** Dây chưa có màu riêng lấy màu xoay vòng theo bảng màu luồng của mẫu; dây có màu riêng giữ màu đó.
+- **Q4.** Cổng vào ô vuông bo góc, cổng ra chấm tròn, cỡ 14; viền giữ theo màu kiểu cổng của app.
 
 ## Test khóa có thể bị ảnh hưởng
 Test dây và cổng của G2 (V20, V23, V24 trong `canvas/draw.rs`) có thể đọc hình dạng dây (`path`, `circle`). Danh sách đầy đủ viết ở bước plan; cần PO cho phép sửa trước khi đổi.
