@@ -96,3 +96,77 @@ fn w03_01_command_without_placeholders_is_unchanged() {
     assert_eq!(argv, json!(["plain", "--flag"]));
     assert_eq!(env, json!(null));
 }
+
+/// `{{in.<file port>}}` is the port folder and `{{in.<file port>.N}}` the N-th file in it
+/// (by name, from 0); a missing N is an error.
+#[test]
+fn w01_04_file_port_expands_to_its_folder_and_to_files_by_index() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wf = json!({ "schema_version": 1, "blocks": [
+        { "id": "a", "kind": "manual_input", "config": { "files_per_job": "all" },
+          "outputs": [{ "name": "file", "type": "file" }] },
+        { "id": "p", "kind": "process",
+          "config": { "command": [PLUGIN, "argv", "{{in.file.0}}", "{{in.file.1}}"] },
+          "inputs": [{ "name": "file", "type": "file" }],
+          "outputs": [{ "name": "argv", "type": "json" }, { "name": "env", "type": "json" }] }
+    ], "wires": [{ "from": "a.file", "to": "p.file" }] });
+    fs::write(tmp.path().join("workflow.json"), wf.to_string()).unwrap();
+    let files = tempfile::tempdir().unwrap();
+    for n in ["b.txt", "a.txt"] {
+        fs::write(files.path().join(n), n).unwrap();
+    }
+    let engine = Engine::open(tmp.path()).unwrap();
+    // Two files in one job, so the port folder holds both.
+    let jobs = engine
+        .trigger_files(
+            "a",
+            None,
+            &[
+                files.path().join("b.txt").as_path(),
+                files.path().join("a.txt").as_path(),
+            ],
+        )
+        .unwrap();
+    assert_eq!(jobs.len(), 1);
+    while engine.step().unwrap() > 0 {}
+    let argv: Value = serde_json::from_slice(
+        &fs::read(
+            tmp.path()
+                .join("workspaces/p")
+                .join(&jobs[0])
+                .join("out/argv/value.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let names: Vec<&str> = argv
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            Path::new(p.as_str().unwrap())
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(names, ["a.txt", "b.txt"], "sorted by name, from 0: {argv}");
+
+    // A third file that is not there is an error naming the variable.
+    let tmp = tempfile::tempdir().unwrap();
+    let wf = wf.to_string().replace("{{in.file.1}}", "{{in.file.5}}");
+    fs::write(tmp.path().join("workflow.json"), wf).unwrap();
+    let engine = Engine::open(tmp.path()).unwrap();
+    engine
+        .trigger_files("a", None, &[files.path().join("a.txt").as_path()])
+        .unwrap();
+    let err = loop {
+        match engine.step() {
+            Ok(0) => panic!("expected an error"),
+            Ok(_) => {}
+            Err(e) => break e.to_string(),
+        }
+    };
+    assert!(err.contains("in.file.5"), "{err}");
+}
