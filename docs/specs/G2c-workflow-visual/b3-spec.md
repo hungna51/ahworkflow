@@ -1,6 +1,6 @@
 # Spec G2c, bước nhỏ 3: khối trên canvas
 
-Trạng thái: **bước 1 xong, chờ PO trả lời câu hỏi (bước 2)**. Thuộc `spec.md` của G2c. Ảnh chuẩn: `docs/prototype/screens/workflow-toan-man-hinh.png` (vùng "Bảng lắp ráp Workflow"); mẫu: `ohta_teams_rust_preview.html` dòng 1148 (`NODE_W = 228`) và 1753 đến 1781 (thẻ khối).
+Trạng thái: **bước 1 và 2 xong** (PO chốt Q1 đến Q4 ngày 2026-12-12). Tiếp theo: bước 3 (plan), 4 (checklist), rồi 5 đến 7. Thuộc `spec.md` của G2c. Ảnh chuẩn: `docs/prototype/screens/workflow-toan-man-hinh.png` (vùng "Bảng lắp ráp Workflow"); mẫu: `ohta_teams_rust_preview.html` dòng 1148 (`NODE_W = 228`) và 1753 đến 1781 (thẻ khối).
 
 ## Mục tiêu
 Khối trên canvas nhìn giống thẻ khối của mẫu: đủ rộng để đọc tên, gọn, có phần đầu thẻ theo màu nhóm, cổng nằm thành hàng có nhãn. Không đổi hành vi (kéo, nối dây, bật tắt, chọn).
@@ -31,3 +31,6 @@ Thanh trượt mức M1 đến M5, chip công cụ, tên mô hình AI (app chưa
 
 ## Test khóa có thể bị ảnh hưởng
 Test hình học dùng `BLOCK_WIDTH`/kích thước khối ở `canvas/geometry.rs` và `canvas/draw.rs`. Danh sách đầy đủ viết ở bước plan; cần PO cho phép sửa trước khi đổi.
+
+## Quyết định của PO (bước 2, chốt 2026-12-12)
+PO "Đồng ý cả bốn" theo đề xuất: Q1 rộng 228 và nhãn nhóm tô màu; Q2 mã loại khối chữ đơn cách màu xám; Q3 khối tắt mờ 45%; Q4 chỉ dùng nút **Xếp gọn** có sẵn, không tự dãn vị trí.
