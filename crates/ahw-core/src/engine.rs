@@ -413,6 +413,11 @@ impl Engine {
                 !stop.load(Ordering::Relaxed) && self.block_state(&b.id)? == BlockState::Running;
             while open && running.len() < limit {
                 let Some((job, _)) = q.take()? else { break };
+                // A person decides it; parking takes no worker slot.
+                if b.kind == "approval" {
+                    self.park(&b, &job)?;
+                    continue;
+                }
                 let (this, block, queue) = (Arc::clone(&self), b.clone(), q.clone());
                 running.spawn_blocking(move || {
                     this.run_taken(&block.id, &queue, &job)

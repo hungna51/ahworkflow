@@ -227,3 +227,48 @@ fn w05_07_cancel_works_on_a_waiting_job() {
     );
     assert!(e.approve("ap", &job, Actor::User).is_err());
 }
+
+/// The real "Chạy luồng" path (`Engine::run`), not `step`: a job must park at
+/// the approval block instead of running it, and the block must stay Running.
+#[test]
+fn w05_09_continuous_run_parks_the_job_instead_of_failing_the_block() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    let tmp = workflow();
+    let e = Engine::open(tmp.path()).unwrap();
+    let job = e.trigger("src", Some("live"), None).unwrap();
+    let e = Arc::new(e);
+    let stop = Arc::new(AtomicBool::new(false));
+    let handle = {
+        let (e, stop) = (Arc::clone(&e), Arc::clone(&stop));
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .unwrap();
+            rt.block_on(e.run(stop)).unwrap();
+        })
+    };
+    let end = Instant::now() + Duration::from_secs(20);
+    while e.pending().unwrap().is_empty() {
+        assert!(Instant::now() < end, "the job never reached the approval");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Let a few polls pass: a wrong run would pause the block by now.
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(e.block_state("ap").unwrap(), BlockState::Running);
+    assert_eq!(e.pending().unwrap()[0].job, job);
+    e.approve("ap", &job, Actor::User).unwrap();
+    let done = tmp
+        .path()
+        .join("workspaces/yes")
+        .join(&job)
+        .join("done.json");
+    while !done.exists() {
+        assert!(Instant::now() < end, "the approved job never went on");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    stop.store(true, Ordering::SeqCst);
+    handle.join().unwrap();
+}
