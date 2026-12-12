@@ -35,7 +35,8 @@ class GitHubErrors(ValueError):
 # Valid read per --kind, quoted back when a payload fails its shape.
 FORMS = {
     'issue': 'issue view <N> --json number,title,body',
-    'comments': 'api repos/{owner}/{repo}/issues/<N>/comments --paginate --slurp',
+    'comments': 'api repos/{owner}/{repo}/issues/<N>/comments --paginate --slurp '
+                '(PR review comments: .../pulls/<N>/comments; filter the output afterwards, never --jq with --slurp)',
     'json': '<gh args> (JSON output; no --jq that prints a plain string)',
     'head': 'pr view <N> --json headRefName,headRefOid --jq \'"\\(.headRefName) \\(.headRefOid)"\'',
     'body': 'pr view <N> --json body,headRefOid',
@@ -293,7 +294,9 @@ def read(args, kind='json', meta=None, recovering=False):
                     pass
             # A flag/field gh itself refuses is the caller's malformed read, not an outage: fail this call only.
             if (result.returncode and kind in FORMS and not os.environ.get('SB_GITHUB_READ_STRICT')
-                    and re.search(r'Unknown JSON field|unknown flag|unknown shorthand flag|unknown command', result.stderr, re.I)):
+                    and re.search(r'Unknown JSON field|unknown flag|unknown shorthand flag|unknown command|'
+                                  r'option is not supported with|cannot be used (?:together )?with|mutually exclusive|'
+                                  r'required flag|invalid argument', result.stderr, re.I)):
                 raise ValueError(f'gh rejected the arguments ({' '.join(result.stderr.split())[:600]}); this call failed, '
                                  f'the run continues. Valid form: --kind {kind} -- {FORMS[kind]}')
             if permanent_error(diagnostic):
