@@ -1,0 +1,8 @@
+theme=light client=1000x640 at 48,71
+shot light-1000x640.png
+click 360,545
+shot light-1000x640-selected.png
+click 787,273
+shot light-1000x640-status-tab.png
+click 725,110
+shot light-1000x640-after-run.png
