@@ -291,6 +291,8 @@ pub enum FieldKind {
     Path(PathKind),
     /// A CEL expression, checked with `compile_expr`.
     Expr,
+    /// A json object of strings, such as the environment of a tool.
+    Map,
 }
 
 /// One config entry of a block type, described well enough to build a form.
@@ -353,6 +355,9 @@ impl ConfigField {
                         .is_some_and(|a| a.iter().all(Value::is_string))
             }
             FieldKind::Path(_) => value.is_string(),
+            FieldKind::Map => value
+                .as_object()
+                .is_some_and(|m| m.values().all(Value::is_string)),
             FieldKind::Choice(opts) => value.as_str().is_some_and(|s| opts.iter().any(|o| o == s)),
             FieldKind::Expr => return compile_expr(value).map(drop).map_err(|e| fail(&e)),
         };
@@ -409,6 +414,11 @@ fn describe(key: &str) -> (&str, &str, FieldKind) {
             "Lệnh chạy",
             "Chương trình và tham số; nhận job qua stdin",
             FieldKind::Text,
+        ),
+        "env" => (
+            "Biến môi trường",
+            "Đối tượng json tên → giá trị; giá trị dùng được {{in.<cổng>}}",
+            FieldKind::Map,
         ),
         "timeout_s" => (
             "Thời gian tối đa (giây)",
