@@ -21,11 +21,11 @@ use dioxus::prelude::*;
 use serde_json::Value;
 
 use super::geometry::{
-    GRID, Point, Rect, Side, View, block_size, port_position, snap, tidy, wire_curve,
+    BLOCK_WIDTH, GRID, Point, Rect, Side, View, block_size, port_position, snap, tidy, wire_curve,
 };
 use crate::bell::{Focus, focus_for};
 use crate::inspector::{Inspector, Selected, save_width};
-use crate::palette::{Dragging, drop_command};
+use crate::palette::{Dragging, Group, drop_command};
 use crate::run::{Chip, PaneHost, chip, switch_block};
 use crate::state::UiState;
 use crate::strings::{kind_label, t, type_label};
@@ -74,6 +74,12 @@ fn ellipsize(s: &str, max: usize) -> String {
     } else {
         s.chars().take(max - 1).chain(['…']).collect()
     }
+}
+
+/// `s` cut to what fits in `width` px of `font_size` text.
+/// shortcut: assumes an average letter of 0.6 em; measure the text if wide scripts get cut too early.
+fn fit(s: &str, width: f64, font_size: f64) -> String {
+    ellipsize(s, ((width / (font_size * 0.6)) as usize).max(1))
 }
 
 fn origin(b: &Block) -> Point {
@@ -545,7 +551,8 @@ fn port_mark(block: &str, origin: Point, p: &Port, side: Side, i: usize, movable
                 dominant_baseline: "central",
                 font_size: "11",
                 style: "fill:var(--text-muted)",
-                {ellipsize(&p.name, 9)}
+                "data-role": "port-label",
+                {fit(&p.name, BLOCK_WIDTH / 2.0 - 14.0, 11.0)}
             }
         }
     }
@@ -724,6 +731,12 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
     } else {
         format!("{name} ({kind})")
     };
+    let running = state == BlockState::Running;
+    let group = Group::of(&b.kind);
+    let group_label = group.label().to_uppercase();
+    // 9.5px capitals with letter spacing run about 7px a letter.
+    let kind_x = 12.0 + 7.0 * group_label.chars().count() as f64 + 8.0;
+    let cursor = if movable { "cursor:move" } else { "" };
     rsx! {
         g {
             key: "{b.id}",
@@ -734,7 +747,8 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
             "data-selected": "{chosen}",
             "data-movable": "{movable}",
             "data-failed": "{failed}",
-            style: if movable { "cursor:move" },
+            // The palette's group colour, set once so every mark below reads it as a variable.
+            style: "--group:{group.color()};{cursor}",
             onpointerdown: move |e: PointerEvent| {
                 if let Some(mut s) = select {
                     s.set(Some(id.clone()));
@@ -748,6 +762,8 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
                 }
             },
             transform: "translate({at.x:.2} {at.y:.2}) scale({view.zoom:.3})",
+            opacity: if !running { "0.45" },
+            title { "{name}" }
             rect {
                 width: "{w}",
                 height: "{h}",
@@ -757,28 +773,57 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
                     (true, true) => "fill:color-mix(in srgb, var(--err) 14%, var(--surface));stroke:var(--accent-c)",
                     (true, false) => "fill:var(--surface);stroke:var(--accent-c)",
                     (false, true) => "fill:color-mix(in srgb, var(--err) 14%, var(--surface));stroke:var(--err)",
-                    (false, false) => "fill:var(--surface);stroke:var(--border-c)",
+                    (false, false) => "fill:var(--surface);stroke:color-mix(in srgb, var(--group) 40%, var(--border-c))",
                 },
+            }
+            rect {
+                x: "1",
+                y: "1",
+                width: "{w - 2.0}",
+                height: "55",
+                rx: "7",
+                style: "fill:color-mix(in srgb, var(--group) 10%, var(--surface))",
             }
             text {
                 x: "12",
-                y: "18",
-                font_size: "13",
-                font_weight: "600",
-                style: "fill:var(--text)",
-                {ellipsize(&name, 14)}
+                y: "21",
+                font_size: "9.5",
+                font_weight: "700",
+                letter_spacing: "0.5",
+                style: "fill:var(--group)",
+                "data-role": "block-group",
+                {group_label.clone()}
             }
-            {switch_mark(&b.id, w, state == BlockState::Running, flip)}
+            text {
+                x: "{kind_x}",
+                y: "21",
+                font_size: "10",
+                font_family: "ui-monospace, Consolas, monospace",
+                style: "fill:var(--text-muted)",
+                "data-role": "block-kind",
+                {fit(&b.kind, w - 48.0 - kind_x, 10.0)}
+            }
+            {switch_mark(&b.id, w, running, flip)}
             if let Some(c) = chip {
                 {chip_mark(c)}
+            }
+            text {
+                x: "12",
+                y: "37",
+                font_size: "12",
+                font_weight: "700",
+                style: "fill:var(--text)",
+                "data-role": "block-name",
+                {fit(&name, w - 24.0, 12.0)}
             }
             if !b.title.is_empty() {
                 text {
                     x: "12",
-                    y: "32",
+                    y: "50",
                     font_size: "11",
                     style: "fill:var(--text-muted)",
-                    {ellipsize(&kind, 24)}
+                    "data-role": "block-note",
+                    {fit(&kind, w - 24.0, 11.0)}
                 }
             }
             {b.inputs.iter().enumerate().map(|(i, p)| port_mark(&b.id, start, p, Side::Input, i, movable))}
@@ -1798,6 +1843,226 @@ mod tests {
             .collect();
         assert_eq!(builtin.len(), 5);
         assert!(!builtin.contains(&port_color("my_type")));
+    }
+
+    /// Inner text of the first element in `card` carrying `data-role="<role>"`.
+    fn text_of<'a>(card: &'a str, role: &str) -> &'a str {
+        let at = card.find(&format!("data-role=\"{role}\"")).unwrap();
+        let open = at + card[at..].find('>').unwrap() + 1;
+        &card[open..open + card[open..].find('<').unwrap()]
+    }
+
+    fn opening<'a>(card: &'a str, role: &str) -> &'a str {
+        tags(card, role)[0]
+    }
+
+    /// One block per group: manual_input, process, if, write_files.
+    fn four_groups() -> Workflow {
+        workflow(
+            &[
+                block_json("a", "manual_input", "", 0.0, 0.0, &[], &["out:text"]),
+                block_json("b", "process", "Chạy", 300.0, 0.0, &["in:text"], &[]),
+                block_json("c", "if", "", 600.0, 0.0, &[], &[]),
+                block_json("d", "write_files", "", 900.0, 0.0, &[], &[]),
+            ],
+            &[],
+        )
+    }
+
+    #[test]
+    fn b02_the_header_names_the_group_in_its_palette_colour_and_the_kind_in_monospace() {
+        use crate::palette::Group;
+        let h = html(&four_groups(), View::default(), false);
+        for (id, kind) in [
+            ("a", "manual_input"),
+            ("b", "process"),
+            ("c", "if"),
+            ("d", "write_files"),
+        ] {
+            let c = card(&h, id);
+            let g = Group::of(kind);
+            assert_eq!(text_of(c, "block-group"), g.label().to_uppercase());
+            assert!(c.contains(&format!("--group:{}", g.color())), "{c}");
+            assert!(attr(opening(c, "block-group"), "style").contains("var(--group)"));
+            assert_eq!(text_of(c, "block-kind"), kind);
+            assert!(attr(opening(c, "block-kind"), "font-family").contains("monospace"));
+        }
+        let labels: BTreeSet<_> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|id| text_of(card(&h, id), "block-group"))
+            .collect();
+        assert_eq!(labels.len(), 4);
+    }
+
+    #[test]
+    fn b03_name_12_bold_note_11_cut_to_the_width_and_the_full_name_on_hover() {
+        let long = "Theo dõi thư mục đơn hàng gửi về từ khách mỗi sáng";
+        let wf = workflow(
+            &[
+                block_json("a", "process", long, 0.0, 0.0, &[], &[]),
+                block_json("b", "process", "Theo dõi thư mục", 300.0, 0.0, &[], &[]),
+            ],
+            &[],
+        );
+        let h = html(&wf, View::default(), false);
+        let (a, b) = (card(&h, "a"), card(&h, "b"));
+        let name = opening(a, "block-name");
+        assert_eq!(
+            (attr(name, "font-size"), attr(name, "font-weight")),
+            ("12", "700")
+        );
+        assert_eq!(attr(opening(a, "block-note"), "font-size"), "11");
+        let cut = text_of(a, "block-name");
+        assert!(
+            cut.ends_with('…') && cut.chars().count() < long.chars().count(),
+            "{cut}"
+        );
+        assert!(long.starts_with(cut.trim_end_matches('…')));
+        // 12px bold is about 7.2px a letter; the name keeps 12px of padding on each side.
+        assert!(cut.chars().count() as f64 * 7.2 <= 228.0 - 24.0);
+        assert_eq!(
+            text_of(b, "block-name"),
+            "Theo dõi thư mục",
+            "fits: not cut"
+        );
+        assert!(a.contains(&format!("<title>{long}</title>")), "{a}");
+    }
+
+    #[test]
+    fn b04_the_switch_sits_at_the_right_of_the_header_inside_the_card() {
+        let h = html(&four_groups(), View::default(), false);
+        let c = card(&h, "a");
+        let at = c.find("data-role=\"block-switch\"").unwrap();
+        let track = &c[at..][c[at..].find("<rect").unwrap()..];
+        let num = |n| attr(track, n).parse::<f64>().unwrap();
+        assert!(num("x") > 228.0 / 2.0, "right half");
+        assert!(num("x") >= 0.0 && num("x") + num("width") <= 228.0);
+        assert!(
+            num("y") >= 0.0 && num("y") + num("height") <= 56.0,
+            "in the header"
+        );
+    }
+
+    #[test]
+    fn b05_off_is_45_percent_running_is_not_chosen_is_accent_failed_is_red() {
+        let (workflow, states) = three_states();
+        let h = render(
+            Stated,
+            StatedProps {
+                workflow: workflow.clone(),
+                states,
+                movable: true,
+            },
+        );
+        let open = |id: &str| {
+            tags(&h, "block")
+                .into_iter()
+                .find(|b| b.contains(&format!("data-block=\"{id}\"")))
+                .unwrap()
+        };
+        assert!(!open("a").contains(" opacity="), "running: not dimmed");
+        assert_eq!(attr(open("b"), "opacity"), "0.45");
+        assert!(card(&h, "c").contains("stroke:var(--err)"));
+        let chosen = render(
+            Chosen,
+            ChosenProps {
+                workflow,
+                chosen: Some("a".into()),
+            },
+        );
+        assert!(card(&chosen, "a").contains("stroke:var(--accent-c)"));
+        assert!(!card(&chosen, "b").contains("stroke:var(--accent-c)"));
+    }
+
+    #[test]
+    fn b06_input_labels_left_output_labels_right_none_past_half_the_card() {
+        let wf = workflow(
+            &[block_json(
+                "a",
+                "process",
+                "",
+                0.0,
+                0.0,
+                &["a_very_long_input_port_name:text", "in:json"],
+                &["an_even_longer_output_port_name:text", "out:json"],
+            )],
+            &[],
+        );
+        let h = html(&wf, View::default(), false);
+        let labels = tags(&h, "port-label");
+        assert_eq!(labels.len(), 4);
+        for l in labels {
+            let x: f64 = attr(l, "x").parse().unwrap();
+            let at = h.find(l).unwrap() + l.len() + 1;
+            let text = &h[at..at + h[at..].find('<').unwrap()];
+            // 11px is about 6.6px a letter.
+            let width = text.chars().count() as f64 * 6.6;
+            match attr(l, "text-anchor") {
+                "start" => assert!(x >= 0.0 && x + width <= 228.0 / 2.0, "{text}"),
+                "end" => assert!(x <= 228.0 && x - width >= 228.0 / 2.0, "{text}"),
+                other => panic!("anchor {other}"),
+            }
+        }
+        assert!(
+            h.contains(">in<") && h.contains(">out<"),
+            "short names stay whole"
+        );
+    }
+
+    #[test]
+    fn b07_one_hundred_titled_blocks_of_every_group_draw_in_one_go() {
+        let kinds = ["manual_input", "process", "if", "write_files"];
+        let blocks: Vec<_> = (0..100)
+            .map(|i| {
+                block_json(
+                    &format!("b{i}"),
+                    kinds[i % 4],
+                    &format!("Khối số {i}"),
+                    (i % 10) as f64 * 300.0,
+                    (i / 10) as f64 * 120.0,
+                    &["in:json"],
+                    &["out:json"],
+                )
+            })
+            .collect();
+        let wires: Vec<_> = (0..200)
+            .map(|i| {
+                (
+                    format!("b{}.out", i % 100),
+                    format!("b{}.in", (i * 7 + 1) % 100),
+                )
+            })
+            .collect();
+        let h = html(&workflow(&blocks, &wires), View::default(), false);
+        assert_eq!(tags(&h, "block").len(), 100);
+        assert_eq!(tags(&h, "block-group").len(), 100);
+        assert_eq!(h.matches("<title>").count(), 100);
+        assert_eq!(h.matches("<path").count(), 200);
+    }
+
+    #[test]
+    fn b08_card_graphics_use_theme_variables_only() {
+        let (workflow, states) = three_states();
+        let stated = render(
+            Stated,
+            StatedProps {
+                workflow,
+                states,
+                movable: true,
+            },
+        );
+        let groups = html(&four_groups(), View::default(), false);
+        for h in [&stated, &groups] {
+            let mut rest = h.to_string();
+            // Port dots keep their per-type colour (G2 V20-02); the group colour is set once as `--group`.
+            for p in tags(h, "port") {
+                rest = rest.replace(p, "");
+            }
+            for g in crate::palette::GROUPS {
+                rest = rest.replace(&format!("--group:{}", g.color()), "");
+            }
+            assert!(!rest.contains('#'), "hard-coded colour in {rest}");
+        }
     }
 
     #[component]
