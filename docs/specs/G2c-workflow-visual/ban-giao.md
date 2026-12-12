@@ -18,8 +18,7 @@ Màn Workflow của app (Rust, Dioxus desktop, Windows 11) nhìn giống màn Wo
 - Bước nhỏ 2 (khung và màu, thanh tiêu đề giống mẫu) làm xong, PR #167 (`745f228`), PO duyệt plan và checklist 2026-12-08. Có logo, `AHWorkflow`, chip `Harness · Workflow · Plugin`, Chuông; tắt thanh menu hệ điều hành; chữ thanh bên rõ hơn; ảnh chụp `shots/b2-*.png`.
 
 ## Còn lại
-Điểm còn lệch nhỏ của bước 1 và 2 so với ảnh chuẩn (chưa sửa, hỏi PO có cần):
-- Vạch chọn của mục Workflow màu tím nhạt, mẫu màu xanh dương.
+Điểm còn lệch nhỏ của bước 1 và 2 so với ảnh chuẩn (chưa sửa, hỏi PO có cần). Lưu ý: vạch chọn của Workflow lấy màu nhấn trong Cài đặt (mặc định xanh dương, giống mẫu); ảnh chụp bước 2 màu tím vì dữ liệu thử đặt màu nhấn tím, không phải lỗi code.
 - Cột thanh bên rộng 224 px, mẫu hẹp hơn một chút.
 - Mẫu có chấm đỏ số trên Chuông và nút bật/tắt khung Files; app chưa có chức năng nên không vẽ.
 
