@@ -9,6 +9,7 @@ pub mod command;
 pub mod context;
 pub mod engine;
 pub mod events;
+pub mod format;
 mod guard;
 pub mod history;
 pub mod host;

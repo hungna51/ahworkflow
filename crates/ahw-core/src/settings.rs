@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
+use crate::format::DateFormat;
 use crate::store::{write_atomic, write_atomic_with};
 
 /// Smallest and largest canvas zoom (25% to 300%).
@@ -44,6 +45,14 @@ pub struct WindowState {
     pub height: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LengthUnit {
+    #[default]
+    Mm,
+    In,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -58,6 +67,12 @@ pub struct Settings {
     pub open_tabs: Vec<String>,
     /// Width in px of the right-hand Inspector; the app keeps it within its own limits.
     pub inspector_width: u32,
+    /// Fixed display offset from UTC in minutes; `None` follows the machine.
+    pub utc_offset_min: Option<i32>,
+    pub date_format: DateFormat,
+    pub length_unit: LengthUnit,
+    /// Finished jobs older than this many days may be cleaned; `None` keeps them forever.
+    pub retention_days: Option<u32>,
 }
 
 pub const DEFAULT_ACCENT: &str = "blue";
@@ -72,6 +87,10 @@ impl Default for Settings {
             window: None,
             open_tabs: Vec::new(),
             inspector_width: DEFAULT_INSPECTOR_WIDTH,
+            utc_offset_min: None,
+            date_format: DateFormat::Dmy,
+            length_unit: LengthUnit::Mm,
+            retention_days: None,
         }
     }
 }

@@ -142,6 +142,13 @@ pub fn clock(time_ms: u64) -> String {
     format!("{:02}:{:02}:{:02}", s / 3600 % 24, s / 60 % 60, s % 60)
 }
 
+/// `HH:MM:SS` of an event time in the user's display time zone.
+// shortcut: no caller yet, T2 (the language and format page) switches the log and bell to it.
+#[allow(dead_code)]
+pub fn clock_in(time_ms: u64, d: &ahw_core::format::Display) -> String {
+    ahw_core::format::fmt_clock(time_ms, d)
+}
+
 fn event_text(kind: &EventKind) -> String {
     match kind {
         EventKind::Queued => t("status.ev_queued").to_owned(),
@@ -723,6 +730,16 @@ mod tests {
         };
         v.catch_up(dir, &live).unwrap();
         assert!(v.inflight.is_empty());
+    }
+
+    #[test]
+    fn clock_in_moves_by_the_offset_and_clock_stays_utc() {
+        let d = ahw_core::format::Display {
+            offset_min: 420,
+            date: Default::default(),
+        };
+        assert_eq!(clock_in(3_723_000, &d), "08:02:03");
+        assert_eq!(clock(3_723_000), "01:02:03");
     }
 
     #[test]
