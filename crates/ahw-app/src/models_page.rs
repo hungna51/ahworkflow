@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use ahw_core::ai::models::{
     Affected, ConnectResult, ModelChange, ModelDef, Models, Ping, blank, blocks_using, fields,
-    from_value, test_connection_with, to_value,
+    from_value, test_connection_store, to_value,
 };
 use ahw_core::catalog;
 use ahw_core::command::{add_model, remove_model, undo_model, update_model};
@@ -70,7 +70,13 @@ pub struct TestJob {
 impl TestJob {
     pub fn run(&self) -> ConnectResult {
         let ping = self.ctx.service::<Ping>("ai.ping");
-        test_connection_with(&self.def, |n| (self.env)(n), ping.as_deref())
+        let store = ahw_core::secrets::store(&self.ctx);
+        test_connection_store(
+            &self.def,
+            |n| (self.env)(n),
+            store.as_deref(),
+            ping.as_deref(),
+        )
     }
 }
 

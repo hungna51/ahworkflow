@@ -22,6 +22,7 @@ use crate::context::Context;
 use crate::events::{self, Event, EventKind};
 use crate::plugin::{self, Live};
 use crate::registry::{RunInput, Runner};
+use crate::secrets;
 use limits::Limits;
 use models::{ModelDef, ModelKind, Models};
 use provider::{Anthropic, Cli, Message, OpenAi, Provider, ProviderError, Request, Response};
@@ -94,11 +95,19 @@ fn locate(workspace: &Path) -> Result<(PathBuf, String), String> {
         .ok_or_else(|| format!("{} is not a job workspace", workspace.display()))
 }
 
-fn provider_for(def: &ModelDef, workspace: &Path) -> Result<Arc<dyn Provider>, ProviderError> {
-    let env = |name: &str| std::env::var(name).ok();
+/// The key comes from the variable, else the `secrets` service of `ctx` (G5a plan.md §3).
+fn provider_for(
+    ctx: Option<&Context>,
+    def: &ModelDef,
+    workspace: &Path,
+) -> Result<Arc<dyn Provider>, ProviderError> {
+    let key = || {
+        let store = ctx.and_then(secrets::store);
+        secrets::resolve_key(def, |name| std::env::var(name).ok(), store.as_deref())
+    };
     Ok(match def.kind {
-        ModelKind::OpenAi => Arc::new(OpenAi::from_def(def, env)?),
-        ModelKind::Anthropic => Arc::new(Anthropic::from_def(def, env)?),
+        ModelKind::OpenAi => Arc::new(OpenAi::with_key(def, key()?)),
+        ModelKind::Anthropic => Arc::new(Anthropic::with_key(def, key()?)?),
         ModelKind::Cli => Arc::new(Cli::from_def(def, workspace)?),
     })
 }
@@ -106,7 +115,8 @@ fn provider_for(def: &ModelDef, workspace: &Path) -> Result<Arc<dyn Provider>, P
 /// Provides the `ai.ping` service ("Thử kết nối", spec 2): one short message through
 /// the same provider the block uses, no tools. The app and `ahw` both call it.
 pub fn provide_ping(ctx: &Context) -> crate::context::Registration {
-    let ping: models::Ping = Arc::new(|def: &ModelDef| {
+    let weak = ctx.downgrade();
+    let ping: models::Ping = Arc::new(move |def: &ModelDef| {
         let req = Request {
             system: String::new(),
             messages: vec![Message::User("ping".to_owned())],
@@ -114,7 +124,7 @@ pub fn provide_ping(ctx: &Context) -> crate::context::Registration {
             timeout: CALL_TIMEOUT,
         };
         // A CLI model runs somewhere harmless: there is no job workspace here.
-        provider_for(def, &std::env::temp_dir())
+        provider_for(weak.upgrade().as_ref(), def, &std::env::temp_dir())
             .and_then(|p| p.complete(&req))
             .map(|_| ())
             .map_err(|e| e.to_string())
@@ -144,7 +154,7 @@ fn run(ctx: &Context, input: &RunInput) -> Result<Map<String, Value>, String> {
     let def = models
         .resolve(&block, cfg.model.as_deref())
         .map_err(|e| e.to_string())?;
-    let provider = provider_for(&def, input.workspace).map_err(|e| e.to_string())?;
+    let provider = provider_for(Some(ctx), &def, input.workspace).map_err(|e| e.to_string())?;
     let agent = Agent {
         ctx,
         input,
