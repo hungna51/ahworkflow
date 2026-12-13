@@ -283,6 +283,9 @@ def read(args, kind='json', meta=None, recovering=False):
             check_halt()
         try:
             result = subprocess.run(['gh', *args], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
+            # `gh pr checks` exits 8 while CI is still running: pending, not failed. Keep the list it printed.
+            if result.returncode == 8 and args[:2] == ['pr', 'checks']:
+                return result.stdout, None
             diagnostic = result.stderr
             if result.returncode:
                 diagnostic += result.stdout
