@@ -1,0 +1,10 @@
+{ "schema_version": 1,
+  "blocks": [
+    {"id": "src", "kind": "manual_input", "outputs": [{"name": "text", "type": "json"}]},
+    {"id": "b", "kind": "ai", "config": {"model": "fake", "prompt": "Đọc ghi chú rồi tóm tắt: {{in.in}}", "tools": ["read"], "max_steps": 4},
+     "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "out", "type": "json"}]}
+  ],
+  "wires": [
+    {"from": "src.text", "to": "b.in"}
+  ]
+}
