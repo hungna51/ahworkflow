@@ -4,9 +4,12 @@
 use std::io;
 use std::sync::Arc;
 
+use ahw_core::ai::models::Models;
+use ahw_core::context::Context;
 use ahw_core::settings::{Settings, SettingsStore, Theme};
 use dioxus::prelude::*;
 
+use crate::models_page::{ModelAction, ModelsController, ModelsPage, ModelsView};
 use crate::strings::t;
 
 /// The accent palette: (name stored in `settings.json`, colour on dark, colour on light).
@@ -125,15 +128,17 @@ impl Edit {
 pub enum Page {
     Appearance,
     Storage,
+    Models,
 }
 
 impl Page {
-    pub const ALL: [Page; 2] = [Page::Appearance, Page::Storage];
+    pub const ALL: [Page; 3] = [Page::Appearance, Page::Storage, Page::Models];
 
     fn id(self) -> &'static str {
         match self {
             Page::Appearance => "appearance",
             Page::Storage => "storage",
+            Page::Models => "models",
         }
     }
 
@@ -141,6 +146,7 @@ impl Page {
         match self {
             Page::Appearance => t("settings.appearance"),
             Page::Storage => t("settings.storage"),
+            Page::Models => t("settings.models"),
         }
     }
 }
@@ -152,19 +158,56 @@ pub fn SettingsView(settings: Settings, on_back: EventHandler<()>) -> Element {
     let store = use_context::<Arc<SettingsStore>>();
     let mut page = use_signal(|| Page::Appearance);
     let mut history = use_signal(History::default);
+    let ctx = try_use_context::<Context>().unwrap_or_default();
+    let mut models = use_signal(|| {
+        let data = crate::data_dir();
+        ModelsController::new(
+            Models::open(data.join("models.json")),
+            data.join("workflows"),
+            ctx,
+        )
+    });
     let changer = store.clone();
     rsx! {
         SettingsFrame {
             settings,
             page: page(),
-            can_undo: history.read().can_undo(),
-            on_select: move |p| page.set(p),
+            can_undo: if page() == Page::Models { models.read().can_undo() } else { history.read().can_undo() },
+            models: models.read().view.clone(),
+            on_model: move |action: ModelAction| match action {
+                // A test may wait on the network, so it runs on a thread of its own.
+                ModelAction::Test(id) => {
+                    let job = models.read().test_job(&id);
+                    if let Some(job) = job {
+                        models.write().view.testing = Some(id);
+                        spawn(async move {
+                            let done = tokio::task::spawn_blocking(move || (job.id.clone(), job.run())).await;
+                            if let Ok((id, result)) = done {
+                                models.write().finish_test(&id, result);
+                            }
+                        });
+                    }
+                }
+                other => models.write().act(other),
+            },
+            on_select: move |p| {
+                if p == Page::Models {
+                    models.write().refresh();
+                }
+                page.set(p);
+            },
             on_change: move |edit: Edit| {
                 let mut next = changer.get();
                 edit.apply(&mut next);
                 report(history.write().change(&changer, &next));
             },
-            on_undo: move |_| report(history.write().undo(&store)),
+            on_undo: move |_| {
+                if page() == Page::Models {
+                    models.write().undo();
+                } else {
+                    report(history.write().undo(&store));
+                }
+            },
             on_back,
         }
     }
@@ -179,6 +222,8 @@ pub fn SettingsFrame(
     on_change: EventHandler<Edit>,
     on_undo: EventHandler<()>,
     on_back: EventHandler<()>,
+    #[props(default)] models: ModelsView,
+    #[props(default)] on_model: EventHandler<ModelAction>,
 ) -> Element {
     rsx! {
         // Sized by the workspace it sits in; the theme comes from the main window's frame.
@@ -228,6 +273,7 @@ pub fn SettingsFrame(
                 match page {
                     Page::Appearance => rsx! { AppearancePage { settings, on_change } },
                     Page::Storage => rsx! { StoragePage {} },
+                    Page::Models => rsx! { ModelsPage { view: models, on_action: on_model } },
                 }
             }
         }
@@ -628,7 +674,7 @@ mod tests {
             let h = html(page);
             let nav = &h[h.find("<nav").expect("page bar")..h.find("</nav>").unwrap()];
             assert!(nav.contains(&format!("aria-label=\"{}\"", t("settings.pages"))));
-            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 2);
+            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 3);
             let appearance = nav.find(t("settings.appearance")).expect("Giao diện");
             let storage = nav.find(t("settings.storage")).expect("Lưu trữ");
             assert!(appearance < storage, "Giao diện first");
@@ -659,5 +705,248 @@ mod tests {
         for page in Page::ALL {
             crate::a11y::assert_controls_named(&html(page));
         }
+    }
+
+    // G4 T14: the "Model và API" page (A-20, A-21).
+
+    use crate::models_page::{ModelAction, ModelsController, ModelsView};
+    use ahw_core::ai::models::{ConnectResult, ModelDef, ModelKind, Models, Ping, to_value};
+    use ahw_core::command::add_model;
+    use ahw_core::context::Context;
+
+    #[component]
+    fn ModelsFrame(view: ModelsView) -> Element {
+        rsx! {
+            SettingsFrame {
+                settings: Settings::default(),
+                page: Page::Models,
+                can_undo: false,
+                models: view,
+                on_select: |_| {},
+                on_change: |_| {},
+                on_undo: |_| {},
+                on_back: |_| {},
+            }
+        }
+    }
+
+    fn models_html(view: ModelsView) -> String {
+        let mut dom = VirtualDom::new_with_props(ModelsFrame, ModelsFrameProps { view });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    fn model(id: &str, key_env: &str) -> ModelDef {
+        ModelDef {
+            id: id.to_owned(),
+            name: format!("Model {id}"),
+            kind: ModelKind::OpenAi,
+            model_id: "gpt-x".to_owned(),
+            endpoint: String::new(),
+            key_env: key_env.to_owned(),
+            price_in: 2.5,
+            price_out: 10.0,
+            context_tokens: 128_000,
+            max_parallel: 4,
+        }
+    }
+
+    /// Three models (`m1` is used by blocks `a1` and `b1`), a fake provider that refuses `m2`,
+    /// and an environment where only `AHW_UNSET` is missing.
+    struct Fixture {
+        dir: tempfile::TempDir,
+        ctl: ModelsController,
+        _ping: ahw_core::context::Registration,
+    }
+
+    fn fixture() -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let models = Models::open(dir.path().join("models.json"));
+        for m in [
+            model("m1", "AHW_KEY"),
+            model("m2", "AHW_KEY"),
+            model("m3", "AHW_UNSET"),
+        ] {
+            add_model(&models, m).unwrap();
+        }
+        for (name, blocks) in [
+            (
+                "wf-a",
+                r#"[{"id":"a1","kind":"ai","config":{"model":"m1"}},{"id":"a2","kind":"ai","config":{"model":"m2"}}]"#,
+            ),
+            (
+                "wf-b",
+                r#"[{"id":"b1","kind":"ai","config":{"model":"m1"}}]"#,
+            ),
+        ] {
+            let wf = dir.path().join("workflows").join(name);
+            std::fs::create_dir_all(&wf).unwrap();
+            std::fs::write(
+                wf.join("workflow.json"),
+                format!(r#"{{"schema_version":1,"blocks":{blocks},"wires":[]}}"#),
+            )
+            .unwrap();
+        }
+        let ctx = Context::new();
+        let ping: Ping = Arc::new(|m| {
+            if m.id == "m2" {
+                Err("401 invalid key sk-secret".to_owned())
+            } else {
+                Ok(())
+            }
+        });
+        let _ping = ctx.provide("ai.ping", ping);
+        let ctl = ModelsController::new(models, dir.path().join("workflows"), ctx)
+            .with_env(|n| (n != "AHW_UNSET").then(|| "sk-secret".to_owned()));
+        Fixture { dir, ctl, _ping }
+    }
+
+    #[test]
+    fn a20_01_the_page_lists_models_and_builds_the_new_model_form_from_field_kinds() {
+        let mut f = fixture();
+        f.ctl.act(ModelAction::New);
+        let h = models_html(f.ctl.view.clone());
+        assert!(h.contains("data-role=\"settings-page-models\""));
+        assert_eq!(h.matches("data-role=\"model-card\"").count(), 3);
+        for name in ["Model m1", "Model m2", "Model m3"] {
+            assert!(h.contains(name), "{name}");
+        }
+        // One control per field: a choice for the kind, number boxes for prices and limits.
+        let form = &h[h.find("data-role=\"model-draft\"").unwrap()..];
+        for key in [
+            "id",
+            "name",
+            "kind",
+            "model_id",
+            "endpoint",
+            "key_env",
+            "price_in",
+            "price_out",
+            "context_tokens",
+            "max_parallel",
+        ] {
+            assert!(form.contains(&format!("data-key=\"{key}\"")), "{key}");
+        }
+        assert!(form.contains("<select") && form.contains("value=\"anthropic\""));
+        assert_eq!(form.matches("type=\"number\"").count(), 4);
+        // Only the name of the key variable is on the page, never a key.
+        assert!(h.contains("AHW_KEY") && !h.contains("sk-secret"));
+    }
+
+    #[test]
+    fn a20_02_test_connection_reports_success_a_refusal_and_a_missing_variable() {
+        let mut f = fixture();
+        for id in ["m1", "m2", "m3"] {
+            f.ctl.act(ModelAction::Test(id.to_owned()));
+        }
+        let h = models_html(f.ctl.view.clone());
+        let result = |id: &str| {
+            let card = &h[h.find(&format!("data-id=\"{id}\"")).unwrap()..];
+            let at = card.find("data-role=\"model-result\"").unwrap();
+            let end = card[at..].find("</p>").unwrap();
+            card[at..at + end].to_owned()
+        };
+        assert!(
+            result("m1").contains("data-result=\"connected\"")
+                && result("m1").contains(t("models.ok"))
+        );
+        let refused = result("m2");
+        assert!(
+            refused.contains("data-result=\"failed\"") && refused.contains("401"),
+            "{refused}"
+        );
+        assert!(!h.contains("sk-secret"), "the key never reaches the page");
+        let missing = result("m3");
+        assert!(
+            missing.contains("data-result=\"missing-env\"") && missing.contains("AHW_UNSET"),
+            "{missing}"
+        );
+        assert_eq!(f.ctl.view.results.len(), 3);
+        assert!(matches!(f.ctl.view.results[0].1, ConnectResult::Connected));
+    }
+
+    #[test]
+    fn a20_03_add_edit_and_undo_go_through_the_command_layer() {
+        let mut f = fixture();
+        let file = f.dir.path().join("models.json");
+        let count = |f: &Fixture| f.ctl.view.models.len();
+        f.ctl.act(ModelAction::New);
+        // An incomplete draft is refused and shown; nothing is written.
+        f.ctl.act(ModelAction::AddDraft);
+        assert!(f.ctl.view.error.is_some() && count(&f) == 3 && f.ctl.view.draft.is_some());
+        let draft = to_value(&model("m4", "AHW_KEY"));
+        f.ctl.act(ModelAction::Draft(draft));
+        f.ctl.act(ModelAction::AddDraft);
+        assert!(f.ctl.view.error.is_none() && f.ctl.view.draft.is_none() && count(&f) == 4);
+
+        let cheaper = ModelDef {
+            price_in: 0.5,
+            ..model("m4", "AHW_KEY")
+        };
+        f.ctl.act(ModelAction::Update(to_value(&cheaper)));
+        let on_disk: Vec<ModelDef> =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(on_disk[3], cheaper);
+
+        // Each change is one undo step: the update first, then the add.
+        f.ctl.undo();
+        assert_eq!(f.ctl.view.models[3], model("m4", "AHW_KEY"));
+        f.ctl.undo();
+        assert_eq!(count(&f), 3);
+        assert!(!f.ctl.can_undo());
+    }
+
+    #[test]
+    fn a21_01_removing_a_used_model_asks_first_and_names_the_blocks() {
+        let mut f = fixture();
+        f.ctl.act(ModelAction::AskRemove("m1".to_owned()));
+        // Nothing is removed yet.
+        assert_eq!(f.ctl.view.models.len(), 3);
+        let h = models_html(f.ctl.view.clone());
+        let ask = &h[h.find("data-role=\"model-confirm\"").unwrap()..];
+        assert!(
+            ask.contains("wf-a / a1") && ask.contains("wf-b / b1"),
+            "{ask}"
+        );
+        assert!(!ask.contains("a2"), "a block on another model is not named");
+        assert!(
+            ask.contains("data-role=\"model-confirm-ok\"")
+                && ask.contains("data-role=\"model-confirm-cancel\"")
+        );
+
+        f.ctl.act(ModelAction::ConfirmRemove);
+        let ids: Vec<&str> = f.ctl.view.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["m2", "m3"]);
+        // The blocks keep pointing at the gone model: they say "chưa chọn model" when they run.
+        let wf =
+            std::fs::read_to_string(f.dir.path().join("workflows/wf-a/workflow.json")).unwrap();
+        assert!(wf.contains("\"model\":\"m1\""));
+        f.ctl.undo();
+        assert_eq!(f.ctl.view.models.len(), 3, "the removal can be undone");
+    }
+
+    #[test]
+    fn a21_02_cancelling_the_question_changes_nothing() {
+        let mut f = fixture();
+        let file = f.dir.path().join("models.json");
+        let before = std::fs::read(&file).unwrap();
+        f.ctl.act(ModelAction::AskRemove("m1".to_owned()));
+        f.ctl.act(ModelAction::CancelRemove);
+        assert!(f.ctl.view.confirm.is_none() && f.ctl.view.models.len() == 3);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        assert!(!f.ctl.can_undo());
+        // A model nobody uses still asks, and says no block is affected.
+        f.ctl.act(ModelAction::AskRemove("m3".to_owned()));
+        assert!(f.ctl.view.confirm.as_ref().unwrap().affected.is_empty());
+        assert!(models_html(f.ctl.view.clone()).contains(t("models.confirm_none")));
+    }
+
+    #[test]
+    fn a20_04_every_control_of_the_models_page_has_a_name() {
+        let mut f = fixture();
+        f.ctl.act(ModelAction::New);
+        f.ctl.act(ModelAction::Edit("m1".to_owned()));
+        f.ctl.act(ModelAction::AskRemove("m1".to_owned()));
+        crate::a11y::assert_controls_named(&models_html(f.ctl.view.clone()));
     }
 }
