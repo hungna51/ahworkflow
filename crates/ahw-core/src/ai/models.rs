@@ -402,9 +402,9 @@ pub fn test_connection_with(
     match ping(def) {
         Ok(()) => ConnectResult::Connected,
         // Whatever the provider says, the key never leaves this function.
-        Err(e) => ConnectResult::Failed(match key {
-            Some(k) => e.replace(&k, "***"),
-            None => e,
-        }),
+        Err(e) => ConnectResult::Failed(crate::ai::provider::redact(
+            &e,
+            key.as_deref().unwrap_or_default(),
+        )),
     }
 }

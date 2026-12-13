@@ -45,7 +45,11 @@ pub fn job(wf_dir: &Path, job: &str) -> io::Result<JobReport> {
             EventKind::ToolRun { .. }
             | EventKind::Approved { .. }
             | EventKind::Rejected { .. }
-            | EventKind::WorkflowChanged { .. } => {}
+            | EventKind::WorkflowChanged { .. }
+            | EventKind::AiCall { .. }
+            | EventKind::AiToolCall { .. }
+            | EventKind::AiToolResult { .. }
+            | EventKind::AiFinal { .. } => {}
         }
     }
     let waiting = waiting

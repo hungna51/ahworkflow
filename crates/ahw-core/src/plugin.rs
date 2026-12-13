@@ -26,14 +26,19 @@ pub const DEFAULT_TIMEOUT_S: u64 = 600;
 static LIVE: Mutex<Vec<(PathBuf, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
 
 /// Takes its entry out of `LIVE` when the process block ends.
-struct Live(Arc<AtomicBool>);
+pub(crate) struct Live(Arc<AtomicBool>);
 
 impl Live {
-    fn register(workspace: &Path) -> Self {
+    pub(crate) fn register(workspace: &Path) -> Self {
         let kill = Arc::new(AtomicBool::new(false));
         let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
         live.push((workspace.to_owned(), Arc::clone(&kill)));
         Self(kill)
+    }
+
+    /// Whether [`kill_under`] was called for this workspace.
+    pub(crate) fn killed(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
     }
 }
 

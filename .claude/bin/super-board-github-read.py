@@ -299,13 +299,15 @@ def read(args, kind='json', meta=None, recovering=False):
                                   r'required flag|invalid argument', result.stderr, re.I)):
                 raise ValueError(f'gh rejected the arguments ({' '.join(result.stderr.split())[:600]}); this call failed, '
                                  f'the run continues. Valid form: --kind {kind} -- {FORMS[kind]}')
-            # A path that is not on that ref (a lane guessing `contents/<dir>?ref=main` for code that lives on
-            # staging) is the caller's wrong guess, not an outage: fail this call only.
+            # A REST endpoint GitHub does not know (a lane guessing `contents/<dir>?ref=main` for code that lives on
+            # staging, or `repos/<o>/<r>/search/code`) is the caller's wrong guess, not an outage: fail this call only.
+            # `issue view`, `pr view` and GraphQL 404s mean the repo is unreachable and still halt.
             if (result.returncode and kind in FORMS and not os.environ.get('SB_GITHUB_READ_STRICT')
-                    and re.search(r'HTTP 404', result.stderr) and any('/contents/' in str(a) for a in args)):
-                raise ValueError(f"gh got 404 for {' '.join(args)[:300]}: that path does not exist on that ref; this call "
+                    and re.search(r'HTTP 404', result.stderr) and args[:1] == ['api'] and 'graphql' not in args):
+                raise ValueError(f"gh got 404 for {' '.join(args)[:300]}: that endpoint or path does not exist; this call "
                                  f'failed, the run continues. Valid form: --kind {kind} -- {FORMS[kind]} '
-                                 f'(read repository files with `git show origin/<branch>:<path>` or from your worktree)')
+                                 f'(read repository files with `git show origin/<branch>:<path>` or from your worktree; '
+                                 f'search code with `git grep`)')
             if permanent_error(diagnostic):
                 halt('GitHub rejected a required read (query, authentication, or permission error); fix it before restarting', attempt, operation)
             if result.returncode:

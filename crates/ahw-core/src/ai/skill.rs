@@ -2,7 +2,16 @@
 //! joined into the system prompt of an `ai` block. Read on every run, so an edit shows at once.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use crate::context::{Context, Registration};
+
+/// The `ai.skills` service: the folder that holds `<name>/SKILL.md`.
+pub struct SkillsDir(pub PathBuf);
+
+pub fn provide(ctx: &Context, dir: &Path) -> Registration {
+    ctx.provide("ai.skills", SkillsDir(dir.to_owned()))
+}
 
 /// A skill larger than this is an error, not a silent cut (spec Q5).
 pub const MAX_BYTES: usize = 20 * 1024;

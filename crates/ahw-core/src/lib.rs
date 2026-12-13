@@ -2,15 +2,7 @@
 //! port, job, queue, workspace); anything domain-specific is a plugin.
 //! See `docs/decisions.md`.
 
-// shortcut: declared inline because `ai/mod.rs` (the agent loop) is written elsewhere;
-// when it lands, delete this block and put `pub mod models;` in that file.
-pub mod ai {
-    pub mod limits;
-    pub mod models;
-    pub mod provider;
-    pub mod skill;
-    pub mod tool;
-}
+pub mod ai;
 pub mod catalog;
 pub mod change;
 pub mod command;

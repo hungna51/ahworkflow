@@ -91,6 +91,12 @@ impl Context {
         }
     }
 
+    /// A handle that does not keep the context alive: a block runner stored in the
+    /// context holds this, not a `Context`, so the two never own each other.
+    pub fn downgrade(&self) -> WeakContext {
+        WeakContext(Arc::downgrade(&self.inner))
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         // A panicking listener runs outside the lock, so poisoning only means
         // a panic mid-insert/remove; the maps stay usable.
@@ -103,6 +109,17 @@ impl Context {
             id,
             slot,
         }
+    }
+}
+
+/// See [`Context::downgrade`].
+#[derive(Clone)]
+pub struct WeakContext(Weak<Mutex<Inner>>);
+
+impl WeakContext {
+    /// The context, or `None` once every `Context` clone is gone.
+    pub fn upgrade(&self) -> Option<Context> {
+        self.0.upgrade().map(|inner| Context { inner })
     }
 }
 
