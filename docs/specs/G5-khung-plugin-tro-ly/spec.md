@@ -147,3 +147,25 @@ Sáu chỗ thiếu của `g5a-checklist.md`; PO chưa có ý khác nên áp dụ
 - **Tuổi của job** tính từ sự kiện cuối trong `runs/<job>/events.jsonl`; job không có file này thì không dọn.
 - **Dọn khi engine đang chạy:** cho phép, chỉ dọn job đã xong và quá hạn, kiểm lại hàng đợi ngay trước khi xóa; hộp xác nhận ghi số workflow đang chạy bị quét.
 - **Không có Credential Manager hoặc bị chặn:** báo lỗi rõ, không lưu khóa ra file; người dùng dùng biến môi trường như G4.
+
+## Bổ sung từ G5b (bước 3 và 4, 2026-12-14; AI chốt theo ủy quyền của PO)
+
+- **Mục 6 sửa:** trang quản lý Plugin là một trang của Cài đặt, không phải mục cố định của thanh trái (test khóa `shell.rs` đếm hai mục; không nút giả). Thanh trái chỉ có thêm mục khi một plugin khai báo `[[tab]]`.
+- **Mục 7 thêm:** thẻ xác nhận cài nêu mọi lệnh plugin sẽ chạy; cài thử rồi mới giữ; zip chống thoát đường dẫn, tối đa 1000 mục và 50 MB; chọn tệp bằng ô nhập đường dẫn.
+- **Mục 8 làm rõ:** khối của plugin đã tắt dùng đúng cơ chế loại khối chưa đăng ký của engine (khối tạm dừng, job không mất); chỉ đổi câu chữ thành "plugin `x` đã tắt".
+- **Mục 9 làm rõ:** `[plugin]` (`title`, `version`, `description`) tùy chọn; `[[setting]]` sáu kiểu; khóa `secret` lưu ở kho khóa của G5a, không ở `settings.json`.
+- **Mục 10 làm rõ:** `[[tab]]` hiện kết quả JSON ba kiểu `table`, `list`, `text` cộng nút gọi lệnh; chưa có kiểu thứ tư.
+
+## Bổ sung từ G5c (bước 3 và 4, 2026-12-14; AI chốt theo ủy quyền của PO)
+
+- **Mục 12 sửa:** khung Files là một tab ở cột phải cạnh Inspector (cùng chỗ, cùng cách kéo độ rộng và ẩn hiện); ở 375 px xếp dưới canvas như Inspector, không có lớp phủ. Hai gốc cố định: Workflow và Dữ liệu.
+- **Mục 12 làm rõ:** nút "Mở thư mục" của Inspector giữ nguyên (mở File Explorer); thêm nút riêng "Xem trong khung Files" (test khóa `v28_04`, `v31_04`).
+- **Mục 13 làm rõ:** chỉ đọc, không ra khỏi gốc, không theo liên kết ra ngoài; CSV tối đa 200 hàng và 50 cột; không theo dõi thay đổi tự động, có nút làm mới.
+
+## Bổ sung từ G5d1 (bước 3 và 4, 2026-12-14; AI chốt theo ủy quyền của PO)
+
+- **Mục 15 làm rõ:** d1 có một cuộc chat đang mở và danh sách các cuộc cũ để mở và tiếp tục; **không** có công tắc "tự gợi ý sửa lỗi khi khối lỗi" của mẫu (Trợ lý chỉ làm khi có lệnh).
+- **Mục 16 làm rõ:** mức "hỏi trước" gồm xóa dữ liệu và workspace, cài và gỡ plugin, sửa hoặc xóa khóa API, tạo job cho workflow có khối `ai`, công cụ plugin `irreversible`; thẻ xác nhận chặn thật, từ chối hoặc hết 10 phút thì model nhận "không được phép". Người dùng đổi được mức công cụ trừ các mục luôn hỏi.
+- **Mục 16 làm rõ:** Trợ lý sửa luồng qua `Editor` đang mở của giao diện (`as_actor(Assistant)`); hoàn tác dùng chung lịch sử với giao diện; `set_key` do người dùng nhập giá trị ở thẻ, model không bao giờ thấy.
+- **Mục 19 giữ cho d2:** nhiều cuộc chat song song, bản nháp, gộp tự động, nén ngữ cảnh; d1 báo lỗi "cuộc chat quá dài" khi chạm 95% cửa sổ.
+- **Chỗ chưa chắc thêm:** chưa có hạn mức chi phí theo ngày cho Trợ lý (hiện token và chi phí cuối mỗi lượt).
