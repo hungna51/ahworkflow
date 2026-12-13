@@ -68,8 +68,22 @@ Trạng thái: **chưa đóng**. Có 1 lệch cần sửa (F1: nút "Thử kết
 - Không có ảnh mẫu cho tab Model & Chi phí trong `docs/prototype/screens/` (chỉ có `workflow-toan-man-hinh.png` và `thanh-ben.png`), nên so với mô tả "Mẫu có gì" trong `spec.md` thay vì so ảnh: thẻ model đủ tên, loại, model id, đơn giá, số khối, danh sách khối bấm được; có "Gán tất cả khối AI"; không có tab Quản lý, `•••`, hệ số M1 đến M5 và ô nhập khóa. Nút "+ Thêm Model / API" của mẫu nằm ở Cài đặt (đúng spec mục A1).
 - Thẻ #225 (T15, PR #262) vào `staging` khi lượt Review chưa chạy; chỉ có QA v3 đạt và CI xanh. Phần giao diện của nó được chạy tay ở đây nên coi như đã bù.
 
+## T18: chạy với khóa thật, lần 1 (2026-12-13, bản dựng `staging` b823b88): bị chặn ở bước 1
+
+Máy 2, theo `G4-T18-may-2.md`. Dựng debug từ `staging` b823b88 (có #268), dữ liệu thử riêng, model `m4` (`claude-haiku-5-5`, địa chỉ gốc `https://api.anthropic.com`, biến khóa `ANTHROPIC_API_KEY`), workflow `that`.
+
+| Bước | Kết quả |
+|------|---------|
+| 1. Thử kết nối `m4` | Lỗi, nguyên văn: "Lỗi: model báo lỗi 401: invalid x-api-key". Khóa không hiện trong lý do. |
+| Kiểm ngoài app | Gọi thẳng `GET https://api.anthropic.com/v1/models` bằng cùng khóa cũng trả 401, nên lỗi ở khóa, không ở app. |
+| 2 đến 8 | Chưa chạy (dừng theo luật "lỗi xác thực thì dừng"). Không tốn token. |
+
+Nguyên nhân khả dĩ: giá trị `ANTHROPIC_API_KEY` ở mức User dài 108 ký tự nhưng bắt đầu bằng `<sk-ant`, có dấu `<` thừa ở đầu (còn sót từ chỗ giữ chỗ lúc dán). Khóa không được ghi vào đâu. Việc cần PO làm: đặt lại biến bằng khóa đúng, mở terminal mới, rồi chạy lại từ bước 1. Chưa có ảnh `shots/t18-*`.
+
+Ghi nhận phụ: dòng 401 cho thấy đường "Thử kết nối" thật đã chạy tới API và báo lỗi xác thực đúng dạng, chưa lộ khóa.
+
 ## Việc còn lại để đóng G4
 
 1. Sửa F1 (và F2 nếu PO đồng ý), thêm test mới.
-2. PO đặt khóa API vào biến môi trường để chạy T18, ghi kết quả vào mục này.
+2. PO đặt lại `ANTHROPIC_API_KEY` bằng khóa đúng (lần 1 bị 401, xem mục "T18" ở trên) để chạy lại T18 từ bước 1, ghi kết quả vào mục đó.
 3. Chạy tay lại "Thử kết nối" ở cả ba kết quả sau khi sửa F1.
