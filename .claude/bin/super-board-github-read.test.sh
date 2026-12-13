@@ -42,7 +42,7 @@ print('ok: gh output is decoded and written as UTF-8')
 PYEOF
 
 # Regression: a read of a path that does not exist on a ref (gh: HTTP 404 on a `contents/` endpoint) is the caller's
-# wrong guess, not an outage: it fails that call only. A 404 anywhere else (issue, PR, graphql) still halts.
+# wrong guess, not an outage: it fails that call only. A 404 on issue, PR or graphql reads still halts.
 SB_GITHUB_HALT_FILE="$T/contents-halt.json" "$PY" - "$HERE" <<'PYEOF'
 import importlib.util, os, subprocess, sys
 spec = importlib.util.spec_from_file_location('ghr', sys.argv[1] + '/super-board-github-read.py')
@@ -56,10 +56,36 @@ except ValueError as e:
     assert 'Valid form' in str(e) and 'contents' in str(e), f'no hint in: {e}'
 assert not os.path.exists(m.halt_path()), 'a contents/ 404 wrote the halt file'
 try:
-    m.read(['api', 'repos/o/r/issues/1'], 'json')
+    m.read(['issue', 'view', '1', '--json', 'number'], 'json')
     raise SystemExit('FAIL: a 404 on an issue read should still halt')
 except m.ReadHalted:
     pass
 assert os.path.exists(m.halt_path()), 'a 404 on an issue read must write the halt file'
 print('ok: a missing contents/ path fails one call, other 404s still halt')
+PYEOF
+
+# Regression: any REST `gh api` read answering HTTP 404 (a lane guessing an endpoint, e.g. `repos/o/r/search/code`
+# instead of `search/code`) is the caller's wrong guess: it fails that call only. A 404 on `issue view`, `pr view`
+# or GraphQL means the repo itself is unreachable and still halts.
+SB_GITHUB_HALT_FILE="$T/rest-halt.json" "$PY" - "$HERE" <<'PYEOF'
+import importlib.util, os, subprocess, sys
+spec = importlib.util.spec_from_file_location('ghr', sys.argv[1] + '/super-board-github-read.py')
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.subprocess.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout='', stderr='gh: Not Found (HTTP 404)')
+os.environ['SB_GITHUB_RETRY_DELAY'] = '0'
+try:
+    m.read(['api', 'repos/o/r/search/code?q=redact+repo:o/r'], 'json')
+    raise SystemExit('FAIL: a 404 on a REST api read should have raised')
+except ValueError as e:
+    assert 'Valid form' in str(e), f'no hint in: {e}'
+assert not os.path.exists(m.halt_path()), 'a REST 404 wrote the halt file'
+for args in (['issue', 'view', '1', '--json', 'number'], ['api', 'graphql', '-f', 'query=query { viewer { login } }']):
+    if os.path.exists(m.halt_path()): os.remove(m.halt_path())
+    try:
+        m.read(args, 'json')
+        raise SystemExit(f'FAIL: a 404 on {args[:2]} should still halt')
+    except m.ReadHalted:
+        pass
+    assert os.path.exists(m.halt_path()), f'a 404 on {args[:2]} must write the halt file'
+print('ok: a REST api 404 fails one call; issue view and graphql 404s still halt')
 PYEOF
