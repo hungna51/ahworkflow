@@ -1,6 +1,6 @@
-# G3: Converge (bước 9, bản nháp)
+# G3: Converge (bước 9)
 
-Trạng thái: **chưa xong.** Đối chiếu code với `spec.md` làm xong (2026-12-12); **phần chạy tay trên app thật chưa làm** (xem cuối file). Code ở các PR #182, #183, #184, #186, #187, #188 (chồng nhau, chưa gộp). Tên test dưới đây là tên thật trong code; `tests.md` (#180) đánh số W-01 đến W-27 theo nhóm nên không trùng từng mã.
+Trạng thái: **xong, còn 1 lệch nhỏ** (chuông không nhắc job chờ khi mở lại app, xem "Lần chạy tay thứ ba"). Đối chiếu code với `spec.md` làm xong (2026-12-12); chạy tay trên app thật làm ba lần (2026-12-13), lần thứ ba có ảnh chụp trong `shots/`. Code đã vào `staging` qua #182, #198, #201, #202, #203, #228. Bảng đối chiếu bên dưới viết trước khi gộp; cột "Còn thiếu" của các dòng đã sửa được cập nhật ở mục "Việc còn lại". Tên test dưới đây là tên thật trong code; `tests.md` (#180) đánh số W-01 đến W-27 theo nhóm nên không trùng từng mã.
 
 ## Yêu cầu của spec
 
@@ -11,7 +11,7 @@ Trạng thái: **chưa xong.** Đối chiếu code với `spec.md` làm xong (20
 | A3 Mã thoát 0 là thành công, khác 0 là lỗi vào retry | `w02_run_log::w02_01`, `w02_02` (mã 0, 1, 2; retry 2 chạy 3 lần) | |
 | A4 Hết giờ | `w02_04` (giết sau 0,5 giây, `outcome=timeout`, job về đầu hàng đợi) | |
 | A5 Hủy job đang chạy, đang chờ, job con; không `PausedError` | `w04_cancel` (`w04_01` đến `w04_04`); `w05_07` (job chờ duyệt) | Hủy từ giao diện chưa có test chạy nút thật |
-| A5 Không để tiến trình mồ côi | `w04_05`, `w04_06` (hủy và hết giờ giết cả tiến trình con, qua `taskkill /T`) | **Lệch plan:** plan ghi Job Object, nhưng `unsafe_code = "forbid"`. Tiến trình con mà cha đã thoát trước khi kill thì không bị giết |
+| A5 Không để tiến trình mồ côi | `w04_05`, `w04_06` (hủy và hết giờ giết cả tiến trình con, qua `taskkill /T`) | Đã sửa ở #228: Job Object, kill app không để lại tiến trình con (xem lần chạy tay thứ ba) |
 | A6 Nhật ký: mã thoát, thời lượng, stdout, stderr, cắt 1 MB, `run.log` | `w02_03`; `events.rs::ToolRun`; `plugin.rs::cut` | Chỉ test stderr (stdout dùng chung code); **chưa ẩn giá trị bí mật** (plan dời sang G5) |
 | A7 Giao diện Chạy Tool: lệnh có gợi ý, `timeout_s`, `retry`, `env`, nút Hủy | `status.rs::w24_01`; mô tả ô Lệnh nhắc `{{in.tên-cổng}}` | **`env` chưa có ô nhập** trong Inspector cho khối `process` có sẵn (chỉ ghi tay trong `workflow.json`); nút Hủy chỉ cho 5 job đầu |
 | B8 Khối `approval`, hai cổng ra, đăng ký như khối khác | `w05_approval::w05_01`; `palette v21_01` (nhóm Duyệt tay) | Đăng ký qua `register_approval`, **không** trong `register_builtins` (tránh sửa bốn test khóa); Q7 đã chốt tên cổng |
@@ -75,11 +75,35 @@ Cửa sổ khoảng 1000 x 640, luồng `src` → `ap` (Duyệt tay) → `ok`, v
 
 **Phát hiện cho quyết định Job Object:** khi kill app đột ngột, tiến trình công cụ con (`idle`) vẫn sống mồ côi (Windows không tự dọn); `taskkill /T` chỉ chạy khi hủy hoặc quá giờ. Lần chạy lại sau khi mở app tạo thêm một tiến trình mới và lần hủy chỉ dọn tiến trình đó. Job Object (`KILL_ON_JOB_CLOSE`) sẽ dọn cả trường hợp này.
 
-Chưa lưu ảnh chụp vào repo.
+### Lần chạy tay thứ ba (2026-12-13, bản dựng từ `staging` 80cf705)
+Dữ liệu ở thư mục riêng, hai luồng: `duyet` (`src` → `ap` → `ok` / `no`) và `tool` (`src2` → `tool` chạy `ahw-test-plugin idle`). Cửa sổ 1600 x 900, 1000 x 640, 375 x 700, theme tối và sáng. Bấm nút bằng UI Automation của Windows (không dùng chuột thật, trừ một lần chọn khối công cụ trên canvas). Ảnh nằm ở `shots/`, tên `<theme>-<rộng>-<số>-<màn hình>.png`.
+| Việc | Kết quả | Ảnh |
+|------|---------|-----|
+| Ngăn "Thêm khối": nhóm "Duyệt tay" (hồng) có khối `Duyệt tay` | Đúng, cả hai theme | `*-1600-01` |
+| Chạy luồng, nạp 3 job bằng `ahw trigger` khi đang chạy | Chip "Chờ duyệt (3)" trên khối, chuông báo 3 chưa đọc, ba dòng "duyet · ap ... Chờ duyệt" | `*-1600-02` |
+| Bấm dòng trong chuông | Chọn đúng khối `ap`; Inspector hiện "Chờ duyệt (3)", ô lý do, mã job, dữ liệu, Duyệt / Từ chối / Hủy job / Mở thư mục | `*-1600-03` |
+| Duyệt `alpha` | Còn 2 chờ; sự kiện `approved by user`; job sang `ok` | |
+| Từ chối `beta` kèm lý do "sai dinh dang" | Còn 1 chờ; sự kiện `rejected` có `reason`; `reason.json` nằm trong đầu vào của khối `no` | |
+| Hủy job: bấm lần một đổi nhãn thành "Bấm lại để hủy job này", lần hai hủy | Đúng, sự kiện `cancelled`, job biến khỏi danh sách | `dark-1600-04` |
+| Nhật ký khối duyệt đọc được ("đã duyệt (user)", "đã từ chối (user) sai dinh dang", "đã hủy") | Đúng | |
+| Khối công cụ lỗi (lệnh sai) | "Tạm dừng vì lỗi", lý do rõ, nút "Chạy tiếp từ đây" và "Hủy job" | `dark-1600-05` |
+| Khối công cụ chạy dở, bấm Hủy job hai lần | Hàng đợi về 0, "Lần chạy công cụ gần nhất ... cancelled", **0 tiến trình `idle` còn lại** | `dark-1600-06` |
+| Kill app (Stop-Process) lúc công cụ đang chạy | **0 tiến trình mồ côi** (Job Object, #228) | |
+| Kill app khi 3 job chờ duyệt, mở lại | Chip "Chờ duyệt (3)" hiện ngay khi mở, trước khi bấm Chạy luồng | `dark-1600-07` |
+| 1000 x 640 | Vừa khung; thanh công cụ canvas xuống hai hàng; Inspector phải cuộn mới thấy nút Duyệt (dùng được) | `*-1000-08` |
+| 375 x 700 | Cột icon bên trái, canvas trên, Inspector dưới bảng lắp ráp; bốn nút thấy đủ khi cuộn tới. Có hai vùng cuộn lồng nhau (trang và Inspector) | `*-375-09` |
+| Theme tối và sáng | Chữ đọc được, nhóm hồng và chip không vỡ | |
+
+**Lệch với spec (một):** Q9 ghi "chuông nhắc khi mở lại ứng dụng", nhưng sau khi kill app và mở lại, ba job vẫn chờ (chip hiện) mà chuông trống ("Chưa có thông báo", không có số). Chuông chỉ ghi dòng cho sự kiện xảy ra khi app đang mở. Việc sửa đưa thành thẻ riêng; chưa có test khóa nào đòi hành vi này.
+
+**Ghi chú (không phải lỗi):** ô Lệnh của khối Chạy Tool nhận một chuỗi là một đường dẫn chương trình, không tách đối số; lệnh có đối số phải ghi dạng danh sách. Lệnh sai báo lỗi rõ ("cannot start ...").
+
+**Chưa chạy tay:** kéo thả khối từ ngăn vào canvas bằng chuột thật, các hộp thoại Tạo / Nhập / Đổi tên / Xóa workflow (thuộc G2, đã có test), khối công cụ bị tắt hoặc tên rất dài.
 
 ## Việc còn lại để đóng G3
-1. Quyết định có nâng cấp `taskkill` lên Job Object bằng crate an toàn (`win32job`) hay không; lần chạy tay cho thấy tiến trình công cụ mồ côi khi kill app (xem trên).
-2. Khóa `tests.md` sau khi QA duyệt (#180).
-3. Lưu ảnh chụp các màn hình đã thử vào repo, nếu QA cần.
+1. ~~Job Object~~ Xong ở #228; lần chạy tay thứ ba xác nhận không còn tiến trình mồ côi khi kill app.
+2. `tests.md` đã vào `staging` ở #180 (bước 7); các test khóa sửa theo phép của PO ghi ở mục trên.
+3. ~~Lưu ảnh chụp~~ Xong, 14 ảnh trong `shots/`.
+4. Sửa lệch Q9 (chuông nhắc job chờ khi mở lại app): thẻ riêng trên bảng.
 
 Đã xong từ bản nháp trước: test cổng file `{{in.files.N}}` và `Host::approve/reject` (#202), giới hạn 200 job trong màn hình duyệt (#194), ô nhập `env` cho khối `process` (#198; sửa thêm test khóa `v2_04` và `v27_04` theo phép của PO), "Chạy luồng" đỗ job chờ duyệt (#201), bố cục 375px (#203), chạy tay 1000 x 640, bàn phím, kill app và hủy công cụ.

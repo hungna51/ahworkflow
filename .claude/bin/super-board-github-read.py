@@ -51,7 +51,7 @@ def halt_path():
     if override:
         return Path(override)
     result = subprocess.run(['git', 'rev-parse', '--git-common-dir'], capture_output=True,
-                            text=True, timeout=5, cwd=os.environ.get('SB_REPO_PATH'))
+                            text=True, encoding='utf-8', errors='replace', timeout=5, cwd=os.environ.get('SB_REPO_PATH'))
     cwd = Path(os.environ.get('SB_REPO_PATH') or Path.cwd())
     common = Path(result.stdout.strip())
     root = (cwd / common).resolve().parent if result.returncode == 0 else cwd
@@ -282,7 +282,7 @@ def read(args, kind='json', meta=None, recovering=False):
         if not recovering:
             check_halt()
         try:
-            result = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=30)
+            result = subprocess.run(['gh', *args], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
             diagnostic = result.stderr
             if result.returncode:
                 diagnostic += result.stdout
@@ -325,7 +325,14 @@ def read(args, kind='json', meta=None, recovering=False):
     halt(f'{last}; stopped after 3 failed attempts', 3, operation)
 
 
+def utf8_streams():
+    # gh speaks UTF-8; the machine code page (cp932 on a Japanese Windows) cannot carry Vietnamese text.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding='utf-8', errors='replace')
+
+
 def main():
+    utf8_streams()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--kind', choices=('json','scalar','issue-number','head','state','diff','metadata','items','issues','quota','projects','project','fields','status-field','permission','comments','approval','merge-state','body','dedupe','prs-open','prs-merged','issues-closed','issue','object','array'))
     parser.add_argument('--meta')

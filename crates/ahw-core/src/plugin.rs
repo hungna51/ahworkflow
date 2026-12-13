@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use crate::ai::tool::ToolDef;
 use crate::context::{Context, Registration};
 use crate::registry::{self, BlockType, DuplicateKind, Port, RunInput};
 
@@ -228,7 +229,7 @@ fn cut(text: &str) -> (String, bool) {
 /// object key or an array index; on a file port a number picks the n-th file
 /// (by name, from 0) of its folder. A name that does not resolve is an error,
 /// so a typo never runs the tool. The result is one argument, never a shell line.
-fn expand(text: &str, inputs: &Map<String, Value>) -> Result<String, String> {
+pub fn expand(text: &str, inputs: &Map<String, Value>) -> Result<String, String> {
     let mut out = String::new();
     let mut rest = text;
     while let Some(start) = rest.find("{{") {
@@ -372,6 +373,9 @@ pub enum PluginError {
     },
     #[error(transparent)]
     Duplicate(#[from] DuplicateKind),
+    /// A `[[tool]]` the registry refused (G4).
+    #[error("{0}")]
+    Tool(String),
 }
 
 /// `plugin.toml`: one `[[block]]` table per block type.
@@ -379,6 +383,9 @@ pub enum PluginError {
 struct Manifest {
     #[serde(default)]
     block: Vec<BlockDecl>,
+    /// Tools an `ai` block may call (G4).
+    #[serde(default)]
+    tool: Vec<ToolDef>,
 }
 
 #[derive(Deserialize)]
@@ -434,17 +441,25 @@ pub fn load(ctx: &Context, plugin_dir: &Path) -> Result<Vec<Registration>, Plugi
     let manifest: Manifest =
         toml::from_str(&text).map_err(|source| PluginError::Toml { path, source })?;
     let ports = |ps: Vec<PortDecl>| ps.into_iter().map(|p| Port::new(&p.name, &p.ty)).collect();
-    manifest
+    let local = |command: &mut Vec<String>| {
+        if let Some(program) = command.first_mut() {
+            let local = plugin_dir.join(&*program);
+            if Path::new(program).is_relative() && local.exists() {
+                *program = local.to_string_lossy().into_owned();
+            }
+        }
+    };
+    let mut regs = Vec::new();
+    for mut def in manifest.tool {
+        local(&mut def.command);
+        regs.push(crate::ai::tool::register(ctx, def).map_err(PluginError::Tool)?);
+    }
+    let blocks: Result<Vec<_>, _> = manifest
         .block
         .into_iter()
         .map(|b| {
             let mut command = b.command;
-            if let Some(program) = command.first_mut() {
-                let local = plugin_dir.join(&*program);
-                if Path::new(program).is_relative() && local.exists() {
-                    *program = local.to_string_lossy().into_owned();
-                }
-            }
+            local(&mut command);
             let mut config = Map::new();
             config.insert("command".to_owned(), json!(command));
             let timeout = b.timeout_s.unwrap_or(DEFAULT_TIMEOUT_S as f64);
@@ -466,5 +481,7 @@ pub fn load(ctx: &Context, plugin_dir: &Path) -> Result<Vec<Registration>, Plugi
             )
             .map_err(PluginError::from)
         })
-        .collect()
+        .collect();
+    regs.extend(blocks?);
+    Ok(regs)
 }
