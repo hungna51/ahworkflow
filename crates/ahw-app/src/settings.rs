@@ -283,17 +283,10 @@ pub fn SettingsFrame(
 #[component]
 fn AppearancePage(settings: Settings, on_change: EventHandler<Edit>) -> Element {
     let grid = settings.grid;
-    let current = settings.theme;
-    let mut flood = use_signal(|| None::<Flood>);
-    // The new theme lands when the flood has covered the window (or after a fallback delay, in
-    // case the animation never reports its end, e.g. a window in the background).
-    let mut land = move |th: Theme| {
-        if flood.peek().as_ref().is_some_and(|f| f.target == th) {
-            flood.set(None);
-            on_change.call(Edit::Theme(th));
-        }
-    };
-    let btn = "flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] hover:text-[var(--text)] aria-pressed:bg-[var(--accent-c)] aria-pressed:text-[var(--accent-fg)]";
+    // The button that shows as pressed leads the settings until the switch has finished.
+    let mut chosen = use_signal(|| None::<Theme>);
+    let current = chosen().unwrap_or(settings.theme);
+    let btn = "group flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] hover:text-[var(--text)] aria-pressed:bg-[var(--accent-c)] aria-pressed:text-[var(--accent-fg)]";
     rsx! {
         fieldset { "data-role": "theme",
             legend { class: "mb-2 text-[var(--text-muted)]", {t("settings.theme")} }
@@ -308,24 +301,25 @@ fn AppearancePage(settings: Settings, on_change: EventHandler<Edit>) -> Element 
                         "aria-pressed": if current == th { "true" } else { "false" },
                         "data-role": role,
                         onclick: move |e| {
-                            if flood.peek().is_some() {
-                                return;
-                            }
                             let at = e.client_coordinates();
-                            if let Some(f) = start_flood(current, th, at.x, at.y) {
-                                flood.set(Some(f));
-                                spawn(async move {
-                                    tokio::time::sleep(FLOOD_FALLBACK).await;
-                                    land(th);
-                                });
-                            }
+                            let Some(js) = switch_script(current, th, at.x, at.y) else {
+                                return;
+                            };
+                            chosen.set(Some(th));
+                            spawn(async move {
+                                // The page animates the reveal itself; the setting is written once it
+                                // is over (or after a limit, for a window the webview does not draw).
+                                let run = document::eval(&js).join::<bool>();
+                                let _ = tokio::time::timeout(SWITCH_LIMIT, run).await;
+                                on_change.call(Edit::Theme(th));
+                                chosen.set(None);
+                            });
                         },
                         ThemeIcon { dark: th == Theme::Dark }
                     }
                 }
             }
         }
-        FloodOverlay { flood: flood(), on_end: land }
         fieldset { "data-role": "accent",
             legend { class: "mb-2 text-[var(--text-muted)]", {t("settings.accent")} }
             div { class: "flex gap-2",
@@ -355,56 +349,40 @@ fn AppearancePage(settings: Settings, on_change: EventHandler<Edit>) -> Element 
     }
 }
 
-/// The longest the flood may last before the theme lands anyway.
-const FLOOD_FALLBACK: std::time::Duration = std::time::Duration::from_millis(1200);
+/// The longest a theme switch may take before the setting is written anyway.
+const SWITCH_LIMIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
-/// A flood of the new theme, growing from where the button was pressed.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Flood {
-    pub target: Theme,
-    x: f64,
-    y: f64,
-}
-
-/// `None` when `target` is the theme already on: nothing to switch.
-pub fn start_flood(current: Theme, target: Theme, x: f64, y: f64) -> Option<Flood> {
-    (current != target).then_some(Flood { target, x, y })
-}
-
-impl Flood {
-    /// The theme class that gives the overlay the new theme's colours.
-    pub fn class(&self) -> &'static str {
-        match self.target {
-            Theme::Dark => "theme-dark",
-            Theme::Light => "theme-light",
-        }
-    }
-
-    pub fn style(&self) -> String {
-        format!(
-            "--x:{}px;--y:{}px;position:fixed;inset:0;z-index:60;pointer-events:none;background:var(--bg);animation:ahw-flood 480ms ease-in forwards",
-            self.x, self.y
-        )
-    }
-}
-
-/// Covers the window in the new theme from the press point; `on_end` says the theme may land.
-/// The global reduced-motion rule makes the animation end at once.
-#[component]
-fn FloodOverlay(flood: Option<Flood>, on_end: EventHandler<Theme>) -> Element {
-    let Some(f) = flood else {
-        return rsx! {};
+/// The script that switches the theme class with a reveal of the new theme growing from the
+/// press point (the View Transitions API of the webview), so the whole page stays visible.
+/// Reduced motion, or a webview without the API, switches at once. `None` when `to` is already on.
+pub fn switch_script(from: Theme, to: Theme, x: f64, y: f64) -> Option<String> {
+    let class = |t| match t {
+        Theme::Dark => "theme-dark",
+        Theme::Light => "theme-light",
     };
-    rsx! {
-        div {
-            class: f.class(),
-            style: f.style(),
-            "aria-hidden": "true",
-            "data-role": "theme-flood",
-            onanimationend: move |_| on_end.call(f.target),
-            style { "@keyframes ahw-flood {{ from {{ clip-path: circle(0 at var(--x) var(--y)); }} to {{ clip-path: circle(150vmax at var(--x) var(--y)); }} }}" }
-        }
-    }
+    (from != to).then(|| {
+        format!(
+            r#"const root = document.querySelector('.theme-dark, .theme-light');
+const flip = () => {{ root.classList.remove('{from}'); root.classList.add('{to}'); }};
+if (!root || !document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) {{ flip(); return false; }}
+if (!document.getElementById('ahw-vt')) {{
+  const s = document.createElement('style');
+  s.id = 'ahw-vt';
+  s.textContent = '::view-transition-old(root), ::view-transition-new(root) {{ animation: none; mix-blend-mode: normal; }}';
+  document.head.appendChild(s);
+}}
+const t = document.startViewTransition(flip);
+await t.ready;
+const r = Math.hypot(Math.max({x}, innerWidth - {x}), Math.max({y}, innerHeight - {y}));
+document.documentElement.animate(
+  {{ clipPath: ['circle(0px at {x}px {y}px)', 'circle(' + r + 'px at {x}px {y}px)'] }},
+  {{ duration: 520, easing: 'ease-in', pseudoElement: '::view-transition-new(root)' }});
+await t.finished;
+return true;"#,
+            from = class(from),
+            to = class(to),
+        )
+    })
 }
 
 /// A moon (dark) or a sun (light), drawn with the text colour.
@@ -412,6 +390,7 @@ fn FloodOverlay(flood: Option<Flood>, on_end: EventHandler<Theme>) -> Element {
 fn ThemeIcon(dark: bool) -> Element {
     rsx! {
         svg {
+            class: "transition-transform duration-500 ease-out rotate-[-360deg] scale-75 group-aria-pressed:rotate-0 group-aria-pressed:scale-100",
             width: "20",
             height: "20",
             view_box: "0 0 24 24",
@@ -1073,51 +1052,46 @@ mod tests {
         }
         assert!(tag(&h, "theme-dark").contains("aria-pressed=\"true\""));
         assert!(tag(&h, "theme-light").contains("aria-pressed=\"false\""));
-        assert!(
-            !h.contains("data-role=\"theme-flood\""),
-            "no flood until a press"
-        );
     }
 
     #[test]
-    fn th02_a_press_on_the_other_theme_starts_a_flood_from_the_press_point() {
-        let f = start_flood(Theme::Dark, Theme::Light, 120.5, 64.0).expect("a flood");
-        assert_eq!(f.target, Theme::Light);
-        assert!(
-            f.style().contains("--x:120.5px") && f.style().contains("--y:64px"),
-            "{}",
-            f.style()
-        );
-        assert_eq!(f.class(), "theme-light");
-        let f = start_flood(Theme::Light, Theme::Dark, 0.0, 0.0).unwrap();
-        assert_eq!(f.class(), "theme-dark");
-        // Pressing the theme already on changes nothing and floods nothing.
-        assert!(start_flood(Theme::Dark, Theme::Dark, 1.0, 1.0).is_none());
-    }
-
-    #[test]
-    fn th03_a_flood_is_drawn_in_the_new_theme_and_ends_by_itself() {
-        let flood = start_flood(Theme::Dark, Theme::Light, 10.0, 20.0);
-        let mut dom = VirtualDom::new_with_props(FloodProbe, FloodProbeProps { flood });
-        dom.rebuild_in_place();
-        let h = dioxus_ssr::render(&dom);
-        let open = tag(&h, "theme-flood");
-        assert!(
-            open.contains("theme-light") && open.contains("--x:10px"),
-            "{open}"
-        );
-        assert!(open.contains("aria-hidden=\"true\""), "{open}");
-        assert!(
-            h.contains("@keyframes"),
-            "the animation is defined with the overlay"
-        );
-        for bad in ["height:", "h-screen", "h-["] {
-            assert!(!h.contains(bad), "{bad} in {h}");
+    fn th02_the_switch_script_reveals_the_new_theme_from_the_press_point() {
+        let js = switch_script(Theme::Dark, Theme::Light, 120.5, 64.0).expect("a script");
+        for part in [
+            "120.5",
+            "64",
+            "theme-dark",
+            "theme-light",
+            "startViewTransition",
+            "clipPath",
+        ] {
+            assert!(js.contains(part), "{part} missing from {js}");
         }
+        // The page stays visible while it runs: it animates a reveal, it never covers the window.
+        assert!(
+            !js.contains("position:fixed") && !js.contains("background"),
+            "{js}"
+        );
+        // Reduced motion, or a webview without the API, falls back to a plain switch.
+        assert!(js.contains("prefers-reduced-motion"));
+        let up = switch_script(Theme::Light, Theme::Dark, 0.0, 0.0).unwrap();
+        assert!(up.contains("theme-light") && up.contains("theme-dark"));
+        // Pressing the theme already on changes nothing.
+        assert!(switch_script(Theme::Dark, Theme::Dark, 1.0, 1.0).is_none());
     }
 
-    #[component]
-    fn FloodProbe(flood: Option<Flood>) -> Element {
-        rsx! { FloodOverlay { flood, on_end: |_| {} } }
+    #[test]
+    fn th03_the_icons_turn_and_scale_when_their_button_is_pressed() {
+        let h = html(Page::Appearance);
+        for role in ["theme-dark", "theme-light"] {
+            let button = &h[h.find(&format!("data-role=\"{role}\"")).unwrap()..];
+            let svg = &button[button.find("<svg").unwrap()..];
+            let svg = &svg[..svg.find('>').unwrap()];
+            assert!(
+                svg.contains("transition") && svg.contains("rotate"),
+                "{role}: {svg}"
+            );
+            assert!(svg.contains("group-aria-pressed:rotate-0"), "{role}: {svg}");
+        }
     }
 }
