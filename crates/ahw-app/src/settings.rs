@@ -283,20 +283,39 @@ pub fn SettingsFrame(
 #[component]
 fn AppearancePage(settings: Settings, on_change: EventHandler<Edit>) -> Element {
     let grid = settings.grid;
-    let chip = "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)] aria-pressed:bg-[var(--hover-bg)] aria-pressed:font-semibold";
+    // The button that shows as pressed leads the settings until the switch has finished.
+    let mut chosen = use_signal(|| None::<Theme>);
+    let current = chosen().unwrap_or(settings.theme);
+    let btn = "group flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] hover:text-[var(--text)] aria-pressed:bg-[var(--accent-c)] aria-pressed:text-[var(--accent-fg)]";
     rsx! {
         fieldset { "data-role": "theme",
             legend { class: "mb-2 text-[var(--text-muted)]", {t("settings.theme")} }
-            div { class: "flex gap-2",
+            div { class: "inline-flex gap-1 rounded-full border border-[var(--border-c)] bg-[var(--surface)] p-1",
                 for (th, role, label) in [(Theme::Dark, "theme-dark", t("theme.dark")), (Theme::Light, "theme-light", t("theme.light"))] {
                     button {
                         key: "{role}",
-                        class: chip,
+                        class: btn,
                         r#type: "button",
-                        "aria-pressed": if settings.theme == th { "true" } else { "false" },
+                        title: label,
+                        "aria-label": label,
+                        "aria-pressed": if current == th { "true" } else { "false" },
                         "data-role": role,
-                        onclick: move |_| on_change.call(Edit::Theme(th)),
-                        {label}
+                        onclick: move |e| {
+                            let at = e.client_coordinates();
+                            let Some(js) = switch_script(current, th, at.x, at.y) else {
+                                return;
+                            };
+                            chosen.set(Some(th));
+                            spawn(async move {
+                                // The page animates the reveal itself; the setting is written once it
+                                // is over (or after a limit, for a window the webview does not draw).
+                                let run = document::eval(&js).join::<bool>();
+                                let _ = tokio::time::timeout(SWITCH_LIMIT, run).await;
+                                on_change.call(Edit::Theme(th));
+                                chosen.set(None);
+                            });
+                        },
+                        ThemeIcon { dark: th == Theme::Dark }
                     }
                 }
             }
@@ -326,6 +345,67 @@ fn AppearancePage(settings: Settings, on_change: EventHandler<Edit>) -> Element 
                 onchange: move |_| on_change.call(Edit::Grid(!grid)),
             }
             {t("settings.grid")}
+        }
+    }
+}
+
+/// The longest a theme switch may take before the setting is written anyway.
+const SWITCH_LIMIT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// The script that switches the theme class with a reveal of the new theme growing from the
+/// press point (the View Transitions API of the webview), so the whole page stays visible.
+/// Reduced motion, or a webview without the API, switches at once. `None` when `to` is already on.
+pub fn switch_script(from: Theme, to: Theme, x: f64, y: f64) -> Option<String> {
+    let class = |t| match t {
+        Theme::Dark => "theme-dark",
+        Theme::Light => "theme-light",
+    };
+    (from != to).then(|| {
+        format!(
+            r#"const root = document.querySelector('.theme-dark, .theme-light');
+const flip = () => {{ root.classList.remove('{from}'); root.classList.add('{to}'); }};
+if (!root || !document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) {{ flip(); return false; }}
+if (!document.getElementById('ahw-vt')) {{
+  const s = document.createElement('style');
+  s.id = 'ahw-vt';
+  s.textContent = '::view-transition-old(root), ::view-transition-new(root) {{ animation: none; mix-blend-mode: normal; }}';
+  document.head.appendChild(s);
+}}
+const t = document.startViewTransition(flip);
+await t.ready;
+const r = Math.hypot(Math.max({x}, innerWidth - {x}), Math.max({y}, innerHeight - {y}));
+document.documentElement.animate(
+  {{ clipPath: ['circle(0px at {x}px {y}px)', 'circle(' + r + 'px at {x}px {y}px)'] }},
+  {{ duration: 520, easing: 'ease-in', pseudoElement: '::view-transition-new(root)' }});
+await t.finished;
+return true;"#,
+            from = class(from),
+            to = class(to),
+        )
+    })
+}
+
+/// A moon (dark) or a sun (light), drawn with the text colour.
+#[component]
+fn ThemeIcon(dark: bool) -> Element {
+    rsx! {
+        svg {
+            class: "transition-transform duration-500 ease-out rotate-[-360deg] scale-75 group-aria-pressed:rotate-0 group-aria-pressed:scale-100",
+            width: "20",
+            height: "20",
+            view_box: "0 0 24 24",
+            fill: "none",
+            stroke: "currentColor",
+            stroke_width: "2",
+            stroke_linecap: "round",
+            stroke_linejoin: "round",
+            "aria-hidden": "true",
+            if dark {
+                path { d: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" }
+            } else {
+                circle { cx: "12", cy: "12", r: "4" }
+                path { d: "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" }
+            }
         }
     }
 }
@@ -948,5 +1028,70 @@ mod tests {
         f.ctl.act(ModelAction::Edit("m1".to_owned()));
         f.ctl.act(ModelAction::AskRemove("m1".to_owned()));
         crate::a11y::assert_controls_named(&models_html(f.ctl.view.clone()));
+    }
+
+    // The theme switch: a moon and a sun, and a flood of the new theme from the press point.
+
+    #[test]
+    fn th01_the_theme_choice_is_two_icon_buttons_that_keep_roles_names_and_pressed_state() {
+        let h = html(Page::Appearance);
+        for (role, name) in [
+            ("theme-dark", t("theme.dark")),
+            ("theme-light", t("theme.light")),
+        ] {
+            let button = &h[h.find(&format!("data-role=\"{role}\"")).unwrap()..];
+            let button = &button[..button.find("</button>").unwrap()];
+            assert!(button.contains("<svg"), "{role} has an icon");
+            assert!(
+                button.contains("aria-hidden=\"true\""),
+                "the icon is decorative"
+            );
+            let open = tag(&h, role);
+            assert!(open.contains(&format!("aria-label=\"{name}\"")), "{open}");
+            assert!(open.contains(&format!("title=\"{name}\"")), "{open}");
+        }
+        assert!(tag(&h, "theme-dark").contains("aria-pressed=\"true\""));
+        assert!(tag(&h, "theme-light").contains("aria-pressed=\"false\""));
+    }
+
+    #[test]
+    fn th02_the_switch_script_reveals_the_new_theme_from_the_press_point() {
+        let js = switch_script(Theme::Dark, Theme::Light, 120.5, 64.0).expect("a script");
+        for part in [
+            "120.5",
+            "64",
+            "theme-dark",
+            "theme-light",
+            "startViewTransition",
+            "clipPath",
+        ] {
+            assert!(js.contains(part), "{part} missing from {js}");
+        }
+        // The page stays visible while it runs: it animates a reveal, it never covers the window.
+        assert!(
+            !js.contains("position:fixed") && !js.contains("background"),
+            "{js}"
+        );
+        // Reduced motion, or a webview without the API, falls back to a plain switch.
+        assert!(js.contains("prefers-reduced-motion"));
+        let up = switch_script(Theme::Light, Theme::Dark, 0.0, 0.0).unwrap();
+        assert!(up.contains("theme-light") && up.contains("theme-dark"));
+        // Pressing the theme already on changes nothing.
+        assert!(switch_script(Theme::Dark, Theme::Dark, 1.0, 1.0).is_none());
+    }
+
+    #[test]
+    fn th03_the_icons_turn_and_scale_when_their_button_is_pressed() {
+        let h = html(Page::Appearance);
+        for role in ["theme-dark", "theme-light"] {
+            let button = &h[h.find(&format!("data-role=\"{role}\"")).unwrap()..];
+            let svg = &button[button.find("<svg").unwrap()..];
+            let svg = &svg[..svg.find('>').unwrap()];
+            assert!(
+                svg.contains("transition") && svg.contains("rotate"),
+                "{role}: {svg}"
+            );
+            assert!(svg.contains("group-aria-pressed:rotate-0"), "{role}: {svg}");
+        }
     }
 }
