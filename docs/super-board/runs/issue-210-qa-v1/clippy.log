@@ -1,0 +1,17 @@
+    Checking aws-lc-rs v1.20.0
+    Checking rustls-webpki v0.103.17
+    Checking rustls v0.23.48
+    Checking ureq v3.6.0
+    Checking ahw-core v0.0.1 (crates\ahw-core)
+    Checking ahw-app v0.0.1 (crates\ahw-app)
+warning: unused dependency `ureq`
+  --> crates\ahw-core\Cargo.toml:22:1
+   |
+22 | ureq = "3"
+   | ^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `ureq`
+help: to still use for development builds, move to `dev-dependencies`
+warning: `ahw-core` (manifest) generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 33.53s
