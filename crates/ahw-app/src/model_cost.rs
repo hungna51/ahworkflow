@@ -20,6 +20,7 @@ use serde_json::Value;
 use crate::canvas::draw::with_editor;
 use crate::run::{PaneHost, controls};
 use crate::strings::t;
+use ahw_core::format::{Display, day_start};
 
 const DAY: u64 = 86_400_000;
 
@@ -36,11 +37,10 @@ pub enum Range {
 impl Range {
     const ALL: [Range; 4] = [Range::Today, Range::Week, Range::Month, Range::All];
 
-    /// `shortcut:` "today" is the last 24 hours (no time-zone library); use local midnight
-    /// if people notice yesterday evening in it.
-    fn since(self, now: u64) -> u64 {
+    /// "Today" starts at midnight of the display time zone.
+    fn since(self, now: u64, display: &Display) -> u64 {
         match self {
-            Range::Today => now.saturating_sub(DAY),
+            Range::Today => day_start(now, display),
             Range::Week => now.saturating_sub(7 * DAY),
             Range::Month => now.saturating_sub(30 * DAY),
             Range::All => 0,
@@ -138,6 +138,7 @@ pub struct CostController {
     host: Option<Arc<Host>>,
     target: String,
     range: Range,
+    display: Display,
     jobs_per_month: u64,
     overrides: BTreeMap<String, (u64, u64)>,
     error: Option<String>,
@@ -154,6 +155,7 @@ impl CostController {
             host: None,
             target: String::new(),
             range: Range::default(),
+            display: crate::display::UTC,
             jobs_per_month: 100,
             overrides: BTreeMap::new(),
             error: None,
@@ -161,6 +163,14 @@ impl CostController {
         };
         c.refresh();
         c
+    }
+
+    /// Sets the time zone "today" is counted in and reads the log again if it changed.
+    pub fn set_display(&mut self, display: Display) {
+        if self.display != display {
+            self.display = display;
+            self.refresh();
+        }
     }
 
     pub fn with_host(mut self, host: Arc<Host>) -> Self {
@@ -276,8 +286,8 @@ impl CostController {
                 .map(|b| b.title.as_str());
             title(id, own.unwrap_or_default())
         };
-        let report =
-            cost_report(&self.dir, self.range.since(now_ms())).map_err(|e| e.to_string())?;
+        let report = cost_report(&self.dir, self.range.since(now_ms(), &self.display))
+            .map_err(|e| e.to_string())?;
         let rows = |map: &BTreeMap<String, Cost>, name: &dyn Fn(&str) -> String| {
             let mut rows: Vec<_> = (map.iter())
                 .map(|(id, cost)| CostRow {
@@ -351,6 +361,10 @@ pub fn ModelCost(dir: PathBuf) -> Element {
             None => c,
         }
     });
+    let zone = crate::display::use_display();
+    if c.peek().display != zone {
+        c.write().set_display(zone);
+    }
     let view = c.read().view.clone();
     rsx! { CostTab { view, on_action: move |a| c.write().act(a) } }
 }
@@ -717,6 +731,33 @@ mod tests {
         write_events(&wf, "j2", "b", 3 * DAY, (3000, 1500));
         let c = CostController::new(wf.clone(), models, Context::new());
         Fixture { _root: root, wf, c }
+    }
+
+    /// E-29: "today" starts at midnight of the display time zone.
+    #[test]
+    fn e29_today_follows_the_display_time_zone() {
+        use ahw_core::format::DateFormat;
+        let at = |offset_min| Display {
+            offset_min,
+            date: DateFormat::Dmy,
+        };
+        // 2026-12-14 02:00 UTC; an event the evening before, 2026-12-13 18:00 UTC.
+        let now = 1_797_213_600_000;
+        let evening = 1_797_184_800_000;
+        assert!(
+            evening >= Range::Today.since(now, &at(420)),
+            "today at +07:00"
+        );
+        assert!(
+            evening < Range::Today.since(now, &at(0)),
+            "yesterday at UTC"
+        );
+        // The other ranges are not moved by the time zone.
+        assert_eq!(
+            Range::Week.since(now, &at(420)),
+            Range::Week.since(now, &at(0))
+        );
+        assert_eq!(Range::All.since(now, &at(420)), 0);
     }
 
     fn model_of(wf: &Path, block: &str) -> Value {

@@ -9,7 +9,7 @@ use dioxus::prelude::*;
 
 use crate::run::PaneHost;
 use crate::state::UiState;
-use crate::status::{clock, workspace};
+use crate::status::{clock_in, workspace};
 use crate::strings::t;
 use crate::tabs::{OpenFolder, SystemOpener};
 
@@ -64,6 +64,7 @@ pub fn preview(dir: &Path, block: &str, job: &str) -> String {
 
 #[component]
 pub fn ApprovalPanel(dir: PathBuf, block: String) -> Element {
+    let shown = crate::display::use_display();
     let host = try_use_context::<PaneHost>();
     let ui = try_use_context::<Signal<UiState>>();
     // Bumped after each decision, so the list reads again.
@@ -159,7 +160,7 @@ pub fn ApprovalPanel(dir: PathBuf, block: String) -> Element {
                             class: "flex flex-col gap-1 rounded border border-[var(--border-c)] p-2",
                             "data-role": "approval-job",
                             p { class: "font-mono break-all", {job.as_str()} }
-                            p { class: "text-xs text-[var(--text-muted)]", "{t(\"approval.since\")} {clock(p.since_ms)} · {p.prompt}" }
+                            p { class: "text-xs text-[var(--text-muted)]", "{t(\"approval.since\")} {clock_in(p.since_ms, &shown)} · {p.prompt}" }
                             h4 { class: "text-xs font-semibold text-[var(--text-muted)]", {t("approval.data")} }
                             pre { class: "max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--bg)] p-1", "data-role": "approval-data", {data} }
                             div { class: "flex flex-wrap gap-2",
@@ -251,6 +252,34 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    /// E-06: the waiting list shows its times in the display time zone.
+    #[test]
+    fn e06_waiting_jobs_show_the_display_time_zone() {
+        #[derive(Props, Clone, PartialEq)]
+        struct P {
+            dir: PathBuf,
+            offset: i32,
+        }
+        let (tmp, _) = waiting_workflow();
+        let at = |offset| {
+            let mut dom = VirtualDom::new_with_props(
+                |p: P| rsx! { crate::display::At { offset_min: p.offset, ApprovalPanel { dir: p.dir, block: "ap".to_owned() } } },
+                P {
+                    dir: tmp.path().to_owned(),
+                    offset,
+                },
+            );
+            dom.rebuild_in_place();
+            let h = dioxus_ssr::render(&dom);
+            let from = h.find(t("approval.since")).unwrap() + t("approval.since").len() + 1;
+            h[from..from + 8].to_owned()
+        };
+        let (utc, tokyo) = (at(0), at(540));
+        let hour = |s: &str| s[..2].parse::<u32>().unwrap();
+        assert_eq!(hour(&tokyo), (hour(&utc) + 9) % 24, "{utc} / {tokyo}");
+        assert_eq!(utc[2..5], tokyo[2..5]);
     }
 
     #[test]

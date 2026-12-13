@@ -9,7 +9,7 @@ use ahw_core::events::{self, Event, EventKind};
 use dioxus::prelude::*;
 
 use crate::state::close_on_escape;
-use crate::status::clock;
+use crate::status::clock_in;
 use crate::strings::t;
 
 /// Rows kept; a new row past this pushes the oldest out.
@@ -166,6 +166,7 @@ pub fn BellMenu(
     #[props(default)]
     expanded: bool,
 ) -> Element {
+    let zone = crate::display::use_display();
     let mut shown = use_signal(|| expanded);
     let mut only_unread = use_signal(|| false);
     let mut prev_unread = use_signal(|| bell.unread());
@@ -299,7 +300,7 @@ pub fn BellMenu(
                                                 None => rsx! { {t("bell.plugin")} },
                                             }
                                         }
-                                        small { "{clock(r.time_ms)} · {r.reason}" }
+                                        small { "{clock_in(r.time_ms, &zone)} · {r.reason}" }
                                     }
                                     span { class: "u074-dot", "aria-hidden": "true" }
                                 }
@@ -337,6 +338,20 @@ mod tests {
             Some(("wf".into(), "Luồng".into())),
         )
         .unwrap()
+    }
+
+    /// E-06: a row shows its time in the display time zone.
+    #[test]
+    fn e06_bell_rows_show_the_display_time_zone() {
+        let mut bell = Bell::default();
+        bell.push(Row::paused(&paused("b", "hỏng", 3_723_000), None).unwrap());
+        let at = |offset| {
+            dioxus_ssr::render_element(rsx! {
+                crate::display::At { offset_min: offset, BellMenu { bell: bell.clone(), expanded: true } }
+            })
+        };
+        assert!(at(0).contains("01:02:03"), "{}", at(0));
+        assert!(at(540).contains("10:02:03") && !at(540).contains("01:02:03"));
     }
 
     #[test]

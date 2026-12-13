@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use ahw_core::ai::models::Models;
 use ahw_core::context::Context;
+use ahw_core::format::{DateFormat, Display, fmt_datetime};
 use ahw_core::settings::{Settings, SettingsStore, Theme};
 use dioxus::prelude::*;
 
@@ -76,6 +77,39 @@ pub fn accent_style(theme: Theme, accent: &str) -> String {
         .unwrap_or_default()
 }
 
+/// `+HH:MM` or `-HH:MM` as minutes from UTC, from -12:00 to +14:00.
+pub fn parse_offset(text: &str) -> Option<i32> {
+    let text = text.trim();
+    let sign = match text.as_bytes().first()? {
+        b'+' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    let (h, m) = text[1..].split_once(':')?;
+    let digits = |s: &str| s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(h) || !digits(m) {
+        return None;
+    }
+    let (h, m): (i32, i32) = (h.parse().ok()?, m.parse().ok()?);
+    let min = sign * (h * 60 + m);
+    (m < 60 && offset_ok(min)).then_some(min)
+}
+
+pub fn offset_ok(min: i32) -> bool {
+    (-12 * 60..=14 * 60).contains(&min)
+}
+
+/// `+HH:MM` for a fixed offset (what the manual box shows).
+fn offset_text(min: i32) -> String {
+    let a = min.abs();
+    format!(
+        "{}{:02}:{:02}",
+        if min < 0 { '-' } else { '+' },
+        a / 60,
+        a % 60
+    )
+}
+
 pub(crate) fn accent_label(name: &str) -> &'static str {
     match name {
         "teal" => t("accent.teal"),
@@ -97,6 +131,8 @@ fn with_appearance(mut base: Settings, from: &Settings) -> Settings {
     base.theme = from.theme;
     base.accent.clone_from(&from.accent);
     base.grid = from.grid;
+    base.utc_offset_min = from.utc_offset_min;
+    base.date_format = from.date_format;
     base
 }
 
@@ -104,6 +140,12 @@ impl History {
     /// Writes `next`'s theme, accent and grid now and remembers the old ones.
     /// An accent outside [`ACCENTS`] is refused and nothing is written.
     pub fn change(&mut self, store: &SettingsStore, next: &Settings) -> io::Result<()> {
+        if next.utc_offset_min.is_some_and(|m| !offset_ok(m)) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "time zone offset must be from -12:00 to +14:00",
+            ));
+        }
         if !accent_ok(&next.accent) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -151,6 +193,9 @@ pub enum Edit {
     /// A free colour from the picker, stored as `#rrggbb`.
     Custom([u8; 3]),
     Grid(bool),
+    /// A fixed UTC offset in minutes; `None` follows the machine.
+    Offset(Option<i32>),
+    DateFmt(DateFormat),
 }
 
 impl Edit {
@@ -160,6 +205,8 @@ impl Edit {
             Edit::Accent(name) => s.accent = name.to_owned(),
             Edit::Custom(c) => s.accent = hex_of(c),
             Edit::Grid(on) => s.grid = on,
+            Edit::Offset(m) => s.utc_offset_min = m,
+            Edit::DateFmt(f) => s.date_format = f,
         }
     }
 }
@@ -167,16 +214,23 @@ impl Edit {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
     Appearance,
+    Language,
     Storage,
     Models,
 }
 
 impl Page {
-    pub const ALL: [Page; 3] = [Page::Appearance, Page::Storage, Page::Models];
+    pub const ALL: [Page; 4] = [
+        Page::Appearance,
+        Page::Language,
+        Page::Storage,
+        Page::Models,
+    ];
 
     fn id(self) -> &'static str {
         match self {
             Page::Appearance => "appearance",
+            Page::Language => "language",
             Page::Storage => "storage",
             Page::Models => "models",
         }
@@ -185,6 +239,7 @@ impl Page {
     fn label(self) -> &'static str {
         match self {
             Page::Appearance => t("settings.appearance"),
+            Page::Language => t("settings.language"),
             Page::Storage => t("settings.storage"),
             Page::Models => t("settings.models"),
         }
@@ -312,6 +367,7 @@ pub fn SettingsFrame(
                 }
                 match page {
                     Page::Appearance => rsx! { AppearancePage { settings, on_change } },
+                    Page::Language => rsx! { LanguagePage { settings, on_change } },
                     Page::Storage => rsx! { StoragePage {} },
                     Page::Models => rsx! { ModelsPage { view: models, on_action: on_model } },
                 }
@@ -430,6 +486,78 @@ fn ThemeIcon(dark: bool) -> Element {
                 path { d: "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" }
             }
         }
+    }
+}
+
+/// Time zone and date order. Changes are written at once and every clock follows.
+#[component]
+fn LanguagePage(settings: Settings, on_change: EventHandler<Edit>) -> Element {
+    let fixed = settings.utc_offset_min;
+    let mut text = use_signal(|| fixed.map(offset_text).unwrap_or_default());
+    let mut bad = use_signal(|| false);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let shown = fmt_datetime(now, &Display::now(&settings));
+    let zone = match fixed {
+        None => "auto",
+        Some(0) => "0",
+        Some(420) => "420",
+        Some(540) => "540",
+        Some(_) => "custom",
+    };
+    let field =
+        "mt-1 block rounded border border-[var(--border-c)] bg-[var(--surface)] px-2 py-1.5";
+    rsx! {
+        label { class: "block", "data-role": "lang-zone",
+            {t("lang.zone")}
+            select {
+                class: field,
+                onchange: move |e| match e.value().as_str() {
+                    "auto" => on_change.call(Edit::Offset(None)),
+                    "0" => on_change.call(Edit::Offset(Some(0))),
+                    "420" => on_change.call(Edit::Offset(Some(420))),
+                    "540" => on_change.call(Edit::Offset(Some(540))),
+                    _ => {}
+                },
+                for (value, label) in [("auto", t("lang.zone_auto")), ("0", t("lang.zone_utc")), ("420", t("lang.zone_7")), ("540", t("lang.zone_9")), ("custom", t("lang.zone_custom"))] {
+                    option { key: "{value}", value, selected: zone == value, {label} }
+                }
+            }
+        }
+        div {
+            label { class: "block", "data-role": "lang-manual",
+                {t("lang.manual")}
+                input {
+                    class: field,
+                    r#type: "text",
+                    value: "{text}",
+                    placeholder: "+07:00",
+                    "aria-invalid": if bad() { "true" } else { "false" },
+                    oninput: move |e| text.set(e.value()),
+                    onchange: move |e| match parse_offset(&e.value()) {
+                        Some(m) => {
+                            bad.set(false);
+                            on_change.call(Edit::Offset(Some(m)));
+                        }
+                        None => bad.set(true),
+                    },
+                }
+            }
+            if bad() {
+                p { class: "mt-1 text-[var(--err)]", role: "alert", "data-role": "lang-manual-error", {t("lang.manual_bad")} }
+            }
+        }
+        label { class: "block", "data-role": "lang-date",
+            {t("lang.date")}
+            select {
+                class: field,
+                onchange: move |e| on_change.call(Edit::DateFmt(if e.value() == "ymd" { DateFormat::Ymd } else { DateFormat::Dmy })),
+                option { value: "dmy", selected: settings.date_format == DateFormat::Dmy, {t("lang.date_dmy")} }
+                option { value: "ymd", selected: settings.date_format == DateFormat::Ymd, {t("lang.date_ymd")} }
+            }
+        }
+        p { class: "text-[var(--text-muted)]", "data-role": "lang-now", "{t(\"lang.now\")}: {shown}" }
     }
 }
 
@@ -590,6 +718,59 @@ mod tests {
                 "fixed w-56 below sm"
             );
         }
+    }
+
+    #[test]
+    fn e05_language_page_sits_second_with_zone_box_manual_box_and_no_language_or_unit() {
+        let labels: Vec<_> = Page::ALL.iter().map(|p| p.label()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Giao diện",
+                "Ngôn ngữ và định dạng",
+                "Lưu trữ",
+                "Model và API"
+            ]
+        );
+        let h = html(Page::Language);
+        for text in ["Theo máy", "UTC", "UTC+07:00", "UTC+09:00"] {
+            assert!(h.contains(&format!(">{text}</option>")), "{text}");
+        }
+        assert!(h.contains("data-role=\"lang-manual\"") && h.contains("data-role=\"lang-date\""));
+        // Nothing to pick a language or a unit with.
+        assert_eq!(h.matches("<select").count(), 2, "zone and date order only");
+        assert!(!h.contains("inch") && !h.contains("mm"));
+    }
+
+    #[test]
+    fn e05_manual_offset_takes_plus_14_and_minus_12_and_refuses_the_rest() {
+        assert_eq!(parse_offset("+14:00"), Some(840));
+        assert_eq!(parse_offset("-12:00"), Some(-720));
+        assert_eq!(parse_offset(" +05:30 "), Some(330));
+        for bad in [
+            "+15:00", "-12:01", "+14:01", "07:00", "+7:00", "+07:60", "abc", "", "+07",
+        ] {
+            assert_eq!(parse_offset(bad), None, "{bad}");
+        }
+        let (dir, store) = store();
+        let mut history = History::default();
+        history
+            .change(&store, &edited(&store, Edit::Offset(Some(840))))
+            .unwrap();
+        assert_eq!(on_disk(&dir).utc_offset_min, Some(840));
+        // An offset outside the range is refused and nothing is written.
+        assert!(
+            history
+                .change(&store, &edited(&store, Edit::Offset(Some(900))))
+                .is_err()
+        );
+        assert_eq!(on_disk(&dir).utc_offset_min, Some(840));
+        history
+            .change(&store, &edited(&store, Edit::DateFmt(DateFormat::Ymd)))
+            .unwrap();
+        assert_eq!(on_disk(&dir).date_format, DateFormat::Ymd);
+        history.undo(&store).unwrap();
+        assert_eq!(on_disk(&dir).date_format, DateFormat::Dmy);
     }
 
     #[test]
@@ -777,7 +958,7 @@ mod tests {
             let h = html(page);
             let nav = &h[h.find("<nav").expect("page bar")..h.find("</nav>").unwrap()];
             assert!(nav.contains(&format!("aria-label=\"{}\"", t("settings.pages"))));
-            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 3);
+            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 4);
             let appearance = nav.find(t("settings.appearance")).expect("Giao diện");
             let storage = nav.find(t("settings.storage")).expect("Lưu trữ");
             assert!(appearance < storage, "Giao diện first");

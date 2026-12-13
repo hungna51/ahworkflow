@@ -6,6 +6,7 @@ mod bell;
 mod canvas;
 mod config_form;
 mod dialogs;
+mod display;
 mod inspector;
 mod instance;
 mod job_view;
@@ -146,6 +147,10 @@ fn show_tab(mut tabs: Signal<Tabs>, mut view: Signal<View>, dir: PathBuf) {
 fn app() -> Element {
     let settings = use_context::<Arc<SettingsStore>>();
     let mut look = use_signal(|| settings.get());
+    let mut shown = use_context_provider(|| {
+        display::DisplayCtx(Signal::new(ahw_core::format::Display::now(&settings.get())))
+    })
+    .0;
     let mut entries = use_signal(load_catalog);
     let mut tabs =
         use_signal(|| Tabs::restore(&workflows_dir(), &settings.get().open_tabs, &entries.peek()));
@@ -248,6 +253,7 @@ fn app() -> Element {
             }
         });
         spawn(follow_settings(settings.subscribe(), move |s| {
+            shown.set(ahw_core::format::Display::now(s));
             look.set(s.clone())
         }));
         let bridge = Bridge::new(&consume_context::<Context>());

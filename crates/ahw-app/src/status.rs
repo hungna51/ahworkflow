@@ -135,16 +135,14 @@ impl BlockView {
     }
 }
 
-/// `HH:MM:SS` of an event time.
-// shortcut: UTC, as std has no local time zone; add a time-zone crate when users ask for local time.
+/// `HH:MM:SS` of an event time in UTC.
+#[cfg(test)]
 pub fn clock(time_ms: u64) -> String {
     let s = time_ms / 1000;
     format!("{:02}:{:02}:{:02}", s / 3600 % 24, s / 60 % 60, s % 60)
 }
 
 /// `HH:MM:SS` of an event time in the user's display time zone.
-// shortcut: no caller yet, T2 (the language and format page) switches the log and bell to it.
-#[allow(dead_code)]
 pub fn clock_in(time_ms: u64, d: &ahw_core::format::Display) -> String {
     ahw_core::format::fmt_clock(time_ms, d)
 }
@@ -229,6 +227,7 @@ pub fn StatusTab(dir: PathBuf, id: String) -> Element {
 
 #[component]
 fn Status(dir: PathBuf, id: String) -> Element {
+    let shown = crate::display::use_display();
     let ui = try_use_context::<Signal<UiState>>();
     let live_total = move |id: &str| ui.map_or(0, |u| u.peek().logs.get(id).map_or(0, |l| l.total));
     let mut view = use_signal({
@@ -474,7 +473,7 @@ fn Status(dir: PathBuf, id: String) -> Element {
                     }
                     for (i, ev) in v.log.iter().enumerate() {
                         p { key: "{v.dropped + i as u64}", class: tone(&ev.kind), "data-role": "status-line",
-                            "{clock(ev.time_ms)} {ev.job} {event_text(&ev.kind)}"
+                            "{clock_in(ev.time_ms, &shown)} {ev.job} {event_text(&ev.kind)}"
                         }
                     }
                 }
@@ -730,6 +729,30 @@ mod tests {
         };
         v.catch_up(dir, &live).unwrap();
         assert!(v.inflight.is_empty());
+    }
+
+    /// E-06: the log follows the display time zone without the window being rebuilt.
+    #[test]
+    fn e06_log_lines_show_the_display_time_zone() {
+        #[component]
+        fn Page(dir: PathBuf, offset: i32) -> Element {
+            rsx! { crate::display::At { offset_min: offset, StatusTab { dir, id: "c".to_owned() } } }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        ahw_core::events::append(tmp.path(), &ev(3_723_000, EventKind::Queued)).unwrap();
+        let at = |offset| {
+            let mut dom = VirtualDom::new_with_props(
+                Page,
+                PageProps {
+                    dir: tmp.path().to_path_buf(),
+                    offset,
+                },
+            );
+            dom.rebuild_in_place();
+            dioxus_ssr::render(&dom)
+        };
+        assert!(at(0).contains("01:02:03"));
+        assert!(at(540).contains("10:02:03") && !at(540).contains("01:02:03"));
     }
 
     #[test]
