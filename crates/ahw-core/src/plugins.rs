@@ -11,7 +11,8 @@ use std::sync::{Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 
 use crate::context::{Context, Registration};
-use crate::plugin::{self, PluginInfo};
+use crate::plugin::{self, PluginError, PluginInfo};
+use crate::retention::Remover;
 use crate::store::write_atomic;
 
 const DISABLED_KEY: &str = "plugin.disabled";
@@ -72,6 +73,7 @@ struct Inner {
 
 pub struct PluginManager {
     ctx: Context,
+    data_dir: PathBuf,
     plugins_dir: PathBuf,
     state_file: PathBuf,
     inner: Mutex<Inner>,
@@ -82,6 +84,7 @@ impl PluginManager {
     pub fn new(ctx: Context, data_dir: &Path) -> Self {
         let m = Self {
             ctx,
+            data_dir: data_dir.to_owned(),
             plugins_dir: data_dir.join("plugins"),
             state_file: data_dir.join("plugins.json"),
             inner: Mutex::new(Inner::default()),
@@ -184,6 +187,184 @@ impl PluginManager {
         Ok(())
     }
 
+    /// Copies the plugin folder `src` into `plugins/<name>` and registers it. It is tried in a
+    /// scratch folder first, so a plugin that clashes with another or does not parse leaves nothing behind.
+    /// Returns the plugin's id.
+    pub fn install_dir(&self, src: &Path) -> Result<String, InstallError> {
+        self.install_from(src, &folder(src))
+    }
+
+    /// Unpacks a `.zip` (the plugin at its root or in one folder) and installs it as [`Self::install_dir`] does.
+    /// Refuses a zip with a path that leaves the folder, over [`MAX_ZIP_ENTRIES`] entries or [`MAX_ZIP_BYTES`] unpacked.
+    pub fn install_zip(&self, file: &Path) -> Result<String, InstallError> {
+        let stem = file
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let name = dest_name(&stem)?;
+        let work = self.scratch(&format!("{name}.zip"));
+        let result = unpack(file, &work).and_then(|root| self.install_from(&root, &name));
+        let _ = fs::remove_dir_all(&work);
+        result
+    }
+
+    fn scratch(&self, name: &str) -> PathBuf {
+        self.data_dir.join("plugins.tmp").join(name)
+    }
+
+    fn install_from(&self, src: &Path, folder_name: &str) -> Result<String, InstallError> {
+        let name = dest_name(folder_name)?;
+        let dest = self.plugins_dir.join(&name);
+        if dest.exists() {
+            return Err(InstallError::Exists(name));
+        }
+        if !src.join("plugin.toml").is_file() {
+            return Err(InstallError::NoManifest(src.display().to_string()));
+        }
+        let tmp = self.scratch(&name);
+        let _ = fs::remove_dir_all(&tmp);
+        copy_dir(src, &tmp)?;
+        let tried = self.try_load(&tmp).and_then(|()| {
+            fs::create_dir_all(&self.plugins_dir)?;
+            fs::rename(&tmp, &dest)?;
+            Ok(())
+        });
+        if let Err(e) = tried {
+            let _ = fs::remove_dir_all(&tmp);
+            return Err(e);
+        }
+        // Loaded again from where it now lives: commands resolve to the final folder.
+        match plugin::load_info(&self.ctx, &dest) {
+            Ok(l) => {
+                let mut inner = self.lock();
+                inner.entries.push(Entry {
+                    info: l.info,
+                    regs: l.regs,
+                    enabled: true,
+                });
+                inner.entries.sort_by(|a, b| a.info.id.cmp(&b.info.id));
+                self.publish_disabled(&mut inner);
+                Ok(name)
+            }
+            Err(e) => {
+                let _ = fs::remove_dir_all(&dest);
+                Err(InstallError::Load(e))
+            }
+        }
+    }
+
+    /// Loads `dir` and drops it again, to see whether it parses and fits beside the others.
+    fn try_load(&self, dir: &Path) -> Result<(), InstallError> {
+        let loaded = plugin::load_info(&self.ctx, dir).map_err(InstallError::Load)?;
+        // A plugin that is switched off holds no registrations, so look at what it declares.
+        let inner = self.lock();
+        for e in inner.entries.iter().filter(|e| !e.enabled) {
+            let clash = |names: &[String], mine: &[String]| {
+                mine.iter().find(|n| names.contains(n)).cloned()
+            };
+            if let Some(n) = clash(&e.info.blocks, &loaded.info.blocks)
+                .or_else(|| clash(&e.info.tools, &loaded.info.tools))
+            {
+                return Err(InstallError::Clash {
+                    name: n,
+                    plugin: e.info.id.clone(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// How much of the workflows in `<data>/workflows` uses plugin `id`'s block types.
+    pub fn usage(&self, id: &str) -> Usage {
+        let kinds: Vec<String> = self
+            .lock()
+            .entries
+            .iter()
+            .find(|e| e.info.id == id)
+            .map(|e| e.info.blocks.clone())
+            .unwrap_or_default();
+        let mut usage = Usage::default();
+        for wf in fs::read_dir(self.data_dir.join("workflows"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let Ok(text) = fs::read_to_string(wf.path().join("workflow.json")) else {
+                continue;
+            };
+            let Ok(doc) = serde_json::from_str::<serde_json::Value>(&text) else {
+                continue;
+            };
+            let n = doc["blocks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|b| {
+                    b["kind"]
+                        .as_str()
+                        .is_some_and(|k| kinds.iter().any(|x| x == k))
+                })
+                .count();
+            if n > 0 {
+                usage.blocks += n;
+                usage
+                    .workflows
+                    .push(wf.file_name().to_string_lossy().into_owned());
+            }
+        }
+        usage.workflows.sort();
+        usage
+    }
+
+    /// Unregisters plugin `id`, moves its folder (settings included) away through `remover`, and
+    /// deletes its secret keys `plugin:<id>:<key>` through `keys`. Returns what the workflows used,
+    /// counted before the removal, so a caller that asked first can show it.
+    pub fn remove(
+        &self,
+        id: &str,
+        remover: &dyn Remover,
+        keys: &dyn Keys,
+    ) -> Result<Usage, InstallError> {
+        let usage = self.usage(id);
+        let secrets: Vec<String> = {
+            let mut inner = self.lock();
+            let at = inner
+                .entries
+                .iter()
+                .position(|e| e.info.id == id)
+                .ok_or_else(|| {
+                    InstallError::Io(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        format!("no plugin `{id}`"),
+                    ))
+                })?;
+            let gone = inner.entries.remove(at);
+            self.publish_disabled(&mut inner);
+            gone.info
+                .settings
+                .iter()
+                .filter(|s| s.kind == plugin::SettingKind::Secret)
+                .map(|s| format!("plugin:{id}:{}", s.key))
+                .collect()
+        };
+        if let Err(e) = remover.remove(&self.plugins_dir.join(id)) {
+            self.reload();
+            return Err(InstallError::Io(e));
+        }
+        for name in secrets {
+            keys.delete(&name)?;
+        }
+        let mut state = self.state();
+        if state.disabled.remove(id) {
+            write_atomic(
+                &self.state_file,
+                &serde_json::to_vec_pretty(&state).map_err(io::Error::from)?,
+            )?;
+        }
+        Ok(usage)
+    }
+
     fn publish_disabled(&self, inner: &mut Inner) {
         let mut kinds = HashMap::new();
         for e in inner.entries.iter().filter(|e| !e.enabled) {
@@ -224,4 +405,141 @@ fn folder(dir: &Path) -> String {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned()
+}
+
+/// Most entries a plugin zip may hold, and most bytes it may hold unpacked.
+pub const MAX_ZIP_ENTRIES: usize = 1000;
+pub const MAX_ZIP_BYTES: u64 = 50 << 20;
+
+/// What a plugin removal needs from the key store: delete one key by name.
+// shortcut: a one-method trait here until the key store of G5a T3 (`SecretStore`) is in `staging`; then an `impl` for it replaces test fakes.
+pub trait Keys {
+    fn delete(&self, name: &str) -> io::Result<()>;
+}
+
+/// Blocks of a plugin's types that the workflows use, and in which workflows.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub blocks: usize,
+    pub workflows: Vec<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum InstallError {
+    #[error("a plugin folder named `{0}` is already installed")]
+    Exists(String),
+    #[error("cannot use `{0}` as a plugin folder name: only a-z, 0-9, - and _ (spaces become -)")]
+    BadName(String),
+    #[error("{0} has no plugin.toml")]
+    NoManifest(String),
+    #[error("`{name}` is already provided by plugin `{plugin}`")]
+    Clash { name: String, plugin: String },
+    #[error("{0}")]
+    Load(PluginError),
+    #[error("the zip is not usable: {0}")]
+    Zip(String),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+/// The folder name a plugin gets: lower case, spaces as `-`, nothing outside `a-z 0-9 - _`.
+fn dest_name(name: &str) -> Result<String, InstallError> {
+    let n: String = name
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| if c == ' ' { '-' } else { c })
+        .collect();
+    let ok = !n.is_empty()
+        && !n.starts_with('-')
+        && n.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+    if ok {
+        Ok(n)
+    } else {
+        Err(InstallError::BadName(name.to_owned()))
+    }
+}
+
+fn copy_dir(src: &Path, dest: &Path) -> io::Result<()> {
+    fs::create_dir_all(dest)?;
+    for e in fs::read_dir(src)? {
+        let e = e?;
+        let to = dest.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            copy_dir(&e.path(), &to)?;
+        } else {
+            fs::copy(e.path(), to)?;
+        }
+    }
+    Ok(())
+}
+
+/// Unpacks `file` into `work` and returns the folder that holds `plugin.toml`: `work` itself or its one subfolder.
+fn unpack(file: &Path, work: &Path) -> Result<PathBuf, InstallError> {
+    use std::io::Read;
+    let bad = |m: String| InstallError::Zip(m);
+    let mut zip = zip::ZipArchive::new(fs::File::open(file)?).map_err(|e| bad(e.to_string()))?;
+    if zip.len() > MAX_ZIP_ENTRIES {
+        return Err(bad(format!("more than {MAX_ZIP_ENTRIES} entries")));
+    }
+    // Look at every entry before writing anything.
+    let mut total = 0u64;
+    let mut names = Vec::new();
+    for i in 0..zip.len() {
+        let f = zip.by_index(i).map_err(|e| bad(e.to_string()))?;
+        let shown = f.name().map_or_else(|e| e.to_string(), |n| n.into_owned());
+        // `enclosed_name` drops a leading `/`, so an absolute name is refused by looking at the raw one.
+        let absolute = shown.starts_with(['/', '\\']) || shown.contains(':');
+        let path = f
+            .enclosed_name()
+            .filter(|_| !absolute)
+            .filter(|p| {
+                !p.components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            })
+            .ok_or_else(|| bad(format!("`{shown}` leaves the plugin folder")))?;
+        if f.is_symlink() {
+            return Err(bad(format!("`{shown}` is a link")));
+        }
+        total += f.size();
+        names.push(path);
+    }
+    if total > MAX_ZIP_BYTES {
+        return Err(bad(format!(
+            "more than {} MB unpacked",
+            MAX_ZIP_BYTES >> 20
+        )));
+    }
+    let _ = fs::remove_dir_all(work);
+    fs::create_dir_all(work)?;
+    let mut written = 0u64;
+    for (i, path) in names.iter().enumerate() {
+        let mut f = zip.by_index(i).map_err(|e| bad(e.to_string()))?;
+        let out = work.join(path);
+        if f.is_dir() {
+            fs::create_dir_all(&out)?;
+            continue;
+        }
+        if let Some(dir) = out.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        // The declared size can lie: stop at the limit whatever the data says.
+        let mut out = fs::File::create(out)?;
+        written += io::copy(&mut (&mut f).take(MAX_ZIP_BYTES - written + 1), &mut out)?;
+        if written > MAX_ZIP_BYTES {
+            return Err(bad(format!(
+                "more than {} MB unpacked",
+                MAX_ZIP_BYTES >> 20
+            )));
+        }
+    }
+    if work.join("plugin.toml").is_file() {
+        return Ok(work.to_owned());
+    }
+    let mut subs = fs::read_dir(work)?.flatten().filter(|e| e.path().is_dir());
+    match (subs.next(), subs.next()) {
+        (Some(only), None) if only.path().join("plugin.toml").is_file() => Ok(only.path()),
+        _ => Err(InstallError::NoManifest(file.display().to_string())),
+    }
 }
