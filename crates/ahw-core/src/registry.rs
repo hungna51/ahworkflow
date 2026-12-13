@@ -108,6 +108,32 @@ pub fn register_approval(ctx: &Context) -> Result<Registration, DuplicateKind> {
     )
 }
 
+/// Registers the `ai` block type (G4 T8): one `in`, one `out`. The agent loop that runs it
+/// arrives with T10, so until then a job that reaches it fails with that reason.
+pub fn register_ai(ctx: &Context) -> Result<Registration, DuplicateKind> {
+    register(
+        ctx,
+        BlockType {
+            kind: "ai".to_owned(),
+            inputs: vec![Port::new("in", "json")],
+            outputs: vec![Port::new("out", "json")],
+            config: json!({
+                "model": null,
+                "prompt": null,
+                "skills": [],
+                "tools": [],
+                "allow_irreversible": [],
+                "max_steps": 20,
+                "timeout_s": 600,
+            })
+            .as_object()
+            .cloned()
+            .unwrap_or_default(),
+            run: Arc::new(|_| Err("the ai block has no agent loop yet".to_owned())),
+        },
+    )
+}
+
 fn builtins() -> Vec<BlockType> {
     let p = Port::new;
     [
@@ -318,6 +344,10 @@ pub enum FieldKind {
     Expr,
     /// A json object of strings, such as the environment of a tool.
     Map,
+    /// The id of a model listed in `models.json`.
+    Model,
+    /// A list of strings chosen from a set that exists elsewhere (skills, tools).
+    List,
 }
 
 /// One config entry of a block type, described well enough to build a form.
@@ -383,6 +413,10 @@ impl ConfigField {
             FieldKind::Map => value
                 .as_object()
                 .is_some_and(|m| m.values().all(Value::is_string)),
+            FieldKind::Model => value.is_string(),
+            FieldKind::List => value
+                .as_array()
+                .is_some_and(|a| a.iter().all(Value::is_string)),
             FieldKind::Choice(opts) => value.as_str().is_some_and(|s| opts.iter().any(|o| o == s)),
             FieldKind::Expr => return compile_expr(value).map(drop).map_err(|e| fail(&e)),
         };
@@ -401,7 +435,7 @@ impl BlockType {
         self.config
             .iter()
             .map(|(key, default)| {
-                let (label, help, kind) = describe(key);
+                let (label, help, kind) = describe(&self.kind, key);
                 ConfigField {
                     key: key.clone(),
                     label: label.to_owned(),
@@ -417,7 +451,49 @@ impl BlockType {
 
 // shortcut: described by key, so every type (plugins too) shares one meaning
 // per key; store fields per type once a plugin declares its own.
-fn describe(key: &str) -> (&str, &str, FieldKind) {
+fn describe<'a>(block: &str, key: &'a str) -> (&'a str, &'a str, FieldKind) {
+    if block == "ai" {
+        // Keys the `ai` block means differently from the others, or only it has.
+        match key {
+            "model" => {
+                return (
+                    "Model",
+                    "Chọn một model đã khai báo ở Cài đặt › Model và API",
+                    FieldKind::Model,
+                );
+            }
+            "prompt" => {
+                return (
+                    "Lời nhắc",
+                    "Yêu cầu gửi cho model; dùng {{in.tên-cổng}} để đưa dữ liệu của job vào",
+                    FieldKind::Text,
+                );
+            }
+            "skills" => {
+                return (
+                    "Skill",
+                    "Thư mục skill ghép vào lời nhắc hệ thống, theo thứ tự chọn",
+                    FieldKind::List,
+                );
+            }
+            "tools" => return ("Công cụ", "Công cụ model được phép gọi", FieldKind::List),
+            "allow_irreversible" => {
+                return (
+                    "Cho phép công cụ không hoàn tác",
+                    "Chỉ các công cụ liệt kê ở đây mới được chạy dù không hoàn tác được",
+                    FieldKind::List,
+                );
+            }
+            "max_steps" => {
+                return (
+                    "Số bước tối đa",
+                    "Quá số bước này khối báo lỗi",
+                    FieldKind::Number,
+                );
+            }
+            _ => {}
+        }
+    }
     let choice = |opts: &[&str]| FieldKind::Choice(opts.iter().map(|s| (*s).to_owned()).collect());
     match key {
         "files_per_job" => (
