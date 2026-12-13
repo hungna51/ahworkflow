@@ -296,7 +296,8 @@ def read(args, kind='json', meta=None, recovering=False):
             if (result.returncode and kind in FORMS and not os.environ.get('SB_GITHUB_READ_STRICT')
                     and re.search(r'Unknown JSON field|unknown flag|unknown shorthand flag|unknown command|'
                                   r'option is not supported with|cannot be used (?:together )?with|mutually exclusive|'
-                                  r'required flag|invalid argument', result.stderr, re.I)):
+                                  r'required flag|invalid argument|required when not running interactively|'
+                                  r'accepts \d+ arg|requires (?:at least|exactly) \d+ arg', result.stderr, re.I)):
                 raise ValueError(f'gh rejected the arguments ({' '.join(result.stderr.split())[:600]}); this call failed, '
                                  f'the run continues. Valid form: --kind {kind} -- {FORMS[kind]}')
             # A REST endpoint GitHub does not know (a lane guessing `contents/<dir>?ref=main` for code that lives on

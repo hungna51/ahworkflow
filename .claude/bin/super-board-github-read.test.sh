@@ -89,3 +89,23 @@ for args in (['issue', 'view', '1', '--json', 'number'], ['api', 'graphql', '-f'
     assert os.path.exists(m.halt_path()), f'a 404 on {args[:2]} must write the halt file'
 print('ok: a REST api 404 fails one call; issue view and graphql 404s still halt')
 PYEOF
+
+# Regression: `gh project item-list` with no project number or --owner answers "owner is required when not running
+# interactively" (and `accepts N arg(s)` style messages for other missing arguments). That is the caller's malformed
+# read, not an outage: it fails that call only.
+SB_GITHUB_HALT_FILE="$T/usage-halt.json" "$PY" - "$HERE" <<'PYEOF'
+import importlib.util, os, subprocess, sys
+spec = importlib.util.spec_from_file_location('ghr', sys.argv[1] + '/super-board-github-read.py')
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+os.environ['SB_GITHUB_RETRY_DELAY'] = '0'
+for text in ('owner is required when not running interactively', 'accepts 1 arg(s), received 0',
+             'requires at least 1 arg(s), only received 0', 'project number is required when not running interactively'):
+    m.subprocess.run = lambda cmd, t=text, **kw: subprocess.CompletedProcess(cmd, 1, stdout='', stderr=t)
+    try:
+        m.read(['project', 'item-list'], 'json')
+        raise SystemExit(f'FAIL: {text!r} should have raised')
+    except ValueError as e:
+        assert 'Valid form' in str(e), f'no hint in: {e}'
+    assert not os.path.exists(m.halt_path()), f'{text!r} wrote the halt file'
+print('ok: gh usage errors about missing arguments fail one call')
+PYEOF
