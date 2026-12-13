@@ -1,6 +1,6 @@
 //! Model providers (G4 plan.md §9): one small trait, [`Provider::complete`], and
 //! the `openai` kind, an OpenAI-compatible `chat/completions` endpoint (OpenAI,
-//! DeepSeek, Ollama), and the `anthropic` kind (Messages API). `cli` is T5.
+//! DeepSeek, Ollama), the `anthropic` kind (Messages API) and the `cli` kind.
 //!
 //! Field names, errors and `Retry-After`, read 2026-12-13:
 //! - OpenAI chat completions (`messages`, roles `system`/`user`/`assistant`/`tool`,
@@ -27,7 +27,11 @@
 //!   (sampling params, `document` and `citations` blocks) touch nothing sent here:
 //!   https://platform.claude.com/docs/en/api/versioning
 //!   https://platform.claude.com/docs/en/api/migration-2026-10-21
+//! - Claude Code headless (`claude -p`; prompt may be piped on stdin, 10 MB cap;
+//!   `--output-format json` puts the reply in `result`, plus `usage`):
+//!   https://code.claude.com/docs/en/headless
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -104,6 +108,8 @@ pub enum ProviderError {
     Network(String),
     #[error("trả lời của model không đọc được: {0}")]
     Invalid(String),
+    #[error("CLI model lỗi: {0}")]
+    Cli(String),
 }
 
 pub trait Provider: Send + Sync {
@@ -260,6 +266,111 @@ impl Provider for Anthropic {
     }
 }
 
+/// The `cli` kind: `endpoint` is the command line, run without a shell in the
+/// job workspace, so a cancel of that workspace (G3 `kill_under`) kills it.
+#[derive(Debug, Clone)]
+pub struct Cli {
+    command: Vec<String>,
+    workspace: PathBuf,
+}
+
+impl Cli {
+    pub fn from_def(def: &ModelDef, workspace: &Path) -> Result<Self, ProviderError> {
+        let command = split_command(&def.endpoint);
+        if command.is_empty() {
+            return Err(ProviderError::Cli("chưa khai báo dòng lệnh".into()));
+        }
+        Ok(Cli {
+            command,
+            workspace: workspace.to_owned(),
+        })
+    }
+}
+
+impl Provider for Cli {
+    /// `tools` are ignored: the CLI has its own (spec Q9).
+    fn complete(&self, req: &Request) -> Result<Response, ProviderError> {
+        let mut prompt: Vec<&str> = vec![&req.system];
+        prompt.extend(req.messages.iter().map(|m| match m {
+            Message::User(text) | Message::Assistant { text, .. } => text.as_str(),
+            Message::Tool { content, .. } => content.as_str(),
+        }));
+        prompt.retain(|p| !p.is_empty());
+        let (program, args) = self.command.split_first().expect("checked non-empty");
+        let none: [(&str, &str); 0] = [];
+        let (status, stdout, stderr) = crate::plugin::run_child(
+            program,
+            args,
+            none,
+            &self.workspace,
+            prompt.join("\n\n"),
+            req.timeout,
+        )
+        .map_err(ProviderError::Cli)?;
+        let with_stderr = |msg: String| match stderr.trim() {
+            "" => ProviderError::Cli(msg),
+            err => ProviderError::Cli(format!("{msg}\n{err}")),
+        };
+        match status {
+            Err(m) if m.starts_with("timed out") => return Err(ProviderError::Timeout),
+            Err(m) => return Err(with_stderr(m)),
+            Ok(s) if !s.success() => return Err(with_stderr(format!("`{program}` thoát với {s}"))),
+            Ok(_) => {}
+        }
+        Ok(parse_cli(&stdout))
+    }
+}
+
+/// JSON with a string `result` (as `claude -p --output-format json`) gives the
+/// text and `usage`; anything else is the reply as is, costing 0.
+fn parse_cli(stdout: &str) -> Response {
+    let v: Value = serde_json::from_str(stdout).unwrap_or(Value::Null);
+    let Some(text) = v["result"].as_str() else {
+        return Response {
+            text: stdout.trim().to_owned(),
+            ..Response::default()
+        };
+    };
+    let u = &v["usage"];
+    let n = |k: &str| u[k].as_u64().unwrap_or(0);
+    Response {
+        text: text.to_owned(),
+        tool_calls: vec![],
+        tokens_in: n("input_tokens")
+            + n("cache_creation_input_tokens")
+            + n("cache_read_input_tokens"),
+        tokens_out: n("output_tokens"),
+    }
+}
+
+/// Splits on whitespace; `"..."` keeps spaces (a Windows path). No escapes, no shell.
+fn split_command(line: &str) -> Vec<String> {
+    let (mut out, mut cur, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
+    for c in line.chars() {
+        match c {
+            // `any`: `""` is still one (empty) argument.
+            '"' => {
+                quoted = !quoted;
+                any = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if any {
+                    out.push(std::mem::take(&mut cur));
+                    any = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                any = true;
+            }
+        }
+    }
+    if any {
+        out.push(cur);
+    }
+    out
+}
+
 fn key(def: &ModelDef, env: impl Fn(&str) -> Option<String>) -> Result<String, ProviderError> {
     env(&def.key_env)
         .filter(|v| !v.is_empty())
@@ -402,4 +513,25 @@ fn parse_anthropic(text: &str) -> Result<Response, ProviderError> {
     .sum();
     r.tokens_out = u["output_tokens"].as_u64().unwrap_or(0);
     Ok(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_command;
+
+    #[test]
+    fn split_command_keeps_quoted_spaces_and_runs_no_shell() {
+        let s = |l: &str| split_command(l);
+        assert_eq!(
+            s("claude -p  --output-format json"),
+            ["claude", "-p", "--output-format", "json"]
+        );
+        assert_eq!(
+            s(r#""C:\Program Files\a.exe" -x"#),
+            [r"C:\Program Files\a.exe", "-x"]
+        );
+        assert_eq!(s(r#"a "" b"#), ["a", "", "b"]);
+        assert_eq!(s("a;b & c"), ["a;b", "&", "c"]);
+        assert!(s("   ").is_empty());
+    }
 }

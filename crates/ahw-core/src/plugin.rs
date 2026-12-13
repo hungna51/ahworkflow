@@ -2,10 +2,11 @@
 //! the plugin protocol to a child process, and the `plugin.toml` loader,
 //! which registers each declared block type with that same runner.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -91,26 +92,9 @@ pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
         .map_err(|_| format!("bad `timeout_s` {timeout_s}"))?;
 
     let started = Instant::now();
-    let mut child = Command::new(program)
-        .args(args)
-        .envs(envs)
-        .current_dir(input.workspace)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("cannot start `{program}`: {e}"))?;
-    bind_to_job(&child);
-    let live = Live::register(input.workspace);
     let request = json!({ "job": input.job, "inputs": input.inputs }).to_string();
-    let mut stdin = child.stdin.take().expect("stdin is piped");
-    // Fed on a thread so a child that never reads stdin cannot block us.
-    thread::spawn(move || stdin.write_all(request.as_bytes()));
-    let stdout = drain(child.stdout.take());
-    let stderr = drain(child.stderr.take());
-
-    let status = wait(&mut child, timeout, &live.0);
-    let (stdout, stderr) = (join(stdout), join(stderr));
+    let (status, stdout, stderr) =
+        run_child(program, args, envs, input.workspace, request, timeout)?;
     let (exit_code, mut outcome) = match &status {
         Ok(s) => (s.code(), if s.success() { "ok" } else { "exit" }),
         Err(m) if m.starts_with("timed out") => (None, "timeout"),
@@ -150,6 +134,38 @@ pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
     };
     report.write(input.workspace);
     result
+}
+
+/// Runs `program` in `workspace` with `stdin` fed and both streams read. A
+/// cancel of `workspace` ([`kill_under`]) or running past `timeout` kills it and
+/// its tree; that is the `Err` of the status. The outer `Err` is a failed start.
+#[allow(clippy::type_complexity)]
+pub(crate) fn run_child<K: AsRef<OsStr>, V: AsRef<OsStr>>(
+    program: &str,
+    args: &[String],
+    envs: impl IntoIterator<Item = (K, V)>,
+    workspace: &Path,
+    stdin: String,
+    timeout: Duration,
+) -> Result<(Result<ExitStatus, String>, String, String), String> {
+    let mut child = Command::new(program)
+        .args(args)
+        .envs(envs)
+        .current_dir(workspace)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot start `{program}`: {e}"))?;
+    bind_to_job(&child);
+    let live = Live::register(workspace);
+    let mut pipe = child.stdin.take().expect("stdin is piped");
+    // Fed on a thread so a child that never reads stdin cannot block us.
+    thread::spawn(move || pipe.write_all(stdin.as_bytes()));
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let status = wait(&mut child, timeout, &live.0);
+    Ok((status, join(stdout), join(stderr)))
 }
 
 /// File the engine reads after a run to log it; one attempt, overwritten.

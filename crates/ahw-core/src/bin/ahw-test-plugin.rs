@@ -15,6 +15,7 @@
 //!   write     write the `file` input into a file named by the `name` input, outputs = { "result": "wrote" }
 //!   tool <m>  a G4 tool: echo | fail | write-file (see `tool`)
 //!   argv ...  outputs = { "argv": <the arguments after `argv`>, "env": <$AHW_T or null> }
+//!   cli <m>   a G4 `cli` model: stdin is plain text (see `cli`)
 
 use std::io::Read;
 use std::process::ExitCode;
@@ -33,6 +34,9 @@ fn main() -> ExitCode {
     if let Err(e) = std::io::stdin().read_to_string(&mut stdin) {
         eprintln!("ahw-test-plugin: cannot read stdin: {e}");
         return ExitCode::FAILURE;
+    }
+    if args.first().map(String::as_str) == Some("cli") {
+        return cli(args.get(1).map(String::as_str), &stdin);
     }
     let request: serde_json::Value = match serde_json::from_str(&stdin) {
         Ok(v) => v,
@@ -140,6 +144,41 @@ fn main() -> ExitCode {
         .cloned()
         .unwrap_or_else(|| serde_json::json!({}));
     println!("{}", serde_json::json!({ "outputs": outputs }));
+    ExitCode::SUCCESS
+}
+
+/// A fake CLI agent; the reply echoes the prompt. `usage`: JSON shaped like
+/// `claude -p --output-format json` (`result`, `usage`). `plain`: the prompt as
+/// plain text. `fail`: stderr note, exit 1. `hang`: never return. `tree`: start
+/// an `idle` child (pid in `child.pid`), then block on it.
+fn cli(mode: Option<&str>, prompt: &str) -> ExitCode {
+    match mode.unwrap_or("plain") {
+        "usage" => println!(
+            "{}",
+            serde_json::json!({ "type": "result", "result": prompt,
+                "usage": { "input_tokens": 11, "output_tokens": 7 } })
+        ),
+        "plain" => print!("{prompt}"),
+        "fail" => {
+            eprintln!("ahw-test-plugin: planned cli failure");
+            return ExitCode::FAILURE;
+        }
+        "hang" => loop {
+            std::thread::sleep(std::time::Duration::from_secs(3600));
+        },
+        "tree" => {
+            let mut child = std::process::Command::new(std::env::current_exe().expect("own path"))
+                .arg("idle")
+                .spawn()
+                .expect("start child");
+            let _ = std::fs::write("child.pid", child.id().to_string());
+            let _ = child.wait();
+        }
+        other => {
+            eprintln!("ahw-test-plugin: unknown cli mode `{other}`");
+            return ExitCode::FAILURE;
+        }
+    }
     ExitCode::SUCCESS
 }
 
