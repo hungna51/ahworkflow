@@ -1,6 +1,6 @@
 # G5a: Plan (bước 3)
 
-Trạng thái: **chờ tech lead duyệt (bước 3)**. Làm theo `spec.md` mục G5a (phạm vi 1 đến 5, tiêu chí 1 đến 4 và 17) và các quyết định Q3, Q8, Q9, Q11, Q13 đã chốt. Đọc code tại `staging` b823b88 (2026-12-13).
+Trạng thái: **bước 3 duyệt (PO, 2026-12-13): đồng ý cả hai đề xuất ở mục 9 (Q-plan-1 múi giờ theo máy với `chrono`, Q-plan-2 dọn vào Thùng rác)**; chờ checklist (bước 4). Làm theo `spec.md` mục G5a (phạm vi 1 đến 5, tiêu chí 1 đến 4 và 17) và các quyết định Q3, Q8, Q9, Q11, Q13 đã chốt. Đọc code tại `staging` b823b88 (2026-12-13).
 
 ## Nguyên tắc
 
@@ -112,8 +112,8 @@ Test chính cần có, một dòng mỗi cái (bảng đầy đủ ở `g5a-test
 
 ## 9. Rủi ro và điều chưa chắc
 
-- **Q-plan-1. Múi giờ của máy.** Std không đọc được múi giờ cục bộ; đề xuất thêm `chrono` (tính năng `clock`) chỉ cho việc này. Thay thế: bắt buộc người dùng chọn múi giờ cố định, không theo máy. Đề xuất: **theo máy làm mặc định**, vì người dùng đổi máy hoặc đi công tác không phải chỉnh.
-- **Q-plan-2. Thùng rác hay xóa hẳn.** Đề xuất Thùng rác (khôi phục được) vì dọn dữ liệu là việc khó đảo ngược; nhược điểm là chưa giải phóng dung lượng cho tới khi người dùng đổ Thùng rác, nên trang ghi dòng nhắc. Nếu PO muốn xóa hẳn thì chuyển `trash` thành `remove_dir_all` sau xác nhận, ít code hơn nhưng không cứu được.
+- **Q-plan-1. Múi giờ của máy. Đã chốt: theo máy.** Std không đọc được múi giờ cục bộ; đề xuất thêm `chrono` (tính năng `clock`) chỉ cho việc này. Thay thế: bắt buộc người dùng chọn múi giờ cố định, không theo máy. Đề xuất: **theo máy làm mặc định**, vì người dùng đổi máy hoặc đi công tác không phải chỉnh.
+- **Q-plan-2. Thùng rác hay xóa hẳn. Đã chốt: Thùng rác.** Đề xuất Thùng rác (khôi phục được) vì dọn dữ liệu là việc khó đảo ngược; nhược điểm là chưa giải phóng dung lượng cho tới khi người dùng đổ Thùng rác, nên trang ghi dòng nhắc. Nếu PO muốn xóa hẳn thì chuyển `trash` thành `remove_dir_all` sau xác nhận, ít code hơn nhưng không cứu được.
 - **Keyring trên máy có chính sách chặn Credential Manager:** `WinStore::set` có thể lỗi; giao diện báo nguyên nhân và không lưu đâu khác (không có đường thoái ra file).
 - **`actions.jsonl` lớn dần:** không xoay file ở G5a (`// shortcut:` ghi trong code); trang chỉ đọc 500 dòng cuối. Nâng cấp khi file vượt cỡ có vấn đề.
 - **Hiển thị khóa:** nút "Hiện" lộ khóa trên màn hình; chấp nhận vì mẫu có và người dùng cần kiểm khóa đúng không; có xác nhận, tự che sau 5 giây, và không đi vào ảnh chụp tự động của test (ô khóa trong test luôn che).

@@ -45,11 +45,11 @@ Năm việc trong dòng G5 của `decisions.md` (Files, Plugin, Đơn hàng, Tr�
 ## Phạm vi
 
 ### G5a. Nền: Cài đặt, khóa bí mật, nhật ký thao tác, dọn dữ liệu
-1. **Trang Cài đặt mới** cạnh ba trang có sẵn: **Ngôn ngữ và định dạng** (múi giờ, định dạng ngày, đơn vị mm hoặc inch; *chưa* có ô chọn ngôn ngữ cho tới khi có bản dịch, không vẽ nút giả: Q9), **Lưu trữ và lưu giữ** (thư mục dữ liệu, thời gian giữ, dọn), **Trợ lý AI** (đặt chỗ cho G5d; chỉ hiện khi G5d xong, Q11).
+1. **Trang Cài đặt mới** cạnh ba trang có sẵn: **Ngôn ngữ và định dạng** (múi giờ, định dạng ngày, đơn vị mm hoặc inch; *chưa* có ô chọn ngôn ngữ cho tới khi có bản dịch, không vẽ nút giả: Q9), **Lưu trữ và lưu giữ** (hiện đường dẫn thư mục dữ liệu và nút mở, thời gian giữ, dọn; *chưa* cho đổi thư mục dữ liệu, xem "Bổ sung từ checklist"), **Trợ lý AI** (đặt chỗ cho G5d; chỉ hiện khi G5d xong, Q11).
 2. **Khóa bí mật** (Q3): ô loại "khóa bí mật" lưu vào **Windows Credential Manager**, không ghi file. Giao diện che khóa, có "Hiện" tạm thời và "Xóa". Model của G4 có thêm cách lấy khóa: nếu `key_env` có và biến đã đặt thì dùng biến (như G4); nếu không thì dùng khóa đã lưu theo mã model. Khóa không bao giờ ra `events.jsonl`, `run.log`, `settings.json`, nhật ký thao tác hay ảnh chụp.
 3. **Nhật ký thao tác chung** (`actions.jsonl` trong thư mục dữ liệu, chỉ ghi thêm): mỗi lệnh qua lớp lệnh ghi `{ thời gian, ai (user hoặc assistant), lệnh, đối tượng, kết quả }`. Việc mức hai hoàn tác được từ nhật ký. Giao diện có một trang xem (lọc theo ai và theo ngày).
 4. **Lưu giữ và dọn dữ liệu** (Q8): chọn giữ 7, 30, 90 ngày hoặc vĩnh viễn (mặc định vĩnh viễn, giống hành vi hiện tại) cho `runs/` và `workspaces/` đã xong. Có nút **Dọn ngay** hiện trước số job và dung lượng sẽ xóa và hỏi xác nhận; không bao giờ xóa dữ liệu của job còn chờ, đang chạy hoặc khối đang tạm dừng.
-5. Mọi mục đổi là có hiệu lực ngay và hoàn tác được như các trang hiện có; mục nguy hiểm (thư mục dữ liệu, khóa API, dọn) hỏi xác nhận.
+5. Mọi mục đổi là có hiệu lực ngay và hoàn tác được như các trang hiện có; mục nguy hiểm (khóa API, dọn) hỏi xác nhận.
 
 ### G5b. Plugin
 6. **Trang Plugin** (thanh trái có mục Plugin; Q2): liệt kê plugin trong `plugins/` (tên, phiên bản, mô tả, số khối, số công cụ), trạng thái bật hoặc tắt, lỗi nạp nếu có (nêu tên file và dòng).
@@ -137,3 +137,13 @@ Mỗi câu có đề xuất. **Đã chốt (PO, 2026-12-13):** Q1, Q2, Q3, Q12 t
 - **Bản nháp và gộp (mục 19):** `decisions.md` mô tả ý tưởng nhưng chưa có định dạng đối tượng thay đổi để gộp; G2 đã có đối tượng thay đổi đảo ngược, cần kiểm xem đủ cho gộp không trước khi hứa trong plan.
 - **Nén ngữ cảnh** phụ thuộc cửa sổ ngữ cảnh khai báo của từng model (G4 đã có), nhưng chưa thử với model thật dài.
 - **Kích thước:** ước tính sơ bộ G5a và G5c mỗi đợt cỡ G3, G5b cỡ G4, G5d1 cỡ G4 và G5d2 lớn hơn; sẽ chia thẻ cụ thể ở bước 5.
+
+## Bổ sung từ checklist G5a (bước 4, 2026-12-13)
+
+Sáu chỗ thiếu của `g5a-checklist.md`; PO chưa có ý khác nên áp dụng đề xuất:
+- **Đổi thư mục dữ liệu không thuộc G5a.** Trang chỉ hiện đường dẫn và nút "Mở thư mục"; việc đổi (chép hay di chuyển dữ liệu, khởi động lại) là thẻ riêng sau G5a.
+- **Xóa model xóa luôn khóa đã lưu** trong Credential Manager; hộp xác nhận nói rõ; hoàn tác khôi phục model nhưng báo "Chưa có khóa, nhập lại".
+- **Múi giờ:** ô chọn "Theo máy" (mặc định), "UTC", "UTC+07:00 (Việt Nam)", "UTC+09:00 (Nhật Bản)", cộng ô nhập lệch tay `+HH:MM` từ −12:00 đến +14:00; nhập sai thì báo lỗi, không lưu.
+- **Tuổi của job** tính từ sự kiện cuối trong `runs/<job>/events.jsonl`; job không có file này thì không dọn.
+- **Dọn khi engine đang chạy:** cho phép, chỉ dọn job đã xong và quá hạn, kiểm lại hàng đợi ngay trước khi xóa; hộp xác nhận ghi số workflow đang chạy bị quét.
+- **Không có Credential Manager hoặc bị chặn:** báo lỗi rõ, không lưu khóa ra file; người dùng dùng biến môi trường như G4.
