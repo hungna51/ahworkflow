@@ -99,6 +99,7 @@ pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot start `{program}`: {e}"))?;
+    bind_to_job(&child);
     let live = Live::register(input.workspace);
     let request = json!({ "job": input.job, "inputs": input.inputs }).to_string();
     let mut stdin = child.stdin.take().expect("stdin is piped");
@@ -277,11 +278,36 @@ fn nth_file(dir: &Path, n: &str) -> Option<Value> {
     Some(Value::String(path.to_string_lossy().into_owned()))
 }
 
-/// Ends `child` and the helpers it started. `unsafe_code` is forbidden here, so
-/// there is no Job Object: on Windows `taskkill /T` walks the tree from the live
-/// parent. `shortcut:` a helper whose parent already exited is not reached, and
-/// one left after a normal exit keeps the pipes open; switch to a Job Object
-/// (a safe crate such as `win32job`) if tools start doing that.
+/// Puts `child` in one Job Object shared by the whole process. The job kills
+/// everything in it when its last handle closes, which also happens when this
+/// process is killed, so a force-killed app leaves no tool behind. Helpers the
+/// tool starts later join the job. `shortcut:` a helper started in the instant
+/// between spawn and this call stays outside; a failure here is ignored and
+/// leaves only the `taskkill` below.
+#[cfg(windows)]
+fn bind_to_job(child: &Child) {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+    static JOB: OnceLock<Option<win32job::Job>> = OnceLock::new();
+    let job = JOB.get_or_init(|| {
+        let job = win32job::Job::create().ok()?;
+        let mut info = job.query_extended_limit_info().ok()?;
+        info.limit_kill_on_job_close();
+        job.set_extended_limit_info(&info).ok()?;
+        Some(job)
+    });
+    if let Some(job) = job {
+        let _ = job.assign_process(child.as_raw_handle() as isize);
+    }
+}
+
+#[cfg(not(windows))]
+fn bind_to_job(_: &Child) {}
+
+/// Ends `child` and the helpers it started on a cancel or timeout. On Windows
+/// `taskkill /T` walks the tree from the live parent. `shortcut:` a helper
+/// whose parent already exited is not reached, and one left after a normal
+/// exit keeps the pipes open.
 fn kill_tree(child: &mut Child) {
     #[cfg(windows)]
     let _ = Command::new("taskkill")
