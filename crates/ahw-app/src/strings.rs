@@ -152,6 +152,8 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("palette.output", "Đầu ra"),
     ("palette.approval", "Duyệt tay"),
     ("kind.approval", "Duyệt tay"),
+    ("palette.ai", "Phòng AI"),
+    ("kind.ai", "Phòng AI"),
     ("approval.label", "Chờ duyệt"),
     (
         "approval.hidden",

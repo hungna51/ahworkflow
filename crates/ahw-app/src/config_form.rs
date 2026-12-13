@@ -76,9 +76,12 @@ pub fn check(f: &ConfigField, value: Value) -> Result<Value, String> {
 /// stay a list. Empty text is `null` for a number and `""` for the rest.
 pub fn parse_text(f: &ConfigField, text: &str, list: bool) -> Result<Value, String> {
     let text = text.trim();
+    let list = list || f.kind == FieldKind::List;
     let value = if text.is_empty() {
         if f.kind == FieldKind::Number {
             Value::Null
+        } else if f.kind == FieldKind::List {
+            Value::Array(Vec::new())
         } else {
             Value::String(String::new())
         }

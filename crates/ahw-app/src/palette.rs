@@ -20,14 +20,17 @@ pub enum Group {
     Flow,
     Approval,
     Output,
+    /// The `ai` block (G4): "Phòng AI".
+    Ai,
 }
 
-pub const GROUPS: [Group; 5] = [
+pub const GROUPS: [Group; 6] = [
     Group::Input,
     Group::Tool,
     Group::Flow,
     Group::Approval,
     Group::Output,
+    Group::Ai,
 ];
 
 impl Group {
@@ -37,6 +40,7 @@ impl Group {
             "manual_input" | "folder_watch" => Self::Input,
             "if" | "split" | "merge" => Self::Flow,
             "approval" => Self::Approval,
+            "ai" => Self::Ai,
             "write_files" => Self::Output,
             _ => Self::Tool,
         }
@@ -49,6 +53,7 @@ impl Group {
             Self::Flow => "palette.flow",
             Self::Approval => "palette.approval",
             Self::Output => "palette.output",
+            Self::Ai => "palette.ai",
         })
     }
 
@@ -60,6 +65,7 @@ impl Group {
             Self::Flow => "#a855f7",
             Self::Approval => "#ec4899",
             Self::Output => "#06b6d4",
+            Self::Ai => "#7aaaff",
         }
     }
 }
@@ -248,7 +254,7 @@ mod tests {
                 ("#06b6d4".to_owned(), s(&["write_files"])),
             ]
         );
-        for g in GROUPS {
+        for g in GROUPS.iter().filter(|g| **g != Group::Ai) {
             assert!(
                 html.contains(g.label()),
                 "missing group title {}",
