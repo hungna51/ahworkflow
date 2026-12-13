@@ -108,8 +108,7 @@ pub fn register_approval(ctx: &Context) -> Result<Registration, DuplicateKind> {
     )
 }
 
-/// Registers the `ai` block type (G4 T8): one `in`, one `out`. The agent loop that runs it
-/// arrives with T10, so until then a job that reaches it fails with that reason.
+/// Registers the `ai` block type (G4 T8): one `in`, one `out`, run by the agent loop of `ai`.
 pub fn register_ai(ctx: &Context) -> Result<Registration, DuplicateKind> {
     register(
         ctx,
@@ -129,7 +128,7 @@ pub fn register_ai(ctx: &Context) -> Result<Registration, DuplicateKind> {
             .as_object()
             .cloned()
             .unwrap_or_default(),
-            run: Arc::new(|_| Err("the ai block has no agent loop yet".to_owned())),
+            run: crate::ai::runner(ctx),
         },
     )
 }

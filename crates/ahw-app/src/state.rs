@@ -58,7 +58,7 @@ pub fn close_on_escape(mut open: Signal<bool>) {
 }
 
 /// What the UI shows of the running workflow, kept current by [`UiState::apply`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct UiState {
     pub blocks: Vec<BlockStatus>,
     /// Events seen per block since the app started, by block id.
@@ -66,7 +66,7 @@ pub struct UiState {
 }
 
 /// The newest [`LOG_LINES`] events of one block, and how many came in all.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct BlockLog {
     pub total: u64,
     pub lines: VecDeque<Event>,
@@ -124,7 +124,11 @@ impl UiState {
             EventKind::ToolRun { .. }
             | EventKind::Approved { .. }
             | EventKind::Rejected { .. }
-            | EventKind::WorkflowChanged { .. } => {}
+            | EventKind::WorkflowChanged { .. }
+            | EventKind::AiCall { .. }
+            | EventKind::AiToolCall { .. }
+            | EventKind::AiToolResult { .. }
+            | EventKind::AiFinal { .. } => {}
         }
     }
 }
