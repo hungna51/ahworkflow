@@ -1,0 +1,4 @@
+{ "steps": [
+  { "tool": { "name": "read", "input": { "path": "ghi-chu.txt" } }, "tokens_in": 40, "tokens_out": 8 },
+  { "text": "Ghi chú đã đọc xong.", "tokens_in": 70, "tokens_out": 6 }
+] }

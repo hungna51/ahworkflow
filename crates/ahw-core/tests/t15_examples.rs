@@ -4,17 +4,22 @@
 //! lists, in trigger order, what that unwired output holds; `paused.json` names the
 //! block that must stop with an error. `approve.json` (G3) names an `approval` block and
 //! one decision (`approve` or `reject`) per job, in trigger order; they are made once the
-//! run has gone idle, then the run goes on.
+//! run has gone idle, then the run goes on. `model.json` (G4) is the script of a fake model
+//! the run asks instead of a real one; the tool `read` it may call echoes its arguments.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+#[path = "support/fake_model.rs"]
+mod fake_model;
 
 use serde_json::{Map, Value};
 
 fn ahw(args: &[&str], wf: &Path) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ahw"));
     cmd.arg(args[0]).arg(wf).args(&args[1..]);
+    cmd.env("AHW_DATA_DIR", wf.join("ahw-data"));
     cmd.output().unwrap()
 }
 
@@ -24,12 +29,23 @@ fn read_json(path: &Path) -> Value {
 
 /// Copies the example to a temp dir, triggers its inputs, steps until idle or
 /// stopped by an error, and returns what the run left.
-fn run_example(name: &str) -> (tempfile::TempDir, Vec<String>, bool) {
+fn run_example(
+    name: &str,
+) -> (
+    tempfile::TempDir,
+    Vec<String>,
+    bool,
+    Option<fake_model::FakeModel>,
+) {
     let src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples")
         .join(name);
     let tmp = tempfile::tempdir().unwrap();
     fs::copy(src.join("workflow.json"), tmp.path().join("workflow.json")).unwrap();
+    let fake = src
+        .join("model.json")
+        .exists()
+        .then(|| fake_ai(&src, tmp.path()));
     let valid = ahw(&["validate"], tmp.path());
     assert!(
         valid.status.success(),
@@ -66,7 +82,41 @@ fn run_example(name: &str) -> (tempfile::TempDir, Vec<String>, bool) {
             }
         }
     }
-    (tmp, jobs, stopped)
+    (tmp, jobs, stopped, fake)
+}
+
+/// Starts the fake model of an `ai` example and declares it, as model `fake`, together with
+/// the tool `read` (echoes its arguments), in the data folder the `ahw` commands use.
+fn fake_ai(src: &Path, wf: &Path) -> fake_model::FakeModel {
+    let fake = fake_model::FakeModel::from_file(&src.join("model.json"));
+    let data = wf.join("ahw-data");
+    let add = Command::new(env!("CARGO_BIN_EXE_ahw"))
+        .env("AHW_DATA_DIR", &data)
+        .args([
+            "model",
+            "add",
+            "fake",
+            "Fake",
+            "openai",
+            "gpt-fake",
+            "--endpoint",
+        ])
+        .arg(format!("{}/v1", fake.url))
+        .output()
+        .unwrap();
+    assert!(
+        add.status.success(),
+        "{}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+    let exe = env!("CARGO_BIN_EXE_ahw-test-plugin").replace('\\', "/");
+    let plugin = data.join("plugins/read");
+    fs::create_dir_all(&plugin).unwrap();
+    let toml = format!(
+        "[[tool]]\nname = \"read\"\ndescription = \"echoes\"\nlevel = \"read\"\ncommand = [\"{exe}\", \"tool\", \"echo\"]\n"
+    );
+    fs::write(plugin.join("plugin.toml"), toml).unwrap();
+    fake
 }
 
 /// Every unwired output holding a value, as `<block>.<port>` to the values in job order.
@@ -119,10 +169,10 @@ fn t15_02_examples_run_to_their_expected_results() {
         .filter(|n| root.join(n).join("workflow.json").exists())
         .collect();
     names.sort();
-    assert_eq!(names.len(), 6, "{names:?}");
+    assert_eq!(names.len(), 7, "{names:?}");
 
     for name in names {
-        let (tmp, jobs, stopped) = run_example(&name);
+        let (tmp, jobs, stopped, fake) = run_example(&name);
         let expected = root.join(&name).join("expected");
         let paused = expected.join("paused.json");
         assert_eq!(stopped, paused.exists(), "{name}: stopped by an error?");
@@ -140,6 +190,13 @@ fn t15_02_examples_run_to_their_expected_results() {
             }
         }
         assert_eq!(unwired(tmp.path(), &jobs), want, "{name}");
+        if let Some(fake) = fake {
+            // The model was asked twice (the tool call, then the answer) and the tool result
+            // went back to it.
+            let asked = fake.requests();
+            assert_eq!(asked.len(), 2, "{name}");
+            assert!(asked[1].body.to_string().contains("ghi-chu.txt"), "{name}");
+        }
         for job in &jobs {
             assert!(
                 ahw(&["job", job], tmp.path()).status.success(),
