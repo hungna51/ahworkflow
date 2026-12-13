@@ -155,7 +155,7 @@ pub fn Shell(
                     "aria-label": t("app.title"),
                     "data-role": "logo",
                     svg {
-                        class: "h-7 w-7 shrink-0",
+                        class: "h-5 w-5 shrink-0",
                         view_box: "50 185 600 655",
                         fill: "none",
                         stroke: "currentColor",
