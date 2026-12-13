@@ -157,20 +157,20 @@ pub fn Shell(
                     svg {
                         class: "h-5 w-5 shrink-0",
                         view_box: "50 185 600 655",
-                        fill: "none",
+                        fill: "currentColor",
                         stroke: "currentColor",
                         stroke_width: "36",
                         stroke_linecap: "round",
                         stroke_linejoin: "round",
                         "aria-hidden": "true",
-                        rect { x: "280", y: "215", width: "110", height: "110", rx: "26" }
-                        rect { x: "510", y: "215", width: "110", height: "110", rx: "26" }
-                        rect { x: "185", y: "460", width: "100", height: "100", rx: "26" }
-                        rect { x: "510", y: "460", width: "110", height: "110", rx: "26" }
-                        rect { x: "80", y: "700", width: "110", height: "110", rx: "26" }
-                        rect { x: "290", y: "700", width: "100", height: "110", rx: "26" }
-                        rect { x: "510", y: "700", width: "110", height: "110", rx: "26" }
-                        path { d: "M335 325V700M565 325V700M290 510H510M300 330l-55 125M215 565l-70 135" }
+                        rect { x: "280", y: "215", width: "110", height: "110", rx: "26", stroke: "none" }
+                        rect { x: "510", y: "215", width: "110", height: "110", rx: "26", stroke: "none" }
+                        rect { x: "185", y: "460", width: "100", height: "100", rx: "26", stroke: "none" }
+                        rect { x: "510", y: "460", width: "110", height: "110", rx: "26", stroke: "none" }
+                        rect { x: "80", y: "700", width: "110", height: "110", rx: "26", stroke: "none" }
+                        rect { x: "290", y: "700", width: "100", height: "110", rx: "26", stroke: "none" }
+                        rect { x: "510", y: "700", width: "110", height: "110", rx: "26", stroke: "none" }
+                        path { fill: "none", d: "M335 325V700M565 325V700M290 510H510M300 330l-55 125M215 565l-70 135" }
                     }
                     div { class: "flex min-w-0 items-center gap-2",
                         span { class: "truncate text-sm font-semibold", {t("app.title")} }
