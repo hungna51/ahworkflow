@@ -16,6 +16,7 @@ pub mod history;
 pub mod host;
 pub mod model;
 pub mod plugin;
+pub mod plugin_tab;
 pub mod plugins;
 pub mod registry;
 pub mod report;
