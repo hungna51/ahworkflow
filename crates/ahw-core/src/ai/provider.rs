@@ -1,6 +1,6 @@
 //! Model providers (G4 plan.md §9): one small trait, [`Provider::complete`], and
 //! the `openai` kind, an OpenAI-compatible `chat/completions` endpoint (OpenAI,
-//! DeepSeek, Ollama). `anthropic` and `cli` are T4 and T5.
+//! DeepSeek, Ollama), and the `anthropic` kind (Messages API). `cli` is T5.
 //!
 //! Field names, errors and `Retry-After`, read 2026-12-13:
 //! - OpenAI chat completions (`messages`, roles `system`/`user`/`assistant`/`tool`,
@@ -15,6 +15,18 @@
 //!   https://api-docs.deepseek.com/quick_start/error_codes
 //! - Ollama OpenAI compatibility (`http://localhost:11434/v1/`, no key needed
 //!   locally, tools supported): https://docs.ollama.com/api/openai-compatibility
+//! - Anthropic Messages (`POST /v1/messages`, `x-api-key`, `max_tokens` required,
+//!   `system` string, `tools[]{name,description,input_schema}`, assistant
+//!   `tool_use{id,name,input}` blocks, user `tool_result{tool_use_id,content}`
+//!   blocks, `usage{input_tokens,output_tokens}` plus cache counts in the total):
+//!   https://platform.claude.com/docs/en/api/messages
+//! - Anthropic errors (`{"type":"error","error":{"type","message"}}`; 429
+//!   `rate_limit_error` may carry `retry-after`, a spend-cap 429 has none; 529
+//!   `overloaded_error`): https://platform.claude.com/docs/en/api/errors
+//! - `anthropic-version` header, current `2026-10-21`; its breaking changes
+//!   (sampling params, `document` and `citations` blocks) touch nothing sent here:
+//!   https://platform.claude.com/docs/en/api/versioning
+//!   https://platform.claude.com/docs/en/api/migration-2026-10-21
 
 use std::time::{Duration, Instant};
 
@@ -24,6 +36,11 @@ use crate::ai::models::ModelDef;
 
 /// Longest single wait on a `Retry-After` (plan.md §9).
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+
+const ANTHROPIC_VERSION: &str = "2026-10-21";
+// shortcut: one fixed reply cap for every Anthropic model; add a per-model field
+// to `ModelDef` if a model needs longer replies.
+const ANTHROPIC_MAX_TOKENS: u64 = 8192;
 
 /// One call to a model: the whole conversation so far.
 #[derive(Debug, Clone)]
@@ -110,11 +127,7 @@ impl OpenAi {
         let key = if def.key_env.is_empty() {
             None
         } else {
-            Some(
-                env(&def.key_env)
-                    .filter(|v| !v.is_empty())
-                    .ok_or_else(|| ProviderError::MissingKey(def.key_env.clone()))?,
-            )
+            Some(key(def, env)?)
         };
         Ok(OpenAi {
             model_id: def.model_id.clone(),
@@ -164,26 +177,122 @@ impl OpenAi {
 
 impl Provider for OpenAi {
     fn complete(&self, req: &Request) -> Result<Response, ProviderError> {
-        let body = self.body(req).to_string();
-        let deadline = Instant::now() + req.timeout;
-        loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(ProviderError::Timeout);
-            }
-            let (status, retry_after, text) = post(&self.url, self.key.as_deref(), &body, left)?;
-            match status {
-                200..=299 => return parse(&text),
-                // A 429 waits inside the same attempt; no Retry-After, or one past the
-                // deadline, falls through to the block's retry.
-                429 => match retry_after {
-                    Some(wait) if Instant::now() + wait.min(MAX_RETRY_AFTER) < deadline => {
-                        std::thread::sleep(wait.min(MAX_RETRY_AFTER));
+        let auth = self.key.as_ref().map(|k| format!("Bearer {k}"));
+        let headers: Vec<(&str, &str)> =
+            auth.iter().map(|a| ("authorization", a.as_str())).collect();
+        let text = send(&self.url, &headers, &self.body(req), req.timeout)?;
+        parse(&text)
+    }
+}
+
+/// The `anthropic` kind. No `Debug`: it holds the key.
+#[derive(Clone)]
+pub struct Anthropic {
+    model_id: String,
+    url: String,
+    key: String,
+}
+
+impl Anthropic {
+    /// `env` reads the key variable; the Messages API always needs one.
+    pub fn from_def(
+        def: &ModelDef,
+        env: impl Fn(&str) -> Option<String>,
+    ) -> Result<Self, ProviderError> {
+        Ok(Anthropic {
+            model_id: def.model_id.clone(),
+            url: format!("{}/v1/messages", def.endpoint.trim_end_matches('/')),
+            key: key(def, env)?,
+        })
+    }
+
+    fn body(&self, req: &Request) -> Value {
+        let mut messages: Vec<Value> = Vec::with_capacity(req.messages.len());
+        for m in &req.messages {
+            match m {
+                Message::User(text) => messages.push(json!({ "role": "user", "content": text })),
+                Message::Assistant { text, tool_calls } => {
+                    let mut content: Vec<Value> = Vec::new();
+                    if !text.is_empty() || tool_calls.is_empty() {
+                        content.push(json!({ "type": "text", "text": text }));
                     }
-                    _ => return Err(status_error(status, &text)),
-                },
-                _ => return Err(status_error(status, &text)),
+                    content.extend(tool_calls.iter().map(|c| {
+                        json!({ "type": "tool_use", "id": c.id, "name": c.name, "input": c.input })
+                    }));
+                    messages.push(json!({ "role": "assistant", "content": content }));
+                }
+                Message::Tool { id, content } => {
+                    let block =
+                        json!({ "type": "tool_result", "tool_use_id": id, "content": content });
+                    // All results of one turn go in one user message: roles alternate.
+                    match messages.last_mut() {
+                        Some(last) if last["role"] == "user" && last["content"].is_array() => {
+                            last["content"].as_array_mut().expect("checked").push(block);
+                        }
+                        _ => messages.push(json!({ "role": "user", "content": [block] })),
+                    }
+                }
             }
+        }
+        let mut body = json!({ "model": self.model_id, "max_tokens": ANTHROPIC_MAX_TOKENS, "messages": messages });
+        if !req.system.is_empty() {
+            body["system"] = json!(req.system);
+        }
+        if !req.tools.is_empty() {
+            body["tools"] = req
+                .tools
+                .iter()
+                .map(|t| json!({ "name": t.name, "description": t.description, "input_schema": t.input_schema }))
+                .collect();
+        }
+        body
+    }
+}
+
+impl Provider for Anthropic {
+    fn complete(&self, req: &Request) -> Result<Response, ProviderError> {
+        let headers = [
+            ("x-api-key", self.key.as_str()),
+            ("anthropic-version", ANTHROPIC_VERSION),
+        ];
+        let text = send(&self.url, &headers, &self.body(req), req.timeout)?;
+        parse_anthropic(&text)
+    }
+}
+
+fn key(def: &ModelDef, env: impl Fn(&str) -> Option<String>) -> Result<String, ProviderError> {
+    env(&def.key_env)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| ProviderError::MissingKey(def.key_env.clone()))
+}
+
+/// POST `body`, waiting on 429 `Retry-After` inside the same attempt; returns the
+/// 2xx body.
+fn send(
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &Value,
+    timeout: Duration,
+) -> Result<String, ProviderError> {
+    let body = body.to_string();
+    let deadline = Instant::now() + timeout;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(ProviderError::Timeout);
+        }
+        let (status, retry_after, text) = post(url, headers, &body, left)?;
+        match status {
+            200..=299 => return Ok(text),
+            // A 429 waits inside the same attempt; no Retry-After, or one past the
+            // deadline, falls through to the block's retry.
+            429 => match retry_after {
+                Some(wait) if Instant::now() + wait.min(MAX_RETRY_AFTER) < deadline => {
+                    std::thread::sleep(wait.min(MAX_RETRY_AFTER));
+                }
+                _ => return Err(status_error(status, &text)),
+            },
+            _ => return Err(status_error(status, &text)),
         }
     }
 }
@@ -191,7 +300,7 @@ impl Provider for OpenAi {
 /// Status, `Retry-After` (seconds), body.
 fn post(
     url: &str,
-    key: Option<&str>,
+    headers: &[(&str, &str)],
     body: &str,
     timeout: Duration,
 ) -> Result<(u16, Option<Duration>, String), ProviderError> {
@@ -201,8 +310,8 @@ fn post(
         .build()
         .into();
     let mut call = agent.post(url).header("content-type", "application/json");
-    if let Some(key) = key {
-        call = call.header("authorization", format!("Bearer {key}"));
+    for (k, v) in headers {
+        call = call.header(*k, *v);
     }
     let mut resp = call.send(body).map_err(net_error)?;
     let retry_after = resp
@@ -263,4 +372,34 @@ fn parse(text: &str) -> Result<Response, ProviderError> {
         tokens_in: v["usage"]["prompt_tokens"].as_u64().unwrap_or(0),
         tokens_out: v["usage"]["completion_tokens"].as_u64().unwrap_or(0),
     })
+}
+
+fn parse_anthropic(text: &str) -> Result<Response, ProviderError> {
+    let v: Value = serde_json::from_str(text).map_err(|e| ProviderError::Invalid(e.to_string()))?;
+    let Some(blocks) = v["content"].as_array() else {
+        return Err(ProviderError::Invalid("không có `content`".into()));
+    };
+    let mut r = Response::default();
+    for b in blocks {
+        match b["type"].as_str() {
+            Some("text") => r.text.push_str(b["text"].as_str().unwrap_or_default()),
+            Some("tool_use") => r.tool_calls.push(ToolCall {
+                id: b["id"].as_str().unwrap_or_default().to_owned(),
+                name: b["name"].as_str().unwrap_or_default().to_owned(),
+                input: b["input"].clone(),
+            }),
+            _ => {}
+        }
+    }
+    let u = &v["usage"];
+    r.tokens_in = [
+        "input_tokens",
+        "cache_creation_input_tokens",
+        "cache_read_input_tokens",
+    ]
+    .iter()
+    .filter_map(|k| u[*k].as_u64())
+    .sum();
+    r.tokens_out = u["output_tokens"].as_u64().unwrap_or(0);
+    Ok(r)
 }
