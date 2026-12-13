@@ -9,6 +9,7 @@ use ahw_core::context::Context;
 use ahw_core::settings::{Settings, SettingsStore, Theme};
 use dioxus::prelude::*;
 
+use crate::accent_picker::AccentPicker;
 use crate::models_page::{ModelAction, ModelsController, ModelsPage, ModelsView};
 use crate::strings::t;
 
@@ -22,13 +23,49 @@ pub const ACCENTS: [(&str, &str, &str); 5] = [
     ("pink", "#f9a8d4", "#be185d"),
 ];
 
+/// `#rrggbb` (the `#` may be left out, any case) as bytes.
+pub fn parse_hex(text: &str) -> Option<[u8; 3]> {
+    let h = text.trim().trim_start_matches('#');
+    if h.len() != 6 || !h.is_ascii() {
+        return None;
+    }
+    let b = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
+    Some([b(0)?, b(2)?, b(4)?])
+}
+
+pub fn hex_of([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// A palette name or a free `#rrggbb` colour.
 pub fn accent_ok(name: &str) -> bool {
-    ACCENTS.iter().any(|(n, ..)| *n == name)
+    ACCENTS.iter().any(|(n, ..)| *n == name) || (name.starts_with('#') && parse_hex(name).is_some())
+}
+
+/// The colour `accent` shows as on `theme`; blue for anything unknown.
+pub fn accent_rgb(theme: Theme, accent: &str) -> [u8; 3] {
+    let named = ACCENTS
+        .iter()
+        .find(|(n, ..)| *n == accent)
+        .or(Some(&ACCENTS[0]));
+    parse_hex(accent)
+        .filter(|_| accent.starts_with('#'))
+        .or_else(|| named.and_then(|(_, d, l)| parse_hex(if theme == Theme::Dark { d } else { l })))
+        .unwrap_or([0x7a, 0xaa, 0xff])
 }
 
 /// Inline style setting `--accent-c` for `accent`; empty for a name outside
 /// the palette, so the stylesheet's default (blue) stays.
 pub fn accent_style(theme: Theme, accent: &str) -> String {
+    if accent.starts_with('#') {
+        return parse_hex(accent).map_or_else(String::new, |c| {
+            format!(
+                "--accent-c: {}; --accent-fg: {}",
+                hex_of(c),
+                crate::accent_picker::fg_on(c)
+            )
+        });
+    }
     ACCENTS
         .iter()
         .find(|(n, ..)| *n == accent)
@@ -39,7 +76,7 @@ pub fn accent_style(theme: Theme, accent: &str) -> String {
         .unwrap_or_default()
 }
 
-fn accent_label(name: &str) -> &'static str {
+pub(crate) fn accent_label(name: &str) -> &'static str {
     match name {
         "teal" => t("accent.teal"),
         "indigo" => t("accent.indigo"),
@@ -111,6 +148,8 @@ fn report(result: io::Result<()>) {
 pub enum Edit {
     Theme(Theme),
     Accent(&'static str),
+    /// A free colour from the picker, stored as `#rrggbb`.
+    Custom([u8; 3]),
     Grid(bool),
 }
 
@@ -119,6 +158,7 @@ impl Edit {
         match self {
             Edit::Theme(th) => s.theme = th,
             Edit::Accent(name) => s.accent = name.to_owned(),
+            Edit::Custom(c) => s.accent = hex_of(c),
             Edit::Grid(on) => s.grid = on,
         }
     }
@@ -320,24 +360,7 @@ fn AppearancePage(settings: Settings, on_change: EventHandler<Edit>) -> Element 
                 }
             }
         }
-        fieldset { "data-role": "accent",
-            legend { class: "mb-2 text-[var(--text-muted)]", {t("settings.accent")} }
-            div { class: "flex gap-2",
-                for (name, dark, light) in ACCENTS {
-                    button {
-                        key: "{name}",
-                        class: "h-8 w-8 rounded-full border-2 border-transparent aria-pressed:border-[var(--text)]",
-                        r#type: "button",
-                        title: accent_label(name),
-                        "aria-label": accent_label(name),
-                        "aria-pressed": if settings.accent == name { "true" } else { "false" },
-                        "data-role": "accent-{name}",
-                        style: if settings.theme == Theme::Dark { "background-color: {dark}" } else { "background-color: {light}" },
-                        onclick: move |_| on_change.call(Edit::Accent(name)),
-                    }
-                }
-            }
-        }
+        AccentPicker { accent: settings.accent.clone(), theme: settings.theme, on_change }
         label { class: "flex items-center gap-2", "data-role": "grid",
             input {
                 r#type: "checkbox",
@@ -1093,5 +1116,47 @@ mod tests {
             );
             assert!(svg.contains("group-aria-pressed:rotate-0"), "{role}: {svg}");
         }
+    }
+
+    #[test]
+    fn ac01_picker_takes_free_hex_colours() {
+        assert_eq!(parse_hex("#FF5a5F"), Some([255, 90, 95]));
+        assert_eq!(parse_hex("16c784"), Some([22, 199, 132]));
+        for bad in ["", "#fff", "#12345g", "#1234567", "é12345"] {
+            assert_eq!(parse_hex(bad), None, "{bad:?}");
+        }
+        assert!(accent_ok("#2f80ed") && !accent_ok("2f80ed") && !accent_ok("#2f80e"));
+        let st = accent_style(Theme::Dark, "#ffb020");
+        assert!(st.starts_with("--accent-c: #ffb020") && st.contains("--accent-fg: #0f1115"));
+        assert_eq!(accent_style(Theme::Dark, "#zzz"), "");
+        assert_eq!(accent_rgb(Theme::Light, "pink"), [0xbe, 0x18, 0x5d]);
+        assert_eq!(accent_rgb(Theme::Light, "#010203"), [1, 2, 3]);
+        assert_eq!(accent_rgb(Theme::Dark, "neon"), [0x7a, 0xaa, 0xff]);
+
+        let (dir, store) = store();
+        let mut history = History::default();
+        history
+            .change(&store, &edited(&store, Edit::Custom([255, 90, 95])))
+            .unwrap();
+        assert_eq!(on_disk(&dir).accent, "#ff5a5f");
+        history.undo(&store).unwrap();
+        assert_eq!(on_disk(&dir).accent, "blue");
+    }
+
+    #[test]
+    fn ac02_page_shows_field_hue_hex_preview_and_swatches() {
+        let h = html(Page::Appearance);
+        for role in [
+            "picker-field",
+            "picker-hue",
+            "picker-hex",
+            "picker-preview",
+            "accent-blue",
+            "accent-pink",
+        ] {
+            tag(&h, role);
+        }
+        assert_eq!(h.matches("role=\"slider\"").count(), 2);
+        assert!(h.contains("aria-label=\"Mã màu HEX\""));
     }
 }
