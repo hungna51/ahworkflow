@@ -429,4 +429,143 @@ mod tests {
             "a wire names both ends: {wires:?}"
         );
     }
+
+    // G4 T17, A-26 (docs/specs/G4-phong-ai-model/tests.md): the new controls of G4.
+
+    /// Index of the first element with `data-role="<role>"`, and its tag name.
+    fn element(h: &str, role: &str) -> (usize, String) {
+        let at = h
+            .find(&format!("data-role=\"{role}\""))
+            .unwrap_or_else(|| panic!("{role} missing: {h}"));
+        let open = h[..at].rfind('<').unwrap();
+        let name = h[open + 1..]
+            .chars()
+            .take_while(char::is_ascii_alphabetic)
+            .collect();
+        (at, name)
+    }
+
+    /// Named, no positive tabindex, every role a native control (so Tab and Enter reach it),
+    /// and the roles appear in `order` in the DOM, which is the Tab order.
+    fn assert_keyboard_reachable(h: &str, order: &[&str]) {
+        assert_controls_named(h);
+        assert!(
+            !h.contains("tabindex=\"1") && !h.contains("tabindex=\"2"),
+            "a positive tabindex"
+        );
+        let mut last = 0;
+        for role in order {
+            let (at, tag) = element(h, role);
+            assert!(
+                matches!(tag.as_str(), "button" | "input" | "select"),
+                "{role} is a <{tag}>, not usable from the keyboard"
+            );
+            assert!(at > last, "{role} is out of reading order");
+            last = at;
+        }
+    }
+
+    #[test]
+    fn a26_01_the_view_tab_row_is_named_and_comes_before_the_board() {
+        let (_root, h) = main_frame();
+        let (row, _) = element(&h, "view-tabs");
+        let tag = &h[h[..row].rfind('<').unwrap()..tag_end(&h, row)];
+        assert!(
+            attr(tag, "aria-label").is_some_and(|v| !v.trim().is_empty()),
+            "{tag}"
+        );
+        assert_keyboard_reachable(&h, &["tab", "view-tab"]);
+        assert!(element(&h, "view-tab").0 < element(&h, "frame-toolbar").0);
+    }
+
+    #[component]
+    fn CostFrame(view: crate::model_cost::CostView) -> Element {
+        rsx! { crate::model_cost::CostTab { view, on_action: |_| {} } }
+    }
+
+    #[test]
+    fn a26_02_model_cards_assign_buttons_and_the_jobs_box_are_named_and_in_order() {
+        use ahw_core::ai::models::{ModelEdit, Models, blank};
+        let root = tempfile::tempdir().unwrap();
+        let wf = root.path().join("wf");
+        std::fs::create_dir_all(&wf).unwrap();
+        std::fs::write(
+            wf.join("workflow.json"),
+            r#"{"schema_version":1,"blocks":[
+                {"id":"b","kind":"ai","title":"Tóm tắt","config":{"model":"m1"}},
+                {"id":"c","kind":"ai","config":{"model":null}}],"wires":[]}"#,
+        )
+        .unwrap();
+        let models = Models::open(root.path().join("models.json"));
+        let mut def = blank();
+        (def.id, def.name, def.model_id) = ("m1".into(), "Model Một".into(), "m1-x".into());
+        models.apply(ModelEdit::Insert { index: 0, def }).unwrap();
+        let c = crate::model_cost::CostController::new(wf, models, Context::new());
+
+        let mut dom = VirtualDom::new_with_props(
+            CostFrame,
+            CostFrameProps {
+                view: c.view.clone(),
+            },
+        );
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert!(h.contains("data-role=\"cost-model\""), "{h}");
+        assert_keyboard_reachable(
+            &h,
+            &[
+                "cost-target",
+                "assign-all",
+                "cost-undo",
+                "cost-block",
+                "cost-range",
+                "cost-jobs",
+                "override-in",
+                "override-out",
+            ],
+        );
+    }
+
+    #[component]
+    fn ModelsFrame(view: crate::models_page::ModelsView) -> Element {
+        rsx! {
+            crate::settings::SettingsFrame {
+                settings: ahw_core::settings::Settings::default(),
+                page: crate::settings::Page::Models,
+                can_undo: false,
+                models: view,
+                on_select: |_| {},
+                on_change: |_| {},
+                on_undo: |_| {},
+                on_back: |_| {},
+            }
+        }
+    }
+
+    #[test]
+    fn a26_03_the_model_and_api_page_is_named_and_in_order() {
+        let mut m = ahw_core::ai::models::blank();
+        (m.id, m.name) = ("m1".into(), "Model Một".into());
+        let view = crate::models_page::ModelsView {
+            models: vec![m],
+            editing: Some("m1".into()),
+            ..Default::default()
+        };
+        let mut dom = VirtualDom::new_with_props(ModelsFrame, ModelsFrameProps { view });
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert!(h.contains("data-role=\"model-edit-form\""), "{h}");
+        assert_keyboard_reachable(
+            &h,
+            &[
+                "settings-back",
+                "settings-nav",
+                "settings-undo",
+                "model-new",
+                "model-test",
+                "model-edit",
+                "model-remove",
+            ],
+        );
+    }
 }
