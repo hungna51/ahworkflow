@@ -5,12 +5,14 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use ahw_core::ai::models::{ModelDef, ModelKind, Models};
+use ahw_core::ai::models::{self, ModelDef, ModelKind, Models};
+use ahw_core::ai::{limits, skill};
 use ahw_core::command::{Editor, add_model, list_models, remove_model};
 use ahw_core::context::Context;
-use ahw_core::engine::{Actor, Engine};
+use ahw_core::engine::{Actor, Engine, EngineError};
 use ahw_core::model::Workflow;
 use ahw_core::types::PortTypes;
+use ahw_core::{plugin, registry};
 
 const USAGE: &str = "usage:
   ahw validate <workflow>
@@ -58,20 +60,20 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
                 println!("ok: {wf}");
             })
             .map_err(|e| e.to_string()),
-        [cmd, wf] if cmd == "step" => Engine::open(Path::new(wf))
+        [cmd, wf] if cmd == "step" => open_engine(Path::new(wf))
             .and_then(|e| e.step())
             .map(|n| println!("stepped {n} block(s)"))
             .map_err(|e| e.to_string()),
         [cmd, wf] if cmd == "run" => run_forever(Path::new(wf)),
-        [cmd, wf, block] if cmd == "pause" => Engine::open(Path::new(wf))
+        [cmd, wf, block] if cmd == "pause" => open_engine(Path::new(wf))
             .and_then(|e| e.pause(block))
             .map(|()| println!("paused: {block}"))
             .map_err(|e| e.to_string()),
-        [cmd, wf, block] if cmd == "resume" => Engine::open(Path::new(wf))
+        [cmd, wf, block] if cmd == "resume" => open_engine(Path::new(wf))
             .and_then(|e| e.resume(block))
             .map(|()| println!("resumed: {block}"))
             .map_err(|e| e.to_string()),
-        [cmd, wf] if cmd == "pending" => Engine::open(Path::new(wf))
+        [cmd, wf] if cmd == "pending" => open_engine(Path::new(wf))
             .and_then(|e| e.pending())
             .map(|list| {
                 for p in list {
@@ -79,7 +81,7 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
                 }
             })
             .map_err(|e| e.to_string()),
-        [cmd, wf, block, job] if cmd == "approve" => Engine::open(Path::new(wf))
+        [cmd, wf, block, job] if cmd == "approve" => open_engine(Path::new(wf))
             .and_then(|e| e.approve(block, job, Actor::User))
             .map(|()| println!("approved: {job}"))
             .map_err(|e| e.to_string()),
@@ -89,12 +91,12 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
                 [flag, text] if flag == "--reason" => Some(text.as_str()),
                 _ => return None,
             };
-            Engine::open(Path::new(wf))
+            open_engine(Path::new(wf))
                 .and_then(|e| e.reject(block, job, Actor::User, reason))
                 .map(|()| println!("rejected: {job}"))
                 .map_err(|e| e.to_string())
         }
-        [cmd, wf, job] if cmd == "cancel" => Engine::open(Path::new(wf))
+        [cmd, wf, job] if cmd == "cancel" => open_engine(Path::new(wf))
             .and_then(|e| e.cancel(job))
             .map(|n| println!("cancelled: {job} ({n})"))
             .map_err(|e| e.to_string()),
@@ -115,7 +117,7 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
                 };
                 *slot = Some(opts.next()?.as_str());
             }
-            Engine::open(Path::new(wf))
+            open_engine(Path::new(wf))
                 .and_then(|e| e.trigger(block, text, file.map(Path::new)))
                 .map(|job| println!("{job}"))
                 .map_err(|e| e.to_string())
@@ -141,6 +143,25 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
         [cmd, wf, block, model] if cmd == "assign" => assign(Path::new(wf), block, model),
         _ => return None,
     })
+}
+
+/// The engine of `wf` with every block type the app has: the built-in ones, `approval`, `ai`
+/// (with its models, skills and parallel limits from `$AHW_DATA_DIR`) and the plugins there.
+fn open_engine(wf: &Path) -> Result<Engine, EngineError> {
+    let data = data_dir();
+    let ctx = Context::new();
+    let mut regs = registry::register_builtins(&ctx)?;
+    regs.push(registry::register_approval(&ctx)?);
+    regs.push(registry::register_ai(&ctx)?);
+    regs.push(limits::provide(&ctx));
+    regs.push(skill::provide(&ctx, &data.join("skills")));
+    regs.push(models::provide(&ctx, &data.join("models.json")));
+    let plugins = data.join("plugins");
+    if plugins.is_dir() {
+        let loaded = plugin::load_dir(&ctx, &plugins);
+        regs.extend(loaded.map_err(|e| std::io::Error::other(e.to_string()))?);
+    }
+    Ok(Engine::new(wf, ctx)?.keeping(regs))
 }
 
 /// `$AHW_DATA_DIR`, else `<home>/AHWorkflow` like the app.
@@ -240,7 +261,7 @@ fn assign(wf: &Path, block: &str, model: &str) -> Result<(), String> {
 
 /// Runs the engine until the process is killed; the next start recovers.
 fn run_forever(wf: &Path) -> Result<(), String> {
-    let engine = Engine::open(wf).map_err(|e| e.to_string())?;
+    let engine = open_engine(wf).map_err(|e| e.to_string())?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
