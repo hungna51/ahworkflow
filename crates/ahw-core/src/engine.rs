@@ -587,8 +587,8 @@ impl Engine {
             block: b.id.clone(),
             message,
         };
-        let ty = registry::get(&self.ctx, &b.kind)
-            .ok_or_else(|| fail(format!("unknown block type `{}`", b.kind)))?;
+        let ty =
+            registry::get(&self.ctx, &b.kind).ok_or_else(|| fail(self.missing_type(&b.kind)))?;
         let ws = self.workspace(&b.id, job);
         fs::create_dir_all(ws.join("out"))?;
         let config = self.config(b)?;
@@ -824,13 +824,21 @@ impl Engine {
     }
 
     /// The block's config over its type's defaults; every key must be set.
+    /// Why block type `kind` cannot run: its plugin is switched off, or nobody registered it.
+    fn missing_type(&self, kind: &str) -> String {
+        match crate::plugins::disabled_owner(&self.ctx, kind) {
+            Some(plugin) => format!("plugin `{plugin}` đã tắt (loại khối `{kind}`)"),
+            None => format!("unknown block type `{kind}`"),
+        }
+    }
+
     fn config(&self, b: &Block) -> Result<Map<String, Value>, EngineError> {
         let fail = |message: String| EngineError::Block {
             block: b.id.clone(),
             message,
         };
-        let ty = registry::get(&self.ctx, &b.kind)
-            .ok_or_else(|| fail(format!("unknown block type `{}`", b.kind)))?;
+        let ty =
+            registry::get(&self.ctx, &b.kind).ok_or_else(|| fail(self.missing_type(&b.kind)))?;
         let mut config = ty.config.clone();
         if let Value::Object(m) = &b.config {
             config.extend(m.clone());
