@@ -9,6 +9,7 @@ mod inspector;
 mod instance;
 mod job_view;
 mod manual;
+mod models_page;
 mod palette;
 mod run;
 mod settings;
