@@ -15,6 +15,7 @@ pub const MIN_HEIGHT: f64 = 640.0;
 pub fn main_window() -> WindowBuilder {
     WindowBuilder::new()
         .with_title(t("app.title"))
+        .with_decorations(false)
         .with_inner_size(LogicalSize::new(1280.0, 800.0))
         .with_min_inner_size(LogicalSize::new(MIN_WIDTH, MIN_HEIGHT))
 }
@@ -93,7 +94,9 @@ mod tests {
     #[test]
     fn v15_04_min_size_is_1000_by_640_and_used_by_the_window() {
         assert_eq!((MIN_WIDTH, MIN_HEIGHT), (1000.0, 640.0));
-        let c = main_window().window.inner_size_constraints;
+        let w = main_window();
+        assert!(!w.window.decorations, "custom title bar replaces OS frame");
+        let c = w.window.inner_size_constraints;
         assert_eq!(c.min_width.unwrap().to_logical::<f64>(1.0).0, MIN_WIDTH);
         assert_eq!(c.min_height.unwrap().to_logical::<f64>(1.0).0, MIN_HEIGHT);
     }

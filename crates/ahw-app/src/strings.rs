@@ -4,6 +4,9 @@
 pub const STRINGS: &[(&str, &str)] = &[
     ("app.title", "AHWorkflow"),
     ("app.subtitle", "Harness · Workflow · Plugin"),
+    ("win.minimize", "Thu nhỏ cửa sổ"),
+    ("win.maximize", "Phóng to hoặc khôi phục cửa sổ"),
+    ("win.close", "Đóng cửa sổ"),
     ("bell.label", "Thông báo"),
     ("bell.unread", "chưa đọc"),
     ("bell.read_all", "Đánh dấu đã đọc"),
