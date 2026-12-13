@@ -153,6 +153,13 @@ impl Engine {
         })
     }
 
+    /// Keeps `regs` registered for as long as this engine lives.
+    #[must_use]
+    pub fn keeping(mut self, regs: Vec<crate::context::Registration>) -> Self {
+        self._regs.extend(regs);
+        self
+    }
+
     /// Opens the workflow in `dir` with whatever block types `ctx` holds.
     pub fn new(dir: &Path, ctx: Context) -> Result<Self, EngineError> {
         let wf = Workflow::load(dir)?;
