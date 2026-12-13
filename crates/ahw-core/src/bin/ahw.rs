@@ -153,6 +153,7 @@ fn open_engine(wf: &Path) -> Result<Engine, EngineError> {
     let mut regs = registry::register_builtins(&ctx)?;
     regs.push(registry::register_approval(&ctx)?);
     regs.push(registry::register_ai(&ctx)?);
+    regs.push(ahw_core::ai::provide_ping(&ctx));
     regs.push(limits::provide(&ctx));
     regs.push(skill::provide(&ctx, &data.join("skills")));
     regs.push(models::provide(&ctx, &data.join("models.json")));

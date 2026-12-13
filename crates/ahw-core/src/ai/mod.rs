@@ -103,6 +103,25 @@ fn provider_for(def: &ModelDef, workspace: &Path) -> Result<Arc<dyn Provider>, P
     })
 }
 
+/// Provides the `ai.ping` service ("Thử kết nối", spec 2): one short message through
+/// the same provider the block uses, no tools. The app and `ahw` both call it.
+pub fn provide_ping(ctx: &Context) -> crate::context::Registration {
+    let ping: models::Ping = Arc::new(|def: &ModelDef| {
+        let req = Request {
+            system: String::new(),
+            messages: vec![Message::User("ping".to_owned())],
+            tools: vec![],
+            timeout: CALL_TIMEOUT,
+        };
+        // A CLI model runs somewhere harmless: there is no job workspace here.
+        provider_for(def, &std::env::temp_dir())
+            .and_then(|p| p.complete(&req))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    });
+    ctx.provide("ai.ping", ping)
+}
+
 /// What one run needs besides its config.
 struct Agent<'a> {
     ctx: &'a Context,
