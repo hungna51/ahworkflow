@@ -6,6 +6,7 @@
 // when it lands, delete this block and put `pub mod models;` in that file.
 pub mod ai {
     pub mod models;
+    pub mod provider;
     pub mod skill;
     pub mod tool;
 }
