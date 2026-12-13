@@ -12,6 +12,7 @@
 //!   noise <n> write <n> bytes on stderr, then echo
 //!   idle      sleep forever without reading stdin (a helper process)
 //!   tree      start an `idle` child (pid in `child.pid`) that shares our pipes, then hang
+//!   tool <m>  a G4 tool: echo | fail | write-file (see `tool`)
 //!   argv ...  outputs = { "argv": <the arguments after `argv`>, "env": <$AHW_T or null> }
 
 use std::io::Read;
@@ -108,6 +109,9 @@ fn main() -> ExitCode {
             );
             return ExitCode::SUCCESS;
         }
+        // Tool protocol (G4 plan.md §7): stdin = the arguments the model sent,
+        // stdout = `{ "result": .. }` or `{ "error": .. }`.
+        "tool" => return tool(args.get(1).map(String::as_str), &request),
         "garbage" => {
             println!("this is not json");
             return ExitCode::SUCCESS;
@@ -123,5 +127,36 @@ fn main() -> ExitCode {
         .cloned()
         .unwrap_or_else(|| serde_json::json!({}));
     println!("{}", serde_json::json!({ "outputs": outputs }));
+    ExitCode::SUCCESS
+}
+
+/// `tool echo`: result = the arguments. `tool fail`: an error object and exit 1.
+/// `tool write-file`: write `content` to `path` (relative to the working dir).
+fn tool(mode: Option<&str>, args: &serde_json::Value) -> ExitCode {
+    match mode.unwrap_or("echo") {
+        "echo" => println!("{}", serde_json::json!({ "result": args })),
+        "fail" => {
+            println!("{}", serde_json::json!({ "error": "planned tool failure" }));
+            eprintln!("ahw-test-plugin: planned tool failure");
+            return ExitCode::FAILURE;
+        }
+        "write-file" => {
+            let path = args.get("path").and_then(|v| v.as_str());
+            let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
+            let Some(path) = path else {
+                println!("{}", serde_json::json!({ "error": "missing `path`" }));
+                return ExitCode::FAILURE;
+            };
+            if let Err(e) = std::fs::write(path, content) {
+                println!("{}", serde_json::json!({ "error": e.to_string() }));
+                return ExitCode::FAILURE;
+            }
+            println!("{}", serde_json::json!({ "result": { "written": path } }));
+        }
+        other => {
+            eprintln!("ahw-test-plugin: unknown tool mode `{other}`");
+            return ExitCode::FAILURE;
+        }
+    }
     ExitCode::SUCCESS
 }
