@@ -7,11 +7,13 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::context::{Context, Registration};
 use crate::model::Workflow;
+use crate::registry::{ConfigField, FieldKind};
 use crate::store::write_atomic;
 
 /// Where a model is reached (spec Q1).
@@ -243,4 +245,166 @@ pub fn blocks_using(id: &str, dirs: &[&Path]) -> Vec<Affected> {
         }
     }
     hit
+}
+
+/// A new model's starting values, as the Add form shows them.
+pub fn blank() -> ModelDef {
+    ModelDef {
+        id: String::new(),
+        name: String::new(),
+        kind: ModelKind::OpenAi,
+        model_id: String::new(),
+        endpoint: String::new(),
+        key_env: String::new(),
+        price_in: 0.0,
+        price_out: 0.0,
+        context_tokens: 128_000,
+        max_parallel: 4,
+    }
+}
+
+/// The model as the json a config form edits.
+pub fn to_value(def: &ModelDef) -> serde_json::Value {
+    serde_json::to_value(def).unwrap_or_default()
+}
+
+/// A model from a form's json; the error says which part does not fit.
+pub fn from_value(value: &serde_json::Value) -> Result<ModelDef, String> {
+    serde_json::from_value(value.clone()).map_err(|e| e.to_string())
+}
+
+/// What a model's form asks for, one `ConfigField` per key, in form order.
+/// `null` as default marks a required field (as in block config).
+pub fn fields() -> Vec<ConfigField> {
+    use serde_json::json;
+    let f = |key: &str, label: &str, help: &str, kind: FieldKind, default: serde_json::Value| {
+        ConfigField {
+            key: key.to_owned(),
+            label: label.to_owned(),
+            help: help.to_owned(),
+            kind,
+            required: default.is_null(),
+            default,
+        }
+    };
+    let kinds = ["openai", "anthropic", "cli"].map(String::from).to_vec();
+    vec![
+        f(
+            "id",
+            "Mã model",
+            "Khối lưu mã này; chỉ gồm a-z, 0-9, dấu chấm, gạch dưới và gạch nối",
+            FieldKind::Text,
+            json!(null),
+        ),
+        f(
+            "name",
+            "Tên hiển thị",
+            "Tên hiện trong danh sách và trên khối",
+            FieldKind::Text,
+            json!(null),
+        ),
+        f(
+            "kind",
+            "Loại nguồn",
+            "openai: dịch vụ tương thích OpenAI (gồm DeepSeek, Ollama); anthropic; cli: một dòng lệnh nhận prompt qua stdin",
+            FieldKind::Choice(kinds),
+            json!("openai"),
+        ),
+        f(
+            "model_id",
+            "Model id",
+            "Tên model theo nhà cung cấp, ví dụ gpt-4o",
+            FieldKind::Text,
+            json!(null),
+        ),
+        f(
+            "endpoint",
+            "Địa chỉ (endpoint)",
+            "Để trống nếu nhà cung cấp có địa chỉ mặc định; với loại cli là dòng lệnh",
+            FieldKind::Text,
+            json!(""),
+        ),
+        f(
+            "key_env",
+            "Biến môi trường chứa khóa",
+            "Chỉ ghi TÊN biến; khóa không bao giờ được lưu hay hiện ra",
+            FieldKind::Text,
+            json!(""),
+        ),
+        f(
+            "price_in",
+            "Giá nhập (USD / 1 triệu token)",
+            "Dùng để tính chi phí",
+            FieldKind::Number,
+            json!(0.0),
+        ),
+        f(
+            "price_out",
+            "Giá xuất (USD / 1 triệu token)",
+            "Dùng để tính chi phí",
+            FieldKind::Number,
+            json!(0.0),
+        ),
+        f(
+            "context_tokens",
+            "Cửa sổ ngữ cảnh (token)",
+            "Vượt 95% thì khối báo lỗi thay vì gọi tiếp",
+            FieldKind::Number,
+            json!(128_000),
+        ),
+        f(
+            "max_parallel",
+            "Số cuộc gọi song song tối đa",
+            "Giới hạn số cuộc gọi cùng lúc tới model này",
+            FieldKind::Number,
+            json!(4),
+        ),
+    ]
+}
+
+/// The outcome of "Thử kết nối" (spec 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnectResult {
+    Connected,
+    /// The provider refused or could not be reached; the reason never holds the key.
+    Failed(String),
+    /// The environment variable that should hold the key is not set (its name).
+    MissingEnv(String),
+}
+
+/// Sends a one-token request to the model; the `ai.ping` service. The
+/// providers (T3, T4, T5) register it; until then there is none.
+pub type Ping = Arc<dyn Fn(&ModelDef) -> Result<(), String> + Send + Sync>;
+
+/// [`test_connection_with`] with the real environment and the `ai.ping` service.
+pub fn test_connection(ctx: &Context, def: &ModelDef) -> ConnectResult {
+    let ping = ctx.service::<Ping>("ai.ping");
+    test_connection_with(def, |name| std::env::var(name).ok(), ping.as_deref())
+}
+
+/// Checks the key variable first (nothing is sent without it), then pings.
+pub fn test_connection_with(
+    def: &ModelDef,
+    env: impl Fn(&str) -> Option<String>,
+    ping: Option<&Ping>,
+) -> ConnectResult {
+    let key = if def.key_env.is_empty() {
+        None
+    } else {
+        match env(&def.key_env).filter(|v| !v.is_empty()) {
+            Some(v) => Some(v),
+            None => return ConnectResult::MissingEnv(def.key_env.clone()),
+        }
+    };
+    let Some(ping) = ping else {
+        return ConnectResult::Failed("chưa có nguồn cho loại model này".to_owned());
+    };
+    match ping(def) {
+        Ok(()) => ConnectResult::Connected,
+        // Whatever the provider says, the key never leaves this function.
+        Err(e) => ConnectResult::Failed(match key {
+            Some(k) => e.replace(&k, "***"),
+            None => e,
+        }),
+    }
 }
