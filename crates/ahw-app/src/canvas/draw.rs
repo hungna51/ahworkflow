@@ -28,7 +28,7 @@ use crate::bell::{Focus, focus_for};
 use crate::inspector::{Inspector, Selected, save_width};
 use crate::palette::{AddDrawer, Dragging, Group, drop_command};
 use crate::run::{Chip, PaneHost, block_chip, switch_block};
-use crate::state::UiState;
+use crate::state::{UiState, close_on_escape};
 use crate::strings::{kind_label, t, type_label};
 
 /// Free space kept around the blocks when fitting the view.
@@ -372,6 +372,49 @@ fn block_rects(wf: &Workflow) -> Vec<Rect> {
             }
         })
         .collect()
+}
+
+/// How far the arrow and number in the middle of a wire reach from its path, in canvas px.
+const WIRE_PAD: f64 = 14.0;
+
+/// The wires of `wf` as drawn, numbered from 0 in workflow order. They are routed in turn: each
+/// keeps off the lanes the ones before it took.
+fn wire_routes<'a>(wf: &'a Workflow, blocks: &[Rect]) -> Vec<(usize, &'a Wire, Route)> {
+    let mut taken: Vec<Segment> = Vec::new();
+    wf.wires
+        .iter()
+        .enumerate()
+        .filter_map(|(i, w)| {
+            let (from, to) = wire_ends(wf, w)?;
+            let route = route_wire(from, to, blocks, &taken);
+            taken.extend(route.lanes());
+            Some((i, w, route))
+        })
+        .collect()
+}
+
+/// What "Vừa khung" has to bring into view: every block and every wire with its number, not
+/// only the blocks, or a wire that goes round the outside is cut off at the frame's edge.
+fn fit_rects(wf: &Workflow) -> Vec<Rect> {
+    let blocks = block_rects(wf);
+    let wires: Vec<Rect> = wire_routes(wf, &blocks)
+        .into_iter()
+        .map(|(_, _, route)| {
+            let (mut left, mut top) = (route.mid.x, route.mid.y);
+            let (mut right, mut bottom) = (left, top);
+            for p in &route.points {
+                (left, right) = (left.min(p.x), right.max(p.x));
+                (top, bottom) = (top.min(p.y), bottom.max(p.y));
+            }
+            Rect {
+                x: left - WIRE_PAD,
+                y: top - WIRE_PAD,
+                w: right - left + 2.0 * WIRE_PAD,
+                h: bottom - top + 2.0 * WIRE_PAD,
+            }
+        })
+        .collect();
+    [blocks, wires].concat()
 }
 
 /// Grid lines every `GRID` canvas pixels; at low zoom only every fifth line so it stays readable.
@@ -930,19 +973,9 @@ pub fn drawing(wf: &Workflow, view: View, grid: bool, movable: bool) -> Element 
                 ty.clone(),
             ))
         });
-    // Wires are routed in turn: each keeps off the lanes the ones before it took.
-    let blocks = block_rects(wf);
-    let mut taken: Vec<Segment> = Vec::new();
-    let wires: Vec<Element> = wf
-        .wires
+    let wires: Vec<Element> = wire_routes(wf, &block_rects(wf))
         .iter()
-        .enumerate()
-        .filter_map(|(i, w)| {
-            let (from, to) = wire_ends(wf, w)?;
-            let route = route_wire(from, to, &blocks, &taken);
-            taken.extend(route.lanes());
-            Some(wire_mark(w, i, &route, view))
-        })
+        .map(|(i, w, route)| wire_mark(w, *i, route, view))
         .collect();
     rsx! {
         if grid {
@@ -1150,6 +1183,39 @@ fn tidy_step(
     ctx: Context,
     editable: bool,
 ) -> Option<Result<Workflow, String>> {
+    move_blocks(slot, dir, ctx, editable, |wf| tidy(&block_rects(wf)))
+}
+
+/// Where the first block goes in a workflow that has no positions.
+const FIRST_AT: f64 = 40.0;
+
+/// A file with no `position` on its blocks (the sample workflows) reads as every block at the
+/// origin, all on top of each other.
+fn unplaced(wf: &Workflow) -> bool {
+    wf.blocks.len() > 1 && wf.blocks.iter().all(|b| b.position == Position::default())
+}
+
+/// The first layout of an [`unplaced`] workflow: a column from `FIRST_AT`, with no overlap.
+fn first_layout(wf: &Workflow) -> Vec<Point> {
+    let seeded: Vec<Rect> = block_rects(wf)
+        .into_iter()
+        .map(|r| Rect {
+            x: FIRST_AT,
+            y: FIRST_AT,
+            ..r
+        })
+        .collect();
+    tidy(&seeded)
+}
+
+/// Moves each block to the place `place` gives it, as one undo step. `None` when none moves.
+fn move_blocks(
+    slot: &mut Option<Editor>,
+    dir: &Path,
+    ctx: Context,
+    editable: bool,
+    place: impl FnOnce(&Workflow) -> Vec<Point>,
+) -> Option<Result<Workflow, String>> {
     // Each press needs its own drag number, or it would join an earlier tidy left on top.
     static PRESS: AtomicU64 = AtomicU64::new(0);
     let press = PRESS.fetch_add(1, Ordering::Relaxed);
@@ -1157,7 +1223,7 @@ fn tidy_step(
     let done = with_editor(slot, dir, ctx, editable, |ed| {
         let wf = ed.workflow();
         let moves: Vec<Command> = (wf.blocks.iter())
-            .zip(tidy(&block_rects(wf)))
+            .zip(place(wf))
             .filter(|(b, p)| b.position.x != p.x || b.position.y != p.y)
             .map(|(b, p)| Command::MoveBlock {
                 id: b.id.clone(),
@@ -1255,6 +1321,19 @@ pub fn WorkflowCanvas(
     let mut notice = use_signal(|| None::<String>);
     // Kept while the canvas is open, so its undo history is too (V36).
     let mut editor = use_signal(|| None::<Editor>);
+    // A workflow whose blocks have no positions is laid out once, as it opens.
+    use_hook(|| {
+        let Some(ctx) = ctx.clone() else { return };
+        let Ok(wf) = loaded.peek().clone() else {
+            return;
+        };
+        if unplaced(&wf)
+            && let Some(Ok(next)) =
+                move_blocks(&mut editor.write(), &dir, ctx, editable, first_layout)
+        {
+            loaded.set(Ok(next));
+        }
+    });
     let mut states = use_context_provider(|| {
         BlockStates(Signal::new(snapshot::blocks(&dir).unwrap_or_default()))
     });
@@ -1319,8 +1398,6 @@ pub fn WorkflowCanvas(
             };
         }
     };
-    let rects = block_rects(&wf);
-
     let begin_pan = move |e: PointerEvent| {
         let c = e.client_coordinates();
         drag.set(Some((Point::new(c.x, c.y), view().pan)));
@@ -1406,6 +1483,7 @@ pub fn WorkflowCanvas(
     };
     // The "Thêm khối" drawer: kept in memory only, closed at every start.
     let mut adding = use_signal(|| false);
+    close_on_escape(adding);
     let mut inspector_hidden =
         use_signal(|| settings::load_panels(&dir).is_ok_and(|p| p.inspector_hidden));
     let toggle_inspector = move |_| {
@@ -1592,9 +1670,10 @@ pub fn WorkflowCanvas(
         .and_then(|(f, to)| wf.wires.iter().find(|w| &w.from == f && &w.to == to))
         .filter(|_| editable)
         .map(|w| wire_tools(w, act));
+    let fit_of = wf.clone();
     let fit = move |_| {
         let Some(m) = mounted() else { return };
-        let rects = rects.clone();
+        let rects = fit_rects(&fit_of);
         spawn(async move {
             if let Ok(r) = m.get_client_rect().await {
                 let next = View::fit(&rects, (r.width(), r.height()), FIT_MARGIN);
@@ -1630,7 +1709,7 @@ pub fn WorkflowCanvas(
 
     rsx! {
         section {
-            class: "m-3 flex min-h-0 min-w-0 flex-1 flex-col gap-3 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] p-3",
+            class: "m-3 flex min-h-0 min-w-0 flex-1 flex-col gap-3 max-sm:flex-none rounded-lg border border-[var(--border-c)] bg-[var(--surface)] p-3",
             "aria-label": title,
             "data-role": "canvas-frame",
             div {
@@ -1723,11 +1802,8 @@ pub fn WorkflowCanvas(
                     )}
                 }
             }
-            if adding() && editable {
-                AddDrawer { on_close: move |()| adding.set(false) }
-            }
         div {
-            class: "relative min-h-0 flex-1 select-none overflow-hidden rounded-lg border border-[var(--border-c)] bg-[var(--bg)]",
+            class: "relative min-h-0 flex-1 select-none overflow-hidden max-sm:min-h-64 rounded-lg border border-[var(--border-c)] bg-[var(--bg)]",
             "data-role": "canvas",
             onmounted: move |e| mounted.set(Some(e.data())),
             onwheel: zoom,
@@ -1774,6 +1850,9 @@ pub fn WorkflowCanvas(
                 }
             }
             {tools}
+            if adding() && editable {
+                AddDrawer { on_close: move |()| adding.set(false) }
+            }
         }
         }
         if !inspector_hidden() {
@@ -4166,5 +4245,138 @@ mod tests {
         assert!(h.contains("100 khối · 294 dây nối"), "{}", &h[..300]);
         assert_eq!(tags(&h, "block").len(), 100);
         assert!(took.as_secs_f64() < 5.0, "{took:?}");
+    }
+
+    // G2c-7: the fit takes in the wires that go round the blocks, and a workflow with no block
+    // positions is laid out when it is opened.
+
+    /// A column of three blocks: each wire leaves a block on its right and enters the next on its
+    /// left, so it has to go round the outside of the column.
+    fn column() -> Workflow {
+        workflow(
+            &[
+                block_json("a", "process", "", 40.0, 40.0, &[], &["o:json"]),
+                block_json("b", "process", "", 40.0, 240.0, &["i:json"], &["o:json"]),
+                block_json("c", "process", "", 40.0, 440.0, &["i:json"], &[]),
+            ],
+            &[("a.o".into(), "b.i".into()), ("b.o".into(), "c.i".into())],
+        )
+    }
+
+    #[test]
+    fn g2c7_fit_keeps_every_wire_and_its_number_inside_the_frame() {
+        let wf = column();
+        let viewport = (400.0, 3000.0);
+        // No margin: anything the fit leaves out of the rectangles falls outside the frame.
+        let view = View::fit(&fit_rects(&wf), viewport, 0.0);
+        let routes = wire_routes(&wf, &block_rects(&wf));
+        assert_eq!(routes.len(), 2);
+        for (_, _, route) in routes {
+            // The number sits on `mid`; its triangle reaches `WIRE_PAD` canvas px round it.
+            let mut spots: Vec<Point> = route.points.clone();
+            spots.extend([-WIRE_PAD, WIRE_PAD].into_iter().flat_map(|d| {
+                [
+                    Point::new(route.mid.x + d, route.mid.y + d),
+                    Point::new(route.mid.x + d, route.mid.y - d),
+                ]
+            }));
+            for p in spots {
+                let s = view.to_screen(p);
+                assert!(
+                    (0.0..=viewport.0).contains(&s.x) && (0.0..=viewport.1).contains(&s.y),
+                    "{p:?} falls at {s:?}, outside {viewport:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn g2c7_fit_of_a_workflow_without_wires_is_the_blocks_alone() {
+        let wf = two_blocks();
+        let wf = Workflow {
+            wires: Vec::new(),
+            ..wf
+        };
+        assert_eq!(fit_rects(&wf), block_rects(&wf));
+        assert!(
+            fit_rects(&Workflow::from_json(r#"{"schema_version":1,"blocks":[]}"#).unwrap())
+                .is_empty()
+        );
+    }
+
+    /// Three blocks in a file that has no `position` on any of them.
+    fn unplaced_json() -> String {
+        r#"{"schema_version":1,"blocks":[
+            {"id":"a","kind":"process","outputs":[{"name":"o","type":"json"}]},
+            {"id":"b","kind":"process","inputs":[{"name":"i","type":"json"}],"outputs":[{"name":"o","type":"json"}]},
+            {"id":"c","kind":"process","inputs":[{"name":"i","type":"json"}]}],
+           "wires":[{"from":"a.o","to":"b.i"},{"from":"b.o","to":"c.i"}]}"#
+            .to_owned()
+    }
+
+    #[component]
+    fn OpenWithEngine(dir: PathBuf, editable: bool) -> Element {
+        use_context_provider(Context::new);
+        rsx! { WorkflowCanvas { dir, grid: false, editable } }
+    }
+
+    fn open_with_engine(dir: &Path, editable: bool) -> String {
+        render(
+            OpenWithEngine,
+            OpenWithEngineProps {
+                dir: dir.to_path_buf(),
+                editable,
+            },
+        )
+    }
+
+    #[test]
+    fn g2c7_blocks_with_no_positions_are_laid_out_apart_when_the_canvas_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("workflow.json");
+        std::fs::write(&file, unplaced_json()).unwrap();
+        let h = open_with_engine(dir.path(), true);
+        assert_eq!(tags(&h, "block").len(), 3);
+
+        let wf = Workflow::load(dir.path()).unwrap();
+        let rects = block_rects(&wf);
+        // `tidy` moves nothing that has its own place on the grid and overlaps no other block.
+        let tidy_at = tidy(&rects);
+        for (b, p) in wf.blocks.iter().zip(&tidy_at) {
+            assert_eq!(
+                (b.position.x, b.position.y),
+                (p.x, p.y),
+                "{} overlaps",
+                b.id
+            );
+        }
+        let distinct: BTreeSet<_> = wf
+            .blocks
+            .iter()
+            .map(|b| (b.position.x as i64, b.position.y as i64))
+            .collect();
+        assert_eq!(distinct.len(), 3, "no two blocks share a corner");
+        assert!(
+            wf.blocks
+                .iter()
+                .all(|b| b.position.x > 0.0 && b.position.y > 0.0)
+        );
+    }
+
+    #[test]
+    fn g2c7_a_placed_workflow_a_single_block_and_a_locked_canvas_are_left_alone() {
+        let untouched = |json: &str, editable: bool| {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("workflow.json");
+            std::fs::write(&file, json).unwrap();
+            open_with_engine(dir.path(), editable);
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), json);
+        };
+        untouched(&serde_json_string(&two_blocks()), true);
+        untouched(
+            r#"{"schema_version":1,"blocks":[{"id":"a","kind":"process"}]}"#,
+            true,
+        );
+        untouched(&unplaced_json(), false);
     }
 }

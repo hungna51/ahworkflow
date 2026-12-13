@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use ahw_core::events::{self, Event, EventKind};
 use dioxus::prelude::*;
 
+use crate::state::close_on_escape;
 use crate::status::clock;
 use crate::strings::t;
 
@@ -121,6 +122,7 @@ pub fn BellMenu(
     expanded: bool,
 ) -> Element {
     let mut shown = use_signal(|| expanded);
+    close_on_escape(shown);
     let unread = bell.unread();
     rsx! {
         div { class: "relative",
@@ -271,6 +273,25 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[component]
+    fn OpenBell() -> Element {
+        use_context_provider(|| crate::state::EscapePress(Signal::new(0)));
+        rsx! { BellMenu { expanded: true } }
+    }
+
+    /// G2c-7: Esc shuts the open bell list, as pressing the bell again does.
+    #[test]
+    fn g2c7_esc_closes_the_bell_list() {
+        let mut dom = VirtualDom::new(OpenBell);
+        dom.rebuild_in_place();
+        assert!(dioxus_ssr::render(&dom).contains("bell-list"));
+        dom.in_scope(ScopeId::APP, || {
+            consume_context::<crate::state::EscapePress>().press()
+        });
+        dom.render_immediate(&mut dioxus_core::NoOpMutations);
+        assert!(!dioxus_ssr::render(&dom).contains("bell-list"));
     }
 
     #[test]
