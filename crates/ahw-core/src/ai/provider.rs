@@ -112,6 +112,34 @@ pub enum ProviderError {
     Cli(String),
 }
 
+impl ProviderError {
+    /// The same error with every copy of `key` replaced by `***` (plan.md §12).
+    pub fn redact(self, key: &str) -> Self {
+        use ProviderError::*;
+        match self {
+            Status { status, message } => Status {
+                status,
+                message: redact(&message, key),
+            },
+            Network(m) => Network(redact(&m, key)),
+            Invalid(m) => Invalid(redact(&m, key)),
+            Cli(m) => Cli(redact(&m, key)),
+            e @ (MissingKey(_) | Timeout) => e,
+        }
+    }
+}
+
+/// `text` with every copy of `key` replaced by `***`; an empty key changes nothing.
+/// Every provider error passes through it, so events, `run.log` and the error a
+/// block returns hold only the variable's name, never its value.
+pub fn redact(text: &str, key: &str) -> String {
+    if key.is_empty() {
+        text.to_owned()
+    } else {
+        text.replace(key, "***")
+    }
+}
+
 pub trait Provider: Send + Sync {
     fn complete(&self, req: &Request) -> Result<Response, ProviderError>;
 }
@@ -186,8 +214,10 @@ impl Provider for OpenAi {
         let auth = self.key.as_ref().map(|k| format!("Bearer {k}"));
         let headers: Vec<(&str, &str)> =
             auth.iter().map(|a| ("authorization", a.as_str())).collect();
-        let text = send(&self.url, &headers, &self.body(req), req.timeout)?;
-        parse(&text)
+        let key = self.key.as_deref().unwrap_or_default();
+        send(&self.url, &headers, &self.body(req), req.timeout)
+            .and_then(|text| parse(&text))
+            .map_err(|e| e.redact(key))
     }
 }
 
@@ -261,8 +291,9 @@ impl Provider for Anthropic {
             ("x-api-key", self.key.as_str()),
             ("anthropic-version", ANTHROPIC_VERSION),
         ];
-        let text = send(&self.url, &headers, &self.body(req), req.timeout)?;
-        parse_anthropic(&text)
+        send(&self.url, &headers, &self.body(req), req.timeout)
+            .and_then(|text| parse_anthropic(&text))
+            .map_err(|e| e.redact(&self.key))
     }
 }
 

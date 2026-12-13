@@ -238,9 +238,19 @@ fn respond(req: &Recorded, step: &Step, n: usize) -> (u16, Vec<(String, String)>
             .retry_after
             .map(|s| vec![("retry-after".to_owned(), s.to_string())])
             .unwrap_or_default();
+        // A 401 echoes the key it got, as some providers do (A-09).
+        let key = req
+            .header("x-api-key")
+            .or_else(|| req.header("authorization"))
+            .unwrap_or_default()
+            .trim_start_matches("Bearer ");
         let (kind, message) = match status {
-            429 => ("rate_limit_error", "rate limit reached"),
-            _ => ("api_error", "internal server error"),
+            401 => (
+                "authentication_error",
+                format!("Incorrect API key provided: {key}"),
+            ),
+            429 => ("rate_limit_error", "rate limit reached".to_owned()),
+            _ => ("api_error", "internal server error".to_owned()),
         };
         let body = if openai {
             json!({ "error": { "message": message, "type": kind, "param": null, "code": null } })
