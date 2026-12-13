@@ -157,6 +157,10 @@ fn open_engine(wf: &Path) -> Result<Engine, EngineError> {
     regs.push(limits::provide(&ctx));
     regs.push(skill::provide(&ctx, &data.join("skills")));
     regs.push(models::provide(&ctx, &data.join("models.json")));
+    regs.push(ahw_core::secrets::provide(
+        &ctx,
+        ahw_core::secrets::default_store(),
+    ));
     let plugins = data.join("plugins");
     if plugins.is_dir() {
         let loaded = plugin::load_dir(&ctx, &plugins);

@@ -16,6 +16,7 @@ pub mod model;
 pub mod plugin;
 pub mod registry;
 pub mod report;
+pub mod secrets;
 pub mod settings;
 pub mod snapshot;
 pub mod store;
