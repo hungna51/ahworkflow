@@ -130,3 +130,16 @@
 | 196 | review | bounced | Ready | PR #197 review vòng 1: R1 nút "Chạy luồng" bị tắt vẫn trông bật khi rê chuột (hover:opacity-90 đè opacity-50, run.rs:176); loop:rebuild |
 | 196 | review | human-gate | Blocked | PR #197 sạch (R1 đã sửa, 445 test xanh, 4/4 AC); cổng merge exit 7: 3363 > 1500 dòng; chờ người merge hoặc comment done |
 | 196 | review | merged | Done | PR #197 gộp tay (PO ủy quyền), fc0aa1c nằm trong origin/staging; 4/4 AC, 445 test xanh |
+| 205 | qa → review | merged | Done | halt 2 lần do lệnh đọc PR review comment sai (đã sửa ở #229); PR #207 gộp c85c232, 488 test xanh, 1 finding đã sửa |
+| 210 | build → qa → review | merged | Done | PR #236 (G4 T1) sạch, CI xanh, A-00 9/9, truth-check 88/100; PR vượt cap 1500 dòng (1670) nên chờ người, người gộp 9a7788b |
+| 212 | build → qa → review | merged | Done | PR #241 gộp 53aa372 (T3 openai) |
+| 213 | build → qa → review | merged | Done | PR #245 (T4 anthropic) bị PO gộp 7bc4af1 trước khi QA xong; QA và review chạy trên staging, xanh, 1 nit R1 không chặn |
+| 216 | build → qa → review | merged | Done | PR #246 gộp 567dd6c qua cổng merge (T6 giới hạn song song, Retry-After); A-07, A-08 xanh; 3 nit R1-R3 không chặn |
+| 215 | build → qa → review | merged | Done | halt 404 contents/ (sửa ở #248); PR #250 (T5 cli) vượt cap 1500 dòng (2076, khoảng 1700 là log QA) nên chờ người, người gộp 770adec; 3 nit R1-R3 không chặn |
+| 217 | build → qa → review | merged | Done | halt 404 REST search/code (sửa ở #252); PR #254 (T7 redact) vượt cap 1500 dòng (1937, 1725 là log QA) nên chờ người, người gộp 508a165 |
+| 220 | build → qa → review | merged | Done | PR #257 (T10 vòng tác nhân) gộp 28126e9 qua cổng merge; 2 nit R1 (cancel-race trước khi công cụ đầu chạy), R2 (slot max_parallel) không chặn |
+| 221 | build → qa → review | merged | Done | PR #258 (T11 chi phí) vượt cap 1500 dòng (1618, 1124 là log QA) nên chờ người; người gộp 5d1eaff |
+| 225 | build → qa → review | bounced | Ready | PR #262 (T15 tab Model và Chi phí) sạch, 617 test xanh, nhưng cổng merge exit 5: xung đột app.css với staging; gắn loop:rebase |
+| 225 | rebase lượt 1 | bounced | Ready | staging đi tiếp (T16 #261) trong lúc QA và Review nên app.css lại xung đột; rebase lượt 2 sau khi máy 2 xong #223, #226 |
+| 225 | build → qa → review | merged | Done | halt do gh project item-list thiếu đối số (sửa ở #263); PR #262 +3375 dòng, người gộp 89f0006; lượt Review chưa chạy |
+| 227 | build → qa → review | merged | Done | PR #264 (T17 CSS, chuỗi, bàn phím, ảnh) gộp d5f9a79 qua cổng merge; 1 nit R1 (A-26 bỏ sót tabindex từ 3 trở lên) không chặn |
