@@ -197,6 +197,12 @@ fn app() -> Element {
         for e in consume_context::<palette::PluginErrors>().0 {
             b.push(Row::plugin_error(e, now));
         }
+        // Jobs that were waiting for approval when the app last closed (G3 Q9).
+        let waiting: Vec<_> = load_catalog()
+            .into_iter()
+            .map(|e| (e.dir, e.name))
+            .collect();
+        b.remind_waiting(&waiting);
         b
     });
     let mut focus = use_context_provider(|| Focus(Signal::new(None))).0;

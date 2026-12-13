@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
+use ahw_core::engine;
 use ahw_core::events::{self, Event, EventKind};
 use dioxus::prelude::*;
 
@@ -22,14 +23,18 @@ pub struct Row {
     pub reason: String,
     pub time_ms: u64,
     pub read: bool,
+    /// The job the row is about; empty for a plugin error.
+    pub job: String,
+    /// A job waiting for approval (as against a block paused on an error).
+    pub awaiting: bool,
 }
 
 impl Row {
     /// The row for a `BlockPaused` or `AwaitingApproval` event of `workflow`; other events give none.
     pub fn paused(ev: &Event, workflow: Option<(PathBuf, String)>) -> Option<Self> {
-        let error = match &ev.kind {
-            EventKind::BlockPaused { error } => error.clone(),
-            EventKind::AwaitingApproval { prompt } => format!("{} {prompt}", t("approval.label")),
+        let (error, awaiting) = match &ev.kind {
+            EventKind::BlockPaused { error } => (error.clone(), false),
+            EventKind::AwaitingApproval { prompt } => (waiting_text(prompt), true),
             _ => return None,
         };
         Some(Self {
@@ -38,6 +43,8 @@ impl Row {
             reason: error,
             time_ms: ev.time_ms,
             read: false,
+            job: ev.job.clone(),
+            awaiting,
         })
     }
 
@@ -48,8 +55,14 @@ impl Row {
             reason: message,
             time_ms,
             read: false,
+            job: String::new(),
+            awaiting: false,
         }
     }
+}
+
+fn waiting_text(prompt: &str) -> String {
+    format!("{} {prompt}", t("approval.label"))
 }
 
 /// The rows, newest first.
@@ -62,6 +75,37 @@ impl Bell {
     pub fn push(&mut self, row: Row) {
         self.rows.push_front(row);
         self.rows.truncate(ROWS);
+    }
+
+    /// One unread row for each job found waiting for approval in `workflows` (folder and name),
+    /// oldest first so the newest ends on top. A killed app leaves its waiting jobs on disk and
+    /// emits nothing when they are found again, so this is how the bell remembers them (G3 Q9).
+    /// A workflow that cannot be read adds nothing; a job already in the bell is not added twice.
+    pub fn remind_waiting(&mut self, workflows: &[(PathBuf, String)]) {
+        let mut found: Vec<(u64, Row)> = Vec::new();
+        for (dir, name) in workflows {
+            for p in engine::pending_in(dir).unwrap_or_default() {
+                let row = Row {
+                    workflow: Some((dir.clone(), name.clone())),
+                    block: p.block,
+                    reason: waiting_text(&p.prompt),
+                    time_ms: p.since_ms,
+                    read: false,
+                    job: p.job,
+                    awaiting: true,
+                };
+                found.push((p.since_ms, row));
+            }
+        }
+        found.sort_by_key(|(since, _)| *since);
+        for (_, row) in found {
+            let twice = self.rows.iter().any(|r| {
+                r.awaiting && r.job == row.job && r.block == row.block && r.workflow == row.workflow
+            });
+            if !twice {
+                self.push(row);
+            }
+        }
     }
 
     pub fn unread(&self) -> usize {
@@ -450,5 +494,111 @@ mod g3_tests {
         assert_eq!(bell.unread(), 0);
         assert!(Row::paused(&Event::now("j1", "ap", EventKind::Started), None).is_none());
         assert!(workflow_of(&[], &Event::now("j1", "ap", EventKind::Started)).is_none());
+    }
+
+    // G3 Q9: opening the app again reminds of the jobs still waiting for approval.
+
+    /// `src` -> `ap` (approval), with three jobs parked at `ap` and the host dropped, as a
+    /// killed app leaves it.
+    fn parked(jobs: usize) -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        let wf = serde_json::json!({ "schema_version": 1, "blocks": [
+            { "id": "src", "kind": "manual_input", "outputs": [{ "name": "text", "type": "json" }] },
+            { "id": "ap", "kind": "approval", "config": { "prompt": "xem lại" },
+              "inputs": [{ "name": "in", "type": "json" }],
+              "outputs": [{ "name": "approved", "type": "json" }, { "name": "rejected", "type": "json" }] }
+        ], "wires": [{ "from": "src.text", "to": "ap.in" }] });
+        std::fs::write(tmp.path().join("workflow.json"), wf.to_string()).unwrap();
+        let host = ahw_core::host::Host::open(tmp.path()).unwrap();
+        for n in 0..jobs {
+            host.trigger("src", Some(&format!("job {n}")), &[]).unwrap();
+        }
+        while host.step().unwrap() > 0 {}
+        assert_eq!(host.pending().unwrap().len(), jobs);
+        tmp
+    }
+
+    fn reopened(dir: &Path) -> Bell {
+        let mut bell = Bell::default();
+        bell.remind_waiting(&[(dir.to_path_buf(), "Luồng".to_owned())]);
+        bell
+    }
+
+    #[test]
+    fn q9_01_reopening_gives_one_unread_row_per_waiting_job_pointing_at_the_block() {
+        let tmp = parked(3);
+        let mut bell = reopened(tmp.path());
+        assert_eq!(bell.rows.len(), 3);
+        assert_eq!(bell.unread(), 3, "the count includes these rows");
+        let mut jobs: Vec<&str> = bell.rows.iter().map(|r| r.job.as_str()).collect();
+        jobs.sort_unstable();
+        jobs.dedup();
+        assert_eq!(jobs.len(), 3, "one row for each job, none twice");
+        for r in &bell.rows {
+            assert_eq!(r.block, "ap");
+            assert!(r.reason.contains(t("approval.label")) && r.reason.contains("xem lại"));
+            assert_eq!(
+                r.workflow,
+                Some((tmp.path().to_path_buf(), "Luồng".to_owned()))
+            );
+            assert!(r.time_ms > 0, "the time the job began to wait");
+        }
+        // A press goes to the block and marks that row read; the rest stay unread.
+        assert_eq!(
+            bell.open(0),
+            Some((tmp.path().to_path_buf(), "ap".to_owned()))
+        );
+        assert_eq!(bell.unread(), 2);
+        bell.read_all();
+        assert_eq!(bell.unread(), 0);
+    }
+
+    #[test]
+    fn q9_02_a_job_still_waiting_reminds_again_next_time_and_a_decided_one_does_not() {
+        let tmp = parked(2);
+        let first = reopened(tmp.path());
+        let mut first = first;
+        first.read_all();
+        // The next start has a new bell: what still waits is unread again.
+        let second = reopened(tmp.path());
+        assert_eq!(second.unread(), 2);
+        let host = ahw_core::host::Host::open(tmp.path()).unwrap();
+        let job = host.pending().unwrap()[0].job.clone();
+        host.approve("ap", &job).unwrap();
+        while host.step().unwrap() > 0 {}
+        let third = reopened(tmp.path());
+        assert_eq!(third.rows.len(), 1);
+        assert!(third.rows.iter().all(|r| r.job != job));
+    }
+
+    #[test]
+    fn q9_03_a_row_for_a_job_already_in_the_bell_is_not_added_twice() {
+        let tmp = parked(1);
+        let mut bell = Bell::default();
+        // The row the running app made when the job parked...
+        let p = ahw_core::engine::pending_in(tmp.path()).unwrap().remove(0);
+        let ev = Event::now(
+            &p.job,
+            "ap",
+            EventKind::AwaitingApproval {
+                prompt: p.prompt.clone(),
+            },
+        );
+        bell.push(Row::paused(&ev, Some((tmp.path().to_path_buf(), "Luồng".into()))).unwrap());
+        // ...and the reminder of the same job are one row.
+        bell.remind_waiting(&[(tmp.path().to_path_buf(), "Luồng".to_owned())]);
+        assert_eq!(bell.rows.len(), 1);
+    }
+
+    #[test]
+    fn q9_04_workflows_without_waiting_jobs_or_unreadable_ones_add_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut bell = Bell::default();
+        bell.remind_waiting(&[
+            (tmp.path().join("missing"), "Không có".to_owned()),
+            (tmp.path().to_path_buf(), "Trống".to_owned()),
+        ]);
+        assert!(bell.rows.is_empty());
+        assert_eq!(bell.unread(), 0);
     }
 }
