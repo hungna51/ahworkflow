@@ -156,43 +156,21 @@ pub fn Shell(
                     "data-role": "logo",
                     svg {
                         class: "h-7 w-7 shrink-0",
-                        view_box: "0 0 64 64",
+                        view_box: "50 185 600 655",
                         fill: "none",
+                        stroke: "currentColor",
+                        stroke_width: "36",
+                        stroke_linecap: "round",
+                        stroke_linejoin: "round",
                         "aria-hidden": "true",
-                        defs {
-                            linearGradient { id: "ahw-top-bg", x1: "0", y1: "0", x2: "0", y2: "1",
-                                stop { offset: "0%", stop_color: "#131C31" }
-                                stop { offset: "100%", stop_color: "#090D16" }
-                            }
-                            linearGradient { id: "ahw-top-bd", x1: "0", y1: "0", x2: "1", y2: "1",
-                                stop { offset: "0%", stop_color: "#38BDF8" }
-                                stop { offset: "100%", stop_color: "#22C55E" }
-                            }
-                            linearGradient { id: "ahw-top-up", x1: "0", y1: "0", x2: "1", y2: "0",
-                                stop { offset: "0%", stop_color: "#38BDF8" }
-                                stop { offset: "100%", stop_color: "#0EA5E9" }
-                            }
-                            linearGradient { id: "ahw-top-low", x1: "0", y1: "0", x2: "1", y2: "0",
-                                stop { offset: "0%", stop_color: "#22C55E" }
-                                stop { offset: "100%", stop_color: "#0EA5E9" }
-                            }
-                            linearGradient { id: "ahw-top-plg", x1: "0", y1: "0", x2: "0", y2: "1",
-                                stop { offset: "0%", stop_color: "#38BDF8" }
-                                stop { offset: "100%", stop_color: "#0284C7" }
-                            }
-                        }
-                        rect { x: "3", y: "3", width: "58", height: "58", rx: "15", fill: "url(#ahw-top-bg)", stroke: "url(#ahw-top-bd)", stroke_width: "2.2" }
-                        path { d: "M 10.5 32 C 18.5 25, 26.5 39, 35.5 32", stroke: "rgba(56,189,248,0.38)", stroke_width: "2.5", stroke_linecap: "round" }
-                        path { d: "M 13.5 44 C 23.5 44, 25 32, 36 32", stroke: "url(#ahw-top-low)", stroke_width: "4.6", stroke_linecap: "round" }
-                        path { d: "M 13.5 20 C 23.5 20, 25 32, 36 32", stroke: "url(#ahw-top-up)", stroke_width: "4.6", stroke_linecap: "round" }
-                        circle { cx: "13.5", cy: "20", r: "4.3", fill: "#38BDF8" }
-                        circle { cx: "13.5", cy: "20", r: "1.7", fill: "#E0F2FE" }
-                        circle { cx: "13.5", cy: "44", r: "4.3", fill: "#22C55E" }
-                        circle { cx: "13.5", cy: "44", r: "1.7", fill: "#DCFCE7" }
-                        line { x1: "45", y1: "27.8", x2: "54", y2: "27.8", stroke: "#F8FAFC", stroke_width: "4", stroke_linecap: "round" }
-                        line { x1: "45", y1: "36.2", x2: "54", y2: "36.2", stroke: "#F8FAFC", stroke_width: "4", stroke_linecap: "round" }
-                        path { d: "M 38.5 21.5 H 39 A 9.5 9.5 0 0 1 48.5 31 V 33 A 9.5 9.5 0 0 1 39 42.5 H 38.5 A 5 5 0 0 1 33.5 37.5 V 26.5 A 5 5 0 0 1 38.5 21.5 Z", fill: "url(#ahw-top-plg)" }
-                        polyline { points: "38.5,28.5 42.5,32 38.5,35.5", stroke: "#F8FAFC", stroke_width: "2.6", stroke_linecap: "round", stroke_linejoin: "round" }
+                        rect { x: "280", y: "215", width: "110", height: "110", rx: "26" }
+                        rect { x: "510", y: "215", width: "110", height: "110", rx: "26" }
+                        rect { x: "185", y: "460", width: "100", height: "100", rx: "26" }
+                        rect { x: "510", y: "460", width: "110", height: "110", rx: "26" }
+                        rect { x: "80", y: "700", width: "110", height: "110", rx: "26" }
+                        rect { x: "290", y: "700", width: "100", height: "110", rx: "26" }
+                        rect { x: "510", y: "700", width: "110", height: "110", rx: "26" }
+                        path { d: "M335 325V700M565 325V700M290 510H510M300 330l-55 125M215 565l-70 135" }
                     }
                     div { class: "flex min-w-0 items-center gap-2",
                         span { class: "truncate text-sm font-semibold", {t("app.title")} }

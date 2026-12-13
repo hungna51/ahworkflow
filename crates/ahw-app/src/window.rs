@@ -3,7 +3,7 @@
 use ahw_core::settings::WindowState;
 use dioxus::desktop::tao::dpi::{PhysicalPosition, PhysicalSize};
 use dioxus::desktop::tao::monitor::MonitorHandle;
-use dioxus::desktop::tao::window::Window;
+use dioxus::desktop::tao::window::{Icon, Window};
 use dioxus::desktop::{LogicalSize, WindowBuilder};
 
 use crate::strings::t;
@@ -12,9 +12,20 @@ use crate::strings::t;
 pub const MIN_WIDTH: f64 = 1000.0;
 pub const MIN_HEIGHT: f64 = 640.0;
 
+const APP_ICON_ICO: &[u8] = include_bytes!("../../../assets/logo/app-icon.ico");
+
+/// Decodes `assets/logo/app-icon.ico` into a window/taskbar icon.
+pub fn app_icon() -> Option<Icon> {
+    let img = image::load_from_memory_with_format(APP_ICON_ICO, image::ImageFormat::Ico).ok()?;
+    let rgba = img.into_rgba8();
+    let (w, h) = rgba.dimensions();
+    Icon::from_rgba(rgba.into_raw(), w, h).ok()
+}
+
 pub fn main_window() -> WindowBuilder {
     WindowBuilder::new()
         .with_title(t("app.title"))
+        .with_window_icon(app_icon())
         .with_inner_size(LogicalSize::new(1280.0, 800.0))
         .with_min_inner_size(LogicalSize::new(MIN_WIDTH, MIN_HEIGHT))
 }
@@ -93,7 +104,10 @@ mod tests {
     #[test]
     fn v15_04_min_size_is_1000_by_640_and_used_by_the_window() {
         assert_eq!((MIN_WIDTH, MIN_HEIGHT), (1000.0, 640.0));
-        let c = main_window().window.inner_size_constraints;
+        let w = main_window();
+        assert!(app_icon().is_some(), "app-icon.ico decodes");
+        assert!(w.window.window_icon.is_some(), "window uses new app icon");
+        let c = w.window.inner_size_constraints;
         assert_eq!(c.min_width.unwrap().to_logical::<f64>(1.0).0, MIN_WIDTH);
         assert_eq!(c.min_height.unwrap().to_logical::<f64>(1.0).0, MIN_HEIGHT);
     }

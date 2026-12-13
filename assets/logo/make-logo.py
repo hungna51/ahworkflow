@@ -2,10 +2,13 @@ from PIL import Image, ImageDraw, ImageChops
 import numpy as np
 src = Image.open("logo-source.webp").convert("L")
 a = np.asarray(src).astype(float)
-# chỉ lấy vùng bên trong tấm nền, bỏ viền và bóng
-mask = np.zeros_like(a); mask[180:800, 150:880] = 1
+# chỉ lấy vùng bên trong tấm nền, bỏ viền, bóng và mũi tên bên phải
+mask = np.zeros_like(a); mask[180:800, 150:594] = 1
 alpha = np.clip((200 - a) / 200 * 255 * 1.25, 0, 255) * mask   # đen -> đục, trắng/xám nhạt -> trong
 alpha = alpha.astype(np.uint8)
+# xóa đoạn mũi tên nối vào góc trên-phải ô cuối chữ H rồi ghép lại góc bo tròn từ ô trên cùng
+alpha[550:620, 560:594] = 0
+alpha[620:655, 560:594] = alpha[295:330, 560:594]
 bbox = Image.fromarray(alpha).point(lambda v: 255 if v > 40 else 0).getbbox()
 print("bbox", bbox)
 glyph = alpha_img = Image.fromarray(alpha).crop(bbox)
