@@ -51,7 +51,7 @@ pub trait SecretStore: Send + Sync {
 ```
 
 - `WinStore` dùng crate `keyring` (mục Credential của Windows, đúng tài khoản Windows). `MemStore` là bản trong bộ nhớ cho test và cho máy không có Credential Manager (khi đó giao diện báo rõ "không lưu được khóa", không tự lưu ra file).
-- Đăng ký dịch vụ `secrets` ở `Context` như `ai.models`; app và `ahw` đều đăng ký `WinStore`.
+- Đăng ký dịch vụ `secrets` ở `Context` như `ai.models`; app và `ahw` đều đăng ký `secrets::default_store()`: `WinStore`, hoặc `MemStore` khi biến `AHW_SECRETS=memory` (chỉ để test chạy `ahw` không đụng Credential Manager thật). `remove_model` xóa luôn khóa đã lưu của model đó (bổ sung checklist); `undo_model` khôi phục model nhưng không khôi phục khóa.
 - **Thứ tự lấy khóa** `resolve_key(def, env, store)`: nếu `def.key_env` có tên và biến đã đặt (không rỗng) thì dùng biến (giữ hành vi G4); nếu không thì `store.get("model:<id>")`; nếu cả hai không có thì lỗi `MissingKey` nêu **tên biến** như G4 (không lộ gì). Chỗ gọi hiện có: `ai/mod.rs` dòng 98 (closure `env`), `provider.rs::key`, `models.rs::test_connection`, `Ping`. Mỗi chỗ đổi một dòng thành gọi `resolve_key`; chữ ký công khai của `test_connection_with` giữ nguyên (nhận closure), thêm `test_connection_store` cho giao diện.
 - **Che khóa:** `redact` đã có; mọi lỗi từ nhà cung cấp tiếp tục qua nó, và `resolve_key` trả khóa trong kiểu `Secret` (không `Debug`, không `Display`) để không thể in nhầm.
 - **Giao diện** (thẻ model ở trang Model và API): trạng thái "Khóa: dùng biến `X`", "Khóa: đã lưu trong Windows", hoặc "Chưa có khóa"; nút **Nhập khóa** (hộp mật khẩu che chữ, Enter hoặc nút Lưu), **Hiện** (hiện 5 giây rồi che lại; cần xác nhận, ghi một dòng `actions.jsonl` "khóa đã được hiện" không kèm giá trị), **Xóa khóa** (hỏi xác nhận). Mọi thao tác đi qua lệnh `command::set_key`, `command::delete_key`; hoàn tác **không** áp dụng cho khóa (giá trị cũ không được giữ ở đâu).
@@ -91,10 +91,10 @@ Hoàn tác: các trang dùng `History` hiện có của trang (mỗi thay đổi
 
 | # | Việc | Phụ thuộc | Test (mã tạm, khóa ở bước 7) |
 |---|---|---|---|
-| T1 | `format.rs`: `Display`, `fmt_*`, `day_start`; `Settings` thêm trường; `clock_in`; chi phí "hôm nay" theo múi giờ | | E-01 đến E-04 |
-| T2 | Trang "Ngôn ngữ và định dạng" và nối `Display` vào chuông, nhật ký, duyệt, chi phí | T1 | E-05, E-06 |
-| T3 | `secrets.rs`: trait, `WinStore`, `MemStore`, `resolve_key`; nối vào `ai/` | | E-07 đến E-10 |
-| T4 | Điều khiển khóa ở thẻ model (nhập, hiện, xóa), lệnh `set_key`, `delete_key`, `ahw key` | T3 | E-11, E-12 |
+| T1 | `format.rs`: `Display`, `fmt_*`, `day_start`; `Settings` thêm trường; `clock_in` | | E-01 đến E-04, E-28 |
+| T2 | Trang "Ngôn ngữ và định dạng" và nối `Display` vào chuông, nhật ký, duyệt, chi phí "hôm nay" | T1 | E-05, E-06, E-29 |
+| T3 | `secrets.rs`: trait, `WinStore`, `MemStore`, `resolve_key`; nối vào `ai/` | | E-07 đến E-10, E-30 |
+| T4 | Điều khiển khóa ở thẻ model (nhập, hiện, xóa), lệnh `set_key`, `delete_key`, `reveal_key`, `key_status`, `ahw key` | T3 | E-11, E-12, E-27 |
 | T5 | `actions.rs`: `Actor`, `ActionLog`; `Editor` ghi; lệnh khóa, model ghi | T3 | E-13 đến E-16 |
 | T6 | Trang "Nhật ký thao tác" (lọc, hoàn tác việc mới nhất) | T5, T1 | E-17, E-18 |
 | T7 | `retention.rs`: `plan`, `execute`, bảo vệ job còn sống; `ahw purge` | | E-19 đến E-23 |
@@ -103,7 +103,7 @@ Hoàn tác: các trang dùng `History` hiện có của trang (mỗi thay đổi
 
 Các việc T1, T3, T7 độc lập nhau nên robot hoặc máy 2 làm song song được; T9 làm cuối.
 
-Test chính cần có, một dòng mỗi cái (bảng đầy đủ ở `g5a-tests.md` ở bước 7):
+Test chính cần có, một dòng mỗi cái (bảng đầy đủ E-01 đến E-30 ở `g5a-tests.md`, bước 7; việc chi tiết ở `g5a-tasks.md`):
 - Khóa lưu bằng `MemStore` rồi khối `ai` gọi model giả dùng đúng khóa; biến môi trường thắng kho; không biến và không kho thì lỗi nêu tên biến, không nêu giá trị; quét toàn thư mục dữ liệu (kể cả `actions.jsonl`) không thấy khóa (tiêu chí 1).
 - Mỗi loại lệnh trong mục 4 sinh đúng một dòng `actions.jsonl` với `by` đúng; `apply_drag` một lần kéo một dòng; lệnh khóa không ghi giá trị; ghi lỗi không làm hỏng lệnh (tiêu chí 2).
 - `purge` giữ 30 ngày: job xong cũ hơn bị chuyển đi; job nằm trong hàng đợi, job tạm dừng, job chờ duyệt, job con còn sống và job xong mới hơn ngưỡng thì còn nguyên; số job và dung lượng của `plan` khớp số thật; `plan` không xóa gì (tiêu chí 3).
