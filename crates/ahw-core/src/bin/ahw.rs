@@ -5,6 +5,9 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use ahw_core::ai::models::{ModelDef, ModelKind, Models};
+use ahw_core::command::{Editor, add_model, list_models, remove_model};
+use ahw_core::context::Context;
 use ahw_core::engine::{Actor, Engine};
 use ahw_core::model::Workflow;
 use ahw_core::types::PortTypes;
@@ -20,7 +23,13 @@ const USAGE: &str = "usage:
   ahw pending <workflow>
   ahw approve <workflow> <block> <job>
   ahw reject <workflow> <block> <job> [--reason <text>]
-  ahw cancel <workflow> <job>";
+  ahw cancel <workflow> <job>
+  ahw model list
+  ahw model add <id> <name> <openai|anthropic|cli> <model-id> [--endpoint <url>] [--key-env <name>]
+                [--price-in <usd>] [--price-out <usd>] [--context <tokens>] [--parallel <n>]
+  ahw model remove <id>
+  ahw assign <workflow> <block|--all> <model>
+(models live in $AHW_DATA_DIR, default <home>/AHWorkflow: models.json and workflows/)";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -111,8 +120,122 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
                 .map(|job| println!("{job}"))
                 .map_err(|e| e.to_string())
         }
+        [cmd, sub] if cmd == "model" && sub == "list" => list_models(&models())
+            .map(|list| {
+                for m in list {
+                    let kind = serde_json::to_value(m.kind).unwrap_or_default();
+                    println!(
+                        "{}\t{}\t{}\t{}",
+                        m.id,
+                        m.name,
+                        kind.as_str().unwrap_or(""),
+                        m.model_id
+                    );
+                }
+            })
+            .map_err(|e| e.to_string()),
+        [cmd, sub, id, name, kind, model_id, opts @ ..] if cmd == "model" && sub == "add" => {
+            return model_add(id, name, kind, model_id, opts);
+        }
+        [cmd, sub, id] if cmd == "model" && sub == "remove" => model_remove(id),
+        [cmd, wf, block, model] if cmd == "assign" => assign(Path::new(wf), block, model),
         _ => return None,
     })
+}
+
+/// `$AHW_DATA_DIR`, else `<home>/AHWorkflow` like the app.
+fn data_dir() -> PathBuf {
+    std::env::var_os("AHW_DATA_DIR").map_or_else(
+        || {
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map_or_else(PathBuf::new, PathBuf::from)
+                .join("AHWorkflow")
+        },
+        PathBuf::from,
+    )
+}
+
+fn models() -> Models {
+    Models::open(data_dir().join("models.json"))
+}
+
+/// `None` for a usage mistake (unknown kind or flag, missing value).
+fn model_add(
+    id: &str,
+    name: &str,
+    kind: &str,
+    model_id: &str,
+    opts: &[String],
+) -> Option<Result<(), String>> {
+    let kind: ModelKind = serde_json::from_value(kind.into()).ok()?;
+    let mut def = ModelDef {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        kind,
+        model_id: model_id.to_owned(),
+        endpoint: String::new(),
+        key_env: String::new(),
+        price_in: 0.0,
+        price_out: 0.0,
+        context_tokens: 128_000,
+        max_parallel: 4,
+    };
+    let mut opts = opts.iter();
+    while let Some(flag) = opts.next() {
+        let value = opts.next()?;
+        match flag.as_str() {
+            "--endpoint" => def.endpoint = value.clone(),
+            "--key-env" => def.key_env = value.clone(),
+            "--price-in" => def.price_in = value.parse().ok()?,
+            "--price-out" => def.price_out = value.parse().ok()?,
+            "--context" => def.context_tokens = value.parse().ok()?,
+            "--parallel" => def.max_parallel = value.parse().ok()?,
+            _ => return None,
+        }
+    }
+    Some(
+        add_model(&models(), def)
+            .map(|_| println!("added: {id}"))
+            .map_err(|e| e.to_string()),
+    )
+}
+
+/// Removes the model and lists the blocks that now have none, one `workflow/block` per line.
+fn model_remove(id: &str) -> Result<(), String> {
+    let root = data_dir().join("workflows");
+    let dirs: Vec<PathBuf> = ahw_core::catalog::list(&root)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|e| e.dir)
+        .collect();
+    let refs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
+    let removed = remove_model(&models(), id, &refs).map_err(|e| e.to_string())?;
+    println!("removed: {id}");
+    for a in removed.affected {
+        println!("no model: {}/{}", a.workflow, a.block);
+    }
+    Ok(())
+}
+
+/// `block` is a block id, or `--all` for every `ai` block; the model must be listed.
+fn assign(wf: &Path, block: &str, model: &str) -> Result<(), String> {
+    let known = list_models(&models()).map_err(|e| e.to_string())?;
+    if !known.iter().any(|m| m.id == model) {
+        return Err(format!("unknown model `{model}` (see `ahw model list`)"));
+    }
+    let mut editor =
+        Editor::open(wf, Context::new(), PortTypes::default()).map_err(|e| e.to_string())?;
+    if block == "--all" {
+        let n = editor.assign_all(model).map_err(|e| e.to_string())?;
+        println!("assigned: {model} to {n} block(s)");
+    } else {
+        editor
+            .assign_model(block, model)
+            .map_err(|e| e.to_string())?;
+        println!("assigned: {model} to {block}");
+    }
+    Ok(())
 }
 
 /// Runs the engine until the process is killed; the next start recovers.
