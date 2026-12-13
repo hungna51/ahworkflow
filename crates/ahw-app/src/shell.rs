@@ -128,6 +128,10 @@ pub fn Shell(
     #[props(default)]
     collapsed: bool,
     on_collapse: Option<EventHandler<()>>,
+    on_drag: Option<EventHandler<()>>,
+    on_minimize: Option<EventHandler<()>>,
+    on_maximize: Option<EventHandler<()>>,
+    on_close: Option<EventHandler<()>>,
     /// The Settings page, shown in the workspace when `view` is Settings.
     settings: Option<Element>,
     /// Dialogs and notices that cover the window whatever the page.
@@ -147,8 +151,20 @@ pub fn Shell(
         div { "data-theme": theme_name(theme), class: theme_class(theme), style: accent_style(theme, &accent),
         div { class: "flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]",
             header {
-                class: "flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-c)] bg-[var(--surface)] px-3",
+                class: "flex h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-[var(--border-c)] bg-[var(--surface)] px-3",
                 "data-role": "title-bar",
+                onmousedown: move |e: MouseEvent| {
+                    if e.trigger_button() == Some(dioxus::html::input_data::MouseButton::Primary)
+                        && let Some(h) = on_drag
+                    {
+                        h.call(());
+                    }
+                },
+                ondoubleclick: move |_| {
+                    if let Some(h) = on_maximize {
+                        h.call(());
+                    }
+                },
                 div {
                     class: "flex min-w-0 items-center gap-2",
                     role: "img",
@@ -177,7 +193,51 @@ pub fn Shell(
                         span { class: "hidden rounded border border-[var(--border-c)] bg-[var(--surface-2)] px-2 py-0.5 text-xs text-[var(--text-muted)] sm:inline-block", {t("app.subtitle")} }
                     }
                 }
-                div { class: "ml-auto flex shrink-0 items-center gap-1", BellMenu { bell, on_open: on_bell, on_read_all } }
+                div {
+                    class: "ml-auto flex shrink-0 items-center gap-1",
+                    onmousedown: |e: MouseEvent| e.stop_propagation(),
+                    ondoubleclick: |e: MouseEvent| e.stop_propagation(),
+                    BellMenu { bell, on_open: on_bell, on_read_all }
+                    button {
+                        class: "inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
+                        r#type: "button",
+                        "aria-label": t("win.minimize"),
+                        title: t("win.minimize"),
+                        "data-role": "win-minimize",
+                        onclick: move |_| {
+                            if let Some(h) = on_minimize {
+                                h.call(());
+                            }
+                        },
+                        {icon(rsx! { line { x1: "5", y1: "12", x2: "19", y2: "12" } })}
+                    }
+                    button {
+                        class: "inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
+                        r#type: "button",
+                        "aria-label": t("win.maximize"),
+                        title: t("win.maximize"),
+                        "data-role": "win-maximize",
+                        onclick: move |_| {
+                            if let Some(h) = on_maximize {
+                                h.call(());
+                            }
+                        },
+                        {icon(rsx! { rect { x: "5", y: "5", width: "14", height: "14", rx: "2" } })}
+                    }
+                    button {
+                        class: "inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--err)] hover:text-white",
+                        r#type: "button",
+                        "aria-label": t("win.close"),
+                        title: t("win.close"),
+                        "data-role": "win-close",
+                        onclick: move |_| {
+                            if let Some(h) = on_close {
+                                h.call(());
+                            }
+                        },
+                        {icon(rsx! { path { d: "M18 6 6 18M6 6l12 12" } })}
+                    }
+                }
             }
             div { class: "flex min-h-0 flex-1",
                 nav {
@@ -641,6 +701,10 @@ mod tests {
             assert!(header.contains(t("app.title")));
             assert!(header.contains(t("app.subtitle")));
             assert!(header.contains("data-role=\"bell\""));
+            for role in ["win-minimize", "win-maximize", "win-close"] {
+                assert!(header.contains(&format!("data-role=\"{role}\"")), "{role}");
+            }
+            crate::a11y::assert_controls_named(header);
         }
     }
 

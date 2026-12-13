@@ -40,3 +40,26 @@ m.utf8_streams()
 assert sys.stdout.encoding.lower().replace('-', '') == 'utf8', f'stdout encoding is {sys.stdout.encoding}'
 print('ok: gh output is decoded and written as UTF-8')
 PYEOF
+
+# Regression: a read of a path that does not exist on a ref (gh: HTTP 404 on a `contents/` endpoint) is the caller's
+# wrong guess, not an outage: it fails that call only. A 404 anywhere else (issue, PR, graphql) still halts.
+SB_GITHUB_HALT_FILE="$T/contents-halt.json" "$PY" - "$HERE" <<'PYEOF'
+import importlib.util, os, subprocess, sys
+spec = importlib.util.spec_from_file_location('ghr', sys.argv[1] + '/super-board-github-read.py')
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.subprocess.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout='', stderr='gh: Not Found (HTTP 404)')
+os.environ['SB_GITHUB_RETRY_DELAY'] = '0'
+try:
+    m.read(['api', 'repos/o/r/contents/crates/x/src/ai?ref=main', '--jq', '.'], 'json')
+    raise SystemExit('FAIL: a 404 on contents/ should have raised')
+except ValueError as e:
+    assert 'Valid form' in str(e) and 'contents' in str(e), f'no hint in: {e}'
+assert not os.path.exists(m.halt_path()), 'a contents/ 404 wrote the halt file'
+try:
+    m.read(['api', 'repos/o/r/issues/1'], 'json')
+    raise SystemExit('FAIL: a 404 on an issue read should still halt')
+except m.ReadHalted:
+    pass
+assert os.path.exists(m.halt_path()), 'a 404 on an issue read must write the halt file'
+print('ok: a missing contents/ path fails one call, other 404s still halt')
+PYEOF

@@ -26,6 +26,7 @@ pub fn main_window() -> WindowBuilder {
     WindowBuilder::new()
         .with_title(t("app.title"))
         .with_window_icon(app_icon())
+        .with_decorations(false)
         .with_inner_size(LogicalSize::new(1280.0, 800.0))
         .with_min_inner_size(LogicalSize::new(MIN_WIDTH, MIN_HEIGHT))
 }
@@ -107,6 +108,7 @@ mod tests {
         let w = main_window();
         assert!(app_icon().is_some(), "app-icon.ico decodes");
         assert!(w.window.window_icon.is_some(), "window uses new app icon");
+        assert!(!w.window.decorations, "custom title bar replaces OS frame");
         let c = w.window.inner_size_constraints;
         assert_eq!(c.min_width.unwrap().to_logical::<f64>(1.0).0, MIN_WIDTH);
         assert_eq!(c.min_height.unwrap().to_logical::<f64>(1.0).0, MIN_HEIGHT);
