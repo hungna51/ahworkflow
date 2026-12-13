@@ -372,8 +372,8 @@ pub enum ConnectResult {
     MissingEnv(String),
 }
 
-/// Sends a one-token request to the model; the `ai.ping` service. The
-/// providers (T3, T4, T5) register it; until then there is none.
+/// Sends a short request to the model; the `ai.ping` service, provided by
+/// [`crate::ai::provide_ping`].
 pub type Ping = Arc<dyn Fn(&ModelDef) -> Result<(), String> + Send + Sync>;
 
 /// [`test_connection_with`] with the real environment and the `ai.ping` service.
