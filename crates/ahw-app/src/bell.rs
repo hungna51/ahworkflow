@@ -155,6 +155,7 @@ pub fn focus_for(focus: &mut Option<(PathBuf, String)>, dir: &Path) -> Option<St
     focus.take().map(|(_, block)| block)
 }
 
+// Lucian UX/UI Prompt #074 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#074
 /// The bell button in the title bar, its unread count and the list it opens.
 #[component]
 pub fn BellMenu(
@@ -166,18 +167,36 @@ pub fn BellMenu(
     expanded: bool,
 ) -> Element {
     let mut shown = use_signal(|| expanded);
+    let mut only_unread = use_signal(|| false);
+    let mut prev_unread = use_signal(|| bell.unread());
+    let mut ringing = use_signal(|| false);
+    let mut popping = use_signal(|| false);
     close_on_escape(shown);
     let unread = bell.unread();
+    if unread > *prev_unread.peek() {
+        ringing.set(true);
+        popping.set(true);
+    }
+    if unread != *prev_unread.peek() {
+        prev_unread.set(unread);
+    }
+    let visible: Vec<(usize, &Row)> = bell
+        .rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| !only_unread() || !r.read)
+        .collect();
     rsx! {
         div { class: "relative",
             button {
-                class: "relative rounded p-1.5 text-[var(--text-muted)] hover:text-[var(--text)]",
+                class: if ringing() { "u074-bell ring" } else { "u074-bell" },
                 r#type: "button",
                 title: t("bell.label"),
-                "aria-label": t("bell.label"),
+                "aria-label": if unread > 0 { format!("{}, {unread} {}", t("bell.label"), t("bell.unread")) } else { t("bell.label").to_owned() },
                 "aria-expanded": "{shown}",
                 "data-role": "bell",
                 onclick: move |_| shown.toggle(),
+                onanimationend: move |_| ringing.set(false),
                 svg {
                     width: "18",
                     height: "18",
@@ -185,29 +204,51 @@ pub fn BellMenu(
                     fill: "none",
                     stroke: "currentColor",
                     stroke_width: "2",
+                    stroke_linecap: "round",
+                    stroke_linejoin: "round",
                     "aria-hidden": "true",
                     path { d: "M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" }
                     path { d: "M10.3 21a1.94 1.94 0 0 0 3.4 0" }
                 }
                 if unread > 0 {
                     span {
-                        class: "absolute -right-1 -top-1 rounded-full bg-[var(--err)] px-1 text-xs text-white",
+                        class: if popping() { "u074-badge pop" } else { "u074-badge" },
                         "data-role": "bell-unread",
                         "aria-label": "{unread} {t(\"bell.unread\")}",
+                        onanimationend: move |_| popping.set(false),
                         "{unread}"
                     }
                 }
             }
             if shown() {
                 div {
-                    class: "absolute right-0 top-full z-40 mt-1 flex max-h-96 w-80 flex-col overflow-hidden rounded border border-[var(--border-c)] bg-[var(--surface)] text-sm shadow-lg",
+                    class: "u074-pan",
                     role: "dialog",
                     "aria-label": t("bell.label"),
                     "data-role": "bell-list",
-                    div { class: "flex items-center justify-between border-b border-[var(--border-c)] px-3 py-1.5",
-                        span { class: "font-semibold", {t("bell.label")} }
+                    div { class: "u074-ph",
+                        div { class: "flex items-center gap-1", role: "tablist", "aria-label": t("bell.tabs_label"),
+                            button {
+                                class: "u074-tab",
+                                r#type: "button",
+                                role: "tab",
+                                "aria-selected": "{!only_unread()}",
+                                "data-role": "bell-tab-all",
+                                onclick: move |_| only_unread.set(false),
+                                {t("bell.tab_all")}
+                            }
+                            button {
+                                class: "u074-tab",
+                                r#type: "button",
+                                role: "tab",
+                                "aria-selected": "{only_unread()}",
+                                "data-role": "bell-tab-unread",
+                                onclick: move |_| only_unread.set(true),
+                                {t("bell.tab_unread")}
+                            }
+                        }
                         button {
-                            class: "rounded px-2 py-0.5 text-xs hover:bg-[var(--hover-bg)]",
+                            class: "u074-all",
                             r#type: "button",
                             "data-role": "bell-read-all",
                             disabled: unread == 0,
@@ -215,14 +256,14 @@ pub fn BellMenu(
                             {t("bell.read_all")}
                         }
                     }
-                    if bell.rows.is_empty() {
-                        p { class: "px-3 py-2 text-[var(--text-muted)]", "data-role": "bell-empty", {t("bell.empty")} }
+                    if visible.is_empty() {
+                        p { class: "px-3 py-4 text-center text-xs text-[var(--text-muted)]", "data-role": "bell-empty", {t("bell.empty")} }
                     }
-                    ul { class: "overflow-auto",
-                        for (i, r) in bell.rows.iter().enumerate() {
+                    ul { class: "u074-list", "aria-live": "polite",
+                        for (i, r) in visible {
                             li { key: "{i}",
                                 button {
-                                    class: if r.read { "w-full px-3 py-1.5 text-left text-[var(--text-muted)] hover:bg-[var(--hover-bg)]" } else { "w-full px-3 py-1.5 text-left font-semibold hover:bg-[var(--hover-bg)]" },
+                                    class: if r.read { "u074-row read" } else { "u074-row" },
                                     r#type: "button",
                                     "data-role": "bell-row",
                                     "data-read": "{r.read}",
@@ -232,13 +273,35 @@ pub fn BellMenu(
                                             h.call(i);
                                         }
                                     },
-                                    span { class: "block",
-                                        match &r.workflow {
-                                            Some((_, name)) => rsx! { "{name} · {r.block}" },
-                                            None => rsx! { {t("bell.plugin")} },
+                                    span {
+                                        class: "u074-av",
+                                        style: if r.awaiting { "--u074-tone: var(--warn)" } else { "--u074-tone: var(--err)" },
+                                        "aria-hidden": "true",
+                                        if r.awaiting {
+                                            svg { width: "16", height: "16", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round",
+                                                circle { cx: "12", cy: "12", r: "9" }
+                                                path { d: "M12 7v5l3 2" }
+                                            }
+                                            em { "?" }
+                                        } else {
+                                            svg { width: "16", height: "16", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round",
+                                                circle { cx: "12", cy: "12", r: "9" }
+                                                path { d: "M12 8v5" }
+                                                path { d: "M12 16h.01" }
+                                            }
+                                            em { "!" }
                                         }
                                     }
-                                    span { class: "block text-xs text-[var(--text-muted)]", "{clock(r.time_ms)} · {r.reason}" }
+                                    span { class: "u074-tx",
+                                        b {
+                                            match &r.workflow {
+                                                Some((_, name)) => rsx! { "{name} · {r.block}" },
+                                                None => rsx! { {t("bell.plugin")} },
+                                            }
+                                        }
+                                        small { "{clock(r.time_ms)} · {r.reason}" }
+                                    }
+                                    span { class: "u074-dot", "aria-hidden": "true" }
                                 }
                             }
                         }
@@ -600,5 +663,32 @@ mod g3_tests {
         ]);
         assert!(bell.rows.is_empty());
         assert_eq!(bell.unread(), 0);
+    }
+
+    #[test]
+    fn u074_bell_dropdown_uses_u074_classes_tabs_and_dots() {
+        let mut bell = Bell::default();
+        bell.push(Row::plugin_error("e1".into(), 1_000));
+        let mut read_row = Row::plugin_error("e2".into(), 2_000);
+        read_row.read = true;
+        bell.push(read_row);
+        let h = dioxus_ssr::render_element(rsx! { BellMenu { bell, expanded: true } });
+        for cls in [
+            "u074-bell",
+            "u074-badge",
+            "u074-pan",
+            "u074-tab",
+            "u074-all",
+            "u074-list",
+            "u074-row",
+            "u074-av",
+            "u074-tx",
+            "u074-dot",
+        ] {
+            assert!(h.contains(cls), "missing {cls}: {h}");
+        }
+        assert!(h.contains("data-role=\"bell-tab-all\""));
+        assert!(h.contains("data-role=\"bell-tab-unread\""));
+        assert!(h.contains("u074-row read"));
     }
 }
