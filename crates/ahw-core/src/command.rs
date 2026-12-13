@@ -70,6 +70,10 @@ pub enum CommandError {
     UnknownKind(String),
     #[error("config of block `{0}` must be a json object")]
     ConfigNotObject(String),
+    #[error("block `{0}` is not an `ai` block")]
+    NotAiBlock(String),
+    #[error("a model id cannot be empty")]
+    EmptyModel,
     #[error(transparent)]
     Change(#[from] ChangeError),
     #[error(transparent)]
@@ -143,6 +147,52 @@ impl Editor {
         self.commit(step.forward.clone())?;
         self.history.redone();
         Ok(true)
+    }
+
+    /// Sets `model` on the `ai` block `block`, as one undo step. Does not check that the model
+    /// is listed: a block may name one that is added later, as removal leaves names behind.
+    pub fn assign_model(&mut self, block: &str, model: &str) -> Result<(), CommandError> {
+        let edit = self.assign_edit(block, model)?;
+        self.assign(vec![edit]).map(drop)
+    }
+
+    /// Sets `model` on every `ai` block, as one undo step; returns how many blocks it set.
+    pub fn assign_all(&mut self, model: &str) -> Result<usize, CommandError> {
+        let ids: Vec<String> = (self.wf.blocks.iter())
+            .filter(|b| b.kind == "ai")
+            .map(|b| b.id.clone())
+            .collect();
+        let edits = (ids.iter())
+            .map(|id| self.assign_edit(id, model))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.assign(edits)
+    }
+
+    fn assign(&mut self, edits: Vec<Edit>) -> Result<usize, CommandError> {
+        if edits.is_empty() {
+            return Ok(0);
+        }
+        let n = edits.len();
+        let changes = self.commit(edits)?;
+        self.history.record(changes, None);
+        Ok(n)
+    }
+
+    fn assign_edit(&self, id: &str, model: &str) -> Result<Edit, CommandError> {
+        if model.is_empty() {
+            return Err(CommandError::EmptyModel);
+        }
+        let block = (self.wf.blocks.iter().find(|b| b.id == id))
+            .ok_or_else(|| ChangeError::UnknownBlock(id.to_owned()))?;
+        if block.kind != "ai" {
+            return Err(CommandError::NotAiBlock(id.to_owned()));
+        }
+        let mut config = block.config.as_object().cloned().unwrap_or_default();
+        config.insert("model".to_owned(), Value::String(model.to_owned()));
+        Ok(Edit::SetBlockConfig {
+            id: id.to_owned(),
+            config: Value::Object(config),
+        })
     }
 
     fn run(&mut self, cmd: Command, drag: Option<u64>) -> Result<Change, CommandError> {
