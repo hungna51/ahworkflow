@@ -266,6 +266,8 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("canvas.show_inspector", "Hiện hoạt động"),
     ("config.title", "Cấu hình"),
     ("config.required", "Bắt buộc nhập"),
+    ("config.no_model", "Chưa chọn model"),
+    ("config.cli_note", "Skill và công cụ do CLI tự lo"),
     ("config.not_number", "Nhập một số"),
     ("config.bad_expr", "Biểu thức sai cú pháp"),
     ("config.bad_value", "Giá trị không hợp lệ"),

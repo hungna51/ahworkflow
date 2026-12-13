@@ -119,6 +119,11 @@ fn main() {
     // Kept alive for the whole run: dropping a registration unregisters its block type.
     let _builtins = registry::register_builtins(&ctx).expect("built-in kinds are unique");
     let _approval = registry::register_approval(&ctx).expect("built-in kinds are unique");
+    // The `ai` block (G4) with the models, skills and limits it reads from the data folder.
+    let _ai = registry::register_ai(&ctx).expect("built-in kinds are unique");
+    let _limits = ahw_core::ai::limits::provide(&ctx);
+    let _skills = ahw_core::ai::skill::provide(&ctx, &data_dir().join("skills"));
+    let _models = ahw_core::ai::models::provide(&ctx, &data_dir().join("models.json"));
     let (_plugins, plugin_errors) = palette::load_plugins(&ctx, &data_dir().join("plugins"));
     dioxus::LaunchBuilder::desktop()
         .with_cfg(desktop_config())

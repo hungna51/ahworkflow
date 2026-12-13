@@ -623,4 +623,91 @@ mod tests {
                 && !h.contains("data-role=\"inspector-id\"")
         );
     }
+
+    #[component]
+    fn WithAi(block: Block, models: String) -> Element {
+        use_context_provider(|| {
+            let ctx = Context::new();
+            // Leaked on purpose: the types stay registered for this one render.
+            std::mem::forget(registry::register_builtins(&ctx).unwrap());
+            std::mem::forget(registry::register_ai(&ctx).unwrap());
+            std::mem::forget(ahw_core::ai::models::provide(
+                &ctx,
+                std::path::Path::new(&models),
+            ));
+            ctx
+        });
+        rsx! { Inspector { dir: PathBuf::new(), block: Some(block), width: 360, on_width: |_| {}, on_rename: |_| {}, on_config: |_| {} } }
+    }
+
+    /// A-24: the form of an `ai` block is made from its config description: a model list, the
+    /// lists of skills and tools; a `cli` model switches the last two off with a note.
+    #[test]
+    fn a24_01_the_ai_form_picks_a_model_and_a_cli_model_switches_skills_and_tools_off() {
+        use ahw_core::ai::models::{ModelDef, ModelKind, Models};
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("models.json");
+        for (id, name, kind) in [
+            ("m1", "Claude Sonnet", ModelKind::OpenAi),
+            ("c1", "Claude CLI", ModelKind::Cli),
+        ] {
+            let def = ModelDef {
+                id: id.into(),
+                name: name.into(),
+                kind,
+                model_id: "x".into(),
+                endpoint: String::new(),
+                key_env: String::new(),
+                price_in: 0.0,
+                price_out: 0.0,
+                context_tokens: 1000,
+                max_parallel: 1,
+            };
+            ahw_core::command::add_model(&Models::open(&path), def).unwrap();
+        }
+        let render = |model: &str| {
+            let wf = ahw_core::model::Workflow::from_json(&format!(
+                r#"{{"schema_version":1,"blocks":[{{"id":"b","kind":"ai","config":{{"model":"{model}","prompt":"p","skills":["s1"],"tools":["t1"]}}}}]}}"#
+            ))
+            .unwrap();
+            let mut dom = VirtualDom::new_with_props(
+                WithAi,
+                WithAiProps {
+                    block: wf.blocks[0].clone(),
+                    models: path.to_string_lossy().into_owned(),
+                },
+            );
+            dom.rebuild_in_place();
+            dioxus_ssr::render(&dom)
+        };
+        let field = |h: &str, key: &str| {
+            let at = h
+                .find(&format!("data-key=\"{key}\""))
+                .unwrap_or_else(|| panic!("no {key}"));
+            let end = h[at..]
+                .find("data-role=\"config-field\"")
+                .map_or(h.len(), |n| at + n);
+            h[at..end].to_owned()
+        };
+
+        let h = render("m1");
+        let model = field(&h, "model");
+        assert!(
+            model.contains("<select")
+                && model.contains("Claude Sonnet")
+                && model.contains("Claude CLI")
+        );
+        assert!(model.contains("selected"));
+        for key in ["skills", "tools"] {
+            assert!(!field(&h, key).contains(" disabled="), "{key}");
+        }
+        assert!(!h.contains(t("config.cli_note")));
+
+        let h = render("c1");
+        for key in ["skills", "tools"] {
+            assert!(field(&h, key).contains(" disabled="), "{key}");
+        }
+        assert!(h.contains(t("config.cli_note")));
+        assert!(!field(&h, "model").contains(" disabled="));
+    }
 }
