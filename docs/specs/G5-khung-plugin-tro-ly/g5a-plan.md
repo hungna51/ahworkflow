@@ -95,11 +95,11 @@ Hoàn tác: các trang dùng `History` hiện có của trang (mỗi thay đổi
 | T2 | Trang "Ngôn ngữ và định dạng" và nối `Display` vào chuông, nhật ký, duyệt, chi phí "hôm nay" | T1 | E-05, E-06, E-29 |
 | T3 | `secrets.rs`: trait, `WinStore`, `MemStore`, `resolve_key`; nối vào `ai/` | | E-07 đến E-10, E-30 |
 | T4 | Điều khiển khóa ở thẻ model (nhập, hiện, xóa), lệnh `set_key`, `delete_key`, `reveal_key`, `key_status`, `ahw key` | T3 | E-11, E-12, E-27 |
-| T5 | `actions.rs`: `Actor`, `ActionLog`; `Editor` ghi; lệnh khóa, model ghi | T3 | E-13 đến E-16 |
+| T5 | `actions.rs`: `Actor`, `ActionLog`; `Editor` ghi; lệnh khóa, model ghi | T4 | E-13 đến E-16 |
 | T6 | Trang "Nhật ký thao tác" (lọc, hoàn tác việc mới nhất) | T5, T1 | E-17, E-18 |
-| T7 | `retention.rs`: `plan`, `execute`, bảo vệ job còn sống; `ahw purge` | | E-19 đến E-23 |
-| T8 | Trang "Lưu trữ và lưu giữ": ô thời gian giữ, Dọn ngay, xác nhận | T7, T5 | E-24, E-25 |
-| T9 | Bàn phím, tên truy cập, CSS, chuỗi, ảnh chụp thật | T2, T4, T6, T8 | E-26 |
+| T7 | `retention.rs`: `plan`, `execute`, bảo vệ job còn sống; `ahw purge` | | E-19 đến E-21 (E-22 ở T8, E-23 ở T9) |
+| T8 | Trang "Lưu trữ và lưu giữ": ô thời gian giữ, Dọn ngay, xác nhận | T7, T5 | E-22, E-24, E-25 |
+| T9 | Bàn phím, tên truy cập, CSS, chuỗi, ảnh chụp thật, dòng lệnh | T2, T4, T6, T8 | E-26, E-23 |
 
 Các việc T1, T3, T7 độc lập nhau nên robot hoặc máy 2 làm song song được; T9 làm cuối.
 
