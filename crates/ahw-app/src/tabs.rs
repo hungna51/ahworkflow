@@ -250,7 +250,7 @@ pub fn Workspace(
         .iter()
         .find(|tab| tab.selected)
         .map(|tab| tab.entry.clone());
-    let dot = "rounded p-1 text-[var(--text-muted)] hover:text-[var(--text)]";
+    let dot = "rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text)]";
     // Every choice in a menu closes it first.
     let then_close = move |f: EventHandler<Entry>| {
         move |e: Entry| {
@@ -260,25 +260,35 @@ pub fn Workspace(
     };
     rsx! {
         div {
-            class: "flex h-9 shrink-0 border-b border-[var(--border-c)] bg-[var(--surface)]",
+            class: "relative z-10 flex shrink-0 flex-wrap items-end gap-1 border-b border-[var(--border-c)] bg-[var(--bg)] px-3 pt-2",
             onkeydown: move |e| {
                 let next = menu().on_key(&e.key().to_string());
                 if next != *menu.peek() {
                     menu.set(next);
                 }
             },
-            div { class: "flex", role: "tablist", "aria-label": t("tabs.label"),
+            div { class: "flex flex-wrap items-end gap-1", role: "tablist", "aria-label": t("tabs.label"),
                 {list.iter().map(|tab| {
                     let (open_dir, close_dir) = (tab.entry.dir.clone(), tab.entry.dir.clone());
                     let (more_dir, shown_dir) = (tab.entry.dir.clone(), tab.entry.dir.clone());
                     let chosen = if tab.selected { "true" } else { "false" };
                     let is_open = menu() == Menu::Tab(shown_dir);
+                    let card_style = if tab.selected {
+                        "margin-bottom:-1px; border-bottom:1px solid var(--surface);"
+                    } else {
+                        ""
+                    };
                     rsx! {
                         div {
                             key: "{tab.entry.dir.display()}",
-                            class: "relative flex items-center border-r border-[var(--border-c)] text-sm",
+                            class: if tab.selected {
+                                "relative z-20 inline-flex items-center gap-1 rounded-t-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-2 text-[var(--text)] transition-colors"
+                            } else {
+                                "relative inline-flex items-center gap-1 rounded-t-lg border border-b-0 border-[var(--border-c)] bg-[var(--surface-2)] px-2.5 py-1.5 text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
+                            },
+                            style: "{card_style}",
                             button {
-                                class: "px-3 py-1.5 text-[var(--text)]",
+                                class: if tab.selected { "whitespace-nowrap pl-1 pr-1 text-xs font-semibold" } else { "whitespace-nowrap pl-1 pr-1 text-xs font-medium" },
                                 r#type: "button",
                                 role: "tab",
                                 "aria-selected": chosen,
@@ -305,7 +315,7 @@ pub fn Workspace(
                                 }
                             }
                             button {
-                                class: dot,
+                                class: "pr-1 text-xs text-[var(--text-muted)] hover:text-[var(--err)]",
                                 r#type: "button",
                                 title: t("tab.close"),
                                 "aria-label": format!("{} {}", t("tab.close"), tab.entry.name),
@@ -329,9 +339,9 @@ pub fn Workspace(
                     }
                 })}
             }
-            div { class: "relative flex items-center px-1",
+            div { class: "relative mb-1 ml-1 flex shrink-0 items-center",
                 button {
-                    class: dot,
+                    class: "flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-c)] bg-[var(--surface-2)] text-sm font-medium text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
                     r#type: "button",
                     title: t("tab.add"),
                     "aria-label": t("tab.add"),
