@@ -317,6 +317,15 @@ fn app() -> Element {
                 }
             },
             on_read_all: move |()| bell.write().read_all(),
+            on_drag: move |()| {
+                let _ = dioxus::desktop::window().drag_window();
+            },
+            on_minimize: move |()| dioxus::desktop::window().set_minimized(true),
+            on_maximize: move |()| {
+                let w = dioxus::desktop::window();
+                w.set_maximized(!w.is_maximized());
+            },
+            on_close: move |()| dioxus::desktop::window().close(),
             view: view(),
             on_view: move |v| view.set(v),
             collapsed: collapsed(),
