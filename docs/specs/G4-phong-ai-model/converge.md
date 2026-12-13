@@ -1,6 +1,6 @@
 # G4: Converge (bước 9)
 
-Trạng thái: **chưa đóng**. Có 1 lệch cần sửa (F1: nút "Thử kết nối" không bao giờ báo thành công trong app thật), 2 lệch nhỏ (F2, F3), và việc T18 (chạy với khóa API thật) còn chờ PO. Đối chiếu code với `spec.md` và chạy tay trên app thật làm ngày 2026-12-13, trên bản dựng debug từ `staging` d5f9a79.
+Trạng thái: **chỉ còn T18** (chạy với khóa API thật, cần PO). F1 (nút "Thử kết nối" không báo thành công) đã sửa ở PR #268 và chạy tay lại đạt cả ba kết quả (xem "Chạy lại F1"). Còn 3 lệch nhỏ (F2, F3, F4) chưa có thẻ. Đối chiếu code với `spec.md` và chạy tay trên app thật làm ngày 2026-12-13, lần đầu trên bản dựng debug từ `staging` d5f9a79, lần chạy lại F1 trên `staging` b823b88.
 
 ## Cách làm
 
@@ -13,7 +13,7 @@ Trạng thái: **chưa đóng**. Có 1 lệch cần sửa (F1: nút "Thử kết
 | Mục spec | Chứng minh | Còn thiếu |
 |---|---|---|
 | 1 Trang Cài đặt > Model và API: thêm, sửa, xóa | `a20_01`, `a20_03`; chạy tay: danh sách, form Thêm model sinh từ `FieldKind`, báo "Bắt buộc nhập" | Không |
-| 2 Thử kết nối: thành công, lỗi, thiếu biến | `a20_02` (tiêm ping giả); chạy tay: **thiếu biến báo đúng** ("Thiếu biến môi trường AHW_FAKE_KEY2") | **Thành công không bao giờ xảy ra trong app thật** (F1) |
+| 2 Thử kết nối: thành công, lỗi, thiếu biến | `a20_02`, `a20_ping_real` (không tiêm ping); chạy tay lần hai: thành công, lỗi xác thực 401 (khóa hiện `***`), thiếu biến, đều đúng | Không |
 | 3 Lưu có hoàn tác; xóa model đang dùng thì hỏi | `a10`, `a21_01`, `a21_02`; chạy tay: hộp xác nhận nêu "ai / tomtat", có nút Hủy | Không |
 | 4 Khối `ai`, nhóm Phòng AI, màu `#7aaaff`, cấu hình | `a12`, `a25`, `a24_01`; chạy tay: nhóm "Phòng AI" ở ngăn Thêm khối, khối xanh, phụ đề tên model, form đủ model, lời nhắc, skill, công cụ, số bước, thời gian | **`retry` không có ô trong Inspector** (F2) |
 | 5 Vòng tác nhân | `a01`, `a02`, `a06`; chạy tay: `tomtat` gọi model, gọi công cụ `read`, gọi model lần hai, trả lời, 2 lượt | Không |
@@ -43,7 +43,7 @@ Trạng thái: **chưa đóng**. Có 1 lệch cần sửa (F1: nút "Thử kết
 | 7 | 429 `Retry-After`; 5xx, hết giờ | `a07` | Xong (chỉ test) |
 | 8 | Song song 2 với 5 job | `a08` | Xong (chỉ test) |
 | 9 | Khóa không xuất hiện trong file nào | `a09`; chạy tay: quét thư mục dữ liệu không thấy giá trị khóa; thiếu biến thì lỗi nêu tên biến (`AHW_FAKE_KEY2`), không nêu giá trị | Xong |
-| 10 | Thử kết nối báo ba kết quả | `a20_02`; chạy tay: thiếu biến đúng, **thành công và lỗi xác thực không đạt được** | **Chưa xong (F1)** |
+| 10 | Thử kết nối báo ba kết quả | `a20_02`, `a20_ping_real`; chạy tay lần hai trên b823b88: "Kết nối thành công", "Lỗi: model báo lỗi 401: Incorrect API key provided: ***", "Thiếu biến môi trường AHW_FAKE_KEY2" | Xong |
 | 11 | Chi phí thật khớp, giá cũ không đổi | `a15`; chạy tay: số khớp; giá nằm trong sự kiện (`price_in`, `price_out` ở mỗi `ai_call`) | Xong |
 | 12 | Ước tính trung bình 200, nhập tay | `a16`; chạy tay: nguồn "1 job gần nhất" và "nhập tay" | Xong |
 | 13 | Gán tất cả, một lần hoàn tác | `a17`; chạy tay | Xong |
@@ -54,7 +54,7 @@ Trạng thái: **chưa đóng**. Có 1 lệch cần sửa (F1: nút "Thử kết
 
 ## Lệch tìm được khi chạy tay
 
-**F1, cần sửa (lệch spec mục 2, tiêu chí 10).** Nút "Thử kết nối" chưa bao giờ báo "kết nối thành công" trong app thật. Với biến môi trường đã đặt, nó luôn báo "Lỗi: chưa có nguồn cho loại model này" (ảnh `b9-dark-1000-13-thu-ket-noi.png`, model OpenAI ở thẻ trên). Nguyên nhân: dịch vụ `ai.ping` chỉ được đăng ký trong test (`crates/ahw-app/src/settings.rs`, dòng 901); không provider nào ở `ahw-core` đăng ký nó (`rg '"ai.ping"'` chỉ thấy chỗ đọc, và chỗ tiêm của test). Chỗ chú thích ở `models.rs` nói "các provider T3, T4, T5 đăng ký" nhưng cả ba thẻ đã xong mà không ai làm. Test khóa A-20 xanh vì nó tiêm một ping giả, nên không bắt được. Hướng sửa: để provider đăng ký `ai.ping` bằng chính code gửi yêu cầu đã có (một yêu cầu ngắn tới model, loại `openai`, `anthropic`, và `cli` chạy lệnh với prompt ngắn), cộng một test mới không tiêm ping, chạy với model giả. Không cần sửa test khóa. Việc này phải xong trước khi chạy T18, vì T18 cần "Thử kết nối" làm bước đầu.
+**F1, đã sửa ở PR #268 (lệch spec mục 2, tiêu chí 10).** Nút "Thử kết nối" chưa bao giờ báo "kết nối thành công" trong app thật. Với biến môi trường đã đặt, nó luôn báo "Lỗi: chưa có nguồn cho loại model này" (ảnh `b9-dark-1000-13-thu-ket-noi.png`, model OpenAI ở thẻ trên). Nguyên nhân: dịch vụ `ai.ping` chỉ được đăng ký trong test (`crates/ahw-app/src/settings.rs`, dòng 901); không provider nào ở `ahw-core` đăng ký nó (`rg '"ai.ping"'` chỉ thấy chỗ đọc, và chỗ tiêm của test). Chỗ chú thích ở `models.rs` nói "các provider T3, T4, T5 đăng ký" nhưng cả ba thẻ đã xong mà không ai làm. Test khóa A-20 xanh vì nó tiêm một ping giả, nên không bắt được. Hướng sửa: để provider đăng ký `ai.ping` bằng chính code gửi yêu cầu đã có (một yêu cầu ngắn tới model, loại `openai`, `anthropic`, và `cli` chạy lệnh với prompt ngắn), cộng một test mới không tiêm ping, chạy với model giả. Không cần sửa test khóa. Việc này phải xong trước khi chạy T18, vì T18 cần "Thử kết nối" làm bước đầu.
 
 **F2, nhỏ.** `retry` không có ô trong Inspector của khối `ai` (spec mục 4 liệt kê `retry` trong cấu hình). Engine vẫn đọc `retry` từ `workflow.json` nên hành vi đúng, chỉ là người dùng không đặt được bằng giao diện. Khối Chạy Tool của G3 cũng không có ô này (`rg retry` ở `ahw-app` và `registry.rs` không thấy ô nào). Gợi ý: làm một lần cho cả hai khối.
 
@@ -68,8 +68,22 @@ Trạng thái: **chưa đóng**. Có 1 lệch cần sửa (F1: nút "Thử kết
 - Không có ảnh mẫu cho tab Model & Chi phí trong `docs/prototype/screens/` (chỉ có `workflow-toan-man-hinh.png` và `thanh-ben.png`), nên so với mô tả "Mẫu có gì" trong `spec.md` thay vì so ảnh: thẻ model đủ tên, loại, model id, đơn giá, số khối, danh sách khối bấm được; có "Gán tất cả khối AI"; không có tab Quản lý, `•••`, hệ số M1 đến M5 và ô nhập khóa. Nút "+ Thêm Model / API" của mẫu nằm ở Cài đặt (đúng spec mục A1).
 - Thẻ #225 (T15, PR #262) vào `staging` khi lượt Review chưa chạy; chỉ có QA v3 đạt và CI xanh. Phần giao diện của nó được chạy tay ở đây nên coi như đã bù.
 
+## Chạy lại F1 (2026-12-13, bản dựng từ `staging` b823b88)
+
+Dựng lại app từ `staging` sau PR #268, thêm một model thứ ba cố ý dùng khóa sai, máy chủ model giả cục bộ trả 401 và echo lại khóa. Bấm "Thử kết nối" ở cả ba model, theme tối và sáng ở 1000 x 640, tối ở 375 x 700 (ảnh `shots/b9-f1-*.png`):
+
+| Model | Kết quả trên màn hình | Đúng spec |
+|---|---|---|
+| Model giả OpenAI (khóa đặt) | "Kết nối thành công" | Có |
+| Model giả Anthropic (biến khóa không đặt) | "Thiếu biến môi trường AHW_FAKE_KEY2" (nêu tên biến, không nêu giá trị) | Có |
+| Model giả khóa sai | "Lỗi: model báo lỗi 401: Incorrect API key provided: ***" (máy chủ đã echo khóa, app che thành `***`) | Có, khóa không lộ |
+
+Quét thư mục dữ liệu sau lần chạy: không file nào chứa giá trị của hai khóa thử. Phần nối `provide_ping` ở `main.rs` mà reviewer ghi là chưa có test phủ nay đã được chạy tay trong app thật (cả app và `ahw` đều dựng qua `ai::provide_ping`).
+
+**F4, nhỏ (mới).** Ô "Địa chỉ (endpoint)" là địa chỉ gốc: app tự nối `/chat/completions` (loại `openai`) hoặc `/v1/messages` (loại `anthropic`). Gợi ý của ô không nói vậy. Khi nhập cả đường dẫn đầy đủ (ví dụ `http://127.0.0.1:18080/v1/chat/completions`) máy chủ nhận `/v1/chat/completions/chat/completions`, và với nhà cung cấp thật việc này cho lỗi 404. Sửa gợi ý của ô, hoặc bỏ phần đuôi đã có.
+
 ## Việc còn lại để đóng G4
 
-1. Sửa F1 (và F2 nếu PO đồng ý), thêm test mới.
-2. PO đặt khóa API vào biến môi trường để chạy T18, ghi kết quả vào mục này.
-3. Chạy tay lại "Thử kết nối" ở cả ba kết quả sau khi sửa F1.
+1. PO đặt khóa API vào biến môi trường để chạy T18 (một model loại `openai` hoặc `anthropic`, bắt đầu bằng "Thử kết nối"), ghi kết quả vào mục này.
+2. Chạy tay model loại `anthropic` và `cli`, công cụ `irreversible`, bàn phím Tab trong app thật (chưa làm).
+3. Quyết định có làm F2, F3, F4 trong G4 hay đưa sang thẻ riêng.
