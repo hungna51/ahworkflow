@@ -12,6 +12,7 @@
 //!   noise <n> write <n> bytes on stderr, then echo
 //!   idle      sleep forever without reading stdin (a helper process)
 //!   tree      start an `idle` child (pid in `child.pid`) that shares our pipes, then hang
+//!   write     write the `file` input into a file named by the `name` input, outputs = { "result": "wrote" }
 //!   argv ...  outputs = { "argv": <the arguments after `argv`>, "env": <$AHW_T or null> }
 
 use std::io::Read;
@@ -105,6 +106,18 @@ fn main() -> ExitCode {
             println!(
                 "{}",
                 serde_json::json!({ "outputs": { "argv": &args[1..], "env": env } })
+            );
+            return ExitCode::SUCCESS;
+        }
+        "write" => {
+            let input = |k: &str| request["inputs"][k].as_str().unwrap_or_default().to_owned();
+            if let Err(e) = std::fs::write(input("name"), input("file")) {
+                eprintln!("ahw-test-plugin: cannot write: {e}");
+                return ExitCode::FAILURE;
+            }
+            println!(
+                "{}",
+                serde_json::json!({ "outputs": { "result": "wrote" } })
             );
             return ExitCode::SUCCESS;
         }
