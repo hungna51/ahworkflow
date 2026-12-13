@@ -47,6 +47,7 @@ name = "ahw-core"
 version = "0.0.1"
 dependencies = [
  "cel",
+ "chrono",
  "keyring",
  "notify",
  "serde",
