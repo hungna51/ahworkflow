@@ -336,7 +336,7 @@ const SECTION: &str = "rounded-lg border border-[var(--border-c)] bg-[var(--surf
 const TH: &str = "py-1 pr-3 text-left font-semibold text-[var(--text-muted)]";
 const TD: &str = "py-1 pr-3 tabular-nums";
 const TD_NOWRAP: &str = "whitespace-nowrap py-1 pr-3 tabular-nums";
-const RANGE: &str = "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)] aria-pressed:border-[var(--accent-c)] aria-pressed:text-[var(--accent-c)]";
+const RANGE: &str = "whitespace-nowrap rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)] aria-pressed:border-[var(--accent-c)] aria-pressed:text-[var(--accent-c)]";
 
 /// The tab of the workflow in `dir`.
 #[component]
@@ -425,7 +425,7 @@ pub fn CostTab(view: CostView, on_action: EventHandler<Action>) -> Element {
             section { class: SECTION, "aria-labelledby": "cost-real-title", "data-role": "cost-real",
                 div { class: "flex flex-wrap items-center justify-between gap-2",
                     h2 { id: "cost-real-title", class: "text-sm font-semibold", {t("cost.real")} }
-                    div { class: "flex gap-1", role: "group", "aria-label": t("cost.range"),
+                    div { class: "flex flex-wrap gap-1", role: "group", "aria-label": t("cost.range"),
                         for r in Range::ALL {
                             button {
                                 key: "{r.label()}",
