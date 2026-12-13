@@ -109,3 +109,27 @@ for text in ('owner is required when not running interactively', 'accepts 1 arg(
     assert not os.path.exists(m.halt_path()), f'{text!r} wrote the halt file'
 print('ok: gh usage errors about missing arguments fail one call')
 PYEOF
+
+# Regression: `gh pr checks` exits 8 while CI is still running. That is "pending", not a failure: the read succeeds and
+# still prints the check list. Exit 1 on `pr checks`, and exit 8 on any other command, still halt.
+SB_GITHUB_HALT_FILE="$T/checks-halt.json" "$PY" - "$HERE" <<'PYEOF'
+import importlib.util, os, subprocess, sys
+spec = importlib.util.spec_from_file_location('ghr', sys.argv[1] + '/super-board-github-read.py')
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+os.environ['SB_GITHUB_RETRY_DELAY'] = '0'
+LIST = 'scope\tpass\t5s\tu\ncheck\tpending\t0\tu\nlint\tpass\t9s\tu\n'
+m.subprocess.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 8, stdout=LIST, stderr='')
+out, _ = m.read(['pr', 'checks', '268'], 'json')
+assert out == LIST, f'check list lost: {out!r}'
+assert not os.path.exists(m.halt_path()), 'exit 8 on pr checks wrote the halt file'
+for args, code in ((['pr', 'checks', '268'], 1), (['issue', 'view', '1', '--json', 'number'], 8)):
+    m.subprocess.run = lambda cmd, c=code, **kw: subprocess.CompletedProcess(cmd, c, stdout='', stderr='boom')
+    if os.path.exists(m.halt_path()): os.remove(m.halt_path())
+    try:
+        m.read(args, 'json')
+        raise SystemExit(f'FAIL: exit {code} on {args[:2]} should still halt')
+    except m.ReadHalted:
+        pass
+    assert os.path.exists(m.halt_path()), f'exit {code} on {args[:2]} must write the halt file'
+print('ok: pr checks exit 8 (pending) succeeds; other failures still halt')
+PYEOF
