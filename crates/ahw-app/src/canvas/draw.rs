@@ -661,8 +661,8 @@ fn port_mark(block: &str, origin: Point, p: &Port, side: Side, i: usize, movable
                 y: "{at.y}",
                 text_anchor: anchor,
                 dominant_baseline: "central",
-                font_size: "11",
-                style: "fill:var(--text-muted)",
+                font_size: "10.5",
+                style: if side == Side::Output { "fill:var(--accent-c)" } else { "fill:var(--text-muted)" },
                 "data-role": "port-label",
                 {fit(&p.name, BLOCK_WIDTH / 2.0 - 14.0, 11.0)}
             }
@@ -823,6 +823,24 @@ fn chip_mark(chip: Chip) -> Element {
     }
 }
 
+fn block_note(b: &Block, kind: &str) -> String {
+    if !b.title.is_empty() {
+        return kind.to_owned();
+    }
+    match b.kind.as_str() {
+        "manual_input" => "Nhập dữ liệu thủ công".to_owned(),
+        "folder_watch" => "Theo dõi file mới trong thư mục".to_owned(),
+        "process" => "Chạy lệnh / script xử lý".to_owned(),
+        "if" => "Rẽ nhánh theo điều kiện".to_owned(),
+        "split" => "Tách danh sách thành từng mục".to_owned(),
+        "merge" => "Gom các nhánh xử lý".to_owned(),
+        "write_files" => "Ghi kết quả ra thư mục".to_owned(),
+        "approval" => "Tạm dừng chờ người duyệt".to_owned(),
+        "ai" => "AI Agent xử lý và gọi tool".to_owned(),
+        _ => kind.to_owned(),
+    }
+}
+
 fn block_card(b: &Block, view: View, movable: bool) -> Element {
     let (w, h) = block_size(b.inputs.len(), b.outputs.len());
     let at = view.to_screen(origin(b));
@@ -852,8 +870,9 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
     let running = state == BlockState::Running;
     let group = Group::of(&b.kind);
     let group_label = group.label().to_uppercase();
-    // 9.5px capitals with letter spacing run about 7px a letter.
-    let kind_x = 12.0 + 7.0 * group_label.chars().count() as f64 + 8.0;
+    let pill_w = 10.0 + 6.5 * group_label.chars().count() as f64;
+    let kind_x = 12.0 + pill_w + 6.0;
+    let note = block_note(b, &kind);
     let cursor = if movable { "cursor:move" } else { "" };
     rsx! {
         g {
@@ -902,9 +921,25 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
                 rx: "7",
                 style: "fill:color-mix(in srgb, var(--group) 10%, var(--surface))",
             }
-            text {
+            line {
+                x1: "0",
+                y1: "56",
+                x2: "{w}",
+                y2: "56",
+                stroke_width: "1",
+                style: "stroke:var(--border-c)",
+            }
+            rect {
                 x: "12",
-                y: "21",
+                y: "10",
+                width: "{pill_w}",
+                height: "15",
+                rx: "4",
+                style: "fill:color-mix(in srgb, var(--group) 14%, transparent)",
+            }
+            text {
+                x: "17",
+                y: "20.5",
                 font_size: "9.5",
                 font_weight: "700",
                 letter_spacing: "0.5",
@@ -914,7 +949,7 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
             }
             text {
                 x: "{kind_x}",
-                y: "21",
+                y: "20.5",
                 font_size: "10",
                 font_family: "ui-monospace, Consolas, monospace",
                 style: "fill:var(--text-muted)",
@@ -934,15 +969,13 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
                 "data-role": "block-name",
                 {fit(&name, w - 24.0, 12.0)}
             }
-            if !b.title.is_empty() {
-                text {
-                    x: "12",
-                    y: "50",
-                    font_size: "11",
-                    style: "fill:var(--text-muted)",
-                    "data-role": "block-note",
-                    {fit(&kind, w - 24.0, 11.0)}
-                }
+            text {
+                x: "12",
+                y: "50",
+                font_size: "11",
+                style: "fill:var(--text-muted)",
+                "data-role": "block-note",
+                {fit(&note, w - 24.0, 11.0)}
             }
             {b.inputs.iter().enumerate().map(|(i, p)| port_mark(&b.id, start, p, Side::Input, i, movable))}
             {b.outputs.iter().enumerate().map(|(i, p)| port_mark(&b.id, start, p, Side::Output, i, movable))}
