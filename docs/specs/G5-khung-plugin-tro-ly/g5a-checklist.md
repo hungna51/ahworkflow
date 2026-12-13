@@ -1,6 +1,6 @@
 # Checklist G5a (bước 4)
 
-Soát `spec.md` mục G5a (phạm vi 1 đến 5, tiêu chí 1 đến 4 và 17) và `g5a-plan.md` đủ và rõ chưa. Mục chưa tick quay lại bước 2. Soát bởi AI ngày 2026-12-13; QA (PO) xem và duyệt.
+Soát `spec.md` mục G5a (phạm vi 1 đến 5, tiêu chí 1 đến 4 và 17) và `g5a-plan.md` đủ và rõ chưa. Mục chưa tick quay lại bước 2. Soát bởi AI ngày 2026-12-13; QA (PO) đã duyệt cả sáu đề xuất cùng ngày.
 
 - [x] Làm gì nói rõ được: trang Cài đặt mới, kho khóa bí mật, nhật ký thao tác, lưu giữ và dọn, múi giờ và định dạng ngày.
 - [x] Câu hỏi Q3, Q8, Q9, Q11, Q13 liên quan G5a đã có quyết định; hai câu của plan (múi giờ theo máy, dọn vào Thùng rác) PO đã chốt.

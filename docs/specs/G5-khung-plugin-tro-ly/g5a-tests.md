@@ -1,6 +1,6 @@
-# Tests G5a (bước 7, chờ QA khóa)
+# Tests G5a (bước 7, đã khóa)
 
-Trạng thái: **đề xuất, chờ QA (PO) duyệt và khóa**. Sau khi khóa: robot viết test code từ bảng này trước, rồi mới viết code; **không sửa bảng này và không sửa test để cho code qua**. Nếu một test cũ đỏ vì G5a thì dừng, lập danh sách test thật sự đỏ và báo PO (PO xác nhận trực tiếp trong chat của robot mới được sửa).
+Trạng thái: **đã duyệt và khóa (QA, PO, 2026-12-13)**. Sau khi khóa: robot viết test code từ bảng này trước, rồi mới viết code; **không sửa bảng này và không sửa test để cho code qua**. Nếu một test cũ đỏ vì G5a thì dừng, lập danh sách test thật sự đỏ và báo PO (PO xác nhận trực tiếp trong chat của robot mới được sửa).
 
 Mọi test dùng `MemStore` (kho khóa trong bộ nhớ), model giả của G4 (`tests/support/fake_model.rs`) và thư mục tạm; không gọi mạng thật, không đụng Credential Manager thật (trừ E-30, đánh `#[ignore]`). Mọi test hiển thị đặt `Display` tường minh (không phụ thuộc múi giờ máy chạy CI). Cột "Tiêu chí" là số thứ tự trong `spec.md` mục G5a.
 
