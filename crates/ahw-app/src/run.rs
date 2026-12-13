@@ -117,7 +117,7 @@ pub struct PaneHost(pub Arc<Host>);
 pub struct Hosts(Rc<RefCell<HashMap<PathBuf, Arc<Host>>>>);
 
 impl Hosts {
-    fn get(&self, dir: &Path, ctx: Context) -> Arc<Host> {
+    pub(crate) fn get(&self, dir: &Path, ctx: Context) -> Arc<Host> {
         Arc::clone(
             self.0
                 .borrow_mut()

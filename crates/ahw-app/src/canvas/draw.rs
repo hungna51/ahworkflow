@@ -1148,7 +1148,7 @@ fn edit_in(
     with_editor(slot, dir, ctx, editable, |ed| ed.apply(cmd).map(drop))
 }
 
-fn with_editor(
+pub(crate) fn with_editor(
     slot: &mut Option<Editor>,
     dir: &Path,
     ctx: Context,

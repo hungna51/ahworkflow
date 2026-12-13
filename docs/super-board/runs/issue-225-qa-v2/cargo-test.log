@@ -1,0 +1,181 @@
+     Running unittests src\main.rs (D:/dev/ahworkflow/target\debug\build\ahw-app/7ab524281c4b63fe\out\ahw_app-7ab524281c4b63fe.exe)
+test model_cost::tests::a23_01_a_card_per_model_in_use_shows_the_right_block_count ... ok
+test model_cost::tests::a23_06_the_estimate_is_labelled_and_boxes_are_only_for_blocks_with_no_history ... ok
+test model_cost::tests::a23_05_the_real_cost_uses_logged_tokens_and_prices_in_each_range ... ok
+test model_cost::tests::a23_07_the_view_follows_a_model_removed_from_the_list_and_an_empty_workflow ... ok
+test model_cost::tests::a23_04_a_change_that_cannot_be_made_says_why_and_changes_nothing ... ok
+test model_cost::tests::a23_02_pressing_a_block_moves_it_to_the_chosen_model_and_the_card_follows ... ok
+test model_cost::tests::a23_03_assign_all_sets_every_ai_block_and_one_undo_gives_it_back ... ok
+test tabs::tests::a22_01_the_row_has_the_two_tabs_and_marks_the_selected_one ... ok
+test tabs::tests::a22_02_there_is_no_manage_tab_and_no_dots_button ... ok
+test tabs::tests::a22_03_each_workflow_tab_remembers_its_own_view ... ok
+test tabs::tests::a22_05_no_row_when_no_workflow_is_open_or_the_open_one_is_broken ... ok
+test tabs::tests::a22_04_the_selected_tab_shows_the_view_it_remembers ... ok
+test result: ok. 271 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.28s
+     Running tests\v15_shell.rs (D:/dev/ahworkflow/target\debug\build\ahw-app/e8efcf365b4ebb06\out\v15_shell-e8efcf365b4ebb06.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.66s
+     Running tests\v37_single_instance.rs (D:/dev/ahworkflow/target\debug\build\ahw-app/0efa09ab92a7bdcb\out\v37_single_instance-0efa09ab92a7bdcb.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.47s
+     Running unittests src\lib.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/7774545f291588bd\out\ahw_core-7774545f291588bd.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\bin\ahw.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/86c881443b217ebe\out\ahw-86c881443b217ebe.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\bin\ahw-test-plugin.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/a5773a8204ac1620\out\ahw_test_plugin-a5773a8204ac1620.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\a00_fake_model.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/8700899a20c8f6b2\out\a00_fake_model-8700899a20c8f6b2.exe)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.82s
+     Running tests\a01_ai_plain.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/bdad84c67fc04060\out\a01_ai_plain-bdad84c67fc04060.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests\a02_ai_tool.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/90aca3819da2b984\out\a02_ai_tool-90aca3819da2b984.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
+     Running tests\a03_ai_cli.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/926a4f15b6b2d832\out\a03_ai_cli-926a4f15b6b2d832.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.60s
+     Running tests\a04_ai_levels.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/83b9b4d5b447bd37\out\a04_ai_levels-83b9b4d5b447bd37.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests\a05_ai_prompt.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/7a27fb6faedd1a41\out\a05_ai_prompt-7a27fb6faedd1a41.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests\a06_ai_steps.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/b861d1566e6bf01a\out\a06_ai_steps-b861d1566e6bf01a.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.29s
+     Running tests\a06_ai_timeout_qa.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/6d1baa3cf99ac26c\out\a06_ai_timeout_qa-6d1baa3cf99ac26c.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.11s
+     Running tests\a07_ai_retry.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/4a27a0c58dadd009\out\a07_ai_retry-4a27a0c58dadd009.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
+     Running tests\a08_ai_parallel.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/2c7775e0a47b6054\out\a08_ai_parallel-2c7775e0a47b6054.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.91s
+     Running tests\a09_ai_secret.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/b8ff52d37814327d\out\a09_ai_secret-b8ff52d37814327d.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+     Running tests\a10_models_cmd.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/5645d20b92bb269e\out\a10_models_cmd-5645d20b92bb269e.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+     Running tests\a11_model_remove.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/ca2cde5d6bcac9ae\out\a11_model_remove-ca2cde5d6bcac9ae.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests\a12_ai_register.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/dc94e120fcb0f1e3\out\a12_ai_register-dc94e120fcb0f1e3.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\a13_ai_cancel.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/8341c337ff36a464\out\a13_ai_cancel-8341c337ff36a464.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.91s
+     Running tests\a14_ai_window.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/f1ab90a1cd8d0445\out\a14_ai_window-f1ab90a1cd8d0445.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+     Running tests\a15_cost_report.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/21747cc0214ee552\out\a15_cost_report-21747cc0214ee552.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests\a16_cost_estimate.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/cc5a9cb097a45e82\out\a16_cost_estimate-cc5a9cb097a45e82.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+     Running tests\a17_assign.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/bae4a95112c25c1e\out\a17_assign-bae4a95112c25c1e.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests\a18_cli_bin.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/633e9de65a95fffc\out\a18_cli_bin-633e9de65a95fffc.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.20s
+     Running tests\a20_connect.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/ba300f4b7d017645\out\a20_connect-ba300f4b7d017645.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\i155_unconfigured_block.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/ba9c921fe9928e5d\out\i155_unconfigured_block-ba9c921fe9928e5d.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+     Running tests\qa212_openai_edges.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/b442768fe1d2c2a9\out\qa212_openai_edges-b442768fe1d2c2a9.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests\registry_qa.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/36d8d3fcb792b125\out\registry_qa-36d8d3fcb792b125.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests\registry_test_plugin.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/95397c4f8fc184fb\out\registry_test_plugin-95397c4f8fc184fb.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests\store_queue.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/43c3d9c24dc6d80a\out\store_queue-43c3d9c24dc6d80a.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests\store_queue_qa.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/62f843ad79f21e19\out\store_queue_qa-62f843ad79f21e19.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests\t10_process.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/b03823dcf76fe060\out\t10_process-b03823dcf76fe060.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.81s
+     Running tests\t10_process_qa.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/7b421b76cd0b4b94\out\t10_process_qa-7b421b76cd0b4b94.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.88s
+     Running tests\t11_if.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/1c3be0792fe264e3\out\t11_if-1c3be0792fe264e3.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+     Running tests\t11_if_qa.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/cd2ea1731de0a63e\out\t11_if_qa-cd2ea1731de0a63e.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests\t12_merge_branch.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/ba824fc7b2930d66\out\t12_merge_branch-ba824fc7b2930d66.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+     Running tests\t12_merge_branch_qa.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/9eac588ad9f3501f\out\t12_merge_branch_qa-9eac588ad9f3501f.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+     Running tests\t13_split_gather.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/d8ed2a94fa288e32\out\t13_split_gather-d8ed2a94fa288e32.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.99s
+     Running tests\t14_folder_watch.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/2f68e9212341ea36\out\t14_folder_watch-2f68e9212341ea36.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.10s
+     Running tests\t15_examples.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/a2610acb5f0a5c69\out\t15_examples-a2610acb5f0a5c69.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.14s
+     Running tests\t15_job.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/969c67699ded998b\out\t15_job-969c67699ded998b.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.74s
+     Running tests\t15_job_qa.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/850c830145105b6d\out\t15_job_qa-850c830145105b6d.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+     Running tests\t2_model.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/f03166c18b930b4b\out\t2_model-f03166c18b930b4b.exe)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests\t2_model_qa.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/dd5b39693750a1a7\out\t2_model_qa-dd5b39693750a1a7.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests\t4_events_context.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/fa2f83d74fcacc4b\out\t4_events_context-fa2f83d74fcacc4b.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests\t6_engine.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/99c3b68ac9fd463e\out\t6_engine-99c3b68ac9fd463e.exe)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+     Running tests\t7_run.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/0cc36030e1af14c8\out\t7_run-0cc36030e1af14c8.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+     Running tests\t7_run_qa.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/f360e882c2714b99\out\t7_run_qa-f360e882c2714b99.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+     Running tests\t8_pause.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/4eb52aff1dd4fdf8\out\t8_pause-4eb52aff1dd4fdf8.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.11s
+     Running tests\t8_pause_qa.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/c05a93bda33af6f2\out\t8_pause_qa-c05a93bda33af6f2.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.11s
+     Running tests\t9_recover.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/20610419e616f912\out\t9_recover-20610419e616f912.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.54s
+     Running tests\types_can_connect.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/128511b452d0fd53\out\types_can_connect-128511b452d0fd53.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\v10_guard.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/fefbcacaf9790626\out\v10_guard-fefbcacaf9790626.exe)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+     Running tests\v11_catalog.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/26dccd70bfacc7bf\out\v11_catalog-26dccd70bfacc7bf.exe)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests\v12_settings.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/72295a5cbbcddf70\out\v12_settings-72295a5cbbcddf70.exe)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests\v13_snapshot.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/56b8b1a321da83a8\out\v13_snapshot-56b8b1a321da83a8.exe)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.59s
+     Running tests\v14_host.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/e7d172896a79b8bb\out\v14_host-e7d172896a79b8bb.exe)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.55s
+     Running tests\v14_qa_host.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/1e2e64d30b16b231\out\v14_qa_host-1e2e64d30b16b231.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.18s
+     Running tests\v1_model_fields.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/af14b209b8a1a218\out\v1_model_fields-af14b209b8a1a218.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests\v1_qa_gaps.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/eb3a01d6995af24f\out\v1_qa_gaps-eb3a01d6995af24f.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\v28_block_status.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/927f982e382f6f75\out\v28_block_status-927f982e382f6f75.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+     Running tests\v2_config_field.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/b45c26f440717445\out\v2_config_field-b45c26f440717445.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests\v38_close.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/9cdefbf125dadebe\out\v38_close-9cdefbf125dadebe.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.55s
+     Running tests\v38_close_qa.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/86fe6935baf36835\out\v38_close_qa-86fe6935baf36835.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.39s
+     Running tests\v3_labels_files_per_job.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/1e598bbc644585d3\out\v3_labels_files_per_job-1e598bbc644585d3.exe)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+     Running tests\v4_change.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/dd5f2e3c146997bb\out\v4_change-dd5f2e3c146997bb.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\v5_command.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/cad87220a1478c6f\out\v5_command-cad87220a1478c6f.exe)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+     Running tests\v5_command_qa.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/1d2c85bf40205a88\out\v5_command_qa-1d2c85bf40205a88.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+     Running tests\v6_history.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/07ef21dd1f973d94\out\v6_history-07ef21dd1f973d94.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+     Running tests\v6_history_qa.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/55758615aebfeca7\out\v6_history_qa-55758615aebfeca7.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+     Running tests\v7_revision.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/76c74603b0045daa\out\v7_revision-76c74603b0045daa.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+     Running tests\v8_job_revision.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/435083280192ec6b\out\v8_job_revision-435083280192ec6b.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+     Running tests\v8_job_revision_qa.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/e8744a7de909f138\out\v8_job_revision_qa-e8744a7de909f138.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+     Running tests\v9_reload.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/d7930b54ca84f9fb\out\v9_reload-d7930b54ca84f9fb.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.66s
+     Running tests\v9_reload_qa.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/5f59447b429ea42e\out\v9_reload_qa-5f59447b429ea42e.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.12s
+     Running tests\w01_args.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/7748824bd880be55\out\w01_args-7748824bd880be55.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.63s
+     Running tests\w02_run_log.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/e9d6d1389826077f\out\w02_run_log-e9d6d1389826077f.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.24s
+     Running tests\w04_cancel.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/bf9b07203d04ffa4\out\w04_cancel-bf9b07203d04ffa4.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+     Running tests\w05_approval.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/bf576f6f0677d162\out\w05_approval-bf576f6f0677d162.exe)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+     Running tests\w05_host.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/bea6d970852c16ef\out\w05_host-bea6d970852c16ef.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+     Running tests\w07_cli.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/fd8a9e9d7636b2a1\out\w07_cli-fd8a9e9d7636b2a1.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+     Running tests\w08_job_object.rs (D:/dev/ahworkflow/target\debug\build\ahw-core/11994f50c6578d4e\out\w08_job_object-11994f50c6578d4e.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

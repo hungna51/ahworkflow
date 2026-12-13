@@ -1,13 +1,17 @@
 //! Workflow tabs: which workflows are open and which one is selected, the tab bar with its
 //! + and ⋯ menus, and the empty and error screens (G2 V17, G2c).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ahw_core::catalog::Entry;
 use dioxus::prelude::*;
 
-use crate::run::WorkflowPane;
+use ahw_core::context::Context;
+
+use crate::model_cost::ModelCost;
+use crate::run::{Hosts, PaneHost, WorkflowPane};
 use crate::strings::t;
 
 /// The open tabs, in opening order, and the selected one. Tabs are workflow folders.
@@ -15,6 +19,59 @@ use crate::strings::t;
 pub struct Tabs {
     open: Vec<PathBuf>,
     selected: Option<PathBuf>,
+}
+
+/// What a workflow tab shows (G4 spec C14).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum View {
+    #[default]
+    Diagram,
+    Models,
+}
+
+/// The view of each workflow tab; a workflow not listed is on its diagram.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Views(HashMap<PathBuf, View>);
+
+impl Views {
+    pub fn of(&self, dir: &Path) -> View {
+        self.0.get(dir).copied().unwrap_or_default()
+    }
+
+    pub fn set(&mut self, dir: &Path, view: View) {
+        self.0.insert(dir.to_owned(), view);
+    }
+}
+
+/// The row under the workflow tabs: "Sơ đồ luồng" and "Model & Chi phí". No "Quản lý" tab and no
+/// ••• button of the prototype: nothing stands behind them.
+#[component]
+pub fn ViewTabs(view: View, on_select: EventHandler<View>) -> Element {
+    rsx! {
+        div {
+            class: "flex shrink-0 items-center gap-5 overflow-x-auto border-b border-[var(--border-c)] bg-[var(--surface)] px-3",
+            role: "tablist",
+            "aria-label": t("view.label"),
+            "data-role": "view-tabs",
+            for (this, name, key) in [(View::Diagram, "diagram", "view.diagram"), (View::Models, "models", "view.models")] {
+                button {
+                    key: "{name}",
+                    class: if view == this {
+                        "whitespace-nowrap border-b-2 border-[var(--accent-c)] py-2 text-xs font-medium text-[var(--accent-c)]"
+                    } else {
+                        "whitespace-nowrap border-b-2 border-transparent py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text)]"
+                    },
+                    r#type: "button",
+                    role: "tab",
+                    "aria-selected": (view == this).to_string(),
+                    "data-role": "view-tab",
+                    "data-view": name,
+                    onclick: move |_| on_select.call(this),
+                    {t(key)}
+                }
+            }
+        }
+    }
 }
 
 /// One tab as drawn: the catalog entry it shows.
@@ -240,8 +297,12 @@ pub fn Workspace(
     on_import: EventHandler<()>,
     on_rename: Option<EventHandler<Entry>>,
     on_delete: Option<EventHandler<Entry>>,
+    /// The views the tabs start on (the app starts with none).
+    #[props(default)]
+    views: Views,
 ) -> Element {
     let mut menu = use_signal(Menu::default);
+    let mut views = use_signal(|| views);
     if entries.is_empty() {
         return rsx! { NoWorkflows { on_create, on_import } };
     }
@@ -390,14 +451,49 @@ pub fn Workspace(
         }
         match selected {
             Some(entry) if entry.error.is_some() => rsx! { ErrorCard { entry } },
-            Some(entry) => rsx! {
-                WorkflowPane { key: "{entry.dir.display()}", dir: entry.dir, grid, name: entry.name }
-            },
+            Some(entry) => {
+                let view = views.read().of(&entry.dir);
+                let dir = entry.dir.clone();
+                rsx! {
+                    Screen {
+                        key: "{entry.dir.display()}",
+                        dir: entry.dir,
+                        grid,
+                        name: entry.name,
+                        view,
+                        on_select: move |v| views.write().set(&dir, v),
+                    }
+                }
+            }
             None => rsx! {
                 div { class: "flex flex-1 items-center justify-center text-[var(--text-muted)]",
                     {t("workspace.empty")}
                 }
             },
+        }
+    }
+}
+
+/// An open workflow: the view row, then the diagram or the "Model & Chi phí" tab. It takes
+/// the workflow's host first, as the pane does: the tab refuses a change while another process
+/// runs the workflow.
+#[component]
+fn Screen(
+    dir: PathBuf,
+    grid: bool,
+    name: String,
+    view: View,
+    on_select: EventHandler<View>,
+) -> Element {
+    let hosts = use_context::<Hosts>();
+    let ctx = use_context::<Context>();
+    let host = use_hook(|| hosts.get(&dir, ctx));
+    use_context_provider(|| PaneHost(host));
+    rsx! {
+        ViewTabs { view, on_select }
+        match view {
+            View::Diagram => rsx! { WorkflowPane { dir, grid, name } },
+            View::Models => rsx! { ModelCost { dir } },
         }
     }
 }
@@ -791,5 +887,121 @@ mod tests {
         let class = &class[..class.find('"').unwrap()];
         assert!(class.contains("overflow-y-auto"), "menu class: {class}");
         assert!(class.contains("max-h-"), "menu class: {class}");
+    }
+
+    // G4 T15 (A-22): the row under the workflow tabs that switches a workflow between its
+    // diagram and its "Model & Chi phí" tab.
+
+    #[component]
+    fn ViewRow(view: View) -> Element {
+        rsx! { ViewTabs { view, on_select: |_| {} } }
+    }
+
+    fn row(view: View) -> String {
+        render(ViewRow, ViewRowProps { view })
+    }
+
+    #[test]
+    fn a22_01_the_row_has_the_two_tabs_and_marks_the_selected_one() {
+        for (view, on) in [(View::Diagram, "diagram"), (View::Models, "models")] {
+            let h = row(view);
+            assert!(h.contains("role=\"tablist\""), "{h}");
+            assert!(
+                h.contains("Sơ đồ luồng") && h.contains("Model &#38; Chi phí"),
+                "{h}"
+            );
+            assert_eq!(h.matches("data-role=\"view-tab\"").count(), 2, "{h}");
+            assert_eq!(h.matches("aria-selected=\"true\"").count(), 1, "{h}");
+            let selected = &h[..h.find("aria-selected=\"true\"").unwrap()];
+            let from = selected.rfind("<button").unwrap();
+            let tab = &h[from..from + h[from..].find("</button>").unwrap()];
+            assert!(tab.contains(&format!("data-view=\"{on}\"")), "{tab}");
+        }
+    }
+
+    #[test]
+    fn a22_02_there_is_no_manage_tab_and_no_dots_button() {
+        // The prototype's "Quản lý" tab and its ••• button have no feature behind them.
+        let h = row(View::Diagram);
+        for fake in ["Quản lý", "•••", "…", "..."] {
+            assert!(!h.contains(fake), "{fake} in {h}");
+        }
+        assert_eq!(h.matches("<button").count(), 2, "{h}");
+    }
+
+    #[test]
+    fn a22_03_each_workflow_tab_remembers_its_own_view() {
+        let (_dir, entries) = catalog_of(&["Alpha", "Beta"]);
+        let (a, b) = (entries[0].dir.clone(), entries[1].dir.clone());
+        let mut views = Views::default();
+        assert_eq!(
+            views.of(&a),
+            View::Diagram,
+            "a workflow starts on its diagram"
+        );
+        views.set(&a, View::Models);
+        assert_eq!((views.of(&a), views.of(&b)), (View::Models, View::Diagram));
+        views.set(&b, View::Models);
+        views.set(&a, View::Diagram);
+        assert_eq!((views.of(&a), views.of(&b)), (View::Diagram, View::Models));
+    }
+
+    #[component]
+    fn WithViews(entries: Vec<Entry>, tabs: Tabs, views: Views) -> Element {
+        use_context_provider(crate::run::Hosts::default);
+        use_context_provider(ahw_core::context::Context::new);
+        rsx! {
+            Workspace { entries, tabs, grid: true, views, on_open: |_| {}, on_close: |_| {}, on_create: |_| {}, on_import: |_| {} }
+        }
+    }
+
+    #[test]
+    fn a22_04_the_selected_tab_shows_the_view_it_remembers() {
+        let (_dir, entries) = catalog_of(&["Alpha", "Beta"]);
+        let (a, b) = (entries[0].dir.clone(), entries[1].dir.clone());
+        let mut tabs = Tabs::default();
+        tabs.open(a.clone());
+        tabs.open(b.clone());
+        let mut views = Views::default();
+        views.set(&a, View::Models);
+        let page = |tabs: &Tabs| {
+            let props = WithViewsProps {
+                entries: entries.clone(),
+                tabs: tabs.clone(),
+                views: views.clone(),
+            };
+            render(WithViews, props)
+        };
+        // Beta is selected and on its diagram: the run bar, not the cost tab.
+        let h = page(&tabs);
+        assert!(
+            h.contains("data-role=\"workflow-header\"") && !h.contains("data-role=\"model-cost\"")
+        );
+        // Switching to Alpha, which was left on the cost tab, shows that.
+        tabs.open(a);
+        let h = page(&tabs);
+        assert!(
+            h.contains("data-role=\"model-cost\"") && !h.contains("data-role=\"workflow-header\"")
+        );
+        // The row sits above the pane, so the pane itself still holds nothing of it.
+        assert!(
+            h.find("data-role=\"view-tab\"").unwrap() < h.find("data-role=\"model-cost\"").unwrap()
+        );
+        let diagram = page(&{
+            let mut t = Tabs::default();
+            t.open(b);
+            t
+        });
+        assert!(
+            diagram.find("data-role=\"view-tab\"").unwrap()
+                < diagram.find("data-role=\"workflow-header\"").unwrap()
+        );
+    }
+
+    #[test]
+    fn a22_05_no_row_when_no_workflow_is_open_or_the_open_one_is_broken() {
+        assert!(!html(Vec::new(), Tabs::default()).contains("view-tab"));
+        let (_dir, entries) = catalog_of(&["Alpha"]);
+        assert!(!html(entries, Tabs::default()).contains("view-tab"));
     }
 }
