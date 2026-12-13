@@ -5,6 +5,7 @@
 // shortcut: declared inline because `ai/mod.rs` (the agent loop) is written elsewhere;
 // when it lands, delete this block and put `pub mod models;` in that file.
 pub mod ai {
+    pub mod limits;
     pub mod models;
     pub mod provider;
     pub mod skill;

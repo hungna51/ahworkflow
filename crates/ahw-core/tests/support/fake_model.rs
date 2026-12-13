@@ -28,6 +28,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -92,6 +93,8 @@ pub struct FakeModel {
     /// `{url}` as an `anthropic` endpoint.
     pub url: String,
     requests: Arc<Mutex<Vec<Recorded>>>,
+    /// Requests being answered now, and the most ever at once.
+    in_flight: Arc<(AtomicUsize, AtomicUsize)>,
 }
 
 impl FakeModel {
@@ -102,14 +105,21 @@ impl FakeModel {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&requests);
         let steps = Arc::new(script.steps);
+        let in_flight = Arc::new((AtomicUsize::new(0), AtomicUsize::new(0)));
+        let counts = Arc::clone(&in_flight);
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let (seen, steps) = (Arc::clone(&seen), Arc::clone(&steps));
+                let (seen, steps, counts) =
+                    (Arc::clone(&seen), Arc::clone(&steps), Arc::clone(&counts));
                 // One thread per connection so a slow step never blocks the next.
-                std::thread::spawn(move || serve(stream, &seen, &steps));
+                std::thread::spawn(move || serve(stream, &seen, &steps, &counts));
             }
         });
-        FakeModel { url, requests }
+        FakeModel {
+            url,
+            requests,
+            in_flight,
+        }
     }
 
     pub fn from_value(script: Value) -> Self {
@@ -124,12 +134,38 @@ impl FakeModel {
     pub fn requests(&self) -> Vec<Recorded> {
         self.requests.lock().expect("requests lock").clone()
     }
+
+    /// The most requests the server was answering at the same time.
+    pub fn peak_in_flight(&self) -> usize {
+        self.in_flight.1.load(Ordering::SeqCst)
+    }
 }
 
-fn serve(stream: TcpStream, seen: &Mutex<Vec<Recorded>>, steps: &[Step]) {
+fn serve(
+    stream: TcpStream,
+    seen: &Mutex<Vec<Recorded>>,
+    steps: &[Step],
+    counts: &(AtomicUsize, AtomicUsize),
+) {
     let Some(request) = read_request(&stream) else {
         return;
     };
+    let now = counts.0.fetch_add(1, Ordering::SeqCst) + 1;
+    counts.1.fetch_max(now, Ordering::SeqCst);
+    answer(stream, seen, steps, request, || {
+        // Before the reply goes out: the client may start its next call as soon
+        // as it has read it.
+        counts.0.fetch_sub(1, Ordering::SeqCst);
+    });
+}
+
+fn answer(
+    stream: TcpStream,
+    seen: &Mutex<Vec<Recorded>>,
+    steps: &[Step],
+    request: Recorded,
+    done: impl FnOnce(),
+) {
     let (n, step) = {
         let mut seen = seen.lock().expect("requests lock");
         seen.push(request.clone());
@@ -151,6 +187,7 @@ fn serve(stream: TcpStream, seen: &Mutex<Vec<Recorded>>, steps: &[Step]) {
         head.push_str(&format!("{k}: {v}\r\n"));
     }
     head.push_str("\r\n");
+    done();
     let mut stream = stream;
     // The client may have given up (timeout tests); nothing to do then.
     let _ = stream.write_all(head.as_bytes());
