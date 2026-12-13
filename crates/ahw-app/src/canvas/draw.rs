@@ -823,7 +823,25 @@ fn chip_mark(chip: Chip) -> Element {
     }
 }
 
+/// The name of the model an `ai` block uses, "Chưa chọn model" when it has none, and the stored
+/// id when the list no longer holds it.
+fn model_note(b: &Block) -> String {
+    let id = b.config.get("model").and_then(Value::as_str).unwrap_or("");
+    if id.is_empty() {
+        return t("config.no_model").to_owned();
+    }
+    let models = try_consume_context::<Context>()
+        .and_then(|c| c.service::<ahw_core::ai::models::Models>("ai.models"))
+        .and_then(|m| m.list().ok());
+    models
+        .and_then(|l| l.into_iter().find(|d| d.id == id))
+        .map_or_else(|| id.to_owned(), |d| d.name)
+}
+
 fn block_note(b: &Block, kind: &str) -> String {
+    if b.kind == "ai" {
+        return model_note(b);
+    }
     if !b.title.is_empty() {
         return kind.to_owned();
     }
@@ -4431,5 +4449,68 @@ mod tests {
             true,
         );
         untouched(&unplaced_json(), false);
+    }
+
+    #[component]
+    fn AiDrawing(workflow: Workflow, models: String) -> Element {
+        use_context_provider(|| {
+            let ctx = Context::new();
+            // Leaked on purpose: the list stays provided for this one render.
+            std::mem::forget(ahw_core::ai::models::provide(&ctx, Path::new(&models)));
+            ctx
+        });
+        rsx! { svg { {drawing(&workflow, View::default(), false, true)} } }
+    }
+
+    /// A-25: an `ai` block is drawn in the group blue and its note is the name of its model,
+    /// "Chưa chọn model" when it has none, the stored id when the model is gone.
+    #[test]
+    fn a25_01_an_ai_block_is_blue_and_notes_its_model() {
+        use ahw_core::ai::models::{ModelDef, ModelKind, Models};
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("models.json");
+        let def = ModelDef {
+            id: "m1".into(),
+            name: "Claude Sonnet".into(),
+            kind: ModelKind::OpenAi,
+            model_id: "x".into(),
+            endpoint: "http://127.0.0.1:1/v1".into(),
+            key_env: String::new(),
+            price_in: 0.0,
+            price_out: 0.0,
+            context_tokens: 1000,
+            max_parallel: 1,
+        };
+        ahw_core::command::add_model(&Models::open(&path), def).unwrap();
+        let ai = |id: &str, config: &str| {
+            format!(
+                r#"{{"id":"{id}","kind":"ai","position":{{"x":0,"y":0}},"config":{config},"inputs":[{{"name":"in","type":"json"}}],"outputs":[{{"name":"out","type":"json"}}]}}"#
+            )
+        };
+        let wf = workflow(
+            &[
+                ai("a", r#"{"model":"m1"}"#),
+                ai("b", r#"{"model":null}"#),
+                ai("c", r#"{"model":"gone"}"#),
+            ],
+            &[],
+        );
+        let h = render(
+            AiDrawing,
+            AiDrawingProps {
+                workflow: wf,
+                models: path.to_string_lossy().into_owned(),
+            },
+        );
+        for id in ["a", "b", "c"] {
+            assert!(card(&h, id).contains("--group:#7aaaff"), "{id}");
+            assert_eq!(text_of(card(&h, id), "block-group"), "PHÒNG AI");
+        }
+        assert_eq!(text_of(card(&h, "a"), "block-note"), "Claude Sonnet");
+        assert_eq!(
+            text_of(card(&h, "b"), "block-note"),
+            crate::strings::t("config.no_model")
+        );
+        assert_eq!(text_of(card(&h, "c"), "block-note"), "gone");
     }
 }

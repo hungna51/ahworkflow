@@ -409,4 +409,18 @@ mod tests {
             assert_eq!(drop_command("if", at, (800.0, 600.0), view), None);
         }
     }
+
+    /// A-25: the Add drawer has the "Phòng AI" group once the `ai` block is registered, and
+    /// draws no empty group before.
+    #[test]
+    fn a25_02_the_ai_group_is_drawn_only_when_the_block_is_registered() {
+        let ctx = Context::new();
+        let _regs = registry::register_builtins(&ctx).unwrap();
+        let before = html(registry::kinds(&ctx));
+        assert!(!before.contains(Group::Ai.label()) && !before.contains("#7aaaff"));
+        let _ai = registry::register_ai(&ctx).unwrap();
+        let after = html(registry::kinds(&ctx));
+        assert!(after.contains(Group::Ai.label()));
+        assert!(groups(&after).contains(&("#7aaaff".to_owned(), vec!["ai".to_owned()])));
+    }
 }
