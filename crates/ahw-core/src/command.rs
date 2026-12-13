@@ -17,6 +17,7 @@ use crate::guard;
 use crate::history::History;
 use crate::model::{Block, ModelError, Port, Position, Wire, Workflow};
 use crate::registry::{self, BlockType, ConfigField, FieldError};
+use crate::secrets::{Secret, SecretError, SecretStore, key_name};
 use crate::store::{EngineLock, StoreError, write_atomic};
 use crate::types::PortTypes;
 
@@ -367,7 +368,100 @@ pub fn remove_model(
     })
 }
 
+/// [`Removed`] plus the saved key of the model: `key_error` is why that key could not be
+/// deleted (the model is gone either way, so the caller says so instead of failing).
+#[derive(Debug)]
+pub struct RemovedWithKey {
+    pub change: ModelChange,
+    pub affected: Vec<Affected>,
+    pub key_error: Option<SecretError>,
+}
+
+/// Like [`remove_model`], and deletes the model's saved key too. [`undo_model`] brings the
+/// model back without the key: its value is kept nowhere.
+pub fn remove_model_and_key(
+    models: &Models,
+    store: &dyn SecretStore,
+    id: &str,
+    workflows: &[&Path],
+) -> Result<RemovedWithKey, ModelsError> {
+    let Removed { change, affected } = remove_model(models, id, workflows)?;
+    Ok(RemovedWithKey {
+        change,
+        affected,
+        key_error: delete_key(store, id).err(),
+    })
+}
+
 /// Applies the inverse of `change`.
 pub fn undo_model(models: &Models, change: &ModelChange) -> Result<ModelChange, ModelsError> {
     models.apply(change.inverse.clone())
+}
+
+// The API key of a model (G5a). Keys live only in the store: none of these is undoable,
+// and none returns a value except `reveal_key`, on purpose.
+
+/// Where a model's key comes from, as a block would read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeySource {
+    /// The environment variable of this name is set.
+    Env(String),
+    /// Saved in the store.
+    Stored,
+    Missing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyStatus {
+    pub source: KeySource,
+    /// A key is saved, even when the variable wins over it.
+    pub stored: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum KeyError {
+    #[error("khóa không được để trống")]
+    Empty,
+    #[error(transparent)]
+    Store(#[from] SecretError),
+}
+
+/// Saves `key` for model `id`, without the whitespace around a pasted key.
+pub fn set_key(store: &dyn SecretStore, id: &str, key: &str) -> Result<(), KeyError> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(KeyError::Empty);
+    }
+    Ok(store.set(&key_name(id), key)?)
+}
+
+/// `true` when there was a saved key to delete.
+pub fn delete_key(store: &dyn SecretStore, id: &str) -> Result<bool, SecretError> {
+    store.delete(&key_name(id))
+}
+
+/// The saved key of model `id`: the only way a key value leaves the store.
+pub fn reveal_key(store: &dyn SecretStore, id: &str) -> Result<Option<Secret>, SecretError> {
+    Ok(store
+        .get(&key_name(id))?
+        .filter(|k| !k.is_empty())
+        .map(Secret::new))
+}
+
+/// Where the key of `def` comes from. Never holds the key itself.
+pub fn key_status(
+    def: &ModelDef,
+    env: impl Fn(&str) -> Option<String>,
+    store: &dyn SecretStore,
+) -> Result<KeyStatus, SecretError> {
+    let stored = reveal_key(store, &def.id)?.is_some();
+    let var_set = !def.key_env.is_empty() && env(&def.key_env).is_some_and(|v| !v.is_empty());
+    let source = if var_set {
+        KeySource::Env(def.key_env.clone())
+    } else if stored {
+        KeySource::Stored
+    } else {
+        KeySource::Missing
+    };
+    Ok(KeyStatus { source, stored })
 }

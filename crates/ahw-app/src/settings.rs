@@ -10,7 +10,7 @@ use ahw_core::settings::{Settings, SettingsStore, Theme};
 use dioxus::prelude::*;
 
 use crate::accent_picker::AccentPicker;
-use crate::models_page::{ModelAction, ModelsController, ModelsPage, ModelsView};
+use crate::models_page::{ModelAction, ModelsController, ModelsPage, ModelsView, REVEAL};
 use crate::strings::t;
 
 /// The accent palette: (name stored in `settings.json`, colour on dark, colour on light).
@@ -228,9 +228,18 @@ pub fn SettingsView(settings: Settings, on_back: EventHandler<()>) -> Element {
                         });
                     }
                 }
+                // A shown key covers itself again; `tick` ignores a timer a newer reveal outlived.
+                ModelAction::ConfirmReveal => {
+                    models.write().act(ModelAction::ConfirmReveal);
+                    spawn(async move {
+                        let _ = tokio::task::spawn_blocking(|| std::thread::sleep(REVEAL)).await;
+                        models.write().tick(std::time::Instant::now());
+                    });
+                }
                 other => models.write().act(other),
             },
             on_select: move |p| {
+                models.write().act(ModelAction::HideKey);
                 if p == Page::Models {
                     models.write().refresh();
                 }
