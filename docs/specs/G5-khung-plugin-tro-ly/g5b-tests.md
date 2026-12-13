@@ -2,7 +2,7 @@
 
 Trạng thái: **đã duyệt và khóa (QA, ủy quyền của PO "tự làm và đưa ra quyết định", 2026-12-14)**. Sau khi khóa: robot viết test code từ bảng này trước, rồi mới viết code; **không sửa bảng này và không sửa test để cho code qua**. Nếu một test cũ đỏ vì G5b thì dừng, lập danh sách test thật sự đỏ và báo PO (PO xác nhận trực tiếp trong chat của robot mới được sửa).
 
-Mọi test dùng thư mục tạm, `MemStore` (kho khóa trong bộ nhớ, `AHW_SECRETS=memory` có sẵn qua `.cargo/config.toml`), bộ xóa giả (`Remover` của G5a) thay Thùng rác, `ahw-test-plugin` làm chương trình plugin; không gọi mạng thật. Mọi test hiển thị đặt `Display` UTC. Cột "Tiêu chí" là số trong `spec.md` mục G5b.
+Mọi test dùng thư mục tạm, `MemStore` (kho khóa trong bộ nhớ, test chạy `ahw` hoặc dựng kho khóa tự đặt `AHW_SECRETS=memory` cho tiến trình con), bộ xóa giả (`Remover` của G5a) thay Thùng rác, `ahw-test-plugin` làm chương trình plugin; không gọi mạng thật. Mọi test hiển thị đặt `Display` UTC. Cột "Tiêu chí" là số trong `spec.md` mục G5b.
 
 | Mã | Tiêu chí | Ở đâu | Cho thấy |
 |---|---|---|---|
