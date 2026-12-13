@@ -1,6 +1,6 @@
 # G5: Cài đặt đầy đủ, Plugin, khung Files và Trợ lý nổi
 
-Trạng thái: **bước 1 (Specify) xong, chờ PO trả lời bước 2 (Clarify)**. Chưa duyệt, chưa có plan. Mỗi câu hỏi ở mục "Câu hỏi cho PO" có đề xuất; PO không trả lời câu nào thì áp dụng đề xuất của câu đó.
+Trạng thái: **bước 1 và 2 xong (2026-12-13)**. PO trả lời Q1, Q2, Q3, Q12: **đồng ý cả bốn đề xuất** (chia bốn đợt G5a đến G5d; Đơn hàng là plugin riêng, G5 chỉ làm chỗ cắm; khóa lưu ở Windows Credential Manager; Trợ lý chia d1 và d2). Mười câu còn lại (Q4 đến Q11, Q13, Q14) PO chưa trả lời riêng nên **áp dụng đề xuất**; PO muốn đổi câu nào thì sửa thẳng trong mục "Câu hỏi cho PO". Chưa có plan.
 Nguồn: `docs/decisions.md` (mục Công cụ dùng chung, Plugin, Cài đặt, Trợ lý nổi, Giai đoạn), `docs/prototype/ohta_teams_rust_preview.html` (khung Files bên phải, Kho Plugin, Cài đặt chung, Trợ lý điều phối AI, Đơn hàng), `docs/specs/G1-engine/` đến `G4-phong-ai-model/` (các mục ghi "để G5").
 
 ## Mục tiêu
@@ -113,7 +113,7 @@ Không test nào gọi API thật. Dùng model giả của G4 (`tests/support/fa
 
 ## Câu hỏi cho PO (bước 2)
 
-Mỗi câu có đề xuất; trả lời "đồng ý hết" thì áp dụng tất cả đề xuất.
+Mỗi câu có đề xuất. **Đã chốt (PO, 2026-12-13):** Q1, Q2, Q3, Q12 theo đề xuất. **Áp dụng đề xuất vì PO chưa phản đối:** Q4 đến Q11, Q13, Q14.
 
 - **Q1. Chia G5 thành bốn đợt G5a, G5b, G5c, G5d và làm theo thứ tự a, b, c, d (c làm song song được với b)?** Đề xuất: **có**. Lý do: Trợ lý nổi (đợt d) cần nền ở a và b, và một vòng chín bước cho cả G5 sẽ vượt khả năng duyệt của PO.
 - **Q2. Đơn hàng là plugin riêng của OHTA, G5 chỉ làm chỗ cắm (`[[tab]]`, `[[setting]]`) và một plugin mẫu dữ liệu giả?** Đề xuất: **có**, đúng `decisions.md`. Hệ quả: mục Đơn hàng và Plugin trên thanh trái chỉ hiện khi có plugin cấp tab hoặc ở G5b (không vẽ nút giả).
