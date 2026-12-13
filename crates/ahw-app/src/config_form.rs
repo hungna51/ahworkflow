@@ -6,6 +6,9 @@ use ahw_core::registry::{BlockType, ConfigField, FieldKind};
 use dioxus::prelude::*;
 use serde_json::{Map, Number, Value};
 
+use ahw_core::ai::models::{ModelKind, Models};
+use ahw_core::context::Context;
+
 use crate::dialogs::pick_path;
 use crate::strings::t;
 
@@ -161,9 +164,23 @@ pub fn ConfigForm(
     config: Value,
     on_config: EventHandler<(String, Value)>,
 ) -> Element {
+    // The models a `Model` field offers, and whether the chosen one is a CLI agent, which
+    // brings its own skills and tools (G4 spec B12).
+    let models: Vec<ahw_core::ai::models::ModelDef> = try_use_context::<Context>()
+        .and_then(|c| c.service::<Models>("ai.models"))
+        .and_then(|m| m.list().ok())
+        .unwrap_or_default();
+    let chosen = config.get("model").and_then(Value::as_str).unwrap_or("");
+    let cli = models
+        .iter()
+        .any(|m| m.id == chosen && m.kind == ModelKind::Cli);
+    let options: Vec<(String, String)> = models.into_iter().map(|m| (m.id, m.name)).collect();
     rsx! {
         div { class: "flex flex-col gap-3", "data-role": "config-form",
             h3 { class: "text-xs font-semibold text-[var(--text-muted)]", {t("config.title")} }
+            if cli {
+                p { class: "text-xs text-[var(--text-muted)]", "data-role": "config-cli-note", {t("config.cli_note")} }
+            }
             {fields.into_iter().map(|f| {
                 let (id, whole, key) = (block_id.clone(), config.clone(), f.key.clone());
                 let value = config.get(&f.key).cloned().unwrap_or(Value::Null);
@@ -171,6 +188,8 @@ pub fn ConfigForm(
                     FieldRow {
                         key: "{block_id}/{f.key}",
                         block_id: block_id.clone(),
+                        off: cli && matches!(f.key.as_str(), "skills" | "tools" | "allow_irreversible"),
+                        models: options.clone(),
                         field: f,
                         value,
                         on_commit: move |v: Value| on_config.call((id.clone(), with_key(&whole, &key, v))),
@@ -187,6 +206,8 @@ fn FieldRow(
     field: ConfigField,
     value: Value,
     on_commit: EventHandler<Value>,
+    #[props(default)] models: Vec<(String, String)>,
+    #[props(default)] off: bool,
 ) -> Element {
     let mut draft = use_signal(|| None::<String>);
     let mut error = use_signal(|| None::<String>);
@@ -202,7 +223,7 @@ fn FieldRow(
     });
     let id = format!("cfg-{block_id}-{}", field.key);
     let err_id = format!("{id}-err");
-    let input = "w-full rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1";
+    let input = "w-full rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1 disabled:cursor-not-allowed disabled:opacity-50";
     let (f, stored, box_id) = (field.clone(), value.clone(), id.clone());
     let typed = move |e: FormEvent| {
         let text = e.value();
@@ -303,6 +324,23 @@ fn FieldRow(
                         }
                     }
                 },
+                FieldKind::Model => rsx! {
+                    label { class: "flex flex-col gap-1", r#for: "{id}",
+                        span { class: "text-xs font-semibold text-[var(--text-muted)]", {field.label.as_str()} }
+                        select {
+                            class: input,
+                            id: "{id}",
+                            "data-role": "config-input",
+                            "aria-invalid": "{bad}",
+                            "aria-describedby": "{err_id}",
+                            onchange: chosen,
+                            option { value: "", selected: value.as_str().is_none_or(str::is_empty), {t("config.no_model")} }
+                            {models.iter().map(|(mid, name)| rsx! {
+                                option { key: "{mid}", value: "{mid}", selected: value.as_str() == Some(mid.as_str()), {name.as_str()} }
+                            })}
+                        }
+                    }
+                },
                 other => rsx! {
                     label { class: "flex flex-col gap-1", r#for: "{id}",
                         span { class: "text-xs font-semibold text-[var(--text-muted)]", {field.label.as_str()} }
@@ -312,6 +350,7 @@ fn FieldRow(
                                 r#type: if other == FieldKind::Number { "number" } else { "text" },
                                 step: "any",
                                 id: "{id}",
+                                disabled: off,
                                 "data-role": "config-input",
                                 "aria-invalid": "{bad}",
                                 "aria-describedby": "{err_id}",

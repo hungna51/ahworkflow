@@ -183,6 +183,21 @@ fn event_text(kind: &EventKind) -> String {
     }
 }
 
+/// The classes of a log line: the four AI events each have a colour (G4), the rest none.
+fn tone(kind: &EventKind) -> &'static str {
+    match kind {
+        EventKind::AiCall { .. } => "whitespace-pre-wrap break-words text-[var(--accent-c)]",
+        EventKind::AiToolCall { .. } => "whitespace-pre-wrap break-words text-[var(--warn)]",
+        EventKind::AiToolResult { ok: false, .. } => {
+            "whitespace-pre-wrap break-words text-[var(--err)]"
+        }
+        EventKind::AiToolResult { .. } | EventKind::AiFinal { .. } => {
+            "whitespace-pre-wrap break-words text-[var(--ok)]"
+        }
+        _ => "whitespace-pre-wrap break-words",
+    }
+}
+
 /// The newest `ToolRun` event of a block log, if the block ran a tool.
 pub fn last_tool_run(log: &VecDeque<Event>) -> Option<&Event> {
     log.iter()
@@ -451,7 +466,7 @@ fn Status(dir: PathBuf, id: String) -> Element {
                         p { class: "text-[var(--text-muted)]", {t("status.no_log")} }
                     }
                     for (i, ev) in v.log.iter().enumerate() {
-                        p { key: "{v.dropped + i as u64}", class: "whitespace-pre-wrap break-words", "data-role": "status-line",
+                        p { key: "{v.dropped + i as u64}", class: tone(&ev.kind), "data-role": "status-line",
                             "{clock(ev.time_ms)} {ev.job} {event_text(&ev.kind)}"
                         }
                     }
@@ -804,5 +819,49 @@ mod tests {
         assert!(after.contains("data-state=\"status.paused_manual\""));
         assert!(!after.contains("data-role=\"status-reason\""));
         assert!(!after.contains("data-role=\"status-head\""));
+    }
+
+    /// A-24: the log of an `ai` block shows its four kinds of event, each in its own colour,
+    /// and a tool that failed in the error colour.
+    #[test]
+    fn a24_02_the_log_shows_the_ai_events_with_a_colour_each() {
+        let (tmp, job) = broken();
+        let kinds = [
+            EventKind::AiCall {
+                model: "m1".into(),
+                tokens_in: 12,
+                tokens_out: 3,
+                price_in: 1.0,
+                price_out: 2.0,
+                duration_ms: 5,
+            },
+            EventKind::AiToolCall {
+                tool: "read".into(),
+                args: "{}".into(),
+            },
+            EventKind::AiToolResult {
+                tool: "read".into(),
+                ok: false,
+                summary: "không đọc được".into(),
+            },
+            EventKind::AiFinal { steps: 2 },
+        ];
+        for kind in &kinds {
+            ahw_core::events::append(tmp.path(), &Event::now(&job, "c", kind.clone())).unwrap();
+        }
+        let h = html(tmp.path(), "c");
+        for kind in &kinds {
+            assert!(h.contains(&event_text(kind)), "{kind:?}");
+        }
+        let line = |needle: &str| {
+            let at = h.find(needle).unwrap();
+            let start = h[..at].rfind("<p ").unwrap();
+            h[start..at].to_owned()
+        };
+        let tones: Vec<_> = kinds.iter().map(|k| tone(k)).collect();
+        assert_eq!(tones.len(), 4);
+        assert!(tones[2].contains("--err"));
+        assert!(line(&event_text(&kinds[2])).contains("--err"));
+        assert!(line(&event_text(&kinds[3])).contains("--ok"));
     }
 }
