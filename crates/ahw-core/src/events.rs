@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::context::Context;
 
 /// What happened to a job.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EventKind {
     /// The job was added to a block's queue.
@@ -44,10 +44,30 @@ pub enum EventKind {
     Rejected { by: String, reason: String },
     /// An edit was saved; `job` and `block` are empty.
     WorkflowChanged { revision: u64 },
+    /// One answer from a model. The unit prices (USD per million tokens) are
+    /// written here so a later price change leaves old costs as they were.
+    AiCall {
+        model: String,
+        tokens_in: u64,
+        tokens_out: u64,
+        price_in: f64,
+        price_out: f64,
+        duration_ms: u64,
+    },
+    /// The model asked for a tool; `args` is its json, cut to 4 KB.
+    AiToolCall { tool: String, args: String },
+    /// A tool answered (`ok`) or failed; `summary` is cut to 4 KB.
+    AiToolResult {
+        tool: String,
+        ok: bool,
+        summary: String,
+    },
+    /// The model answered without asking for a tool, after `steps` calls.
+    AiFinal { steps: u64 },
 }
 
 /// One line of `events.jsonl`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Event {
     /// Milliseconds since the Unix epoch.
     pub time_ms: u64,

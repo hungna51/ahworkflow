@@ -38,7 +38,7 @@ pub fn at_bottom(scroll_top: f64, scroll_height: i32, client_height: i32) -> boo
 }
 
 /// What the tab shows of one block, read from disk then fed the live events.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct BlockView {
     pub id: String,
     pub state: BlockState,
@@ -166,6 +166,20 @@ fn event_text(kind: &EventKind) -> String {
             exit_code.map_or("-".to_owned(), |c| c.to_string()),
         ),
         EventKind::WorkflowChanged { revision } => format!("{} {revision}", t("status.ev_changed")),
+        EventKind::AiCall {
+            model,
+            tokens_in,
+            tokens_out,
+            ..
+        } => format!(
+            "{} {model}: {tokens_in} / {tokens_out} token",
+            t("status.ev_ai_call")
+        ),
+        EventKind::AiToolCall { tool, .. } => format!("{} {tool}", t("status.ev_ai_tool")),
+        EventKind::AiToolResult { tool, summary, .. } => {
+            format!("{} {tool}: {summary}", t("status.ev_ai_tool_result"))
+        }
+        EventKind::AiFinal { steps } => format!("{} {steps} lượt", t("status.ev_ai_final")),
     }
 }
 
