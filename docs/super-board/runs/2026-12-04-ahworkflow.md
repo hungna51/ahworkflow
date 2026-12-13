@@ -143,3 +143,4 @@
 | 225 | rebase lượt 1 | bounced | Ready | staging đi tiếp (T16 #261) trong lúc QA và Review nên app.css lại xung đột; rebase lượt 2 sau khi máy 2 xong #223, #226 |
 | 225 | build → qa → review | merged | Done | halt do gh project item-list thiếu đối số (sửa ở #263); PR #262 +3375 dòng, người gộp 89f0006; lượt Review chưa chạy |
 | 227 | build → qa → review | merged | Done | PR #264 (T17 CSS, chuỗi, bàn phím, ảnh) gộp d5f9a79 qua cổng merge; 1 nit R1 (A-26 bỏ sót tabindex từ 3 trở lên) không chặn |
+| 267 | build → qa → review | merged | Done | bug G4 F1 (ai.ping chưa có provider); lượt 1 dừng ở preflight vì lane không tìm thấy Python thật và nhầm file halt đã lưu, lượt 2 halt vì gh pr checks thoát mã 8 (sửa ở #269); PR #268 (+926 dòng) gộp b823b88 qua cổng merge; 1 Verification miss không chặn: chưa test phần nối provide_ping ở main.rs |
