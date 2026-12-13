@@ -772,7 +772,7 @@ struct Switch(Callback<String>);
 /// The on/off switch at the top right of a card (V31-01). Pressing it neither selects nor drags.
 fn switch_mark(id: &str, w: f64, on: bool, flip: Option<Callback<String>>) -> Element {
     let (id, key_id) = (id.to_owned(), id.to_owned());
-    let knob = if on { w - 20.0 } else { w - 32.0 };
+    let cx = if on { w - 20.0 } else { w - 32.0 };
     let track = if on { "var(--ok)" } else { "var(--border-c)" };
     rsx! {
         g {
@@ -799,7 +799,7 @@ fn switch_mark(id: &str, w: f64, on: bool, flip: Option<Callback<String>>) -> El
                 }
             },
             rect { x: "{w - 40.0}", y: "10", width: "28", height: "16", rx: "8", style: "fill:{track}" }
-            circle { cx: "{knob + 6.0}", cy: "18", r: "6", style: "fill:var(--surface)" }
+            circle { cx: "{cx}", cy: "18", r: "6", style: "fill:white" }
         }
     }
 }
@@ -2662,6 +2662,26 @@ mod tests {
 
         // The switch flips through the canvas only, so a drawing alone cannot use it.
         assert!(checked(&h, "a").1);
+    }
+
+    #[test]
+    fn block_switch_knob_is_white_and_inset_2px_on_both_sides() {
+        let (workflow, states) = three_states();
+        let h = render(
+            Stated,
+            StatedProps {
+                workflow,
+                states,
+                movable: true,
+            },
+        );
+        for (id, want_cx) in [("a", BLOCK_WIDTH - 20.0), ("b", BLOCK_WIDTH - 32.0)] {
+            let s = card(&h, id);
+            let at = s.find("data-role=\"block-switch\"").unwrap();
+            let sw = &s[at..s[at..].find("</g>").unwrap() + at];
+            assert!(sw.contains(&format!("cx=\"{want_cx}\"")), "{id}: {sw}");
+            assert!(sw.contains("fill:white"), "{id}: {sw}");
+        }
     }
 
     #[test]
