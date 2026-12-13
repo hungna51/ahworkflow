@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod a11y;
+mod accent_picker;
 mod approval;
 mod bell;
 mod canvas;

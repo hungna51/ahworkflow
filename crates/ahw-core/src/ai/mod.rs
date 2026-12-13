@@ -2,6 +2,7 @@
 //! tools it asks for and asks again until it answers. One run of this loop is one attempt of
 //! the block; a retry (G1) starts it again from the first message.
 
+pub mod cost;
 pub mod limits;
 pub mod models;
 pub mod provider;
