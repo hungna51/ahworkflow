@@ -397,13 +397,95 @@ pub enum PluginError {
     /// A `[[tool]]` the registry refused (G4).
     #[error("{0}")]
     Tool(String),
+    /// A manifest that parses but cannot be used (a `[[setting]]` or `[[tab]]` mistake).
+    #[error("{path}: {message}")]
+    Invalid { path: PathBuf, message: String },
+}
+
+/// What a plugin declares besides its blocks and tools.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginInfo {
+    /// The folder name under `plugins/`.
+    pub id: String,
+    /// `[plugin].title`, or the folder name when there is none.
+    pub title: String,
+    pub version: String,
+    pub description: String,
+    /// Kinds of the `[[block]]` tables and names of the `[[tool]]` tables.
+    pub blocks: Vec<String>,
+    pub tools: Vec<String>,
+    pub settings: Vec<SettingDecl>,
+    pub tabs: Vec<TabDecl>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SettingKind {
+    Text,
+    Number,
+    Bool,
+    Choice,
+    Dir,
+    Secret,
+}
+
+/// One `[[setting]]`: a value the user sets for the plugin.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SettingDecl {
+    pub key: String,
+    pub label: String,
+    pub kind: SettingKind,
+    #[serde(default)]
+    pub default: Option<Value>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub choices: Vec<String>,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// One `[[tab]]`: a page the plugin adds, filled by running `command`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TabDecl {
+    pub name: String,
+    pub title: String,
+    pub command: Vec<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct PluginMeta {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    description: String,
+}
+
+/// A loaded plugin: its registrations (drop them to unregister) and what it declares.
+pub struct Loaded {
+    pub regs: Vec<Registration>,
+    pub info: PluginInfo,
+}
+
+/// What [`load_all`] found: the plugins that loaded and, per plugin folder, why the others did not.
+pub struct LoadReport {
+    pub loaded: Vec<Loaded>,
+    pub failed: Vec<(String, PluginError)>,
 }
 
 /// `plugin.toml`: one `[[block]]` table per block type.
 #[derive(Deserialize)]
 struct Manifest {
     #[serde(default)]
+    plugin: PluginMeta,
+    #[serde(default)]
     block: Vec<BlockDecl>,
+    #[serde(default)]
+    setting: Vec<SettingDecl>,
+    #[serde(default)]
+    tab: Vec<TabDecl>,
     /// Tools an `ai` block may call (G4).
     #[serde(default)]
     tool: Vec<ToolDef>,
@@ -452,15 +534,72 @@ pub fn load_dir(ctx: &Context, plugins_dir: &Path) -> Result<Vec<Registration>, 
     Ok(regs)
 }
 
+/// Loads every plugin folder of `plugins_dir` on its own: one that fails (bad toml, a
+/// block kind taken by an earlier plugin) is listed in `failed` and the others still load.
+/// Folders go in name order; `Err` only when `plugins_dir` cannot be read.
+pub fn load_all(ctx: &Context, plugins_dir: &Path) -> Result<LoadReport, PluginError> {
+    let io = |source| PluginError::Io {
+        path: plugins_dir.to_owned(),
+        source,
+    };
+    let mut dirs: Vec<PathBuf> = fs::read_dir(plugins_dir)
+        .map_err(io)?
+        .map(|e| e.map(|e| e.path()))
+        .collect::<Result<_, _>>()
+        .map_err(io)?;
+    dirs.sort();
+    let mut report = LoadReport {
+        loaded: Vec::new(),
+        failed: Vec::new(),
+    };
+    for dir in dirs.iter().filter(|d| d.join("plugin.toml").is_file()) {
+        match load_info(ctx, dir) {
+            Ok(l) => report.loaded.push(l),
+            Err(e) => report.failed.push((folder_name(dir), e)),
+        }
+    }
+    Ok(report)
+}
+
+fn folder_name(dir: &Path) -> String {
+    dir.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// Registers the block types declared in `<plugin_dir>/plugin.toml`.
 pub fn load(ctx: &Context, plugin_dir: &Path) -> Result<Vec<Registration>, PluginError> {
+    load_info(ctx, plugin_dir).map(|l| l.regs)
+}
+
+/// [`load`] plus what the plugin declares. On an error nothing stays registered.
+pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError> {
     let path = plugin_dir.join("plugin.toml");
     let text = fs::read_to_string(&path).map_err(|source| PluginError::Io {
         path: path.clone(),
         source,
     })?;
-    let manifest: Manifest =
-        toml::from_str(&text).map_err(|source| PluginError::Toml { path, source })?;
+    let manifest: Manifest = toml::from_str(&text).map_err(|source| PluginError::Toml {
+        path: path.clone(),
+        source,
+    })?;
+    check_declared(&manifest, &path)?;
+    let id = folder_name(plugin_dir);
+    let info = PluginInfo {
+        title: if manifest.plugin.title.is_empty() {
+            id.clone()
+        } else {
+            manifest.plugin.title.clone()
+        },
+        id,
+        version: manifest.plugin.version.clone(),
+        description: manifest.plugin.description.clone(),
+        blocks: manifest.block.iter().map(|b| b.kind.clone()).collect(),
+        tools: manifest.tool.iter().map(|t| t.name.clone()).collect(),
+        settings: manifest.setting,
+        tabs: manifest.tab,
+    };
     let ports = |ps: Vec<PortDecl>| ps.into_iter().map(|p| Port::new(&p.name, &p.ty)).collect();
     let local = |command: &mut Vec<String>| {
         if let Some(program) = command.first_mut() {
@@ -504,5 +643,33 @@ pub fn load(ctx: &Context, plugin_dir: &Path) -> Result<Vec<Registration>, Plugi
         })
         .collect();
     regs.extend(blocks?);
-    Ok(regs)
+    Ok(Loaded { regs, info })
+}
+
+/// Mistakes a plugin author can make in `[[setting]]` and `[[tab]]` that the toml parser cannot see.
+fn check_declared(m: &Manifest, path: &Path) -> Result<(), PluginError> {
+    let bad = |message: String| PluginError::Invalid {
+        path: path.to_owned(),
+        message,
+    };
+    for (i, s) in m.setting.iter().enumerate() {
+        if m.setting[..i].iter().any(|o| o.key == s.key) {
+            return Err(bad(format!("setting `{}` is declared twice", s.key)));
+        }
+        if s.kind == SettingKind::Choice && s.choices.is_empty() {
+            return Err(bad(format!(
+                "setting `{}` is a choice with no `choices`",
+                s.key
+            )));
+        }
+    }
+    for (i, t) in m.tab.iter().enumerate() {
+        if t.command.is_empty() {
+            return Err(bad(format!("tab `{}` has an empty `command`", t.name)));
+        }
+        if m.tab[..i].iter().any(|o| o.name == t.name) {
+            return Err(bad(format!("tab `{}` is declared twice", t.name)));
+        }
+    }
+    Ok(())
 }
