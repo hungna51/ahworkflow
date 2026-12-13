@@ -171,22 +171,22 @@ pub fn Shell(
                     "aria-label": t("app.title"),
                     "data-role": "logo",
                     svg {
-                        class: "h-5 w-5 shrink-0",
-                        view_box: "50 185 600 655",
+                        class: "h-6 w-6 shrink-0",
+                        view_box: "0 0 610 630",
                         fill: "currentColor",
                         stroke: "currentColor",
-                        stroke_width: "36",
-                        stroke_linecap: "round",
+                        stroke_width: "32",
+                        stroke_linecap: "butt",
                         stroke_linejoin: "round",
                         "aria-hidden": "true",
-                        rect { x: "280", y: "215", width: "110", height: "110", rx: "26", stroke: "none" }
-                        rect { x: "510", y: "215", width: "110", height: "110", rx: "26", stroke: "none" }
-                        rect { x: "185", y: "460", width: "100", height: "100", rx: "26", stroke: "none" }
-                        rect { x: "510", y: "460", width: "110", height: "110", rx: "26", stroke: "none" }
-                        rect { x: "80", y: "700", width: "110", height: "110", rx: "26", stroke: "none" }
-                        rect { x: "290", y: "700", width: "100", height: "110", rx: "26", stroke: "none" }
-                        rect { x: "510", y: "700", width: "110", height: "110", rx: "26", stroke: "none" }
-                        path { fill: "none", d: "M335 325V700M565 325V700M290 510H510M300 330l-55 125M215 565l-70 135" }
+                        rect { x: "245", y: "40", width: "110", height: "110", rx: "20", stroke: "none" }
+                        rect { x: "465", y: "40", width: "110", height: "110", rx: "20", stroke: "none" }
+                        rect { x: "140", y: "260", width: "110", height: "110", rx: "20", stroke: "none" }
+                        rect { x: "465", y: "260", width: "110", height: "110", rx: "20", stroke: "none" }
+                        rect { x: "35", y: "480", width: "110", height: "110", rx: "20", stroke: "none" }
+                        rect { x: "245", y: "480", width: "110", height: "110", rx: "20", stroke: "none" }
+                        rect { x: "465", y: "480", width: "110", height: "110", rx: "20", stroke: "none" }
+                        path { fill: "none", d: "M300 174V456M274 315H441M520 174V236M520 394V456M262 172L218 242M170 392L120 462" }
                     }
                     div { class: "flex min-w-0 items-center gap-2",
                         span { class: "truncate text-sm font-semibold", {t("app.title")} }
