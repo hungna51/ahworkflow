@@ -320,7 +320,7 @@ pub fn fields() -> Vec<ConfigField> {
         f(
             "endpoint",
             "Địa chỉ (endpoint)",
-            "Để trống nếu nhà cung cấp có địa chỉ mặc định; với loại cli là dòng lệnh",
+            "Địa chỉ gốc, app tự nối /chat/completions (openai) hoặc /v1/messages (anthropic), ví dụ https://api.openai.com/v1; với loại cli là dòng lệnh",
             FieldKind::Text,
             json!(""),
         ),
