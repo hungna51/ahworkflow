@@ -382,7 +382,7 @@ pub fn SettingsFrame(
                 match page {
                     Page::Appearance => rsx! { AppearancePage { settings, on_change } },
                     Page::Language => rsx! { LanguagePage { settings, on_change } },
-                    Page::Storage => rsx! { StoragePage {} },
+                    Page::Storage => rsx! { crate::storage_page::StoragePage { settings } },
                     Page::Models => rsx! { ModelsPage { view: models, on_action: on_model } },
                     Page::Actions => rsx! { ActionsPage {} },
                 }
@@ -573,26 +573,6 @@ fn LanguagePage(settings: Settings, on_change: EventHandler<Edit>) -> Element {
             }
         }
         p { class: "text-[var(--text-muted)]", "data-role": "lang-now", "{t(\"lang.now\")}: {shown}" }
-    }
-}
-
-/// Shows the data folder. Changing it means moving the data, so that waits for G5.
-#[component]
-fn StoragePage() -> Element {
-    let dir = crate::data_dir();
-    let shown = dir.display().to_string();
-    rsx! {
-        div {
-            p { class: "mb-1 text-[var(--text-muted)]", {t("storage.data_dir")} }
-            p { class: "break-all font-mono", "data-role": "data-dir", {shown} }
-            button {
-                class: "mt-3 rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]",
-                r#type: "button",
-                "data-role": "open-data-dir",
-                onclick: move |_| crate::tabs::open_folder(&dir),
-                {t("storage.open")}
-            }
-        }
     }
 }
 

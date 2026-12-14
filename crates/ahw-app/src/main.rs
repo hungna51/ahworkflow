@@ -20,6 +20,7 @@ mod settings;
 mod shell;
 mod state;
 mod status;
+mod storage_page;
 mod strings;
 mod tabs;
 mod window;
@@ -226,6 +227,9 @@ fn app() -> Element {
     let mut focus = use_context_provider(|| Focus(Signal::new(None))).0;
     // The canvases' editors, so the action log page can undo in their history (G5a T6).
     use_context_provider(actions_page::EditorSlots::default);
+    use_context_provider(|| {
+        storage_page::Remove(std::sync::Arc::new(ahw_core::retention::TrashRemover))
+    });
     use_context_provider(|| palette::Dragging(Signal::new(None)));
     let mut ui = use_context_provider(|| Signal::new(UiState::default()));
     let mut view = use_signal(View::default);
