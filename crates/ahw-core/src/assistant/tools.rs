@@ -1,0 +1,603 @@
+//! The assistant's command tools (plan.md §2): the table with each tool's level, and the
+//! tools that read data or steer a run. Tools that edit a workflow, manage plugins or keys,
+//! or delete data are in the table (so their level is known) but run in later cards
+//! (D4 to D6): `call` says so. A tool calls the same commands as the interface (H2).
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+
+use super::{ALWAYS_ASK, AssistantSettings, Level};
+use crate::ai::models::{ModelDef, Models};
+use crate::ai::provider::ToolSpec;
+use crate::ai::tool::{self, ToolLevel};
+use crate::command::{self, KeySource};
+use crate::context::Context;
+use crate::engine::Engine;
+use crate::host::{self, Status};
+use crate::plugins::PluginManager;
+use crate::{catalog, files, secrets};
+
+/// What a tool needs from the app: the engine host of a workflow, and the screen.
+pub trait Host: Send + Sync {
+    /// The host of workflow `name` (its folder under `workflows/`); the app hands over the
+    /// one it already runs, so a run started by a tool shows on the canvas.
+    fn engine(&self, workflow: &str) -> Result<Arc<host::Host>, String>;
+    fn open_workflow(&self, workflow: &str) -> Result<(), String>;
+}
+
+/// A tool as the model sees it, with how much it may do unasked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolInfo {
+    pub spec: ToolSpec,
+    pub level: Level,
+}
+
+/// `(name, description, level, arguments)`; an argument is `name:type`, `?` last when optional.
+type Row = (&'static str, &'static str, Level, &'static [&'static str]);
+
+const TABLE: &[Row] = &[
+    ("list_workflows", "Liệt kê các workflow.", Level::Read, &[]),
+    (
+        "get_workflow",
+        "Xem các khối và dây nối của một workflow.",
+        Level::Read,
+        &["workflow:string"],
+    ),
+    (
+        "get_status",
+        "Trạng thái chạy, từng khối và số việc chờ duyệt của một workflow.",
+        Level::Read,
+        &["workflow:string"],
+    ),
+    (
+        "read_log",
+        "Đọc đuôi một file nhật ký hoặc văn bản trong thư mục dữ liệu.",
+        Level::Read,
+        &["path:string"],
+    ),
+    (
+        "find_files",
+        "Tìm file theo tên trong thư mục dữ liệu.",
+        Level::Read,
+        &["query:string", "dir:string?"],
+    ),
+    (
+        "list_plugins",
+        "Liệt kê plugin đã cài và trạng thái bật tắt.",
+        Level::Read,
+        &[],
+    ),
+    (
+        "list_models",
+        "Liệt kê model (không có khóa).",
+        Level::Read,
+        &[],
+    ),
+    (
+        "get_cost",
+        "Token và chi phí thật của một workflow.",
+        Level::Read,
+        &["workflow:string", "since_ms:integer?"],
+    ),
+    (
+        "key_status",
+        "Model có khóa chưa và khóa lấy từ đâu (không bao giờ trả giá trị khóa).",
+        Level::Read,
+        &["model:string"],
+    ),
+    (
+        "open_workflow",
+        "Mở một workflow trong app.",
+        Level::Read,
+        &["workflow:string"],
+    ),
+    (
+        "run",
+        "Chạy workflow ở nền.",
+        Level::Direct,
+        &["workflow:string"],
+    ),
+    (
+        "pause_block",
+        "Tạm dừng một khối.",
+        Level::Direct,
+        &["workflow:string", "block:string"],
+    ),
+    (
+        "resume_block",
+        "Cho một khối nhận việc lại.",
+        Level::Direct,
+        &["workflow:string", "block:string"],
+    ),
+    (
+        "step",
+        "Chạy một việc ở mỗi khối đang có việc chờ (khi workflow đang dừng).",
+        Level::Direct,
+        &["workflow:string"],
+    ),
+    (
+        "create_job",
+        "Tạo một job ở khối Đầu vào. Workflow có khối ai thì phải hỏi trước (tốn tiền).",
+        Level::Direct,
+        &["workflow:string", "block:string", "text:string?"],
+    ),
+    (
+        "add_block",
+        "Thêm một khối.",
+        Level::Undoable,
+        &["workflow:string", "kind:string", "title:string?"],
+    ),
+    (
+        "remove_block",
+        "Xóa một khối.",
+        Level::Undoable,
+        &["workflow:string", "block:string"],
+    ),
+    (
+        "move_block",
+        "Đổi vị trí một khối.",
+        Level::Undoable,
+        &["workflow:string", "block:string", "x:number", "y:number"],
+    ),
+    (
+        "rename_block",
+        "Đổi tên một khối.",
+        Level::Undoable,
+        &["workflow:string", "block:string", "title:string"],
+    ),
+    (
+        "connect",
+        "Nối hai cổng bằng một dây.",
+        Level::Undoable,
+        &["workflow:string", "from:string", "to:string"],
+    ),
+    (
+        "disconnect",
+        "Bỏ một dây nối.",
+        Level::Undoable,
+        &["workflow:string", "from:string", "to:string"],
+    ),
+    (
+        "set_block_config",
+        "Sửa cấu hình của một khối.",
+        Level::Undoable,
+        &["workflow:string", "block:string", "config:object"],
+    ),
+    (
+        "assign_model",
+        "Gán model cho một khối ai.",
+        Level::Undoable,
+        &["workflow:string", "block:string", "model:string"],
+    ),
+    (
+        "undo",
+        "Hoàn tác việc vừa làm ở workflow.",
+        Level::Undoable,
+        &["workflow:string"],
+    ),
+    (
+        "redo",
+        "Làm lại việc vừa hoàn tác.",
+        Level::Undoable,
+        &["workflow:string"],
+    ),
+    (
+        "set_plugin_enabled",
+        "Bật hoặc tắt một plugin.",
+        Level::Undoable,
+        &["plugin:string", "enabled:boolean"],
+    ),
+    (
+        "purge",
+        "Dọn dữ liệu job cũ hơn số ngày cho trước.",
+        Level::Ask,
+        &["days:integer"],
+    ),
+    (
+        "delete_workflow",
+        "Xóa một workflow.",
+        Level::Ask,
+        &["workflow:string"],
+    ),
+    (
+        "delete_workspace",
+        "Xóa workspace của một job.",
+        Level::Ask,
+        &["workflow:string", "block:string", "job:string"],
+    ),
+    (
+        "install_plugin",
+        "Cài plugin từ một thư mục hoặc file zip.",
+        Level::Ask,
+        &["path:string"],
+    ),
+    (
+        "remove_plugin",
+        "Gỡ một plugin.",
+        Level::Ask,
+        &["plugin:string"],
+    ),
+    // No argument holds a key: the user types it on the confirmation card (AS-20).
+    (
+        "set_key",
+        "Đặt khóa API của một model; người dùng tự nhập giá trị ở thẻ xác nhận.",
+        Level::Ask,
+        &["model:string"],
+    ),
+    (
+        "delete_key",
+        "Xóa khóa API đã lưu của một model.",
+        Level::Ask,
+        &["model:string"],
+    ),
+];
+
+fn schema(args: &[&str]) -> Value {
+    let (mut props, mut required) = (serde_json::Map::new(), Vec::new());
+    for a in args {
+        let (name, ty) = a.split_once(':').expect("name:type");
+        let (ty, optional) = ty.strip_suffix('?').map_or((ty, false), |t| (t, true));
+        props.insert(name.to_owned(), json!({ "type": ty }));
+        if !optional {
+            required.push(name);
+        }
+    }
+    json!({ "type": "object", "properties": props, "required": required })
+}
+
+fn plain(name: &str) -> Result<&str, String> {
+    let ok = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ' '))
+        && !name.starts_with('.');
+    ok.then_some(name)
+        .ok_or_else(|| format!("tên không hợp lệ: `{name}`"))
+}
+
+type Env = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+/// The tools over one data folder.
+pub struct Tools {
+    ctx: Context,
+    data_dir: PathBuf,
+    host: Arc<dyn Host>,
+    env: Env,
+    plugins: Option<Arc<PluginManager>>,
+}
+
+impl Tools {
+    pub fn new(ctx: Context, data_dir: &Path, host: Arc<dyn Host>) -> Self {
+        Self {
+            ctx,
+            data_dir: data_dir.to_owned(),
+            host,
+            env: Arc::new(|n| std::env::var(n).ok()),
+            plugins: None,
+        }
+    }
+
+    /// Where key variables are read (the process environment by default).
+    pub fn with_env(
+        mut self,
+        env: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        self.env = Arc::new(env);
+        self
+    }
+
+    pub fn with_plugins(mut self, plugins: Arc<PluginManager>) -> Self {
+        self.plugins = Some(plugins);
+        self
+    }
+
+    /// Every tool the model may be given: the table, then the tools of plugins.
+    pub fn specs(&self) -> Vec<ToolInfo> {
+        let mut out: Vec<ToolInfo> = TABLE
+            .iter()
+            .map(|&(name, description, _, args)| ToolInfo {
+                spec: ToolSpec {
+                    name: name.into(),
+                    description: description.into(),
+                    input_schema: schema(args),
+                },
+                level: self.level(name, &Value::Null).unwrap_or(Level::Ask),
+            })
+            .collect();
+        for name in tool::names(&self.ctx) {
+            if let Some(def) = tool::get(&self.ctx, &name) {
+                out.push(ToolInfo {
+                    spec: ToolSpec {
+                        name,
+                        description: def.description.clone(),
+                        input_schema: def.input_schema.clone(),
+                    },
+                    level: self.level(&def.name, &Value::Null).unwrap_or(Level::Ask),
+                });
+            }
+        }
+        out
+    }
+
+    /// How much `name` may do unasked with these `args`. A tool the user cannot lower
+    /// (plan.md H4) stays at `Ask` whatever the settings say.
+    pub fn level(&self, name: &str, args: &Value) -> Result<Level, String> {
+        let overridden = AssistantSettings::load(&self.data_dir)
+            .map_err(|e| e.to_string())?
+            .levels
+            .get(name)
+            .copied();
+        if let Some(&(_, _, base, _)) = TABLE.iter().find(|r| r.0 == name) {
+            if ALWAYS_ASK.contains(&name) {
+                return Ok(Level::Ask);
+            }
+            if name == "create_job" && self.has_ai_block(args)? {
+                return Ok(Level::Ask);
+            }
+            return Ok(overridden.unwrap_or(base));
+        }
+        let def = tool::get(&self.ctx, name).ok_or_else(|| format!("không có công cụ `{name}`"))?;
+        Ok(match def.level {
+            // Undeclared tools are `Irreversible` too: both ask first and cannot be lowered.
+            ToolLevel::Irreversible => Level::Ask,
+            ToolLevel::Read => overridden.unwrap_or(Level::Read),
+            ToolLevel::Undoable => overridden.unwrap_or(Level::Undoable),
+        })
+    }
+
+    fn has_ai_block(&self, args: &Value) -> Result<bool, String> {
+        let Some(name) = args.get("workflow").and_then(Value::as_str) else {
+            return Ok(false);
+        };
+        let wf = catalog::open(&self.wf_dir(name)?).map_err(|e| e.to_string())?;
+        Ok(wf.blocks.iter().any(|b| b.kind == "ai"))
+    }
+
+    fn wf_dir(&self, name: &str) -> Result<PathBuf, String> {
+        let dir = self.data_dir.join("workflows").join(plain(name)?);
+        dir.join("workflow.json")
+            .is_file()
+            .then_some(dir)
+            .ok_or_else(|| format!("không có workflow `{name}`"))
+    }
+
+    /// Runs `name`. `Err` is the text to give the model.
+    pub fn call(&self, name: &str, args: &Value) -> Result<Value, String> {
+        let text = |key: &str| {
+            args.get(key)
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("công cụ `{name}`: thiếu đối số `{key}` (chuỗi)"))
+        };
+        match name {
+            "list_workflows" => self.list_workflows(),
+            "get_workflow" => self.get_workflow(text("workflow")?),
+            "get_status" => self.get_status(text("workflow")?),
+            "read_log" => self.read_log(text("path")?),
+            "find_files" => {
+                self.find_files(text("query")?, args.get("dir").and_then(Value::as_str))
+            }
+            "list_plugins" => self.list_plugins(),
+            "list_models" => self.list_models(),
+            "get_cost" => self.get_cost(
+                text("workflow")?,
+                args.get("since_ms").and_then(Value::as_u64),
+            ),
+            "key_status" => self.key_status(text("model")?),
+            "open_workflow" => {
+                let wf = text("workflow")?;
+                self.wf_dir(wf)?;
+                self.host.open_workflow(wf)?;
+                Ok(json!({ "opened": wf }))
+            }
+            "run" => {
+                let wf = text("workflow")?;
+                self.wf_dir(wf)?;
+                self.host.engine(wf)?.start().map_err(|e| e.to_string())?;
+                Ok(json!({ "running": wf }))
+            }
+            "step" => {
+                let wf = text("workflow")?;
+                self.wf_dir(wf)?;
+                let blocks = self.host.engine(wf)?.step().map_err(|e| e.to_string())?;
+                Ok(json!({ "blocks_run": blocks }))
+            }
+            "pause_block" | "resume_block" => {
+                let (wf, block) = (text("workflow")?, text("block")?);
+                self.check_block(wf, block)?;
+                let host = self.host.engine(wf)?;
+                let done = if name == "pause_block" {
+                    host.pause(block)
+                } else {
+                    host.resume(block)
+                };
+                done.map_err(|e| e.to_string())?;
+                Ok(json!({ "block": block, "paused": name == "pause_block" }))
+            }
+            "create_job" => {
+                let (wf, block) = (text("workflow")?, text("block")?);
+                self.check_block(wf, block)?;
+                let jobs = self
+                    .host
+                    .engine(wf)?
+                    .trigger(block, args.get("text").and_then(Value::as_str), &[])
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "jobs": jobs }))
+            }
+            _ if TABLE.iter().any(|r| r.0 == name) => {
+                Err(format!("công cụ `{name}` chưa dùng được ở bản này"))
+            }
+            _ => Err(format!("không có công cụ `{name}`")),
+        }
+    }
+
+    fn check_block(&self, workflow: &str, block: &str) -> Result<(), String> {
+        let wf = catalog::open(&self.wf_dir(workflow)?).map_err(|e| e.to_string())?;
+        if wf.blocks.iter().any(|b| b.id == block) {
+            Ok(())
+        } else {
+            Err(format!("workflow `{workflow}` không có khối `{block}`"))
+        }
+    }
+
+    fn list_workflows(&self) -> Result<Value, String> {
+        let list = catalog::list(&self.data_dir.join("workflows")).map_err(|e| e.to_string())?;
+        Ok(Value::Array(
+            list.into_iter()
+                .map(|e| {
+                    let id = e.dir.file_name().map(|n| n.to_string_lossy().into_owned());
+                    json!({ "id": id, "name": e.name, "blocks": e.blocks, "error": e.error })
+                })
+                .collect(),
+        ))
+    }
+
+    fn get_workflow(&self, name: &str) -> Result<Value, String> {
+        let wf = catalog::open(&self.wf_dir(name)?).map_err(|e| e.to_string())?;
+        serde_json::to_value(wf).map_err(|e| e.to_string())
+    }
+
+    fn get_status(&self, name: &str) -> Result<Value, String> {
+        let dir = self.wf_dir(name)?;
+        let engine = Engine::new(&dir, self.ctx.clone()).map_err(|e| e.to_string())?;
+        let wf = catalog::open(&dir).map_err(|e| e.to_string())?;
+        let blocks = wf
+            .blocks
+            .iter()
+            .map(|b| {
+                let state = engine.block_state(&b.id).map_err(|e| e.to_string())?;
+                Ok(json!({ "id": b.id, "state": serde_json::to_value(state).map_err(|e| e.to_string())? }))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let status = match self.host.engine(name)?.status() {
+            Status::Stopped => "stopped".to_owned(),
+            Status::Running => "running".to_owned(),
+            Status::Stopping => "stopping".to_owned(),
+            Status::LockedElsewhere => "locked_elsewhere".to_owned(),
+            Status::Failed(e) => format!("failed: {e}"),
+        };
+        let pending = crate::engine::pending_in(&dir)
+            .map_err(|e| e.to_string())?
+            .len();
+        Ok(json!({ "engine": status, "blocks": blocks, "pending": pending }))
+    }
+
+    fn read_log(&self, rel: &str) -> Result<Value, String> {
+        use std::io::{Read, Seek, SeekFrom};
+        const TAIL: u64 = 16 * 1024;
+        let path = files::safe_path(&self.data_dir, Path::new(rel)).map_err(|e| e.to_string())?;
+        let mut file = std::fs::File::open(&path).map_err(|e| format!("{rel}: {e}"))?;
+        let len = file.metadata().map_err(|e| e.to_string())?.len();
+        file.seek(SeekFrom::Start(len.saturating_sub(TAIL)))
+            .map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        file.take(TAIL)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        Ok(json!({ "text": String::from_utf8_lossy(&bytes), "cut": len > TAIL }))
+    }
+
+    fn find_files(&self, query: &str, dir: Option<&str>) -> Result<Value, String> {
+        const MAX: usize = 100;
+        const DEPTH: usize = 8;
+        let root = files::safe_path(&self.data_dir, Path::new(dir.unwrap_or("")))
+            .map_err(|e| e.to_string())?;
+        let base = files::safe_path(&self.data_dir, Path::new("")).map_err(|e| e.to_string())?;
+        let needle = query.to_lowercase();
+        let (mut found, mut stack) = (Vec::new(), vec![(root, 0)]);
+        while let Some((dir, depth)) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for e in entries.flatten() {
+                let Ok(kind) = e.file_type() else { continue };
+                // Links are never followed, so a search cannot leave the data folder.
+                if kind.is_symlink() {
+                    continue;
+                }
+                let path = e.path();
+                if e.file_name()
+                    .to_string_lossy()
+                    .to_lowercase()
+                    .contains(&needle)
+                    && found.len() < MAX
+                {
+                    let rel = path.strip_prefix(&base).unwrap_or(&path);
+                    found.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+                if kind.is_dir() && depth < DEPTH {
+                    stack.push((path, depth + 1));
+                }
+            }
+        }
+        found.sort();
+        Ok(json!({ "files": found }))
+    }
+
+    fn list_plugins(&self) -> Result<Value, String> {
+        let plugins = self
+            .plugins
+            .as_ref()
+            .ok_or("chưa có trình quản lý plugin")?;
+        Ok(Value::Array(
+            plugins
+                .list()
+                .into_iter()
+                .map(|r| {
+                    json!({
+                        "id": r.id, "title": r.title, "version": r.version,
+                        "description": r.description, "blocks": r.blocks, "tools": r.tools,
+                        "status": format!("{:?}", r.status),
+                    })
+                })
+                .collect(),
+        ))
+    }
+
+    fn models(&self) -> Result<Vec<ModelDef>, String> {
+        Models::open(self.data_dir.join("models.json"))
+            .list()
+            .map_err(|e| e.to_string())
+    }
+
+    fn list_models(&self) -> Result<Value, String> {
+        Ok(Value::Array(
+            self.models()?
+                .into_iter()
+                .map(|m| {
+                    json!({
+                        "id": m.id, "name": m.name, "model_id": m.model_id,
+                        "key_env": m.key_env, "context_tokens": m.context_tokens,
+                    })
+                })
+                .collect(),
+        ))
+    }
+
+    fn get_cost(&self, workflow: &str, since_ms: Option<u64>) -> Result<Value, String> {
+        let report = crate::ai::cost::cost_report(&self.wf_dir(workflow)?, since_ms.unwrap_or(0))
+            .map_err(|e| e.to_string())?;
+        let cost = |c: &crate::ai::cost::Cost| json!({ "tokens_in": c.tokens_in, "tokens_out": c.tokens_out, "usd": c.usd });
+        Ok(json!({
+            "total": cost(&report.total),
+            "by_model": report.by_model.iter().map(|(k, c)| (k.clone(), cost(c))).collect::<serde_json::Map<_, _>>(),
+        }))
+    }
+
+    fn key_status(&self, model: &str) -> Result<Value, String> {
+        let def = self
+            .models()?
+            .into_iter()
+            .find(|m| m.id == model)
+            .ok_or_else(|| format!("không có model `{model}`"))?;
+        let store = secrets::store(&self.ctx).ok_or("chưa có kho khóa")?;
+        let status = command::key_status(&def, &*self.env, &*store).map_err(|e| e.to_string())?;
+        let (source, var) = match status.source {
+            KeySource::Env(v) => ("env", Some(v)),
+            KeySource::Stored => ("stored", None),
+            KeySource::Missing => ("missing", None),
+        };
+        Ok(json!({ "source": source, "variable": var, "stored": status.stored }))
+    }
+}
