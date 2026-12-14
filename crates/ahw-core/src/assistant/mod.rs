@@ -5,6 +5,8 @@
 pub mod agent;
 pub mod compact;
 pub mod confirm;
+pub mod draft;
+pub mod hub;
 pub mod merge;
 pub mod prompt;
 mod redact;
