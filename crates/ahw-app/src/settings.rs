@@ -744,7 +744,8 @@ mod tests {
                 "Giao diện",
                 "Ngôn ngữ và định dạng",
                 "Lưu trữ",
-                "Model và API"
+                "Model và API",
+                "Nhật ký thao tác"
             ]
         );
         let h = html(Page::Language);
@@ -973,7 +974,7 @@ mod tests {
             let h = html(page);
             let nav = &h[h.find("<nav").expect("page bar")..h.find("</nav>").unwrap()];
             assert!(nav.contains(&format!("aria-label=\"{}\"", t("settings.pages"))));
-            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 4);
+            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 5);
             let appearance = nav.find(t("settings.appearance")).expect("Giao diện");
             let storage = nav.find(t("settings.storage")).expect("Lưu trữ");
             assert!(appearance < storage, "Giao diện first");
