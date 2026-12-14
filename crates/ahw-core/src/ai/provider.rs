@@ -156,6 +156,12 @@ pub struct OpenAi {
     key: Option<String>,
 }
 
+fn endpoint_url(endpoint: &str, suffix: &str) -> String {
+    let base = endpoint.trim().trim_end_matches('/');
+    let base = base.strip_suffix(suffix).unwrap_or(base);
+    format!("{base}{suffix}")
+}
+
 impl OpenAi {
     /// `env` reads the key variable; an empty `key_env` (a local endpoint) sends none.
     pub fn from_def(
@@ -169,7 +175,7 @@ impl OpenAi {
     pub fn with_key(def: &ModelDef, key: Option<Secret>) -> Self {
         OpenAi {
             model_id: def.model_id.clone(),
-            url: format!("{}/chat/completions", def.endpoint.trim_end_matches('/')),
+            url: endpoint_url(&def.endpoint, "/chat/completions"),
             key: key.map(|k| k.expose().to_owned()),
         }
     }
@@ -247,7 +253,7 @@ impl Anthropic {
         let key = key.ok_or_else(|| ProviderError::MissingKey(def.key_env.clone()))?;
         Ok(Anthropic {
             model_id: def.model_id.clone(),
-            url: format!("{}/v1/messages", def.endpoint.trim_end_matches('/')),
+            url: endpoint_url(&def.endpoint, "/v1/messages"),
             key: key.expose().to_owned(),
         })
     }
