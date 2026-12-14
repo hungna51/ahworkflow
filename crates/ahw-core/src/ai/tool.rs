@@ -10,9 +10,12 @@ use serde_json::{Map, Value, json};
 
 use crate::context::{Context, Registration};
 use crate::plugin::{self, DEFAULT_TIMEOUT_S};
+use crate::plugin_settings::{PluginEnv, ProcessEnv};
 use crate::registry::RunInput;
 
 const KEY_PREFIX: &str = "ai.tool:";
+/// Not under `KEY_PREFIX`, so [`names`] does not list it.
+const ENV_PREFIX: &str = "ai.tool-env:";
 
 /// How much harm a tool can do; decides whether the model may call it unasked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -64,6 +67,11 @@ pub fn register(ctx: &Context, def: ToolDef) -> Result<Registration, String> {
         .ok_or_else(|| format!("tool `{name}` is already registered"))
 }
 
+/// Gives tool `name` its plugin's settings (G5b P4) on every call.
+pub(crate) fn provide_env(ctx: &Context, name: &str, env: Arc<PluginEnv>) -> Registration {
+    ctx.provide(&format!("{ENV_PREFIX}{name}"), env)
+}
+
 pub fn get(ctx: &Context, name: &str) -> Option<Arc<ToolDef>> {
     ctx.service(&format!("{KEY_PREFIX}{name}"))
 }
@@ -111,7 +119,11 @@ pub fn call(
         config: &config,
         inputs,
     };
-    let mut out = plugin::run_process(&input)?;
+    let settings = match ctx.service::<Arc<PluginEnv>>(&format!("{ENV_PREFIX}{name}")) {
+        Some(env) => env.resolve()?,
+        None => ProcessEnv::default(),
+    };
+    let mut out = plugin::run_process_with(&input, &settings)?;
     if let Some(error) = out.remove("error") {
         return Err(error
             .as_str()
