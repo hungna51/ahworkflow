@@ -34,6 +34,12 @@ impl Fs for RealFs {
 #[derive(Clone, Copy)]
 pub struct WorkflowDir(pub Signal<PathBuf>);
 
+/// A request for the Files pane to show a folder of the workflow (the path under its folder). The
+/// canvas provides it; the Inspector's status tab sets it, the canvas switches to the Files tab
+/// and the pane takes the request.
+#[derive(Clone, Copy)]
+pub struct FilesRequest(pub Signal<Option<PathBuf>>);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RootKind {
     /// The open workflow's folder.
@@ -60,6 +66,10 @@ pub struct Model {
     pub split: bool,
     /// Not split: the preview shows instead of the tree.
     pub viewing: bool,
+    /// A line above the tree, e.g. that a block has no data yet; the next action clears it.
+    pub notice: Option<String>,
+    /// The tree line the keyboard is on (the one Tab stop of the tree); none: the first line.
+    pub focus: Option<PathBuf>,
 }
 
 /// One line of the tree.
@@ -103,6 +113,8 @@ impl Model {
             preview: None,
             split,
             viewing: false,
+            notice: None,
+            focus: None,
         };
         m.load(Path::new(""), fs);
         m
@@ -124,8 +136,40 @@ impl Model {
         self.dirs.insert(rel.to_owned(), got);
     }
 
+    /// Shows the folder `rel` of the workflow, with every folder on the way open. A folder that is
+    /// not there (a block that has not run) is no error: the pane says it has no data yet.
+    pub fn reveal(&mut self, rel: &Path, fs: &dyn Fs) {
+        if !plain(rel) {
+            return;
+        }
+        if self.root != RootKind::Workflow {
+            self.set_root(RootKind::Workflow, fs);
+        }
+        self.notice = None;
+        self.selected = None;
+        self.preview = None;
+        self.viewing = false;
+        let mut at = PathBuf::new();
+        for part in rel
+            .components()
+            .filter(|c| matches!(c, Component::Normal(_)))
+        {
+            at.push(part);
+            if !self.dirs.contains_key(&at) {
+                self.load(&at, fs);
+            }
+            if matches!(self.dirs.get(&at), Some(Err(_))) {
+                self.dirs.remove(&at);
+                self.notice = Some(t("files.no_data").to_owned());
+                return;
+            }
+            self.open.insert(at.clone());
+        }
+    }
+
     /// Changes the root: everything opened so far is forgotten.
     pub fn set_root(&mut self, root: RootKind, fs: &dyn Fs) {
+        self.notice = None;
         self.root = root;
         self.open.clear();
         self.dirs.clear();
@@ -140,6 +184,7 @@ impl Model {
         if !plain(rel) {
             return;
         }
+        self.focus = Some(rel.to_owned());
         if !self.open.remove(rel) {
             self.open.insert(rel.to_owned());
             if !self.dirs.contains_key(rel) {
@@ -153,6 +198,7 @@ impl Model {
         if !plain(rel) {
             return;
         }
+        self.focus = Some(rel.to_owned());
         self.preview = Some(fs.preview(self.root_path(), rel).map_err(|e| e.to_string()));
         self.selected = Some(rel.to_owned());
         self.viewing = !self.split;
@@ -189,6 +235,26 @@ impl Model {
     pub fn open_external(&self, opener: &dyn OpenFolder) {
         if let Some(rel) = &self.selected {
             opener.open_file(&self.full_path(rel));
+        }
+    }
+
+    /// The one tree line that takes Tab: the focused one if it is still there, else the first.
+    pub fn tab_stop(&self) -> Option<PathBuf> {
+        let rows = self.rows();
+        let mut entries = rows.iter().filter_map(|r| match r {
+            Row::Entry { rel, .. } => Some(rel),
+            _ => None,
+        });
+        let first = entries.next().cloned();
+        match &self.focus {
+            Some(f)
+                if rows
+                    .iter()
+                    .any(|r| matches!(r, Row::Entry { rel, .. } if rel == f)) =>
+            {
+                Some(f.clone())
+            }
+            _ => first,
         }
     }
 
@@ -238,6 +304,111 @@ impl Model {
     }
 }
 
+/// A key the tree understands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeKey {
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    Enter,
+    Escape,
+}
+
+impl TreeKey {
+    /// The DOM `KeyboardEvent.key` of a key the tree uses.
+    pub fn from_dom(key: &str) -> Option<Self> {
+        Some(match key {
+            "ArrowUp" => Self::Up,
+            "ArrowDown" => Self::Down,
+            "ArrowLeft" => Self::Left,
+            "ArrowRight" => Self::Right,
+            "Home" => Self::Home,
+            "End" => Self::End,
+            "Enter" => Self::Enter,
+            "Escape" => Self::Escape,
+            _ => return None,
+        })
+    }
+}
+
+/// What a key does to the tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Act {
+    /// Move the keyboard to this line.
+    Focus(PathBuf),
+    /// Open or close this folder.
+    Toggle(PathBuf),
+    /// Look at this file.
+    Select(PathBuf),
+    /// Back to the root picker.
+    FocusRoot,
+    Nothing,
+}
+
+/// The tree keys of the W3C tree pattern: Up and Down move, Right opens a folder (or goes into
+/// an open one), Left closes it (or goes to its parent), Enter opens a folder or looks at a file,
+/// Home and End jump, Esc goes back to the root picker. `focus` is the line the keyboard is on.
+pub fn on_key(rows: &[Row], focus: Option<&Path>, key: TreeKey) -> Act {
+    if key == TreeKey::Escape {
+        return Act::FocusRoot;
+    }
+    let lines: Vec<(&PathBuf, usize, &Entry, bool)> = rows
+        .iter()
+        .filter_map(|r| match r {
+            Row::Entry {
+                rel,
+                depth,
+                entry,
+                open,
+            } => Some((rel, *depth, entry, *open)),
+            _ => None,
+        })
+        .collect();
+    if lines.is_empty() {
+        return Act::Nothing;
+    }
+    let at = focus
+        .and_then(|f| lines.iter().position(|(rel, ..)| rel.as_path() == f))
+        .unwrap_or(0);
+    let (rel, depth, entry, open) = lines[at];
+    let go = |i: usize| Act::Focus(lines[i].0.clone());
+    let is_dir = entry.kind == Kind::Dir;
+    match key {
+        TreeKey::Down => go((at + 1).min(lines.len() - 1)),
+        TreeKey::Up => go(at.saturating_sub(1)),
+        TreeKey::Home => go(0),
+        TreeKey::End => go(lines.len() - 1),
+        TreeKey::Right if is_dir && !open => Act::Toggle(rel.clone()),
+        TreeKey::Right if is_dir && lines.get(at + 1).is_some_and(|l| l.1 > depth) => go(at + 1),
+        TreeKey::Left if is_dir && open => Act::Toggle(rel.clone()),
+        TreeKey::Left => lines[..at]
+            .iter()
+            .rposition(|l| l.1 + 1 == depth)
+            .map_or(Act::Nothing, go),
+        TreeKey::Enter if is_dir => Act::Toggle(rel.clone()),
+        TreeKey::Enter if entry.kind == Kind::File => Act::Select(rel.clone()),
+        _ => Act::Nothing,
+    }
+}
+
+/// Moves the keyboard to the tree line for `rel` (or the root picker when `None`).
+fn focus_line(rel: Option<&Path>) {
+    let js = match rel {
+        Some(rel) => {
+            let p = serde_json::Value::String(rel.display().to_string()).to_string();
+            format!(
+                "[...document.querySelectorAll('[data-role=\"files-item\"]')].find(e => e.dataset.path === {p})?.querySelector('button')?.focus()"
+            )
+        }
+        None => "document.querySelector('[data-role=\"files-root\"]')?.focus()".to_owned(),
+    };
+    // The eval runs after the pane drew the new tab stop.
+    let _ = document::eval(&js);
+}
+
 /// "12 B", "3.4 KB", "1.2 MB".
 fn human(bytes: u64) -> String {
     match bytes {
@@ -271,6 +442,17 @@ fn Loaded(dir: PathBuf) -> Element {
         Model::new(dir.clone(), crate::data_dir(), split, &RealFs)
     });
     let split_dir = dir.clone();
+    // A request from the Inspector ("Xem trong khung Files") is answered once, as soon as it is there.
+    let request = try_use_context::<FilesRequest>();
+    use_effect(move || {
+        if let Some(mut req) = request {
+            let asked = req.0.read().clone();
+            if let Some(rel) = asked {
+                model.write().reveal(&rel, &RealFs);
+                req.0.set(None);
+            }
+        }
+    });
     rsx! {
         FilesView {
             model: model(),
@@ -284,6 +466,25 @@ fn Loaded(dir: PathBuf) -> Element {
             on_select: move |rel: PathBuf| model.write().select(&rel, &RealFs),
             on_back: move |()| model.write().back(),
             on_open_external: move |()| model.read().open_external(&SystemOpener),
+            on_key: move |key: TreeKey| {
+                let act = {
+                    let m = model.read();
+                    on_key(&m.rows(), m.tab_stop().as_deref(), key)
+                };
+                match act {
+                    Act::Focus(rel) => {
+                        model.write().focus = Some(rel.clone());
+                        focus_line(Some(&rel));
+                    }
+                    Act::Toggle(rel) => {
+                        model.write().toggle(&rel, &RealFs);
+                        focus_line(Some(&rel));
+                    }
+                    Act::Select(rel) => model.write().select(&rel, &RealFs),
+                    Act::FocusRoot => focus_line(None),
+                    Act::Nothing => {}
+                }
+            },
         }
     }
 }
@@ -301,7 +502,9 @@ pub fn FilesView(
     on_select: EventHandler<PathBuf>,
     on_back: EventHandler<()>,
     on_open_external: EventHandler<()>,
+    #[props(default)] on_key: EventHandler<TreeKey>,
 ) -> Element {
+    let tab_stop = model.tab_stop();
     let show_tree = model.split || !model.viewing;
     let show_preview = model.split || model.viewing;
     let split = model.split;
@@ -340,12 +543,23 @@ pub fn FilesView(
                     {t("files.split")}
                 }
             }
+            if let Some(text) = model.notice.clone() {
+                p { class: "shrink-0 border-b border-[var(--border-c)] px-3 py-2 text-[var(--text-muted)]", role: "status", "data-role": "files-notice", {text} }
+            }
             div { class: "flex min-h-0 flex-1 flex-col overflow-hidden sm:flex-row",
                 if show_tree {
                     div { class: "min-h-0 min-w-0 flex-1 overflow-auto p-2", "data-role": "files-tree-pane",
-                        ul { role: "tree", "aria-label": t("files.tree"), "data-role": "files-tree",
+                        ul {
+                            role: "tree",
+                            "aria-label": t("files.tree"),
+                            "data-role": "files-tree",
+                            onkeydown: move |e: KeyboardEvent| {
+                                if let Some(k) = TreeKey::from_dom(&e.key().to_string()) {
+                                    on_key.call(k);
+                                }
+                            },
                             for row in rows {
-                                {tree_row(row, selected.as_deref(), on_toggle, on_select)}
+                                {tree_row(row, selected.as_deref(), tab_stop.as_deref(), on_toggle, on_select)}
                             }
                         }
                     }
@@ -375,6 +589,7 @@ pub fn FilesView(
 fn tree_row(
     row: Row,
     selected: Option<&Path>,
+    tab_stop: Option<&Path>,
     on_toggle: EventHandler<PathBuf>,
     on_select: EventHandler<PathBuf>,
 ) -> Element {
@@ -399,6 +614,12 @@ fn tree_row(
         } => {
             let is_dir = entry.kind == Kind::Dir;
             let chosen = selected == Some(rel.as_path());
+            // One Tab stop for the whole tree; the arrow keys move it.
+            let tab = if tab_stop == Some(rel.as_path()) {
+                "0"
+            } else {
+                "-1"
+            };
             let marker = match (is_dir, open) {
                 (true, true) => "▾",
                 (true, false) => "▸",
@@ -424,6 +645,7 @@ fn tree_row(
                             class: if chosen { "flex w-full min-w-0 items-center gap-1 rounded bg-[var(--hover-bg)] py-1 text-left font-semibold" } else { "flex w-full min-w-0 items-center gap-1 rounded py-1 text-left hover:bg-[var(--hover-bg)]" },
                             style: pad(depth),
                             r#type: "button",
+                            tabindex: tab,
                             title: entry.error.clone(),
                             onclick: {
                                 let rel = rel.clone();
@@ -896,6 +1118,290 @@ mod tests {
         assert_eq!((v.pan_x, v.zoom), (4.0, 2.0));
         crate::dock::save_split(wf, false);
         assert!(!crate::dock::saved_split(wf));
+    }
+
+    /// A workflow folder where block `src` has run (`workspaces/src/job1/out.txt`).
+    fn with_workspace() -> tempfile::TempDir {
+        let d = fixture();
+        fs::create_dir_all(d.path().join("workspaces/src/job1")).unwrap();
+        fs::write(d.path().join("workspaces/src/job1/out.txt"), "kết quả").unwrap();
+        d
+    }
+
+    #[test]
+    fn fl17_a_request_opens_the_block_workspace_with_the_folders_on_the_way() {
+        let d = with_workspace();
+        let rec = Rec::default();
+        let mut m = model(&d, &rec);
+        m.select(Path::new("note.txt"), &rec);
+        m.reveal(Path::new("workspaces/src"), &rec);
+        assert_eq!(m.root, RootKind::Workflow);
+        assert!(
+            m.open.contains(Path::new("workspaces"))
+                && m.open.contains(Path::new("workspaces/src"))
+        );
+        // Only the folders on the way were read; the job folder inside is not.
+        let calls = rec.calls();
+        assert!(calls.contains(&("list", "workspaces/src".to_owned())));
+        assert!(!calls.contains(&("list", "workspaces/src/job1".to_owned())));
+        assert!(m.selected.is_none() && m.notice.is_none());
+        let h = render(&m);
+        assert!(h.contains("job1") && !h.contains("files-notice"), "{h}");
+        // From the data root too: the pane goes back to the workflow's own folder.
+        m.set_root(RootKind::Data, &rec);
+        m.reveal(Path::new("workspaces/src"), &rec);
+        assert_eq!(m.root, RootKind::Workflow);
+        assert!(m.open.contains(Path::new("workspaces/src")));
+    }
+
+    #[test]
+    fn fl18_a_block_with_no_workspace_gets_a_line_saying_so_not_an_error() {
+        let d = fixture();
+        let mut m = model(&d, &RealFs);
+        m.reveal(Path::new("workspaces/ghost"), &RealFs);
+        assert_eq!(m.notice.as_deref(), Some("Khối này chưa có dữ liệu"));
+        let h = render(&m);
+        assert!(
+            after(&h, "files-notice").contains("Khối này chưa có dữ liệu"),
+            "{h}"
+        );
+        assert!(!h.contains("files-error"), "{h}");
+        // `workspaces` itself is there and open; the missing folder is not listed as a failed one.
+        assert!(
+            m.open.contains(Path::new("workspaces"))
+                && !m.open.contains(Path::new("workspaces/ghost"))
+        );
+        // The next action clears the line.
+        m.refresh(&RealFs);
+        m.toggle(Path::new("runs"), &RealFs);
+        m.set_root(RootKind::Workflow, &RealFs);
+        assert!(m.notice.is_none());
+        // A path that leaves the root is never asked for.
+        let rec = Rec::default();
+        let mut m = model(&d, &rec);
+        let asked = rec.calls().len();
+        m.reveal(Path::new("../x"), &rec);
+        assert_eq!(rec.calls().len(), asked);
+    }
+
+    /// The tree of the fixture with `workspaces` and `workspaces/a` open:
+    /// runs, workspaces, workspaces/a, workspaces/a/out.txt, big.png, ... , workflow.json.
+    fn opened() -> (tempfile::TempDir, Model) {
+        let d = fixture();
+        let mut m = model(&d, &RealFs);
+        m.toggle(Path::new("workspaces"), &RealFs);
+        m.toggle(&Path::new("workspaces").join("a"), &RealFs);
+        (d, m)
+    }
+
+    fn lines(m: &Model) -> Vec<PathBuf> {
+        m.rows()
+            .into_iter()
+            .filter_map(|r| match r {
+                Row::Entry { rel, .. } => Some(rel),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn key(m: &Model, at: &str, k: TreeKey) -> Act {
+        on_key(&m.rows(), Some(Path::new(at)), k)
+    }
+
+    #[test]
+    fn fl19_up_down_home_end_move_through_the_visible_lines() {
+        let (_d, m) = opened();
+        let all = lines(&m);
+        assert_eq!(
+            all[..4],
+            [
+                PathBuf::from("runs"),
+                "workspaces".into(),
+                Path::new("workspaces").join("a"),
+                Path::new("workspaces/a").join("out.txt")
+            ]
+        );
+        let p = |s: &str| PathBuf::from(s);
+        assert_eq!(key(&m, "runs", TreeKey::Down), Act::Focus(p("workspaces")));
+        assert_eq!(
+            key(&m, "workspaces", TreeKey::Down),
+            Act::Focus(Path::new("workspaces").join("a"))
+        );
+        assert_eq!(key(&m, "workspaces", TreeKey::Up), Act::Focus(p("runs")));
+        assert_eq!(
+            key(&m, "runs", TreeKey::Up),
+            Act::Focus(p("runs")),
+            "no wrap at the top"
+        );
+        assert_eq!(key(&m, "runs", TreeKey::Home), Act::Focus(p("runs")));
+        let last = all.last().unwrap().clone();
+        assert_eq!(key(&m, "runs", TreeKey::End), Act::Focus(last.clone()));
+        assert_eq!(
+            on_key(&m.rows(), Some(&last), TreeKey::Down),
+            Act::Focus(last),
+            "no wrap at the end"
+        );
+        // With no line focused the first one is the start.
+        assert_eq!(
+            on_key(&m.rows(), None, TreeKey::Down),
+            Act::Focus(p("workspaces"))
+        );
+    }
+
+    #[test]
+    fn fl19_right_opens_a_folder_then_goes_in_left_closes_then_goes_to_the_parent() {
+        let (_d, m) = opened();
+        let (ws, a) = (
+            PathBuf::from("workspaces"),
+            Path::new("workspaces").join("a"),
+        );
+        // runs is a closed folder: Right opens it; workflow.json is a file: Right does nothing.
+        assert_eq!(key(&m, "runs", TreeKey::Right), Act::Toggle("runs".into()));
+        assert_eq!(key(&m, "workflow.json", TreeKey::Right), Act::Nothing);
+        // An open folder: Right goes to its first child, Left closes it.
+        assert_eq!(key(&m, "workspaces", TreeKey::Right), Act::Focus(a.clone()));
+        assert_eq!(
+            key(&m, "workspaces", TreeKey::Left),
+            Act::Toggle(ws.clone())
+        );
+        // A line inside: Left goes to the folder that holds it.
+        assert_eq!(
+            key(&m, "workspaces/a/out.txt", TreeKey::Left),
+            Act::Focus(a.clone())
+        );
+        assert_eq!(key(&m, "workspaces/a", TreeKey::Left), Act::Toggle(a));
+        // A closed folder at the top level, and a file at the top: Left has nowhere to go.
+        assert_eq!(key(&m, "runs", TreeKey::Left), Act::Nothing);
+        assert_eq!(key(&m, "note.txt", TreeKey::Left), Act::Nothing);
+    }
+
+    #[test]
+    fn fl19_enter_opens_a_folder_or_looks_at_a_file_and_esc_goes_back_to_the_root_picker() {
+        let (_d, m) = opened();
+        assert_eq!(key(&m, "runs", TreeKey::Enter), Act::Toggle("runs".into()));
+        assert_eq!(
+            key(&m, "note.txt", TreeKey::Enter),
+            Act::Select("note.txt".into())
+        );
+        assert_eq!(key(&m, "note.txt", TreeKey::Escape), Act::FocusRoot);
+        assert_eq!(on_key(&[], None, TreeKey::Escape), Act::FocusRoot);
+        assert_eq!(
+            on_key(&[], None, TreeKey::Down),
+            Act::Nothing,
+            "an empty tree"
+        );
+        for (dom, k) in [
+            ("ArrowUp", TreeKey::Up),
+            ("ArrowDown", TreeKey::Down),
+            ("ArrowLeft", TreeKey::Left),
+            ("ArrowRight", TreeKey::Right),
+            ("Home", TreeKey::Home),
+            ("End", TreeKey::End),
+            ("Enter", TreeKey::Enter),
+            ("Escape", TreeKey::Escape),
+        ] {
+            assert_eq!(TreeKey::from_dom(dom), Some(k), "{dom}");
+        }
+        assert_eq!(TreeKey::from_dom("a"), None);
+        assert_eq!(TreeKey::from_dom("Tab"), None, "Tab is left to the browser");
+    }
+
+    #[test]
+    fn fl19_the_tree_has_tree_roles_levels_expanded_state_and_one_tab_stop() {
+        let (_d, mut m) = opened();
+        // Opening folders moved the keyboard there; start from nothing focused.
+        m.focus = None;
+        let h = render(&m);
+        assert!(h.contains(r#"role="tree""#) && h.contains(r#"aria-label="Cây thư mục""#));
+        assert_eq!(h.matches(r#"role="treeitem""#).count(), lines(&m).len());
+        // Folders carry aria-expanded, files do not; levels follow the depth.
+        let item = |path: &str| {
+            let at = h
+                .find(&format!(r#"data-path="{path}""#))
+                .unwrap_or_else(|| panic!("{path}"));
+            let start = h[..at].rfind("<li").unwrap();
+            h[start..at].to_owned() + &h[at..h[at..].find('>').unwrap() + at]
+        };
+        assert!(item("workspaces").contains(r#"aria-expanded="true""#));
+        assert!(item("runs").contains(r#"aria-expanded="false""#));
+        assert!(!item("note.txt").contains("aria-expanded"));
+        assert!(item("workspaces").contains(r#"aria-level="1""#));
+        assert!(
+            item(&Path::new("workspaces").join("a").display().to_string())
+                .contains(r#"aria-level="2""#)
+        );
+        // One Tab stop: the first line until the keyboard moves.
+        let stops = |h: &str| h.matches(r#"tabindex="0""#).count();
+        assert_eq!(h.matches(r#"tabindex="-1""#).count(), lines(&m).len() - 1);
+        assert_eq!(m.tab_stop(), Some("runs".into()));
+        m.focus = Some("note.txt".into());
+        let h2 = render(&m);
+        assert_eq!(stops(&h2), 1);
+        let at = h2.find(r#"data-path="note.txt""#).unwrap();
+        assert!(
+            h2[at..]
+                .split("<li")
+                .next()
+                .unwrap()
+                .contains(r#"tabindex="0""#)
+        );
+        // A line that is gone (its folder closed) hands the stop back to the first line.
+        m.focus = Some("workspaces/a/out.txt".into());
+        m.toggle(Path::new("workspaces"), &RealFs);
+        m.focus = Some("workspaces/a/out.txt".into());
+        assert_eq!(m.tab_stop(), Some("runs".into()));
+        // Clicking sets it too.
+        m.select(Path::new("note.txt"), &RealFs);
+        assert_eq!(m.tab_stop(), Some("note.txt".into()));
+    }
+
+    #[test]
+    fn fl20_the_pane_fits_any_window_uses_theme_colours_and_scrolls_wide_content_inside() {
+        let d = fixture();
+        let mut m = model(&d, &RealFs);
+        m.select(Path::new("table.csv"), &RealFs);
+        let h = render(&m);
+        // The root is a flex child that may shrink; nothing sizes itself to the screen or in fixed px.
+        let root = &h[h.find("<section").unwrap()..];
+        assert!(
+            root.split('>').next().unwrap().contains("min-h-0"),
+            "{root}"
+        );
+        for bad in [
+            "h-screen", "w-screen", "h-[", "w-[", "max-h-[", "min-w-[", "min-h-[", "100vh", "100vw",
+        ] {
+            assert!(!h.contains(bad), "{bad}");
+        }
+        // Narrow: tree above, preview below (a column); wide: side by side.
+        let body = &h[h
+            .find("flex min-h-0 flex-1 flex-col overflow-hidden")
+            .unwrap()..];
+        assert!(body.split('>').next().unwrap().contains("sm:flex-row"));
+        // Wide content scrolls in its own box; pictures never exceed the pane.
+        let at = h.find("files-table-scroll").unwrap();
+        let card = &h[h[..at].rfind('<').unwrap()..at];
+        assert!(card.contains("overflow-x-auto"), "{card}");
+        let mut m = model(&d, &RealFs);
+        m.select(Path::new("pixel.png"), &RealFs);
+        assert!(render(&m).contains("max-w-full"));
+        // Colours come from theme variables only.
+        for hard in [
+            "#",
+            "rgb(",
+            "rgba(",
+            "text-white",
+            "bg-white",
+            "text-black",
+            "bg-black",
+            "style=\"color",
+            "style=\"background",
+        ] {
+            assert!(
+                !h.replace("&#", "").contains(hard),
+                "hard-coded colour {hard}"
+            );
+        }
+        assert!(h.contains("var(--"));
     }
 
     #[test]
