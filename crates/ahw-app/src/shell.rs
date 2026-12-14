@@ -63,7 +63,7 @@ fn icon(paths: Element) -> Element {
 #[component]
 fn NavButton(
     role: &'static str,
-    label: &'static str,
+    #[props(into)] label: String,
     #[props(default)] current: bool,
     #[props(default)] collapsed: bool,
     expanded: Option<bool>,
@@ -87,8 +87,8 @@ fn NavButton(
         button {
             class,
             r#type: "button",
-            "aria-label": label,
-            title: collapsed.then_some(label),
+            "aria-label": label.clone(),
+            title: collapsed.then(|| label.clone()),
             "aria-current": current.then_some("page"),
             "aria-expanded": expanded.map(|e| e.to_string()),
             "data-role": role,
@@ -106,10 +106,18 @@ fn NavButton(
             }
             {children}
             if !collapsed {
-                span { class: "truncate", {label} }
+                span { class: "truncate", {label.as_str()} }
             }
         }
     }
+}
+
+/// One left-bar item for a plugin's `[[tab]]` (G5b P7).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginNav {
+    pub plugin: String,
+    pub tab: String,
+    pub title: String,
 }
 
 #[component]
@@ -134,11 +142,22 @@ pub fn Shell(
     on_close: Option<EventHandler<()>>,
     /// The Settings page, shown in the workspace when `view` is Settings.
     settings: Option<Element>,
+    /// One item per tab of the plugins that are on, between Workflow and Settings. None when no
+    /// plugin has a tab, so the bar is as it was.
+    #[props(default)]
+    plugin_tabs: Vec<PluginNav>,
+    /// The (plugin, tab) shown while `view` is Plugin.
+    #[props(default)]
+    plugin_current: Option<(String, String)>,
+    on_plugin_tab: Option<EventHandler<(String, String)>>,
+    /// The plugin tab's area, shown in the workspace when `view` is Plugin.
+    plugin_view: Option<Element>,
     /// Dialogs and notices that cover the window whatever the page.
     overlay: Option<Element>,
     children: Element,
 ) -> Element {
     let on_settings = view == View::Settings;
+    let on_plugin = view == View::Plugin;
     let go = move |to: View| {
         move |()| {
             if let Some(h) = on_view {
@@ -248,11 +267,13 @@ pub fn Shell(
                     },
                     "aria-label": t("nav.label"),
                     ul { class: "flex min-h-0 flex-1 flex-col",
-                        li { class: "min-h-0 flex-1 overflow-auto", "data-role": "nav-item",
+                        li {
+                            class: if plugin_tabs.is_empty() { "min-h-0 flex-1 overflow-auto" } else { "min-h-0 overflow-auto" },
+                            "data-role": "nav-item",
                             NavButton {
                                 role: "nav-workflow",
                                 label: t("nav.workflow"),
-                                current: !on_settings,
+                                current: !on_settings && !on_plugin,
                                 collapsed,
                                 onclick: go(View::Workflow),
                                 {icon(rsx! {
@@ -262,6 +283,30 @@ pub fn Shell(
                                 })}
                             }
                             {sidebar}
+                        }
+                        for p in plugin_tabs.iter() {
+                            li { key: "{p.plugin}/{p.tab}", "data-role": "nav-item",
+                                NavButton {
+                                    role: "nav-plugin",
+                                    label: p.title.clone(),
+                                    current: on_plugin && plugin_current.as_ref() == Some(&(p.plugin.clone(), p.tab.clone())),
+                                    collapsed,
+                                    onclick: {
+                                        let at = (p.plugin.clone(), p.tab.clone());
+                                        move |()| {
+                                            if let Some(h) = on_plugin_tab {
+                                                h.call(at.clone());
+                                            }
+                                        }
+                                    },
+                                    {icon(rsx! {
+                                        path { d: "m7.5 4.27 9 5.15" }
+                                        path { d: "M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" }
+                                        path { d: "m3.3 7 8.7 5 8.7-5" }
+                                        path { d: "M12 22V12" }
+                                    })}
+                                }
+                            }
                         }
                     }
                     ul { class: "space-y-0.5 border-t border-[var(--border-c)] pt-2",
@@ -301,9 +346,12 @@ pub fn Shell(
                     if on_settings {
                         {settings}
                     }
+                    if on_plugin {
+                        {plugin_view}
+                    }
                     // Hidden, not removed, so tabs, view and selection are as they were on return.
                     div {
-                        class: if on_settings { "hidden" } else { "flex min-h-0 flex-1 flex-col" },
+                        class: if on_settings || on_plugin { "hidden" } else { "flex min-h-0 flex-1 flex-col" },
                         "data-role": "workflow-view",
                         {children}
                     }
@@ -739,5 +787,83 @@ mod tests {
             let nav = nav_of(&h);
             assert!(!nav.contains("bg-[#") && !nav.contains("text-[#"));
         }
+    }
+    fn navs() -> Vec<PluginNav> {
+        [("a", "don", "Đơn hàng"), ("b", "kho", "Kho")]
+            .map(|(plugin, tab, title)| PluginNav {
+                plugin: plugin.into(),
+                tab: tab.into(),
+                title: title.into(),
+            })
+            .to_vec()
+    }
+
+    fn with_plugin_tabs(
+        view: View,
+        tabs: Vec<PluginNav>,
+        current: Option<(String, String)>,
+    ) -> String {
+        dioxus_ssr::render_element(rsx! {
+            Shell {
+                theme: Theme::Dark,
+                view,
+                plugin_tabs: tabs,
+                plugin_current: current,
+                plugin_view: rsx! { div { "data-role": "the-plugin-tab" } },
+                settings: rsx! { div { "data-role": "the-settings" } },
+                div { "data-role": "the-workflow" }
+            }
+        })
+    }
+
+    /// PL-22: no plugin tab, two items as before; with tabs, one item each between Workflow
+    /// and Settings, named, and gone again when the list is empty.
+    #[test]
+    fn pl22_plugin_tabs_add_one_item_each_between_workflow_and_settings() {
+        let none = with_plugin_tabs(View::Workflow, vec![], None);
+        assert_eq!(nav_of(&none).matches("data-role=\"nav-item\"").count(), 2);
+        assert!(!none.contains("nav-plugin"));
+        let h = with_plugin_tabs(View::Workflow, navs(), None);
+        let nav = nav_of(&h);
+        assert_eq!(nav.matches("data-role=\"nav-item\"").count(), 4);
+        assert_eq!(nav.matches("data-role=\"nav-plugin\"").count(), 2);
+        let at = |role: &str| nav.find(&format!("data-role=\"{role}\"")).unwrap();
+        let first_plugin = at("nav-plugin");
+        assert!(at("nav-workflow") < first_plugin && first_plugin < at("nav-settings"));
+        for name in ["Đơn hàng", "Kho"] {
+            assert!(nav.contains(&format!("aria-label=\"{name}\"")), "{nav}");
+        }
+        assert!(nav.find("Đơn hàng").unwrap() < nav.find("Kho").unwrap());
+        crate::a11y::assert_controls_named(nav);
+        // Folded, the name moves to the tooltip like the other items.
+        let folded = dioxus_ssr::render_element(
+            rsx! { Shell { theme: Theme::Dark, collapsed: true, plugin_tabs: navs(), "x" } },
+        );
+        assert!(nav_of(&folded).contains("title=\"Đơn hàng\""));
+        // Taken away again (the plugin was switched off), the bar is as before: nothing to rebuild.
+        let gone = with_plugin_tabs(View::Workflow, vec![], None);
+        assert_eq!(nav_of(&gone).matches("data-role=\"nav-item\"").count(), 2);
+    }
+
+    /// PL-22: the shown tab is the current item; its area replaces the page and the workflow
+    /// stays mounted, hidden.
+    #[test]
+    fn pl22_the_chosen_plugin_tab_is_current_and_shows_its_area() {
+        let h = with_plugin_tabs(View::Plugin, navs(), Some(("b".into(), "kho".into())));
+        let nav = nav_of(&h);
+        let current: Vec<_> = nav.match_indices("aria-current=\"page\"").collect();
+        assert_eq!(current.len(), 1, "{nav}");
+        let tag_at = nav[..current[0].0].rfind("<button").unwrap();
+        assert!(
+            nav[tag_at..current[0].0].contains("aria-label=\"Kho\""),
+            "{nav}"
+        );
+        assert!(h.contains("the-plugin-tab") && !h.contains("the-settings"));
+        assert!(has_class(tag(&h, "workflow-view"), "hidden"));
+        assert!(h.contains("the-workflow"), "the workflow stays mounted");
+        // On the workflow page the plugin area is not drawn.
+        let w = with_plugin_tabs(View::Workflow, navs(), None);
+        assert!(!w.contains("the-plugin-tab"));
+        assert!(nav_of(&w).contains("aria-label=\"Workflow\""));
     }
 }

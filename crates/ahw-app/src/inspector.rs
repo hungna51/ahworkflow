@@ -6,15 +6,18 @@ use std::path::PathBuf;
 
 use ahw_core::context::Context;
 use ahw_core::model::Block;
+use ahw_core::plugins::{PluginManager, disabled_owner};
 use ahw_core::registry;
 use ahw_core::settings::SettingsStore;
 use dioxus::html::InteractionLocation;
 use dioxus::prelude::*;
 use serde_json::Value;
+use std::sync::Arc;
 
 use crate::config_form::{ConfigForm, form_fields};
 use crate::manual::{ManualInput, watch_path};
 use crate::palette::Group;
+use crate::plugins_page::Rev;
 use crate::status::StatusTab;
 use crate::strings::{kind_label, t};
 
@@ -67,6 +70,12 @@ pub fn Inspector(
 ) -> Element {
     let away = other.is_some();
     let ctx = try_use_context::<Context>();
+    // A plugin was switched: its blocks come and go, so draw the note again.
+    let _ = try_use_context::<Rev>().map(|r| (r.0)());
+    let off = block
+        .as_ref()
+        .zip(ctx.as_ref())
+        .and_then(|(b, c)| disabled_owner(c, &b.kind));
     let mut live = use_signal(|| clamp_width(f64::from(width)));
     // Pointer x and width at the start of a drag.
     let mut drag = use_signal(|| None::<(f64, u32)>);
@@ -157,6 +166,9 @@ pub fn Inspector(
                                 if b.kind == "folder_watch" {
                                     {watch_path(&b.config)}
                                 }
+                                if let Some(plugin) = off {
+                                    PluginOff { key: "{b.id}", plugin }
+                                }
                                 {config_form(ctx.as_ref(), &b, on_config)}
                             }
                         }
@@ -167,6 +179,48 @@ pub fn Inspector(
                         }
                     },
                 }
+            }
+        }
+    }
+}
+
+/// The note under a block of a plugin that is switched off, with the button that switches it on.
+#[component]
+fn PluginOff(plugin: String) -> Element {
+    let manager = try_use_context::<Arc<PluginManager>>();
+    let rev = try_use_context::<Rev>();
+    let mut error = use_signal(|| None::<String>);
+    let id = plugin.clone();
+    rsx! {
+        div {
+            class: "flex flex-col items-start gap-2 border-t border-[var(--border-c)] p-3",
+            role: "note",
+            "data-role": "inspector-plugin-off",
+            p { class: "break-words text-[var(--warn)]",
+                {t("inspector.plugin_word")} " `" {plugin.as_str()} "` " {t("inspector.plugin_off")}
+            }
+            button {
+                class: "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]",
+                r#type: "button",
+                "data-role": "inspector-plugin-on",
+                onclick: move |_| {
+                    let done = match &manager {
+                        Some(m) => m.set_enabled(&id, true).map_err(|e| e.to_string()),
+                        None => Err(t("plugins.no_manager").to_owned()),
+                    };
+                    match done {
+                        Ok(()) => {
+                            if let Some(r) = rev {
+                                r.bump();
+                            }
+                        }
+                        Err(e) => error.set(Some(e)),
+                    }
+                },
+                {t("plugins.switch")}
+            }
+            if let Some(e) = error() {
+                p { class: "break-words text-[var(--err)]", role: "alert", {e} }
             }
         }
     }
@@ -716,5 +770,74 @@ mod tests {
         }
         assert!(h.contains(t("config.cli_note")));
         assert!(!field(&h, "model").contains(" disabled="));
+    }
+    /// A data folder with plugin `echo` (block `stamp`), and the Inspector on a `stamp` block.
+    #[derive(Clone)]
+    struct Rig {
+        ctx: Context,
+        manager: Arc<PluginManager>,
+        _data: Arc<tempfile::TempDir>,
+    }
+
+    impl PartialEq for Rig {
+        fn eq(&self, _: &Self) -> bool {
+            true
+        }
+    }
+
+    fn rig() -> Rig {
+        let data = tempfile::tempdir().unwrap();
+        let dir = data.path().join("plugins").join("echo");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("plugin.toml"),
+            "[[block]]\nkind = \"stamp\"\ncommand = [\"stamp.exe\"]\n",
+        )
+        .unwrap();
+        let ctx = Context::new();
+        let manager = Arc::new(PluginManager::new(ctx.clone(), data.path()));
+        Rig {
+            ctx,
+            manager,
+            _data: Arc::new(data),
+        }
+    }
+
+    #[component]
+    fn OnPlugin(rig: Rig, kind: String) -> Element {
+        use_context_provider(|| rig.ctx.clone());
+        use_context_provider(|| rig.manager.clone());
+        rsx! { Inspector { dir: PathBuf::new(), block: Some(of_kind(&kind, "{}")), width: 360, on_width: |_| {}, on_rename: |_| {}, on_config: |_| {} } }
+    }
+
+    fn on_plugin(rig: &Rig, kind: &str) -> String {
+        let mut dom = VirtualDom::new_with_props(
+            OnPlugin,
+            OnPluginProps {
+                rig: rig.clone(),
+                kind: kind.to_owned(),
+            },
+        );
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    /// PL-24: a block of a plugin that is off says so and offers to switch the plugin on; a block
+    /// of a plugin that is on, and a built-in block, show no such note.
+    #[test]
+    fn pl24_a_block_of_a_switched_off_plugin_says_so_with_a_button_to_switch_it_on() {
+        let rig = rig();
+        assert!(!on_plugin(&rig, "stamp").contains("inspector-plugin-off"));
+        rig.manager.set_enabled("echo", false).unwrap();
+        let h = on_plugin(&rig, "stamp");
+        assert!(h.contains("data-role=\"inspector-plugin-off\""), "{h}");
+        assert!(h.contains("Plugin `echo` đã tắt"), "{h}");
+        let button = &h[h.find("data-role=\"inspector-plugin-on\"").expect("button")..];
+        assert!(button.contains("Bật plugin"), "{h}");
+        crate::a11y::assert_controls_named(&h);
+        assert!(!on_plugin(&rig, "process").contains("inspector-plugin-off"));
+        // Switched on again, the block is as any other.
+        rig.manager.set_enabled("echo", true).unwrap();
+        assert!(!on_plugin(&rig, "stamp").contains("inspector-plugin-off"));
     }
 }
