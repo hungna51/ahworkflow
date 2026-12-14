@@ -84,6 +84,8 @@ pub struct Agent {
     confirmer: Option<Arc<Confirmer>>,
     compact_timeout: Duration,
     flow: Option<Arc<dyn FlowAccess>>,
+    /// Lines for the model's screen-context message of the next turn (what other chats did).
+    notes: Vec<String>,
     /// A card was refused in the turn that runs now.
     refused: AtomicBool,
 }
@@ -110,6 +112,7 @@ impl Agent {
             confirmer: None,
             compact_timeout: CALL_TIMEOUT,
             flow: None,
+            notes: Vec::new(),
             refused: AtomicBool::new(false),
         }
     }
@@ -117,6 +120,12 @@ impl Agent {
     /// The chat's drafts: a turn that ends normally merges them (give the `Tools` the same).
     pub fn with_flow(mut self, flow: Arc<dyn FlowAccess>) -> Self {
         self.flow = Some(flow);
+        self
+    }
+
+    /// Lines added to the screen-context message of this agent's turn; not kept in the log.
+    pub fn with_notes(mut self, notes: Vec<String>) -> Self {
+        self.notes = notes;
         self
     }
 
@@ -250,15 +259,26 @@ impl Agent {
         self.log.append(&E::User {
             text: self.redactor.redact(text),
         })?;
-        let context = screen.map(|s| {
-            self.log.append(&E::Context {
-                workflow: s.workflow.clone(),
-                selected: s.selected.clone(),
-                failing: s.failing_shown().to_vec(),
-            })?;
-            Ok::<_, SessionError>(Message::User(self.redactor.redact(&s.message())))
-        });
-        let context = context.transpose()?;
+        let context = if screen.is_none() && self.notes.is_empty() {
+            None
+        } else {
+            let mut text = match screen {
+                Some(s) => {
+                    self.log.append(&E::Context {
+                        workflow: s.workflow.clone(),
+                        selected: s.selected.clone(),
+                        failing: s.failing_shown().to_vec(),
+                    })?;
+                    s.message()
+                }
+                None => "[Ngữ cảnh màn hình]".to_owned(),
+            };
+            for n in &self.notes {
+                text.push('\n');
+                text.push_str(n);
+            }
+            Some(Message::User(self.redactor.redact(&text)))
+        };
 
         let specs: Vec<_> = self.tools.specs().into_iter().map(|t| t.spec).collect();
         let mut last_in = self.last_input_tokens()?;

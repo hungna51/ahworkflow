@@ -8,6 +8,7 @@ pub mod confirm;
 pub mod draft;
 pub mod hub;
 pub mod merge;
+pub mod pool;
 pub mod prompt;
 mod redact;
 pub mod session;
