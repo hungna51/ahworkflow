@@ -2637,6 +2637,24 @@ mod tests {
         assert_eq!(tags(&h, "canvas-error").len(), 1);
     }
 
+    #[test]
+    fn fl12_moving_the_canvas_keeps_the_saved_tab_and_split() {
+        let dir = tempfile::tempdir().unwrap();
+        let saved = SavedView {
+            dock: settings::Dock::Files,
+            files_split: true,
+            ..SavedView::default()
+        };
+        settings::save_view(dir.path(), &saved).unwrap();
+
+        save_view(dir.path(), View::new(Point::new(4.0, -6.0), 1.5));
+
+        let read = settings::load_view(dir.path()).unwrap();
+        assert_eq!((read.pan_x, read.pan_y, read.zoom), (4.0, -6.0, 1.5));
+        assert_eq!(read.dock, settings::Dock::Files);
+        assert!(read.files_split);
+    }
+
     #[component]
     fn Stated(workflow: Workflow, states: Vec<BlockStatus>, movable: bool) -> Element {
         use_context_provider(|| BlockStates(Signal::new(states.clone())));
