@@ -13,6 +13,7 @@ use ahw_core::retention::{self, CHOICES, Plan, Remover};
 use ahw_core::settings::{Settings, SettingsStore};
 use dioxus::prelude::*;
 
+use crate::dialogs::ConfirmCard;
 use crate::run::Hosts;
 use crate::strings::t;
 
@@ -238,47 +239,23 @@ fn ConfirmBox(plan: Plan, running: usize, on_answer: EventHandler<bool>) -> Elem
         }
     }
     rsx! {
-        div {
-            class: "mt-3 max-w-xl rounded border border-[var(--border-c)] bg-[var(--surface)] p-4",
-            role: "dialog",
-            "aria-modal": "true",
-            "aria-labelledby": "purge-title",
-            "data-role": "purge-confirm",
-            onkeydown: move |e| if e.key() == Key::Escape { on_answer.call(false) },
-            h2 { id: "purge-title", class: "mb-2 font-semibold", {t("storage.confirm_title")} }
-            p { "data-role": "purge-summary",
-                "{plan.jobs.len()} job, {mb(plan.total_bytes)} MB {t(\"storage.to_bin\")}"
-            }
-            if !per.is_empty() {
-                ul { class: "mt-2 list-disc pl-5 text-[var(--text-muted)]", "data-role": "purge-list",
-                    for (wf, n) in per {
-                        li { key: "{wf}", "{wf}: {n} job" }
+        div { class: "mt-3",
+            ConfirmCard { prefix: "purge", title: t("storage.confirm_title").to_owned(), ok: t("storage.confirm_ok"), on_answer,
+                p { "data-role": "purge-summary",
+                    "{plan.jobs.len()} job, {mb(plan.total_bytes)} MB {t(\"storage.to_bin\")}"
+                }
+                if !per.is_empty() {
+                    ul { class: "mt-2 list-disc pl-5 text-[var(--text-muted)]", "data-role": "purge-list",
+                        for (wf, n) in per {
+                            li { key: "{wf}", "{wf}: {n} job" }
+                        }
                     }
                 }
-            }
-            p { class: "mt-2 text-[var(--text-muted)]", "data-role": "purge-running",
-                "{running} {t(\"storage.running\")}"
-            }
-            p { class: "mt-2 text-[var(--text-muted)]", "data-role": "purge-unwired", {t("storage.note")} }
-            p { class: "mt-2 text-[var(--text-muted)]", "data-role": "purge-bin", {t("storage.bin_note")} }
-            div { class: "mt-4 flex justify-end gap-2",
-                button {
-                    class: "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]",
-                    r#type: "button",
-                    "data-role": "purge-cancel",
-                    onmounted: move |e| async move {
-                        let _ = e.set_focus(true).await;
-                    },
-                    onclick: move |_| on_answer.call(false),
-                    {t("dialog.cancel")}
+                p { class: "mt-2 text-[var(--text-muted)]", "data-role": "purge-running",
+                    "{running} {t(\"storage.running\")}"
                 }
-                button {
-                    class: "rounded bg-[var(--accent-c)] px-3 py-1.5 text-[var(--accent-fg)]",
-                    r#type: "button",
-                    "data-role": "purge-ok",
-                    onclick: move |_| on_answer.call(true),
-                    {t("storage.confirm_ok")}
-                }
+                p { class: "mt-2 text-[var(--text-muted)]", "data-role": "purge-unwired", {t("storage.note")} }
+                p { class: "mt-2 text-[var(--text-muted)]", "data-role": "purge-bin", {t("storage.bin_note")} }
             }
         }
     }
@@ -514,5 +491,51 @@ mod tests {
         let (dir, plan) = old_jobs();
         let err = answer(Step::Confirm(plan), true, &Context::new(), dir.path(), None).unwrap_err();
         assert!(err.contains("Thùng rác"));
+    }
+
+    #[test]
+    fn purge_confirm_card_registers_modal_and_closes_on_esc() {
+        use crate::state::{ModalEscape, OpenModals};
+        let (_, plan) = old_jobs();
+
+        #[component]
+        fn Host(initial: Step) -> Element {
+            let mut step = use_signal(|| initial);
+            use_context_provider(OpenModals::default);
+            use_context_provider(|| ModalEscape(Signal::new(0)));
+            rsx! {
+                StorageView {
+                    retention: Some(30),
+                    data_dir: crate::data_dir(),
+                    step: step(),
+                    running: 0,
+                    error: None,
+                    on_retention: |_| {},
+                    on_open: |_| {},
+                    on_clean: |_| {},
+                    on_answer: move |ok: bool| {
+                        if !ok {
+                            step.set(Step::Idle);
+                        }
+                    },
+                    on_dismiss: |_| {},
+                }
+            }
+        }
+
+        let mut dom = VirtualDom::new_with_props(
+            Host,
+            HostProps {
+                initial: Step::Confirm(plan),
+            },
+        );
+        dom.rebuild_in_place();
+        assert!(dioxus_ssr::render(&dom).contains("purge-confirm"));
+        assert!(dom.in_scope(ScopeId::APP, || consume_context::<OpenModals>().is_open()));
+
+        dom.in_scope(ScopeId::APP, || consume_context::<ModalEscape>().press());
+        dom.render_immediate(&mut dioxus_core::NoOpMutations);
+        assert!(!dioxus_ssr::render(&dom).contains("purge-confirm"));
+        assert!(!dom.in_scope(ScopeId::APP, || consume_context::<OpenModals>().is_open()));
     }
 }
