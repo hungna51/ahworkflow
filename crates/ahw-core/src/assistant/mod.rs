@@ -3,6 +3,7 @@
 //! `docs/specs/G5-khung-plugin-tro-ly/g5d1-plan.md`.
 
 pub mod agent;
+pub mod confirm;
 pub mod prompt;
 mod redact;
 pub mod session;

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::{ALWAYS_ASK, AssistantSettings, Level};
+use crate::actions::Actor;
 use crate::ai::models::{ModelDef, Models};
 use crate::ai::provider::ToolSpec;
 use crate::ai::tool::{self, ToolLevel};
@@ -17,6 +18,7 @@ use crate::context::Context;
 use crate::engine::Engine;
 use crate::host::{self, Status};
 use crate::plugins::PluginManager;
+use crate::retention::{self, Remover};
 use crate::{catalog, files, secrets};
 
 /// What a tool needs from the app: the engine host of a workflow, and the screen.
@@ -266,6 +268,7 @@ pub struct Tools {
     host: Arc<dyn Host>,
     env: Env,
     plugins: Option<Arc<PluginManager>>,
+    remover: Option<Arc<dyn Remover + Send + Sync>>,
 }
 
 impl Tools {
@@ -276,6 +279,7 @@ impl Tools {
             host,
             env: Arc::new(|n| std::env::var(n).ok()),
             plugins: None,
+            remover: None,
         }
     }
 
@@ -291,6 +295,59 @@ impl Tools {
     pub fn with_plugins(mut self, plugins: Arc<PluginManager>) -> Self {
         self.plugins = Some(plugins);
         self
+    }
+
+    /// Where `purge` sends what it cleans (the Recycle Bin in the app, a fake in tests).
+    pub fn with_remover(mut self, remover: Arc<dyn Remover + Send + Sync>) -> Self {
+        self.remover = Some(remover);
+        self
+    }
+
+    /// What a confirmation card says the tool is about to do.
+    pub fn describe(&self, name: &str, args: &Value) -> String {
+        let arg = |k: &str| {
+            args.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("?")
+                .to_owned()
+        };
+        match name {
+            "purge" => match args
+                .get("days")
+                .and_then(Value::as_u64)
+                .map(|d| self.purge_plan(d))
+            {
+                Some(Ok(plan)) => format!(
+                    "Dọn {} job cũ hơn {} ngày vào Thùng rác ({} byte)",
+                    plan.jobs.len(),
+                    args["days"],
+                    plan.total_bytes
+                ),
+                _ => format!(
+                    "Dọn job cũ hơn {} ngày",
+                    args.get("days").unwrap_or(&Value::Null)
+                ),
+            },
+            "set_key" => format!(
+                "Đặt khóa API của model `{}` (bạn tự nhập khóa ở đây)",
+                arg("model")
+            ),
+            "delete_key" => format!("Xóa khóa API đã lưu của model `{}`", arg("model")),
+            "create_job" => format!(
+                "Tạo job ở khối `{}` của workflow `{}` (workflow có khối ai: tốn tiền)",
+                arg("block"),
+                arg("workflow")
+            ),
+            _ => format!("{name} {args}"),
+        }
+    }
+
+    fn purge_plan(&self, days: u64) -> Result<retention::Plan, String> {
+        let days = u32::try_from(days).map_err(|_| "số ngày quá lớn".to_owned())?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        retention::plan(&self.data_dir, now, days).map_err(|e| e.to_string())
     }
 
     /// Every tool the model may be given: the table, then the tools of plugins.
@@ -365,6 +422,17 @@ impl Tools {
 
     /// Runs `name`. `Err` is the text to give the model.
     pub fn call(&self, name: &str, args: &Value) -> Result<Value, String> {
+        self.call_with_secret(name, args, None)
+    }
+
+    /// Like [`Tools::call`]; `secret` is what the user typed on the card of `set_key`. It
+    /// goes straight to the store: no result, log line or error holds it.
+    pub fn call_with_secret(
+        &self,
+        name: &str,
+        args: &Value,
+        secret: Option<&str>,
+    ) -> Result<Value, String> {
         let text = |key: &str| {
             args.get(key)
                 .and_then(Value::as_str)
@@ -424,6 +492,44 @@ impl Tools {
                     .trigger(block, args.get("text").and_then(Value::as_str), &[])
                     .map_err(|e| e.to_string())?;
                 Ok(json!({ "jobs": jobs }))
+            }
+            "purge" => {
+                let days = args
+                    .get("days")
+                    .and_then(Value::as_u64)
+                    .filter(|d| *d >= 1)
+                    .ok_or("công cụ `purge`: `days` phải là số nguyên từ 1")?;
+                let remover = self
+                    .remover
+                    .as_deref()
+                    .ok_or("chưa có bộ xóa (Thùng rác)")?;
+                let plan = self.purge_plan(days)?;
+                let done =
+                    command::purge_as(&self.ctx, Actor::Assistant, &self.data_dir, &plan, remover);
+                Ok(
+                    json!({ "removed": done.removed.len(), "skipped": done.skipped.len(), "failed": done.failed.len() }),
+                )
+            }
+            "set_key" => {
+                let secret =
+                    secret.ok_or("`set_key` cần khóa do người dùng nhập ở thẻ xác nhận")?;
+                let id = text("model")?;
+                command::set_key_as(
+                    &self.ctx,
+                    Actor::Assistant,
+                    &*self.secret_store()?,
+                    id,
+                    secret,
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(json!({ "saved": id }))
+            }
+            "delete_key" => {
+                let id = text("model")?;
+                let had =
+                    command::delete_key_as(&self.ctx, Actor::Assistant, &*self.secret_store()?, id)
+                        .map_err(|e| e.to_string())?;
+                Ok(json!({ "deleted": had }))
             }
             _ if TABLE.iter().any(|r| r.0 == name) => {
                 Err(format!("công cụ `{name}` chưa dùng được ở bản này"))
@@ -583,6 +689,10 @@ impl Tools {
             "total": cost(&report.total),
             "by_model": report.by_model.iter().map(|(k, c)| (k.clone(), cost(c))).collect::<serde_json::Map<_, _>>(),
         }))
+    }
+
+    fn secret_store(&self) -> Result<Arc<dyn secrets::SecretStore>, String> {
+        secrets::store(&self.ctx).ok_or_else(|| "chưa có kho khóa".to_owned())
     }
 
     fn key_status(&self, model: &str) -> Result<Value, String> {

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::confirm::{Card, Confirmer, Outcome};
 use super::prompt::{self, ScreenContext};
 use super::session::{SessionError, SessionEvent as E, SessionLog};
 use super::tools::Tools;
@@ -59,6 +60,7 @@ pub struct Agent {
     settings: AssistantSettings,
     log: SessionLog,
     redactor: Arc<Redactor>,
+    confirmer: Option<Arc<Confirmer>>,
 }
 
 impl Agent {
@@ -80,6 +82,7 @@ impl Agent {
             settings,
             log,
             redactor: Arc::default(),
+            confirmer: None,
         }
     }
 
@@ -87,6 +90,12 @@ impl Agent {
     /// logged or sent (plan.md H8). Give the log the same one.
     pub fn with_redactor(mut self, redactor: Arc<Redactor>) -> Self {
         self.redactor = redactor;
+        self
+    }
+
+    /// Who answers the cards of tools that ask first. Without one they are refused.
+    pub fn with_confirmer(mut self, confirmer: Arc<Confirmer>) -> Self {
+        self.confirmer = Some(confirmer);
         self
     }
 
@@ -172,7 +181,7 @@ impl Agent {
                 });
             }
             for call in &calls {
-                self.run_tool(call)?;
+                self.run_tool(call, cancel)?;
             }
         }
         Err(AgentError::MaxSteps(self.settings.max_steps))
@@ -205,7 +214,7 @@ impl Agent {
     }
 
     /// Logs the call, runs it, logs the result. A failing tool is an answer for the model.
-    fn run_tool(&self, call: &ToolCall) -> Result<(), AgentError> {
+    fn run_tool(&self, call: &ToolCall, cancel: &AtomicBool) -> Result<(), AgentError> {
         let level = self.tools.level(&call.name, &call.input);
         self.log.append(&E::ToolCall {
             id: call.id.clone(),
@@ -215,11 +224,7 @@ impl Agent {
         })?;
         let result = match level {
             Err(e) => Err(e),
-            // shortcut: no one to confirm yet; D4 puts the `Confirmer` here.
-            Ok(Level::Ask) => Err(format!(
-                "không được phép: `{}` cần người dùng xác nhận",
-                call.name
-            )),
+            Ok(Level::Ask) => self.asked(call, cancel)?,
             Ok(_) => self
                 .checked(call)
                 .and_then(|()| self.tools.call(&call.name, &call.input)),
@@ -235,6 +240,67 @@ impl Agent {
             summary: self.redactor.redact(&summary),
         })?;
         Ok(())
+    }
+
+    /// A tool that asks first: shows the card, waits, and runs the tool with the very
+    /// arguments the card showed only when the user allows it (plan.md H5).
+    fn asked(
+        &self,
+        call: &ToolCall,
+        cancel: &AtomicBool,
+    ) -> Result<Result<Value, String>, AgentError> {
+        if let Err(e) = self.checked(call) {
+            return Ok(Err(e));
+        }
+        let wants_secret = call.name == "set_key";
+        let summary = self
+            .redactor
+            .redact(&self.tools.describe(&call.name, &call.input));
+        self.log.append(&E::Confirm {
+            id: call.id.clone(),
+            tool: Some(call.name.clone()),
+            summary: Some(summary.clone()),
+            state: "asked".into(),
+        })?;
+        let outcome = match &self.confirmer {
+            Some(c) => c.ask(
+                Card {
+                    id: call.id.clone(),
+                    tool: call.name.clone(),
+                    summary,
+                    args: call.input.clone(),
+                    wants_secret,
+                },
+                cancel,
+            ),
+            None => Outcome::Denied,
+        };
+        let state = match &outcome {
+            Outcome::Allowed { .. } => "approved",
+            Outcome::Denied => "denied",
+            Outcome::TimedOut => "timeout",
+            Outcome::Cancelled => return Err(AgentError::Cancelled),
+        };
+        self.log.append(&E::Confirm {
+            id: call.id.clone(),
+            tool: None,
+            summary: None,
+            state: state.into(),
+        })?;
+        Ok(match outcome {
+            Outcome::Allowed { secret } => {
+                self.tools
+                    .call_with_secret(&call.name, &call.input, secret.as_deref())
+            }
+            Outcome::TimedOut => Err(format!(
+                "không được phép: hết giờ chờ xác nhận `{}`",
+                call.name
+            )),
+            _ => Err(format!(
+                "không được phép: người dùng không cho `{}`",
+                call.name
+            )),
+        })
     }
 
     /// The arguments have every required name, of the type the schema says.

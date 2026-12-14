@@ -22,6 +22,18 @@ use serde_json::json;
 
 pub const KEY: &str = "sk-tool-rig-secret-777";
 
+/// A `Remover` that records the paths instead of using the Recycle Bin.
+#[derive(Default)]
+pub struct RecRemover(pub Mutex<Vec<PathBuf>>);
+
+impl ahw_core::retention::Remover for RecRemover {
+    fn remove(&self, path: &std::path::Path) -> std::io::Result<()> {
+        self.0.lock().unwrap().push(path.to_owned());
+        // The temp folder only; the real Recycle Bin is never touched.
+        std::fs::remove_dir_all(path)
+    }
+}
+
 pub struct FakeHost {
     ctx: Context,
     root: PathBuf,
@@ -54,6 +66,7 @@ pub struct ToolRig {
     pub host: Arc<FakeHost>,
     pub tools: Arc<Tools>,
     pub store: Arc<MemStore>,
+    pub removed: Arc<RecRemover>,
     _regs: Vec<Registration>,
 }
 
@@ -112,6 +125,10 @@ pub fn rig() -> ToolRig {
     store.set(&key_name("m1"), KEY).unwrap();
     let dyn_store: Arc<dyn SecretStore> = store.clone();
     regs.push(secrets::provide(&ctx, dyn_store));
+    regs.push(ahw_core::actions::provide(
+        &ctx,
+        ahw_core::actions::ActionLog::open(data),
+    ));
 
     let host = Arc::new(FakeHost {
         ctx: ctx.clone(),
@@ -119,7 +136,9 @@ pub fn rig() -> ToolRig {
         hosts: Mutex::default(),
         opened: Mutex::default(),
     });
+    let removed = Arc::new(RecRemover::default());
     let tools = Tools::new(ctx.clone(), data, host.clone())
+        .with_remover(removed.clone())
         .with_env(|_| None)
         .with_plugins(Arc::new(ahw_core::plugins::PluginManager::new(
             Context::new(),
@@ -131,6 +150,22 @@ pub fn rig() -> ToolRig {
         host,
         tools: Arc::new(tools),
         store,
+        removed,
         _regs: regs,
+    }
+}
+
+impl ToolRig {
+    /// A finished job of `wf` whose last event is from the year 1970.
+    pub fn old_job(&self, job: &str) {
+        use ahw_core::events::{self, Event, EventKind};
+        let wf = self.dir.path().join("workflows/wf");
+        let ev = Event {
+            time_ms: 1,
+            job: job.into(),
+            block: "a".into(),
+            kind: EventKind::Finished,
+        };
+        events::append(&wf, &ev).unwrap();
     }
 }
