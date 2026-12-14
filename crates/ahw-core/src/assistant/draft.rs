@@ -125,6 +125,19 @@ impl Draft {
         Ok(change)
     }
 
+    /// Like [`Draft::apply`]; commands with the same `drag` in a row are one undo step.
+    pub fn apply_drag(&mut self, cmd: Command, drag: u64) -> Result<Change, CommandError> {
+        let change = self.editor.apply_drag(cmd, drag)?;
+        self.save()?;
+        Ok(change)
+    }
+
+    /// Sets `model` on the `ai` block `block` as one undo step, and saves.
+    pub fn assign_model(&mut self, block: &str, model: &str) -> Result<(), CommandError> {
+        self.editor.assign_model(block, model)?;
+        Ok(self.save()?)
+    }
+
     /// Undoes the last edit made in this draft; `false` when there is none.
     pub fn undo(&mut self) -> Result<bool, CommandError> {
         let done = self.editor.undo()?;

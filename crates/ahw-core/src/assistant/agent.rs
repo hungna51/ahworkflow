@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use super::compact::{self, Compactor};
 use super::confirm::{Card, Confirmer, Outcome};
+use super::hub::FlowAccess;
 use super::prompt::{self, ScreenContext};
 use super::session::{SessionError, SessionEvent as E, SessionLog};
 use super::tools::Tools;
@@ -52,6 +53,25 @@ pub struct TurnOutcome {
     pub steps: u32,
 }
 
+/// Why a turn ended (G5d2 J8). Only a `Normal` end merges the chat's drafts on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnEnd {
+    Normal,
+    /// The user pressed Stop.
+    Stopped,
+    /// An error: the model, the window, the step limit, the log.
+    Failed,
+    /// The user refused, or let time run out on, a confirmation card in this turn.
+    Refused,
+}
+
+/// A turn's result, why it ended, and whether a draft of the chat is still unmerged.
+pub struct TurnReport {
+    pub result: Result<TurnOutcome, AgentError>,
+    pub end: TurnEnd,
+    pub draft_left: bool,
+}
+
 pub struct Agent {
     ctx: Context,
     data_dir: PathBuf,
@@ -63,6 +83,9 @@ pub struct Agent {
     redactor: Arc<Redactor>,
     confirmer: Option<Arc<Confirmer>>,
     compact_timeout: Duration,
+    flow: Option<Arc<dyn FlowAccess>>,
+    /// A card was refused in the turn that runs now.
+    refused: AtomicBool,
 }
 
 impl Agent {
@@ -86,7 +109,20 @@ impl Agent {
             redactor: Arc::default(),
             confirmer: None,
             compact_timeout: CALL_TIMEOUT,
+            flow: None,
+            refused: AtomicBool::new(false),
         }
+    }
+
+    /// The chat's drafts: a turn that ends normally merges them (give the `Tools` the same).
+    pub fn with_flow(mut self, flow: Arc<dyn FlowAccess>) -> Self {
+        self.flow = Some(flow);
+        self
+    }
+
+    /// Whether the chat has a draft not merged yet.
+    pub fn has_draft(&self) -> bool {
+        self.flow.as_ref().is_some_and(|f| !f.drafts().is_empty())
     }
 
     /// Results of tools and the model's messages pass through `redactor` before they are
@@ -116,15 +152,77 @@ impl Agent {
         screen: Option<&ScreenContext>,
         cancel: &AtomicBool,
     ) -> Result<TurnOutcome, AgentError> {
-        let result = self.turn(text, screen, cancel);
-        match &result {
-            Ok(_) => {}
-            Err(AgentError::Cancelled) => self.log.append(&E::Cancelled)?,
+        self.run_turn_report(text, screen, cancel).result
+    }
+
+    /// Like [`Agent::run_turn`], and says why the turn ended. At a normal end the drafts of
+    /// the chat are merged; after a stop, an error or a refused card they are kept (J8).
+    pub fn run_turn_report(
+        &self,
+        text: &str,
+        screen: Option<&ScreenContext>,
+        cancel: &AtomicBool,
+    ) -> TurnReport {
+        self.refused.store(false, Ordering::SeqCst);
+        let mut result = self.turn(text, screen, cancel);
+        let logged = match &result {
+            Ok(_) => Ok(()),
+            Err(AgentError::Cancelled) => self.log.append(&E::Cancelled),
             Err(e) => self.log.append(&E::Error {
                 text: self.redactor.redact(&e.to_string()),
-            })?,
+            }),
+        };
+        let end = match &result {
+            Ok(_) if self.refused.load(Ordering::SeqCst) => TurnEnd::Refused,
+            Ok(_) => TurnEnd::Normal,
+            Err(AgentError::Cancelled) => TurnEnd::Stopped,
+            Err(_) => TurnEnd::Failed,
+        };
+        if let Err(e) = logged {
+            result = result.and(Err(e.into()));
         }
-        result
+        if end == TurnEnd::Normal
+            && let Err(e) = self.merge_drafts()
+        {
+            result = Err(e);
+        }
+        TurnReport {
+            result,
+            end,
+            draft_left: self.has_draft(),
+        }
+    }
+
+    /// Merges every draft of the chat; one that is blocked stays, and the chat says why.
+    fn merge_drafts(&self) -> Result<(), AgentError> {
+        let Some(flow) = &self.flow else {
+            return Ok(());
+        };
+        for dir in flow.drafts() {
+            let name = dir.file_name().unwrap_or_default().to_string_lossy();
+            let text = match flow.merge_now(&dir) {
+                Ok(Some(m)) => {
+                    let renamed: Vec<_> = (m.renamed.iter())
+                        .map(|(old, new)| format!("khối `{old}` của cuộc này thành `{new}`"))
+                        .collect();
+                    let tail = if renamed.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; {}", renamed.join(", "))
+                    };
+                    format!(
+                        "Đã gộp bản nháp của `{name}`: {} thay đổi{tail}",
+                        m.n_changes
+                    )
+                }
+                Ok(None) => continue,
+                Err(b) => format!("Chưa gộp được bản nháp của `{name}`: {}", b.reason),
+            };
+            self.log.append(&E::SystemNote {
+                text: self.redactor.redact(&text),
+            })?;
+        }
+        Ok(())
     }
 
     fn turn(
@@ -302,6 +400,9 @@ impl Agent {
             summary: None,
             state: state.into(),
         })?;
+        if matches!(outcome, Outcome::Denied | Outcome::TimedOut) {
+            self.refused.store(true, Ordering::SeqCst);
+        }
         Ok(match outcome {
             Outcome::Allowed { secret } => {
                 self.tools
