@@ -3,6 +3,7 @@
 //! See `docs/decisions.md`.
 
 pub mod ai;
+pub mod assistant;
 pub mod catalog;
 pub mod change;
 pub mod command;
