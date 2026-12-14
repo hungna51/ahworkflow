@@ -567,4 +567,268 @@ mod tests {
             ],
         );
     }
+
+    // G5a T9, E-26 (docs/specs/G5-khung-plugin-tro-ly/g5a-tests.md): the new controls of G5a
+    // have a name, follow reading order for Tab and work from the keyboard.
+
+    /// Like `assert_keyboard_reachable`, and a `<label>` that wraps a field counts as the field
+    /// (the label text is its name). No control is a styled `div` or `span` that only a mouse
+    /// reaches, and none is taken out of the Tab order.
+    fn assert_tab_order(h: &str, order: &[&str]) {
+        assert_controls_named(h);
+        for bad in [
+            "tabindex=\"1",
+            "tabindex=\"2",
+            "tabindex=\"-1",
+            "role=\"button\"",
+        ] {
+            assert!(!h.contains(bad), "{bad}");
+        }
+        let mut last = 0;
+        for role in order {
+            let (at, tag) = element(h, role);
+            let native = match tag.as_str() {
+                "button" | "input" | "select" => true,
+                "label" => {
+                    let inside = &h[at..at + h[at..].find("</label>").unwrap()];
+                    inside.contains("<input") || inside.contains("<select")
+                }
+                _ => false,
+            };
+            assert!(native, "{role} is a <{tag}>, not usable from the keyboard");
+            assert!(at > last, "{role} is out of reading order");
+            last = at;
+        }
+    }
+
+    /// Every dialog says what it is about, by `aria-label` or `aria-labelledby`.
+    fn assert_dialogs_named(h: &str) {
+        for role in ["role=\"dialog\"", "role=\"alertdialog\""] {
+            for (at, _) in h.match_indices(role) {
+                let open = h[..at].rfind('<').unwrap();
+                let tag = &h[open..tag_end(h, open)];
+                assert!(
+                    ["aria-label", "aria-labelledby"]
+                        .iter()
+                        .any(|a| attr(tag, a).is_some_and(|v| !v.trim().is_empty())),
+                    "a dialog without a name: {tag}"
+                );
+            }
+        }
+    }
+
+    fn render<P: Clone + 'static>(app: fn(P) -> Element, props: P) -> String {
+        let mut dom = VirtualDom::new_with_props(app, props);
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    #[component]
+    fn PageFrame(page: crate::settings::Page) -> Element {
+        rsx! {
+            crate::settings::SettingsFrame {
+                settings: ahw_core::settings::Settings::default(),
+                page,
+                can_undo: false,
+                on_select: |_| {},
+                on_change: |_| {},
+                on_undo: |_| {},
+                on_back: |_| {},
+            }
+        }
+    }
+
+    #[test]
+    fn e26_01_the_time_zone_manual_offset_and_date_boxes_are_named_and_in_order() {
+        let h = render(
+            PageFrame,
+            PageFrameProps {
+                page: crate::settings::Page::Language,
+            },
+        );
+        assert_tab_order(
+            &h,
+            &[
+                "settings-back",
+                "settings-nav",
+                "settings-undo",
+                "lang-zone",
+                "lang-manual",
+                "lang-date",
+            ],
+        );
+        let (at, _) = element(&h, "lang-manual");
+        assert!(
+            h[at..].contains("aria-invalid"),
+            "a wrong offset is announced"
+        );
+    }
+
+    #[component]
+    fn StorageFrame(step: crate::storage_page::Step) -> Element {
+        rsx! {
+            crate::storage_page::StorageView {
+                retention: Some(30),
+                data_dir: PathBuf::from("data"),
+                step,
+                running: 1,
+                error: None,
+                on_retention: |_| {},
+                on_open: |_| {},
+                on_clean: |_| {},
+                on_answer: |_| {},
+                on_dismiss: |_| {},
+            }
+        }
+    }
+
+    #[test]
+    fn e26_02_the_retention_box_clean_now_and_its_confirm_box_are_named_and_in_order() {
+        use crate::storage_page::{Report, Step};
+        use ahw_core::retention::{Item, Plan};
+
+        let plan = Plan {
+            jobs: vec![Item {
+                workflow: "a".into(),
+                job: "j1".into(),
+                bytes: 10,
+                files: 1,
+                paths: vec![PathBuf::from("j1")],
+            }],
+            total_bytes: 10,
+        };
+        let h = render(
+            StorageFrame,
+            StorageFrameProps {
+                step: Step::Confirm(plan),
+            },
+        );
+        assert_tab_order(
+            &h,
+            &[
+                "open-data-dir",
+                "retention-select",
+                "purge-now",
+                "purge-cancel",
+                "purge-ok",
+            ],
+        );
+        assert_dialogs_named(&h);
+        assert!(h.contains("aria-modal=\"true\""));
+
+        let done = Step::Done(Report {
+            moved: 1,
+            failed: vec![("a/j2".into(), "khóa".into())],
+            ..Report::default()
+        });
+        let h = render(StorageFrame, StorageFrameProps { step: done });
+        assert_tab_order(
+            &h,
+            &[
+                "open-data-dir",
+                "retention-select",
+                "purge-now",
+                "purge-dismiss",
+            ],
+        );
+    }
+
+    #[component]
+    fn ActionsFrame(rows: Vec<ahw_core::actions::Action>) -> Element {
+        let can = vec![true, false];
+        rsx! {
+            crate::actions_page::ActionsTable {
+                rows,
+                can,
+                days: vec![1_797_204_600_000],
+                by: None,
+                day: None,
+                display: ahw_core::format::Display {
+                    offset_min: 0,
+                    date: ahw_core::format::DateFormat::Dmy,
+                },
+                error: None,
+                on_by: |_| {},
+                on_day: |_| {},
+                on_undo: |_| {},
+            }
+        }
+    }
+
+    #[test]
+    fn e26_03_the_log_filters_and_undo_buttons_are_named_and_in_order() {
+        use ahw_core::actions::{Action, Actor};
+
+        let rows = vec![
+            Action::now(Actor::User, "add_block", "workflow/a", "thêm khối"),
+            Action::now(Actor::Assistant, "set_key", "model/m1", "đặt khóa"),
+        ];
+        let h = render(ActionsFrame, ActionsFrameProps { rows });
+        assert_tab_order(&h, &["actions-by", "actions-day", "action-undo"]);
+        assert_eq!(h.matches("data-role=\"action-undo\"").count(), 2);
+        // The empty last header cell still has a name for a screen reader.
+        assert!(h.contains("sr-only"), "{h}");
+    }
+
+    #[test]
+    fn e26_04_the_key_buttons_key_box_and_confirm_boxes_are_named_and_in_order() {
+        use ahw_core::command::{KeySource, KeyStatus};
+
+        let mut m = ahw_core::ai::models::blank();
+        (m.id, m.name) = ("m1".into(), "Model Một".into());
+        let view = crate::models_page::ModelsView {
+            keys: vec![(
+                "m1".into(),
+                Ok(KeyStatus {
+                    source: KeySource::Stored,
+                    stored: true,
+                }),
+            )],
+            confirm: Some(crate::models_page::Confirm {
+                id: "m1".into(),
+                name: "Model Một".into(),
+                affected: vec![],
+                has_key: true,
+            }),
+            key_box: Some("m1".into()),
+            ask_reveal: Some("m1".into()),
+            ask_delete_key: Some("m1".into()),
+            models: vec![m],
+            ..Default::default()
+        };
+        let h = render(ModelsFrame, ModelsFrameProps { view });
+        assert_tab_order(
+            &h,
+            &[
+                "settings-back",
+                "settings-nav",
+                "settings-undo",
+                "model-new",
+                "model-confirm-ok",
+                "model-confirm-cancel",
+                "model-test",
+                "model-edit",
+                "model-remove",
+                "key-set",
+                "key-reveal",
+                "key-delete",
+                "key-input",
+                "key-save",
+                "key-cancel",
+                "key-reveal-ok",
+                "key-reveal-cancel",
+                "key-delete-ok",
+                "key-delete-cancel",
+            ],
+        );
+        assert_dialogs_named(&h);
+        // The box a key is typed in always covers the text, and the browser keeps it to itself.
+        let (at, tag) = element(&h, "key-input");
+        assert_eq!(tag, "input");
+        let open = h[..at].rfind('<').unwrap();
+        let input = &h[open..tag_end(&h, open)];
+        assert_eq!(attr(input, "type"), Some("password"), "{input}");
+        assert_eq!(attr(input, "autocomplete"), Some("off"), "{input}");
+        assert_eq!(h.matches("type=\"password\"").count(), 1);
+    }
 }
