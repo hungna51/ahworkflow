@@ -355,6 +355,20 @@ impl Tools {
                 arg("model")
             ),
             "delete_key" => format!("Xóa khóa API đã lưu của model `{}`", arg("model")),
+            "install_plugin" => self.describe_install(&arg("path")),
+            "remove_plugin" => {
+                let id = arg("plugin");
+                let used = self
+                    .plugins
+                    .as_ref()
+                    .map(|m| m.usage(&id))
+                    .unwrap_or_default();
+                format!(
+                    "Gỡ plugin `{id}` (cả thư mục và khóa của nó); {} khối đang dùng, ở {} workflow",
+                    used.blocks,
+                    used.workflows.len()
+                )
+            }
             "create_job" => format!(
                 "Tạo job ở khối `{}` của workflow `{}` (workflow có khối ai: tốn tiền)",
                 arg("block"),
@@ -362,6 +376,41 @@ impl Tools {
             ),
             _ => format!("{name} {args}"),
         }
+    }
+
+    /// The card of an install: the plugin and every program it can run.
+    fn describe_install(&self, path: &str) -> String {
+        let Some(m) = &self.plugins else {
+            return format!("Cài plugin từ `{path}`");
+        };
+        let p = Path::new(path);
+        let zip = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+        match if zip {
+            m.preview_zip(p)
+        } else {
+            m.preview_dir(p)
+        } {
+            Ok(info) => {
+                let mut out = format!(
+                    "Cài plugin `{}` ({}) từ `{path}`. Nó sẽ chạy:",
+                    info.id, info.title
+                );
+                for c in &info.commands {
+                    out.push_str(&format!("\n- {} `{}`: {}", c.of, c.name, c.line));
+                }
+                if info.commands.is_empty() {
+                    out.push_str(" (không có lệnh nào)");
+                }
+                out
+            }
+            Err(e) => format!("Cài plugin từ `{path}` (không dùng được: {e})"),
+        }
+    }
+
+    fn plugin_manager(&self) -> Result<&Arc<PluginManager>, String> {
+        self.plugins
+            .as_ref()
+            .ok_or_else(|| "chưa có trình quản lý plugin".to_owned())
     }
 
     fn purge_plan(&self, days: u64) -> Result<retention::Plan, String> {
@@ -557,8 +606,59 @@ impl Tools {
             | "disconnect" | "set_block_config" | "assign_model" | "undo" | "redo" => {
                 self.edit_flow(name, args)
             }
+            "set_plugin_enabled" => {
+                let (id, on) = (
+                    text("plugin")?,
+                    args.get("enabled")
+                        .and_then(Value::as_bool)
+                        .ok_or("công cụ `set_plugin_enabled`: thiếu đối số `enabled` (đúng/sai)")?,
+                );
+                self.plugin_manager()?
+                    .set_enabled(id, on)
+                    .map_err(|e| e.to_string())?;
+                Ok(json!({ "plugin": id, "enabled": on }))
+            }
+            "install_plugin" => {
+                let path = Path::new(text("path")?);
+                let m = self.plugin_manager()?;
+                let zip = path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+                let id = if zip {
+                    m.install_zip(path)
+                } else {
+                    m.install_dir(path)
+                };
+                Ok(json!({ "installed": id.map_err(|e| e.to_string())? }))
+            }
+            "remove_plugin" => {
+                let id = text("plugin")?;
+                let remover = self
+                    .remover
+                    .as_deref()
+                    .ok_or("chưa có bộ xóa (Thùng rác)")?;
+                let keys = StoreKeys(self.secret_store()?);
+                let usage = self
+                    .plugin_manager()?
+                    .remove(id, remover, &keys)
+                    .map_err(|e| e.to_string())?;
+                Ok(
+                    json!({ "removed": id, "blocks_used": usage.blocks, "workflows": usage.workflows }),
+                )
+            }
             _ if TABLE.iter().any(|r| r.0 == name) => {
                 Err(format!("công cụ `{name}` chưa dùng được ở bản này"))
+            }
+            // A plugin's tool. The user already answered its card if it needed one.
+            _ if tool::get(&self.ctx, name).is_some() => {
+                let work = self.data_dir.join("assistant").join("work");
+                std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+                let names = [name.to_owned()];
+                let grant = tool::Grant {
+                    tools: &names,
+                    allow_irreversible: &names,
+                };
+                tool::call(&self.ctx, name, args, &grant, &work, "assistant")
             }
             _ => Err(format!("không có công cụ `{name}`")),
         }
@@ -833,5 +933,17 @@ impl Tools {
             KeySource::Missing => ("missing", None),
         };
         Ok(json!({ "source": source, "variable": var, "stored": status.stored }))
+    }
+}
+
+/// Lets the plugin manager delete a plugin's keys through the key store.
+struct StoreKeys(Arc<dyn secrets::SecretStore>);
+
+impl crate::plugins::Keys for StoreKeys {
+    fn delete(&self, name: &str) -> std::io::Result<()> {
+        self.0
+            .delete(name)
+            .map(|_| ())
+            .map_err(std::io::Error::other)
     }
 }

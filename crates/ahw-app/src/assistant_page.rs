@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 
 use ahw_core::ai::models::Models;
 use ahw_core::ai::skill::MAX_BYTES;
+use ahw_core::ai::tool::{self, ToolLevel};
 use ahw_core::assistant::tools::builtin_levels;
 use ahw_core::assistant::{ALWAYS_ASK, AssistantSettings, Level};
+use ahw_core::context::Context;
 use dioxus::prelude::*;
 
 use crate::strings::t;
@@ -96,7 +98,7 @@ fn skills(dir: &Path, on: &[String]) -> Vec<SkillRow> {
 }
 
 /// Reads the page's data from the data folder.
-pub fn load(data_dir: &Path, error: Option<String>) -> View {
+pub fn load(data_dir: &Path, ctx: &Context, error: Option<String>) -> View {
     let settings = AssistantSettings::load(data_dir).unwrap_or_default();
     let models = Models::open(data_dir.join("models.json"))
         .list()
@@ -104,18 +106,32 @@ pub fn load(data_dir: &Path, error: Option<String>) -> View {
         .into_iter()
         .map(|m| (m.id, m.name))
         .collect();
+    // A plugin tool that is off is not registered, so it is not listed. One that asks
+    // (`irreversible`, or no level) cannot be lowered, as in `Tools::level`.
+    let plugin = tool::names(ctx)
+        .into_iter()
+        .filter_map(|n| tool::get(ctx, &n))
+        .map(|d| {
+            let (base, locked) = match d.level {
+                ToolLevel::Read => (Level::Read, false),
+                ToolLevel::Undoable => (Level::Undoable, false),
+                ToolLevel::Irreversible => (Level::Ask, true),
+            };
+            (d.name.clone(), d.description.clone(), base, locked)
+        });
     let tools = builtin_levels()
         .into_iter()
-        .map(|(name, description, base)| {
-            let locked = ALWAYS_ASK.contains(&name);
+        .map(|(n, d, base)| (n.to_owned(), d.to_owned(), base, ALWAYS_ASK.contains(&n)))
+        .chain(plugin)
+        .map(|(name, description, base, locked)| {
             let level = if locked {
                 Level::Ask
             } else {
-                settings.levels.get(name).copied().unwrap_or(base)
+                settings.levels.get(&name).copied().unwrap_or(base)
             };
             ToolRow {
-                name: name.to_owned(),
-                description: description.to_owned(),
+                name,
+                description,
                 level,
                 locked,
             }
@@ -300,7 +316,8 @@ pub fn AssistantPage() -> Element {
     // Bumped after each save so the page reads the file again.
     let mut rev = use_signal(|| 0u32);
     rev();
-    let view = load(&data_dir, error());
+    let ctx = try_use_context::<Context>().unwrap_or_default();
+    let view = load(&data_dir, &ctx, error());
     let save_dir = data_dir.clone();
     let skills_dir = data_dir.join("assistant").join("skills");
     rsx! {
@@ -353,7 +370,7 @@ mod tests {
     #[test]
     fn as29_the_page_shows_every_control_and_the_models_of_the_g4_list() {
         let d = data();
-        let h = render(load(d.path(), None));
+        let h = render(load(d.path(), &Context::new(), None));
         for role in [
             "asp-model",
             "asp-language",
@@ -394,7 +411,7 @@ mod tests {
     #[test]
     fn as29_a_tool_that_always_asks_is_locked_with_the_reason() {
         let d = data();
-        let view = load(d.path(), None);
+        let view = load(d.path(), &Context::new(), None);
         let locked: Vec<&str> = view
             .tools
             .iter()
@@ -438,7 +455,7 @@ mod tests {
         apply(p, Change::Steps(99)).unwrap();
         apply(p, Change::Skill("tong-hop".into(), true)).unwrap();
         apply(p, Change::Level("create_job".into(), Level::Undoable)).unwrap();
-        let v = load(p, None);
+        let v = load(p, &Context::new(), None);
         let s = &v.settings;
         assert_eq!(s.model.as_deref(), Some("m2"));
         assert_eq!(
@@ -460,7 +477,7 @@ mod tests {
         apply(p, Change::Skill("tong-hop".into(), false)).unwrap();
         apply(p, Change::Steps(0)).unwrap();
         apply(p, Change::Model(None)).unwrap();
-        let s = load(p, None).settings;
+        let s = load(p, &Context::new(), None).settings;
         assert!(s.skills.is_empty() && s.max_steps == 1 && s.model.is_none());
         // An always-ask tool cannot be lowered, and the file is left as it was.
         let before = std::fs::read(p.join("assistant/settings.json")).unwrap();
@@ -471,7 +488,7 @@ mod tests {
             before
         );
         // The error is shown on the page.
-        assert!(render(load(p, Some(err))).contains("data-role=\"asp-error\""));
+        assert!(render(load(p, &Context::new(), Some(err))).contains("data-role=\"asp-error\""));
     }
 
     #[test]
