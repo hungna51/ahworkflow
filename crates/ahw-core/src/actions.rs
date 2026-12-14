@@ -55,6 +55,12 @@ pub struct Action {
     pub rev_before: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rev_after: Option<u64>,
+    /// The assistant chat that gave the command; none for the user and for the first lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+    /// What a merge or a conflict came to: numbers and names, never a value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<serde_json::Value>,
 }
 
 impl Action {
@@ -71,6 +77,8 @@ impl Action {
             ok: true,
             rev_before: None,
             rev_after: None,
+            chat: None,
+            result: None,
         }
     }
 }
@@ -157,6 +165,43 @@ impl ActionLog {
             .filter(|a| filter.keeps(a))
             .take(MAX_READ)
             .collect()
+    }
+}
+
+/// The log as one assistant chat writes it: every line is the assistant's and names the chat.
+/// The signatures of [`ActionLog::record`] and [`Actor`] stay as they were; a user's line
+/// never goes through here, so it has no `chat` and is the same bytes as before.
+#[derive(Debug, Clone)]
+pub struct ChatLog {
+    log: ActionLog,
+    chat: String,
+}
+
+impl ChatLog {
+    fn stamp(&self, action: &Action) -> Action {
+        Action {
+            by: Actor::Assistant,
+            chat: Some(self.chat.clone()),
+            ..action.clone()
+        }
+    }
+
+    pub fn record(&self, action: &Action) -> io::Result<()> {
+        self.log.record(&self.stamp(action))
+    }
+
+    pub fn note(&self, action: &Action) {
+        self.log.note(&self.stamp(action));
+    }
+}
+
+impl ActionLog {
+    /// The same file, written as chat `chat`.
+    pub fn with_chat(&self, chat: &str) -> ChatLog {
+        ChatLog {
+            log: self.clone(),
+            chat: chat.to_owned(),
+        }
     }
 }
 

@@ -1,3 +1,5 @@
+use serde_json::Value;
+
 use crate::ai::models::ModelDef;
 use crate::secrets::{SecretStore, key_name};
 
@@ -71,6 +73,20 @@ impl Redactor {
             i += 1;
         }
         out
+    }
+
+    /// `value` with every key replaced in each string, in objects and arrays too.
+    pub fn redact_value(&self, value: &Value) -> Value {
+        match value {
+            Value::String(s) => Value::String(self.redact(s)),
+            Value::Array(a) => Value::Array(a.iter().map(|v| self.redact_value(v)).collect()),
+            Value::Object(o) => Value::Object(
+                o.iter()
+                    .map(|(k, v)| (k.clone(), self.redact_value(v)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
     }
 }
 

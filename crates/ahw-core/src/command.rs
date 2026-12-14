@@ -140,16 +140,14 @@ impl Editor {
 
     /// Applies `edits` as ONE revision, one undo step and one event, with `label` shown for
     /// the step. Nothing changes on any error. No `edits` is not a change: no revision.
+    /// The caller writes the action log line: it knows the chat and what the merge settled.
     pub fn commit_merged(&mut self, edits: Vec<Edit>, label: &str) -> Result<(), CommandError> {
         if edits.is_empty() {
             return Ok(());
         }
-        let before = self.wf.revision;
-        let result = self
-            .commit(edits)
-            .map(|changes| self.history.record_labeled(changes, label));
-        self.note("merge_draft", label, before, &result);
-        result
+        self.drag_logged = None;
+        self.commit(edits)
+            .map(|changes| self.history.record_labeled(changes, label))
     }
 
     /// The commands run through the returned handle are the `actor`'s; the editor goes

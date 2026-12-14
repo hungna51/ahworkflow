@@ -1,10 +1,12 @@
 //! `ahw job`: where a job and its child jobs stand, read from
-//! `runs/<job>/events.jsonl` and the block states.
+//! `runs/<job>/events.jsonl` and the block states; and the assistant's line of the cost report.
 
 use std::fs;
 use std::io;
 use std::path::Path;
 
+use crate::ai::cost::Cost;
+use crate::assistant::session::{SessionError, Sessions};
 use crate::engine::BlockState;
 use crate::events::{self, EventKind};
 
@@ -128,4 +130,59 @@ fn children(wf_dir: &Path, job: &str) -> io::Result<Vec<String>> {
     }
     found.sort();
     Ok(found.into_iter().map(|(_, name)| name).collect())
+}
+
+/// What one assistant chat cost: tokens and USD of its turns and summaries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatCost {
+    pub id: String,
+    /// The first message of the chat, or the id when it has none.
+    pub name: String,
+    pub cost: Cost,
+}
+
+/// The "Trợ lý" line of the cost report: the total and what each chat cost.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AssistantCost {
+    pub total: Cost,
+    pub chats: Vec<ChatCost>,
+}
+
+/// The assistant's cost; each turn keeps the price it was made at.
+pub fn assistant_cost(sessions: &Sessions) -> Result<AssistantCost, SessionError> {
+    let mut out = AssistantCost::default();
+    for (info, cost) in sessions.cost_by_chat()? {
+        out.total.tokens_in += cost.tokens_in;
+        out.total.tokens_out += cost.tokens_out;
+        out.total.usd += cost.usd;
+        let name = if info.title.is_empty() {
+            info.id.clone()
+        } else {
+            info.title
+        };
+        out.chats.push(ChatCost {
+            id: info.id,
+            name,
+            cost,
+        });
+    }
+    Ok(out)
+}
+
+fn cost_text(c: &Cost) -> String {
+    format!("{} in, {} out, {:.6} USD", c.tokens_in, c.tokens_out, c.usd)
+}
+
+/// `Trợ lý: <total>`, then one indented line per chat; a report with no split is one line.
+pub fn render_assistant_cost(report: &AssistantCost) -> String {
+    let mut out = format!("Trợ lý: {}\n", cost_text(&report.total));
+    for c in &report.chats {
+        out.push_str(&format!(
+            "  {} ({}): {}\n",
+            c.id,
+            c.name,
+            cost_text(&c.cost)
+        ));
+    }
+    out
 }

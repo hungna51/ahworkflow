@@ -175,9 +175,9 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
             assistant_ask(text, model)
         }
         [cmd, sub] if cmd == "assistant" && sub == "cost" => {
-            ahw_core::assistant::session::Sessions::new(&data_dir())
-                .cost()
-                .map(|c| println!("{} in, {} out, {:.6} USD", c.tokens_in, c.tokens_out, c.usd))
+            let sessions = ahw_core::assistant::session::Sessions::new(&data_dir());
+            ahw_core::report::assistant_cost(&sessions)
+                .map(|c| print!("{}", ahw_core::report::render_assistant_cost(&c)))
                 .map_err(|e| e.to_string())
         }
         [cmd] if cmd == "actions" => list_actions(None),

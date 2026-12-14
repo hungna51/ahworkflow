@@ -348,6 +348,12 @@ impl Agent {
 
     /// Logs the call, runs it, logs the result. A failing tool is an answer for the model.
     fn run_tool(&self, call: &ToolCall, cancel: &AtomicBool) -> Result<(), AgentError> {
+        // The model never saw a key, so a key in its arguments is not one it may use: it is
+        // masked before the log, the card, a draft or a workflow file can take it.
+        let call = &ToolCall {
+            input: self.redactor.redact_value(&call.input),
+            ..call.clone()
+        };
         let level = self.tools.level(&call.name, &call.input);
         self.log.append(&E::ToolCall {
             id: call.id.clone(),

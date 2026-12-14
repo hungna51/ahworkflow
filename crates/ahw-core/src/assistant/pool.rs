@@ -17,7 +17,7 @@ use super::Redactor;
 use super::agent::Agent;
 use super::confirm::{Card, Confirmer, Decision, TIMEOUT};
 use super::hub::{ChatFlow, FlowAccess, FlowHub};
-use super::merge::{Blocked, BlockedBy, Key, Merged, Winner, Writer};
+use super::merge::{Blocked, BlockedBy, Merged, Winner, Writer};
 use super::prompt::ScreenContext;
 use super::session::{SessionError, SessionEvent as E, SessionLog, Sessions};
 use crate::change::Change;
@@ -108,10 +108,20 @@ impl Shared {
             .unwrap_or_else(|| chat.to_owned())
     }
 
+    /// `text` with every key masked, when the pool has a redactor.
+    fn masked(&self, text: &str) -> String {
+        match &self.redactor {
+            Some(r) => r.redact(text),
+            None => text.to_owned(),
+        }
+    }
+
     fn note(&self, chat: &str, text: &str) {
         if let Ok(log) = self.sessions.open(chat) {
             // The chat shows the line; a log that cannot be written has nothing else to tell.
-            let _ = log.append(&E::SystemNote { text: text.into() });
+            let _ = log.append(&E::SystemNote {
+                text: self.masked(text),
+            });
         }
     }
 
@@ -120,7 +130,7 @@ impl Shared {
         let wf = dir.file_name().unwrap_or_default().to_string_lossy();
         let me = self.name(merger);
         for c in &merged.conflicts {
-            let what = describe_key(&c.key);
+            let what = c.key.describe();
             let (old, new) = (show(&c.live), show(&c.draft));
             match c.winner {
                 Winner::Draft => {
@@ -142,7 +152,7 @@ impl Shared {
                         lock(&self.next_turn)
                             .entry(o.to_owned())
                             .or_default()
-                            .push(line);
+                            .push(self.masked(&line));
                     }
                 }
                 Winner::Live => {
@@ -171,19 +181,6 @@ impl Shared {
             chat: chat.to_owned(),
             text,
         });
-    }
-}
-
-fn describe_key(k: &Key) -> String {
-    match k {
-        Key::Block(b) => format!("khối `{b}`"),
-        Key::Pos(b) => format!("khối `{b}`, vị trí"),
-        Key::Title(b) => format!("khối `{b}`, tiêu đề"),
-        Key::Cfg(b, k) => format!("khối `{b}`, khóa `{k}`"),
-        Key::Wire(f, t) => format!("dây `{f}` - `{t}`"),
-        Key::WireColor(f, t) => format!("dây `{f}` - `{t}`, màu"),
-        Key::Name => "tên workflow".to_owned(),
-        Key::Description => "mô tả workflow".to_owned(),
     }
 }
 
@@ -371,8 +368,11 @@ impl ChatPool {
         if !chats.contains_key(id) {
             let log = self.shared.sessions.open(id)?;
             let name = self.shared.name(id);
-            let inner = ChatFlow::open(self.hub.clone(), log.dir(), id, &name)
+            let mut inner = ChatFlow::open(self.hub.clone(), log.dir(), id, &name)
                 .map_err(|e| PoolError::Setup(e.to_string()))?;
+            if let Some(r) = &self.shared.redactor {
+                inner = inner.with_redactor(Arc::clone(r));
+            }
             let inner = Arc::new(inner);
             let flow: Arc<dyn FlowAccess> = Arc::new(Watched {
                 inner: Arc::clone(&inner),

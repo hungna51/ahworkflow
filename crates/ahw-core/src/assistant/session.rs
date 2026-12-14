@@ -306,28 +306,42 @@ impl Sessions {
     /// the cost report. Each line keeps the price it was made at.
     pub fn cost(&self) -> Result<crate::ai::cost::Cost, SessionError> {
         let mut total = crate::ai::cost::Cost::default();
-        for info in self.list()? {
-            for line in self.open(&info.id)?.events()? {
-                if let SessionEvent::Assistant {
-                    tokens_in,
-                    tokens_out,
-                    cost,
-                    ..
-                }
-                | SessionEvent::Summary {
-                    tokens_in,
-                    tokens_out,
-                    cost,
-                    ..
-                } = line.event
-                {
-                    total.tokens_in += tokens_in;
-                    total.tokens_out += tokens_out;
-                    total.usd += cost;
-                }
-            }
+        for (_, c) in self.cost_by_chat()? {
+            total.tokens_in += c.tokens_in;
+            total.tokens_out += c.tokens_out;
+            total.usd += c.usd;
         }
         Ok(total)
+    }
+
+    /// [`Self::cost`] split by chat, newest chat first.
+    pub fn cost_by_chat(&self) -> Result<Vec<(SessionInfo, crate::ai::cost::Cost)>, SessionError> {
+        self.list()?
+            .into_iter()
+            .map(|info| {
+                let mut total = crate::ai::cost::Cost::default();
+                for line in self.open(&info.id)?.events()? {
+                    if let SessionEvent::Assistant {
+                        tokens_in,
+                        tokens_out,
+                        cost,
+                        ..
+                    }
+                    | SessionEvent::Summary {
+                        tokens_in,
+                        tokens_out,
+                        cost,
+                        ..
+                    } = line.event
+                    {
+                        total.tokens_in += tokens_in;
+                        total.tokens_out += tokens_out;
+                        total.usd += cost;
+                    }
+                }
+                Ok((info, total))
+            })
+            .collect()
     }
 
     /// Newest first.
