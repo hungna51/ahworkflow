@@ -108,7 +108,7 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("settings.back", "Quay lại Workflow"),
     ("settings.pages", "Trang cài đặt"),
     ("settings.appearance", "Giao diện"),
-    ("settings.storage", "Lưu trữ"),
+    ("settings.storage", "Lưu trữ và lưu giữ"),
     ("settings.language", "Ngôn ngữ và định dạng"),
     ("lang.zone", "Múi giờ"),
     ("lang.zone_auto", "Theo máy"),

@@ -723,7 +723,7 @@ mod tests {
             [
                 "Giao diện",
                 "Ngôn ngữ và định dạng",
-                "Lưu trữ",
+                "Lưu trữ và lưu giữ",
                 "Model và API",
                 "Nhật ký thao tác"
             ]
