@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use super::draft::{Draft, DraftError, Summary};
 use super::merge::{Blocked, BlockedBy, Key, Merged, Writer, changed_keys, merge};
 use crate::actions::Actor;
+use crate::change::Change;
 use crate::command::{Command, CommandError, Editor};
 use crate::context::Context;
 use crate::model::{ModelError, Workflow};
@@ -188,7 +189,15 @@ pub trait FlowAccess: Send + Sync {
     /// The workflow the chat sees: its draft, or the live one.
     fn workflow(&self, dir: &Path) -> Result<Workflow, String>;
     /// Runs an edit on the chat's draft of `dir`, making the draft on the first edit.
-    fn apply(&self, dir: &Path, cmd: Command) -> Result<(), String>;
+    fn apply(&self, dir: &Path, cmd: Command) -> Result<(), String> {
+        self.apply_drag(dir, cmd, None).map(drop)
+    }
+    /// Like `apply`; edits with the same `drag` number in a row are one undo step.
+    fn apply_drag(&self, dir: &Path, cmd: Command, drag: Option<u64>) -> Result<Change, String>;
+    /// Sets the model of an `ai` block as one undo step, in the draft.
+    fn assign_model(&self, dir: &Path, block: &str, model: &str) -> Result<(), String>;
+    /// The workflow folders this chat has a draft of that is not merged yet.
+    fn drafts(&self) -> Vec<PathBuf>;
     /// Undo in the draft only; the live history is the user's (J14).
     fn undo(&self, dir: &Path) -> Result<bool, String>;
     fn redo(&self, dir: &Path) -> Result<bool, String>;
@@ -256,6 +265,32 @@ impl ChatFlow {
             .collect()
     }
 
+    /// Runs `f` on the draft of `dir`; the first edit makes the draft, kept only if `f` works.
+    fn edit<T>(
+        &self,
+        dir: &Path,
+        f: impl FnOnce(&mut Draft) -> Result<T, CommandError>,
+    ) -> Result<T, String> {
+        let mut drafts = lock(&self.drafts);
+        if let Some(d) = drafts.iter_mut().find(|d| d.workflow_dir() == dir) {
+            return f(d).map_err(|e| e.to_string());
+        }
+        let base = self.hub.live(dir).map_err(|e| e.to_string())?;
+        let name = lock(&self.chat_name).clone();
+        let path = self.next_path(&drafts);
+        let mut d = Draft::new(
+            path,
+            dir.to_owned(),
+            base,
+            &name,
+            self.hub.ctx().clone(),
+            self.hub.types().clone(),
+        );
+        let done = f(&mut d).map_err(|e| e.to_string())?;
+        drafts.push(d);
+        Ok(done)
+    }
+
     fn next_path(&self, drafts: &[Draft]) -> PathBuf {
         let taken = |p: &PathBuf| drafts.iter().any(|d| d.path() == p);
         let first = self.session_dir.join("draft.json");
@@ -277,25 +312,20 @@ impl FlowAccess for ChatFlow {
         self.hub.live(dir).map_err(|e| e.to_string())
     }
 
-    fn apply(&self, dir: &Path, cmd: Command) -> Result<(), String> {
-        let mut drafts = lock(&self.drafts);
-        if let Some(d) = drafts.iter_mut().find(|d| d.workflow_dir() == dir) {
-            return d.apply(cmd).map(drop).map_err(|e| e.to_string());
-        }
-        let base = self.hub.live(dir).map_err(|e| e.to_string())?;
-        let name = lock(&self.chat_name).clone();
-        let path = self.next_path(&drafts);
-        let mut d = Draft::new(
-            path,
-            dir.to_owned(),
-            base,
-            &name,
-            self.hub.ctx().clone(),
-            self.hub.types().clone(),
-        );
-        d.apply(cmd).map_err(|e| e.to_string())?;
-        drafts.push(d);
-        Ok(())
+    fn apply_drag(&self, dir: &Path, cmd: Command, drag: Option<u64>) -> Result<Change, String> {
+        self.edit(dir, |d| match drag {
+            Some(n) => d.apply_drag(cmd, n),
+            None => d.apply(cmd),
+        })
+    }
+
+    fn assign_model(&self, dir: &Path, block: &str, model: &str) -> Result<(), String> {
+        self.edit(dir, |d| d.assign_model(block, model))
+    }
+
+    fn drafts(&self) -> Vec<PathBuf> {
+        let drafts = lock(&self.drafts);
+        drafts.iter().map(|d| d.workflow_dir().to_owned()).collect()
     }
 
     fn undo(&self, dir: &Path) -> Result<bool, String> {

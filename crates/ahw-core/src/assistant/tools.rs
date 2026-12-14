@@ -9,16 +9,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
+use super::hub::FlowAccess;
+use super::merge::Merged;
 use super::{ALWAYS_ASK, AssistantSettings, Level};
 use crate::actions::Actor;
 use crate::ai::models::{ModelDef, Models};
 use crate::ai::provider::ToolSpec;
 use crate::ai::tool::{self, ToolLevel};
-use crate::command::{self, Command, CommandError, Editor, KeySource};
+use crate::change::Change;
+use crate::command::{self, Command, Editor, KeySource};
 use crate::context::Context;
 use crate::engine::Engine;
 use crate::host::{self, Status};
-use crate::model::Position;
+use crate::model::{Position, Workflow};
 use crate::plugins::PluginManager;
 use crate::retention::{self, Remover};
 use crate::{catalog, files, secrets};
@@ -283,6 +286,7 @@ pub struct Tools {
     env: Env,
     plugins: Option<Arc<PluginManager>>,
     remover: Option<Arc<dyn Remover + Send + Sync>>,
+    flow: Option<Arc<dyn FlowAccess>>,
 }
 
 /// `(name, description, default level)` of every built-in tool, for the settings page.
@@ -302,7 +306,16 @@ impl Tools {
             env: Arc::new(|n| std::env::var(n).ok()),
             plugins: None,
             remover: None,
+            flow: None,
         }
+    }
+
+    /// One chat's way into the workflows (G5d2 J8): the flow tools edit and read the draft of
+    /// that chat, and the tools that act on the live workflow merge the draft first. Without
+    /// it they use the editor of the `Host`, as in d1.
+    pub fn with_flow(mut self, flow: Arc<dyn FlowAccess>) -> Self {
+        self.flow = Some(flow);
+        self
     }
 
     /// Where key variables are read (the process environment by default).
@@ -479,7 +492,7 @@ impl Tools {
         let Some(name) = args.get("workflow").and_then(Value::as_str) else {
             return Ok(false);
         };
-        let wf = catalog::open(&self.wf_dir(name)?).map_err(|e| e.to_string())?;
+        let wf = self.flow_workflow(&self.wf_dir(name)?)?;
         Ok(wf.blocks.iter().any(|b| b.kind == "ai"))
     }
 
@@ -526,24 +539,31 @@ impl Tools {
             "key_status" => self.key_status(text("model")?),
             "open_workflow" => {
                 let wf = text("workflow")?;
-                self.wf_dir(wf)?;
+                let dir = self.wf_dir(wf)?;
+                // The draft of another workflow is merged before the target changes.
+                let kept = self.merge_other_drafts(&dir);
                 self.host.open_workflow(wf)?;
-                Ok(json!({ "opened": wf }))
+                let mut out = json!({ "opened": wf });
+                if !kept.is_empty() {
+                    out["draft_kept"] = json!(kept);
+                }
+                Ok(out)
             }
             "run" => {
                 let wf = text("workflow")?;
-                self.wf_dir(wf)?;
+                let merged = self.merge_first(wf)?;
                 self.host.engine(wf)?.start().map_err(|e| e.to_string())?;
-                Ok(json!({ "running": wf }))
+                Ok(with_merged(json!({ "running": wf }), merged))
             }
             "step" => {
                 let wf = text("workflow")?;
-                self.wf_dir(wf)?;
+                let merged = self.merge_first(wf)?;
                 let blocks = self.host.engine(wf)?.step().map_err(|e| e.to_string())?;
-                Ok(json!({ "blocks_run": blocks }))
+                Ok(with_merged(json!({ "blocks_run": blocks }), merged))
             }
             "pause_block" | "resume_block" => {
                 let (wf, block) = (text("workflow")?, text("block")?);
+                let merged = self.merge_first(wf)?;
                 self.check_block(wf, block)?;
                 let host = self.host.engine(wf)?;
                 let done = if name == "pause_block" {
@@ -552,17 +572,21 @@ impl Tools {
                     host.resume(block)
                 };
                 done.map_err(|e| e.to_string())?;
-                Ok(json!({ "block": block, "paused": name == "pause_block" }))
+                Ok(with_merged(
+                    json!({ "block": block, "paused": name == "pause_block" }),
+                    merged,
+                ))
             }
             "create_job" => {
                 let (wf, block) = (text("workflow")?, text("block")?);
+                let merged = self.merge_first(wf)?;
                 self.check_block(wf, block)?;
                 let jobs = self
                     .host
                     .engine(wf)?
                     .trigger(block, args.get("text").and_then(Value::as_str), &[])
                     .map_err(|e| e.to_string())?;
-                Ok(json!({ "jobs": jobs }))
+                Ok(with_merged(json!({ "jobs": jobs }), merged))
             }
             "purge" => {
                 let days = args
@@ -664,8 +688,9 @@ impl Tools {
         }
     }
 
-    /// The tools that edit a workflow: each runs on the app's `Editor` as the assistant, so
-    /// it is one line of `actions.jsonl` and one step of the shared undo history.
+    /// The tools that edit a workflow: each runs as the assistant, on the chat's draft when the
+    /// tools have a `FlowAccess`, else on the app's `Editor` (one line of `actions.jsonl` and
+    /// one step of the shared undo history).
     fn edit_flow(&self, name: &str, args: &Value) -> Result<Value, String> {
         let text = |key: &str| {
             args.get(key)
@@ -678,39 +703,41 @@ impl Tools {
                 .ok_or_else(|| format!("công cụ `{name}`: thiếu đối số `{key}` (số)"))
         };
         let wf = text("workflow")?;
-        self.wf_dir(wf)?;
-        let editor = self.host.editor(wf)?;
-        let mut guard = editor.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut ed = guard.as_actor(Actor::Assistant);
-        let e = |e: CommandError| e.to_string();
+        let dir = self.wf_dir(wf)?;
+        let (editor, mut guard);
+        let mut ed = match &self.flow {
+            Some(flow) => Surface::Draft(flow.as_ref(), &dir),
+            None => {
+                editor = self.host.editor(wf)?;
+                guard = editor.lock().unwrap_or_else(PoisonError::into_inner);
+                Surface::Live(guard.as_actor(Actor::Assistant))
+            }
+        };
         let mut out = json!({});
         match name {
             "add_block" => {
                 let position = Position {
-                    x: (ed.workflow().blocks.iter())
+                    x: (ed.workflow()?.blocks.iter())
                         .map(|b| b.position.x + NEXT_BLOCK_DX)
                         .fold(0.0, f64::max),
                     y: 0.0,
                 };
                 let kind = text("kind")?.to_owned();
                 let group = GROUP.fetch_add(1, Ordering::Relaxed);
-                let change = ed
-                    .apply_drag(Command::AddBlock { kind, position }, group)
-                    .map_err(e)?;
+                let change = ed.apply_drag(Command::AddBlock { kind, position }, group)?;
                 let crate::change::Edit::AddBlock { block, .. } = change.forward else {
                     return Err("không thêm được khối".to_owned());
                 };
                 // The title is part of the same step, not a second one to undo.
                 if let Some(title) = args.get("title").and_then(Value::as_str) {
                     let (id, title) = (block.id.clone(), title.to_owned());
-                    ed.apply_drag(Command::RenameBlock { id, title }, group)
-                        .map_err(e)?;
+                    ed.apply_drag(Command::RenameBlock { id, title }, group)?;
                 }
                 out["block"] = json!(block.id);
             }
             "remove_block" => {
                 let id = text("block")?.to_owned();
-                ed.apply(Command::RemoveBlock { id }).map_err(e)?;
+                ed.apply(Command::RemoveBlock { id })?;
             }
             "move_block" => {
                 let (id, position) = (
@@ -720,11 +747,11 @@ impl Tools {
                         y: num("y")?,
                     },
                 );
-                ed.apply(Command::MoveBlock { id, position }).map_err(e)?;
+                ed.apply(Command::MoveBlock { id, position })?;
             }
             "rename_block" => {
                 let (id, title) = (text("block")?.to_owned(), text("title")?.to_owned());
-                ed.apply(Command::RenameBlock { id, title }).map_err(e)?;
+                ed.apply(Command::RenameBlock { id, title })?;
             }
             "connect" | "disconnect" => {
                 let (from, to) = (text("from")?.to_owned(), text("to")?.to_owned());
@@ -733,33 +760,73 @@ impl Tools {
                 } else {
                     Command::Disconnect { from, to }
                 };
-                ed.apply(cmd).map_err(e)?;
+                ed.apply(cmd)?;
             }
             "set_block_config" => {
                 let id = text("block")?;
                 let given = (args.get("config").and_then(Value::as_object))
                     .ok_or("công cụ `set_block_config`: `config` phải là một object")?;
-                let block = (ed.workflow().blocks.iter().find(|b| b.id == id))
+                let now = ed.workflow()?;
+                let block = (now.blocks.iter().find(|b| b.id == id))
                     .ok_or_else(|| format!("workflow `{wf}` không có khối `{id}`"))?;
                 // shortcut: keys only add or replace, none is removed; give a key `null` to clear it.
                 let mut config = block.config.as_object().cloned().unwrap_or_default();
                 config.extend(given.clone());
                 let (id, config) = (id.to_owned(), Value::Object(config));
-                ed.apply(Command::SetBlockConfig { id, config })
-                    .map_err(e)?;
+                ed.apply(Command::SetBlockConfig { id, config })?;
             }
             "assign_model" => {
                 let model = text("model")?;
                 if !self.models()?.iter().any(|m| m.id == model) {
                     return Err(format!("không có model `{model}`"));
                 }
-                ed.assign_model(text("block")?, model).map_err(e)?;
+                ed.assign_model(text("block")?, model)?;
             }
-            "undo" => out["undone"] = json!(ed.undo().map_err(e)?),
-            _ => out["redone"] = json!(ed.redo().map_err(e)?),
+            "undo" => out["undone"] = json!(ed.undo()?),
+            _ => out["redone"] = json!(ed.redo()?),
         }
-        out["revision"] = json!(ed.workflow().revision);
+        out["revision"] = json!(ed.workflow()?.revision);
         Ok(out)
+    }
+
+    /// The workflow in `dir` as this chat sees it: its draft, or the live one.
+    fn flow_workflow(&self, dir: &Path) -> Result<Workflow, String> {
+        match &self.flow {
+            Some(flow) => flow.workflow(dir),
+            None => catalog::open(dir).map_err(|e| e.to_string()),
+        }
+    }
+
+    /// Before a tool acts on the live workflow `wf`: merges the chat's draft of it. A merge
+    /// that is blocked stops the tool, and the draft stays.
+    fn merge_first(&self, wf: &str) -> Result<Option<Merged>, String> {
+        let dir = self.wf_dir(wf)?;
+        let Some(flow) = &self.flow else {
+            return Ok(None);
+        };
+        flow.merge_now(&dir)
+            .map_err(|b| format!("chưa làm được vì chưa gộp được bản nháp: {}", b.reason))
+    }
+
+    /// The target changes to `dir`: the drafts of other workflows are merged. Returns why each
+    /// one that could not be merged waits.
+    fn merge_other_drafts(&self, dir: &Path) -> Vec<String> {
+        let Some(flow) = &self.flow else {
+            return Vec::new();
+        };
+        let name = |d: &Path| {
+            d.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        };
+        (flow.drafts().into_iter())
+            .filter(|d| d != dir)
+            .filter_map(|d| {
+                let b = flow.merge_now(&d).err()?;
+                Some(format!("{}: {}", name(&d), b.reason))
+            })
+            .collect()
     }
 
     fn check_block(&self, workflow: &str, block: &str) -> Result<(), String> {
@@ -784,14 +851,14 @@ impl Tools {
     }
 
     fn get_workflow(&self, name: &str) -> Result<Value, String> {
-        let wf = catalog::open(&self.wf_dir(name)?).map_err(|e| e.to_string())?;
+        let wf = self.flow_workflow(&self.wf_dir(name)?)?;
         serde_json::to_value(wf).map_err(|e| e.to_string())
     }
 
     fn get_status(&self, name: &str) -> Result<Value, String> {
         let dir = self.wf_dir(name)?;
         let engine = Engine::new(&dir, self.ctx.clone()).map_err(|e| e.to_string())?;
-        let wf = catalog::open(&dir).map_err(|e| e.to_string())?;
+        let wf = self.flow_workflow(&dir)?;
         let blocks = wf
             .blocks
             .iter()
@@ -934,6 +1001,67 @@ impl Tools {
         };
         Ok(json!({ "source": source, "variable": var, "stored": status.stored }))
     }
+}
+
+/// Where the flow tools make their edits: the chat's draft, or the editor the app holds.
+enum Surface<'a> {
+    Draft(&'a dyn FlowAccess, &'a Path),
+    Live(command::AsActor<'a>),
+}
+
+impl Surface<'_> {
+    fn workflow(&self) -> Result<Workflow, String> {
+        match self {
+            Self::Draft(flow, dir) => flow.workflow(dir),
+            Self::Live(ed) => Ok(ed.workflow().clone()),
+        }
+    }
+
+    fn apply(&mut self, cmd: Command) -> Result<(), String> {
+        match self {
+            Self::Draft(flow, dir) => flow.apply(dir, cmd),
+            Self::Live(ed) => ed.apply(cmd).map(drop).map_err(|e| e.to_string()),
+        }
+    }
+
+    fn apply_drag(&mut self, cmd: Command, group: u64) -> Result<Change, String> {
+        match self {
+            Self::Draft(flow, dir) => flow.apply_drag(dir, cmd, Some(group)),
+            Self::Live(ed) => ed.apply_drag(cmd, group).map_err(|e| e.to_string()),
+        }
+    }
+
+    fn assign_model(&mut self, block: &str, model: &str) -> Result<(), String> {
+        match self {
+            Self::Draft(flow, dir) => flow.assign_model(dir, block, model),
+            Self::Live(ed) => ed.assign_model(block, model).map_err(|e| e.to_string()),
+        }
+    }
+
+    fn undo(&mut self) -> Result<bool, String> {
+        match self {
+            Self::Draft(flow, dir) => flow.undo(dir),
+            Self::Live(ed) => ed.undo().map_err(|e| e.to_string()),
+        }
+    }
+
+    fn redo(&mut self) -> Result<bool, String> {
+        match self {
+            Self::Draft(flow, dir) => flow.redo(dir),
+            Self::Live(ed) => ed.redo().map_err(|e| e.to_string()),
+        }
+    }
+}
+
+/// `out` plus what the merge of the chat's draft did, so the model knows its blocks moved.
+fn with_merged(mut out: Value, merged: Option<Merged>) -> Value {
+    if let Some(m) = merged {
+        let renamed: Vec<String> = (m.renamed.iter())
+            .map(|(old, new)| format!("{old} -> {new}"))
+            .collect();
+        out["merged"] = json!({ "changes": m.n_changes, "renamed": renamed });
+    }
+    out
 }
 
 /// Lets the plugin manager delete a plugin's keys through the key store.
