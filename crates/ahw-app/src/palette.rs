@@ -1,12 +1,17 @@
 //! Block palette: the registered block types grouped by role, dragged onto the canvas with
 //! pointer events (G2 V21). Also loads `plugins/` at startup.
 
+#[cfg(test)]
 use std::path::Path;
 
 use ahw_core::command::Command;
-use ahw_core::context::{Context, Registration};
+use ahw_core::context::Context;
+#[cfg(test)]
+use ahw_core::context::Registration;
 use ahw_core::model::Position;
-use ahw_core::{plugin, registry};
+#[cfg(test)]
+use ahw_core::plugin;
+use ahw_core::registry;
 use dioxus::prelude::*;
 
 use crate::canvas::geometry::{Point, View, snap};
@@ -80,6 +85,8 @@ pub struct PluginErrors(pub Vec<String>);
 
 /// Registers every `<dir>/<name>/plugin.toml` on its own, so one broken plugin hides only
 /// itself. Returns the registrations to keep alive and one message per failed plugin.
+/// Only the tests use it now: the app loads through `PluginManager` (G5b P6).
+#[cfg(test)]
 pub fn load_plugins(ctx: &Context, dir: &Path) -> (Vec<Registration>, Vec<String>) {
     let Ok(read) = std::fs::read_dir(dir) else {
         return (Vec::new(), Vec::new());

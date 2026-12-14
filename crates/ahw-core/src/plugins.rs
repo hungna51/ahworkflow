@@ -197,6 +197,27 @@ impl PluginManager {
     /// Unpacks a `.zip` (the plugin at its root or in one folder) and installs it as [`Self::install_dir`] does.
     /// Refuses a zip with a path that leaves the folder, over [`MAX_ZIP_ENTRIES`] entries or [`MAX_ZIP_BYTES`] unpacked.
     pub fn install_zip(&self, file: &Path) -> Result<String, InstallError> {
+        self.with_unpacked(file, |root, name| self.install_from(root, name))
+    }
+
+    /// What installing the folder `src` would add, without installing it: the same checks as
+    /// [`Self::install_dir`] (name, clash, parse). The id is the folder it would get.
+    pub fn preview_dir(&self, src: &Path) -> Result<PluginInfo, InstallError> {
+        self.preview_from(src, &folder(src))
+    }
+
+    /// [`Self::preview_dir`] for a `.zip`; it is unpacked to a scratch folder that is deleted again.
+    pub fn preview_zip(&self, file: &Path) -> Result<PluginInfo, InstallError> {
+        self.with_unpacked(file, |root, name| self.preview_from(root, name))
+    }
+
+    /// Unpacks `file` to a scratch folder, runs `then` on the plugin in it and the name it would
+    /// get, and deletes the scratch folder.
+    fn with_unpacked<T>(
+        &self,
+        file: &Path,
+        then: impl FnOnce(&Path, &str) -> Result<T, InstallError>,
+    ) -> Result<T, InstallError> {
         let stem = file
             .file_stem()
             .unwrap_or_default()
@@ -204,9 +225,39 @@ impl PluginManager {
             .into_owned();
         let name = dest_name(&stem)?;
         let work = self.scratch(&format!("{name}.zip"));
-        let result = unpack(file, &work).and_then(|root| self.install_from(&root, &name));
+        let result = unpack(file, &work).and_then(|root| then(&root, &name));
         let _ = fs::remove_dir_all(&work);
         result
+    }
+
+    fn preview_from(&self, src: &Path, folder_name: &str) -> Result<PluginInfo, InstallError> {
+        let name = dest_name(folder_name)?;
+        if self.plugins_dir.join(&name).exists() {
+            return Err(InstallError::Exists(name));
+        }
+        if !src.join("plugin.toml").is_file() {
+            return Err(InstallError::NoManifest(src.display().to_string()));
+        }
+        let mut info = self.try_load(src)?;
+        info.id = name;
+        Ok(info)
+    }
+
+    /// What plugin `id` declares, on or off.
+    pub fn info(&self, id: &str) -> Option<PluginInfo> {
+        let inner = self.lock();
+        let e = inner.entries.iter().find(|e| e.info.id == id)?;
+        Some(e.info.clone())
+    }
+
+    /// What every plugin that loaded declares, by id.
+    pub fn infos(&self) -> Vec<PluginInfo> {
+        self.lock().entries.iter().map(|e| e.info.clone()).collect()
+    }
+
+    /// The folder of plugin `id`, where its `settings.json` lives.
+    pub fn plugin_dir(&self, id: &str) -> PathBuf {
+        self.plugins_dir.join(id)
     }
 
     fn scratch(&self, name: &str) -> PathBuf {
@@ -225,7 +276,7 @@ impl PluginManager {
         let tmp = self.scratch(&name);
         let _ = fs::remove_dir_all(&tmp);
         copy_dir(src, &tmp)?;
-        let tried = self.try_load(&tmp).and_then(|()| {
+        let tried = self.try_load(&tmp).and_then(|_| {
             fs::create_dir_all(&self.plugins_dir)?;
             fs::rename(&tmp, &dest)?;
             Ok(())
@@ -255,7 +306,7 @@ impl PluginManager {
     }
 
     /// Loads `dir` and drops it again, to see whether it parses and fits beside the others.
-    fn try_load(&self, dir: &Path) -> Result<(), InstallError> {
+    fn try_load(&self, dir: &Path) -> Result<PluginInfo, InstallError> {
         let loaded = plugin::load_info(&self.ctx, dir).map_err(InstallError::Load)?;
         // A plugin that is switched off holds no registrations, so look at what it declares.
         let inner = self.lock();
@@ -272,7 +323,7 @@ impl PluginManager {
                 });
             }
         }
-        Ok(())
+        Ok(loaded.info)
     }
 
     /// How much of the workflows in `<data>/workflows` uses plugin `id`'s block types.
@@ -418,7 +469,7 @@ pub trait Keys {
 }
 
 /// Blocks of a plugin's types that the workflows use, and in which workflows.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Usage {
     pub blocks: usize,
     pub workflows: Vec<String>,

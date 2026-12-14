@@ -15,6 +15,7 @@ mod manual;
 mod model_cost;
 mod models_page;
 mod palette;
+mod plugins_page;
 mod run;
 mod settings;
 mod shell;
@@ -31,6 +32,7 @@ use std::time::{Duration, Instant};
 
 use ahw_core::context::Context;
 use ahw_core::host::Shutdown;
+use ahw_core::plugins::{PluginManager, Status as PluginStatus};
 use ahw_core::settings::{Settings, SettingsStore};
 use dioxus::desktop::tao::event::Event;
 use dioxus::desktop::{Config, WindowCloseBehaviour, WindowEvent, use_wry_event_handler};
@@ -133,11 +135,21 @@ fn main() {
     // Every command of this window, and the assistant's later, is written here.
     let _actions =
         ahw_core::actions::provide(&ctx, ahw_core::actions::ActionLog::open(&data_dir()));
-    let (_plugins, plugin_errors) = palette::load_plugins(&ctx, &data_dir().join("plugins"));
+    // Holds every plugin's registrations: it lives in the app context for the whole run.
+    let plugins = Arc::new(PluginManager::new(ctx.clone(), &data_dir()));
+    let plugin_errors = plugins
+        .list()
+        .into_iter()
+        .filter_map(|r| match r.status {
+            PluginStatus::Error(e) => Some(format!("{} {e}", strings::t("palette.plugin_error"))),
+            _ => None,
+        })
+        .collect();
     dioxus::LaunchBuilder::desktop()
         .with_cfg(desktop_config())
         .with_context(Arc::new(settings))
         .with_context(ctx)
+        .with_context(plugins)
         .with_context(palette::PluginErrors(plugin_errors))
         .with_context(focus)
         .launch(app);
@@ -230,6 +242,8 @@ fn app() -> Element {
     use_context_provider(|| {
         storage_page::Remove(std::sync::Arc::new(ahw_core::retention::TrashRemover))
     });
+    // Bumped when plugins are installed, removed or switched, so the pages that show them draw again.
+    use_context_provider(|| plugins_page::Rev(Signal::new(0)));
     use_context_provider(|| palette::Dragging(Signal::new(None)));
     let mut ui = use_context_provider(|| Signal::new(UiState::default()));
     let mut view = use_signal(View::default);
