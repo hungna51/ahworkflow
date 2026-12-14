@@ -2605,6 +2605,7 @@ mod tests {
             pan_x: 7.0,
             pan_y: 9.0,
             zoom: 2.0,
+            ..SavedView::default()
         };
         settings::save_view(dir.path(), &saved).unwrap();
 
@@ -4127,6 +4128,7 @@ mod tests {
                 pan_x: 0.0,
                 pan_y: 0.0,
                 zoom,
+                ..SavedView::default()
             };
             settings::save_view(dir.path(), &saved).unwrap();
         }
