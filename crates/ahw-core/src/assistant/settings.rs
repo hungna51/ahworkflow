@@ -50,6 +50,10 @@ pub struct AssistantSettings {
     /// `vi`, or `user` to answer in the language the user writes.
     pub language: String,
     pub bubble: bool,
+    /// Where the user dragged the bubble to (pixels from the window's top left); `None`: the
+    /// default corner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bubble_pos: Option<(i32, i32)>,
     pub max_steps: u32,
     pub skills: Vec<String>,
     /// Levels the user changed, by tool name.
@@ -62,6 +66,7 @@ impl Default for AssistantSettings {
             model: None,
             language: "vi".into(),
             bubble: true,
+            bubble_pos: None,
             max_steps: 15,
             skills: Vec::new(),
             levels: BTreeMap::new(),
