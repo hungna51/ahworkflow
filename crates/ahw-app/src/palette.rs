@@ -205,6 +205,8 @@ pub fn add_drawer(
 /// The drawer of the types registered in the app's [`Context`].
 #[component]
 pub fn AddDrawer(on_close: EventHandler<()>) -> Element {
+    // A plugin switched off leaves the list, and one switched on joins it.
+    let _ = try_use_context::<crate::plugins_page::Rev>().map(|r| (r.0)());
     let kinds = try_use_context::<Context>()
         .map(|ctx| registry::kinds(&ctx))
         .unwrap_or_default();
@@ -429,5 +431,27 @@ mod tests {
         let after = html(registry::kinds(&ctx));
         assert!(after.contains(Group::Ai.label()));
         assert!(groups(&after).contains(&("#7aaaff".to_owned(), vec!["ai".to_owned()])));
+    }
+    /// PL-24: the drawer lists the block types now registered, so a plugin switched off is gone
+    /// from it and comes back when switched on.
+    #[test]
+    fn pl24_the_drawer_has_no_block_of_a_switched_off_plugin() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("plugins").join("echo");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("plugin.toml"),
+            "[[block]]\nkind = \"stamp\"\ncommand = [\"stamp.exe\"]\n",
+        )
+        .unwrap();
+        let ctx = Context::new();
+        let _builtins = registry::register_builtins(&ctx).unwrap();
+        let manager = ahw_core::plugins::PluginManager::new(ctx.clone(), tmp.path());
+        assert!(drawer_html(registry::kinds(&ctx)).contains("stamp"));
+        manager.set_enabled("echo", false).unwrap();
+        let off = drawer_html(registry::kinds(&ctx));
+        assert!(!off.contains("stamp") && off.contains("process"), "{off}");
+        manager.set_enabled("echo", true).unwrap();
+        assert!(drawer_html(registry::kinds(&ctx)).contains("stamp"));
     }
 }

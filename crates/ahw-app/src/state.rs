@@ -20,6 +20,8 @@ pub enum View {
     #[default]
     Workflow,
     Settings,
+    /// A plugin's `[[tab]]` (G5b P7); which one is kept by the app, so this stays `Copy`.
+    Plugin,
 }
 
 impl View {
