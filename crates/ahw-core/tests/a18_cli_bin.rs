@@ -37,6 +37,7 @@ impl Home {
     fn ahw(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_ahw"))
             .env("AHW_DATA_DIR", self.path())
+            .env("AHW_SECRETS", "memory")
             .args(args)
             .output()
             .unwrap()
