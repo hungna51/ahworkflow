@@ -14,7 +14,7 @@ Mỗi việc một nhánh, một PR vào `staging`. Test mã `PL-..` ở `g5b-te
 - **P7.** Mục thanh trái và vùng tab của plugin, làm mới nóng, Inspector và ngăn Thêm khối với plugin tắt. Test PL-22 đến PL-24.
 
 ## Hoàn thiện
-- **P8.** `ahw plugin ...`, plugin mẫu `examples/plugins/don-mau/`, ghi `actions.jsonl` (sau G5a T5), bàn phím, CSS (`node tools/app-css/build.mjs`), chuỗi, hai theme, 1000 x 640 và 375 x 700, ảnh chụp app thật vào `converge.md`; bước 9 chạy tay theo `g5b-tests.md`. Test PL-25 đến PL-28.
+- **P8.** `ahw plugin ...`, plugin mẫu `plugins-mau/don-mau/`, ghi `actions.jsonl` (sau G5a T5), bàn phím, CSS (`node tools/app-css/build.mjs`), chuỗi, hai theme, 1000 x 640 và 375 x 700, ảnh chụp app thật vào `converge.md`; bước 9 chạy tay theo `g5b-tests.md`. Test PL-25 đến PL-28.
 
 ## Chia việc hai máy
 Phụ thuộc: P2 ← P1; P3 ← P2; P4 ← P1 và G5a T3; P5 ← P1; P6 ← P2, P3, P4 và G5a T4; P7 ← P2, P5; P8 ← tất cả và G5a T5.

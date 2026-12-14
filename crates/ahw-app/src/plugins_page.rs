@@ -3,14 +3,19 @@
 //! plugin that declares `[[setting]]`, drawn from those declarations. See
 //! `docs/specs/G5-khung-plugin-tro-ly/g5b-plan.md` sections 3 and 4.
 
+#[cfg(test)]
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ahw_core::command::{
+    install_plugin_as, remove_plugin_as, set_plugin_enabled_as, set_plugin_setting_as,
+};
 use ahw_core::context::Context;
+use ahw_core::engine::Actor;
 use ahw_core::plugin::{PluginInfo, SettingDecl, SettingKind};
 use ahw_core::plugin_settings;
-use ahw_core::plugins::{Keys, PluginManager, Row, Status, Usage};
+use ahw_core::plugins::{PluginManager, Row, Status, StoreKeys, Usage};
 use ahw_core::retention::Remover;
 use ahw_core::secrets::{self, SecretStore};
 use dioxus::prelude::*;
@@ -45,23 +50,13 @@ pub enum Step {
     },
 }
 
-/// Deletes plugin keys through the key store; with no store there is nothing to delete.
-struct StoreKeys(Option<Arc<dyn SecretStore>>);
-
-impl Keys for StoreKeys {
-    fn delete(&self, name: &str) -> io::Result<()> {
-        match &self.0 {
-            Some(s) => s.delete(name).map(drop).map_err(io::Error::other),
-            None => Ok(()),
-        }
-    }
-}
-
 /// The state of the Plugin page and what its buttons do.
 pub struct Plugins {
     manager: Option<Arc<PluginManager>>,
     remover: Option<Arc<dyn Remover + Send + Sync>>,
     store: Option<Arc<dyn SecretStore>>,
+    /// Where the commands write the action log; a bare context logs nothing.
+    ctx: Context,
     pub path: String,
     pub step: Step,
     pub notice: Option<String>,
@@ -78,11 +73,18 @@ impl Plugins {
             manager,
             remover,
             store,
+            ctx: Context::new(),
             path: String::new(),
             step: Step::Idle,
             notice: None,
             error: None,
         }
+    }
+
+    /// Runs the buttons as the user and writes each to the action log of `ctx`.
+    pub fn audited(mut self, ctx: Context) -> Self {
+        self.ctx = ctx;
+        self
     }
 
     pub fn rows(&self) -> Vec<Row> {
@@ -145,12 +147,7 @@ impl Plugins {
         match step {
             Step::Idle => false,
             Step::Install { from, .. } => {
-                let done = if is_zip(&from) {
-                    m.install_zip(&from)
-                } else {
-                    m.install_dir(&from)
-                };
-                match done {
+                match install_plugin_as(&self.ctx, Actor::User, &m, &from) {
                     Ok(id) => {
                         self.path.clear();
                         self.notice = Some(format!("{} {id}", t("plugins.installed")));
@@ -167,7 +164,8 @@ impl Plugins {
                     self.fail(t("storage.no_bin"));
                     return false;
                 };
-                match m.remove(&id, &*remover, &StoreKeys(self.store.clone())) {
+                let keys = StoreKeys(self.store.clone());
+                match remove_plugin_as(&self.ctx, Actor::User, &m, &*remover, &keys, &id) {
                     Ok(_) => {
                         self.notice = Some(format!("{} {id}", t("plugins.removed")));
                         true
@@ -184,7 +182,9 @@ impl Plugins {
     pub fn toggle(&mut self, id: &str, on: bool) {
         (self.notice, self.error) = (None, None);
         let done = match &self.manager {
-            Some(m) => m.set_enabled(id, on).map_err(|e| e.to_string()),
+            Some(m) => {
+                set_plugin_enabled_as(&self.ctx, Actor::User, m, id, on).map_err(|e| e.to_string())
+            }
             None => Err(t("plugins.no_manager").to_owned()),
         };
         if let Err(e) = done {
@@ -204,7 +204,8 @@ pub fn PluginsPage() -> Element {
     let rev = try_use_context::<Rev>();
     let manager = try_use_context::<Arc<PluginManager>>();
     let remover = try_use_context::<Remove>().map(|r| r.0);
-    let mut state = use_signal(|| Plugins::new(manager, remover, secrets::store(&ctx)));
+    let mut state =
+        use_signal(|| Plugins::new(manager, remover, secrets::store(&ctx)).audited(ctx.clone()));
     // Another page changed the plugins: draw the list again.
     let _ = rev.map(|r| (r.0)());
     let changed = move |yes: bool| {
@@ -475,6 +476,18 @@ pub fn save(
     key: &str,
     raw: Raw,
 ) -> Result<Option<Prev>, String> {
+    save_as(&Context::new(), manager, store, id, key, raw)
+}
+
+/// [`save`], written to the action log of `ctx` as the user.
+pub fn save_as(
+    ctx: &Context,
+    manager: &PluginManager,
+    store: Option<&dyn SecretStore>,
+    id: &str,
+    key: &str,
+    raw: Raw,
+) -> Result<Option<Prev>, String> {
     let info = manager
         .info(id)
         .ok_or_else(|| t("plugins.gone").to_owned())?;
@@ -488,7 +501,7 @@ pub fn save(
     let before = (decl.kind != SettingKind::Secret)
         .then(|| shown(decl, &plugin_settings::load_values(&dir, &info.settings)))
         .flatten();
-    plugin_settings::save_value(&dir, &info.settings, key, &value, store)?;
+    set_plugin_setting_as(ctx, Actor::User, manager, store, id, key, &value)?;
     Ok(before.map(|value| Prev {
         plugin: id.to_owned(),
         key: key.to_owned(),
@@ -561,7 +574,7 @@ pub fn PluginSettingsPage(id: String) -> Element {
             epoch,
             error: error(),
             on_input: move |(key, raw): (String, Raw)| {
-                match save(&m, store.as_deref(), &id, &key, raw) {
+                match save_as(&ctx, &m, store.as_deref(), &id, &key, raw) {
                     Ok(prev) => {
                         error.set(None);
                         if let (Some(prev), Some(mut s)) = (prev, stack) {

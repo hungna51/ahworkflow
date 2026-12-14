@@ -9,12 +9,13 @@ use ahw_core::actions::{self, ActionLog, Filter};
 use ahw_core::ai::models::{self, ModelDef, ModelKind, Models};
 use ahw_core::ai::{limits, skill};
 use ahw_core::command::{
-    Editor, KeySource, add_model_as, delete_key_as, key_status, list_models, purge_as,
-    remove_model_and_key_as, set_key_as,
+    Editor, KeySource, add_model_as, delete_key_as, install_plugin_as, key_status, list_models,
+    purge_as, remove_model_and_key_as, remove_plugin_as, set_key_as, set_plugin_enabled_as,
 };
 use ahw_core::context::{Context, Registration};
 use ahw_core::engine::{Actor, Engine, EngineError};
 use ahw_core::model::Workflow;
+use ahw_core::plugins::{PluginManager, Status as PluginStatus, StoreKeys};
 use ahw_core::types::PortTypes;
 use ahw_core::{plugin, registry};
 
@@ -42,7 +43,12 @@ const USAGE: &str = "usage:
   ahw actions [user|assistant]     (the action log, newest first)
   ahw assistant ask <text> [--model <id>]   (one chat turn; tools that ask first are refused)
   ahw assistant cost               (tokens and USD of all assistant chats)
-(models live in $AHW_DATA_DIR, default <home>/AHWorkflow: models.json and workflows/)";
+  ahw plugin list
+  ahw plugin install <folder|file.zip>     (lists the programs the plugin will run)
+  ahw plugin remove <id> [--yes]           (without --yes it only says what is used)
+  ahw plugin enable <id>
+  ahw plugin disable <id>
+(models live in $AHW_DATA_DIR, default <home>/AHWorkflow: models.json, plugins/ and workflows/)";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -181,6 +187,73 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
             } else {
                 Actor::Assistant
             }))
+        }
+        [cmd, sub, rest @ ..] if cmd == "plugin" => return plugin(sub, rest),
+        _ => return None,
+    })
+}
+
+/// `ahw plugin ...`: the same commands the Plugin page runs, as the user. `None`: not understood.
+fn plugin(sub: &str, rest: &[String]) -> Option<Result<(), String>> {
+    let data = data_dir();
+    let ctx = Context::new();
+    // The built-in kinds first, so a plugin that clashes with one is refused as in the app.
+    let _builtins = registry::register_builtins(&ctx);
+    let _approval = registry::register_approval(&ctx);
+    let _ai = registry::register_ai(&ctx);
+    let _secrets = ahw_core::secrets::provide(&ctx, ahw_core::secrets::default_store());
+    let _log = actions::provide(&ctx, ActionLog::open(&data));
+    let manager = PluginManager::new(ctx.clone(), &data);
+    Some(match (sub, rest) {
+        ("list", []) => {
+            for r in manager.list() {
+                let status = match &r.status {
+                    PluginStatus::Enabled => "on".to_owned(),
+                    PluginStatus::Disabled => "off".to_owned(),
+                    PluginStatus::Error(why) => format!("error: {}", why.replace('\n', " ")),
+                };
+                println!(
+                    "{}\t{}\t{}\t{status}\t{} blocks\t{} tools\t{} tabs",
+                    r.id, r.title, r.version, r.blocks, r.tools, r.tabs
+                );
+            }
+            Ok(())
+        }
+        ("install", [src]) => install_plugin_as(&ctx, Actor::User, &manager, Path::new(src))
+            .map(|id| {
+                println!("installed {id}");
+                for c in manager.info(&id).map(|i| i.commands).unwrap_or_default() {
+                    println!("runs\t{}\t{}\t{}", c.of, c.name, c.line);
+                }
+            })
+            .map_err(|e| e.to_string()),
+        ("remove", [id, flag @ ..]) if flag.iter().all(|a| a == "--yes") && flag.len() <= 1 => {
+            let usage = manager.usage(id);
+            println!(
+                "{} blocks in {} workflows use plugin {id}",
+                usage.blocks,
+                usage.workflows.len()
+            );
+            if flag.is_empty() {
+                println!("nothing was removed; add --yes to move it to the Recycle Bin");
+                return Some(Ok(()));
+            }
+            let keys = StoreKeys(ahw_core::secrets::store(&ctx));
+            remove_plugin_as(
+                &ctx,
+                Actor::User,
+                &manager,
+                &ahw_core::retention::TrashRemover,
+                &keys,
+                id,
+            )
+            .map(|_| println!("removed {id}"))
+            .map_err(|e| e.to_string())
+        }
+        ("enable" | "disable", [id]) => {
+            set_plugin_enabled_as(&ctx, Actor::User, &manager, id, sub == "enable")
+                .map(|()| println!("{sub}d {id}"))
+                .map_err(|e| e.to_string())
         }
         _ => return None,
     })

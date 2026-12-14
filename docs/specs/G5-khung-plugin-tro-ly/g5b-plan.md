@@ -13,7 +13,7 @@ Trạng thái: **các quyết định mở do AI chốt theo ủy quyền của 
 - **D7. Khóa bí mật của plugin** (`kind = "secret"` của `[[setting]]`) lưu ở kho khóa của G5a (`plugin:<tên>:<khóa>`), **không** ở `settings.json`. Truyền cho tiến trình plugin bằng biến môi trường của đúng tiến trình đó, không ghi ra nhật ký (che bằng `redact`).
 - **D8. Nạp lại nóng.** Một dịch vụ `PluginManager` giữ `Registration` của từng plugin; bật tắt, cài, gỡ chỉ thêm hoặc bỏ đăng ký của plugin đó, workflow đang mở không phải mở lại. Bảng khối và Inspector đọc `registry::kinds` mỗi lần vẽ, nên một tín hiệu `plugins_rev` trong app đủ để làm mới.
 - **D9. Khối của plugin đã tắt.** Engine đã xử lý loại khối chưa đăng ký bằng lỗi "unknown block type" của khối (job vào hàng đợi, khối tạm dừng, không mất job; `engine.rs` dòng 591, 833). G5b chỉ đổi **câu chữ**: nếu loại khối thuộc một plugin đang tắt thì lỗi nêu "plugin `<tên>` đã tắt" và Inspector hiện cùng câu đó kèm nút "Bật plugin". Không thêm trạng thái mới.
-- **D10. Plugin mẫu "don-mau"** ở `examples/plugins/don-mau/` có một khối, một công cụ, hai mục cài đặt, một `[[tab]]` (bảng đơn giả); dùng cho test và bước 9, không cài sẵn.
+- **D10. Plugin mẫu "don-mau"** ở `plugins-mau/don-mau/` (đổi từ `examples/plugins/don-mau/` với chấp thuận của PO trong chat, 2026-12-14: test khóa `v11_09` coi mọi thư mục con của `examples/` là workflow) có một khối, một công cụ, hai mục cài đặt, một `[[tab]]` (bảng đơn giả); dùng cho test và bước 9, không cài sẵn.
 
 ## 1. Cấu trúc mã
 
