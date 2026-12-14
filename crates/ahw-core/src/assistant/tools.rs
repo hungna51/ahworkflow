@@ -1,10 +1,11 @@
 //! The assistant's command tools (plan.md §2): the table with each tool's level, and the
-//! tools that read data or steer a run. Tools that edit a workflow, manage plugins or keys,
-//! or delete data are in the table (so their level is known) but run in later cards
-//! (D4 to D6): `call` says so. A tool calls the same commands as the interface (H2).
+//! tools that read data, steer a run, or edit a workflow (through the app's `Editor`, D5).
+//! Tools that manage plugins are in the table (so their level is known) but run in a later
+//! card (D6): `call` says so. A tool calls the same commands as the interface (H2).
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
@@ -13,10 +14,11 @@ use crate::actions::Actor;
 use crate::ai::models::{ModelDef, Models};
 use crate::ai::provider::ToolSpec;
 use crate::ai::tool::{self, ToolLevel};
-use crate::command::{self, KeySource};
+use crate::command::{self, Command, CommandError, Editor, KeySource};
 use crate::context::Context;
 use crate::engine::Engine;
 use crate::host::{self, Status};
+use crate::model::Position;
 use crate::plugins::PluginManager;
 use crate::retention::{self, Remover};
 use crate::{catalog, files, secrets};
@@ -27,7 +29,19 @@ pub trait Host: Send + Sync {
     /// one it already runs, so a run started by a tool shows on the canvas.
     fn engine(&self, workflow: &str) -> Result<Arc<host::Host>, String>;
     fn open_workflow(&self, workflow: &str) -> Result<(), String>;
+    /// The editor the app keeps open for `workflow`. Its history is the one the Undo button
+    /// uses, so what a tool edits through it can be undone there (H3).
+    fn editor(&self, workflow: &str) -> Result<Arc<Mutex<Editor>>, String> {
+        Err(format!("không sửa được workflow `{workflow}` ở đây"))
+    }
 }
+
+/// Where a new block goes: right of the rightmost block, past its width (228) and a gap.
+const NEXT_BLOCK_DX: f64 = 288.0;
+
+/// Drag numbers for edits that must be one undo step. The UI counts up from 1, so these
+/// start far above it.
+static GROUP: AtomicU64 = AtomicU64::new(1 << 62);
 
 /// A tool as the model sees it, with how much it may do unasked.
 #[derive(Debug, Clone, PartialEq)]
@@ -531,11 +545,113 @@ impl Tools {
                         .map_err(|e| e.to_string())?;
                 Ok(json!({ "deleted": had }))
             }
+            "add_block" | "remove_block" | "move_block" | "rename_block" | "connect"
+            | "disconnect" | "set_block_config" | "assign_model" | "undo" | "redo" => {
+                self.edit_flow(name, args)
+            }
             _ if TABLE.iter().any(|r| r.0 == name) => {
                 Err(format!("công cụ `{name}` chưa dùng được ở bản này"))
             }
             _ => Err(format!("không có công cụ `{name}`")),
         }
+    }
+
+    /// The tools that edit a workflow: each runs on the app's `Editor` as the assistant, so
+    /// it is one line of `actions.jsonl` and one step of the shared undo history.
+    fn edit_flow(&self, name: &str, args: &Value) -> Result<Value, String> {
+        let text = |key: &str| {
+            args.get(key)
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("công cụ `{name}`: thiếu đối số `{key}` (chuỗi)"))
+        };
+        let num = |key: &str| {
+            args.get(key)
+                .and_then(Value::as_f64)
+                .ok_or_else(|| format!("công cụ `{name}`: thiếu đối số `{key}` (số)"))
+        };
+        let wf = text("workflow")?;
+        self.wf_dir(wf)?;
+        let editor = self.host.editor(wf)?;
+        let mut guard = editor.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut ed = guard.as_actor(Actor::Assistant);
+        let e = |e: CommandError| e.to_string();
+        let mut out = json!({});
+        match name {
+            "add_block" => {
+                let position = Position {
+                    x: (ed.workflow().blocks.iter())
+                        .map(|b| b.position.x + NEXT_BLOCK_DX)
+                        .fold(0.0, f64::max),
+                    y: 0.0,
+                };
+                let kind = text("kind")?.to_owned();
+                let group = GROUP.fetch_add(1, Ordering::Relaxed);
+                let change = ed
+                    .apply_drag(Command::AddBlock { kind, position }, group)
+                    .map_err(e)?;
+                let crate::change::Edit::AddBlock { block, .. } = change.forward else {
+                    return Err("không thêm được khối".to_owned());
+                };
+                // The title is part of the same step, not a second one to undo.
+                if let Some(title) = args.get("title").and_then(Value::as_str) {
+                    let (id, title) = (block.id.clone(), title.to_owned());
+                    ed.apply_drag(Command::RenameBlock { id, title }, group)
+                        .map_err(e)?;
+                }
+                out["block"] = json!(block.id);
+            }
+            "remove_block" => {
+                let id = text("block")?.to_owned();
+                ed.apply(Command::RemoveBlock { id }).map_err(e)?;
+            }
+            "move_block" => {
+                let (id, position) = (
+                    text("block")?.to_owned(),
+                    Position {
+                        x: num("x")?,
+                        y: num("y")?,
+                    },
+                );
+                ed.apply(Command::MoveBlock { id, position }).map_err(e)?;
+            }
+            "rename_block" => {
+                let (id, title) = (text("block")?.to_owned(), text("title")?.to_owned());
+                ed.apply(Command::RenameBlock { id, title }).map_err(e)?;
+            }
+            "connect" | "disconnect" => {
+                let (from, to) = (text("from")?.to_owned(), text("to")?.to_owned());
+                let cmd = if name == "connect" {
+                    Command::Connect { from, to }
+                } else {
+                    Command::Disconnect { from, to }
+                };
+                ed.apply(cmd).map_err(e)?;
+            }
+            "set_block_config" => {
+                let id = text("block")?;
+                let given = (args.get("config").and_then(Value::as_object))
+                    .ok_or("công cụ `set_block_config`: `config` phải là một object")?;
+                let block = (ed.workflow().blocks.iter().find(|b| b.id == id))
+                    .ok_or_else(|| format!("workflow `{wf}` không có khối `{id}`"))?;
+                // shortcut: keys only add or replace, none is removed; give a key `null` to clear it.
+                let mut config = block.config.as_object().cloned().unwrap_or_default();
+                config.extend(given.clone());
+                let (id, config) = (id.to_owned(), Value::Object(config));
+                ed.apply(Command::SetBlockConfig { id, config })
+                    .map_err(e)?;
+            }
+            "assign_model" => {
+                let model = text("model")?;
+                if !self.models()?.iter().any(|m| m.id == model) {
+                    return Err(format!("không có model `{model}`"));
+                }
+                ed.assign_model(text("block")?, model).map_err(e)?;
+            }
+            "undo" => out["undone"] = json!(ed.undo().map_err(e)?),
+            _ => out["redone"] = json!(ed.redo().map_err(e)?),
+        }
+        out["revision"] = json!(ed.workflow().revision);
+        Ok(out)
     }
 
     fn check_block(&self, workflow: &str, block: &str) -> Result<(), String> {
