@@ -662,11 +662,13 @@ pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError
         })
     });
     let ports = |ps: Vec<PortDecl>| ps.into_iter().map(|p| Port::new(&p.name, &p.ty)).collect();
+    // A relative program, or a relative argument naming a file of the plugin folder (the script of
+    // `python script.py`), becomes its full path: a block runs in its job folder, not in this one.
     let local = |command: &mut Vec<String>| {
-        if let Some(program) = command.first_mut() {
-            let local = plugin_dir.join(&*program);
-            if Path::new(program).is_relative() && local.exists() {
-                *program = local.to_string_lossy().into_owned();
+        for (i, part) in command.iter_mut().enumerate() {
+            let local = plugin_dir.join(&*part);
+            if Path::new(part).is_relative() && (i == 0 && local.exists() || local.is_file()) {
+                *part = local.to_string_lossy().into_owned();
             }
         }
     };
