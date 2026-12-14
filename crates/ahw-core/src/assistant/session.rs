@@ -56,6 +56,19 @@ pub enum SessionEvent {
     },
     /// The user pressed Stop.
     Cancelled,
+    /// The chat up to event number `upto` (from 0, counting every line) in words, written
+    /// when the chat grew long (G5d2 plan.md J10). The lines before it stay in the file.
+    Summary {
+        upto: usize,
+        text: String,
+        tokens_in: u64,
+        tokens_out: u64,
+        cost: f64,
+    },
+    /// A line for the person reading the chat; never sent to the model.
+    SystemNote {
+        text: String,
+    },
 }
 
 /// One line of the file.
@@ -160,6 +173,12 @@ impl SessionLog {
             .collect()
     }
 
+    /// The newest summary and the messages after it, derived from the file.
+    pub fn compacted(&self) -> Result<(Option<String>, Vec<Message>), SessionError> {
+        let events: Vec<SessionEvent> = self.events()?.into_iter().map(|l| l.event).collect();
+        Ok(replay_compacted(&events))
+    }
+
     /// The history to send the model, derived from the file.
     pub fn history(&self) -> Result<Vec<Message>, SessionError> {
         let events: Vec<SessionEvent> = self.events()?.into_iter().map(|l| l.event).collect();
@@ -209,6 +228,19 @@ pub fn replay(events: &[SessionEvent]) -> Vec<Message> {
         }
     }
     out
+}
+
+/// The newest summary, and the messages of the events after the last one it covers. Without
+/// a summary this is [`replay`] of every event.
+pub fn replay_compacted(events: &[SessionEvent]) -> (Option<String>, Vec<Message>) {
+    let last = events.iter().enumerate().rev().find_map(|(i, e)| match e {
+        SessionEvent::Summary { upto, text, .. } => Some((i, *upto, text.clone())),
+        _ => None,
+    });
+    match last {
+        Some((_, upto, text)) => (Some(text), replay(events.get(upto + 1..).unwrap_or(&[]))),
+        None => (None, replay(events)),
+    }
 }
 
 /// A chat in the list.

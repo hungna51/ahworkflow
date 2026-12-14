@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::compact::{self, Compactor};
 use super::confirm::{Card, Confirmer, Outcome};
 use super::prompt::{self, ScreenContext};
 use super::session::{SessionError, SessionEvent as E, SessionLog};
@@ -61,6 +62,7 @@ pub struct Agent {
     log: SessionLog,
     redactor: Arc<Redactor>,
     confirmer: Option<Arc<Confirmer>>,
+    compact_timeout: Duration,
 }
 
 impl Agent {
@@ -83,6 +85,7 @@ impl Agent {
             log,
             redactor: Arc::default(),
             confirmer: None,
+            compact_timeout: CALL_TIMEOUT,
         }
     }
 
@@ -96,6 +99,12 @@ impl Agent {
     /// Who answers the cards of tools that ask first. Without one they are refused.
     pub fn with_confirmer(mut self, confirmer: Arc<Confirmer>) -> Self {
         self.confirmer = Some(confirmer);
+        self
+    }
+
+    /// How long the call that summarises a long chat may take.
+    pub fn with_compact_timeout(mut self, timeout: Duration) -> Self {
+        self.compact_timeout = timeout;
         self
     }
 
@@ -124,8 +133,22 @@ impl Agent {
         screen: Option<&ScreenContext>,
         cancel: &AtomicBool,
     ) -> Result<TurnOutcome, AgentError> {
-        let system = prompt::system(&self.data_dir, &self.settings).map_err(AgentError::Prompt)?;
-        let before = self.log.history()?.len();
+        // A long chat is summarised first; if that cannot be done it goes on in full.
+        Compactor {
+            log: &self.log,
+            def: &self.def,
+            provider: &self.provider,
+            limits: self.ctx.service::<Limits>("ai.limits"),
+            redactor: &self.redactor,
+            timeout: self.compact_timeout,
+        }
+        .run()?;
+        let (summary, before) = {
+            let (summary, messages) = self.log.compacted()?;
+            (summary, messages.len())
+        };
+        let system = prompt::system_with(&self.data_dir, &self.settings, summary.as_deref())
+            .map_err(AgentError::Prompt)?;
         self.log.append(&E::User {
             text: self.redactor.redact(text),
         })?;
@@ -147,7 +170,7 @@ impl Agent {
                 return Err(AgentError::Cancelled);
             }
             self.check_window(last_in)?;
-            let mut messages = self.log.history()?;
+            let mut messages = self.log.compacted()?.1;
             if let Some(c) = &context {
                 // Its own message, just before this turn's user message; never in the log's history.
                 messages.insert(before, c.clone());
@@ -187,18 +210,10 @@ impl Agent {
         Err(AgentError::MaxSteps(self.settings.max_steps))
     }
 
-    /// The input tokens of the last answer in the chat, from the log (0 for a new chat).
+    /// The input tokens of the last answer since the last summary, from the log.
     fn last_input_tokens(&self) -> Result<u64, AgentError> {
-        Ok(self
-            .log
-            .events()?
-            .iter()
-            .rev()
-            .find_map(|l| match l.event {
-                E::Assistant { tokens_in, .. } => Some(tokens_in),
-                _ => None,
-            })
-            .unwrap_or(0))
+        let events: Vec<_> = self.log.events()?.into_iter().map(|l| l.event).collect();
+        Ok(compact::last_input_tokens(&events))
     }
 
     fn check_window(&self, last_in: u64) -> Result<(), AgentError> {
