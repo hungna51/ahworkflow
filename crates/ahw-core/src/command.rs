@@ -102,6 +102,8 @@ pub struct Editor {
     actor: Actor,
     /// The drag whose first move was logged: its other moves add no line.
     drag_logged: Option<u64>,
+    /// A draft held in memory: no lock, no guard, no file, no event, no action-log line.
+    detached: bool,
 }
 
 impl Editor {
@@ -114,7 +116,39 @@ impl Editor {
             history: History::default(),
             actor: Actor::User,
             drag_logged: None,
+            detached: false,
         })
+    }
+
+    /// An editor on a copy of a workflow that never touches the disk: a draft. Commands,
+    /// `undo`, `redo` and `history` behave as in [`Editor::open`]. Whether a removed block
+    /// still has jobs, and whether another process runs the workflow, are checked when the
+    /// draft is merged into the real editor with [`Editor::commit_merged`].
+    pub fn detached(wf: Workflow, ctx: Context, types: PortTypes) -> Self {
+        Self {
+            wf,
+            dir: PathBuf::new(),
+            ctx,
+            types,
+            history: History::default(),
+            actor: Actor::User,
+            drag_logged: None,
+            detached: true,
+        }
+    }
+
+    /// Applies `edits` as ONE revision, one undo step and one event, with `label` shown for
+    /// the step. Nothing changes on any error. No `edits` is not a change: no revision.
+    pub fn commit_merged(&mut self, edits: Vec<Edit>, label: &str) -> Result<(), CommandError> {
+        if edits.is_empty() {
+            return Ok(());
+        }
+        let before = self.wf.revision;
+        let result = self
+            .commit(edits)
+            .map(|changes| self.history.record_labeled(changes, label));
+        self.note("merge_draft", label, before, &result);
+        result
     }
 
     /// The commands run through the returned handle are the `actor`'s; the editor goes
@@ -265,6 +299,9 @@ impl Editor {
         result: &Result<T, CommandError>,
     ) {
         self.drag_logged = None;
+        if self.detached {
+            return;
+        }
         let Some(log) = actions::log(&self.ctx) else {
             return;
         };
@@ -279,8 +316,11 @@ impl Editor {
 
     /// Applies `edits` as one revision: one write, one event.
     fn commit(&mut self, edits: Vec<Edit>) -> Result<Vec<Change>, CommandError> {
-        // Held until the write is done, so an engine cannot start mid-edit.
-        // An engine of this process already holds it and reloads the edit.
+        if self.detached {
+            let (next, changes) = self.applied(edits)?;
+            self.wf = next;
+            return Ok(changes);
+        }
         let _lock = match EngineLock::acquire(&self.dir) {
             Ok(lock) => Some(lock),
             Err(StoreError::Locked(_)) if EngineLock::running_here(&self.dir) => None,
@@ -290,14 +330,7 @@ impl Editor {
         if let Some((blocks, jobs)) = guard::check(&self.dir, &self.wf, &edits)? {
             return Err(CommandError::JobsPending { blocks, jobs });
         }
-        let mut next = self.wf.clone();
-        next.revision += 1;
-        let changes = (edits.into_iter())
-            .map(|e| Change::apply(&mut next, e))
-            .collect::<Result<Vec<_>, _>>()?;
-        if (changes.iter()).any(|c| matches!(c.forward, Edit::Connect { .. })) {
-            next.check_wires(&self.types)?;
-        }
+        let (next, changes) = self.applied(edits)?;
         let json = serde_json::to_vec_pretty(&next).map_err(io::Error::from)?;
         // Snapshot first: a job pinned to this revision must always find it.
         let snapshots = self.dir.join("state/revisions");
@@ -317,6 +350,19 @@ impl Editor {
         };
         self.ctx.emit(&Event::now("", "", kind));
         Ok(changes)
+    }
+
+    /// The workflow after `edits` as the next revision, and what changed; `self` is not touched.
+    fn applied(&self, edits: Vec<Edit>) -> Result<(Workflow, Vec<Change>), CommandError> {
+        let mut next = self.wf.clone();
+        next.revision += 1;
+        let changes = (edits.into_iter())
+            .map(|e| Change::apply(&mut next, e))
+            .collect::<Result<Vec<_>, _>>()?;
+        if (changes.iter()).any(|c| matches!(c.forward, Edit::Connect { .. })) {
+            next.check_wires(&self.types)?;
+        }
+        Ok((next, changes))
     }
 
     fn edit_for(&self, cmd: Command) -> Result<Edit, CommandError> {
@@ -393,7 +439,7 @@ impl Editor {
     fn new_id(&self, kind: &str) -> String {
         let taken = |id: &str| {
             self.wf.blocks.iter().any(|b| b.id == id)
-                || self.dir.join("workspaces").join(id).exists()
+                || (!self.detached && self.dir.join("workspaces").join(id).exists())
         };
         (1u64..)
             .map(|n| format!("{kind}-{n}"))

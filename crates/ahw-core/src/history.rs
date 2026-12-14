@@ -10,6 +10,8 @@ pub(crate) struct Step {
     /// Already in the order to apply: last edit's inverse first.
     pub(crate) inverse: Vec<Edit>,
     drag: Option<u64>,
+    /// Shown for a step that is not one command, such as a merged draft.
+    label: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -44,8 +46,27 @@ impl History {
                 forward,
                 inverse,
                 drag,
+                label: None,
             }),
         }
+    }
+
+    /// Records `changes` as one step with a `label`; it never joins a drag.
+    pub(crate) fn record_labeled(&mut self, changes: Vec<Change>, label: &str) {
+        self.record(changes, None);
+        if let Some(top) = self.undo.last_mut() {
+            top.label = Some(label.to_owned());
+        }
+    }
+
+    /// The label of the step `undo` would undo, if it has one.
+    pub fn undo_label(&self) -> Option<&str> {
+        self.undo.last()?.label.as_deref()
+    }
+
+    /// The label of the step `redo` would redo, if it has one.
+    pub fn redo_label(&self) -> Option<&str> {
+        self.redo.last()?.label.as_deref()
     }
 
     pub(crate) fn peek_undo(&self) -> Option<&Step> {
