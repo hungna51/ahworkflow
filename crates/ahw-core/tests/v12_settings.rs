@@ -113,11 +113,13 @@ fn v12_05_view_round_trip_without_revision() {
         pan_x: -120.5,
         pan_y: 40.0,
         zoom: 1.5,
+        ..View::default()
     };
     let vb = View {
         pan_x: 3.0,
         pan_y: -7.25,
         zoom: 0.5,
+        ..View::default()
     };
     save_view(&a, &va).unwrap();
     save_view(&b, &vb).unwrap();

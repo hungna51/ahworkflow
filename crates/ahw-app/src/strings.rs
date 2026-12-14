@@ -389,6 +389,10 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("inspector.delete", "Xóa khối"),
     ("inspector.label", "Chi tiết khối"),
     ("inspector.activity", "Hoạt động khối"),
+    ("dock.tabs", "Các khung của cột phải"),
+    ("dock.files", "Files"),
+    ("files.label", "Khung Files"),
+    ("files.soon", "Cây thư mục và xem nhanh file sẽ hiện ở đây."),
     (
         "inspector.empty",
         "Chọn một khối trên canvas để xem chi tiết",

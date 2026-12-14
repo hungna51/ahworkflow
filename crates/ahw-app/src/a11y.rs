@@ -355,7 +355,6 @@ mod tests {
         for fake in [
             "Model &amp; Chi phí",
             "Quản lý",
-            "Files",
             "data-role=\"bell\"",
             "assistant",
         ] {

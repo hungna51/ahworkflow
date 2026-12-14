@@ -149,14 +149,26 @@ impl SettingsStore {
     }
 }
 
-/// Pan and zoom of one workflow's canvas. Kept out of `workflow.json` so
-/// moving the view never creates a revision.
+/// The tab shown in the right column of a workflow's canvas (G5c). G5d adds the assistant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dock {
+    #[default]
+    Inspector,
+    Files,
+}
+
+/// Pan and zoom of one workflow's canvas, and its right column. Kept out of
+/// `workflow.json` so moving the view never creates a revision.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct View {
     pub pan_x: f64,
     pub pan_y: f64,
     pub zoom: f64,
+    pub dock: Dock,
+    /// The Files pane shows the tree and the preview side by side.
+    pub files_split: bool,
 }
 
 impl Default for View {
@@ -165,6 +177,8 @@ impl Default for View {
             pan_x: 0.0,
             pan_y: 0.0,
             zoom: 1.0,
+            dock: Dock::Inspector,
+            files_split: false,
         }
     }
 }

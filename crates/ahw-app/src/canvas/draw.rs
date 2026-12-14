@@ -1119,10 +1119,12 @@ fn saved_view(dir: &Path) -> View {
 }
 
 fn save_view(dir: &Path, v: View) {
+    // Keeps the right column's tab and split, saved in the same file.
     let saved = SavedView {
         pan_x: v.pan.x,
         pan_y: v.pan.y,
         zoom: v.zoom,
+        ..settings::load_view(dir).unwrap_or_default()
     };
     if let Err(e) = settings::save_view(dir, &saved) {
         // shortcut: printed only, until the notification bell (V33) can show it.
@@ -1560,6 +1562,11 @@ pub fn WorkflowCanvas(
             eprintln!("panels.json: {e}");
         }
     };
+    let mut dock = use_signal(|| crate::dock::saved_dock(&dir));
+    let pick_dock = move |d| {
+        dock.set(d);
+        crate::dock::save_dock(&path.read(), d);
+    };
     let history_ctx = ctx.clone();
     let step = use_callback(move |redo: bool| {
         let Some(ctx) = history_ctx.clone() else {
@@ -1929,6 +1936,8 @@ pub fn WorkflowCanvas(
                 on_delete: remove,
                 locked: !editable,
                 workflow: workflow_name,
+                tabs: rsx! { crate::dock::DockTabs { current: dock(), on_pick: pick_dock } },
+                other: crate::dock::pane(dock()),
             }
         }
     }
@@ -2596,6 +2605,7 @@ mod tests {
             pan_x: 7.0,
             pan_y: 9.0,
             zoom: 2.0,
+            ..SavedView::default()
         };
         settings::save_view(dir.path(), &saved).unwrap();
 
@@ -2625,6 +2635,24 @@ mod tests {
             },
         );
         assert_eq!(tags(&h, "canvas-error").len(), 1);
+    }
+
+    #[test]
+    fn fl12_moving_the_canvas_keeps_the_saved_tab_and_split() {
+        let dir = tempfile::tempdir().unwrap();
+        let saved = SavedView {
+            dock: settings::Dock::Files,
+            files_split: true,
+            ..SavedView::default()
+        };
+        settings::save_view(dir.path(), &saved).unwrap();
+
+        save_view(dir.path(), View::new(Point::new(4.0, -6.0), 1.5));
+
+        let read = settings::load_view(dir.path()).unwrap();
+        assert_eq!((read.pan_x, read.pan_y, read.zoom), (4.0, -6.0, 1.5));
+        assert_eq!(read.dock, settings::Dock::Files);
+        assert!(read.files_split);
     }
 
     #[component]
@@ -4118,6 +4146,7 @@ mod tests {
                 pan_x: 0.0,
                 pan_y: 0.0,
                 zoom,
+                ..SavedView::default()
             };
             settings::save_view(dir.path(), &saved).unwrap();
         }
