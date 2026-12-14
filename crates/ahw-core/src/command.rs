@@ -404,7 +404,11 @@ impl Editor {
                     .ok_or_else(|| CommandError::ConfigNotObject(id.clone()))?;
                 // A half-filled config is fine while editing: check the kind of
                 // each key given, leave "required" to the run-time validation.
+                let extra = matches!(block.kind.as_str(), "process" | "ai")
+                    .then(registry::retry_field)
+                    .filter(|_| !ty.config.contains_key("retry"));
                 let given: Vec<_> = (ty.fields().into_iter())
+                    .chain(extra)
                     .filter(|f| map.contains_key(&f.key))
                     .map(|f| ConfigField {
                         required: false,

@@ -233,7 +233,13 @@ fn config_form(
     on_config: EventHandler<(String, Value)>,
 ) -> Element {
     let ty = ctx.and_then(|c| registry::get(c, &b.kind));
-    let fields = form_fields(ty.as_deref(), &b.config);
+    let mut fields = form_fields(ty.as_deref(), &b.config);
+    if ty.is_some()
+        && matches!(b.kind.as_str(), "ai" | "process")
+        && !fields.iter().any(|f| f.key == "retry")
+    {
+        fields.push(registry::retry_field());
+    }
     if fields.is_empty() {
         return rsx! {};
     }
@@ -839,5 +845,105 @@ mod tests {
         // Switched on again, the block is as any other.
         rig.manager.set_enabled("echo", true).unwrap();
         assert!(!on_plugin(&rig, "stamp").contains("inspector-plugin-off"));
+    }
+
+    #[test]
+    fn f2_ai_and_process_inspectors_show_retry_number_field_with_default_zero() {
+        use ahw_core::command::{Command, Editor};
+        use ahw_core::model::Position;
+        use ahw_core::types::PortTypes;
+        use serde_json::json;
+
+        let render_kind = |kind: &str, config: &str| {
+            let wf = Workflow::from_json(&format!(
+                r#"{{"schema_version":1,"blocks":[{{"id":"b-1","kind":"{kind}","config":{config}}}]}}"#
+            ))
+            .unwrap();
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("models.json");
+            let mut dom = VirtualDom::new_with_props(
+                WithAi,
+                WithAiProps {
+                    block: wf.blocks[0].clone(),
+                    models: path.to_string_lossy().into_owned(),
+                },
+            );
+            dom.rebuild_in_place();
+            dioxus_ssr::render(&dom)
+        };
+        let field = |h: &str, key: &str| {
+            let at = h
+                .find(&format!("data-key=\"{key}\""))
+                .unwrap_or_else(|| panic!("no {key}"));
+            let rest = &h[at..];
+            let end = rest[1..]
+                .find("data-role=\"config-field\"")
+                .map_or(rest.len(), |n| n + 1);
+            rest[..end].to_owned()
+        };
+
+        // Old workflow blocks without `retry` show `retry` as a number box defaulting to `0`.
+        for (kind, cfg) in [
+            ("ai", r#"{"model":"","prompt":"hi"}"#),
+            ("process", r#"{"command":"echo","timeout_s":600,"env":{}}"#),
+        ] {
+            let h = render_kind(kind, cfg);
+            let retry = field(&h, "retry");
+            assert!(retry.contains("type=\"number\""), "{kind}: {retry}");
+            assert!(retry.contains("value=\"0\""), "{kind}: {retry}");
+            assert!(retry.contains("Số lần thử lại"), "{kind}: {retry}");
+            crate::a11y::assert_controls_named(&h);
+
+            let custom = if kind == "ai" {
+                r#"{"model":"","prompt":"hi","retry":3}"#
+            } else {
+                r#"{"command":"echo","timeout_s":600,"env":{},"retry":3}"#
+            };
+            let h_custom = render_kind(kind, custom);
+            let retry_custom = field(&h_custom, "retry");
+            assert!(
+                retry_custom.contains("value=\"3\""),
+                "{kind}: {retry_custom}"
+            );
+        }
+
+        // Committing the `retry` field writes `retry` into workflow.json for both kinds.
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("workflow.json"),
+            r#"{"schema_version":1,"blocks":[]}"#,
+        )
+        .unwrap();
+        let ctx = Context::new();
+        let _b = registry::register_builtins(&ctx).unwrap();
+        let _ai = registry::register_ai(&ctx).unwrap();
+        let mut ed = Editor::open(tmp.path(), ctx.clone(), PortTypes::default()).unwrap();
+        for kind in ["ai", "process"] {
+            ed.apply(Command::AddBlock {
+                kind: kind.to_owned(),
+                position: Position::default(),
+            })
+            .unwrap();
+            let block = ed.workflow().blocks.last().unwrap().clone();
+            let ty = registry::get(&ctx, kind).unwrap();
+            let mut fields = form_fields(Some(&ty), &block.config);
+            if !fields.iter().any(|f| f.key == "retry") {
+                fields.push(registry::retry_field());
+            }
+            let retry_field = fields.into_iter().find(|f| f.key == "retry").unwrap();
+            let parsed = crate::config_form::parse_text(&retry_field, "2", false).unwrap();
+            let next = crate::config_form::with_key(&block.config, "retry", parsed);
+            ed.apply(Command::SetBlockConfig {
+                id: block.id,
+                config: next,
+            })
+            .unwrap();
+        }
+        let wf = Workflow::from_json(
+            &std::fs::read_to_string(tmp.path().join("workflow.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(wf.blocks[0].config["retry"], json!(2));
+        assert_eq!(wf.blocks[1].config["retry"], json!(2));
     }
 }

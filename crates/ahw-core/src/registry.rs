@@ -124,6 +124,7 @@ pub fn register_ai(ctx: &Context) -> Result<Registration, DuplicateKind> {
                 "allow_irreversible": [],
                 "max_steps": 20,
                 "timeout_s": 600,
+                "retry": 0,
             })
             .as_object()
             .cloned()
@@ -530,6 +531,11 @@ fn describe<'a>(block: &str, key: &'a str) -> (&'a str, &'a str, FieldKind) {
             "Chạy quá thời gian này thì khối báo lỗi",
             FieldKind::Number,
         ),
+        "retry" => (
+            "Số lần thử lại",
+            "Thử chạy lại khối chừng này lần nếu gặp lỗi",
+            FieldKind::Number,
+        ),
         "expr" => (
             "Biểu thức điều kiện",
             "Biểu thức CEL trên `data` và `files`; đúng thì ra cổng true",
@@ -546,6 +552,20 @@ fn describe<'a>(block: &str, key: &'a str) -> (&'a str, &'a str, FieldKind) {
             FieldKind::Path(PathKind::Dir),
         ),
         _ => (key, "", FieldKind::Text),
+    }
+}
+
+/// The optional engine-level `retry` field, kept outside built-in `BlockType::config` defaults
+/// where locked tests fix the exact keys of `process`.
+pub fn retry_field() -> ConfigField {
+    let (label, help, kind) = describe("", "retry");
+    ConfigField {
+        key: "retry".to_owned(),
+        label: label.to_owned(),
+        help: help.to_owned(),
+        kind,
+        default: json!(0),
+        required: false,
     }
 }
 

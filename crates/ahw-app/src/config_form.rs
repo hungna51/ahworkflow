@@ -183,7 +183,13 @@ pub fn ConfigForm(
             }
             {fields.into_iter().map(|f| {
                 let (id, whole, key) = (block_id.clone(), config.clone(), f.key.clone());
-                let value = config.get(&f.key).cloned().unwrap_or(Value::Null);
+                let value = config.get(&f.key).cloned().unwrap_or_else(|| {
+                    if f.required {
+                        Value::Null
+                    } else {
+                        f.default.clone()
+                    }
+                });
                 rsx! {
                     FieldRow {
                         key: "{block_id}/{f.key}",
