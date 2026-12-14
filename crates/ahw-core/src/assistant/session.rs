@@ -129,6 +129,10 @@ impl SessionLog {
         self.dir.file_name().and_then(|n| n.to_str()).unwrap_or("")
     }
 
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     fn file(&self) -> PathBuf {
         self.dir.join("events.jsonl")
     }
