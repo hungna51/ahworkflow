@@ -169,3 +169,5 @@ Sáu chỗ thiếu của `g5a-checklist.md`; PO chưa có ý khác nên áp dụ
 - **Mục 16 làm rõ:** Trợ lý sửa luồng qua `Editor` đang mở của giao diện (`as_actor(Assistant)`); hoàn tác dùng chung lịch sử với giao diện; `set_key` do người dùng nhập giá trị ở thẻ, model không bao giờ thấy.
 - **Mục 19 giữ cho d2:** nhiều cuộc chat song song, bản nháp, gộp tự động, nén ngữ cảnh; d1 báo lỗi "cuộc chat quá dài" khi chạm 95% cửa sổ.
 - **Chỗ chưa chắc thêm:** chưa có hạn mức chi phí theo ngày cho Trợ lý (hiện token và chi phí cuối mỗi lượt).
+## Bổ sung từ G5d2 (bước 1 và 2, 2026-12-14; AI chốt theo ủy quyền của PO)
+- **Mục 19 chi tiết hóa** ở `g5d2-spec.md`: tối đa 3 cuộc chat đang chạy; bản nháp tự gộp khi lượt kết thúc bình thường, Dừng hoặc lỗi thì giữ nháp chờ Gộp hoặc Bỏ; xung đột với người dùng sửa tay thì người dùng thắng, giữa hai cuộc chat thì cuộc gộp sau thắng; gộp tất cả hoặc không gì; nén ở 80% giữ 16% gần nhất, tóm tắt bằng model của cuộc chat, không sửa nhật ký gốc.
