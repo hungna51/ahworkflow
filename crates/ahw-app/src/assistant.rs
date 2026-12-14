@@ -1165,9 +1165,10 @@ pub fn ChatBox(
                 RenameChat { key: "{id}", id, name, on_rename }
             }
             Transcript { lines: view.lines.clone() }
-            // Drafts and cards share one strip that scrolls on its own; the error (capped) and the
+            // Drafts and cards share one strip that takes its content height and only shrinks (and scrolls)
+            // when the box runs out of room, so Gộp and Cho phép stay visible; the error (capped) and the
             // undo line are one line each, so the input row stays inside the box at 375 x 700.
-            div { class: "flex max-h-[20%] shrink-0 flex-col overflow-y-auto",
+            div { class: "flex min-h-0 flex-col overflow-y-auto",
                 if let Some(m) = multi.clone() {
                     for d in m.drafts {
                         DraftCard { key: "{d.chat}/{d.workflow}", draft: d, on_merge, on_discard }
@@ -2528,7 +2529,7 @@ mod tests {
         // The strip scrolls on its own, so the input row never leaves the box (375 x 700
         // defect of QA v1).
         let order = [
-            at("max-h-[20%]"),
+            at("min-h-0 flex-col overflow-y-auto"),
             at("draft-card"),
             at("assistant-error"),
             at("assistant-undo"),
