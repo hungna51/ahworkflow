@@ -1211,3 +1211,118 @@ fn as32_assistant_controls_are_named_ordered_and_keyboard_reachable() {
     // Every control is a native one: a button, a box, a list, a check box.
     assert!(!h.contains("onclick") && !h.contains("role=\"button\""));
 }
+
+/// AD-37 (G5d2 M8): the controls of several chats have names, Tab walks them in reading order,
+/// and a chat's state is said in words, not only shown in a colour.
+#[test]
+fn ad37_the_controls_of_many_chats_are_named_ordered_and_say_their_state_in_words() {
+    use crate::assistant::{BoxView, ChatBox, DraftView, MultiView};
+    use ahw_core::assistant::confirm::Card;
+    use ahw_core::assistant::draft::Summary;
+    use ahw_core::assistant::pool::{ChatCard, ChatInfo, ChatState};
+    use dioxus::prelude::*;
+    use serde_json::json;
+
+    #[component]
+    fn Frame(view: BoxView, multi: MultiView) -> Element {
+        rsx! {
+            ChatBox {
+                view, multi,
+                on_input: |_| {}, on_send: |_| {}, on_stop: |_| {}, on_new: |_| {},
+                on_toggle_list: |_| {}, on_open_chat: |_| {}, on_decide: |_| {},
+                on_undo: |_| {}, on_close: |_| {},
+            }
+        }
+    }
+    let chat = |id: &str, name: &str, state, has_draft| ChatInfo {
+        id: id.into(),
+        name: name.into(),
+        state,
+        has_draft,
+    };
+    let multi = MultiView {
+        chats: vec![
+            chat("1", "Việc A", ChatState::Running, false),
+            chat("2", "Việc B", ChatState::WaitingConfirm, false),
+            chat("3", "Việc C", ChatState::Idle, true),
+        ],
+        drafts: vec![DraftView {
+            chat: "3".into(),
+            chat_name: "Việc C".into(),
+            workflow: "wf".into(),
+            changes: 2,
+            summary: Summary {
+                blocks_added: vec!["x1".into()],
+                ..Summary::default()
+            },
+            blocked: None,
+        }],
+        cards: vec![ChatCard {
+            chat: "2".into(),
+            chat_name: "Việc B".into(),
+            card: Card {
+                id: "c".into(),
+                tool: "purge".into(),
+                summary: "Dọn".into(),
+                args: json!({}),
+                wants_secret: false,
+            },
+        }],
+    };
+    let view = BoxView {
+        lines: vec![],
+        running: true,
+        cards: vec![],
+        chats: vec![],
+        current: Some("3".into()),
+        list_open: true,
+        input: String::new(),
+        error: None,
+        undo: Some("dời khối a".into()),
+    };
+    let mut dom = VirtualDom::new_with_props(Frame, FrameProps { view, multi });
+    dom.rebuild_in_place();
+    let h = dioxus_ssr::render(&dom);
+    assert_controls_named(&h);
+    assert!(
+        !h.contains("tabindex=\"-1\"") && !h.contains("tabindex=\"1"),
+        "{h}"
+    );
+    assert!(h.contains("aria-live=\"polite\"") && h.contains("role=\"log\""));
+    // Every state is a word, so a person who cannot tell the colours still knows.
+    for words in [
+        "Đang chạy",
+        "Chờ xác nhận",
+        "Nghỉ",
+        "Có nháp chưa gộp",
+        "aria-current=\"true\"",
+    ] {
+        assert!(h.contains(words), "{words}: {h}");
+    }
+    let order = [
+        "chat-history",
+        "chat-new",
+        "assistant-close",
+        "chat-rows",
+        "chat-item",
+        "chat-stop",
+        "chat-rename",
+        "assistant-messages",
+        "draft-card",
+        "draft-merge",
+        "draft-discard",
+        "confirm-card",
+        "confirm-allow",
+        "assistant-undo",
+        "assistant-input",
+        "assistant-stop",
+    ];
+    let at: Vec<usize> = order
+        .iter()
+        .map(|m| {
+            h.find(&format!("data-role=\"{m}\""))
+                .unwrap_or_else(|| panic!("{m} missing"))
+        })
+        .collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "{order:?} {at:?}");
+}
