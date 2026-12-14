@@ -298,6 +298,34 @@ impl Sessions {
         self.log(id)
     }
 
+    /// Tokens and USD of every turn and every summary in every chat: the assistant's line of
+    /// the cost report. Each line keeps the price it was made at.
+    pub fn cost(&self) -> Result<crate::ai::cost::Cost, SessionError> {
+        let mut total = crate::ai::cost::Cost::default();
+        for info in self.list()? {
+            for line in self.open(&info.id)?.events()? {
+                if let SessionEvent::Assistant {
+                    tokens_in,
+                    tokens_out,
+                    cost,
+                    ..
+                }
+                | SessionEvent::Summary {
+                    tokens_in,
+                    tokens_out,
+                    cost,
+                    ..
+                } = line.event
+                {
+                    total.tokens_in += tokens_in;
+                    total.tokens_out += tokens_out;
+                    total.usd += cost;
+                }
+            }
+        }
+        Ok(total)
+    }
+
     /// Newest first.
     pub fn list(&self) -> Result<Vec<SessionInfo>, SessionError> {
         let entries = match fs::read_dir(&self.root) {
