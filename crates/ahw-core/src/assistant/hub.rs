@@ -7,14 +7,16 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use super::Redactor;
 use super::draft::{Draft, DraftError, Summary};
-use super::merge::{Blocked, BlockedBy, Key, Merged, Writer, changed_keys, merge};
-use crate::actions::Actor;
+use super::merge::{Blocked, BlockedBy, Key, Merged, Winner, Writer, changed_keys, merge};
+use crate::actions::{self, Action, Actor};
 use crate::change::Change;
 use crate::command::{Command, CommandError, Editor};
 use crate::context::Context;
 use crate::model::{ModelError, Workflow};
 use crate::types::PortTypes;
+use serde_json::json;
 
 /// Called inside the merge lock of a workflow, before the live workflow is read. For tests.
 type Hook = Arc<dyn Fn(&Path) + Send + Sync>;
@@ -160,26 +162,88 @@ impl FlowHub {
         let who = |k: &Key| self.writer_of(dir, base.revision, k);
         let merged = merge(base, &live, draft, &who, &self.types, Some(dir))?;
         let label = format!("Trợ lý ({name}): gộp {} thay đổi", merged.n_changes);
-        ed.as_actor(Actor::Assistant)
-            .commit_merged(merged.edits.clone(), &label)
-            .map_err(|e| match e {
-                CommandError::LockedElsewhere => Blocked {
-                    by: BlockedBy::Locked,
-                    reason:
-                        "một tiến trình khác đang chạy luồng này nên chưa gộp được; nháp vẫn còn"
-                            .into(),
-                },
-                CommandError::JobsPending { blocks, jobs } => Blocked {
-                    by: BlockedBy::Jobs,
-                    reason: format!(
-                        "còn {jobs} job chưa xong cần khối `{}`; nháp vẫn còn",
-                        blocks.join("`, `")
-                    ),
-                },
-                other => invalid(format!("không ghi được: {other}; nháp vẫn còn")),
-            })?;
+        let committed = ed
+            .as_actor(Actor::Assistant)
+            .commit_merged(merged.edits.clone(), &label);
+        let rev = (live.revision, ed.workflow().revision);
+        self.log_merge(dir, chat, rev, &merged, committed.as_ref().err());
+        committed.map_err(|e| match e {
+            CommandError::LockedElsewhere => Blocked {
+                by: BlockedBy::Locked,
+                reason: "một tiến trình khác đang chạy luồng này nên chưa gộp được; nháp vẫn còn"
+                    .into(),
+            },
+            CommandError::JobsPending { blocks, jobs } => Blocked {
+                by: BlockedBy::Jobs,
+                reason: format!(
+                    "còn {jobs} job chưa xong cần khối `{}`; nháp vẫn còn",
+                    blocks.join("`, `")
+                ),
+            },
+            other => invalid(format!("không ghi được: {other}; nháp vẫn còn")),
+        })?;
         self.note(dir, Writer::Chat(chat.to_owned()), &live, ed.workflow());
         Ok(merged)
+    }
+
+    /// One `merge` line for the merge and one `conflict` line for each key both sides changed.
+    /// A merge that changed nothing and settled nothing writes nothing. No value goes in.
+    fn log_merge(
+        &self,
+        dir: &Path,
+        chat: &str,
+        (before, after): (u64, u64),
+        merged: &Merged,
+        failed: Option<&CommandError>,
+    ) {
+        let Some(log) = actions::log(&self.ctx) else {
+            return;
+        };
+        if merged.edits.is_empty() && merged.conflicts.is_empty() {
+            return;
+        }
+        let log = log.with_chat(chat);
+        let target = format!(
+            "workflow/{}",
+            dir.file_name().unwrap_or_default().to_string_lossy()
+        );
+        let mut line = Action::now(
+            Actor::Assistant,
+            "merge",
+            &target,
+            &format!("gộp {} thay đổi", merged.n_changes),
+        );
+        (line.rev_before, line.rev_after) = (Some(before), Some(after));
+        line.result = Some(json!({
+            "n_changes": merged.n_changes,
+            "conflicts": merged.conflicts.len(),
+            "renamed": merged.renamed,
+        }));
+        if let Some(e) = failed {
+            (line.ok, line.summary) = (false, e.to_string());
+        }
+        log.note(&line);
+        if failed.is_some() {
+            return;
+        }
+        let who = |w: &Writer| match w {
+            Writer::User => "user".to_owned(),
+            Writer::Chat(id) => id.clone(),
+        };
+        for c in &merged.conflicts {
+            let me = Writer::Chat(chat.to_owned());
+            let (winner, loser) = match c.winner {
+                Winner::Draft => (&me, &c.live_writer),
+                Winner::Live => (&c.live_writer, &me),
+            };
+            let mut line = Action::now(Actor::Assistant, "conflict", &target, "xung đột khi gộp");
+            line.result = Some(json!({
+                "key": c.key.describe(),
+                "winner": who(winner),
+                "loser": who(loser),
+            }));
+            log.note(&line);
+        }
     }
 }
 
@@ -214,6 +278,7 @@ pub struct ChatFlow {
     chat_id: String,
     chat_name: Mutex<String>,
     drafts: Mutex<Vec<Draft>>,
+    redactor: Option<Arc<Redactor>>,
 }
 
 impl ChatFlow {
@@ -245,7 +310,19 @@ impl ChatFlow {
             chat_id: chat_id.to_owned(),
             chat_name: Mutex::new(chat_name.to_owned()),
             drafts: Mutex::new(drafts),
+            redactor: None,
         })
+    }
+
+    /// The draft files of this chat hide every key from now on.
+    pub fn with_redactor(mut self, redactor: Arc<Redactor>) -> Self {
+        let drafts = std::mem::take(&mut *lock(&self.drafts));
+        *lock(&self.drafts) = drafts
+            .into_iter()
+            .map(|d| d.with_redactor(Arc::clone(&redactor)))
+            .collect();
+        self.redactor = Some(redactor);
+        self
     }
 
     pub fn rename(&self, name: &str) {
@@ -286,6 +363,9 @@ impl ChatFlow {
             self.hub.ctx().clone(),
             self.hub.types().clone(),
         );
+        if let Some(r) = &self.redactor {
+            d = d.with_redactor(Arc::clone(r));
+        }
         let done = f(&mut d).map_err(|e| e.to_string())?;
         drafts.push(d);
         Ok(done)

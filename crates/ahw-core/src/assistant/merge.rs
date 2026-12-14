@@ -32,6 +32,22 @@ pub enum Key {
     Description,
 }
 
+impl Key {
+    /// The key in words, for a note to the user.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Block(b) => format!("khối `{b}`"),
+            Self::Pos(b) => format!("khối `{b}`, vị trí"),
+            Self::Title(b) => format!("khối `{b}`, tiêu đề"),
+            Self::Cfg(b, k) => format!("khối `{b}`, khóa `{k}`"),
+            Self::Wire(f, t) => format!("dây `{f}` - `{t}`"),
+            Self::WireColor(f, t) => format!("dây `{f}` - `{t}`, màu"),
+            Self::Name => "tên workflow".to_owned(),
+            Self::Description => "mô tả workflow".to_owned(),
+        }
+    }
+}
+
 /// Who made the last change to a key of the live workflow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Writer {

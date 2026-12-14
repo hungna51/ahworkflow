@@ -3,9 +3,11 @@
 //! undo history of a draft lives in memory only; a draft rebuilt from its file starts without.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use super::Redactor;
 use super::merge::{Key, changed_keys, count_changes};
 use crate::change::Change;
 use crate::command::{Command, CommandError, Editor};
@@ -49,6 +51,7 @@ pub struct Draft {
     base: Workflow,
     chat_name: String,
     editor: Editor,
+    redactor: Option<Arc<Redactor>>,
 }
 
 impl Draft {
@@ -68,6 +71,7 @@ impl Draft {
             workflow_dir,
             base,
             chat_name: chat_name.to_owned(),
+            redactor: None,
         }
     }
 
@@ -87,7 +91,16 @@ impl Draft {
             workflow_dir: file.workflow_dir,
             base: file.base,
             chat_name: file.chat_name,
+            redactor: None,
         })
+    }
+
+    /// Masks every key in the file from now on (not in memory: a merge still writes what the
+    /// draft holds). A key in a workflow value reads back as `***`; a merge of an untouched
+    /// value then changes nothing, as the draft and its base are masked the same way.
+    pub fn with_redactor(mut self, redactor: Arc<Redactor>) -> Self {
+        self.redactor = Some(redactor);
+        self
     }
 
     pub fn path(&self) -> &Path {
@@ -160,7 +173,11 @@ impl Draft {
             chat_name: self.chat_name.clone(),
             changes: self.n_changes(),
         };
-        let bytes = serde_json::to_vec_pretty(&file).map_err(std::io::Error::other)?;
+        let mut value = serde_json::to_value(&file).map_err(std::io::Error::other)?;
+        if let Some(r) = &self.redactor {
+            value = r.redact_value(&value);
+        }
+        let bytes = serde_json::to_vec_pretty(&value).map_err(std::io::Error::other)?;
         write_atomic(&self.path, &bytes)
     }
 
