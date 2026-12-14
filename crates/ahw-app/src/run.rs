@@ -1,11 +1,9 @@
 //! Run controls of a workflow tab (G2 V30): Run, Stop, Step, the engine status badge, and
 //! view-only mode while another process holds the engine lock.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ahw_core::catalog;
@@ -114,13 +112,16 @@ pub struct PaneHost(pub Arc<Host>);
 
 /// One host per workflow folder for the whole app, so switching tabs keeps an engine running.
 #[derive(Clone, Default)]
-pub struct Hosts(Rc<RefCell<HashMap<PathBuf, Arc<Host>>>>);
+pub struct Hosts(Arc<Mutex<HashMap<PathBuf, Arc<Host>>>>);
 
 impl Hosts {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Arc<Host>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     pub(crate) fn get(&self, dir: &Path, ctx: Context) -> Arc<Host> {
         Arc::clone(
-            self.0
-                .borrow_mut()
+            self.lock()
                 .entry(dir.to_owned())
                 .or_insert_with(|| Arc::new(Host::new(dir, ctx))),
         )
@@ -128,12 +129,12 @@ impl Hosts {
 
     /// Every host opened so far, for closing the app (V38).
     pub fn all(&self) -> Vec<Arc<Host>> {
-        self.0.borrow().values().cloned().collect()
+        self.lock().values().cloned().collect()
     }
 
     /// The folder of every host opened so far: only these can send engine events.
     pub fn dirs(&self) -> Vec<PathBuf> {
-        self.0.borrow().keys().cloned().collect()
+        self.lock().keys().cloned().collect()
     }
 }
 
