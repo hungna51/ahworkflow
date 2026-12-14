@@ -1159,13 +1159,8 @@ pub(crate) fn with_editor(
         return Err(t("engine.elsewhere").to_owned());
     }
     // Something else (the sidebar rename) changed the file since: start again from disk, so a
-    // stale copy is never written back. Its history goes with it. Bytes, not a parsed
-    // `Workflow`: a float read back may differ in its last bit.
-    let stale = |ed: &Editor| {
-        std::fs::read(dir.join("workflow.json")).ok()
-            != serde_json::to_vec_pretty(ed.workflow()).ok()
-    };
-    if slot.as_ref().is_some_and(stale) {
+    // stale copy is never written back. Its history goes with it.
+    if slot.as_ref().is_some_and(|ed| !is_fresh(ed, dir)) {
         *slot = None;
     }
     let ed = match slot {
@@ -1187,6 +1182,12 @@ pub(crate) fn with_editor(
         e => e.to_string(),
     })?;
     Ok(ed.workflow().clone())
+}
+
+/// Whether `ed` still holds what `dir/workflow.json` holds. Bytes, not a parsed `Workflow`: a
+/// float read back may differ in its last bit.
+pub(crate) fn is_fresh(ed: &Editor, dir: &Path) -> bool {
+    std::fs::read(dir.join("workflow.json")).ok() == serde_json::to_vec_pretty(ed.workflow()).ok()
 }
 
 /// `Ctrl + Z` undoes, `Ctrl + Y` redoes: `Some(true)` for redo, `Some(false)` for undo.
@@ -1370,8 +1371,19 @@ pub fn WorkflowCanvas(
     let mut key_wiring = use_context_provider(|| KeyWiring(Signal::new(None))).0;
     // Why the last move, delete or wire edit was refused (V22-04, V23).
     let mut notice = use_signal(|| None::<String>);
-    // Kept while the canvas is open, so its undo history is too (V36).
-    let mut editor = use_signal(|| None::<Editor>);
+    // Kept while the canvas is open, so its undo history is too (V36). The window keeps it
+    // where the action log page can undo in the same history (G5a T6).
+    let mut editor = use_hook(|| crate::actions_page::editor_slot(&dir));
+    // That page's undo: show the workflow the editor now holds.
+    use_effect(move || {
+        let held = (editor.read().as_ref())
+            .filter(|ed| is_fresh(ed, &path.peek()))
+            .map(|ed| ed.workflow().clone());
+        let shown = loaded.peek().as_ref().ok().map(|wf| wf.revision);
+        if let Some(wf) = held.filter(|wf| Some(wf.revision) != shown) {
+            loaded.set(Ok(wf));
+        }
+    });
     // A workflow whose blocks have no positions is laid out once, as it opens.
     use_hook(|| {
         let Some(ctx) = ctx.clone() else { return };

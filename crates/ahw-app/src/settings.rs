@@ -11,6 +11,7 @@ use ahw_core::settings::{Settings, SettingsStore, Theme};
 use dioxus::prelude::*;
 
 use crate::accent_picker::AccentPicker;
+use crate::actions_page::ActionsPage;
 use crate::models_page::{ModelAction, ModelsController, ModelsPage, ModelsView, REVEAL};
 use crate::strings::t;
 
@@ -217,14 +218,16 @@ pub enum Page {
     Language,
     Storage,
     Models,
+    Actions,
 }
 
 impl Page {
-    pub const ALL: [Page; 4] = [
+    pub const ALL: [Page; 5] = [
         Page::Appearance,
         Page::Language,
         Page::Storage,
         Page::Models,
+        Page::Actions,
     ];
 
     fn id(self) -> &'static str {
@@ -233,6 +236,7 @@ impl Page {
             Page::Language => "language",
             Page::Storage => "storage",
             Page::Models => "models",
+            Page::Actions => "actions",
         }
     }
 
@@ -242,6 +246,7 @@ impl Page {
             Page::Language => t("settings.language"),
             Page::Storage => t("settings.storage"),
             Page::Models => t("settings.models"),
+            Page::Actions => t("settings.actions"),
         }
     }
 }
@@ -379,6 +384,7 @@ pub fn SettingsFrame(
                     Page::Language => rsx! { LanguagePage { settings, on_change } },
                     Page::Storage => rsx! { StoragePage {} },
                     Page::Models => rsx! { ModelsPage { view: models, on_action: on_model } },
+                    Page::Actions => rsx! { ActionsPage {} },
                 }
             }
         }
@@ -738,7 +744,8 @@ mod tests {
                 "Giao diện",
                 "Ngôn ngữ và định dạng",
                 "Lưu trữ",
-                "Model và API"
+                "Model và API",
+                "Nhật ký thao tác"
             ]
         );
         let h = html(Page::Language);
@@ -967,7 +974,7 @@ mod tests {
             let h = html(page);
             let nav = &h[h.find("<nav").expect("page bar")..h.find("</nav>").unwrap()];
             assert!(nav.contains(&format!("aria-label=\"{}\"", t("settings.pages"))));
-            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 4);
+            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 5);
             let appearance = nav.find(t("settings.appearance")).expect("Giao diện");
             let storage = nav.find(t("settings.storage")).expect("Lưu trữ");
             assert!(appearance < storage, "Giao diện first");
