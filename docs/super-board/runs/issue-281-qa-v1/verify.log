@@ -1,0 +1,10 @@
+cargo fmt --all --check: exit 0
+cargo clippy --workspace --all-targets -- -D warnings: exit 0
+AHW_SECRETS=memory cargo test --workspace --no-fail-fast: exit 0, 740 passed, 0 failed, 1 ignored
+test actions_page::tests::e17_an_empty_log_says_there_is_no_action_yet ... ok
+test actions_page::tests::e17_the_log_page_lists_newest_first_with_display_time_who_command_target_summary ... ok
+test actions_page::tests::e18_only_the_newest_undoable_step_of_its_workflow_can_be_undone_and_undoing_logs_a_line ... ok
+test settings::tests::e05_language_page_sits_second_with_zone_box_manual_box_and_no_language_or_unit ... ok
+test settings::tests::v34_05_choosing_a_page_changes_the_content ... ok
+test settings::tests::v34_05_page_bar_lists_two_pages_and_marks_the_current_one ... ok
+test settings::tests::e05_manual_offset_takes_plus_14_and_minus_12_and_refuses_the_rest ... ok
