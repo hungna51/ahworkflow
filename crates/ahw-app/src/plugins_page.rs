@@ -1179,8 +1179,8 @@ command = ["python", "run.py", "--tab"]
             })
         };
         let h = render(None);
-        // The five fixed pages keep their data-role; the plugin pages follow them.
-        assert_eq!(h.matches("data-role=\"settings-nav\"").count(), 5);
+        // The six fixed pages keep their data-role; the plugin pages follow them.
+        assert_eq!(h.matches("data-role=\"settings-nav\"").count(), 6);
         assert!(h.find("settings-nav-plugins").unwrap() < h.find("settings-nav-plugin\"").unwrap());
         assert!(h.contains(">Plugin: Alpha</button>"), "{h}");
         let h = render(Some("alpha".into()));
