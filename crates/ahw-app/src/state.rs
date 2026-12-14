@@ -59,6 +59,49 @@ pub fn close_on_escape(mut open: Signal<bool>) {
     });
 }
 
+/// Counts Esc presses intended for an open confirmation card in Settings, so Esc still closes
+/// the card when focus moved outside it.
+#[derive(Clone, Copy)]
+pub struct ModalEscape(pub Signal<u64>);
+
+impl ModalEscape {
+    pub fn press(mut self) {
+        *self.0.write() += 1;
+    }
+}
+
+/// Tracks how many confirmation cards are currently mounted, so app-level Esc does not leave
+/// Settings while one is open.
+#[derive(Clone, Default)]
+pub struct OpenModals(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+/// Decrements [`OpenModals`] when the mounted confirmation card unmounts.
+pub struct ModalGuard(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl Clone for ModalGuard {
+    fn clone(&self) -> Self {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self(self.0.clone())
+    }
+}
+
+impl Drop for ModalGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl OpenModals {
+    pub fn enter(&self) -> ModalGuard {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        ModalGuard(self.0.clone())
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed) > 0
+    }
+}
+
 /// What the UI shows of the running workflow, kept current by [`UiState::apply`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UiState {

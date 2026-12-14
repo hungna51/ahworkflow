@@ -40,6 +40,8 @@ const USAGE: &str = "usage:
   ahw key status <model>
   ahw purge <days> [--yes]
   ahw actions [user|assistant]     (the action log, newest first)
+  ahw assistant ask <text> [--model <id>]   (one chat turn; tools that ask first are refused)
+  ahw assistant cost               (tokens and USD of all assistant chats)
 (models live in $AHW_DATA_DIR, default <home>/AHWorkflow: models.json and workflows/)";
 
 fn main() -> ExitCode {
@@ -158,6 +160,20 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
         {
             purge(days.parse().ok()?, !rest.is_empty())
         }
+        [cmd, sub, text, opts @ ..] if cmd == "assistant" && sub == "ask" => {
+            let model = match opts {
+                [] => None,
+                [flag, id] if flag == "--model" => Some(id.as_str()),
+                _ => return None,
+            };
+            assistant_ask(text, model)
+        }
+        [cmd, sub] if cmd == "assistant" && sub == "cost" => {
+            ahw_core::assistant::session::Sessions::new(&data_dir())
+                .cost()
+                .map(|c| println!("{} in, {} out, {:.6} USD", c.tokens_in, c.tokens_out, c.usd))
+                .map_err(|e| e.to_string())
+        }
         [cmd] if cmd == "actions" => list_actions(None),
         [cmd, by] if cmd == "actions" && matches!(by.as_str(), "user" | "assistant") => {
             list_actions(Some(if by == "user" {
@@ -168,6 +184,87 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
         }
         _ => return None,
     })
+}
+
+/// The tools of a chat without a window: no workflow tab to open, an `Editor` per workflow.
+struct CliHost {
+    ctx: Context,
+    root: PathBuf,
+}
+
+impl ahw_core::assistant::tools::Host for CliHost {
+    fn engine(&self, workflow: &str) -> Result<Arc<ahw_core::host::Host>, String> {
+        // shortcut: a new host per call, so a workflow started here ends with this process.
+        Ok(Arc::new(ahw_core::host::Host::new(
+            &self.root.join(workflow),
+            self.ctx.clone(),
+        )))
+    }
+    fn open_workflow(&self, _: &str) -> Result<(), String> {
+        Err("không có cửa sổ để mở workflow".to_owned())
+    }
+}
+
+/// `ahw assistant ask`: one turn, the answer on stdout. Nobody is there to confirm, so a tool
+/// that asks first is refused and each refusal is named on stderr.
+fn assistant_ask(text: &str, model: Option<&str>) -> Result<(), String> {
+    use ahw_core::assistant::agent::Agent;
+    use ahw_core::assistant::session::{SessionEvent, Sessions};
+    use ahw_core::assistant::tools::Tools;
+    use ahw_core::assistant::{AssistantSettings, Redactor};
+
+    let data = data_dir();
+    let settings = AssistantSettings::load(&data).map_err(|e| e.to_string())?;
+    let id = model
+        .map(str::to_owned)
+        .or_else(|| settings.model.clone())
+        .filter(|m| !m.is_empty())
+        .ok_or("chưa chọn model: dùng --model <id> hoặc chọn ở trang Trợ lý AI")?;
+    let def = list_models(&models())
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|m| m.id == id)
+        .ok_or_else(|| format!("không có model `{id}`"))?;
+    let ctx = Context::new();
+    let _regs = [
+        models::provide(&ctx, &data.join("models.json")),
+        ahw_core::secrets::provide(&ctx, ahw_core::secrets::default_store()),
+        actions::provide(&ctx, ActionLog::open(&data)),
+        skill::provide(&ctx, &data.join("skills")),
+    ];
+    let provider =
+        ahw_core::ai::provider_for(Some(&ctx), &def, &data).map_err(|e| e.to_string())?;
+    let store = ahw_core::secrets::store(&ctx);
+    let redactor = Arc::new(Redactor::collect(
+        &list_models(&models()).map_err(|e| e.to_string())?,
+        |n| std::env::var(n).ok(),
+        store.as_deref(),
+        &[],
+    ));
+    let host = Arc::new(CliHost {
+        ctx: ctx.clone(),
+        root: data.join("workflows"),
+    });
+    let tools = Arc::new(Tools::new(ctx.clone(), &data, host));
+    let sessions = Sessions::new(&data).with_redactor(Arc::clone(&redactor));
+    let log = sessions.create().map_err(|e| e.to_string())?;
+    let chat = log.id().to_owned();
+    let agent = Agent::new(ctx, &data, tools, def, provider, settings, log).with_redactor(redactor);
+    let done = agent.run_turn(text, None, &AtomicBool::new(false));
+    let events = sessions
+        .open(&chat)
+        .and_then(|l| l.events())
+        .unwrap_or_default();
+    for line in events {
+        if let SessionEvent::Confirm {
+            summary: Some(s), ..
+        } = line.event
+        {
+            eprintln!("đã từ chối tự động (không có người xác nhận): {s}");
+        }
+    }
+    println!("{}", done.map_err(|e| e.to_string())?.text);
+    Ok(())
 }
 
 /// A context whose commands write to the action log of the data folder, as the user.

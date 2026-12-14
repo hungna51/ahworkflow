@@ -832,3 +832,117 @@ mod tests {
         assert_eq!(h.matches("type=\"password\"").count(), 1);
     }
 }
+
+/// AS-32: the assistant's controls have names, Tab walks them in reading order, the message
+/// area is a live region, and the key box hides what is typed.
+#[test]
+fn as32_assistant_controls_are_named_ordered_and_keyboard_reachable() {
+    use crate::assistant::{BoxView, ChatBox};
+    use crate::assistant_page::{AssistantForm, load};
+    use ahw_core::assistant::confirm::Card;
+    use ahw_core::assistant::session::SessionInfo;
+    use ahw_core::context::Context;
+    use dioxus::prelude::*;
+    use serde_json::json;
+
+    #[component]
+    fn BoxFrame(view: BoxView) -> Element {
+        rsx! {
+            ChatBox {
+                view,
+                on_input: |_| {}, on_send: |_| {}, on_stop: |_| {}, on_new: |_| {},
+                on_toggle_list: |_| {}, on_open_chat: |_| {}, on_decide: |_| {},
+                on_undo: |_| {}, on_close: |_| {},
+            }
+        }
+    }
+    #[component]
+    fn PageFrame(view: crate::assistant_page::View) -> Element {
+        rsx! { AssistantForm { view, on_change: |_| {}, on_open_skills: |_| {} } }
+    }
+    fn ssr(mut dom: VirtualDom) -> String {
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    let view = BoxView {
+        lines: vec![],
+        running: true,
+        cards: vec![Card {
+            id: "c".into(),
+            tool: "set_key".into(),
+            summary: "Đặt khóa".into(),
+            args: json!({}),
+            wants_secret: true,
+        }],
+        chats: vec![SessionInfo {
+            id: "1".into(),
+            title: "Chat cũ".into(),
+            time_ms: 1,
+        }],
+        current: None,
+        list_open: true,
+        input: String::new(),
+        error: None,
+        undo: Some("dời khối a".into()),
+    };
+    let h = ssr(VirtualDom::new_with_props(BoxFrame, BoxFrameProps { view }));
+    assert_controls_named(&h);
+    // Nothing is walked out of order or removed from the keyboard.
+    assert!(
+        !h.contains("tabindex=\"-1\"") && !h.contains("tabindex=\"1"),
+        "{h}"
+    );
+    assert!(h.contains("aria-live=\"polite\"") && h.contains("role=\"log\""));
+    // Reading order: the bar (chats, new, close), the card, the undo button, the box, Stop (Send takes its place when idle).
+    let order = [
+        "chat-history",
+        "chat-new",
+        "assistant-close",
+        "confirm-card",
+        "confirm-allow",
+        "assistant-undo",
+        "assistant-input",
+        "assistant-stop",
+    ];
+    let at: Vec<usize> = order
+        .iter()
+        .map(|m| {
+            h.find(&format!("data-role=\"{m}\""))
+                .unwrap_or_else(|| panic!("{m} missing"))
+        })
+        .collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "{order:?} {at:?}");
+    assert!(
+        h.contains("type=\"password\""),
+        "the key box hides what is typed"
+    );
+
+    let idle = BoxView {
+        lines: vec![],
+        running: false,
+        cards: vec![],
+        chats: vec![],
+        current: None,
+        list_open: false,
+        input: String::new(),
+        error: None,
+        undo: None,
+    };
+    let h = ssr(VirtualDom::new_with_props(
+        BoxFrame,
+        BoxFrameProps { view: idle },
+    ));
+    assert_controls_named(&h);
+    assert!(h.find("assistant-input").unwrap() < h.find("assistant-send").unwrap());
+
+    let dir = tempfile::tempdir().unwrap();
+    let page = load(dir.path(), &Context::new(), None);
+    let h = ssr(VirtualDom::new_with_props(
+        PageFrame,
+        PageFrameProps { view: page },
+    ));
+    assert_controls_named(&h);
+    // Every control is a native one: a button, a box, a list, a check box.
+    assert!(!h.contains("onclick") && !h.contains("role=\"button\""));
+}
