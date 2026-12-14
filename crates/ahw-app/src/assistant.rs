@@ -750,7 +750,7 @@ pub fn Transcript(lines: Vec<Line>) -> Element {
     let bars = summary_bars(&lines);
     rsx! {
         div {
-            class: "flex min-h-[6rem] flex-1 flex-col gap-2 overflow-y-auto p-3",
+            class: "flex min-h-[4rem] flex-1 flex-col gap-2 overflow-y-auto p-3",
             role: "log",
             "aria-live": "polite",
             "aria-label": t("assistant.messages"),
@@ -1110,7 +1110,7 @@ pub fn ChatBox(
     });
     rsx! {
         section {
-            class: "fixed bottom-20 right-4 z-30 flex flex-col rounded-xl border border-[var(--border-c)] bg-[var(--surface)] shadow-xl",
+            class: "fixed bottom-20 right-4 z-30 flex flex-col overflow-hidden rounded-xl border border-[var(--border-c)] bg-[var(--surface)] shadow-xl",
             // Never wider or taller than the window (375 px phones included).
             style: "height: min(34rem, calc(100vh - 6rem)); width: min(26rem, calc(100vw - 2rem));",
             role: "dialog",
@@ -1165,9 +1165,10 @@ pub fn ChatBox(
                 RenameChat { key: "{id}", id, name, on_rename }
             }
             Transcript { lines: view.lines.clone() }
-            if let Some(m) = multi.clone() {
-                // Scrolls on its own, so drafts and cards never push the messages out.
-                div { class: "max-h-[30%] shrink-0 overflow-y-auto",
+            // Drafts and cards share one strip that scrolls on its own; the error (capped) and the
+            // undo line are one line each, so the input row stays inside the box at 375 x 700.
+            div { class: "flex max-h-[20%] shrink-0 flex-col overflow-y-auto",
+                if let Some(m) = multi.clone() {
                     for d in m.drafts {
                         DraftCard { key: "{d.chat}/{d.workflow}", draft: d, on_merge, on_discard }
                     }
@@ -1183,20 +1184,20 @@ pub fn ChatBox(
                         }
                     }
                 }
-            }
-            for card in view.cards.clone() {
-                ConfirmCard {
-                    key: "{card.id}",
-                    card: card.clone(),
-                    chat_name: None,
-                    on_decide: {
-                        let id = card.id.clone();
-                        move |d| on_decide.call((id.clone(), d))
-                    },
+                for card in view.cards.clone() {
+                    ConfirmCard {
+                        key: "{card.id}",
+                        card: card.clone(),
+                        chat_name: None,
+                        on_decide: {
+                            let id = card.id.clone();
+                            move |d| on_decide.call((id.clone(), d))
+                        },
+                    }
                 }
             }
             if let Some(e) = view.error.clone() {
-                p { class: "shrink-0 px-3 text-sm text-[var(--err)]", role: "alert", "data-role": "assistant-error", {e} }
+                p { class: "max-h-12 shrink-0 overflow-y-auto px-3 text-sm text-[var(--err)]", role: "alert", "data-role": "assistant-error", {e} }
             }
             if let Some(what) = view.undo.clone() {
                 button {
@@ -2491,5 +2492,49 @@ mod tests {
             h.contains("Đã tóm tắt 4 tin cũ") && h.contains("role=\"separator\""),
             "{h}"
         );
+    }
+
+    #[test]
+    fn m8_drafts_and_cards_scroll_in_a_strip_and_the_input_stays_last() {
+        let chats = vec![ChatInfo {
+            id: "a".into(),
+            name: "Chat mới".into(),
+            state: ChatState::Idle,
+            has_draft: true,
+        }];
+        let draft = DraftView {
+            chat: "a".into(),
+            chat_name: "Chat mới".into(),
+            workflow: "wf".into(),
+            changes: 1,
+            summary: Summary::default(),
+            blocked: None,
+        };
+        let h = multi_box(
+            BoxView {
+                list_open: true,
+                error: Some("lỗi".into()),
+                undo: Some("dời khối a".into()),
+                current: Some("a".into()),
+                ..view(vec![], false, vec![])
+            },
+            MultiView {
+                chats,
+                drafts: vec![draft],
+                cards: vec![],
+            },
+        );
+        let at = |needle: &str| h.find(needle).unwrap_or_else(|| panic!("{needle} in {h}"));
+        // The strip scrolls on its own, so the input row never leaves the box (375 x 700
+        // defect of QA v1).
+        let order = [
+            at("max-h-[20%]"),
+            at("draft-card"),
+            at("assistant-error"),
+            at("assistant-undo"),
+            at("assistant-input"),
+        ];
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+        assert!(h.contains("overflow-hidden"), "{h}");
     }
 }
