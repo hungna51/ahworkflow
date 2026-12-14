@@ -27,6 +27,11 @@ pub fn workspace(dir: &Path, id: &str) -> PathBuf {
     dir.join("workspaces").join(id)
 }
 
+/// The folder of block `id` under the workflow folder: what "Xem trong khung Files" asks the pane to show.
+pub fn workspace_rel(id: &str) -> PathBuf {
+    PathBuf::from("workspaces").join(id)
+}
+
 /// What the Open folder button does (V31-04).
 pub fn open_workspace(opener: &dyn OpenFolder, dir: &Path, id: &str) {
     opener.open_folder(&workspace(dir, id));
@@ -329,6 +334,15 @@ fn Status(dir: PathBuf, id: String) -> Element {
         }
     };
     let folder_text = workspace(&dir, &id).display().to_string();
+    let show_in_files = {
+        let id = id.clone();
+        move |_| {
+            // Without the canvas around (a bare render) there is no pane to ask.
+            if let Some(mut req) = try_use_context::<crate::files_dock::FilesRequest>() {
+                req.0.set(Some(workspace_rel(&id)));
+            }
+        }
+    };
     let open = {
         let (dir, id) = (dir.clone(), id.clone());
         move |_| open_workspace(&SystemOpener, &dir, &id)
@@ -478,13 +492,22 @@ fn Status(dir: PathBuf, id: String) -> Element {
                     }
                 }
             }
-            button {
-                class: "self-start rounded border border-[var(--border-c)] px-2 py-1 hover:bg-[var(--hover-bg)]",
-                r#type: "button",
-                title: "{folder_text}",
-                "data-role": "status-open-folder",
-                onclick: open,
-                {t("status.open_folder")}
+            div { class: "flex flex-wrap gap-2",
+                button {
+                    class: "rounded border border-[var(--border-c)] px-2 py-1 hover:bg-[var(--hover-bg)]",
+                    r#type: "button",
+                    title: "{folder_text}",
+                    "data-role": "status-open-folder",
+                    onclick: open,
+                    {t("status.open_folder")}
+                }
+                button {
+                    class: "rounded border border-[var(--border-c)] px-2 py-1 hover:bg-[var(--hover-bg)]",
+                    r#type: "button",
+                    "data-role": "status-view-in-files",
+                    onclick: show_in_files,
+                    {t("status.view_in_files")}
+                }
             }
         }
     }
@@ -789,6 +812,49 @@ mod tests {
         assert!(button.contains("<button"));
         assert!(button.contains(&format!("title=\"{}\"", want.display())));
         assert!(h.contains(t("status.open_folder")));
+    }
+
+    /// FL-17: the status tab has "Xem trong khung Files" beside the button that opens the File
+    /// Explorer, and the request is the block's workspace folder.
+    #[test]
+    fn fl17_the_status_tab_has_a_view_in_files_button_beside_open_folder() {
+        let (tmp, _) = broken();
+        let h = html(tmp.path(), "src");
+        let open = h.find("status-open-folder").unwrap();
+        let view = h.find("status-view-in-files").unwrap();
+        assert!(open < view, "beside it, after it");
+        assert!(tag(&h, "status-view-in-files").starts_with("<button"));
+        assert!(h.contains("Xem trong khung Files"));
+        // The two buttons are one row's neighbours: no other control between them.
+        assert!(!h[open..view].contains("<input") && h[open..view].matches("<button").count() == 1);
+        assert_eq!(
+            workspace_rel("src"),
+            PathBuf::from("workspaces").join("src")
+        );
+        assert_eq!(
+            workspace(tmp.path(), "src"),
+            tmp.path().join(workspace_rel("src"))
+        );
+        crate::a11y::assert_controls_named(&h);
+    }
+
+    /// FL-18: a block that has not run has no workspace; the button still works (it is not
+    /// disabled) and the pane tells the user there is no data.
+    #[test]
+    fn fl18_a_block_with_no_workspace_still_has_the_button_enabled() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(
+            tmp.path().join("workflow.json"),
+            r#"{"schema_version":1,"blocks":[{"id":"idle","kind":"manual_input"}],"wires":[]}"#,
+        )
+        .unwrap();
+        assert!(!workspace(tmp.path(), "idle").exists());
+        let h = html(tmp.path(), "idle");
+        let button = tag(&h, "status-view-in-files");
+        assert!(
+            button.starts_with("<button") && !button.contains("disabled"),
+            "{button}"
+        );
     }
 
     #[test]

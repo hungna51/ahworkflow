@@ -1353,6 +1353,7 @@ pub fn WorkflowCanvas(
     let path = use_signal(|| dir.clone());
     // The Files pane in the right column reads this workflow's folder.
     use_context_provider(|| crate::files_dock::WorkflowDir(path));
+    let files_request = use_context_provider(|| crate::files_dock::FilesRequest(Signal::new(None)));
     let mut loaded = use_signal(|| catalog::open(&dir).map_err(|e| e.to_string()));
     let ctx = try_use_context::<Context>();
     let dragging = try_use_context::<Dragging>().map(|d| d.0);
@@ -1583,6 +1584,13 @@ pub fn WorkflowCanvas(
         dock.set(d);
         crate::dock::save_dock(&path.read(), d);
     };
+    // "Xem trong khung Files" in the status tab: show the Files tab (the pane takes the request).
+    use_effect(move || {
+        if files_request.0.read().is_some() && *dock.peek() != settings::Dock::Files {
+            dock.set(settings::Dock::Files);
+            crate::dock::save_dock(&path.peek(), settings::Dock::Files);
+        }
+    });
     let history_ctx = ctx.clone();
     let step = use_callback(move |redo: bool| {
         let Some(ctx) = history_ctx.clone() else {

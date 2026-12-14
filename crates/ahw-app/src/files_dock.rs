@@ -34,6 +34,12 @@ impl Fs for RealFs {
 #[derive(Clone, Copy)]
 pub struct WorkflowDir(pub Signal<PathBuf>);
 
+/// A request for the Files pane to show a folder of the workflow (the path under its folder). The
+/// canvas provides it; the Inspector's status tab sets it, the canvas switches to the Files tab
+/// and the pane takes the request.
+#[derive(Clone, Copy)]
+pub struct FilesRequest(pub Signal<Option<PathBuf>>);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RootKind {
     /// The open workflow's folder.
@@ -60,6 +66,8 @@ pub struct Model {
     pub split: bool,
     /// Not split: the preview shows instead of the tree.
     pub viewing: bool,
+    /// A line above the tree, e.g. that a block has no data yet; the next action clears it.
+    pub notice: Option<String>,
 }
 
 /// One line of the tree.
@@ -103,6 +111,7 @@ impl Model {
             preview: None,
             split,
             viewing: false,
+            notice: None,
         };
         m.load(Path::new(""), fs);
         m
@@ -124,8 +133,40 @@ impl Model {
         self.dirs.insert(rel.to_owned(), got);
     }
 
+    /// Shows the folder `rel` of the workflow, with every folder on the way open. A folder that is
+    /// not there (a block that has not run) is no error: the pane says it has no data yet.
+    pub fn reveal(&mut self, rel: &Path, fs: &dyn Fs) {
+        if !plain(rel) {
+            return;
+        }
+        if self.root != RootKind::Workflow {
+            self.set_root(RootKind::Workflow, fs);
+        }
+        self.notice = None;
+        self.selected = None;
+        self.preview = None;
+        self.viewing = false;
+        let mut at = PathBuf::new();
+        for part in rel
+            .components()
+            .filter(|c| matches!(c, Component::Normal(_)))
+        {
+            at.push(part);
+            if !self.dirs.contains_key(&at) {
+                self.load(&at, fs);
+            }
+            if matches!(self.dirs.get(&at), Some(Err(_))) {
+                self.dirs.remove(&at);
+                self.notice = Some(t("files.no_data").to_owned());
+                return;
+            }
+            self.open.insert(at.clone());
+        }
+    }
+
     /// Changes the root: everything opened so far is forgotten.
     pub fn set_root(&mut self, root: RootKind, fs: &dyn Fs) {
+        self.notice = None;
         self.root = root;
         self.open.clear();
         self.dirs.clear();
@@ -271,6 +312,17 @@ fn Loaded(dir: PathBuf) -> Element {
         Model::new(dir.clone(), crate::data_dir(), split, &RealFs)
     });
     let split_dir = dir.clone();
+    // A request from the Inspector ("Xem trong khung Files") is answered once, as soon as it is there.
+    let request = try_use_context::<FilesRequest>();
+    use_effect(move || {
+        if let Some(mut req) = request {
+            let asked = req.0.read().clone();
+            if let Some(rel) = asked {
+                model.write().reveal(&rel, &RealFs);
+                req.0.set(None);
+            }
+        }
+    });
     rsx! {
         FilesView {
             model: model(),
@@ -339,6 +391,9 @@ pub fn FilesView(
                     onclick: move |_| on_split.call(!split),
                     {t("files.split")}
                 }
+            }
+            if let Some(text) = model.notice.clone() {
+                p { class: "shrink-0 border-b border-[var(--border-c)] px-3 py-2 text-[var(--text-muted)]", role: "status", "data-role": "files-notice", {text} }
             }
             div { class: "flex min-h-0 flex-1 flex-col overflow-hidden sm:flex-row",
                 if show_tree {
@@ -896,6 +951,70 @@ mod tests {
         assert_eq!((v.pan_x, v.zoom), (4.0, 2.0));
         crate::dock::save_split(wf, false);
         assert!(!crate::dock::saved_split(wf));
+    }
+
+    /// A workflow folder where block `src` has run (`workspaces/src/job1/out.txt`).
+    fn with_workspace() -> tempfile::TempDir {
+        let d = fixture();
+        fs::create_dir_all(d.path().join("workspaces/src/job1")).unwrap();
+        fs::write(d.path().join("workspaces/src/job1/out.txt"), "kết quả").unwrap();
+        d
+    }
+
+    #[test]
+    fn fl17_a_request_opens_the_block_workspace_with_the_folders_on_the_way() {
+        let d = with_workspace();
+        let rec = Rec::default();
+        let mut m = model(&d, &rec);
+        m.select(Path::new("note.txt"), &rec);
+        m.reveal(Path::new("workspaces/src"), &rec);
+        assert_eq!(m.root, RootKind::Workflow);
+        assert!(
+            m.open.contains(Path::new("workspaces"))
+                && m.open.contains(Path::new("workspaces/src"))
+        );
+        // Only the folders on the way were read; the job folder inside is not.
+        let calls = rec.calls();
+        assert!(calls.contains(&("list", "workspaces/src".to_owned())));
+        assert!(!calls.contains(&("list", "workspaces/src/job1".to_owned())));
+        assert!(m.selected.is_none() && m.notice.is_none());
+        let h = render(&m);
+        assert!(h.contains("job1") && !h.contains("files-notice"), "{h}");
+        // From the data root too: the pane goes back to the workflow's own folder.
+        m.set_root(RootKind::Data, &rec);
+        m.reveal(Path::new("workspaces/src"), &rec);
+        assert_eq!(m.root, RootKind::Workflow);
+        assert!(m.open.contains(Path::new("workspaces/src")));
+    }
+
+    #[test]
+    fn fl18_a_block_with_no_workspace_gets_a_line_saying_so_not_an_error() {
+        let d = fixture();
+        let mut m = model(&d, &RealFs);
+        m.reveal(Path::new("workspaces/ghost"), &RealFs);
+        assert_eq!(m.notice.as_deref(), Some("Khối này chưa có dữ liệu"));
+        let h = render(&m);
+        assert!(
+            after(&h, "files-notice").contains("Khối này chưa có dữ liệu"),
+            "{h}"
+        );
+        assert!(!h.contains("files-error"), "{h}");
+        // `workspaces` itself is there and open; the missing folder is not listed as a failed one.
+        assert!(
+            m.open.contains(Path::new("workspaces"))
+                && !m.open.contains(Path::new("workspaces/ghost"))
+        );
+        // The next action clears the line.
+        m.refresh(&RealFs);
+        m.toggle(Path::new("runs"), &RealFs);
+        m.set_root(RootKind::Workflow, &RealFs);
+        assert!(m.notice.is_none());
+        // A path that leaves the root is never asked for.
+        let rec = Rec::default();
+        let mut m = model(&d, &rec);
+        let asked = rec.calls().len();
+        m.reveal(Path::new("../x"), &rec);
+        assert_eq!(rec.calls().len(), asked);
     }
 
     #[test]

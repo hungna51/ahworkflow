@@ -481,6 +481,8 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("dock.files", "Files"),
     ("files.label", "Khung Files"),
     ("files.no_workflow", "Chưa mở workflow nào."),
+    ("files.no_data", "Khối này chưa có dữ liệu"),
+    ("status.view_in_files", "Xem trong khung Files"),
     ("files.root", "Gốc"),
     ("files.root_workflow", "Workflow"),
     ("files.root_data", "Dữ liệu"),
