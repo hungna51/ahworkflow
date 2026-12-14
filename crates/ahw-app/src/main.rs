@@ -4,6 +4,7 @@ mod accent_picker;
 mod actions_page;
 mod approval;
 mod assistant;
+mod assistant_page;
 mod bell;
 mod canvas;
 mod config_form;

@@ -221,17 +221,19 @@ pub enum Page {
     Storage,
     Models,
     Actions,
+    Assistant,
     /// Follows `ALL` in the page bar, with a page per plugin that has settings.
     Plugins,
 }
 
 impl Page {
-    pub const ALL: [Page; 5] = [
+    pub const ALL: [Page; 6] = [
         Page::Appearance,
         Page::Language,
         Page::Storage,
         Page::Models,
         Page::Actions,
+        Page::Assistant,
     ];
 
     fn id(self) -> &'static str {
@@ -241,6 +243,7 @@ impl Page {
             Page::Storage => "storage",
             Page::Models => "models",
             Page::Actions => "actions",
+            Page::Assistant => "assistant",
             Page::Plugins => "plugins",
         }
     }
@@ -252,6 +255,7 @@ impl Page {
             Page::Storage => t("settings.storage"),
             Page::Models => t("settings.models"),
             Page::Actions => t("settings.actions"),
+            Page::Assistant => t("settings.assistant"),
             Page::Plugins => t("settings.plugins"),
         }
     }
@@ -471,6 +475,7 @@ pub fn SettingsFrame(
                     Page::Storage => rsx! { crate::storage_page::StoragePage { settings } },
                     Page::Models => rsx! { ModelsPage { view: models, on_action: on_model } },
                     Page::Actions => rsx! { ActionsPage {} },
+                    Page::Assistant => rsx! { crate::assistant_page::AssistantPage {} },
                     Page::Plugins => match &plugin {
                         Some(id) => rsx! { PluginSettingsPage { key: "{id}", id: id.clone() } },
                         None => rsx! { PluginsPage {} },
@@ -815,7 +820,8 @@ mod tests {
                 "Ngôn ngữ và định dạng",
                 "Lưu trữ và lưu giữ",
                 "Model và API",
-                "Nhật ký thao tác"
+                "Nhật ký thao tác",
+                "Trợ lý AI"
             ]
         );
         let h = html(Page::Language);
@@ -1044,7 +1050,7 @@ mod tests {
             let h = html(page);
             let nav = &h[h.find("<nav").expect("page bar")..h.find("</nav>").unwrap()];
             assert!(nav.contains(&format!("aria-label=\"{}\"", t("settings.pages"))));
-            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 5);
+            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 6);
             let appearance = nav.find(t("settings.appearance")).expect("Giao diện");
             let storage = nav.find(t("settings.storage")).expect("Lưu trữ");
             assert!(appearance < storage, "Giao diện first");

@@ -285,6 +285,14 @@ pub struct Tools {
     remover: Option<Arc<dyn Remover + Send + Sync>>,
 }
 
+/// `(name, description, default level)` of every built-in tool, for the settings page.
+pub fn builtin_levels() -> Vec<(&'static str, &'static str, Level)> {
+    TABLE
+        .iter()
+        .map(|&(name, description, level, _)| (name, description, level))
+        .collect()
+}
+
 impl Tools {
     pub fn new(ctx: Context, data_dir: &Path, host: Arc<dyn Host>) -> Self {
         Self {
