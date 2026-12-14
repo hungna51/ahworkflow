@@ -2,6 +2,8 @@
 //! log. The agent loop and the tools come in later cards. See
 //! `docs/specs/G5-khung-plugin-tro-ly/g5d1-plan.md`.
 
+pub mod agent;
+pub mod prompt;
 mod redact;
 pub mod session;
 mod settings;

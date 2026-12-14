@@ -96,7 +96,7 @@ fn locate(workspace: &Path) -> Result<(PathBuf, String), String> {
 }
 
 /// The key comes from the variable, else the `secrets` service of `ctx` (G5a plan.md §3).
-fn provider_for(
+pub fn provider_for(
     ctx: Option<&Context>,
     def: &ModelDef,
     workspace: &Path,
