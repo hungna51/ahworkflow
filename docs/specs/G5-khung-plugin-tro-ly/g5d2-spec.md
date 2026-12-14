@@ -69,7 +69,7 @@ Mỗi câu có đề xuất; **AI áp dụng đề xuất theo ủy quyền** ch
 - **Q2. Xung đột giữa cuộc chat và việc người dùng sửa tay: người dùng thắng; giữa hai cuộc chat: cuộc gộp sau thắng?** Đề xuất: **có**. Lý do: tay người dùng là ý định rõ nhất; hai cuộc chat thì mục 19 của `spec.md` đã chốt "cuộc sau thắng". Cả hai đều ghi nhật ký, báo và hoàn tác được.
 - **Q3. Gộp là tất cả hoặc không gì khi gặp việc bị chặn, không gộp một phần?** Đề xuất: **có**. Lý do: luồng gộp dở khó hiểu và khó hoàn tác; model nhận lý do và tự sửa bản nháp.
 - **Q4. `run`, `create_job`, `step`, `pause_block`, `resume_block` gộp nháp của cuộc đó trước khi chạy?** Đề xuất: **có**. Lý do: nếu không, job chạy luồng thiếu việc chat vừa dựng, người dùng ngạc nhiên.
-- **Q5. Bản nháp lưu ra đĩa (`draft.json`) để sống qua việc đóng ứng dụng?** Đề xuất: **có**. Lý do: nháp mất âm thầm khi tắt máy còn tệ hơn một file nhỏ; cần thêm `serde` cho `Edit`.
+- **Q5. Bản nháp lưu ra đĩa (`draft.json`) để sống qua việc đóng ứng dụng?** Đề xuất: **có**. Lý do: nháp mất âm thầm khi tắt máy còn tệ hơn một file nhỏ; cần thêm `serde` cho `Edit` (plan J1 và J12 đổi: lưu hai ảnh chụp `Workflow`, không cần `serde`).
 - **Q6. Nén tóm tắt bằng chính model của cuộc chat, ngưỡng 80% và giữ khoảng 16% gần nhất (đúng `spec.md` mục 19)?** Đề xuất: **có**. Lý do: không cần cấu hình thêm; một model cho một cuộc, khóa và chi phí đi theo Q10 của d1.
 - **Q7. Chỉ gộp cả bản nháp, chưa cho chọn từng thay đổi?** Đề xuất: **có**. Lý do: gộp từng phần cần giải quyết phụ thuộc giữa các thay đổi (dây cần khối), là một dự án riêng.
 - **Q8. Số cuộc đang chạy tối đa 3, cuộc nghỉ không giới hạn?** Đề xuất: **có** (đã chốt ở Q12 của G5). Danh sách chat hiện 50 cuộc gần nhất, cuộc cũ hơn tìm bằng `ahw assistant chats`.
