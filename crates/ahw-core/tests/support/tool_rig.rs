@@ -52,7 +52,7 @@ pub struct ToolRig {
     pub dir: tempfile::TempDir,
     pub ctx: Context,
     pub host: Arc<FakeHost>,
-    pub tools: Tools,
+    pub tools: Arc<Tools>,
     pub store: Arc<MemStore>,
     _regs: Vec<Registration>,
 }
@@ -129,7 +129,7 @@ pub fn rig() -> ToolRig {
         dir,
         ctx,
         host,
-        tools,
+        tools: Arc::new(tools),
         store,
         _regs: regs,
     }
