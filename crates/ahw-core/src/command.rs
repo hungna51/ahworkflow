@@ -17,6 +17,7 @@ use crate::events::{Event, EventKind};
 use crate::guard;
 use crate::history::History;
 use crate::model::{Block, ModelError, Port, Position, Wire, Workflow};
+use crate::plugins::{InstallError, Keys, PluginManager, Usage};
 use crate::registry::{self, BlockType, ConfigField, FieldError};
 use crate::retention::{self, Done, Plan, Remover};
 use crate::secrets::{Secret, SecretError, SecretStore, key_name};
@@ -802,4 +803,96 @@ pub fn purge_as(
     };
     note_by(ctx, by, ("purge", "data/jobs", &summary), &ok);
     done
+}
+
+/// Installs the plugin folder or `.zip` at `src` (G5b); logged as `install_plugin`.
+pub fn install_plugin_as(
+    ctx: &Context,
+    by: Actor,
+    manager: &PluginManager,
+    src: &Path,
+) -> Result<String, InstallError> {
+    let zip = src
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    let result = if zip {
+        manager.install_zip(src)
+    } else {
+        manager.install_dir(src)
+    };
+    let target = result
+        .as_ref()
+        .map_or_else(|_| "plugin".to_owned(), |id| format!("plugin/{id}"));
+    note_by(ctx, by, ("install_plugin", &target, "cài plugin"), &result);
+    result
+}
+
+/// Removes plugin `id` into `remover` and deletes its keys; logged as `remove_plugin`.
+pub fn remove_plugin_as(
+    ctx: &Context,
+    by: Actor,
+    manager: &PluginManager,
+    remover: &dyn Remover,
+    keys: &dyn Keys,
+    id: &str,
+) -> Result<Usage, InstallError> {
+    let result = manager.remove(id, remover, keys);
+    let summary = "gỡ plugin, cài đặt và khóa của nó";
+    note_by(
+        ctx,
+        by,
+        ("remove_plugin", &format!("plugin/{id}"), summary),
+        &result,
+    );
+    result
+}
+
+/// Switches plugin `id` on or off; logged as `set_plugin_enabled`.
+pub fn set_plugin_enabled_as(
+    ctx: &Context,
+    by: Actor,
+    manager: &PluginManager,
+    id: &str,
+    on: bool,
+) -> io::Result<()> {
+    let result = manager.set_enabled(id, on);
+    let summary = if on { "bật plugin" } else { "tắt plugin" };
+    note_by(
+        ctx,
+        by,
+        ("set_plugin_enabled", &format!("plugin/{id}"), summary),
+        &result,
+    );
+    result
+}
+
+/// Saves one setting of plugin `id`, checked against its declaration; logged as
+/// `set_plugin_setting`. The summary never holds the value: it may be a secret.
+pub fn set_plugin_setting_as(
+    ctx: &Context,
+    by: Actor,
+    manager: &PluginManager,
+    store: Option<&dyn SecretStore>,
+    id: &str,
+    key: &str,
+    value: &Value,
+) -> Result<(), String> {
+    let result = match manager.info(id) {
+        Some(info) => crate::plugin_settings::save_value(
+            &manager.plugin_dir(id),
+            &info.settings,
+            key,
+            value,
+            store,
+        ),
+        None => Err(format!("không có plugin `{id}`")),
+    };
+    let target = format!("plugin/{id}/{key}");
+    note_by(
+        ctx,
+        by,
+        ("set_plugin_setting", &target, "đặt cài đặt của plugin"),
+        &result,
+    );
+    result
 }

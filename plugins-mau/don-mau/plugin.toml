@@ -1,0 +1,42 @@
+# Plugin mẫu "Đơn mẫu" (G5b D10): dữ liệu đơn giả để thử chỗ cắm của plugin.
+# Cần Python 3 trên PATH (`python`). Cài từ trang Plugin của Cài đặt, hoặc: ahw plugin install plugins-mau/don-mau
+
+[plugin]
+title = "Đơn mẫu"
+version = "0.1.0"
+description = "Dữ liệu đơn giả để thử chỗ cắm: một khối, một công cụ, hai mục cài đặt, một tab"
+
+[[block]]
+kind = "don_mau"
+command = ["python", "don_mau.py", "block"]
+inputs = [{ name = "in", type = "json" }]
+outputs = [{ name = "out", type = "json" }]
+
+[[tool]]
+name = "don_mau_tra_cuu"
+description = "Tra một đơn giả theo mã đơn, ví dụ A-1001"
+level = "read"
+command = ["python", "don_mau.py", "tool"]
+input_schema = { type = "object", properties = { ma = { type = "string", description = "Mã đơn" } }, required = ["ma"] }
+
+[[setting]]
+key = "so_dong"
+label = "Số dòng hiện"
+kind = "number"
+default = 10
+min = 1
+max = 100
+description = "Số đơn hiện trong tab và đếm trong khối"
+
+[[setting]]
+key = "che_do"
+label = "Chế độ"
+kind = "choice"
+choices = ["nhanh", "day-du"]
+default = "nhanh"
+description = "Chế độ nhanh chỉ hiện mã và trạng thái"
+
+[[tab]]
+name = "don"
+title = "Đơn hàng"
+command = ["python", "don_mau.py", "tab"]

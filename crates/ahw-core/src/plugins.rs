@@ -468,6 +468,18 @@ pub trait Keys {
     fn delete(&self, name: &str) -> io::Result<()>;
 }
 
+/// [`Keys`] over the key store of the app or the command line; with no store there is nothing to delete.
+pub struct StoreKeys(pub Option<std::sync::Arc<dyn crate::secrets::SecretStore>>);
+
+impl Keys for StoreKeys {
+    fn delete(&self, name: &str) -> io::Result<()> {
+        match &self.0 {
+            Some(s) => s.delete(name).map(drop).map_err(io::Error::other),
+            None => Ok(()),
+        }
+    }
+}
+
 /// Blocks of a plugin's types that the workflows use, and in which workflows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Usage {

@@ -32,7 +32,7 @@ Mọi test dùng thư mục tạm, `MemStore` (kho khóa trong bộ nhớ, test 
 | PL-24 | 8 | `ahw-app/src/inspector.rs`, `palette.rs` (test) | Khối của plugin đã tắt: Inspector ghi "plugin `x` đã tắt" kèm nút "Bật plugin" (bấm thì khối trở lại bình thường); ngăn "Thêm khối" không còn khối của plugin tắt; khối cũ và test form cũ không đổi. |
 | PL-25 | 5, 6 | `ahw-core/tests/pl25_cli.rs` | `ahw plugin list|install|remove|enable|disable` cho cùng kết quả với lớp lệnh (cùng số liệu, cùng lỗi trùng tên); dùng thư mục dữ liệu tạm. |
 | PL-26 | 17 | `ahw-app/src/a11y.rs` (test) | Mọi điều khiển mới (công tắc plugin, ô đường dẫn cài, nút Cài và Gỡ, hộp xác nhận, ô cài đặt plugin, mục thanh trái của plugin, nút action của tab) có tên truy cập và đúng thứ tự Tab; không điều khiển nào chỉ dùng được bằng chuột. |
-| PL-27 | 5, 7, 8 | `ahw-core/tests/pl27_sample.rs` | Plugin mẫu `examples/plugins/don-mau/` nạp được: một khối chạy xong qua `ahw`, một công cụ gọi được bởi khối `ai` với model giả, hai mục cài đặt đọc được, một tab trả bảng hợp lệ; thư mục mẫu không bị sửa khi test. |
+| PL-27 | 5, 7, 8 | `ahw-core/tests/pl27_sample.rs` | Plugin mẫu `plugins-mau/don-mau/` nạp được: một khối chạy xong qua `ahw`, một công cụ gọi được bởi khối `ai` với model giả, hai mục cài đặt đọc được, một tab trả bảng hợp lệ; thư mục mẫu không bị sửa khi test. |
 | PL-28 | 5, 7 | `ahw-core/tests/pl28_actions.rs` | `install_plugin`, `remove_plugin`, `set_plugin_enabled`, `set_plugin_setting` mỗi lệnh sinh đúng một dòng `actions.jsonl` (G5a) với `by` đúng; **không dòng nào chứa giá trị khóa** của plugin. |
 
 ## Test khóa của G1 đến G5a phải vẫn xanh

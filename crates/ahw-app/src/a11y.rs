@@ -877,6 +877,225 @@ mod tests {
         // The split button says whether it is on, to a screen reader too.
         assert!(h.contains("aria-pressed"));
     }
+    // G5b P8, PL-26 (docs/specs/G5-khung-plugin-tro-ly/g5b-tests.md): the controls of the plugins.
+
+    #[component]
+    fn PluginsFrame(rows: Vec<ahw_core::plugins::Row>, step: crate::plugins_page::Step) -> Element {
+        rsx! {
+            crate::plugins_page::PluginsView {
+                rows,
+                path: String::new(),
+                step,
+                notice: None,
+                error: None,
+                on_path: |_| {},
+                on_install: |_| {},
+                on_toggle: |_| {},
+                on_remove: |_| {},
+                on_answer: |_| {},
+            }
+        }
+    }
+
+    fn plugin_rows() -> Vec<ahw_core::plugins::Row> {
+        ["alpha", "beta"]
+            .map(|id| ahw_core::plugins::Row {
+                id: id.into(),
+                title: id.to_uppercase(),
+                version: "1.0".into(),
+                description: "d".into(),
+                blocks: 1,
+                tools: 0,
+                tabs: 1,
+                status: ahw_core::plugins::Status::Enabled,
+            })
+            .to_vec()
+    }
+
+    /// A manager over a data folder holding plugin `p` with every setting kind and two tabs.
+    fn plugin_p() -> (tempfile::TempDir, ahw_core::plugins::PluginManager) {
+        let data = tempfile::tempdir().unwrap();
+        let dir = data.path().join("plugins/p");
+        std::fs::create_dir_all(&dir).unwrap();
+        let kinds = ["text", "number", "bool", "choice", "dir", "secret"];
+        let mut toml = String::from(
+            "[[block]]\nkind = \"kp\"\ncommand = [\"x\"]\n\n[[tab]]\nname = \"t\"\ntitle = \"Tab P\"\ncommand = [\"x\"]\n",
+        );
+        for k in kinds {
+            toml += &format!(
+                "\n[[setting]]\nkey = \"{k}\"\nlabel = \"Mục {k}\"\nkind = \"{k}\"\n{}",
+                if k == "choice" {
+                    "choices = [\"a\", \"b\"]\n"
+                } else {
+                    ""
+                }
+            );
+        }
+        std::fs::write(dir.join("plugin.toml"), toml).unwrap();
+        let m = ahw_core::plugins::PluginManager::new(Context::new(), data.path());
+        (data, m)
+    }
+
+    #[test]
+    fn pl26_01_the_plugin_list_install_box_and_both_confirmation_cards_are_named_and_in_order() {
+        use crate::plugins_page::Step;
+        let (_data, m) = plugin_p();
+        let rows = plugin_rows();
+        let h = render(
+            PluginsFrame,
+            PluginsFrameProps {
+                rows: rows.clone(),
+                step: Step::Idle,
+            },
+        );
+        assert_keyboard_reachable(
+            &h,
+            &[
+                "plugin-switch",
+                "plugin-remove",
+                "plugin-path",
+                "plugin-install",
+            ],
+        );
+        let src = m.info("p").unwrap();
+        let step = Step::Install {
+            from: "p".into(),
+            info: src,
+        };
+        let h = render(
+            PluginsFrame,
+            PluginsFrameProps {
+                rows: rows.clone(),
+                step,
+            },
+        );
+        assert_keyboard_reachable(
+            &h,
+            &[
+                "plugin-switch",
+                "plugin-path",
+                "plugin-install",
+                "plugin-install-cancel",
+                "plugin-install-ok",
+            ],
+        );
+        let step = Step::Remove {
+            id: "alpha".into(),
+            title: "ALPHA".into(),
+            usage: Default::default(),
+        };
+        let h = render(PluginsFrame, PluginsFrameProps { rows, step });
+        assert_keyboard_reachable(
+            &h,
+            &[
+                "plugin-switch",
+                "plugin-path",
+                "plugin-install",
+                "plugin-remove-cancel",
+                "plugin-remove-ok",
+            ],
+        );
+    }
+
+    #[component]
+    fn SettingsFrame(decls: Vec<ahw_core::plugin::SettingDecl>) -> Element {
+        rsx! {
+            crate::plugins_page::PluginSettingsView {
+                decls,
+                values: Default::default(),
+                saved: vec!["secret".to_owned()],
+                epoch: 0,
+                error: None,
+                on_input: |_| {},
+            }
+        }
+    }
+
+    #[test]
+    fn pl26_02_every_setting_box_of_a_plugin_page_is_named_and_in_declaration_order() {
+        let (_data, m) = plugin_p();
+        let decls = m.info("p").unwrap().settings;
+        let h = render(SettingsFrame, SettingsFrameProps { decls });
+        assert_keyboard_reachable(
+            &h,
+            &[
+                "setting-text",
+                "setting-number",
+                "setting-bool",
+                "setting-choice",
+                "setting-dir",
+                "setting-secret",
+                "setting-secret-clear",
+            ],
+        );
+    }
+
+    #[component]
+    fn TabFrame(state: crate::plugin_tab::State) -> Element {
+        rsx! { crate::plugin_tab::TabArea { title: "Tab P", state, on_retry: |()| {}, on_action: |_| {} } }
+    }
+
+    #[test]
+    fn pl26_03_the_tab_buttons_and_the_left_bar_items_of_a_plugin_are_named_and_in_order() {
+        use crate::plugin_tab::State;
+        use ahw_core::plugin_tab::{Action, TabBody, TabView};
+        let h = render(
+            TabFrame,
+            TabFrameProps {
+                state: State::Failed("lỗi".into()),
+            },
+        );
+        assert_keyboard_reachable(&h, &["plugin-tab-retry"]);
+        let action = |label: &str| Action {
+            label: label.into(),
+            command: vec!["x".into()],
+        };
+        let view = TabView {
+            body: TabBody::Table {
+                columns: vec!["A".into()],
+                rows: vec![vec!["1".into()]],
+            },
+            actions: vec![action("Làm mới"), action("Xuất")],
+            truncated: false,
+        };
+        let h = render(
+            TabFrame,
+            TabFrameProps {
+                state: State::Ready(view),
+            },
+        );
+        assert_keyboard_reachable(&h, &["plugin-tab-action"]);
+        assert_eq!(h.matches("data-role=\"plugin-tab-action\"").count(), 2);
+        // The table card scrolls sideways, so it takes the keyboard (arrow keys) and is named.
+        let (_, card) = element(&h, "plugin-tab-scroll");
+        assert_eq!(card, "div");
+        let tag = &h[h[..h.find("data-role=\"plugin-tab-scroll\"").unwrap()]
+            .rfind('<')
+            .unwrap()..];
+        assert!(tag.contains("tabindex=\"0\""), "{tag}");
+
+        let navs = vec![
+            crate::shell::PluginNav {
+                plugin: "p".into(),
+                tab: "t".into(),
+                title: "Tab P".into(),
+            },
+            crate::shell::PluginNav {
+                plugin: "p".into(),
+                tab: "u".into(),
+                title: "Tab Q".into(),
+            },
+        ];
+        let html = dioxus_ssr::render_element(
+            rsx! { Shell { theme: Theme::Dark, plugin_tabs: navs, "x" } },
+        );
+        let nav = &html[html.find("<nav").unwrap()..html.find("</nav>").unwrap()];
+        assert_keyboard_reachable(
+            nav,
+            &["nav-workflow", "nav-plugin", "nav-settings", "nav-collapse"],
+        );
+        assert_eq!(nav.matches("data-role=\"nav-plugin\"").count(), 2);
+    }
 }
 
 /// AS-32: the assistant's controls have names, Tab walks them in reading order, the message
