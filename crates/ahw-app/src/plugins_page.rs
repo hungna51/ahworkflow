@@ -16,6 +16,7 @@ use ahw_core::secrets::{self, SecretStore};
 use dioxus::prelude::*;
 use serde_json::{Map, Value, json};
 
+use crate::dialogs::ConfirmCard;
 use crate::storage_page::Remove;
 use crate::strings::t;
 
@@ -361,49 +362,6 @@ fn PluginRow(
     }
 }
 
-/// The dialog frame of both cards: a title, the body, Cancel (focused, also Esc) and the OK button.
-/// `name` gives the `data-role`s: `plugin-<name>-confirm`, `-cancel` and `-ok`.
-#[component]
-fn ConfirmCard(
-    name: &'static str,
-    title: String,
-    ok: &'static str,
-    on_answer: EventHandler<bool>,
-    children: Element,
-) -> Element {
-    rsx! {
-        div {
-            class: "max-w-xl rounded border border-[var(--border-c)] bg-[var(--surface)] p-4",
-            role: "dialog",
-            "aria-modal": "true",
-            "aria-labelledby": "plugin-{name}-title",
-            "data-role": "plugin-{name}-confirm",
-            onkeydown: move |e| if e.key() == Key::Escape { on_answer.call(false) },
-            h2 { id: "plugin-{name}-title", class: "mb-2 font-semibold", {title} }
-            {children}
-            div { class: "mt-4 flex justify-end gap-2",
-                button {
-                    class: "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]",
-                    r#type: "button",
-                    "data-role": "plugin-{name}-cancel",
-                    onmounted: move |e| async move {
-                        let _ = e.set_focus(true).await;
-                    },
-                    onclick: move |_| on_answer.call(false),
-                    {t("dialog.cancel")}
-                }
-                button {
-                    class: "rounded bg-[var(--accent-c)] px-3 py-1.5 text-[var(--accent-fg)]",
-                    r#type: "button",
-                    "data-role": "plugin-{name}-ok",
-                    onclick: move |_| on_answer.call(true),
-                    {ok}
-                }
-            }
-        }
-    }
-}
-
 #[component]
 fn InstallCard(info: PluginInfo, on_answer: EventHandler<bool>) -> Element {
     let kind = |of: &str| match of {
@@ -412,7 +370,7 @@ fn InstallCard(info: PluginInfo, on_answer: EventHandler<bool>) -> Element {
         _ => t("plugins.tabs"),
     };
     rsx! {
-        ConfirmCard { name: "install", title: t("plugins.install_title"), ok: t("plugins.install"), on_answer,
+        ConfirmCard { prefix: "plugin-install", title: t("plugins.install_title").to_owned(), ok: t("plugins.install"), on_answer,
             p { class: "break-words", "data-role": "plugin-install-name",
                 {info.title.as_str()}
                 if !info.version.is_empty() {
@@ -443,7 +401,7 @@ fn InstallCard(info: PluginInfo, on_answer: EventHandler<bool>) -> Element {
 #[component]
 fn RemoveCard(title: String, usage: Usage, on_answer: EventHandler<bool>) -> Element {
     rsx! {
-        ConfirmCard { name: "remove", title: format!("{} {title}", t("plugins.remove_title")), ok: t("plugins.remove"), on_answer,
+        ConfirmCard { prefix: "plugin-remove", title: format!("{} {title}", t("plugins.remove_title")), ok: t("plugins.remove"), on_answer,
             if usage.blocks == 0 {
                 p { "data-role": "plugin-remove-usage", {t("plugins.unused")} }
             } else {
@@ -1188,5 +1146,76 @@ command = ["python", "run.py", "--tab"]
         assert!(heading.contains("Plugin: Alpha"), "{heading}");
         assert_eq!(h.matches("aria-current=\"page\"").count(), 1);
         crate::a11y::assert_controls_named(&h);
+    }
+
+    #[test]
+    fn install_and_remove_cards_register_modal_and_close_on_esc() {
+        use crate::state::{ModalEscape, OpenModals};
+        let r = rig();
+        r.install("alpha", ALPHA);
+        let src = r.source("beta", "[[block]]\nkind = \"k_beta\"\ncommand = [\"x\"]\n");
+        let info = r.manager.preview_dir(&src).unwrap();
+
+        for (name, initial_step, role) in [
+            (
+                "install",
+                Step::Install { from: src, info },
+                "plugin-install-confirm",
+            ),
+            (
+                "remove",
+                Step::Remove {
+                    id: "alpha".into(),
+                    title: "Alpha".into(),
+                    usage: r.manager.usage("alpha"),
+                },
+                "plugin-remove-confirm",
+            ),
+        ] {
+            #[component]
+            fn Host(initial: Step) -> Element {
+                let mut step = use_signal(|| initial);
+                use_context_provider(OpenModals::default);
+                use_context_provider(|| ModalEscape(Signal::new(0)));
+                rsx! {
+                    PluginsView {
+                        rows: Vec::new(),
+                        path: String::new(),
+                        step: step(),
+                        notice: None,
+                        error: None,
+                        on_path: |_| {},
+                        on_install: |_| {},
+                        on_toggle: |_| {},
+                        on_remove: |_| {},
+                        on_answer: move |ok: bool| {
+                            if !ok {
+                                step.set(Step::Idle);
+                            }
+                        },
+                    }
+                }
+            }
+
+            let mut dom = VirtualDom::new_with_props(
+                Host,
+                HostProps {
+                    initial: initial_step,
+                },
+            );
+            dom.rebuild_in_place();
+            let html = dioxus_ssr::render(&dom);
+            assert!(html.contains(role), "{name}: card rendered");
+            let open = dom.in_scope(ScopeId::APP, || consume_context::<OpenModals>().is_open());
+            assert!(open, "{name}: OpenModals must report open");
+
+            dom.in_scope(ScopeId::APP, || consume_context::<ModalEscape>().press());
+            dom.render_immediate(&mut dioxus_core::NoOpMutations);
+            let html = dioxus_ssr::render(&dom);
+            assert!(!html.contains(role), "{name}: Esc closed the card");
+            let still_open =
+                dom.in_scope(ScopeId::APP, || consume_context::<OpenModals>().is_open());
+            assert!(!still_open, "{name}: OpenModals cleared after close");
+        }
     }
 }

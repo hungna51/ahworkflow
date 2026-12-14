@@ -196,6 +196,60 @@ pub fn DialogBox(
     }
 }
 
+/// Shared confirmation card frame for Settings pages (plugin install/remove and storage purge).
+/// `prefix` sets `data-role` (`{prefix}-confirm`, `-cancel`, `-ok`) and title id
+/// (`{prefix}-title`). Registers itself with [`crate::state::OpenModals`] while mounted so Esc
+/// closes only the card without leaving Settings.
+#[component]
+pub fn ConfirmCard(
+    prefix: &'static str,
+    title: String,
+    ok: &'static str,
+    on_answer: EventHandler<bool>,
+    children: Element,
+) -> Element {
+    let modals = try_use_context::<crate::state::OpenModals>();
+    use_hook(|| modals.map(|m| m.enter()));
+    let esc = try_use_context::<crate::state::ModalEscape>();
+    let initial = use_hook(|| esc.map_or(0, |e| *e.0.peek()));
+    use_effect(move || {
+        if esc.is_some_and(|e| (e.0)() > initial) {
+            on_answer.call(false);
+        }
+    });
+    rsx! {
+        div {
+            class: "max-w-xl rounded border border-[var(--border-c)] bg-[var(--surface)] p-4",
+            role: "dialog",
+            "aria-modal": "true",
+            "aria-labelledby": "{prefix}-title",
+            "data-role": "{prefix}-confirm",
+            onkeydown: move |e| if e.key() == Key::Escape { on_answer.call(false) },
+            h2 { id: "{prefix}-title", class: "mb-2 font-semibold", {title} }
+            {children}
+            div { class: "mt-4 flex justify-end gap-2",
+                button {
+                    class: "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]",
+                    r#type: "button",
+                    "data-role": "{prefix}-cancel",
+                    onmounted: move |e| async move {
+                        let _ = e.set_focus(true).await;
+                    },
+                    onclick: move |_| on_answer.call(false),
+                    {t("dialog.cancel")}
+                }
+                button {
+                    class: "rounded bg-[var(--accent-c)] px-3 py-1.5 text-[var(--accent-fg)]",
+                    r#type: "button",
+                    "data-role": "{prefix}-ok",
+                    onclick: move |_| on_answer.call(true),
+                    {ok}
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
