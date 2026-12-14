@@ -1,0 +1,174 @@
+//! Plugin settings (G5b plan §3): the values of a plugin's `[[setting]]` tables. Plain kinds
+//! live in `plugins/<name>/settings.json`; a `secret` lives in the key store (G5a) as
+//! `plugin:<name>:<key>`, never in a file. Each block or tool process of the plugin gets
+//! them as `AHW_SETTING_<KEY>`, read again on every run.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::{Map, Value};
+
+use crate::context::WeakContext;
+use crate::plugin::{SettingDecl, SettingKind};
+use crate::secrets::{self, SecretStore};
+use crate::store::write_atomic;
+
+/// The file of a plugin's plain values, in the plugin folder.
+pub const FILE: &str = "settings.json";
+
+/// The key store name of a plugin's secret.
+pub fn secret_name(plugin: &str, key: &str) -> String {
+    format!("plugin:{plugin}:{key}")
+}
+
+/// The environment variable a setting reaches the plugin's processes as.
+pub fn env_name(key: &str) -> String {
+    format!("AHW_SETTING_{}", key.to_uppercase())
+}
+
+fn plugin_id(plugin_dir: &Path) -> String {
+    plugin_dir
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn saved(plugin_dir: &Path) -> Map<String, Value> {
+    fs::read_to_string(plugin_dir.join(FILE))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// The value of every plain setting: the saved one, else its declared default. A setting
+/// with neither is left out; so is every `secret`.
+pub fn load_values(plugin_dir: &Path, decls: &[SettingDecl]) -> Map<String, Value> {
+    let mut saved = saved(plugin_dir);
+    decls
+        .iter()
+        .filter(|d| d.kind != SettingKind::Secret)
+        .filter_map(|d| {
+            let v = saved.remove(&d.key).or_else(|| d.default.clone())?;
+            Some((d.key.clone(), v))
+        })
+        .collect()
+}
+
+/// Checks `value` against the declaration of `key` and saves it: a `secret` into `store`
+/// (an empty string deletes it), anything else into `settings.json`. A refused value names
+/// the key and changes nothing; an error never holds a secret.
+pub fn save_value(
+    plugin_dir: &Path,
+    decls: &[SettingDecl],
+    key: &str,
+    value: &Value,
+    store: Option<&dyn SecretStore>,
+) -> Result<(), String> {
+    let decl = decls
+        .iter()
+        .find(|d| d.key == key)
+        .ok_or_else(|| format!("plugin không khai báo cài đặt `{key}`"))?;
+    check(decl, value)?;
+    if decl.kind == SettingKind::Secret {
+        let store = store.ok_or_else(|| format!("`{key}`: chưa có kho khóa để lưu khóa"))?;
+        let name = secret_name(&plugin_id(plugin_dir), key);
+        let done = match value.as_str() {
+            Some("") => store.delete(&name).map(drop),
+            _ => store.set(&name, value.as_str().unwrap_or_default()),
+        };
+        return done.map_err(|e| format!("`{key}`: {e}"));
+    }
+    let mut all = saved(plugin_dir);
+    all.insert(key.to_owned(), value.clone());
+    let text = serde_json::to_string_pretty(&all).expect("a json map serializes");
+    write_atomic(&plugin_dir.join(FILE), text.as_bytes())
+        .map_err(|e| format!("`{key}`: không ghi được {FILE}: {e}"))
+}
+
+fn check(d: &SettingDecl, value: &Value) -> Result<(), String> {
+    let key = &d.key;
+    let ok = match d.kind {
+        SettingKind::Text | SettingKind::Dir | SettingKind::Secret => value.is_string(),
+        SettingKind::Bool => value.is_boolean(),
+        SettingKind::Choice => value
+            .as_str()
+            .is_some_and(|v| d.choices.iter().any(|c| c == v)),
+        SettingKind::Number => {
+            let Some(n) = value.as_f64() else {
+                return Err(format!("`{key}` phải là số"));
+            };
+            if d.min.is_some_and(|m| n < m) || d.max.is_some_and(|m| n > m) {
+                let bound = |b: Option<f64>| b.map_or("…".to_owned(), |b| b.to_string());
+                return Err(format!(
+                    "`{key}` phải trong khoảng {} đến {}",
+                    bound(d.min),
+                    bound(d.max)
+                ));
+            }
+            true
+        }
+    };
+    if ok {
+        return Ok(());
+    }
+    Err(match d.kind {
+        SettingKind::Bool => format!("`{key}` phải là bật hoặc tắt"),
+        SettingKind::Choice => format!("`{key}` phải là một trong: {}", d.choices.join(", ")),
+        _ => format!("`{key}` phải là chữ"),
+    })
+}
+
+/// What a plugin process gets from the plugin's settings. No `Debug`: it holds secrets.
+#[derive(Default)]
+pub struct ProcessEnv {
+    pub vars: Vec<(String, String)>,
+    /// Secret values, hidden as `***` in everything the run logs or returns.
+    pub secrets: Vec<String>,
+}
+
+/// The `AHW_SETTING_<KEY>` variables of the plugin in `plugin_dir`; a `bool` is `1` or
+/// `0`. A secret comes from `store`; one that is not set (or no store) is left out.
+pub fn env_for(
+    plugin_dir: &Path,
+    decls: &[SettingDecl],
+    store: Option<&dyn SecretStore>,
+) -> Result<ProcessEnv, String> {
+    let mut env = ProcessEnv::default();
+    for (key, v) in load_values(plugin_dir, decls) {
+        let text = match v {
+            Value::Bool(b) => if b { "1" } else { "0" }.to_owned(),
+            Value::String(s) => s,
+            Value::Null => continue,
+            other => other.to_string(),
+        };
+        env.vars.push((env_name(&key), text));
+    }
+    let secret_keys = decls.iter().filter(|d| d.kind == SettingKind::Secret);
+    for d in secret_keys {
+        let Some(store) = store else { break };
+        let name = secret_name(&plugin_id(plugin_dir), &d.key);
+        let value = store.get(&name).map_err(|e| e.to_string())?;
+        if let Some(v) = value.filter(|v| !v.is_empty()) {
+            env.vars.push((env_name(&d.key), v.clone()));
+            env.secrets.push(v);
+        }
+    }
+    Ok(env)
+}
+
+/// The settings of one plugin as its processes need them at run time: the key store is
+/// looked up in the context on each run (held weakly, as the context holds this).
+pub struct PluginEnv {
+    pub dir: PathBuf,
+    pub decls: Arc<Vec<SettingDecl>>,
+    pub ctx: WeakContext,
+}
+
+impl PluginEnv {
+    pub fn resolve(&self) -> Result<ProcessEnv, String> {
+        let store = self.ctx.upgrade().and_then(|c| secrets::store(&c));
+        env_for(&self.dir, &self.decls, store.as_deref())
+    }
+}

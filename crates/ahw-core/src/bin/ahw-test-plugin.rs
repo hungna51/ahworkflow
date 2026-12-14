@@ -14,6 +14,8 @@
 //!   tree      start an `idle` child (pid in `child.pid`) that shares our pipes, then hang
 //!   write     write the `file` input into a file named by the `name` input, outputs = { "result": "wrote" }
 //!   tool <m>  a G4 tool: echo | fail | write-file (see `tool`)
+//!   settings [fail]  outputs = { "settings", "reversed" }: the `AHW_SETTING_*` variables and
+//!             each value reversed; `fail` prints them on stderr and exits 1
 //!   argv ...  outputs = { "argv": <the arguments after `argv`>, "env": <$AHW_T or null> }
 //!   tab <json>      print <json> as it is (a plugin tab's reply)
 //!   tab-argv ...    a text view that shows the arguments after `tab-argv`
@@ -138,6 +140,23 @@ fn main() -> ExitCode {
             );
             return ExitCode::SUCCESS;
         }
+        "settings" => {
+            if args.get(1).map(String::as_str) == Some("fail") {
+                for (k, v) in settings() {
+                    eprintln!("{k}={v}");
+                }
+                return ExitCode::FAILURE;
+            }
+            let reversed: serde_json::Map<_, _> = settings()
+                .map(|(k, v)| (k, v.chars().rev().collect::<String>().into()))
+                .collect();
+            let settings: serde_json::Map<_, _> = settings().map(|(k, v)| (k, v.into())).collect();
+            println!(
+                "{}",
+                serde_json::json!({ "outputs": { "settings": settings, "reversed": reversed } })
+            );
+            return ExitCode::SUCCESS;
+        }
         "argv" => {
             let env = std::env::var("AHW_T").ok();
             println!(
@@ -212,6 +231,11 @@ fn cli(mode: Option<&str>, prompt: &str) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// The `AHW_SETTING_*` variables this process got (G5b P4).
+fn settings() -> impl Iterator<Item = (String, String)> {
+    std::env::vars().filter(|(k, _)| k.starts_with("AHW_SETTING_"))
 }
 
 /// `tool echo`: result = the arguments. `tool fail`: an error object and exit 1.

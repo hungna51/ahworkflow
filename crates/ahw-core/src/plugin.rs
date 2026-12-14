@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 
 use crate::ai::tool::ToolDef;
 use crate::context::{Context, Registration};
+use crate::plugin_settings::{PluginEnv, ProcessEnv};
 use crate::registry::{self, BlockType, DuplicateKind, Port, RunInput};
 
 /// Default `timeout_s` of a process block (spec A5: 10 minutes).
@@ -66,6 +67,15 @@ pub fn kill_under(dir: &Path) {
 /// is not that json, or running past `config.timeout_s` is a block error,
 /// and the error carries the child's stderr.
 pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
+    run_process_with(input, &ProcessEnv::default())
+}
+
+/// [`run_process`] with a plugin's settings in the child's environment; each secret of
+/// `settings` reads `***` in the streams, so in the logs, the outputs and the error.
+pub(crate) fn run_process_with(
+    input: &RunInput,
+    settings: &ProcessEnv,
+) -> Result<Map<String, Value>, String> {
     let command: Vec<&str> = match input.config.get("command") {
         Some(Value::String(s)) => vec![s.as_str()],
         Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
@@ -79,13 +89,13 @@ pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
         .map(|c| expand(c, input.inputs))
         .collect::<Result<Vec<_>, _>>()?;
     let (program, args) = command.split_first().expect("checked non-empty");
-    let mut envs = Vec::new();
+    let mut envs = settings.vars.clone();
     if let Some(Value::Object(env)) = input.config.get("env") {
         for (k, v) in env {
             let v = v
                 .as_str()
                 .ok_or_else(|| format!("`env.{k}` must be a string"))?;
-            envs.push((k, expand(v, input.inputs)?));
+            envs.push((k.clone(), expand(v, input.inputs)?));
         }
     }
     let timeout_s = input
@@ -100,6 +110,13 @@ pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
     let request = json!({ "job": input.job, "inputs": input.inputs }).to_string();
     let (status, stdout, stderr) =
         run_child(program, args, envs, input.workspace, request, timeout)?;
+    let hide = |text: String| {
+        settings
+            .secrets
+            .iter()
+            .fold(text, |t, s| crate::ai::provider::redact(&t, s))
+    };
+    let (stdout, stderr) = (hide(stdout), hide(stderr));
     let (exit_code, mut outcome) = match &status {
         Ok(s) => (s.code(), if s.success() { "ok" } else { "exit" }),
         Err(m) if m.starts_with("timed out") => (None, "timeout"),
@@ -600,6 +617,14 @@ pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError
         settings: manifest.setting,
         tabs: manifest.tab,
     };
+    // Settings are read on each run, so a saved value counts without a reload (plan §3).
+    let settings = (!info.settings.is_empty()).then(|| {
+        Arc::new(PluginEnv {
+            dir: plugin_dir.to_owned(),
+            decls: Arc::new(info.settings.clone()),
+            ctx: ctx.downgrade(),
+        })
+    });
     let ports = |ps: Vec<PortDecl>| ps.into_iter().map(|p| Port::new(&p.name, &p.ty)).collect();
     let local = |command: &mut Vec<String>| {
         if let Some(program) = command.first_mut() {
@@ -612,7 +637,11 @@ pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError
     let mut regs = Vec::new();
     for mut def in manifest.tool {
         local(&mut def.command);
+        let name = def.name.clone();
         regs.push(crate::ai::tool::register(ctx, def).map_err(PluginError::Tool)?);
+        if let Some(env) = &settings {
+            regs.push(crate::ai::tool::provide_env(ctx, &name, Arc::clone(env)));
+        }
     }
     let blocks: Result<Vec<_>, _> = manifest
         .block
@@ -636,7 +665,12 @@ pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError
                     inputs: ports(b.inputs),
                     outputs: ports(b.outputs),
                     config,
-                    run: Arc::new(run_process),
+                    run: match settings.clone() {
+                        Some(env) => Arc::new(move |input: &RunInput| {
+                            run_process_with(input, &env.resolve()?)
+                        }),
+                        None => Arc::new(run_process),
+                    },
                 },
             )
             .map_err(PluginError::from)
