@@ -87,8 +87,10 @@ pub enum BlockedBy {
     Jobs,
     /// (b) the live workflow removed a block the draft changed or wired to.
     Removed,
-    /// (c) the merged workflow is not valid.
+    /// (c) the merged workflow is not valid, or the live workflow cannot be opened.
     Invalid,
+    /// (d) another process runs the workflow and holds its lock.
+    Locked,
 }
 
 /// Why nothing was merged; the text is what a model reads as the tool result.
@@ -507,7 +509,7 @@ pub fn merge(
         ));
     }
     Ok(Merged {
-        n_changes: count_changes(&fb, &fd),
+        n_changes: count_flat(&fb, &fd),
         result,
         edits,
         conflicts: s.conflicts,
@@ -515,8 +517,23 @@ pub fn merge(
     })
 }
 
-/// What the draft changed against its base (see [`Merged::n_changes`]).
-fn count_changes(fb: &Flat, fd: &Flat) -> usize {
+/// How many changes `draft` holds against `base` (see [`Merged::n_changes`]).
+pub fn count_changes(base: &Workflow, draft: &Workflow) -> usize {
+    count_flat(&flatten(base), &flatten(draft))
+}
+
+/// Every key whose value differs between `a` and `b`, a block or wire present in only one of
+/// them included.
+pub fn changed_keys(a: &Workflow, b: &Workflow) -> Vec<Key> {
+    let (fa, fb) = (flatten(a), flatten(b));
+    let keys: BTreeSet<&Key> = fa.keys().chain(fb.keys()).collect();
+    keys.into_iter()
+        .filter(|k| fa.get(*k) != fb.get(*k))
+        .cloned()
+        .collect()
+}
+
+fn count_flat(fb: &Flat, fd: &Flat) -> usize {
     let keys: BTreeSet<&Key> = fb.keys().chain(fd.keys()).collect();
     let blocks = |f: &Flat, id: &str| f.contains_key(&Key::Block(id.to_owned()));
     let wire = |f: &Flat, a: &str, b: &str| f.contains_key(&Key::Wire(a.to_owned(), b.to_owned()));
