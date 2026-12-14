@@ -64,7 +64,7 @@ pub struct Entry {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Listing {
     pub entries: Vec<Entry>,
     /// Entries past [`MAX_ENTRIES`] that are not in `entries`.

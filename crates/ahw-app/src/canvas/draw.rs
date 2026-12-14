@@ -1351,6 +1351,8 @@ pub fn WorkflowCanvas(
     #[props(default = true)] editable: bool,
 ) -> Element {
     let path = use_signal(|| dir.clone());
+    // The Files pane in the right column reads this workflow's folder.
+    use_context_provider(|| crate::files_dock::WorkflowDir(path));
     let mut loaded = use_signal(|| catalog::open(&dir).map_err(|e| e.to_string()));
     let ctx = try_use_context::<Context>();
     let dragging = try_use_context::<Dragging>().map(|d| d.0);

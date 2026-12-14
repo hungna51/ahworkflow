@@ -32,19 +32,29 @@ pub fn save_dock(dir: &Path, dock: Dock) {
     }
 }
 
-/// The pane shown instead of the Inspector's content; `None` for the Inspector itself.
+/// Whether the Files pane of the workflow in `dir` shows the tree and the preview side by side.
+pub fn saved_split(dir: &Path) -> bool {
+    settings::load_view(dir).is_ok_and(|v| v.files_split)
+}
+
+/// Remembers the split of the Files pane for the workflow in `dir`, keeping the rest of the view.
+pub fn save_split(dir: &Path, split: bool) {
+    let view = settings::View {
+        files_split: split,
+        ..settings::load_view(dir).unwrap_or_default()
+    };
+    if let Err(e) = settings::save_view(dir, &view) {
+        // shortcut: printed only, until the notification bell (V33) can show it.
+        eprintln!("view.json: {e}");
+    }
+}
+
+/// The pane shown instead of the Inspector's content; `None` for the Inspector itself. The Files
+/// pane finds its workflow in the context of the canvas that draws it.
 pub fn pane(dock: Dock) -> Option<Element> {
     match dock {
         Dock::Inspector => None,
-        // shortcut: a placeholder until F4 (`files_dock.rs`) puts the tree and preview here.
-        Dock::Files => Some(rsx! {
-            section {
-                class: "min-h-0 flex-1 overflow-y-auto p-3 text-[var(--text-muted)]",
-                "aria-label": t("files.label"),
-                "data-role": "files-dock",
-                p { {t("files.soon")} }
-            }
-        }),
+        Dock::Files => Some(rsx! { crate::files_dock::FilesDock {} }),
     }
 }
 

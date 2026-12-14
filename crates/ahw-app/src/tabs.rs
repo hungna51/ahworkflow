@@ -140,6 +140,12 @@ impl Tabs {
 /// Opens a folder for the user; tests pass a fake.
 pub trait OpenFolder {
     fn open_folder(&self, dir: &Path);
+
+    /// Opens a file with the program the system has for it. The system file manager does this
+    /// for a file as it does for a folder, so that is the default.
+    fn open_file(&self, path: &Path) {
+        self.open_folder(path);
+    }
 }
 
 /// The system file manager.
