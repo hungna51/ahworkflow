@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::actions::{self, Action, Actor};
 use crate::ai::models::{
     Affected, ModelChange, ModelDef, ModelEdit, Models, ModelsError, blocks_using,
 };
@@ -17,7 +18,9 @@ use crate::guard;
 use crate::history::History;
 use crate::model::{Block, ModelError, Port, Position, Wire, Workflow};
 use crate::registry::{self, BlockType, ConfigField, FieldError};
+use crate::retention::{self, Done, Plan, Remover};
 use crate::secrets::{Secret, SecretError, SecretStore, key_name};
+use crate::settings::SettingsStore;
 use crate::store::{EngineLock, StoreError, write_atomic};
 use crate::types::PortTypes;
 
@@ -95,6 +98,10 @@ pub struct Editor {
     types: PortTypes,
     wf: Workflow,
     history: History,
+    /// Who the commands run for; written to the action log as `by`.
+    actor: Actor,
+    /// The drag whose first move was logged: its other moves add no line.
+    drag_logged: Option<u64>,
 }
 
 impl Editor {
@@ -105,7 +112,19 @@ impl Editor {
             ctx,
             types,
             history: History::default(),
+            actor: Actor::User,
+            drag_logged: None,
         })
+    }
+
+    /// The commands run through the returned handle are the `actor`'s; the editor goes
+    /// back to its own actor when the handle is dropped. History is shared.
+    pub fn as_actor(&mut self, actor: Actor) -> AsActor<'_> {
+        let before = std::mem::replace(&mut self.actor, actor);
+        AsActor {
+            editor: self,
+            before,
+        }
     }
 
     /// Reading never needs the engine lock.
@@ -135,9 +154,10 @@ impl Editor {
         let Some(step) = self.history.peek_undo() else {
             return Ok(false);
         };
-        self.commit(step.inverse.clone())?;
-        self.history.undone();
-        Ok(true)
+        let (edits, before) = (step.inverse.clone(), self.wf.revision);
+        let result = self.commit(edits).map(|_| self.history.undone());
+        self.note("undo", "hoàn tác", before, &result);
+        result.map(|()| true)
     }
 
     /// Redoes the last undone step as a new revision; `false` if there is none.
@@ -145,16 +165,20 @@ impl Editor {
         let Some(step) = self.history.peek_redo() else {
             return Ok(false);
         };
-        self.commit(step.forward.clone())?;
-        self.history.redone();
-        Ok(true)
+        let (edits, before) = (step.forward.clone(), self.wf.revision);
+        let result = self.commit(edits).map(|_| self.history.redone());
+        self.note("redo", "làm lại", before, &result);
+        result.map(|()| true)
     }
 
     /// Sets `model` on the `ai` block `block`, as one undo step. Does not check that the model
     /// is listed: a block may name one that is added later, as removal leaves names behind.
     pub fn assign_model(&mut self, block: &str, model: &str) -> Result<(), CommandError> {
-        let edit = self.assign_edit(block, model)?;
-        self.assign(vec![edit]).map(drop)
+        let before = self.wf.revision;
+        let result = (self.assign_edit(block, model)).and_then(|edit| self.assign(vec![edit]));
+        let summary = format!("gán model {model} cho khối {block}");
+        self.note_assign("assign_model", &summary, before, &result);
+        result.map(drop)
     }
 
     /// Sets `model` on every `ai` block, as one undo step; returns how many blocks it set.
@@ -163,10 +187,14 @@ impl Editor {
             .filter(|b| b.kind == "ai")
             .map(|b| b.id.clone())
             .collect();
-        let edits = (ids.iter())
+        let before = self.wf.revision;
+        let result = (ids.iter())
             .map(|id| self.assign_edit(id, model))
-            .collect::<Result<Vec<_>, _>>()?;
-        self.assign(edits)
+            .collect::<Result<Vec<_>, _>>()
+            .and_then(|edits| self.assign(edits));
+        let summary = format!("gán model {model} cho mọi khối AI");
+        self.note_assign("assign_all", &summary, before, &result);
+        result
     }
 
     fn assign(&mut self, edits: Vec<Edit>) -> Result<usize, CommandError> {
@@ -177,6 +205,19 @@ impl Editor {
         let changes = self.commit(edits)?;
         self.history.record(changes, None);
         Ok(n)
+    }
+
+    /// Logs an assign unless it changed nothing and failed at nothing.
+    fn note_assign(
+        &mut self,
+        command: &str,
+        summary: &str,
+        before: u64,
+        result: &Result<usize, CommandError>,
+    ) {
+        if !matches!(result, Ok(0)) {
+            self.note(command, summary, before, result);
+        }
     }
 
     fn assign_edit(&self, id: &str, model: &str) -> Result<Edit, CommandError> {
@@ -197,11 +238,43 @@ impl Editor {
     }
 
     fn run(&mut self, cmd: Command, drag: Option<u64>) -> Result<Change, CommandError> {
-        let edit = self.edit_for(cmd)?;
-        let changes = self.commit(vec![edit])?;
-        let change = changes[0].clone();
-        self.history.record(changes, drag);
-        Ok(change)
+        let (command, summary) = describe(&cmd);
+        let before = self.wf.revision;
+        let same_drag = drag.is_some() && drag == self.drag_logged;
+        let result = self.edit_for(cmd).and_then(|edit| {
+            let changes = self.commit(vec![edit])?;
+            let change = changes[0].clone();
+            self.history.record(changes, drag);
+            Ok(change)
+        });
+        if !(same_drag && result.is_ok()) {
+            self.note(command, &summary, before, &result);
+        }
+        if result.is_ok() {
+            self.drag_logged = drag;
+        }
+        result
+    }
+
+    /// Adds one line to the action log of the context, if it has one.
+    fn note<T>(
+        &mut self,
+        command: &str,
+        summary: &str,
+        before: u64,
+        result: &Result<T, CommandError>,
+    ) {
+        self.drag_logged = None;
+        let Some(log) = actions::log(&self.ctx) else {
+            return;
+        };
+        let folder = self.dir.file_name().unwrap_or_default().to_string_lossy();
+        let mut action = Action::now(self.actor, command, &format!("workflow/{folder}"), summary);
+        (action.rev_before, action.rev_after) = (Some(before), Some(self.wf.revision));
+        if let Err(e) = result {
+            (action.ok, action.summary) = (false, e.to_string());
+        }
+        log.note(&action);
     }
 
     /// Applies `edits` as one revision: one write, one event.
@@ -326,6 +399,50 @@ impl Editor {
             .map(|n| format!("{kind}-{n}"))
             .find(|id| !taken(id))
             .unwrap_or_default()
+    }
+}
+
+/// What [`Editor::as_actor`] returns: an editor whose commands are the actor's.
+pub struct AsActor<'a> {
+    editor: &'a mut Editor,
+    before: Actor,
+}
+
+impl std::ops::Deref for AsActor<'_> {
+    type Target = Editor;
+    fn deref(&self) -> &Editor {
+        self.editor
+    }
+}
+
+impl std::ops::DerefMut for AsActor<'_> {
+    fn deref_mut(&mut self) -> &mut Editor {
+        self.editor
+    }
+}
+
+impl Drop for AsActor<'_> {
+    fn drop(&mut self) {
+        self.editor.actor = self.before;
+    }
+}
+
+/// The action-log name of `cmd` and what it did, in words. A config is never printed.
+fn describe(cmd: &Command) -> (&'static str, String) {
+    match cmd {
+        Command::AddBlock { kind, .. } => ("add_block", format!("thêm khối {kind}")),
+        Command::RemoveBlock { id } => ("remove_block", format!("xóa khối {id}")),
+        Command::MoveBlock { id, .. } => ("move_block", format!("di chuyển khối {id}")),
+        Command::RenameBlock { id, .. } => ("rename_block", format!("đổi tên khối {id}")),
+        Command::SetBlockConfig { id, .. } => {
+            ("set_block_config", format!("sửa cấu hình khối {id}"))
+        }
+        Command::Connect { from, to } => ("connect", format!("nối {from} đến {to}")),
+        Command::Disconnect { from, to } => ("disconnect", format!("ngắt {from} khỏi {to}")),
+        Command::SetWireColor { from, to, .. } => {
+            ("set_wire_color", format!("đổi màu dây {from} đến {to}"))
+        }
+        Command::SetWorkflowInfo { .. } => ("set_workflow_info", "sửa tên và mô tả luồng".into()),
     }
 }
 
@@ -464,4 +581,175 @@ pub fn key_status(
         KeySource::Missing
     };
     Ok(KeyStatus { source, stored })
+}
+
+// The commands above that are not workflow edits, each written to the action log of `ctx` as
+// done by `by` (G5a). The summaries are fixed text: a key value never reaches the log.
+
+fn note_by<T, E: std::fmt::Display>(
+    ctx: &Context,
+    by: Actor,
+    (command, target, summary): (&str, &str, &str),
+    result: &Result<T, E>,
+) {
+    let mut action = Action::now(by, command, target, summary);
+    if let Err(e) = result {
+        (action.ok, action.summary) = (false, e.to_string());
+    }
+    actions::note(ctx, &action);
+}
+
+pub fn add_model_as(
+    ctx: &Context,
+    by: Actor,
+    models: &Models,
+    def: ModelDef,
+) -> Result<ModelChange, ModelsError> {
+    let target = format!("model/{}", def.id);
+    let result = add_model(models, def);
+    note_by(ctx, by, ("add_model", &target, "thêm model"), &result);
+    result
+}
+
+pub fn update_model_as(
+    ctx: &Context,
+    by: Actor,
+    models: &Models,
+    def: ModelDef,
+) -> Result<ModelChange, ModelsError> {
+    let target = format!("model/{}", def.id);
+    let result = update_model(models, def);
+    note_by(ctx, by, ("update_model", &target, "sửa model"), &result);
+    result
+}
+
+pub fn remove_model_as(
+    ctx: &Context,
+    by: Actor,
+    models: &Models,
+    id: &str,
+    workflows: &[&Path],
+) -> Result<Removed, ModelsError> {
+    let result = remove_model(models, id, workflows);
+    note_by(
+        ctx,
+        by,
+        ("remove_model", &format!("model/{id}"), "xóa model"),
+        &result,
+    );
+    result
+}
+
+pub fn remove_model_and_key_as(
+    ctx: &Context,
+    by: Actor,
+    models: &Models,
+    store: &dyn SecretStore,
+    id: &str,
+    workflows: &[&Path],
+) -> Result<RemovedWithKey, ModelsError> {
+    let result = remove_model_and_key(models, store, id, workflows);
+    let summary = "xóa model và khóa đã lưu";
+    note_by(
+        ctx,
+        by,
+        ("remove_model", &format!("model/{id}"), summary),
+        &result,
+    );
+    result
+}
+
+pub fn undo_model_as(
+    ctx: &Context,
+    by: Actor,
+    models: &Models,
+    change: &ModelChange,
+) -> Result<ModelChange, ModelsError> {
+    let result = undo_model(models, change);
+    let summary = "hoàn tác việc sửa danh sách model";
+    note_by(ctx, by, ("undo_model", "models", summary), &result);
+    result
+}
+
+pub fn set_key_as(
+    ctx: &Context,
+    by: Actor,
+    store: &dyn SecretStore,
+    id: &str,
+    key: &str,
+) -> Result<(), KeyError> {
+    let result = set_key(store, id, key);
+    let target = format!("key/{id}");
+    note_by(ctx, by, ("set_key", &target, "lưu khóa"), &result);
+    result
+}
+
+pub fn delete_key_as(
+    ctx: &Context,
+    by: Actor,
+    store: &dyn SecretStore,
+    id: &str,
+) -> Result<bool, SecretError> {
+    let result = delete_key(store, id);
+    let target = format!("key/{id}");
+    note_by(ctx, by, ("delete_key", &target, "xóa khóa đã lưu"), &result);
+    result
+}
+
+/// Logs only when a key was shown: asking for a model with no saved key shows nothing.
+pub fn reveal_key_as(
+    ctx: &Context,
+    by: Actor,
+    store: &dyn SecretStore,
+    id: &str,
+) -> Result<Option<Secret>, SecretError> {
+    let result = reveal_key(store, id);
+    if !matches!(result, Ok(None)) {
+        let target = format!("key/{id}");
+        note_by(
+            ctx,
+            by,
+            ("reveal_key", &target, "khóa đã được hiện"),
+            &result,
+        );
+    }
+    result
+}
+
+pub fn set_retention_as(
+    ctx: &Context,
+    by: Actor,
+    store: &SettingsStore,
+    days: Option<u32>,
+) -> std::io::Result<()> {
+    let result = retention::set_retention(store, days);
+    let summary = days.map_or("giữ job mãi mãi".to_owned(), |d| {
+        format!("giữ job {d} ngày")
+    });
+    note_by(ctx, by, ("set_retention", "settings", &summary), &result);
+    result
+}
+
+/// [`retention::execute`], logged as one line: the failed jobs make it not `ok`.
+pub fn purge_as(
+    ctx: &Context,
+    by: Actor,
+    data_dir: &Path,
+    plan: &Plan,
+    remover: &dyn Remover,
+) -> Done {
+    let done = retention::execute(data_dir, plan, remover);
+    let summary = format!(
+        "dọn {} job vào Thùng rác, bỏ qua {}, lỗi {}",
+        done.removed.len(),
+        done.skipped.len(),
+        done.failed.len()
+    );
+    let ok = if done.failed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{} job không dọn được", done.failed.len()))
+    };
+    note_by(ctx, by, ("purge", "data/jobs", &summary), &ok);
+    done
 }

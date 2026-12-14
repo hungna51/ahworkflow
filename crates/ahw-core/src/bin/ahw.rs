@@ -5,13 +5,14 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use ahw_core::actions::{self, ActionLog, Filter};
 use ahw_core::ai::models::{self, ModelDef, ModelKind, Models};
 use ahw_core::ai::{limits, skill};
 use ahw_core::command::{
-    Editor, KeySource, add_model, delete_key, key_status, list_models, remove_model_and_key,
-    set_key,
+    Editor, KeySource, add_model_as, delete_key_as, key_status, list_models, purge_as,
+    remove_model_and_key_as, set_key_as,
 };
-use ahw_core::context::Context;
+use ahw_core::context::{Context, Registration};
 use ahw_core::engine::{Actor, Engine, EngineError};
 use ahw_core::model::Workflow;
 use ahw_core::types::PortTypes;
@@ -38,6 +39,7 @@ const USAGE: &str = "usage:
   ahw key delete <model>
   ahw key status <model>
   ahw purge <days> [--yes]
+  ahw actions [user|assistant]     (the action log, newest first)
 (models live in $AHW_DATA_DIR, default <home>/AHWorkflow: models.json and workflows/)";
 
 fn main() -> ExitCode {
@@ -156,13 +158,50 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
         {
             purge(days.parse().ok()?, !rest.is_empty())
         }
+        [cmd] if cmd == "actions" => list_actions(None),
+        [cmd, by] if cmd == "actions" && matches!(by.as_str(), "user" | "assistant") => {
+            list_actions(Some(if by == "user" {
+                Actor::User
+            } else {
+                Actor::Assistant
+            }))
+        }
         _ => return None,
     })
 }
 
+/// A context whose commands write to the action log of the data folder, as the user.
+fn audited() -> (Context, Registration) {
+    let ctx = Context::new();
+    let reg = actions::provide(&ctx, ActionLog::open(&data_dir()));
+    (ctx, reg)
+}
+
+/// `ahw actions`: one line per action, `time (UTC)  by  command  target  ok|failed  summary`.
+fn list_actions(by: Option<Actor>) -> Result<(), String> {
+    let filter = Filter {
+        by,
+        ..Filter::default()
+    };
+    for a in ActionLog::open(&data_dir()).read(&filter) {
+        let ms = i64::try_from(a.time_ms).unwrap_or_default();
+        let time = chrono::DateTime::from_timestamp_millis(ms).unwrap_or_default();
+        println!(
+            "{}\t{}\t{}\t{}\t{}\t{}",
+            time.format("%Y-%m-%d %H:%M:%S"),
+            a.by.as_str(),
+            a.command,
+            a.target,
+            if a.ok { "ok" } else { "failed" },
+            a.summary
+        );
+    }
+    Ok(())
+}
+
 /// Lists the finished jobs older than `days`; with `yes`, moves them to the Recycle Bin.
 fn purge(days: u32, yes: bool) -> Result<(), String> {
-    use ahw_core::retention::{TrashRemover, execute, plan};
+    use ahw_core::retention::{TrashRemover, plan};
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
@@ -183,7 +222,8 @@ fn purge(days: u32, yes: bool) -> Result<(), String> {
         println!("nothing was removed; add --yes to move them to the Recycle Bin");
         return Ok(());
     }
-    let done = execute(&dir, &p, &TrashRemover);
+    let (ctx, _log) = audited();
+    let done = purge_as(&ctx, Actor::User, &dir, &p, &TrashRemover);
     println!(
         "moved: {}, skipped: {}, failed: {}",
         done.removed.len(),
@@ -276,7 +316,7 @@ fn model_add(
         }
     }
     Some(
-        add_model(&models(), def)
+        add_model_as(&audited().0, Actor::User, &models(), def)
             .map(|_| println!("added: {id}"))
             .map_err(|e| e.to_string()),
     )
@@ -292,8 +332,9 @@ fn model_remove(id: &str) -> Result<(), String> {
         .collect();
     let refs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
     let store = ahw_core::secrets::default_store();
-    let removed =
-        remove_model_and_key(&models(), store.as_ref(), id, &refs).map_err(|e| e.to_string())?;
+    let (ctx, _log) = audited();
+    let removed = remove_model_and_key_as(&ctx, Actor::User, &models(), store.as_ref(), id, &refs)
+        .map_err(|e| e.to_string())?;
     println!("removed: {id}");
     if let Some(e) = removed.key_error {
         eprintln!("warning: the saved key was not deleted: {e}");
@@ -319,11 +360,13 @@ fn key(sub: &str, id: &str) -> Result<(), String> {
             std::io::stdin()
                 .read_line(&mut line)
                 .map_err(|e| e.to_string())?;
-            set_key(store.as_ref(), id, &line).map_err(|e| e.to_string())?;
+            set_key_as(&audited().0, Actor::User, store.as_ref(), id, &line)
+                .map_err(|e| e.to_string())?;
             println!("saved: {id}");
         }
         "delete" => {
-            let had = delete_key(store.as_ref(), id).map_err(|e| e.to_string())?;
+            let had = delete_key_as(&audited().0, Actor::User, store.as_ref(), id)
+                .map_err(|e| e.to_string())?;
             println!("{}: {id}", if had { "deleted" } else { "no saved key" });
         }
         _ => {
@@ -345,8 +388,8 @@ fn assign(wf: &Path, block: &str, model: &str) -> Result<(), String> {
     if !known.iter().any(|m| m.id == model) {
         return Err(format!("unknown model `{model}` (see `ahw model list`)"));
     }
-    let mut editor =
-        Editor::open(wf, Context::new(), PortTypes::default()).map_err(|e| e.to_string())?;
+    let (ctx, _log) = audited();
+    let mut editor = Editor::open(wf, ctx, PortTypes::default()).map_err(|e| e.to_string())?;
     if block == "--all" {
         let n = editor.assign_all(model).map_err(|e| e.to_string())?;
         println!("assigned: {model} to {n} block(s)");

@@ -128,6 +128,9 @@ fn main() {
     let _skills = ahw_core::ai::skill::provide(&ctx, &data_dir().join("skills"));
     let _models = ahw_core::ai::models::provide(&ctx, &data_dir().join("models.json"));
     let _secrets = ahw_core::secrets::provide(&ctx, ahw_core::secrets::default_store());
+    // Every command of this window, and the assistant's later, is written here.
+    let _actions =
+        ahw_core::actions::provide(&ctx, ahw_core::actions::ActionLog::open(&data_dir()));
     let (_plugins, plugin_errors) = palette::load_plugins(&ctx, &data_dir().join("plugins"));
     dioxus::LaunchBuilder::desktop()
         .with_cfg(desktop_config())
