@@ -7,12 +7,14 @@ use std::sync::Arc;
 use ahw_core::ai::models::Models;
 use ahw_core::context::Context;
 use ahw_core::format::{DateFormat, Display, fmt_datetime};
+use ahw_core::plugins::PluginManager;
 use ahw_core::settings::{Settings, SettingsStore, Theme};
 use dioxus::prelude::*;
 
 use crate::accent_picker::AccentPicker;
 use crate::actions_page::ActionsPage;
 use crate::models_page::{ModelAction, ModelsController, ModelsPage, ModelsView, REVEAL};
+use crate::plugins_page::{self, PluginSettingsPage, PluginsPage, Rev, UndoStack};
 use crate::strings::t;
 
 /// The accent palette: (name stored in `settings.json`, colour on dark, colour on light).
@@ -219,6 +221,8 @@ pub enum Page {
     Storage,
     Models,
     Actions,
+    /// Follows `ALL` in the page bar, with a page per plugin that has settings.
+    Plugins,
 }
 
 impl Page {
@@ -237,6 +241,7 @@ impl Page {
             Page::Storage => "storage",
             Page::Models => "models",
             Page::Actions => "actions",
+            Page::Plugins => "plugins",
         }
     }
 
@@ -247,6 +252,7 @@ impl Page {
             Page::Storage => t("settings.storage"),
             Page::Models => t("settings.models"),
             Page::Actions => t("settings.actions"),
+            Page::Plugins => t("settings.plugins"),
         }
     }
 }
@@ -259,6 +265,17 @@ pub fn SettingsView(settings: Settings, on_back: EventHandler<()>) -> Element {
     let mut page = use_signal(|| Page::Appearance);
     let mut history = use_signal(History::default);
     let ctx = try_use_context::<Context>().unwrap_or_default();
+    let secret_store = ahw_core::secrets::store(&ctx);
+    let manager = try_use_context::<Arc<PluginManager>>();
+    // Reading the signal here makes this page draw again when plugins are installed or removed.
+    let rev = try_use_context::<Rev>();
+    let _ = rev.map(|r| (r.0)());
+    let mut plugin = use_signal(|| None::<String>);
+    let mut undo_stack = use_context_provider(|| UndoStack(Signal::new(Vec::new())));
+    let plugin_pages = manager
+        .as_ref()
+        .map_or_else(Vec::new, |m| plugins_page::settings_pages(m));
+    let picked = plugin().filter(|id| plugin_pages.iter().any(|(p, _)| p == id));
     let mut models = use_signal(|| {
         let data = crate::data_dir();
         ModelsController::new(
@@ -272,7 +289,21 @@ pub fn SettingsView(settings: Settings, on_back: EventHandler<()>) -> Element {
         SettingsFrame {
             settings,
             page: page(),
-            can_undo: if page() == Page::Models { models.read().can_undo() } else { history.read().can_undo() },
+            can_undo: if picked.is_some() {
+                !undo_stack.0.read().is_empty()
+            } else if page() == Page::Models {
+                models.read().can_undo()
+            } else {
+                history.read().can_undo()
+            },
+            plugin_pages,
+            plugin: picked.clone(),
+            on_plugin: move |id: String| {
+                models.write().act(ModelAction::HideKey);
+                undo_stack.0.write().clear();
+                plugin.set(Some(id));
+                page.set(Page::Plugins);
+            },
             models: models.read().view.clone(),
             on_model: move |action: ModelAction| match action {
                 // A test may wait on the network, so it runs on a thread of its own.
@@ -303,6 +334,8 @@ pub fn SettingsView(settings: Settings, on_back: EventHandler<()>) -> Element {
                 if p == Page::Models {
                     models.write().refresh();
                 }
+                undo_stack.0.write().clear();
+                plugin.set(None);
                 page.set(p);
             },
             on_change: move |edit: Edit| {
@@ -311,7 +344,15 @@ pub fn SettingsView(settings: Settings, on_back: EventHandler<()>) -> Element {
                 report(history.write().change(&changer, &next));
             },
             on_undo: move |_| {
-                if page() == Page::Models {
+                if picked.is_some() {
+                    let prev = undo_stack.0.write().pop();
+                    if let (Some(prev), Some(m)) = (prev, &manager) {
+                        let _ = plugins_page::undo(m, secret_store.as_deref(), prev);
+                        if let Some(r) = rev {
+                            r.bump();
+                        }
+                    }
+                } else if page() == Page::Models {
                     models.write().undo();
                 } else {
                     report(history.write().undo(&store));
@@ -333,7 +374,27 @@ pub fn SettingsFrame(
     on_back: EventHandler<()>,
     #[props(default)] models: ModelsView,
     #[props(default)] on_model: EventHandler<ModelAction>,
+    /// `(id, title)` of every plugin with settings: a page each, after the Plugin page.
+    #[props(default)]
+    plugin_pages: Vec<(String, String)>,
+    /// The plugin whose page shows (then `page` is `Page::Plugins`).
+    #[props(default)]
+    plugin: Option<String>,
+    #[props(default)] on_plugin: EventHandler<String>,
 ) -> Element {
+    let heading = match &plugin {
+        Some(id) => {
+            let title = plugin_pages
+                .iter()
+                .find(|(p, _)| p == id)
+                .map_or(id.as_str(), |(_, t)| t.as_str());
+            format!("{} {title}", t("plugins.page"))
+        }
+        None => page.label().to_owned(),
+    };
+    let item = "w-full truncate rounded px-2 py-1 text-left text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]";
+    let current =
+        "w-full truncate rounded px-2 py-1 text-left bg-[var(--hover-bg)] text-[var(--text)]";
     rsx! {
         // Sized by the workspace it sits in; the theme comes from the main window's frame.
         // Below sm (QA tries 375px) the page bar sits above the content instead of beside it.
@@ -365,11 +426,36 @@ pub fn SettingsFrame(
                             }
                         }
                     }
+                    li {
+                        button {
+                            class: if page == Page::Plugins && plugin.is_none() { current } else { item },
+                            r#type: "button",
+                            "aria-current": (page == Page::Plugins && plugin.is_none()).then_some("page"),
+                            "data-role": "settings-nav-plugins",
+                            onclick: move |_| on_select.call(Page::Plugins),
+                            {Page::Plugins.label()}
+                        }
+                    }
+                    for (id, title) in plugin_pages.clone() {
+                        li { key: "{id}",
+                            button {
+                                class: if plugin.as_deref() == Some(id.as_str()) { current } else { item },
+                                r#type: "button",
+                                "aria-current": (plugin.as_deref() == Some(id.as_str())).then_some("page"),
+                                "data-role": "settings-nav-plugin",
+                                onclick: {
+                                    let id = id.clone();
+                                    move |_| on_plugin.call(id.clone())
+                                },
+                                "{t(\"plugins.page\")} {title}"
+                            }
+                        }
+                    }
                 }
             }
             main { class: "flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-auto p-4 text-sm sm:p-6", "data-role": "settings-page-{page.id()}",
                 div { class: "flex items-center justify-between",
-                    h1 { class: "text-sm font-semibold", {page.label()} }
+                    h1 { class: "text-sm font-semibold", {heading.as_str()} }
                     button {
                         class: "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)] disabled:opacity-50",
                         r#type: "button",
@@ -385,6 +471,10 @@ pub fn SettingsFrame(
                     Page::Storage => rsx! { crate::storage_page::StoragePage { settings } },
                     Page::Models => rsx! { ModelsPage { view: models, on_action: on_model } },
                     Page::Actions => rsx! { ActionsPage {} },
+                    Page::Plugins => match &plugin {
+                        Some(id) => rsx! { PluginSettingsPage { key: "{id}", id: id.clone() } },
+                        None => rsx! { PluginsPage {} },
+                    },
                 }
             }
         }

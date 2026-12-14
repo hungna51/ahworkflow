@@ -433,6 +433,19 @@ pub struct PluginInfo {
     pub tools: Vec<String>,
     pub settings: Vec<SettingDecl>,
     pub tabs: Vec<TabDecl>,
+    /// Every program the plugin can run, as declared (before a relative one is looked up).
+    pub commands: Vec<PluginCommand>,
+}
+
+/// One `command` of a `[[block]]`, `[[tool]]` or `[[tab]]`, so an install can show what will run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginCommand {
+    /// `block`, `tool` or `tab`.
+    pub of: &'static str,
+    /// The block kind, tool name or tab name.
+    pub name: String,
+    /// Program and arguments, as written.
+    pub line: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -603,6 +616,28 @@ pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError
     })?;
     check_declared(&manifest, &path)?;
     let id = folder_name(plugin_dir);
+    let command = |of, name: &str, line: &[String]| PluginCommand {
+        of,
+        name: name.to_owned(),
+        line: line.join(" "),
+    };
+    let commands = manifest
+        .block
+        .iter()
+        .map(|b| command("block", &b.kind, &b.command))
+        .chain(
+            manifest
+                .tool
+                .iter()
+                .map(|t| command("tool", &t.name, &t.command)),
+        )
+        .chain(
+            manifest
+                .tab
+                .iter()
+                .map(|t| command("tab", &t.name, &t.command)),
+        )
+        .collect();
     let info = PluginInfo {
         title: if manifest.plugin.title.is_empty() {
             id.clone()
@@ -616,6 +651,7 @@ pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError
         tools: manifest.tool.iter().map(|t| t.name.clone()).collect(),
         settings: manifest.setting,
         tabs: manifest.tab,
+        commands,
     };
     // Settings are read on each run, so a saved value counts without a reload (plan §3).
     let settings = (!info.settings.is_empty()).then(|| {
