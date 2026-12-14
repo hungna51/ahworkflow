@@ -110,6 +110,10 @@ pub fn key_name(model_id: &str) -> String {
 pub struct Secret(String);
 
 impl Secret {
+    pub fn new(key: String) -> Self {
+        Self(key)
+    }
+
     pub fn expose(&self) -> &str {
         &self.0
     }

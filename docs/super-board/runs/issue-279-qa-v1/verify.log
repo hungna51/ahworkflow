@@ -1,0 +1,21 @@
+cargo fmt --all --check: ok
+clippy: clippy=0
+test: test=0
+tests pass 706 fail 0 ignored 1
+test models_page::tests::e27_01_the_card_says_where_the_key_comes_from ... ok
+test models_page::tests::e27_02_a_key_is_typed_in_a_box_that_hides_it_and_is_saved_in_the_store ... ok
+test models_page::tests::e27_04_show_asks_first_then_shows_for_five_seconds_and_covers_again ... ok
+test models_page::tests::e27_06_delete_key_asks_first_and_cancel_keeps_the_key ... ok
+test models_page::tests::e27_05_a_shown_key_is_covered_at_once_by_hide_and_by_deleting_it ... ok
+test models_page::tests::e27_08_every_key_control_has_a_name ... ok
+test models_page::tests::e27_03_an_empty_key_or_a_failing_store_shows_the_reason_and_saves_nothing ... ok
+test models_page::tests::e27_07_removing_a_model_says_its_saved_key_goes_too_and_deletes_it ... ok
+test set_reads_the_key_from_stdin_and_never_prints_it ... ok
+test e11_01_set_then_reveal_gives_the_key_back_and_delete_removes_it ... ok
+test e11_02_a_pasted_key_loses_its_whitespace_and_an_empty_one_is_refused ... ok
+test e11_03_status_names_the_source_and_never_the_value ... ok
+test e11_04_a_store_that_fails_gives_an_error_naming_the_cause_and_saves_nothing_else ... ok
+test e12_03_removing_an_unknown_model_deletes_no_key ... ok
+test e12_04_a_store_that_fails_still_removes_the_model_and_says_why ... ok
+test e12_01_removing_a_model_removes_its_saved_key_and_no_other ... ok
+test e12_02_undo_brings_the_model_back_but_not_its_key ... ok

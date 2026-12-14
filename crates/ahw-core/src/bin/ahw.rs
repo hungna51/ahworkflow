@@ -7,7 +7,10 @@ use std::sync::atomic::AtomicBool;
 
 use ahw_core::ai::models::{self, ModelDef, ModelKind, Models};
 use ahw_core::ai::{limits, skill};
-use ahw_core::command::{Editor, add_model, list_models, remove_model};
+use ahw_core::command::{
+    Editor, KeySource, add_model, delete_key, key_status, list_models, remove_model_and_key,
+    set_key,
+};
 use ahw_core::context::Context;
 use ahw_core::engine::{Actor, Engine, EngineError};
 use ahw_core::model::Workflow;
@@ -31,6 +34,9 @@ const USAGE: &str = "usage:
                 [--price-in <usd>] [--price-out <usd>] [--context <tokens>] [--parallel <n>]
   ahw model remove <id>
   ahw assign <workflow> <block|--all> <model>
+  ahw key set <model>     (the key is read from stdin, one line)
+  ahw key delete <model>
+  ahw key status <model>
   ahw purge <days> [--yes]
 (models live in $AHW_DATA_DIR, default <home>/AHWorkflow: models.json and workflows/)";
 
@@ -141,6 +147,9 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
             return model_add(id, name, kind, model_id, opts);
         }
         [cmd, sub, id] if cmd == "model" && sub == "remove" => model_remove(id),
+        [cmd, sub, id] if cmd == "key" && matches!(sub.as_str(), "set" | "delete" | "status") => {
+            key(sub, id)
+        }
         [cmd, wf, block, model] if cmd == "assign" => assign(Path::new(wf), block, model),
         [cmd, days, rest @ ..]
             if cmd == "purge" && rest.iter().all(|a| a == "--yes") && rest.len() <= 1 =>
@@ -282,10 +291,50 @@ fn model_remove(id: &str) -> Result<(), String> {
         .map(|e| e.dir)
         .collect();
     let refs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
-    let removed = remove_model(&models(), id, &refs).map_err(|e| e.to_string())?;
+    let store = ahw_core::secrets::default_store();
+    let removed =
+        remove_model_and_key(&models(), store.as_ref(), id, &refs).map_err(|e| e.to_string())?;
     println!("removed: {id}");
+    if let Some(e) = removed.key_error {
+        eprintln!("warning: the saved key was not deleted: {e}");
+    }
     for a in removed.affected {
         println!("no model: {}/{}", a.workflow, a.block);
+    }
+    Ok(())
+}
+
+/// `ahw key set|delete|status <model>`. A key is never printed, and `set` reads it from stdin so
+/// it stays out of the command line and the shell history.
+fn key(sub: &str, id: &str) -> Result<(), String> {
+    let def = list_models(&models())
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|m| m.id == id)
+        .ok_or_else(|| format!("unknown model `{id}` (see `ahw model list`)"))?;
+    let store = ahw_core::secrets::default_store();
+    match sub {
+        "set" => {
+            let mut line = String::new();
+            std::io::stdin()
+                .read_line(&mut line)
+                .map_err(|e| e.to_string())?;
+            set_key(store.as_ref(), id, &line).map_err(|e| e.to_string())?;
+            println!("saved: {id}");
+        }
+        "delete" => {
+            let had = delete_key(store.as_ref(), id).map_err(|e| e.to_string())?;
+            println!("{}: {id}", if had { "deleted" } else { "no saved key" });
+        }
+        _ => {
+            let s = key_status(&def, |n| std::env::var(n).ok(), store.as_ref())
+                .map_err(|e| e.to_string())?;
+            match s.source {
+                KeySource::Env(var) => println!("env {var}"),
+                KeySource::Stored => println!("stored"),
+                KeySource::Missing => println!("missing"),
+            }
+        }
     }
     Ok(())
 }
