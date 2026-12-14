@@ -15,6 +15,10 @@
 //!   write     write the `file` input into a file named by the `name` input, outputs = { "result": "wrote" }
 //!   tool <m>  a G4 tool: echo | fail | write-file (see `tool`)
 //!   argv ...  outputs = { "argv": <the arguments after `argv`>, "env": <$AHW_T or null> }
+//!   tab <json>      print <json> as it is (a plugin tab's reply)
+//!   tab-argv ...    a text view that shows the arguments after `tab-argv`
+//!   tab-rows <n>    a table view with n rows
+//!   tab-text <n>    a text view of n letters
 //!   cli <m>   a G4 `cli` model: stdin is plain text (see `cli`)
 
 use std::io::Read;
@@ -105,6 +109,34 @@ fn main() -> ExitCode {
         "noise" => {
             let n: usize = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(0);
             let _ = std::io::Write::write_all(&mut std::io::stderr(), &vec![b'x'; n]);
+        }
+        "tab" => {
+            println!("{}", args.get(1).map_or("", String::as_str));
+            return ExitCode::SUCCESS;
+        }
+        "tab-argv" => {
+            println!(
+                "{}",
+                serde_json::json!({ "view": "text", "text": args[1..].join(" ") })
+            );
+            return ExitCode::SUCCESS;
+        }
+        "tab-rows" => {
+            let n: usize = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(0);
+            let rows: Vec<_> = (0..n).map(|i| vec![i.to_string()]).collect();
+            println!(
+                "{}",
+                serde_json::json!({ "view": "table", "columns": ["n"], "rows": rows })
+            );
+            return ExitCode::SUCCESS;
+        }
+        "tab-text" => {
+            let n: usize = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(0);
+            println!(
+                "{}",
+                serde_json::json!({ "view": "text", "text": "a".repeat(n) })
+            );
+            return ExitCode::SUCCESS;
         }
         "argv" => {
             let env = std::env::var("AHW_T").ok();

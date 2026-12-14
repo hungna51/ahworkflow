@@ -31,6 +31,7 @@ const USAGE: &str = "usage:
                 [--price-in <usd>] [--price-out <usd>] [--context <tokens>] [--parallel <n>]
   ahw model remove <id>
   ahw assign <workflow> <block|--all> <model>
+  ahw purge <days> [--yes]
 (models live in $AHW_DATA_DIR, default <home>/AHWorkflow: models.json and workflows/)";
 
 fn main() -> ExitCode {
@@ -141,8 +142,53 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
         }
         [cmd, sub, id] if cmd == "model" && sub == "remove" => model_remove(id),
         [cmd, wf, block, model] if cmd == "assign" => assign(Path::new(wf), block, model),
+        [cmd, days, rest @ ..]
+            if cmd == "purge" && rest.iter().all(|a| a == "--yes") && rest.len() <= 1 =>
+        {
+            purge(days.parse().ok()?, !rest.is_empty())
+        }
         _ => return None,
     })
+}
+
+/// Lists the finished jobs older than `days`; with `yes`, moves them to the Recycle Bin.
+fn purge(days: u32, yes: bool) -> Result<(), String> {
+    use ahw_core::retention::{TrashRemover, execute, plan};
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let dir = data_dir();
+    let p = plan(&dir, now, days).map_err(|e| e.to_string())?;
+    for i in &p.jobs {
+        println!(
+            "{}/{}\t{} bytes\t{} files",
+            i.workflow, i.job, i.bytes, i.files
+        );
+    }
+    println!(
+        "{} jobs, {} bytes older than {days} days",
+        p.jobs.len(),
+        p.total_bytes
+    );
+    if !yes {
+        println!("nothing was removed; add --yes to move them to the Recycle Bin");
+        return Ok(());
+    }
+    let done = execute(&dir, &p, &TrashRemover);
+    println!(
+        "moved: {}, skipped: {}, failed: {}",
+        done.removed.len(),
+        done.skipped.len(),
+        done.failed.len()
+    );
+    for (i, e) in &done.failed {
+        eprintln!("failed: {}/{}: {e}", i.workflow, i.job);
+    }
+    if done.failed.is_empty() {
+        Ok(())
+    } else {
+        Err("some jobs could not be moved".into())
+    }
 }
 
 /// The engine of `wf` with every block type the app has: the built-in ones, `approval`, `ai`
@@ -157,6 +203,10 @@ fn open_engine(wf: &Path) -> Result<Engine, EngineError> {
     regs.push(limits::provide(&ctx));
     regs.push(skill::provide(&ctx, &data.join("skills")));
     regs.push(models::provide(&ctx, &data.join("models.json")));
+    regs.push(ahw_core::secrets::provide(
+        &ctx,
+        ahw_core::secrets::default_store(),
+    ));
     let plugins = data.join("plugins");
     if plugins.is_dir() {
         let loaded = plugin::load_dir(&ctx, &plugins);

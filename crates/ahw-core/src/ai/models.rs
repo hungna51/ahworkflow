@@ -376,25 +376,41 @@ pub enum ConnectResult {
 /// [`crate::ai::provide_ping`].
 pub type Ping = Arc<dyn Fn(&ModelDef) -> Result<(), String> + Send + Sync>;
 
-/// [`test_connection_with`] with the real environment and the `ai.ping` service.
+/// [`test_connection_store`] with the real environment and the `secrets` and `ai.ping`
+/// services.
 pub fn test_connection(ctx: &Context, def: &ModelDef) -> ConnectResult {
     let ping = ctx.service::<Ping>("ai.ping");
-    test_connection_with(def, |name| std::env::var(name).ok(), ping.as_deref())
+    let store = crate::secrets::store(ctx);
+    test_connection_store(
+        def,
+        |name| std::env::var(name).ok(),
+        store.as_deref(),
+        ping.as_deref(),
+    )
 }
 
-/// Checks the key variable first (nothing is sent without it), then pings.
+/// [`test_connection_store`] with no key store: the key is the variable only (G4).
 pub fn test_connection_with(
     def: &ModelDef,
     env: impl Fn(&str) -> Option<String>,
     ping: Option<&Ping>,
 ) -> ConnectResult {
-    let key = if def.key_env.is_empty() {
-        None
-    } else {
-        match env(&def.key_env).filter(|v| !v.is_empty()) {
-            Some(v) => Some(v),
-            None => return ConnectResult::MissingEnv(def.key_env.clone()),
-        }
+    test_connection_store(def, env, None, ping)
+}
+
+/// Finds the key first (nothing is sent without it): the variable, else `store`; then
+/// pings.
+pub fn test_connection_store(
+    def: &ModelDef,
+    env: impl Fn(&str) -> Option<String>,
+    store: Option<&dyn crate::secrets::SecretStore>,
+    ping: Option<&Ping>,
+) -> ConnectResult {
+    use crate::ai::provider::ProviderError;
+    let key = match crate::secrets::resolve_key(def, env, store) {
+        Ok(key) => key,
+        Err(ProviderError::MissingKey(var)) => return ConnectResult::MissingEnv(var),
+        Err(e) => return ConnectResult::Failed(e.to_string()),
     };
     let Some(ping) = ping else {
         return ConnectResult::Failed("chưa có nguồn cho loại model này".to_owned());
@@ -404,7 +420,7 @@ pub fn test_connection_with(
         // Whatever the provider says, the key never leaves this function.
         Err(e) => ConnectResult::Failed(crate::ai::provider::redact(
             &e,
-            key.as_deref().unwrap_or_default(),
+            key.as_ref().map(|k| k.expose()).unwrap_or_default(),
         )),
     }
 }

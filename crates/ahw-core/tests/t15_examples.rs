@@ -20,6 +20,8 @@ fn ahw(args: &[&str], wf: &Path) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ahw"));
     cmd.arg(args[0]).arg(wf).args(&args[1..]);
     cmd.env("AHW_DATA_DIR", wf.join("ahw-data"));
+    // Never read the real Windows Credential Manager from a test (G5a E-30 owns that).
+    cmd.env("AHW_SECRETS", "memory");
     cmd.output().unwrap()
 }
 
@@ -92,6 +94,7 @@ fn fake_ai(src: &Path, wf: &Path) -> fake_model::FakeModel {
     let data = wf.join("ahw-data");
     let add = Command::new(env!("CARGO_BIN_EXE_ahw"))
         .env("AHW_DATA_DIR", &data)
+        .env("AHW_SECRETS", "memory")
         .args([
             "model",
             "add",

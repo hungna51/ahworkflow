@@ -37,6 +37,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::ai::models::ModelDef;
+use crate::secrets::{Secret, resolve_key};
 
 /// Longest single wait on a `Retry-After` (plan.md §9).
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
@@ -110,6 +111,9 @@ pub enum ProviderError {
     Invalid(String),
     #[error("CLI model lỗi: {0}")]
     Cli(String),
+    /// The key store could not be read (G5a plan.md §3); there is no fallback.
+    #[error("không đọc được kho khóa: {0}")]
+    Secrets(String),
 }
 
 impl ProviderError {
@@ -124,7 +128,7 @@ impl ProviderError {
             Network(m) => Network(redact(&m, key)),
             Invalid(m) => Invalid(redact(&m, key)),
             Cli(m) => Cli(redact(&m, key)),
-            e @ (MissingKey(_) | Timeout) => e,
+            e @ (MissingKey(_) | Timeout | Secrets(_)) => e,
         }
     }
 }
@@ -158,16 +162,16 @@ impl OpenAi {
         def: &ModelDef,
         env: impl Fn(&str) -> Option<String>,
     ) -> Result<Self, ProviderError> {
-        let key = if def.key_env.is_empty() {
-            None
-        } else {
-            Some(key(def, env)?)
-        };
-        Ok(OpenAi {
+        Ok(Self::with_key(def, resolve_key(def, env, None)?))
+    }
+
+    /// With a key already found by [`resolve_key`]; `None` sends none.
+    pub fn with_key(def: &ModelDef, key: Option<Secret>) -> Self {
+        OpenAi {
             model_id: def.model_id.clone(),
             url: format!("{}/chat/completions", def.endpoint.trim_end_matches('/')),
-            key,
-        })
+            key: key.map(|k| k.expose().to_owned()),
+        }
     }
 
     fn body(&self, req: &Request) -> Value {
@@ -235,10 +239,16 @@ impl Anthropic {
         def: &ModelDef,
         env: impl Fn(&str) -> Option<String>,
     ) -> Result<Self, ProviderError> {
+        Self::with_key(def, resolve_key(def, env, None)?)
+    }
+
+    /// With a key already found by [`resolve_key`]; `None` is `MissingKey`.
+    pub fn with_key(def: &ModelDef, key: Option<Secret>) -> Result<Self, ProviderError> {
+        let key = key.ok_or_else(|| ProviderError::MissingKey(def.key_env.clone()))?;
         Ok(Anthropic {
             model_id: def.model_id.clone(),
             url: format!("{}/v1/messages", def.endpoint.trim_end_matches('/')),
-            key: key(def, env)?,
+            key: key.expose().to_owned(),
         })
     }
 
@@ -400,12 +410,6 @@ fn split_command(line: &str) -> Vec<String> {
         out.push(cur);
     }
     out
-}
-
-fn key(def: &ModelDef, env: impl Fn(&str) -> Option<String>) -> Result<String, ProviderError> {
-    env(&def.key_env)
-        .filter(|v| !v.is_empty())
-        .ok_or_else(|| ProviderError::MissingKey(def.key_env.clone()))
 }
 
 /// POST `body`, waiting on 429 `Retry-After` inside the same attempt; returns the
