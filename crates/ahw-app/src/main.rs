@@ -8,6 +8,7 @@ mod canvas;
 mod config_form;
 mod dialogs;
 mod display;
+mod dock;
 mod inspector;
 mod instance;
 mod job_view;
