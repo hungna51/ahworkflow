@@ -5,6 +5,7 @@
 mod redact;
 pub mod session;
 mod settings;
+pub mod tools;
 
 pub use redact::Redactor;
 pub use settings::{ALWAYS_ASK, AssistantSettings, Level, SettingsError};
