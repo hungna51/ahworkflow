@@ -16,6 +16,7 @@ mod manual;
 mod model_cost;
 mod models_page;
 mod palette;
+mod plugin_tab;
 mod plugins_page;
 mod run;
 mod settings;
@@ -244,10 +245,24 @@ fn app() -> Element {
         storage_page::Remove(std::sync::Arc::new(ahw_core::retention::TrashRemover))
     });
     // Bumped when plugins are installed, removed or switched, so the pages that show them draw again.
-    use_context_provider(|| plugins_page::Rev(Signal::new(0)));
+    let plugins_rev = use_context_provider(|| plugins_page::Rev(Signal::new(0)));
     use_context_provider(|| palette::Dragging(Signal::new(None)));
     let mut ui = use_context_provider(|| Signal::new(UiState::default()));
     let mut view = use_signal(View::default);
+    // The plugin tab shown while the view is Plugin (G5b P7).
+    let mut plugin_tab = use_signal(|| None::<(String, String)>);
+    // Read here, so the left bar and the tab draw again when a plugin is switched, added or removed.
+    let _ = (plugins_rev.0)();
+    let plugin_navs = use_context::<Arc<PluginManager>>();
+    let plugin_navs = plugin_tab::nav_items(&plugin_navs);
+    let plugin_now =
+        plugin_tab().filter(|(p, t)| plugin_navs.iter().any(|n| &n.plugin == p && &n.tab == t));
+    // A plugin that was just switched off takes its tab with it: back to the workflow.
+    let shown_view = if view() == View::Plugin && plugin_now.is_none() {
+        View::Workflow
+    } else {
+        view()
+    };
     let escapes = use_context_provider(|| EscapePress(Signal::new(0)));
     // Kept while the app runs, never saved (G2c Q4).
     let mut collapsed = use_signal(|| false);
@@ -366,8 +381,19 @@ fn app() -> Element {
                 w.set_maximized(!w.is_maximized());
             },
             on_close: move |()| dioxus::desktop::window().close(),
-            view: view(),
+            view: shown_view,
             on_view: move |v| view.set(v),
+            plugin_tabs: plugin_navs.clone(),
+            plugin_current: plugin_now.clone(),
+            on_plugin_tab: move |at: (String, String)| {
+                plugin_tab.set(Some(at));
+                view.set(View::Plugin);
+            },
+            plugin_view: rsx! {
+                if let Some((p, t)) = plugin_now.clone() {
+                    plugin_tab::PluginTab { key: "{p}/{t}", plugin: p, tab: t }
+                }
+            },
             collapsed: collapsed(),
             on_collapse: move |()| collapsed.set(!collapsed()),
             settings: rsx! {
