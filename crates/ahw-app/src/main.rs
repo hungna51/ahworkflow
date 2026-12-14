@@ -3,6 +3,7 @@ mod a11y;
 mod accent_picker;
 mod actions_page;
 mod approval;
+mod assistant;
 mod bell;
 mod canvas;
 mod config_form;
@@ -248,6 +249,34 @@ fn app() -> Element {
     let plugins_rev = use_context_provider(|| plugins_page::Rev(Signal::new(0)));
     use_context_provider(|| palette::Dragging(Signal::new(None)));
     let mut ui = use_context_provider(|| Signal::new(UiState::default()));
+    // The assistant (G5d1 D7): its tools reach the engines and editors of this window.
+    use_context_provider(|| assistant::Reload(Signal::new(0)));
+    use_context_provider(|| {
+        let ctx = consume_context::<Context>();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let host = Arc::new(assistant::AppHost::new(
+            &workflows_dir(),
+            ctx.clone(),
+            consume_context::<run::Hosts>(),
+            tx,
+        ));
+        let tools = Arc::new(
+            ahw_core::assistant::tools::Tools::new(ctx.clone(), &data_dir(), host.clone())
+                .with_plugins(consume_context::<Arc<PluginManager>>())
+                .with_remover(Arc::new(ahw_core::retention::TrashRemover)),
+        );
+        let provider = assistant::Assistant::real_provider(ctx.clone(), data_dir());
+        assistant::AssistantCtx {
+            assistant: Arc::new(assistant::Assistant::new(
+                &data_dir(),
+                ctx,
+                host,
+                tools,
+                provider,
+            )),
+            opened: Arc::new(std::sync::Mutex::new(rx)),
+        }
+    });
     let mut view = use_signal(View::default);
     // The plugin tab shown while the view is Plugin (G5b P7).
     let mut plugin_tab = use_signal(|| None::<(String, String)>);
@@ -402,6 +431,16 @@ fn app() -> Element {
             overlay: rsx! {
                 if closing() {
                     run::ClosingNotice {}
+                }
+                assistant::AssistantLayer {
+                    workflow: tabs
+                        .read()
+                        .list(&entries.read())
+                        .into_iter()
+                        .find(|t| t.selected)
+                        .and_then(|t| t.entry.dir.file_name().map(|n| n.to_string_lossy().into_owned()))
+                        .unwrap_or_default(),
+                    on_open: move |dir| show_tab(tabs, view, dir),
                 }
                 if let Some(d) = dialog() {
                     DialogBox {

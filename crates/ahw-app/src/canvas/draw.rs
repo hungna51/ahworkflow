@@ -1386,6 +1386,20 @@ pub fn WorkflowCanvas(
             loaded.set(Ok(wf));
         }
     });
+    // The assistant changed a workflow (G5d1 D7): show what is on disk now.
+    let assistant_edits = try_use_context::<crate::assistant::Reload>();
+    use_effect(move || {
+        if let Some(r) = assistant_edits {
+            r.0.read();
+        }
+        let shown = loaded.peek().as_ref().ok().map(|wf| wf.revision);
+        if let Ok(wf) = catalog::open(&path.peek())
+            && Some(wf.revision) != shown
+            && shown.is_some()
+        {
+            loaded.set(Ok(wf));
+        }
+    });
     // A workflow whose blocks have no positions is laid out once, as it opens.
     use_hook(|| {
         let Some(ctx) = ctx.clone() else { return };
