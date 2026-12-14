@@ -182,11 +182,12 @@ pub fn add_drawer(
     rsx! {
         div {
             // Lies over the top of the canvas (it sits inside that frame), at most half as tall, so it
-            // never pushes the board down; the press stops here, as the canvas would cancel the drag.
+            // never pushes the board down; press and wheel stop here so the canvas neither cancels a drag nor zooms.
             class: "absolute inset-x-3 top-3 z-20 max-h-[50%] space-y-2.5 overflow-auto rounded-lg border border-[var(--border-c)] bg-[var(--surface-2)] p-3 shadow-lg",
             "data-role": "add-drawer",
             onpointerdown: |e| e.stop_propagation(),
             onpointerup: |e| e.stop_propagation(),
+            onwheel: |e| e.stop_propagation(),
             div { class: "flex items-center justify-between text-xs",
                 span { class: "font-semibold", {t("palette.title")} }
                 button {
@@ -453,5 +454,155 @@ mod tests {
         assert!(!off.contains("stamp") && off.contains("process"), "{off}");
         manager.set_enabled("echo", true).unwrap();
         assert!(drawer_html(registry::kinds(&ctx)).contains("stamp"));
+    }
+
+    #[test]
+    fn f3_wheel_on_add_drawer_does_not_zoom_canvas_while_canvas_still_zooms() {
+        use dioxus::html::{
+            PlatformEventData, SerializedHtmlEventConverter, SerializedWheelData,
+            set_event_converter,
+        };
+        use dioxus_core::{
+            AttributeValue, ElementId, Event as DomEvent, Template, TemplateAttribute,
+            TemplateNode, WriteMutations,
+        };
+        use std::collections::HashMap;
+        use std::rc::Rc;
+        use std::sync::Once;
+
+        static INIT: Once = Once::new();
+        INIT.call_once(|| set_event_converter(Box::new(SerializedHtmlEventConverter)));
+
+        #[derive(Default)]
+        struct Roles {
+            ids: HashMap<String, ElementId>,
+            stack: Vec<TemplateNode>,
+        }
+
+        impl Roles {
+            fn record(&mut self, node: &TemplateNode, id: ElementId) {
+                if let TemplateNode::Element { attrs, .. } = node {
+                    for attr in *attrs {
+                        if let TemplateAttribute::Static {
+                            name: "data-role",
+                            value,
+                            ..
+                        } = attr
+                        {
+                            self.ids.insert((*value).to_owned(), id);
+                        }
+                    }
+                }
+            }
+        }
+
+        impl WriteMutations for Roles {
+            fn append_children(&mut self, _: ElementId, m: usize) {
+                let keep = self.stack.len().saturating_sub(m);
+                self.stack.truncate(keep);
+            }
+            fn assign_node_id(&mut self, path: &'static [u8], id: ElementId) {
+                if let Some(mut node) = self.stack.last().copied() {
+                    for &idx in path {
+                        if let TemplateNode::Element { children, .. } = node {
+                            node = children[idx as usize];
+                        }
+                    }
+                    self.record(&node, id);
+                }
+            }
+            fn create_placeholder(&mut self, _: ElementId) {
+                self.stack.push(TemplateNode::Dynamic { id: 0 });
+            }
+            fn create_text_node(&mut self, _: &str, _: ElementId) {
+                self.stack.push(TemplateNode::Dynamic { id: 0 });
+            }
+            fn load_template(&mut self, template: Template, index: usize, id: ElementId) {
+                let node = template.roots[index];
+                self.record(&node, id);
+                self.stack.push(node);
+            }
+            fn replace_node_with(&mut self, _: ElementId, m: usize) {
+                let keep = self.stack.len().saturating_sub(m);
+                self.stack.truncate(keep);
+            }
+            fn replace_placeholder_with_nodes(&mut self, _: &'static [u8], m: usize) {
+                let keep = self.stack.len().saturating_sub(m);
+                self.stack.truncate(keep);
+            }
+            fn insert_nodes_after(&mut self, _: ElementId, m: usize) {
+                let keep = self.stack.len().saturating_sub(m);
+                self.stack.truncate(keep);
+            }
+            fn insert_nodes_before(&mut self, _: ElementId, m: usize) {
+                let keep = self.stack.len().saturating_sub(m);
+                self.stack.truncate(keep);
+            }
+            fn set_attribute(
+                &mut self,
+                name: &'static str,
+                _: Option<&'static str>,
+                value: &AttributeValue,
+                id: ElementId,
+            ) {
+                if name == "data-role"
+                    && let AttributeValue::Text(role) = value
+                {
+                    self.ids.insert(role.clone(), id);
+                }
+            }
+            fn set_node_text(&mut self, _: &str, _: ElementId) {}
+            fn create_event_listener(&mut self, _: &'static str, _: ElementId) {}
+            fn remove_event_listener(&mut self, _: &'static str, _: ElementId) {}
+            fn remove_node(&mut self, _: ElementId) {}
+            fn push_root(&mut self, _: ElementId) {}
+        }
+
+        #[component]
+        fn CanvasWithDrawer() -> Element {
+            let mut zooms = use_context_provider(|| Signal::new(0usize));
+            rsx! {
+                div {
+                    "data-role": "canvas",
+                    onwheel: move |_| *zooms.write() += 1,
+                    AddDrawer { on_close: |_| {} }
+                }
+            }
+        }
+
+        let mut dom = VirtualDom::new(CanvasWithDrawer);
+        let mut roles = Roles::default();
+        dom.rebuild(&mut roles);
+        let canvas_id = *roles.ids.get("canvas").expect("canvas id");
+        let drawer_id = *roles.ids.get("add-drawer").expect("add-drawer id");
+        let palette_id = *roles.ids.get("palette").expect("palette id");
+
+        let wheel = || {
+            let data = SerializedWheelData {
+                mouse: Default::default(),
+                delta_mode: 0,
+                delta_x: 0.0,
+                delta_y: -120.0,
+                delta_z: 0.0,
+            };
+            let any: Rc<dyn std::any::Any> = Rc::new(PlatformEventData::new(Box::new(data)));
+            DomEvent::new(any, true)
+        };
+
+        // Scrolling inside the AddDrawer (directly on it or on its child list) must not zoom canvas.
+        dom.runtime().handle_event("wheel", wheel(), drawer_id);
+        dom.runtime().handle_event("wheel", wheel(), palette_id);
+        let zooms_after_drawer =
+            dom.in_scope(ScopeId::APP, || (consume_context::<Signal<usize>>())());
+        assert_eq!(
+            zooms_after_drawer, 0,
+            "wheel in AddDrawer must not zoom canvas"
+        );
+
+        // Scrolling on the canvas itself still zooms as before.
+        dom.runtime().handle_event("wheel", wheel(), canvas_id);
+        let zooms_after_canvas =
+            dom.in_scope(ScopeId::APP, || (consume_context::<Signal<usize>>())());
+        assert_eq!(zooms_after_canvas, 1, "wheel on canvas still zooms");
     }
 }
