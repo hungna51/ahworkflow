@@ -7,14 +7,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ahw_core::actions::Actor;
 use ahw_core::ai::models::{
     Affected, ConnectResult, ModelChange, ModelDef, Models, Ping, blank, blocks_using, fields,
     from_value, test_connection_store, to_value,
 };
 use ahw_core::catalog;
 use ahw_core::command::{
-    KeySource, KeyStatus, add_model, delete_key, key_status, remove_model, remove_model_and_key,
-    reveal_key, set_key, undo_model, update_model,
+    KeySource, KeyStatus, add_model_as, delete_key_as, key_status, remove_model_and_key_as,
+    remove_model_as, reveal_key_as, set_key_as, undo_model_as, update_model_as,
 };
 use ahw_core::context::Context;
 use ahw_core::secrets::{self, Secret, SecretStore};
@@ -202,7 +203,8 @@ impl ModelsController {
             ModelAction::CloseKeyBox => self.view.key_box = None,
             ModelAction::SaveKey(id, key) => {
                 let store = self.store()?;
-                set_key(store.as_ref(), &id, key.expose()).map_err(|e| fail(&e))?;
+                set_key_as(&self.ctx, Actor::User, store.as_ref(), &id, key.expose())
+                    .map_err(|e| fail(&e))?;
                 self.view.key_box = None;
                 self.refresh();
             }
@@ -213,7 +215,8 @@ impl ModelsController {
                     return Ok(());
                 };
                 let store = self.store()?;
-                let key = reveal_key(store.as_ref(), &id).map_err(|e| fail(&e))?;
+                let key = reveal_key_as(&self.ctx, Actor::User, store.as_ref(), &id)
+                    .map_err(|e| fail(&e))?;
                 let key = key.ok_or_else(|| t("models.key_none_saved").to_owned())?;
                 self.view.revealed = Some((id, key));
                 self.revealed_at = Some(Instant::now());
@@ -226,7 +229,7 @@ impl ModelsController {
                     return Ok(());
                 };
                 let store = self.store()?;
-                delete_key(store.as_ref(), &id).map_err(|e| fail(&e))?;
+                delete_key_as(&self.ctx, Actor::User, store.as_ref(), &id).map_err(|e| fail(&e))?;
                 if self.view.revealed.as_ref().is_some_and(|(r, _)| *r == id) {
                     self.hide_key();
                 }
@@ -278,7 +281,7 @@ impl ModelsController {
                 let def = self.view.draft.as_ref().map(from_value);
                 match def {
                     Some(Ok(def)) => {
-                        if self.change(add_model(&self.models, def)) {
+                        if self.change(add_model_as(&self.ctx, Actor::User, &self.models, def)) {
                             self.view.draft = None;
                         }
                     }
@@ -293,7 +296,7 @@ impl ModelsController {
             }
             ModelAction::Update(v) => match from_value(&v) {
                 Ok(def) => {
-                    self.change(update_model(&self.models, def));
+                    self.change(update_model_as(&self.ctx, Actor::User, &self.models, def));
                 }
                 Err(e) => self.view.error = Some(format!("{}: {e}", t("models.save_error"))),
             },
@@ -323,16 +326,22 @@ impl ModelsController {
             ModelAction::ConfirmRemove => {
                 if let Some(c) = self.view.confirm.take() {
                     let removed = match secrets::store(&self.ctx) {
-                        Some(s) => {
-                            remove_model_and_key(&self.models, s.as_ref(), &c.id, &[]).map(|r| {
-                                if let Some(e) = r.key_error {
-                                    self.view.error =
-                                        Some(format!("{}: {e}", t("models.key_error")));
-                                }
-                                r.change
-                            })
-                        }
-                        None => remove_model(&self.models, &c.id, &[]).map(|r| r.change),
+                        Some(s) => remove_model_and_key_as(
+                            &self.ctx,
+                            Actor::User,
+                            &self.models,
+                            s.as_ref(),
+                            &c.id,
+                            &[],
+                        )
+                        .map(|r| {
+                            if let Some(e) = r.key_error {
+                                self.view.error = Some(format!("{}: {e}", t("models.key_error")));
+                            }
+                            r.change
+                        }),
+                        None => remove_model_as(&self.ctx, Actor::User, &self.models, &c.id, &[])
+                            .map(|r| r.change),
                     };
                     if self.view.revealed.as_ref().is_some_and(|(r, _)| *r == c.id) {
                         self.hide_key();
@@ -349,7 +358,7 @@ impl ModelsController {
     /// Takes back the last change.
     pub fn undo(&mut self) {
         if let Some(change) = self.undo.pop() {
-            if let Err(e) = undo_model(&self.models, &change) {
+            if let Err(e) = undo_model_as(&self.ctx, Actor::User, &self.models, &change) {
                 self.view.error = Some(format!("{}: {e}", t("models.save_error")));
                 self.undo.push(change);
             }
@@ -674,6 +683,7 @@ mod tests {
 
     use super::*;
     use ahw_core::ai::models::ModelKind;
+    use ahw_core::command::add_model;
     use ahw_core::secrets::{MemStore, SecretError, key_name};
 
     const KEY: &str = "sk-e27-never-on-screen";

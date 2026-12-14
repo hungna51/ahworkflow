@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+pub use crate::actions::Actor;
 use crate::context::{Context, Registration};
 use crate::events::{self, Event, EventKind};
 use crate::model::{Block, ModelError, Workflow};
@@ -83,22 +84,6 @@ pub struct Engine {
     delivery: Mutex<()>,
     /// Set by `abort`: jobs cut short stay inflight and no block pauses.
     aborted: AtomicBool,
-}
-
-/// Who decided a job at an `approval` block (written to the log as `by`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Actor {
-    User,
-    Assistant,
-}
-
-impl Actor {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::User => "user",
-            Self::Assistant => "assistant",
-        }
-    }
 }
 
 /// A job waiting at an `approval` block (`state/waiting/<block>/<job>.json`).
