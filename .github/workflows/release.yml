@@ -1,0 +1,106 @@
+name: Release
+
+# Phát hành AHWorkflow: đẩy tag vX.Y.Z trên main.
+# Job build tạo bản NHÁP trên GitHub Releases (installer, chữ ký, latest.json).
+# Job publish chờ người duyệt (Environment `release`) rồi mới đưa bản nháp thành bản mới nhất;
+# app trên các máy chỉ thấy bản đã công bố (latest/download/latest.json).
+# Xem docs/specs/G6-cap-nhat-tu-dong/plan.md mục 4.
+#
+# Cần cấu hình một lần (việc của PO, tasks.md):
+#   - Environment `release-sign`: không người duyệt, chứa secret UPDATE_SIGNING_KEY
+#     (nội dung file khóa riêng minisign, sinh bằng `rsign generate -E -W`).
+#   - Environment `release`: có người duyệt bắt buộc.
+#   - Hằng số UPDATE_PUBKEY trong crates/ahw-app/src/update.rs là khóa công khai tương ứng.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    environment: release-sign
+    permissions:
+      contents: write # tạo bản nháp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Kiểm tag (khớp version, thuộc main)
+        run: |
+          git fetch origin main
+          node tools/release/check-tag.mjs "${{ github.ref_name }}"
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      # dx 0.7.10 khớp với dioxus 0.7.10 của app (bản khác báo "versions are incompatible").
+      - name: Cài dx và rsign2
+        run: |
+          cargo install dioxus-cli --version 0.7.10 --locked
+          cargo install rsign2 --locked
+
+      - name: Đóng gói installer
+        run: dx bundle --release --platform windows --package-types nsis -p ahw-app
+
+      - name: Ký installer
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if (-not $env:UPDATE_SIGNING_KEY) { throw 'Thiếu secret UPDATE_SIGNING_KEY trong Environment release-sign' }
+          $setup = Get-ChildItem target/dx/ahw-app/bundle/windows/nsis -Filter '*-setup.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'Không thấy installer *-setup.exe' }
+          $key = Join-Path $env:RUNNER_TEMP 'update.key'
+          Set-Content -Path $key -Value $env:UPDATE_SIGNING_KEY -NoNewline
+          rsign sign $setup.FullName -s $key -W -x "$($setup.FullName).minisig" -t "AHWorkflow ${{ github.ref_name }}"
+          Remove-Item $key -Force
+          "SETUP=$($setup.FullName)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      # Chữ ký phải khớp khóa công khai nằm trong app, nếu không máy người dùng sẽ từ chối bản này.
+      - name: Kiểm chữ ký bằng khóa công khai trong code
+        run: |
+          $src = Get-Content crates/ahw-app/src/update.rs -Raw
+          if ($src -notmatch 'UPDATE_PUBKEY: &str = "([^"]+)"') { throw 'UPDATE_PUBKEY trong update.rs còn rỗng: PO chưa đặt khóa công khai' }
+          rsign verify $env:SETUP -P $Matches[1]
+
+      - name: Sinh latest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $prev = git describe --tags --abbrev=0 --match 'v*' "${{ github.ref_name }}^" 2>$null
+          if ($LASTEXITCODE -eq 0 -and $prev) {
+            $since = git log -1 --format=%cI $prev
+            gh pr list --state merged --base main --search "merged:>=$since" --json number,title --limit 200 > prs.json
+            $first = @()
+          } else {
+            '[]' | Set-Content prs.json
+            $first = @('--first')
+          }
+          $version = '${{ github.ref_name }}'.TrimStart('v')
+          node tools/release/make-latest-json.mjs --version $version --installer $env:SETUP `
+            --sig "$env:SETUP.minisig" --repo ${{ github.repository }} --prs prs.json @first --out latest.json
+
+      - name: Tạo bản nháp trên GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Ghi chú hiện trên trang Releases là đúng ghi chú trong latest.json.
+          (Get-Content latest.json -Raw | ConvertFrom-Json).notes | Set-Content notes.md -Encoding utf8
+          gh release create "${{ github.ref_name }}" --draft --verify-tag --title "${{ github.ref_name }}" `
+            --notes-file notes.md $env:SETUP "$env:SETUP.minisig" latest.json
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release # người duyệt bấm Approve ở đây
+    permissions:
+      contents: write
+    steps:
+      - name: Công bố bản nháp thành bản mới nhất
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "${{ github.ref_name }}" --repo "${{ github.repository }}" --draft=false --latest
