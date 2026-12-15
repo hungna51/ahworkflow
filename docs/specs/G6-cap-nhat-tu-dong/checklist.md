@@ -8,7 +8,7 @@ Soát `spec.md` và `plan.md` đủ và rõ chưa. Mục chưa tick quay lại b
 - [x] Q1 đến Q9 đã có quyết định của PO; ba câu của plan (Q-plan-1 đến 3) tech lead đã đồng ý.
 - [x] Không có phần giả: nút "Cập nhật" chỉ hiện khi có bản mới thật; không có nút "Bỏ qua bản này" (Q9).
 - [x] Tiêu chí A1 đến A9 đo được: A2 có ca `0.9.0` / `0.10.0`; A4 là sai băm hoặc sai chữ ký thì không chạy; A7 là tag lệch thì workflow thất bại.
-- [x] Khóa không lộ: khóa riêng chỉ ở GitHub Environment `release`, không vào repo, nhật ký, thông báo.
+- [x] Khóa không lộ: khóa riêng chỉ ở GitHub Environment `release-sign`, không vào repo, nhật ký, thông báo.
 - [x] Giữ hành vi cũ: test khóa G1 đến G5 giữ xanh; đường thoát dùng lại `Shutdown` và hộp hỏi của khay.
 - [x] Không test nào gọi mạng thật: `check` và `download` nhận địa chỉ, test dùng máy chủ giả trên `127.0.0.1`.
 - [x] Dữ liệu người dùng nằm ngoài thư mục cài; ghi trong spec ("Tải và cài") và plan mục 3.
