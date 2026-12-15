@@ -1,6 +1,6 @@
 # Tasks G6 (bước 5, AI tự làm; bước 6 ở cuối)
 
-Mỗi việc một nhánh, một PR vào `staging`; mỗi việc thành một GitHub issue theo `docs/agents/issue-tracker.md` (chưa tạo, chờ PO cho phép). Mã tiêu chí `A..` ở `spec.md`. Test viết ở bước 7 trước khi làm T2 trở đi; không sửa test khóa. Việc do người làm (PO) ghi riêng ở "Việc của PO".
+Mỗi việc một nhánh, một PR; mỗi việc thành một GitHub issue theo `docs/agents/issue-tracker.md` (chưa tạo, chờ PO cho phép). Mã tiêu chí `A..` ở `spec.md`. Test viết ở bước 7 trước khi làm T2 trở đi; không sửa test khóa. Việc do người làm (PO) ghi riêng ở "Việc của PO".
 
 ## Nền
 - **T0.** Spike S1 đến S4 của `plan.md` mục 5. Kết quả ghi vào `spikes.md` cạnh file này (lệnh `dx bundle` chính xác, cờ cài im lặng, cách mở lại app, cách ký minisign, S4 có nâng được cam kết "bản cũ còn nguyên" không). Không merge code vào `main`. Chặn: T5, T7. Nếu S1 hoặc S2 không đạt: dừng, hỏi lại PO (đổi Q2).
@@ -16,15 +16,23 @@ Mỗi việc một nhánh, một PR vào `staging`; mỗi việc thành một Gi
 
 ## Phát hành
 - **T6.** (A7, A10) `tools/release/check-tag.mjs` (tag khớp `version`, tag thuộc `main`), `tools/release/make-latest-json.mjs` (băm, chữ ký, ghi chú từ tiêu đề PR), `crates/ahw-app/Dioxus.toml`. Có test Node cho hai script. Độc lập với T2 đến T5.
-- **T7.** `.github/workflows/release.yml`: job `build` (tạo bản nháp) và job `publish` (`environment: release`, chờ duyệt). Sau T6, T0 (S1, S3) và "Việc của PO" mục a, b.
+- **T7.** `.github/workflows/release.yml`: job `build` (`environment: release-sign`, tạo bản nháp) và job `publish` (`environment: release`, chờ duyệt). Sau T6, T0 (S1, S3) và "Việc của PO" mục a, b.
 
 ## Hoàn thiện
 - **T8.** (A9) CSS (`node tools/app-css/build.mjs`), tên truy cập và thứ tự Tab cho mục "Cập nhật", hai theme, 1000 x 640 và 375 x 700, ảnh chụp app thật vào `converge.md`. `cargo fmt`, `clippy`, `test` xanh. Sau T5.
 - **T9.** (A8) Phát hành thử `v0.1.0` rồi `v0.1.1` bằng quy trình thật, cập nhật app thật từ `0.1.0` lên `0.1.1` trên Windows 11, ghi kết quả vào `converge.md`. Sau T7, T8 và "Việc của PO" mục c.
 
+## GitHub issue (đã tạo 2026-12-15)
+
+T0 #390, T1 #391, T2 #392, T3 #394, T4 #395, T5 #396, T6 #393, T7 #397, T8 #398, T9 #399. Mỗi issue ghi nhánh nền `test/g6-red-tests` (có test khóa và khung hàm).
+
+### Nhánh cho PR (PO chốt 2026-12-15)
+
+PR của T1 đến T8 đi vào nhánh tích hợp `test/g6-red-tests`, không vào `staging`, vì test khóa còn đỏ và `main` phải xanh. Khi T1 đến T6 xong và `cargo test --workspace` xanh, mở **một** PR từ `test/g6-red-tests` vào `staging` (tiêu đề và thân tiếng Việt). Mỗi việc làm xong thì không sửa test, chỉ làm cho test của nó xanh.
+
 ## Việc của PO (người làm, AI không làm thay)
 - a. Sinh cặp khóa minisign theo hướng dẫn trong `spikes.md`; cất bản sao lưu khóa riêng ngoài GitHub (Q4).
-- b. Tạo GitHub Environment `release`, thêm người duyệt, lưu khóa riêng thành secret `UPDATE_SIGNING_KEY` của Environment đó. Không gửi khóa qua chat hay file trong repo.
+- b. Tạo hai GitHub Environment: `release-sign` (không người duyệt) với secret `UPDATE_SIGNING_KEY` là khóa riêng; `release` chỉ thêm người duyệt, không để secret. Không gửi khóa qua chat hay file trong repo.
 - c. Bấm Approve ở job `publish` cho `v0.1.0` và `v0.1.1`.
 
 ## Thứ tự và chia việc

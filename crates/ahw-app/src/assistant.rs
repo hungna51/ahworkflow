@@ -647,7 +647,7 @@ pub fn Bubble(
     };
     rsx! {
         button {
-            class: "fixed z-40 flex h-12 w-12 touch-none items-center justify-center rounded-full border border-[var(--border-c)] bg-[var(--accent)] text-lg text-[var(--on-accent)] shadow-lg",
+            class: "fixed z-30 flex h-12 w-12 touch-none items-center justify-center rounded-full border border-[var(--border-c)] bg-[var(--accent)] text-lg text-[var(--on-accent)] shadow-lg",
             style: bubble_style(pos),
             r#type: "button",
             "data-role": "assistant-bubble",
@@ -2110,7 +2110,7 @@ mod tests {
         );
         let (what, workflow) = r.assistant.last_edit(&id).expect("an edit to undo");
         assert_eq!(workflow, "wf");
-        assert_eq!(what, "dời khối a");
+        assert_eq!(what, "dời module a");
         assert!(r.assistant.undo("wf").unwrap());
         let back = ahw_core::model::Workflow::load(&wf).unwrap();
         assert_eq!(back.blocks[0].position.x, 0.0);

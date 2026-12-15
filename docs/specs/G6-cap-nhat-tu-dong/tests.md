@@ -53,6 +53,8 @@ Sau khi thêm `Page::Update`, hai test khóa cũ khác đỏ vì cùng một lý
 
 `u17_both_themes_and_the_narrow_layout` đòi HTML của khung cài đặt bắt đầu bằng `<div data-theme=...`, nhưng khung này không vẽ thuộc tính đó (theme nằm ở `Shell`). Đã sửa để vẽ trang Cập nhật trong `Shell` như test `s07`; ý nghĩa giữ nguyên (đúng ở hai theme, bố cục hẹp).
 
+Sau khi `staging` đổi Cài đặt thành hộp thoại (`View::Settings` và `can_undo` không còn), hai hàm trợ giúp `UpdateInShell` và `UpdateFrame` (dùng cho U-01 và U-17) không biên dịch được. PO cho phép sửa (2026-12-16): `view: View::Settings` thành `settings_open: true` và bỏ `can_undo: false`, theo `InShell` của `staging`. Các câu kiểm (assert) không đổi.
+
 ## Chỗ test code nằm
 
 - `ahw-core/tests/u02` đến `u08`, `u22` và `support/update_rig.rs` (máy chủ giả, khóa minisign thử); `ahw-core/src/update.rs` là khung với `todo!()` để test biên dịch được.

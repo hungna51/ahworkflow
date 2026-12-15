@@ -51,7 +51,8 @@ pub fn job(wf_dir: &Path, job: &str) -> io::Result<JobReport> {
             | EventKind::AiCall { .. }
             | EventKind::AiToolCall { .. }
             | EventKind::AiToolResult { .. }
-            | EventKind::AiFinal { .. } => {}
+            | EventKind::AiFinal { .. }
+            | EventKind::ListenerExited { .. } => {}
         }
     }
     let waiting = waiting

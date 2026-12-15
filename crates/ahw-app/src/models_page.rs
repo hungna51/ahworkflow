@@ -15,7 +15,7 @@ use ahw_core::ai::models::{
 use ahw_core::catalog;
 use ahw_core::command::{
     KeySource, KeyStatus, add_model_as, delete_key_as, key_status, remove_model_and_key_as,
-    remove_model_as, reveal_key_as, set_key_as, undo_model_as, update_model_as,
+    remove_model_as, reveal_key_as, set_key_as, update_model_as,
 };
 use ahw_core::context::Context;
 use ahw_core::secrets::{self, Secret, SecretStore};
@@ -151,6 +151,7 @@ impl ModelsController {
         self
     }
 
+    #[cfg(test)]
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
@@ -356,9 +357,12 @@ impl ModelsController {
     }
 
     /// Takes back the last change.
+    #[cfg(test)]
     pub fn undo(&mut self) {
         if let Some(change) = self.undo.pop() {
-            if let Err(e) = undo_model_as(&self.ctx, Actor::User, &self.models, &change) {
+            if let Err(e) =
+                ahw_core::command::undo_model_as(&self.ctx, Actor::User, &self.models, &change)
+            {
                 self.view.error = Some(format!("{}: {e}", t("models.save_error")));
                 self.undo.push(change);
             }
