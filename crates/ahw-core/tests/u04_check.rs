@@ -12,7 +12,12 @@ use rig::{Keys, Route, Server, manifest_for, manifest_json};
 const T: Duration = Duration::from_secs(5);
 
 fn latest(version: &str) -> Route {
-    let m = manifest_for(version, b"x", "https://example.invalid/setup.exe", &Keys::new());
+    let m = manifest_for(
+        version,
+        b"x",
+        "https://example.invalid/setup.exe",
+        &Keys::new(),
+    );
     Route::Ok(manifest_json(&m).into_bytes())
 }
 
@@ -54,7 +59,10 @@ fn u04_broken_content_is_a_manifest_error() {
     ]);
     for p in ["/junk.json", "/empty.json"] {
         assert!(
-            matches!(check("0.1.0", &s.url(p), T), Err(UpdateError::BadManifest(_))),
+            matches!(
+                check("0.1.0", &s.url(p), T),
+                Err(UpdateError::BadManifest(_))
+            ),
             "{p}"
         );
     }
@@ -81,7 +89,10 @@ fn u04_slow_server_times_out() {
     let t0 = std::time::Instant::now();
     let r = check("0.1.0", &s.url("/slow.json"), Duration::from_millis(300));
     assert!(matches!(r, Err(UpdateError::Network(_))), "{r:?}");
-    assert!(t0.elapsed() < Duration::from_secs(2), "did not wait for the slow answer");
+    assert!(
+        t0.elapsed() < Duration::from_secs(2),
+        "did not wait for the slow answer"
+    );
 }
 
 #[test]

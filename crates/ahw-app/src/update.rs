@@ -13,6 +13,7 @@ use ahw_core::update::{InstallCommand, Manifest};
 use dioxus::prelude::*;
 
 use crate::settings::Edit;
+use crate::strings::t;
 
 /// What the Settings page needs to draw the "Cập nhật" page; the controller makes it.
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -31,7 +32,11 @@ pub struct UpdateCtx(pub Signal<UpdateView>);
 /// Version line, auto-check switch, "Kiểm tra ngay", and "Cập nhật" when there is a newer version.
 #[component]
 pub fn UpdatePage(settings: Settings, on_change: EventHandler<Edit>) -> Element {
-    rsx! { div { "data-role": "update-page" } }
+    rsx! {
+        div { "data-role": "update-page",
+            p { "data-role": "update-version", "{t(\"update.version\")}: {env!(\"CARGO_PKG_VERSION\")}" }
+        }
+    }
 }
 
 pub struct Config {
@@ -169,7 +174,12 @@ impl Updater {
 
     /// The user said "Cài và khởi động lại". Stops the work first (asking first when a workflow
     /// runs, unless `stop_confirmed`), then starts the installer once.
-    pub fn install(&mut self, host: &dyn Host, runner: &dyn Runner, stop_confirmed: bool) -> Install {
+    pub fn install(
+        &mut self,
+        host: &dyn Host,
+        runner: &dyn Runner,
+        stop_confirmed: bool,
+    ) -> Install {
         todo!("G6 T5")
     }
 }
@@ -281,7 +291,8 @@ mod tests {
             Some(Route::Status(c)) => (format!("{c} X"), 0, Vec::new()),
             Some(Route::Cut(b)) => ("200 OK".into(), b.len() + 100_000, b),
         };
-        let head = format!("HTTP/1.1 {status}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n");
+        let head =
+            format!("HTTP/1.1 {status}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n");
         let _ = s.write_all(head.as_bytes());
         let _ = s.write_all(&body);
     }
@@ -296,14 +307,23 @@ mod tests {
             self.0.pk.to_base64()
         }
         fn sign(&self, data: &[u8]) -> String {
-            minisign::sign(Some(&self.0.pk), &self.0.sk, Cursor::new(data), Some("t"), Some("t"))
-                .unwrap()
-                .into_string()
+            minisign::sign(
+                Some(&self.0.pk),
+                &self.0.sk,
+                Cursor::new(data),
+                Some("t"),
+                Some("t"),
+            )
+            .unwrap()
+            .into_string()
         }
     }
 
     fn sha(data: &[u8]) -> String {
-        Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+        Sha256::digest(data)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
     }
 
     /// Publishes `version` on the server: `latest.json` and `/AHWorkflow_<version>_setup.exe`.
@@ -329,7 +349,11 @@ mod tests {
 
     impl Rig {
         fn new() -> Rig {
-            Rig { srv: Srv::start(), keys: Keys::new(), dir: tempfile::tempdir().unwrap() }
+            Rig {
+                srv: Srv::start(),
+                keys: Keys::new(),
+                dir: tempfile::tempdir().unwrap(),
+            }
         }
         fn updater(&self, current: &str) -> Updater {
             Updater::new(Config {
@@ -342,7 +366,11 @@ mod tests {
         }
         fn downloads(&self) -> Vec<String> {
             std::fs::read_dir(self.dir.path().join("ahw-update"))
-                .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+                .map(|d| {
+                    d.flatten()
+                        .map(|e| e.file_name().to_string_lossy().into_owned())
+                        .collect()
+                })
                 .unwrap_or_default()
         }
     }
@@ -392,9 +420,16 @@ mod tests {
         let r = Rig::new();
         publish(&r.srv, &r.keys, "0.1.1", b"new");
         let mut up = r.updater("0.1.0");
-        let mut s = Settings { auto_check_updates: false, ..opened() };
+        let mut s = Settings {
+            auto_check_updates: false,
+            ..opened()
+        };
         up.on_start(&mut s);
-        assert_eq!(r.srv.total(), 0, "a request left the app with auto-check off");
+        assert_eq!(
+            r.srv.total(),
+            0,
+            "a request left the app with auto-check off"
+        );
         up.check_now(&mut s);
         assert_eq!(r.srv.hits("/latest.json"), 1);
         assert!(matches!(up.state(), State::Available(m) if m.version == "0.1.1"));
@@ -407,7 +442,11 @@ mod tests {
         let mut up = r.updater("0.1.0");
         up.on_start(&mut opened());
         assert_eq!(r.srv.hits("/latest.json"), 1);
-        assert_eq!(r.srv.total(), 1, "nothing but latest.json is fetched at start");
+        assert_eq!(
+            r.srv.total(),
+            1,
+            "nothing but latest.json is fetched at start"
+        );
     }
 
     #[test]
@@ -438,7 +477,10 @@ mod tests {
         publish(&r.srv, &r.keys, "0.1.2", b"v2");
         let mut newer = r.updater("0.1.0");
         newer.on_start(&mut s);
-        assert_eq!(newer.take_notices(), vec![Notice::NewVersion("0.1.2".into())]);
+        assert_eq!(
+            newer.take_notices(),
+            vec![Notice::NewVersion("0.1.2".into())]
+        );
         assert_eq!(s.last_notified_version.as_deref(), Some("0.1.2"));
     }
 
@@ -446,7 +488,10 @@ mod tests {
     fn u10_check_now_shows_an_announced_version_again_on_the_page() {
         let r = Rig::new();
         publish(&r.srv, &r.keys, "0.1.1", b"v1");
-        let mut s = Settings { last_notified_version: Some("0.1.1".into()), ..opened() };
+        let mut s = Settings {
+            last_notified_version: Some("0.1.1".into()),
+            ..opened()
+        };
         let mut up = r.updater("0.1.0");
         up.check_now(&mut s);
         assert!(matches!(up.state(), State::Available(m) if m.version == "0.1.1"));
@@ -491,7 +536,11 @@ mod tests {
         r.srv.set("/latest.json", Route::Status(500));
         up.check_now(&mut opened());
         assert!(matches!(up.state(), State::Failed(_)));
-        assert!(up.status_text().starts_with(t("update.check_failed")), "{}", up.status_text());
+        assert!(
+            up.status_text().starts_with(t("update.check_failed")),
+            "{}",
+            up.status_text()
+        );
     }
 
     // ---- U-12: never restart under a running workflow ----
@@ -507,7 +556,10 @@ mod tests {
 
         let (w, host, runner) = world(true);
         assert_eq!(up.install(&host, &runner, false), Install::NeedsStop);
-        assert!(w.log.borrow().is_empty(), "stopped or launched before the user agreed");
+        assert!(
+            w.log.borrow().is_empty(),
+            "stopped or launched before the user agreed"
+        );
 
         assert_eq!(up.install(&host, &runner, true), Install::Launched);
         assert_eq!(*w.log.borrow(), ["stop", "launch"]);
@@ -551,8 +603,16 @@ mod tests {
         assert_eq!(r.downloads().len(), 1, "the downloaded file must stay");
 
         up.check_now(&mut s);
-        assert!(matches!(up.state(), State::Ready(m) if m.version == "0.1.1"), "{:?}", up.state());
-        assert_eq!(r.srv.hits(&file), 1, "downloaded again although it was already here");
+        assert!(
+            matches!(up.state(), State::Ready(m) if m.version == "0.1.1"),
+            "{:?}",
+            up.state()
+        );
+        assert_eq!(
+            r.srv.hits(&file),
+            1,
+            "downloaded again although it was already here"
+        );
     }
 
     #[test]
@@ -567,7 +627,11 @@ mod tests {
 
         publish(&r.srv, &r.keys, "0.1.1", b"second build, same version");
         up.check_now(&mut s);
-        assert!(matches!(up.state(), State::Available(_)), "{:?}", up.state());
+        assert!(
+            matches!(up.state(), State::Available(_)),
+            "{:?}",
+            up.state()
+        );
         up.download_blocking();
         assert_eq!(r.srv.hits(&file), 2);
         assert!(matches!(up.state(), State::Ready(_)));
@@ -586,15 +650,27 @@ mod tests {
 
         publish(&r.srv, &r.keys, "0.1.2", b"v2");
         up.check_now(&mut s);
-        assert!(r.downloads().is_empty(), "stale download left: {:?}", r.downloads());
+        assert!(
+            r.downloads().is_empty(),
+            "stale download left: {:?}",
+            r.downloads()
+        );
     }
 
     #[test]
     fn u13_after_an_update_the_download_directory_is_cleaned() {
         let r = Rig::new();
         std::fs::create_dir_all(r.dir.path().join("ahw-update")).unwrap();
-        std::fs::write(r.dir.path().join("ahw-update/AHWorkflow_0.1.1_setup.exe"), b"old").unwrap();
-        let mut s = Settings { last_run_version: Some("0.1.0".into()), auto_check_updates: false, ..opened() };
+        std::fs::write(
+            r.dir.path().join("ahw-update/AHWorkflow_0.1.1_setup.exe"),
+            b"old",
+        )
+        .unwrap();
+        let mut s = Settings {
+            last_run_version: Some("0.1.0".into()),
+            auto_check_updates: false,
+            ..opened()
+        };
         let mut up = r.updater("0.1.1"); // now running the version that was downloaded
         up.on_start(&mut s);
         assert!(r.downloads().is_empty(), "{:?}", r.downloads());
@@ -691,7 +767,10 @@ mod tests {
         let mut back = off(Some("0.2.0"));
         let mut up = r.updater("0.1.1");
         up.on_start(&mut back);
-        assert!(up.take_notices().is_empty(), "running an older build is not an update");
+        assert!(
+            up.take_notices().is_empty(),
+            "running an older build is not an update"
+        );
     }
 
     // ---- U-18: strings ----
@@ -709,7 +788,11 @@ mod tests {
         let code = &code[..code.find("#[cfg(test)]").unwrap()];
         for (n, line) in code.lines().enumerate() {
             let in_comment = line.trim_start().starts_with("//");
-            assert!(in_comment || line.is_ascii(), "update.rs:{}: user text must live in strings.rs: {line}", n + 1);
+            assert!(
+                in_comment || line.is_ascii(),
+                "update.rs:{}: user text must live in strings.rs: {line}",
+                n + 1
+            );
         }
     }
 }
