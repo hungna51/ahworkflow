@@ -1,6 +1,7 @@
 //! The listener task of one plugin (G7 plan K1). It never hands an error to the run loop:
 //! a listener that ends, or cannot start, pauses the plugin's blocks and nothing else.
 
+use super::parking::Waits;
 use super::*;
 use crate::listen::Listener;
 use crate::plugin::{self, Listen};
@@ -111,13 +112,13 @@ impl Engine {
     }
 
     /// Starts the listener and sends what it must know first: `blocks`, `done` for every
-    /// job that ended unreported, then `ready` (spec item 43). `Err` is the reason the plugin's blocks pause with.
+    /// job that ended unreported, `wait` for every parked job, then `ready` (spec item 43). `Err` is the reason the plugin's blocks pause with.
     fn start_listener(
         &self,
         plugin: &str,
         listen: &Listen,
         blocks: &[Value],
-    ) -> Result<Listener, String> {
+    ) -> Result<(Listener, Waits), String> {
         let failed =
             |e: String| format!("không khởi chạy được tiến trình nghe của plugin `{plugin}`: {e}");
         let env = match &listen.settings {
@@ -128,14 +129,26 @@ impl Engine {
         let l = Listener::start(listen, env, &log).map_err(failed)?;
         l.send(&serde_json::json!({ "blocks": blocks }));
         self.send_done(plugin, &l);
+        let mut waits = Waits::new();
+        self.sync_waits(plugin, &l, &mut waits);
         l.send(&serde_json::json!({ "ready": true }));
-        Ok(l)
+        Ok((l, waits))
     }
 
-    /// One line from the listener. `resume` comes with the next task (L3).
-    fn on_line(&self, plugin: &str, listen: &Listen, l: &Listener, line: &Value) {
+    /// One line from the listener: `job` or `resume`; any other type is noted and dropped.
+    fn on_line(
+        &self,
+        plugin: &str,
+        listen: &Listen,
+        l: &Listener,
+        line: &Value,
+        waits: &mut Waits,
+    ) {
         if let Some(job) = line.get("job") {
             return self.on_job(plugin, &listen.dir, l, job);
+        }
+        if let Some(resume) = line.get("resume") {
+            return self.on_resume(plugin, &listen.dir, l, resume, waits);
         }
         let kind = line.as_object().and_then(|o| o.keys().next());
         l.note(&format!(
@@ -155,6 +168,8 @@ impl Engine {
         // The `blocks` the listener was last told.
         let mut told = Vec::new();
         let mut scanned = Instant::now();
+        // The parked jobs the listener was told to wait for.
+        let mut waits = Waits::new();
         loop {
             let stopping = stop.load(Ordering::Relaxed);
             let blocks = self.plugin_blocks(&plugin);
@@ -165,7 +180,7 @@ impl Engine {
             match (live.as_mut(), listen) {
                 (None, Some(listen)) if !self.halted(&plugin, &blocks) => {
                     match self.start_listener(&plugin, &listen, &blocks) {
-                        Ok(l) => (live, told) = (Some(l), blocks),
+                        Ok((l, w)) => (live, told, waits) = (Some(l), blocks, w),
                         Err(reason) => dead = Some(reason),
                     }
                 }
@@ -181,8 +196,9 @@ impl Engine {
                         dead = Some(reason);
                     } else {
                         while let Some(line) = l.next() {
-                            self.on_line(&plugin, &listen, l, &line);
+                            self.on_line(&plugin, &listen, l, &line, &mut waits);
                         }
+                        self.sync_waits(&plugin, l, &mut waits);
                         if scanned.elapsed() >= DONE_EVERY {
                             self.send_done(&plugin, l);
                             scanned = Instant::now();

@@ -280,7 +280,7 @@ pub const MANIFEST_URL: &str =
 /// Base64 line of the minisign public key. Empty until the PO generates the key pair
 /// (tasks.md, "Việc của PO" a); with it empty every downloaded installer fails verification,
 /// so nothing can be installed by mistake.
-pub const UPDATE_PUBKEY: &str = "";
+pub const UPDATE_PUBKEY: &str = "RWScrTKAt7H+9ptRW1nBS79HqeM/XOlFzo0hnWMCMEXzmkazFXMkemrI";
 
 impl Config {
     /// The real settings: this build's version and the public release feed.

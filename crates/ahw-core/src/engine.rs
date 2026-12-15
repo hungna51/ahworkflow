@@ -25,6 +25,7 @@ use crate::types::PortTypes;
 use tokio::task::JoinSet;
 
 mod listening;
+mod parking;
 mod sourcing;
 
 /// Text and json ports hold a value in `<port>/value.json`; every other port
@@ -383,7 +384,7 @@ impl Engine {
             let q = self.queue(&b.id)?;
             for job in q.inflight()? {
                 // Waiting for a person is not a crash: it stays where it is.
-                if self.waiting_path(&b.id, &job).exists() {
+                if self.waiting_path(&b.id, &job).exists() || self.is_parked(&b.id, &job) {
                     continue;
                 }
                 if self.workspace(&b.id, &job).join("done.json").exists() {
@@ -423,6 +424,11 @@ impl Engine {
                 // A person decides it; parking takes no worker slot.
                 if b.kind == "approval" {
                     self.park(&b, &job)?;
+                    continue;
+                }
+                // So does waiting for the plugin.
+                if self.is_wait_block(&b) {
+                    self.park_at_wait(&b, &job)?;
                     continue;
                 }
                 let (this, block, queue) = (Arc::clone(&self), b.clone(), q.clone());
@@ -515,6 +521,9 @@ impl Engine {
         if b.kind == "approval" {
             return self.park(b, &job);
         }
+        if self.is_wait_block(b) {
+            return self.park_at_wait(b, &job);
+        }
         self.run_taken(&b.id, &q, &job)
     }
 
@@ -533,6 +542,8 @@ impl Engine {
                 Err(e) if self.aborted() => Err(e),
                 // `cancel` already took the job off the queue.
                 Err(_) if self.is_cancelled(job) => Ok(()),
+                // The block asked to wait for its plugin: the job stays inflight, parked.
+                Err(_) if self.is_parked(block, job) => Ok(()),
                 Err(e) => {
                     q.return_front(job)?;
                     Err(e)
@@ -562,7 +573,13 @@ impl Engine {
                 });
             }
             match self.execute(b, job) {
-                Err(_) if (tries as u64) < retry && !self.aborted() && !self.is_cancelled(job) => {
+                // A block that asked to wait did not fail: no retry (G7 item 18).
+                Err(_)
+                    if (tries as u64) < retry
+                        && !self.aborted()
+                        && !self.is_cancelled(job)
+                        && !self.is_parked(&b.id, job) =>
+                {
                     std::thread::sleep(backoff(tries));
                     tries += 1;
                 }
@@ -727,6 +744,8 @@ impl Engine {
             stdout: String,
             stderr: String,
             truncated: bool,
+            #[serde(default)]
+            wait: Option<Value>,
         }
         let path = ws.join(crate::plugin::REPORT_FILE);
         let Ok(bytes) = fs::read(&path) else {
@@ -734,6 +753,11 @@ impl Engine {
         };
         let r: Report = serde_json::from_slice(&bytes)?;
         let _ = fs::remove_file(path);
+        if let Some(ask) = &r.wait {
+            let key = ask["wait"].as_str().unwrap_or_default();
+            let reason = ask["reason"].as_str().unwrap_or_default();
+            self.park_plugin(block, job, key, reason)?;
+        }
         self.emit(
             job,
             block,
@@ -794,6 +818,7 @@ impl Engine {
                 let mark = self.waiting_path(block, id);
                 let _ = fs::remove_file(&mark);
                 let _ = fs::remove_file(mark.with_extension("deciding"));
+                let _ = fs::remove_file(self.parked_path(block, id));
             } else {
                 q.remove(id)?;
             }
