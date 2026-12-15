@@ -6,7 +6,7 @@ Trạng thái: **tech lead duyệt ngày 15/12/2026; K16 đến K19 thêm ở b�
 
 - **K1. Tiến trình nghe là một tác vụ của engine, không bao giờ trả lỗi lên vòng chạy.** `run_locked` hiện coi lỗi của bất kỳ tác vụ nào trong `JoinSet` là lỗi của engine (`engine.rs:298`); `folder_watch` vì thế làm dừng cả engine. Tác vụ nghe bắt mọi lỗi của mình và biến thành trạng thái tạm dừng của các module (spec điều 9, N1).
 - **K2. Một mô-đun mã mới `listen.rs` lo tiến trình con sống lâu.** Không sửa `run_child`: nó ghi stdin một lần rồi chờ thoát, và mọi module, công cụ, tab đang dựa vào nó. `listen.rs` dùng lại `bind_to_job` và `kill_tree` (đổi thành `pub(crate)`), có một luồng đọc stdout theo dòng và một luồng đọc stderr vào nhật ký.
-- **K3. Engine biết module thuộc plugin nào qua `BlockType`.** `BlockType` thêm ba trường: `plugin: Option<String>`, `source: bool`, `wait: bool`. Phần dựng sẵn để mặc định. Bỏ chỗ so tên `"approval"` và `"folder_watch"` thì **không** làm ở G7 (ngoài phạm vi).
+- **K3. Engine biết module thuộc plugin nào qua một dịch vụ đặt cạnh `BlockType`, không qua trường mới của `BlockType`.** (Sửa ngày 2026-12-15 khi làm L1: 37 chỗ trong các test đã khóa dựng `BlockType { kind, inputs, outputs, config, run }` trực tiếp, nên thêm trường sẽ làm chúng không biên dịch được, trái N4.) Mỗi loại module của plugin có `plugin.block:<kind>` giữ `PluginBlock { plugin, source, wait, keys }`; đọc bằng `plugin::block_meta`. Bỏ chỗ so tên `"approval"` và `"folder_watch"` thì **không** làm ở G7.
 - **K4. Lệnh nghe là một dịch vụ trong `Context`.** Khi nạp plugin có `[listen]`, đăng ký `plugin.listen:<id>` (lệnh, môi trường cài đặt, thư mục plugin). Engine tra dịch vụ này; plugin tắt thì đăng ký bị gỡ và tác vụ nghe thấy mất dịch vụ ở lượt kế, tự dừng tiến trình (điều 8).
 - **K5. Trạng thái trên đĩa, cùng kiểu với phần đã có.** Mọi thứ phải sống qua khởi động lại nằm dưới `state/`:
 
@@ -37,7 +37,7 @@ Trạng thái: **tech lead duyệt ngày 15/12/2026; K16 đến K19 thêm ở b�
 | Chỗ | Việc |
 |---|---|
 | `ahw-core/src/plugin.rs` | `Manifest` thêm `listen`; `BlockDecl` thêm `source`, `wait`; kiểm khai báo (module nguồn không có cổng vào; `source` và `wait` không đi cùng nhau; có `source` hoặc `wait` thì phải có `[listen]`); đăng ký `plugin.listen:<id>`; mã thoát 75 (K10); `bind_to_job`, `kill_tree` thành `pub(crate)` |
-| `ahw-core/src/registry.rs` | `BlockType` thêm `plugin`, `source`, `wait`; module nguồn chạy kiểu chuyển thẳng như `manual_input` |
+| `ahw-core/src/registry.rs` | Không đổi `BlockType` (xem K3) |
 | `ahw-core/src/listen.rs` (mới) | `Listener`: khởi chạy, ghi dòng, nhận dòng, dừng trong 5 giây, nhật ký stderr có che bí mật; kiểu `Line` cho chín loại dòng |
 | `ahw-core/src/engine.rs` | tác vụ nghe theo plugin trong `spawn_new`; xử lý `job`, `resume`; gửi `ack`, `nack`, `done`, `wait`, `cancel`, `blocks`; `park_plugin`, `resume_parked`; `live_jobs`; cổng chặn ở `block_loop`; `recover` bỏ qua job đỗ |
 | `ahw-core/src/plugin_limits.rs` (mới) | dịch vụ `plugin.limits` |
@@ -84,7 +84,7 @@ Mỗi PR dưới 1500 dòng, vào `staging`, xanh riêng. PR sau dựa trên PR 
 
 | PR | Nội dung | Spec |
 |---|---|---|
-| 1 | `[listen]`, `source`, `wait`, `config` trong manifest và `BlockType`; `config` trong stdin của module; `listen.rs`; chế độ `listen` của plugin giả; engine khởi chạy, gửi `blocks` và `ready`, dừng, xử lý tự thoát | điều 1 đến 10, 36 đến 40, 51, N1, N3, N5 |
+| 1 | `[listen]`, `source`, `wait`, `config` trong manifest, dịch vụ `plugin.block:<kind>` và `plugin.listen:<id>`; `config` trong stdin của module; `listen.rs`; chế độ `listen` của plugin giả; engine khởi chạy, gửi `blocks` và `ready`, dừng, xử lý tự thoát | điều 1 đến 10, 36 đến 40, 51, N1, N3, N5 |
 | 2 | `job`, `ack`, `nack`, chống trùng, `origin.json`, `live_jobs`, `done` và gửi lại `done` | điều 11 đến 15, 41, 42, 44, 49, 52, N2 |
 | 3 | module chờ, `wait`, `resume`, `cancel`, gửi lại sau khởi động; mã thoát 75 | điều 16 đến 22, 43, 45, 46, 50 |
 | 4 | `max_in_flight`, `plugin.limits`, khóa `ahw.max_in_flight` | điều 23 đến 27, 47, 48 |
