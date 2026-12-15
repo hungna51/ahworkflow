@@ -818,13 +818,13 @@ mod tests {
         let page = html(&f.c);
         let m1 = piece(&page, "data-role=\"cost-model\" data-id=\"m1\"");
         assert!(
-            m1.contains("Model Một") && m1.contains("2 khối") && m1.contains("m1-x"),
+            m1.contains("Model Một") && m1.contains("2 module") && m1.contains("m1-x"),
             "{m1}"
         );
         assert!(m1.contains("$2 / $10"), "{m1}");
         let none = piece(&page, "data-role=\"cost-model\" data-id=\"\"");
         assert!(
-            none.contains("Chưa chọn model") && none.contains("1 khối"),
+            none.contains("Chưa chọn model") && none.contains("1 module"),
             "{none}"
         );
         // Not an AI block, and a model with no block, get no card.
@@ -840,7 +840,7 @@ mod tests {
         assert_eq!(model_of(&f.wf, "c"), json!("m1"));
         assert_eq!(counts(&f.c)[0], ("m1".to_owned(), vec!["c".to_owned()]));
         assert_eq!(counts(&f.c)[1].1, ["b", "d"]);
-        assert!(piece(&html(&f.c), "data-role=\"cost-model\" data-id=\"m2\"").contains("2 khối"));
+        assert!(piece(&html(&f.c), "data-role=\"cost-model\" data-id=\"m2\"").contains("2 module"));
         // Each block button names the block and the model it goes to.
         let page = html(&f.c);
         assert!(

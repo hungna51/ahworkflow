@@ -355,7 +355,7 @@ mod tests {
         for text in ["7 ngày", "30 ngày", "90 ngày", "Vĩnh viễn"] {
             assert!(h.contains(&format!(">{text}</option>")), "{text}");
         }
-        assert!(h.contains("selected=true") && h.contains("Đầu ra của khối cuối không nối dây"));
+        assert!(h.contains("selected=true") && h.contains("Đầu ra của module cuối không nối dây"));
         assert!(
             tag(&h, "purge-now").contains(" disabled=true"),
             "forever: nothing to clean"
@@ -375,7 +375,7 @@ mod tests {
         assert!(h.contains("3 job, 3,0 MB sẽ chuyển vào Thùng rác"), "{h}");
         assert!(h.contains("a: 2 job") && h.contains("b: 1 job"));
         assert!(h.contains("2 workflow đang chạy cũng được quét"));
-        assert!(h.contains("Đầu ra của khối cuối không nối dây") && h.contains("đổ Thùng rác"));
+        assert!(h.contains("Đầu ra của module cuối không nối dây") && h.contains("đổ Thùng rác"));
         assert!(
             tag(&h, "purge-ok").starts_with("<button")
                 && tag(&h, "purge-cancel").starts_with("<button")

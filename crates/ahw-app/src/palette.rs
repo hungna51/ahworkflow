@@ -376,7 +376,7 @@ mod tests {
     #[test]
     fn p05_the_drawer_has_a_title_and_a_close_button() {
         let html = drawer_html(Vec::new());
-        assert!(html.contains("Thêm khối"), "{html}");
+        assert!(html.contains("Thêm module"), "{html}");
         let close = html
             .find("data-role=\"drawer-close\"")
             .expect("close button");

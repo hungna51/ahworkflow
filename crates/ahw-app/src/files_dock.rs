@@ -490,6 +490,8 @@ fn Loaded(dir: PathBuf) -> Element {
 }
 
 const BTN: &str = "rounded border border-[var(--border-c)] px-2 py-1 hover:bg-[var(--hover-bg)]";
+/// The small icon buttons of the path bar, as in the prototype.
+const ICON_BTN: &str = "flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]";
 
 /// The pane drawn from a [`Model`].
 #[component]
@@ -511,36 +513,72 @@ pub fn FilesView(
     let root = model.root;
     let rows = model.rows();
     let selected = model.selected.clone();
+    // The path bar names the file on show, else the root folder; its last part stands out.
+    let shown = match &selected {
+        Some(rel) if model.viewing && !split => model.full_path(rel),
+        _ => model.root_path().to_owned(),
+    }
+    .display()
+    .to_string();
+    let (prefix, tail) = shown.split_at(shown.rfind(['\\', '/']).map_or(0, |i| i + 1));
     rsx! {
         section {
             class: "flex min-h-0 min-w-0 flex-1 flex-col",
             "aria-label": t("files.label"),
             "data-role": "files-dock",
-            div { class: "flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border-c)] p-2",
-                label { class: "flex items-center gap-1 text-[var(--text-muted)]",
-                    {t("files.root")}
+            div { class: "flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-c)] px-3 py-1.5",
+                div { class: "flex min-w-0 font-mono text-[11px]", title: "{shown}",
+                    span { class: "truncate text-[var(--text-muted)]", "{prefix}" }
+                    span { class: "shrink-0 font-semibold text-[var(--text)]", "{tail}" }
+                }
+                div { class: "flex shrink-0 items-center gap-1",
+                    // First in Tab order, last on screen (as in the prototype).
                     select {
-                        class: "rounded border border-[var(--border-c)] bg-[var(--surface-2)] px-1.5 py-1 text-[var(--text)]",
+                        class: "order-last rounded border border-[var(--border-c)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[11px] text-[var(--text)]",
+                        "aria-label": t("files.root"),
                         "data-role": "files-root",
                         onchange: move |e| on_root.call(if e.value() == "data" { RootKind::Data } else { RootKind::Workflow }),
                         option { value: "workflow", selected: root == RootKind::Workflow, {t("files.root_workflow")} }
                         option { value: "data", selected: root == RootKind::Data, {t("files.root_data")} }
                     }
-                }
-                button {
-                    class: BTN,
-                    r#type: "button",
-                    "data-role": "files-refresh",
-                    onclick: move |_| on_refresh.call(()),
-                    {t("files.refresh")}
-                }
-                button {
-                    class: if split { "rounded border border-[var(--accent-c)] px-2 py-1 hover:bg-[var(--hover-bg)]" } else { BTN },
-                    r#type: "button",
-                    "aria-pressed": "{split}",
-                    "data-role": "files-split",
-                    onclick: move |_| on_split.call(!split),
-                    {t("files.split")}
+                    button {
+                        class: ICON_BTN,
+                        r#type: "button",
+                        "data-role": "files-refresh",
+                        title: t("files.refresh"),
+                        "aria-label": t("files.refresh"),
+                        onclick: move |_| on_refresh.call(()),
+                        svg { class: "h-3.5 w-3.5", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", "aria-hidden": "true",
+                            path { d: "M23 4v6h-6" }
+                            path { d: "M20.49 15a9 9 0 1 1-2.12-9.36L23 10" }
+                        }
+                    }
+                    button {
+                        class: if split { "flex h-6 w-6 items-center justify-center rounded bg-[var(--hover-bg)] text-[var(--text)]" } else { ICON_BTN },
+                        r#type: "button",
+                        "aria-pressed": "{split}",
+                        "data-role": "files-split",
+                        title: t("files.split"),
+                        "aria-label": t("files.split"),
+                        onclick: move |_| on_split.call(!split),
+                        svg { class: "h-3.5 w-3.5", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", "aria-hidden": "true",
+                            rect { x: "3", y: "4", width: "18", height: "16", rx: "2" }
+                            path { d: "M12 4v16" }
+                        }
+                    }
+                    if show_preview && !split {
+                        button {
+                            class: "flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--hover-bg)]",
+                            r#type: "button",
+                            "data-role": "files-back",
+                            title: t("files.back"),
+                            "aria-label": t("files.back"),
+                            onclick: move |_| on_back.call(()),
+                            svg { class: "h-3.5 w-3.5 text-[var(--warn)]", view_box: "0 0 24 24", fill: "currentColor", "aria-hidden": "true",
+                                path { d: "M3 6a2 2 0 0 1 2-2h4.2c.6 0 1.2.3 1.5.8L12 6.5h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z" }
+                            }
+                        }
+                    }
                 }
             }
             if let Some(text) = model.notice.clone() {
@@ -550,6 +588,7 @@ pub fn FilesView(
                 if show_tree {
                     div { class: "min-h-0 min-w-0 flex-1 overflow-auto p-2", "data-role": "files-tree-pane",
                         ul {
+                            class: "space-y-0.5",
                             role: "tree",
                             "aria-label": t("files.tree"),
                             "data-role": "files-tree",
@@ -565,16 +604,7 @@ pub fn FilesView(
                     }
                 }
                 if show_preview {
-                    div { class: "min-h-0 min-w-0 flex-1 overflow-auto border-t border-[var(--border-c)] p-2 sm:border-l sm:border-t-0", "data-role": "files-preview-pane",
-                        if !split {
-                            button {
-                                class: BTN,
-                                r#type: "button",
-                                "data-role": "files-back",
-                                onclick: move |_| on_back.call(()),
-                                {t("files.back")}
-                            }
-                        }
+                    div { class: "min-h-0 min-w-0 flex-1 overflow-auto border-t border-[var(--border-c)] p-3 sm:border-l sm:border-t-0", "data-role": "files-preview-pane",
                         match model.preview.clone() {
                             Some(p) => rsx! { PreviewView { preview: p, on_open: on_open_external } },
                             None => rsx! { p { class: "text-[var(--text-muted)]", "data-role": "files-pick", {t("files.pick")} } },
@@ -586,6 +616,55 @@ pub fn FilesView(
     }
 }
 
+/// The 16 px mark before a name, as in the prototype: a folder, a coloured badge for the file
+/// types the app works with, else a page. Theme colours only (FL-20), so no purple for DXF.
+fn badge(name: &str, is_dir: bool, open: bool) -> Element {
+    if is_dir {
+        return rsx! {
+            svg { class: "h-4 w-4 shrink-0 text-[var(--text-muted)]", view_box: "0 0 24 24", fill: if open { "currentColor" } else { "none" }, fill_opacity: "0.25", stroke: "currentColor", stroke_width: "1.8", "aria-hidden": "true",
+                path { d: "M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z" }
+            }
+        };
+    }
+    let ext = Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let (class, text) = match ext.as_str() {
+        "md" => (
+            "flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] font-bold text-[var(--accent-fg)] bg-[var(--accent-c)] text-[8px]",
+            "MD",
+        ),
+        "ps1" => (
+            "flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] font-bold text-[var(--accent-fg)] bg-[var(--accent-c)] font-mono text-[8px]",
+            ">_",
+        ),
+        "csv" => (
+            "flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] font-bold text-[var(--accent-fg)] bg-[var(--ok)] text-[7.5px]",
+            "CSV",
+        ),
+        "json" => (
+            "flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] font-bold text-[var(--accent-fg)] bg-[var(--warn)] text-[8px]",
+            "JS",
+        ),
+        "dxf" => (
+            "flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] font-bold text-[var(--accent-fg)] bg-[var(--text-muted)] text-[7.5px]",
+            "DXF",
+        ),
+        _ => {
+            return rsx! {
+                svg { class: "h-4 w-4 shrink-0 text-[var(--text-muted)]", view_box: "0 0 24 24", fill: "currentColor", "aria-hidden": "true",
+                    path { d: "M6 2a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6H6zm7 1.5L18.5 9H13V3.5z" }
+                }
+            };
+        }
+    };
+    rsx! {
+        span { class: class, "aria-hidden": "true", {text} }
+    }
+}
+
 fn tree_row(
     row: Row,
     selected: Option<&Path>,
@@ -593,18 +672,18 @@ fn tree_row(
     on_toggle: EventHandler<PathBuf>,
     on_select: EventHandler<PathBuf>,
 ) -> Element {
-    let pad = |depth: usize| format!("padding-left:{}px", 8 + depth * 14);
+    let pad = |depth: usize| format!("padding-left:{}px", 10 + depth * 14);
     match row {
         Row::More { depth, n } => rsx! {
-            li { role: "none", class: "py-1 text-xs text-[var(--text-muted)]", style: pad(depth), "data-role": "files-more",
+            li { role: "none", class: "py-1.5 pr-2.5 text-xs text-[var(--text-muted)]", style: pad(depth), "data-role": "files-more",
                 {t("files.more").replace("{n}", &n.to_string())}
             }
         },
         Row::Error { depth, text } => rsx! {
-            li { role: "none", class: "py-1 text-xs text-[var(--err)]", style: pad(depth), "data-role": "files-error", {text} }
+            li { role: "none", class: "py-1.5 pr-2.5 text-xs text-[var(--err)]", style: pad(depth), "data-role": "files-error", {text} }
         },
         Row::Empty { depth } => rsx! {
-            li { role: "none", class: "py-1 text-xs text-[var(--text-muted)]", style: pad(depth), "data-role": "files-empty", {t("files.empty")} }
+            li { role: "none", class: "py-1.5 pr-2.5 text-xs text-[var(--text-muted)]", style: pad(depth), "data-role": "files-empty", {t("files.empty")} }
         },
         Row::Entry {
             rel,
@@ -620,11 +699,6 @@ fn tree_row(
             } else {
                 "-1"
             };
-            let marker = match (is_dir, open) {
-                (true, true) => "▾",
-                (true, false) => "▸",
-                _ => "",
-            };
             let key = rel.display().to_string();
             rsx! {
                 li {
@@ -637,12 +711,12 @@ fn tree_row(
                     "data-path": "{key}",
                     "data-kind": if is_dir { "dir" } else { "file" },
                     if entry.kind == Kind::OutsideLink {
-                        span { class: "block truncate py-1 text-[var(--text-muted)]", style: pad(depth), title: t("files.outside"),
+                        span { class: "block truncate py-1.5 pr-2.5 text-[var(--text-muted)]", style: pad(depth), title: t("files.outside"),
                             "{entry.name} · " {t("files.outside")}
                         }
                     } else {
                         button {
-                            class: if chosen { "flex w-full min-w-0 items-center gap-1 rounded bg-[var(--hover-bg)] py-1 text-left font-semibold" } else { "flex w-full min-w-0 items-center gap-1 rounded py-1 text-left hover:bg-[var(--hover-bg)]" },
+                            class: if chosen { "flex w-full min-w-0 items-center gap-2.5 rounded bg-[var(--hover-bg)] py-1.5 pr-2.5 text-left font-semibold" } else { "flex w-full min-w-0 items-center gap-2.5 rounded py-1.5 pr-2.5 text-left hover:bg-[var(--hover-bg)]" },
                             style: pad(depth),
                             r#type: "button",
                             tabindex: tab,
@@ -651,7 +725,7 @@ fn tree_row(
                                 let rel = rel.clone();
                                 move |_| if is_dir { on_toggle.call(rel.clone()) } else { on_select.call(rel.clone()) }
                             },
-                            span { class: "w-3 shrink-0 text-[var(--text-muted)]", "aria-hidden": "true", "{marker}" }
+                            {badge(&entry.name, is_dir, open)}
                             span { class: "truncate", "{entry.name}" }
                             if let Some(e) = &entry.error {
                                 span { class: "shrink-0 text-xs text-[var(--err)]", {e.as_str()} }
@@ -703,7 +777,7 @@ fn PreviewView(preview: Result<Preview, String>, on_open: EventHandler<()>) -> E
             }
             match &p.body {
                 Body::Text(s) | Body::Json(s) => rsx! {
-                    pre { class: "max-w-full overflow-x-auto whitespace-pre-wrap break-words rounded border border-[var(--border-c)] bg-[var(--surface-2)] p-2 font-mono text-xs", "data-role": "files-text", {s.as_str()} }
+                    pre { class: "max-w-full overflow-x-auto whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed", "data-role": "files-text", {s.as_str()} }
                 },
                 Body::Table { rows, more_rows } => rsx! {
                     // The card scrolls sideways, so a wide table never widens the page.
@@ -1159,10 +1233,10 @@ mod tests {
         let d = fixture();
         let mut m = model(&d, &RealFs);
         m.reveal(Path::new("workspaces/ghost"), &RealFs);
-        assert_eq!(m.notice.as_deref(), Some("Khối này chưa có dữ liệu"));
+        assert_eq!(m.notice.as_deref(), Some("Module này chưa có dữ liệu"));
         let h = render(&m);
         assert!(
-            after(&h, "files-notice").contains("Khối này chưa có dữ liệu"),
+            after(&h, "files-notice").contains("Module này chưa có dữ liệu"),
             "{h}"
         );
         assert!(!h.contains("files-error"), "{h}");
