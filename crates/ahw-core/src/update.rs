@@ -47,23 +47,69 @@ impl std::error::Error for UpdateError {}
 
 impl Manifest {
     /// Reads `latest.json`. Unknown fields are ignored; `notes` and `pub_date` are optional.
-    pub fn parse(_json: &str) -> Result<Manifest, UpdateError> {
-        todo!("G6 T2")
+    pub fn parse(json: &str) -> Result<Manifest, UpdateError> {
+        let bad = |m: String| UpdateError::BadManifest(m);
+        let v: serde_json::Value =
+            serde_json::from_str(json).map_err(|e| bad(format!("not JSON: {e}")))?;
+        let obj = v
+            .as_object()
+            .ok_or_else(|| bad("not a JSON object".into()))?;
+        let text = |name: &str| -> Result<String, UpdateError> {
+            match obj.get(name).and_then(|x| x.as_str()) {
+                Some(s) if !s.is_empty() => Ok(s.to_owned()),
+                _ => Err(bad(format!("missing or empty field `{name}`"))),
+            }
+        };
+        let sha256 = text("sha256")?.to_ascii_lowercase();
+        if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(bad("field `sha256` is not 64 hex characters".into()));
+        }
+        Ok(Manifest {
+            version: text("version")?,
+            pub_date: obj
+                .get("pub_date")
+                .and_then(|x| x.as_str())
+                .map(str::to_owned),
+            notes: obj
+                .get("notes")
+                .and_then(|x| x.as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            url: text("url")?,
+            sha256,
+            signature: text("signature")?,
+        })
     }
 }
 
 /// True when `latest` is strictly newer than `current` (SemVer, optional `v` prefix).
-pub fn is_newer(_current: &str, _latest: &str) -> Result<bool, UpdateError> {
-    todo!("G6 T2")
+pub fn is_newer(current: &str, latest: &str) -> Result<bool, UpdateError> {
+    let parse = |s: &str| {
+        semver::Version::parse(s.strip_prefix('v').unwrap_or(s))
+            .map_err(|_| UpdateError::BadVersion(s.to_owned()))
+    };
+    Ok(parse(latest)? > parse(current)?)
 }
 
 /// Fetches `url` (follows redirects) and returns the manifest when it is newer than `current`.
-pub fn check(
-    _current: &str,
-    _url: &str,
-    _timeout: Duration,
-) -> Result<Option<Manifest>, UpdateError> {
-    todo!("G6 T2")
+pub fn check(current: &str, url: &str, timeout: Duration) -> Result<Option<Manifest>, UpdateError> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(timeout))
+        .build()
+        .into();
+    let mut resp = agent.get(url).call().map_err(net_error)?;
+    let status = resp.status().as_u16();
+    if status != 200 {
+        return Err(UpdateError::Http(status));
+    }
+    let text = resp.body_mut().read_to_string().map_err(net_error)?;
+    let manifest = Manifest::parse(&text)?;
+    Ok(is_newer(current, &manifest.version)?.then_some(manifest))
+}
+
+fn net_error(e: ureq::Error) -> UpdateError {
+    UpdateError::Network(e.to_string())
 }
 
 /// Downloads `manifest.url` into `dir` (created if missing). On any error no file is left behind.
