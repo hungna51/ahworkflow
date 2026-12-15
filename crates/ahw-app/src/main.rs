@@ -14,6 +14,7 @@ mod config_form;
 mod dialogs;
 mod display;
 mod files_dock;
+mod files_menu;
 mod files_model;
 mod inspector;
 mod instance;
