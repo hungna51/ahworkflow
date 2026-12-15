@@ -22,6 +22,7 @@
 //!   tab-rows <n>    a table view with n rows
 //!   tab-text <n>    a text view of n letters
 //!   cli <m>   a G4 `cli` model: stdin is plain text (see `cli`)
+//!   listen <script>  a G7 listener driven by a script of JSON lines (see `listen`)
 
 use std::io::Read;
 use std::process::ExitCode;
@@ -35,6 +36,9 @@ fn main() -> ExitCode {
         loop {
             std::thread::sleep(std::time::Duration::from_secs(3600));
         }
+    }
+    if args.first().map(String::as_str) == Some("listen") {
+        return listen(args.get(1).map(String::as_str));
     }
     let mut stdin = String::new();
     if let Err(e) = std::io::stdin().read_to_string(&mut stdin) {
@@ -266,5 +270,119 @@ fn tool(mode: Option<&str>, args: &serde_json::Value) -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
+    ExitCode::SUCCESS
+}
+
+fn append_line(path: &std::path::Path, line: &str) {
+    use std::io::Write;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path);
+    if let Ok(mut f) = file {
+        let _ = f.write_all(format!("{line}\n").as_bytes());
+    }
+}
+
+/// A G7 listener for tests (G7 plan section 3). `script` holds one JSON step per line:
+///   {"send": <line>}     print that JSON line
+///   {"raw": "<text>"}    print the text as it is (a broken line)
+///   {"expect": "<type>"} wait for a line of that type from the engine
+///   {"sleep_ms": n}      sleep
+///   {"exit": code}       leave with that code
+///   {"stderr": "<text>"} | {"stderr_env": "<variable>"} | {"stderr_bytes": n}
+///                        print the text, the variable's value, or n bytes on stderr
+///   {"spawn_idle": true} start an `idle` child that shares our pipes (pid in `child.pid`)
+/// Every start adds `{ "pid", "cwd", "settings" }` to `starts.jsonl` beside the script, and
+/// every line received goes to `received.jsonl` there. After the last step it waits for
+/// stdin to close and leaves with 0.
+fn listen(script: Option<&str>) -> ExitCode {
+    use std::io::{BufRead, Write};
+    let Some(script) = script.map(std::path::Path::new) else {
+        eprintln!("ahw-test-plugin: listen needs a script file");
+        return ExitCode::from(2);
+    };
+    let steps = match std::fs::read_to_string(script) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("ahw-test-plugin: {}: {e}", script.display());
+            return ExitCode::from(2);
+        }
+    };
+    let dir = match script.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_owned(),
+        _ => std::path::PathBuf::from("."),
+    };
+    let settings: serde_json::Map<String, serde_json::Value> = std::env::vars()
+        .filter(|(k, _)| k.starts_with("AHW_SETTING_"))
+        .map(|(k, v)| (k, v.into()))
+        .collect();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let start = serde_json::json!({ "pid": std::process::id(), "cwd": cwd, "settings": settings });
+    append_line(&dir.join("starts.jsonl"), &start.to_string());
+
+    let (tx, rx) = std::sync::mpsc::channel::<serde_json::Value>();
+    let received = dir.join("received.jsonl");
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            append_line(&received, &line);
+            let parsed = serde_json::from_str(&line).unwrap_or(serde_json::Value::Null);
+            if tx.send(parsed).is_err() {
+                break;
+            }
+        }
+    });
+    let print = |text: &str| {
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "{text}").and_then(|()| out.flush());
+    };
+    for step in steps.lines().filter(|l| !l.trim().is_empty()) {
+        let step: serde_json::Value = match serde_json::from_str(step) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("ahw-test-plugin: bad step {step}: {e}");
+                return ExitCode::from(2);
+            }
+        };
+        if let Some(line) = step.get("send") {
+            print(&line.to_string());
+        } else if let Some(text) = step["raw"].as_str() {
+            print(text);
+        } else if let Some(kind) = step["expect"].as_str() {
+            loop {
+                match rx.recv() {
+                    Ok(line) if line.get(kind).is_some() => break,
+                    Ok(_) => {}
+                    // stdin closed: the engine is stopping.
+                    Err(_) => return ExitCode::SUCCESS,
+                }
+            }
+        } else if let Some(ms) = step["sleep_ms"].as_u64() {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        } else if let Some(code) = step["exit"].as_u64() {
+            return ExitCode::from(code as u8);
+        } else if let Some(text) = step["stderr"].as_str() {
+            eprintln!("{text}");
+        } else if let Some(name) = step["stderr_env"].as_str() {
+            eprintln!("{}", std::env::var(name).unwrap_or_default());
+        } else if step["spawn_idle"] == true {
+            let exe = std::env::current_exe().expect("own path");
+            let child = std::process::Command::new(exe).arg("idle").spawn();
+            // Left running on purpose: the test checks that the engine ends it.
+            #[allow(clippy::zombie_processes)]
+            let child = child.expect("start child");
+            let _ = std::fs::write(dir.join("child.pid"), child.id().to_string());
+        } else if let Some(n) = step["stderr_bytes"].as_u64() {
+            let line = "x".repeat(99);
+            for _ in 0..n.div_ceil(100) {
+                eprintln!("{line}");
+            }
+        } else {
+            eprintln!("ahw-test-plugin: unknown step {step}");
+            return ExitCode::from(2);
+        }
+    }
+    while rx.recv().is_ok() {}
     ExitCode::SUCCESS
 }

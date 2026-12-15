@@ -172,7 +172,8 @@ impl UiState {
             | EventKind::AiCall { .. }
             | EventKind::AiToolCall { .. }
             | EventKind::AiToolResult { .. }
-            | EventKind::AiFinal { .. } => {}
+            | EventKind::AiFinal { .. }
+            | EventKind::ListenerExited { .. } => {}
         }
     }
 }

@@ -15,6 +15,7 @@ Trạng thái: **tech lead duyệt ngày 15/12/2026; K16 đến K19 thêm ở b�
   | `state/sources/<module>/<băm của key>.json` | `{key, job}` | Chống trùng (điều 12), biết job nào của module nguồn nào |
   | `state/parked/<module>/<job>.json` | `{key, reason, since_ms}` | Job chờ plugin (điều 16 đến 19) |
   | `runs/<job>/origin.json` | `{block, key, plugin}` | Đếm job đang chạy, gửi `done` |
+  | `state/listen/<plugin>.json` | `{error, blocks}` | Các module bị tạm dừng vì tiến trình nghe thoát, để lần chạy kế chỉ cho đúng các module đó chạy lại (điều 40). Thêm ngày 2026-12-16 khi làm L1: `BlockState` không thêm biến thể mới vì giao diện và test đã khóa `match` trọn nó. |
 
   Job chờ plugin dùng thư mục `parked` riêng, không dùng `state/waiting` của duyệt tay: `Engine::pending()` và giao diện duyệt tay đọc `waiting` và không được thấy job chờ plugin.
 - **K6. "Job còn sống" tính bằng cách quét hàng đợi, không bằng sự kiện.** Một job (và các job con `<job>.<n>` do `split`) còn sống khi nó còn nằm trong `state/queues`, `state/inflight` hoặc `state/parked` của bất kỳ module nào. Hàm `live_jobs()` quét một lần, tác vụ nghe gọi mỗi giây. Không dựa vào `events.jsonl` vì hủy và lỗi có nhiều đường đi; hàng đợi là nguồn sự thật mà `recover` đang dùng. Job con mang tên `<job>.<n>` (`engine.rs:737`), nên tìm theo tiền tố của job gốc.
