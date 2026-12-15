@@ -33,6 +33,7 @@ mod storage_page;
 mod strings;
 mod tabs;
 mod tray;
+mod update;
 mod window;
 
 use std::path::PathBuf;
@@ -351,6 +352,98 @@ fn app() -> Element {
         b.remind_waiting(&waiting);
         b
     });
+    // Updates (G6): look once when the app opens; the page's buttons drive the rest.
+    let updater = use_hook(|| {
+        Arc::new(std::sync::Mutex::new(update::Updater::new(
+            update::Config::from_build(),
+        )))
+    });
+    let mut update_view =
+        use_context_provider(|| update::UpdateCtx(Signal::new(update::UpdateView::default()))).0;
+    let mut update_ask = use_context_provider(|| update::UpdateAsk(Signal::new(false))).0;
+    let mut run_update = {
+        let (updater, store) = (updater.clone(), settings.clone());
+        move |op: update::Op| {
+            let (updater, store) = (updater.clone(), store.clone());
+            if op == update::Op::Download {
+                let mut v = update_view();
+                v.downloading = true;
+                update_view.set(v);
+            }
+            spawn(async move {
+                let done = tokio::task::spawn_blocking(move || {
+                    let mut s = store.get();
+                    let mut u = updater
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    match op {
+                        update::Op::Start => u.on_start(&mut s),
+                        update::Op::Check => u.check_now(&mut s),
+                        update::Op::Download => u.download_blocking(),
+                    }
+                    let ready = matches!(u.state(), update::State::Ready(_));
+                    let out = (u.view(), u.take_notices(), ready, s);
+                    drop(u);
+                    if let Err(e) = store.save(out.3.clone()) {
+                        eprintln!("settings: {e}");
+                    }
+                    out
+                })
+                .await;
+                let Ok((view, notices, ready, _)) = done else {
+                    return;
+                };
+                update_view.set(view);
+                if op == update::Op::Download && ready {
+                    update_ask.set(true);
+                }
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+                for n in notices {
+                    let text = match n {
+                        update::Notice::NewVersion(v) => {
+                            strings::t("update.available").replace("{version}", &v)
+                        }
+                        update::Notice::Updated(v) => {
+                            strings::t("update.updated").replace("{version}", &v)
+                        }
+                    };
+                    bell.write().push(Row::info(text, now));
+                }
+            });
+        }
+    };
+    {
+        let cancel_updater = updater.clone();
+        let (updater, hosts, quit_now) = (updater.clone(), hosts.clone(), quit_now.clone());
+        let confirm = move |()| {
+            let outcome = updater
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .install(&update::AppHost(hosts.clone()), &update::SpawnRunner, false);
+            match outcome {
+                // A workflow is running: the window's own "Dừng và thoát" question comes first.
+                update::Install::NeedsStop => quit_ask.set(true),
+                update::Install::Launched => quit_now(),
+                update::Install::NothingReady => update_ask.set(false),
+            }
+        };
+        let (mut run_check, mut run_download) = (run_update.clone(), run_update.clone());
+        use_context_provider(|| update::UpdateActions {
+            check: Callback::new(move |()| run_check(update::Op::Check)),
+            install: Callback::new(move |()| run_download(update::Op::Download)),
+            confirm: Callback::new(confirm),
+            cancel: Callback::new(move |()| {
+                cancel_updater
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .cancel_install();
+                update_ask.set(false);
+            }),
+        });
+    }
+    use_hook(move || run_update(update::Op::Start));
     let mut focus = use_context_provider(|| Focus(Signal::new(None))).0;
     // The canvases' editors, so the action log page can undo in their history (G5a T6).
     use_context_provider(actions_page::EditorSlots::default);

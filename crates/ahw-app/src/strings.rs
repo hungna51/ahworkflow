@@ -692,6 +692,23 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("manual.no_run", "chưa có phiên chạy nào"),
     ("watch.path", "Đang theo dõi:"),
     ("watch.none", "Chưa chọn thư mục theo dõi"),
+    ("settings.update", "Cập nhật"),
+    ("update.version", "Phiên bản"),
+    ("update.auto", "Tự kiểm tra bản mới"),
+    ("update.check_now", "Kiểm tra ngay"),
+    ("update.checking", "Đang kiểm tra..."),
+    ("update.up_to_date", "Đang là bản mới nhất"),
+    ("update.available", "Có bản {version}"),
+    ("update.install", "Cập nhật"),
+    ("update.downloading", "Đang tải..."),
+    ("update.check_failed", "Không kiểm tra được bản mới:"),
+    ("update.download_failed", "Không tải được bản {version}:"),
+    ("update.invalid", "Bản tải về không hợp lệ"),
+    ("update.ask_title", "Cài và khởi động lại?"),
+    ("update.ask_install", "Cài và khởi động lại"),
+    ("update.ask_cancel", "Hủy"),
+    ("update.updated", "Đã cập nhật lên {version}"),
+    ("update.notes", "Có gì mới"),
 ];
 
 /// Looks a string up by key. A missing key returns the key itself so the bug is visible on screen.
