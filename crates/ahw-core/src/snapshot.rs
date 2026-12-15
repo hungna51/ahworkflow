@@ -107,7 +107,11 @@ pub fn jobs(wf_dir: &Path, before: Option<&str>) -> io::Result<JobPage> {
         dir => {
             for e in dir? {
                 let name = e?.file_name().to_string_lossy().into_owned();
-                if !name.contains('.') && before.is_none_or(|b| name.as_str() < b) {
+                // `runs/listen` holds the plugin listeners' logs, not a job (G7).
+                if !name.contains('.')
+                    && name != "listen"
+                    && before.is_none_or(|b| name.as_str() < b)
+                {
                     all.push(name);
                 }
             }

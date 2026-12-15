@@ -41,3 +41,219 @@ pub fn tree(dir: &Path) -> Vec<String> {
     out.sort();
     out
 }
+
+// ---- G7: a workflow run by a `Host`, with a plugin whose listener is `ahw-test-plugin listen` ----
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use ahw_core::command::{Command as C, Editor};
+use ahw_core::context::{Context, Registration};
+use ahw_core::engine::BlockState;
+use ahw_core::events::Event;
+use ahw_core::host::Host;
+use ahw_core::secrets::{self, MemStore, SecretStore};
+use ahw_core::types::PortTypes;
+use serde_json::{Value, json};
+
+pub const TEST_PLUGIN: &str = env!("CARGO_BIN_EXE_ahw-test-plugin");
+/// The secret setting `khoa` of the test plugin.
+pub const SECRET: &str = "bi-mat-0123456789";
+
+/// The manifest of the test plugin `p`: a listener run from `script.jsonl`, two settings
+/// (one secret), a source block, a wait block and an ordinary block.
+pub fn listen_toml(listen: &str) -> String {
+    format!(
+        r#"{listen}
+[[setting]]
+key = "ten"
+label = "Tên"
+kind = "text"
+default = "abc"
+
+[[setting]]
+key = "khoa"
+label = "Khóa"
+kind = "secret"
+
+[[block]]
+kind = "ln-nguon"
+source = true
+outputs = [{{ name = "don", type = "json" }}]
+config = {{ nguon = "N1", so = 5 }}
+
+[[block]]
+kind = "ln-cho"
+wait = true
+inputs = [{{ name = "in", type = "json" }}]
+outputs = [{{ name = "out", type = "json" }}]
+
+[[block]]
+kind = "ln-thuong"
+command = ['{TEST_PLUGIN}', 'echo']
+inputs = [{{ name = "in", type = "json" }}]
+outputs = [{{ name = "in", type = "json" }}]
+config = {{ tai_khoan = "AI" }}
+"#
+    )
+}
+
+/// `[listen]` that runs the scripted listener.
+pub fn scripted() -> String {
+    format!("[listen]\ncommand = ['{TEST_PLUGIN}', 'listen', 'script.jsonl']\n")
+}
+
+pub fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Whether process `pid` is still there.
+pub fn alive(pid: u64) -> bool {
+    let out = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).contains(&pid.to_string())
+}
+
+fn json_lines(path: &Path) -> Vec<Value> {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    text.lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+pub struct ListenRig {
+    pub tmp: tempfile::TempDir,
+    pub ctx: Context,
+    pub host: Host,
+    pub ed: Editor,
+    /// The plugin's registrations: drop them to switch the plugin off.
+    pub plugin: Vec<Registration>,
+    pub events: Arc<Mutex<Vec<Event>>>,
+    _regs: Vec<Registration>,
+}
+
+impl ListenRig {
+    /// A data folder with plugin `p` (manifest `toml`, listener `script`) and a workflow of
+    /// `blocks`; the engine is not started yet.
+    pub fn new(toml: &str, script: &[Value], blocks: Value) -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let wf = tmp.path().join("wf");
+        fs::create_dir_all(&wf).unwrap();
+        let flow = json!({ "schema_version": 1, "blocks": blocks, "wires": [] });
+        fs::write(wf.join("workflow.json"), flow.to_string()).unwrap();
+        let ctx = Context::new();
+        let mut regs = ahw_core::registry::register_builtins(&ctx).unwrap();
+        let store = Arc::new(MemStore::default());
+        store
+            .set(&ahw_core::plugin_settings::secret_name("p", "khoa"), SECRET)
+            .unwrap();
+        regs.push(secrets::provide(&ctx, store));
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&events);
+        regs.push(ctx.listen(move |e| seen.lock().unwrap().push(e.clone())));
+        let mut rig = Self {
+            ed: Editor::open(&wf, ctx.clone(), PortTypes::default()).unwrap(),
+            host: Host::new(&wf, ctx.clone()),
+            tmp,
+            ctx,
+            plugin: Vec::new(),
+            events,
+            _regs: regs,
+        };
+        fs::create_dir_all(rig.plugin_dir()).unwrap();
+        fs::write(rig.plugin_dir().join("plugin.toml"), toml).unwrap();
+        rig.script(script);
+        rig.load();
+        // Opened again now that the plugin's block types are known.
+        rig.ed = Editor::open(&rig.wf(), rig.ctx.clone(), PortTypes::default()).unwrap();
+        rig
+    }
+
+    pub fn wf(&self) -> PathBuf {
+        self.tmp.path().join("wf")
+    }
+
+    pub fn plugin_dir(&self) -> PathBuf {
+        self.tmp.path().join("plugins").join("p")
+    }
+
+    /// Replaces the listener's script; the next start of the listener runs it.
+    pub fn script(&self, steps: &[Value]) {
+        let text: String = steps.iter().map(|s| format!("{s}\n")).collect();
+        fs::write(self.plugin_dir().join("script.jsonl"), text).unwrap();
+    }
+
+    /// Switches the plugin on.
+    pub fn load(&mut self) {
+        self.plugin = ahw_core::plugin::load_info(&self.ctx, &self.plugin_dir())
+            .unwrap()
+            .regs;
+    }
+
+    /// Every line the listener got, over all its starts, in order.
+    pub fn received(&self) -> Vec<Value> {
+        json_lines(&self.plugin_dir().join("received.jsonl"))
+    }
+
+    /// One `{ pid, cwd, settings }` per start of the listener.
+    pub fn starts(&self) -> Vec<Value> {
+        json_lines(&self.plugin_dir().join("starts.jsonl"))
+    }
+
+    /// Waits for start number `n` (from 1) of the listener and returns its pid.
+    pub fn pid(&self, n: usize) -> u64 {
+        wait_until(&format!("listener start {n}"), || self.starts().len() >= n);
+        self.starts()[n - 1]["pid"].as_u64().unwrap()
+    }
+
+    /// Waits until the listener got `n` lines and returns them.
+    pub fn wait_received(&self, n: usize) -> Vec<Value> {
+        wait_until(&format!("{n} lines at the listener"), || {
+            self.received().len() >= n
+        });
+        self.received()
+    }
+
+    pub fn log(&self) -> String {
+        let bytes = fs::read(self.wf().join("runs/listen/p.log")).unwrap_or_default();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    pub fn state(&self, block: &str) -> BlockState {
+        match fs::read(self.wf().join("state/blocks").join(format!("{block}.json"))) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap(),
+            Err(_) => BlockState::Running,
+        }
+    }
+
+    pub fn add(&mut self, kind: &str) -> String {
+        let (kind, position) = (
+            kind.to_owned(),
+            ahw_core::model::Position { x: 0.0, y: 0.0 },
+        );
+        self.ed.apply(C::AddBlock { kind, position }).unwrap();
+        self.ed.workflow().blocks.last().unwrap().id.clone()
+    }
+
+    pub fn remove(&mut self, id: &str) {
+        self.ed.apply(C::RemoveBlock { id: id.to_owned() }).unwrap();
+    }
+
+    pub fn set_config(&mut self, id: &str, config: Value) {
+        let id = id.to_owned();
+        self.ed.apply(C::SetBlockConfig { id, config }).unwrap();
+    }
+}
+
+impl Drop for ListenRig {
+    fn drop(&mut self) {
+        let _ = self.host.stop();
+    }
+}

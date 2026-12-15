@@ -629,6 +629,10 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("status.ev_ai_tool", "gọi công cụ"),
     ("status.ev_ai_tool_result", "công cụ trả về"),
     ("status.ev_ai_final", "AI trả lời xong sau"),
+    (
+        "status.ev_listener_exited",
+        "tiến trình nghe đã thoát, plugin",
+    ),
     ("status.open_folder", "Mở thư mục"),
     ("status.resume", "Chạy tiếp từ đây"),
     ("block.switch", "Bật hoặc tắt module"),

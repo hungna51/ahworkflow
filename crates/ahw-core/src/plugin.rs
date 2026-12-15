@@ -343,7 +343,7 @@ fn nth_file(dir: &Path, n: &str) -> Option<Value> {
 /// between spawn and this call stays outside; a failure here is ignored and
 /// leaves only the `taskkill` below.
 #[cfg(windows)]
-fn bind_to_job(child: &Child) {
+pub(crate) fn bind_to_job(child: &Child) {
     use std::os::windows::io::AsRawHandle;
     use std::sync::OnceLock;
     static JOB: OnceLock<Option<win32job::Job>> = OnceLock::new();
@@ -360,13 +360,13 @@ fn bind_to_job(child: &Child) {
 }
 
 #[cfg(not(windows))]
-fn bind_to_job(_: &Child) {}
+pub(crate) fn bind_to_job(_: &Child) {}
 
 /// Ends `child` and the helpers it started on a cancel or timeout. On Windows
 /// `taskkill /T` walks the tree from the live parent. `shortcut:` a helper
 /// whose parent already exited is not reached, and one left after a normal
 /// exit keeps the pipes open.
-fn kill_tree(child: &mut Child) {
+pub(crate) fn kill_tree(child: &mut Child) {
     #[cfg(windows)]
     let _ = Command::new("taskkill")
         .args(["/T", "/F", "/PID", &child.id().to_string()])
@@ -478,6 +478,8 @@ pub struct Listen {
     pub command: Vec<String>,
     /// The plugin folder, the listener's working directory.
     pub dir: PathBuf,
+    /// The plugin's settings, read each time the listener starts; `None` when it declares none.
+    pub settings: Option<Arc<PluginEnv>>,
 }
 
 /// What a listening plugin declared about its block type `kind`; `None` for a built-in type
@@ -770,6 +772,7 @@ pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError
         let listen = Listen {
             command,
             dir: plugin_dir.to_owned(),
+            settings: settings.clone(),
         };
         regs.push(ctx.provide(&format!("plugin.listen:{}", info.id), listen));
     }
