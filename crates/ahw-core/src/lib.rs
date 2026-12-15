@@ -30,6 +30,7 @@ pub mod settings;
 pub mod snapshot;
 pub mod store;
 pub mod types;
+pub mod update;
 
 /// Version of the on-disk `workflow.json` format.
 pub const WORKFLOW_SCHEMA_VERSION: u32 = 1;

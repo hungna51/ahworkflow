@@ -66,10 +66,10 @@ Dữ liệu người dùng nằm ngoài thư mục cài (`%USERPROFILE%\AHWorkfl
 
 Chạy khi đẩy tag `v*` trên `main`. Hai job:
 
-1. **`build`** (windows-latest): `check-tag.mjs`; cài `dioxus-cli` đúng bản `0.7.10`; `dx bundle --release --platform windows --package-types nsis -p ahw-app` ra `setup.exe`; ký minisign bằng secret `UPDATE_SIGNING_KEY`; `make-latest-json.mjs`; `gh release create --draft` đính `setup.exe`, `.minisig`, `latest.json`.
+1. **`build`** (windows-latest, `environment: release-sign`, không người duyệt, giữ khóa ký): `check-tag.mjs`; cài `dioxus-cli` đúng bản `0.7.10`; `dx bundle --release --platform windows --package-types nsis -p ahw-app` ra `setup.exe`; ký minisign bằng secret `UPDATE_SIGNING_KEY`; `make-latest-json.mjs`; `gh release create --draft` đính `setup.exe`, `.minisig`, `latest.json`.
 2. **`publish`** (`environment: release`, có người duyệt bắt buộc): `gh release edit --draft=false --latest`. Đây là chỗ PO bấm Approve (Q6).
 
-Secrets: `UPDATE_SIGNING_KEY` (+ mật khẩu khóa nếu có) trong GitHub Environment `release`, không trong secrets chung. PO giữ bản sao lưu khóa ngoài GitHub (Q4).
+Hai Environment: `release-sign` giữ secret `UPDATE_SIGNING_KEY` (+ mật khẩu khóa nếu có) và không có người duyệt; `release` chỉ có người duyệt bắt buộc, không giữ secret. Tách ra vì nếu khóa ở Environment có người duyệt thì job ký phải chờ duyệt trước khi PO được thử bản nháp, trái với Q6 (duyệt sau khi thử). Khóa không nằm trong secrets chung. PO giữ bản sao lưu khóa ngoài GitHub (Q4).
 
 Các PR thường không đụng tới quy trình này; CI hiện có (`ci.yml`) giữ nguyên.
 

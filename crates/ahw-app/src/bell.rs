@@ -48,6 +48,11 @@ impl Row {
         })
     }
 
+    /// A plain message that points at no workflow (a plugin error, a new version).
+    pub fn info(message: String, time_ms: u64) -> Self {
+        Self::plugin_error(message, time_ms)
+    }
+
     pub fn plugin_error(message: String, time_ms: u64) -> Self {
         Self {
             workflow: None,
