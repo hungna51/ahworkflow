@@ -279,6 +279,7 @@ fn plain(name: &str) -> Result<&str, String> {
 type Env = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// The tools over one data folder.
+#[derive(Clone)]
 pub struct Tools {
     ctx: Context,
     data_dir: PathBuf,

@@ -3,8 +3,8 @@
 //! queue per chat, tells chats when their drafts collide at a merge, and, after the app was
 //! closed in the middle of a turn, closes that turn in the log. The calls to a model still go
 //! through `ai.limits` (the agent asks for a slot), so chats and `ai` blocks share one count.
-// shortcut: chat names live in memory (the first message names a chat after a restart); the
-// interface card (M8) stores them when it adds "đổi tên".
+// shortcut: chat names live in memory; the window keeps the ones the user typed
+// (`assistant/chat-names.json`) and names the others from the first message when it starts.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,6 +16,7 @@ use serde_json::Value;
 use super::Redactor;
 use super::agent::Agent;
 use super::confirm::{Card, Confirmer, Decision, TIMEOUT};
+use super::draft::Summary;
 use super::hub::{ChatFlow, FlowAccess, FlowHub};
 use super::merge::{Blocked, BlockedBy, Merged, Winner, Writer};
 use super::prompt::ScreenContext;
@@ -499,6 +500,24 @@ impl ChatPool {
     /// Throws away the draft of `dir` of chat `id`.
     pub fn discard(&self, id: &str, dir: &Path) -> bool {
         self.flow(id).is_ok_and(|f| f.discard(dir))
+    }
+
+    /// The chats that run a turn now, with their state; no disk is read.
+    pub fn active(&self) -> Vec<(String, ChatState)> {
+        let chats = lock(&self.chats);
+        let mut busy: Vec<_> = (chats.iter())
+            .filter(|(_, c)| c.active())
+            .map(|(id, c)| (id.clone(), c.state()))
+            .collect();
+        busy.sort_by(|a, b| a.0.cmp(&b.0));
+        busy
+    }
+
+    /// The drafts of chat `id` not merged yet, for the draft card: `(workflow folder, number of
+    /// changes, summary)`. The drafts of a chat the app has not touched since it opened load here.
+    pub fn drafts(&self, id: &str) -> Vec<(PathBuf, usize, Summary)> {
+        let mut chats = lock(&self.chats);
+        (self.entry(&mut chats, id)).map_or_else(|_| Vec::new(), |c| c.inner.pending())
     }
 
     /// The lines for the notification bar since the last call.

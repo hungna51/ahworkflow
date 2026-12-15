@@ -1,15 +1,15 @@
 //! The assistant in the window (G5d1 D7): a floating bubble, the chat box, the confirmation
 //! cards and the list of chats. The agent runs on its own thread; this file starts it, shows
 //! its chat log and answers its cards. See `docs/specs/G5-khung-plugin-tro-ly/g5d1-plan.md`.
-// shortcut: one turn runs at a time; several chats in parallel come with the chat pool (d2).
 // shortcut: the assistant keeps its own `Editor` per workflow, because the canvas editors live
-// in signals that other threads cannot reach (plan H3 wants them shared). The canvas reads the
-// file again after each edit; the Undo of the chat box undoes the assistant's edit, and the
-// canvas's own Undo starts a fresh history.
+// in signals that other threads cannot reach (plan H3 wants them shared). A merge of a draft
+// goes through that editor; the canvas reads the file again after it, the Undo of the chat box
+// undoes the merge, and the canvas's own Undo starts a fresh history.
+// shortcut: the redactor of the log files and of the notice bar is the one made when the app
+// started; each turn masks with the keys of that moment.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -17,7 +17,10 @@ use std::time::Duration;
 use ahw_core::ai::models::{ModelDef, Models};
 use ahw_core::ai::provider::Provider;
 use ahw_core::assistant::agent::Agent;
-use ahw_core::assistant::confirm::{Card, Confirmer, Decision};
+use ahw_core::assistant::confirm::{Card, Decision};
+use ahw_core::assistant::draft::Summary;
+use ahw_core::assistant::hub::FlowHub;
+use ahw_core::assistant::pool::{ChatCard, ChatInfo, ChatPool, ChatState, MakeAgent, PoolError};
 use ahw_core::assistant::prompt::ScreenContext;
 use ahw_core::assistant::session::{Line, SessionEvent as E, SessionInfo, Sessions};
 use ahw_core::assistant::tools::{Host as ToolHost, Tools};
@@ -119,21 +122,100 @@ impl ToolHost for AppHost {
 /// Makes the provider of a model: the real one reads the key, a test gives a fake.
 pub type MakeProvider = Arc<dyn Fn(&ModelDef) -> Result<Arc<dyn Provider>, String> + Send + Sync>;
 
-struct Turn {
-    cancel: Arc<AtomicBool>,
-    done: Arc<AtomicBool>,
-    session: String,
+/// The most chats the list shows; older ones are found with `ahw assistant chats`.
+const LIST_MAX: usize = 50;
+/// Characters of the first message that name a chat.
+const NAME_MAX: usize = 40;
+
+fn load_settings(data_dir: &Path) -> AssistantSettings {
+    AssistantSettings::load(data_dir).unwrap_or_default()
+}
+
+fn models_of(ctx: &Context) -> Vec<ModelDef> {
+    let models = ctx.service::<Models>("ai.models");
+    models.and_then(|m| m.list().ok()).unwrap_or_default()
+}
+
+/// Every key that exists now, to be masked in what the chat shows and keeps.
+fn redactor_of(ctx: &Context) -> Arc<Redactor> {
+    let store = secrets::store(ctx);
+    Arc::new(Redactor::collect(
+        &models_of(ctx),
+        |n| std::env::var(n).ok(),
+        store.as_deref(),
+        &[],
+    ))
+}
+
+/// The name a chat gets from its first message; keys are masked before the cut, so no half key stays.
+fn name_of(r: &Redactor, text: &str) -> String {
+    let one_line = r
+        .redact(text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    one_line.chars().take(NAME_MAX).collect()
+}
+
+fn names_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("assistant").join("chat-names.json")
+}
+
+/// The names the user gave to chats; a missing or broken file means no names.
+fn load_names(data_dir: &Path) -> BTreeMap<String, String> {
+    let text = std::fs::read_to_string(names_path(data_dir)).unwrap_or_default();
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+fn save_names(data_dir: &Path, names: &BTreeMap<String, String>) -> Result<(), String> {
+    let path = names_path(data_dir);
+    std::fs::create_dir_all(path.parent().unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec_pretty(names).map_err(|e| e.to_string())?;
+    ahw_core::store::write_atomic(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Makes the agent of one turn of one chat: the model, the key masks and the chat's own flow.
+fn maker(data_dir: PathBuf, ctx: Context, tools: Arc<Tools>, provider: MakeProvider) -> MakeAgent {
+    Arc::new(move |parts| {
+        let settings = load_settings(&data_dir);
+        let model = settings.model.clone().filter(|m| !m.is_empty());
+        let def = (models_of(&ctx).into_iter())
+            .find(|m| Some(&m.id) == model.as_ref())
+            .ok_or_else(|| t("assistant.no_model").to_owned())?;
+        let provider = provider(&def)?;
+        let redactor = redactor_of(&ctx);
+        let tools = Arc::new(Tools::clone(&tools).with_flow(Arc::clone(&parts.flow)));
+        let log = parts.log.with_redactor(Arc::clone(&redactor));
+        Ok(
+            Agent::new(ctx.clone(), &data_dir, tools, def, provider, settings, log)
+                .with_flow(parts.flow)
+                .with_redactor(redactor)
+                .with_confirmer(parts.confirmer),
+        )
+    })
+}
+
+/// What a draft changed, for its card in the box.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DraftView {
+    pub chat: String,
+    pub chat_name: String,
+    /// The folder name of the workflow.
+    pub workflow: String,
+    pub changes: usize,
+    pub summary: Summary,
+    /// Why the last "Gộp" did nothing, ready to show.
+    pub blocked: Option<String>,
 }
 
 /// Starts turns of the agent and answers for the window; no drawing in here.
 pub struct Assistant {
     data_dir: PathBuf,
     ctx: Context,
-    tools: Arc<Tools>,
     host: Arc<AppHost>,
-    confirmer: Arc<Confirmer>,
-    provider: MakeProvider,
-    turn: Mutex<Option<Turn>>,
+    pool: ChatPool,
+    /// The names the user gave, by chat id; kept in `assistant/chat-names.json`.
+    names: Mutex<BTreeMap<String, String>>,
 }
 
 impl PartialEq for Assistant {
@@ -150,14 +232,44 @@ impl Assistant {
         tools: Arc<Tools>,
         provider: MakeProvider,
     ) -> Self {
-        Self {
+        let hub = FlowHub::new(ctx.clone(), PortTypes::default());
+        // A merge goes through the editor of the host, the one the Undo of the box reaches.
+        let (weak, merger) = (Arc::downgrade(&hub), Arc::clone(&host));
+        hub.set_merge_hook(move |dir| {
+            let name = dir.file_name().and_then(|n| n.to_str());
+            if let (Some(hub), Some(name)) = (weak.upgrade(), name)
+                && let Ok(editor) = merger.editor(name)
+            {
+                hub.attach(dir, editor);
+            }
+        });
+        let redactor = redactor_of(&ctx);
+        let sessions = Sessions::new(data_dir).with_redactor(Arc::clone(&redactor));
+        let make = maker(data_dir.to_owned(), ctx.clone(), tools, provider);
+        let pool = ChatPool::new(sessions, hub, make).with_redactor(redactor);
+        // A turn the app was closed in gets its line; its draft stays (G5d2 J17).
+        let _ = pool.recover();
+        let me = Self {
             data_dir: data_dir.to_owned(),
             ctx,
-            tools,
             host,
-            confirmer: Arc::default(),
-            provider,
-            turn: Mutex::new(None),
+            pool,
+            names: Mutex::new(load_names(data_dir)),
+        };
+        me.name_all();
+        me
+    }
+
+    /// Gives every chat its name: the one the user chose, else the start of its first message.
+    fn name_all(&self) {
+        let custom = lock(&self.names).clone();
+        let r = self.redactor();
+        for info in self.list() {
+            let name = custom.get(&info.id).cloned();
+            let name = name.unwrap_or_else(|| name_of(&r, &info.title));
+            if !name.is_empty() {
+                self.pool.rename(&info.id, &name);
+            }
         }
     }
 
@@ -169,7 +281,7 @@ impl Assistant {
     }
 
     pub fn settings(&self) -> AssistantSettings {
-        AssistantSettings::load(&self.data_dir).unwrap_or_default()
+        load_settings(&self.data_dir)
     }
 
     pub fn save_bubble_pos(&self, pos: (i32, i32)) {
@@ -181,20 +293,9 @@ impl Assistant {
         }
     }
 
-    fn models(&self) -> Vec<ModelDef> {
-        let models = self.ctx.service::<Models>("ai.models");
-        models.and_then(|m| m.list().ok()).unwrap_or_default()
-    }
-
     /// Every key that exists now, to be masked in what the chat shows and keeps.
     pub fn redactor(&self) -> Arc<Redactor> {
-        let store = secrets::store(&self.ctx);
-        Arc::new(Redactor::collect(
-            &self.models(),
-            |n| std::env::var(n).ok(),
-            store.as_deref(),
-            &[],
-        ))
+        redactor_of(&self.ctx)
     }
 
     fn sessions(&self) -> Sessions {
@@ -219,69 +320,154 @@ impl Assistant {
         mask_lines(&r, lines)
     }
 
-    /// The chat that is running a turn.
+    /// A chat that is running a turn (or waits for an answer), if any; the tests wait on it.
+    #[cfg(test)]
     pub fn running(&self) -> Option<String> {
-        let mut turn = lock(&self.turn);
-        if turn.as_ref().is_some_and(|t| t.done.load(Ordering::SeqCst)) {
-            *turn = None;
-        }
-        turn.as_ref().map(|t| t.session.clone())
+        self.pool.active().into_iter().next().map(|(id, _)| id)
     }
 
+    /// The chats that run a turn now, each with its state (running, or waiting for the user).
+    pub fn active(&self) -> Vec<(String, ChatState)> {
+        self.pool.active()
+    }
+
+    /// The chats for the list, newest first, at most [`LIST_MAX`].
+    pub fn chats(&self) -> Vec<ChatInfo> {
+        let mut chats = self.pool.list().unwrap_or_default();
+        chats.truncate(LIST_MAX);
+        for c in &mut chats {
+            if c.name == c.id {
+                c.name = t("assistant.chat_untitled").to_owned();
+            }
+        }
+        chats
+    }
+
+    /// Gives chat `id` the name the user typed; empty goes back to the start of its first message.
+    pub fn rename(&self, id: &str, name: &str) -> Result<(), String> {
+        let name = self.redactor().redact(name);
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut names = lock(&self.names);
+        let shown = if name.is_empty() {
+            names.remove(id);
+            let title = self.list().into_iter().find(|c| c.id == id);
+            title.map_or_else(String::new, |c| name_of(&self.redactor(), &c.title))
+        } else {
+            names.insert(id.to_owned(), name.clone());
+            name
+        };
+        if !shown.is_empty() {
+            self.pool.rename(id, &shown);
+        }
+        save_names(&self.data_dir, &names)
+    }
+
+    /// Every card that waits, each with the chat it belongs to.
+    pub fn pending_cards(&self) -> Vec<ChatCard> {
+        self.pool.pending_cards()
+    }
+
+    /// The waiting cards without their chats.
+    #[cfg(test)]
     pub fn pending(&self) -> Vec<Card> {
-        self.confirmer.pending()
-    }
-
-    pub fn decide(&self, id: &str, decision: Decision) -> bool {
-        self.confirmer.decide(id, decision)
-    }
-
-    pub fn stop(&self) {
-        if let Some(t) = lock(&self.turn).as_ref() {
-            t.cancel.store(true, Ordering::SeqCst);
-        }
-    }
-
-    /// Starts one turn of chat `id` on its own thread. The error says why not, ready to show.
-    pub fn send(&self, id: &str, text: &str, screen: ScreenContext) -> Result<(), String> {
-        if self.running().is_some() {
-            return Err(t("assistant.busy").to_owned());
-        }
-        let settings = self.settings();
-        let model = settings.model.clone().filter(|m| !m.is_empty());
-        let def = self
-            .models()
+        self.pool
+            .pending_cards()
             .into_iter()
-            .find(|m| Some(&m.id) == model.as_ref())
-            .ok_or_else(|| t("assistant.no_model").to_owned())?;
-        let provider = (self.provider)(&def)?;
-        let redactor = self.redactor();
-        let log = self.sessions().open(id).map_err(|e| e.to_string())?;
-        let agent = Agent::new(
-            self.ctx.clone(),
-            &self.data_dir,
-            Arc::clone(&self.tools),
-            def,
-            provider,
-            settings,
-            log,
-        )
-        .with_redactor(redactor)
-        .with_confirmer(Arc::clone(&self.confirmer));
-        let cancel = Arc::new(AtomicBool::new(false));
-        let done = Arc::new(AtomicBool::new(false));
-        *lock(&self.turn) = Some(Turn {
-            cancel: Arc::clone(&cancel),
-            done: Arc::clone(&done),
-            session: id.to_owned(),
+            .map(|c| c.card)
+            .collect()
+    }
+
+    /// Answers the card `card` of chat `chat`: card ids are only unique inside one chat.
+    pub fn decide_in(&self, chat: &str, card: &str, decision: Decision) -> bool {
+        self.pool.decide(chat, card, decision)
+    }
+
+    /// Answers the first waiting card with this id, whatever chat it is in.
+    pub fn decide(&self, card: &str, decision: Decision) -> bool {
+        let waiting = (self.pool.pending_cards().into_iter()).find(|c| c.card.id == card);
+        waiting.is_some_and(|c| self.pool.decide(&c.chat, card, decision))
+    }
+
+    /// Stops the turn of chat `id` and no other.
+    pub fn stop(&self, id: &str) -> bool {
+        self.pool.stop(id)
+    }
+
+    /// Starts one turn of chat `id` on its own thread. The error says why not, ready to show;
+    /// the caller keeps the text in the box then.
+    pub fn send(&self, id: &str, text: &str, screen: ScreenContext) -> Result<(), String> {
+        let first = !self
+            .lines(id)
+            .iter()
+            .any(|l| matches!(l.event, E::User { .. }));
+        if first && !lock(&self.names).contains_key(id) {
+            self.pool.rename(id, &name_of(&self.redactor(), text));
+        }
+        let screen = Some(screen);
+        self.pool.start_turn(id, text, screen).map_err(|e| match e {
+            PoolError::Full { max, .. } => t("assistant.full").replace("{max}", &max.to_string()),
+            PoolError::Busy(_) => t("assistant.busy").to_owned(),
+            other => other.to_string(),
+        })
+    }
+
+    /// The name of chat `id`: the user's, else the start of its first message.
+    fn chat_name(&self, id: &str) -> String {
+        if let Some(n) = lock(&self.names).get(id) {
+            return n.clone();
+        }
+        let r = self.redactor();
+        let first = self.lines(id).into_iter().find_map(|l| match l.event {
+            E::User { text } => Some(name_of(&r, &text)),
+            _ => None,
         });
-        let text = text.to_owned();
-        std::thread::spawn(move || {
-            // The outcome is in the chat log: the box reads it from there.
-            let _ = agent.run_turn(&text, Some(&screen), &cancel);
-            done.store(true, Ordering::SeqCst);
-        });
-        Ok(())
+        first.unwrap_or_else(|| t("assistant.chat_untitled").to_owned())
+    }
+
+    /// The drafts of chat `id` that are not merged yet, one per workflow.
+    pub fn drafts(&self, id: &str) -> Vec<DraftView> {
+        let name = self.chat_name(id);
+        (self.pool.drafts(id).into_iter())
+            .map(|(dir, changes, summary)| DraftView {
+                chat: id.to_owned(),
+                chat_name: name.clone(),
+                workflow: dir
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+                changes,
+                summary,
+                blocked: None,
+            })
+            .collect()
+    }
+
+    fn flow_dir(&self, workflow: &str) -> PathBuf {
+        self.data_dir.join("workflows").join(workflow)
+    }
+
+    /// The "Gộp" button: merges the draft of `workflow` of chat `chat`. The number of changes
+    /// merged, or why nothing was (the draft stays then).
+    pub fn merge_draft(&self, chat: &str, workflow: &str) -> Result<usize, String> {
+        match self.pool.merge(chat, &self.flow_dir(workflow)) {
+            Ok(Some(merged)) => Ok(merged.n_changes),
+            Ok(None) => Err(t("assistant.draft_none").replace("{workflow}", workflow)),
+            Err(blocked) => Err(blocked.reason),
+        }
+    }
+
+    /// The "Bỏ nháp" button.
+    pub fn discard_draft(&self, chat: &str, workflow: &str) -> bool {
+        self.pool.discard(chat, &self.flow_dir(workflow))
+    }
+
+    /// The label of the step the Undo of the box takes back: a merge says so, an edit made
+    /// straight on the workflow says what it did.
+    pub fn undo_words(&self, id: &str) -> Option<(String, String)> {
+        let (words, workflow) = self.last_edit(id)?;
+        let editor = self.host.editor(&workflow).ok()?;
+        let label = lock(&editor).history().undo_label().map(str::to_owned);
+        let label = label.filter(|l| l.starts_with("Trợ lý ("));
+        Some((label.unwrap_or(words), workflow))
     }
 
     /// The last edit of the assistant that went through in chat `id`, in words, and the
@@ -429,14 +615,25 @@ pub fn Bubble(
     pos: Option<(i32, i32)>,
     open: bool,
     state: BubbleState,
+    /// Chats that run a turn now; the badge shows the number.
+    #[props(default)]
+    count: usize,
     on_down: EventHandler<PointerEvent>,
     on_up: EventHandler<()>,
     on_click: EventHandler<()>,
 ) -> Element {
     let label = match state {
-        BubbleState::Idle => t("assistant.bubble"),
-        BubbleState::Running => t("assistant.bubble_busy"),
-        BubbleState::Waiting => t("assistant.bubble_wait"),
+        BubbleState::Idle => t("assistant.bubble").to_owned(),
+        BubbleState::Running => t("assistant.bubble_busy").to_owned(),
+        BubbleState::Waiting => t("assistant.bubble_wait").to_owned(),
+    };
+    let label = if count > 0 {
+        format!(
+            "{label}, {}",
+            t("assistant.bubble_n").replace("{n}", &count.to_string())
+        )
+    } else {
+        label
     };
     let name = match state {
         BubbleState::Idle => "idle",
@@ -450,7 +647,7 @@ pub fn Bubble(
             r#type: "button",
             "data-role": "assistant-bubble",
             "data-state": name,
-            "aria-label": label,
+            "aria-label": label.clone(),
             "aria-expanded": if open { "true" } else { "false" },
             title: label,
             onpointerdown: move |e| on_down.call(e),
@@ -463,7 +660,8 @@ pub fn Bubble(
                     class: "absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--warn)] px-1 text-[10px] text-[var(--bg)]",
                     "data-role": "assistant-badge",
                     // A mark as well as the colour.
-                    if state == BubbleState::Waiting { "!" } else { "…" }
+                    if count > 0 { "{count}" } else if state != BubbleState::Waiting { "…" }
+                    if state == BubbleState::Waiting { "!" }
                 }
             }
         }
@@ -528,9 +726,8 @@ fn row(line: &Line) -> Element {
         E::Cancelled => {
             rsx! { p { class: "text-xs text-[var(--text-muted)]", "data-role": "msg-cancelled", {t("assistant.cancelled")} } }
         }
-        E::Summary { .. } => {
-            rsx! { p { class: "text-center text-xs text-[var(--text-muted)]", "data-role": "msg-summary", {t("assistant.summarised")} } }
-        }
+        // The bar is drawn by `Transcript`, after the last line it took the place of.
+        E::Summary { .. } => rsx! {},
         E::SystemNote { text } => {
             rsx! { p { class: "text-xs text-[var(--text-muted)]", "data-role": "msg-note", {text.clone()} } }
         }
@@ -538,11 +735,29 @@ fn row(line: &Line) -> Element {
     }
 }
 
+/// Where the bars "Đã tóm tắt N tin cũ" go: after the last line each summary took the place of,
+/// with the number of messages up to there. The lines themselves all stay in the chat.
+fn summary_bars(lines: &[Line]) -> BTreeMap<usize, usize> {
+    let mut bars = BTreeMap::new();
+    for l in lines {
+        if let E::Summary { upto, .. } = l.event {
+            let at = upto.min(lines.len().saturating_sub(1));
+            let said = lines[..=at]
+                .iter()
+                .filter(|l| matches!(l.event, E::User { .. } | E::Assistant { .. }))
+                .count();
+            bars.insert(at, said);
+        }
+    }
+    bars
+}
+
 #[component]
 pub fn Transcript(lines: Vec<Line>) -> Element {
+    let bars = summary_bars(&lines);
     rsx! {
         div {
-            class: "flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3",
+            class: "flex min-h-[4rem] flex-1 flex-col gap-2 overflow-y-auto p-3",
             role: "log",
             "aria-live": "polite",
             "aria-label": t("assistant.messages"),
@@ -552,13 +767,29 @@ pub fn Transcript(lines: Vec<Line>) -> Element {
             }
             for (i, line) in lines.iter().enumerate() {
                 div { key: "{i}", {row(line)} }
+                if let Some(n) = bars.get(&i) {
+                    div {
+                        class: "flex items-center gap-2 text-center text-xs text-[var(--text-muted)]",
+                        role: "separator",
+                        "aria-label": t("assistant.summarised").replace("{n}", &n.to_string()),
+                        "data-role": "msg-summary",
+                        span { class: "h-px flex-1 bg-[var(--border-c)]" }
+                        {t("assistant.summarised").replace("{n}", &n.to_string())}
+                        span { class: "h-px flex-1 bg-[var(--border-c)]" }
+                    }
+                }
             }
         }
     }
 }
 
 #[component]
-pub fn ConfirmCard(card: Card, on_decide: EventHandler<Decision>) -> Element {
+pub fn ConfirmCard(
+    card: Card,
+    on_decide: EventHandler<Decision>,
+    /// The chat that asks, when there are several.
+    chat_name: Option<String>,
+) -> Element {
     // Typed into an uncontrolled box: the value is never written into the page.
     let mut secret = use_signal(String::new);
     let wants = card.wants_secret;
@@ -569,6 +800,9 @@ pub fn ConfirmCard(card: Card, on_decide: EventHandler<Decision>) -> Element {
             "aria-label": t("assistant.confirm_title"),
             "data-role": "confirm-card",
             h3 { class: "font-medium", {t("assistant.confirm_title")} }
+            if let Some(name) = chat_name {
+                p { class: "text-xs text-[var(--text-muted)]", "data-role": "confirm-chat", {t("assistant.confirm_chat").replace("{name}", &name)} }
+            }
             p { class: "mt-1", "data-role": "confirm-what", {card.summary.clone()} }
             if wants {
                 label { class: "mt-2 block text-xs", {t("assistant.secret")}
@@ -637,6 +871,208 @@ pub fn ChatList(
     }
 }
 
+/// How a chat is doing, in words (the state is never only a colour).
+fn state_words(c: &ChatInfo) -> String {
+    let state = match c.state {
+        ChatState::Idle => t("assistant.chat_idle"),
+        ChatState::Running => t("assistant.chat_running"),
+        ChatState::WaitingConfirm => t("assistant.chat_waiting"),
+    };
+    if c.has_draft {
+        format!("{state} · {}", t("assistant.chat_draft"))
+    } else {
+        state.to_owned()
+    }
+}
+
+/// The chats with their state, each one a button to open it and, while it runs, its own Stop.
+#[component]
+pub fn ChatRows(
+    chats: Vec<ChatInfo>,
+    current: Option<String>,
+    on_open: EventHandler<String>,
+    on_stop: EventHandler<String>,
+) -> Element {
+    rsx! {
+        ul { class: "max-h-24 shrink-0 overflow-y-auto border-b border-[var(--border-c)] p-1 text-sm", "aria-label": t("assistant.chats_label"), "data-role": "chat-rows",
+            if chats.is_empty() {
+                li { class: "px-2 py-1 text-[var(--text-muted)]", {t("assistant.no_chats")} }
+            }
+            for c in chats {
+                li { key: "{c.id}", class: "flex items-center gap-1",
+                    button {
+                        class: "flex min-w-0 flex-1 flex-col rounded px-2 py-1 text-left hover:bg-[var(--surface-2)]",
+                        r#type: "button",
+                        "data-role": "chat-item",
+                        "data-state": match c.state {
+                            ChatState::Idle => "idle",
+                            ChatState::Running => "running",
+                            ChatState::WaitingConfirm => "waiting",
+                        },
+                        "aria-current": if current.as_deref() == Some(c.id.as_str()) { "true" } else { "false" },
+                        onclick: {
+                            let id = c.id.clone();
+                            move |_| on_open.call(id.clone())
+                        },
+                        span { class: "truncate", {c.name.clone()} }
+                        span { class: "text-xs text-[var(--text-muted)]", "data-role": "chat-state", {state_words(&c)} }
+                    }
+                    if c.state != ChatState::Idle {
+                        button {
+                            class: "shrink-0 rounded border border-[var(--border-c)] px-2 py-1 text-xs",
+                            r#type: "button",
+                            "data-role": "chat-stop",
+                            "aria-label": t("assistant.chat_stop").replace("{name}", &c.name),
+                            onclick: {
+                                let id = c.id.clone();
+                                move |_| on_stop.call(id.clone())
+                            },
+                            {t("assistant.stop")}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// "Đổi tên" of the chat on screen: a button that opens a small form.
+#[component]
+pub fn RenameChat(id: String, name: String, on_rename: EventHandler<(String, String)>) -> Element {
+    let mut editing = use_signal(|| false);
+    let mut text = use_signal(String::new);
+    let start = name.clone();
+    let save_id = id.clone();
+    rsx! {
+        div { class: "flex shrink-0 items-center gap-1 border-b border-[var(--border-c)] px-2 py-1 text-xs",
+            if editing() {
+                input {
+                    class: "min-w-0 flex-1 rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1",
+                    r#type: "text",
+                    "aria-label": t("assistant.rename_label"),
+                    "data-role": "chat-rename-input",
+                    value: text(),
+                    oninput: move |e| text.set(e.value()),
+                    onkeydown: {
+                        let id = id.clone();
+                        move |e| match e.key() {
+                            Key::Enter => {
+                                on_rename.call((id.clone(), text.peek().clone()));
+                                editing.set(false);
+                            }
+                            Key::Escape => {
+                                // Closes the form only, not the box.
+                                e.stop_propagation();
+                                editing.set(false);
+                            }
+                            _ => {}
+                        }
+                    },
+                }
+                button {
+                    class: "rounded bg-[var(--accent)] px-2 py-1 text-[var(--on-accent)]",
+                    r#type: "button",
+                    "data-role": "chat-rename-save",
+                    onclick: move |_| {
+                        on_rename.call((save_id.clone(), text.peek().clone()));
+                        editing.set(false);
+                    },
+                    {t("assistant.rename_save")}
+                }
+                button {
+                    class: "rounded border border-[var(--border-c)] px-2 py-1",
+                    r#type: "button",
+                    "data-role": "chat-rename-cancel",
+                    onclick: move |_| editing.set(false),
+                    {t("assistant.rename_cancel")}
+                }
+            } else {
+                span { class: "min-w-0 flex-1 truncate text-[var(--text-muted)]", "data-role": "chat-current", {name} }
+                button {
+                    class: "rounded border border-[var(--border-c)] px-2 py-1",
+                    r#type: "button",
+                    "data-role": "chat-rename",
+                    onclick: move |_| {
+                        text.set(start.clone());
+                        editing.set(true);
+                    },
+                    {t("assistant.rename")}
+                }
+            }
+        }
+    }
+}
+
+/// The draft of a chat that is not merged yet: what it changed, and the two ways out.
+#[component]
+pub fn DraftCard(
+    draft: DraftView,
+    on_merge: EventHandler<(String, String)>,
+    on_discard: EventHandler<(String, String)>,
+) -> Element {
+    let s = &draft.summary;
+    let groups = [
+        ("assistant.draft_blocks_added", &s.blocks_added),
+        ("assistant.draft_blocks_removed", &s.blocks_removed),
+        ("assistant.draft_wires_added", &s.wires_added),
+        ("assistant.draft_wires_removed", &s.wires_removed),
+        ("assistant.draft_values", &s.values_changed),
+    ];
+    let title = t("assistant.draft_title")
+        .replace("{chat}", &draft.chat_name)
+        .replace("{workflow}", &draft.workflow)
+        .replace("{n}", &draft.changes.to_string());
+    let merge = (draft.chat.clone(), draft.workflow.clone());
+    let discard = merge.clone();
+    rsx! {
+        section {
+            class: "m-3 rounded-lg border border-[var(--accent)] p-3 text-sm",
+            role: "group",
+            "aria-label": t("assistant.draft_group"),
+            "data-role": "draft-card",
+            h3 { class: "font-medium", "data-role": "draft-title", {title} }
+            ul { class: "mt-1 text-xs", "data-role": "draft-summary",
+                for (key, items) in groups {
+                    if !items.is_empty() {
+                        li { key: "{key}", span { class: "font-medium", {t(key)} ": " } {items.join(", ")} }
+                    }
+                }
+            }
+            if let Some(why) = draft.blocked.clone() {
+                p { class: "mt-2 text-xs text-[var(--err)]", role: "alert", "data-role": "draft-blocked", {why} }
+            }
+            div { class: "mt-3 flex gap-2",
+                button {
+                    class: "rounded bg-[var(--accent)] px-3 py-1 text-[var(--on-accent)]",
+                    r#type: "button",
+                    "data-role": "draft-merge",
+                    "aria-label": t("assistant.draft_merge_label").replace("{workflow}", &draft.workflow),
+                    onclick: move |_| on_merge.call(merge.clone()),
+                    {t("assistant.draft_merge")}
+                }
+                button {
+                    class: "rounded border border-[var(--border-c)] px-3 py-1",
+                    r#type: "button",
+                    "data-role": "draft-discard",
+                    "aria-label": t("assistant.draft_discard_label").replace("{workflow}", &draft.workflow),
+                    onclick: move |_| on_discard.call(discard.clone()),
+                    {t("assistant.draft_discard")}
+                }
+            }
+        }
+    }
+}
+
+/// What the box shows besides [`BoxView`] when several chats can run (G5d2 M8).
+#[derive(Clone, PartialEq)]
+pub struct MultiView {
+    pub chats: Vec<ChatInfo>,
+    /// The drafts of the chat on screen.
+    pub drafts: Vec<DraftView>,
+    /// Every card that waits, with the chat that asks.
+    pub cards: Vec<ChatCard>,
+}
+
 /// What the box shows.
 #[derive(Clone, PartialEq)]
 pub struct BoxView {
@@ -664,10 +1100,24 @@ pub fn ChatBox(
     on_decide: EventHandler<(String, Decision)>,
     on_undo: EventHandler<()>,
     on_close: EventHandler<()>,
+    /// Set when several chats can run: the list with states, the drafts, named cards.
+    multi: Option<MultiView>,
+    #[props(default)] on_stop_chat: EventHandler<String>,
+    #[props(default)] on_rename: EventHandler<(String, String)>,
+    #[props(default)] on_decide_chat: EventHandler<(String, String, Decision)>,
+    #[props(default)] on_merge: EventHandler<(String, String)>,
+    #[props(default)] on_discard: EventHandler<(String, String)>,
 ) -> Element {
+    let current_name = multi.as_ref().and_then(|m| {
+        let id = view.current.as_deref()?;
+        m.chats
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| (id.to_owned(), c.name.clone()))
+    });
     rsx! {
         section {
-            class: "fixed bottom-20 right-4 z-30 flex flex-col rounded-xl border border-[var(--border-c)] bg-[var(--surface)] shadow-xl",
+            class: "fixed bottom-20 right-4 z-30 flex flex-col overflow-hidden rounded-xl border border-[var(--border-c)] bg-[var(--surface)] shadow-xl",
             // Never wider or taller than the window (375 px phones included).
             style: "height: min(34rem, calc(100vh - 6rem)); width: min(26rem, calc(100vw - 2rem));",
             role: "dialog",
@@ -684,7 +1134,7 @@ pub fn ChatBox(
                     "data-role": "chat-history",
                     "aria-expanded": if view.list_open { "true" } else { "false" },
                     onclick: move |_| on_toggle_list.call(()),
-                    {t("assistant.history")}
+                    if multi.is_some() { {t("assistant.chats")} } else { {t("assistant.history")} }
                 }
                 button {
                     class: "rounded px-2 py-1 hover:bg-[var(--surface-2)]",
@@ -703,36 +1153,70 @@ pub fn ChatBox(
                 }
             }
             if view.list_open {
-                ChatList {
-                    chats: view.chats.clone(),
-                    current: view.current.clone(),
-                    on_open: move |id| on_open_chat.call(id),
+                if let Some(m) = multi.clone() {
+                    ChatRows {
+                        chats: m.chats,
+                        current: view.current.clone(),
+                        on_open: move |id| on_open_chat.call(id),
+                        on_stop: move |id| on_stop_chat.call(id),
+                    }
+                } else {
+                    ChatList {
+                        chats: view.chats.clone(),
+                        current: view.current.clone(),
+                        on_open: move |id| on_open_chat.call(id),
+                    }
                 }
             }
+            if let Some((id, name)) = current_name {
+                RenameChat { key: "{id}", id, name, on_rename }
+            }
             Transcript { lines: view.lines.clone() }
-            for card in view.cards.clone() {
-                ConfirmCard {
-                    key: "{card.id}",
-                    card: card.clone(),
-                    on_decide: {
-                        let id = card.id.clone();
-                        move |d| on_decide.call((id.clone(), d))
-                    },
+            // Drafts and cards share one strip that takes its content height and only shrinks (and scrolls)
+            // when the box runs out of room, so Gộp and Cho phép stay visible; the error (capped) and the
+            // undo line are one line each, so the input row stays inside the box at 375 x 700.
+            div { class: "flex min-h-0 flex-col overflow-y-auto",
+                if let Some(m) = multi.clone() {
+                    for d in m.drafts {
+                        DraftCard { key: "{d.chat}/{d.workflow}", draft: d, on_merge, on_discard }
+                    }
+                    for c in m.cards {
+                        ConfirmCard {
+                            key: "{c.chat}/{c.card.id}",
+                            card: c.card.clone(),
+                            chat_name: Some(c.chat_name.clone()),
+                            on_decide: {
+                                let (chat, id) = (c.chat.clone(), c.card.id.clone());
+                                move |d| on_decide_chat.call((chat.clone(), id.clone(), d))
+                            },
+                        }
+                    }
+                }
+                for card in view.cards.clone() {
+                    ConfirmCard {
+                        key: "{card.id}",
+                        card: card.clone(),
+                        chat_name: None,
+                        on_decide: {
+                            let id = card.id.clone();
+                            move |d| on_decide.call((id.clone(), d))
+                        },
+                    }
                 }
             }
             if let Some(e) = view.error.clone() {
-                p { class: "px-3 text-sm text-[var(--err)]", role: "alert", "data-role": "assistant-error", {e} }
+                p { class: "max-h-12 shrink-0 overflow-y-auto px-3 text-sm text-[var(--err)]", role: "alert", "data-role": "assistant-error", {e} }
             }
             if let Some(what) = view.undo.clone() {
                 button {
-                    class: "mx-3 mb-1 truncate rounded border border-[var(--border-c)] px-2 py-1 text-left text-xs",
+                    class: "mx-3 mb-1 shrink-0 truncate rounded border border-[var(--border-c)] px-2 py-1 text-left text-xs",
                     r#type: "button",
                     "data-role": "assistant-undo",
                     onclick: move |_| on_undo.call(()),
                     {t("assistant.undo").replace("{what}", &what)}
                 }
             }
-            div { class: "flex items-end gap-2 border-t border-[var(--border-c)] p-2",
+            div { class: "flex shrink-0 items-end gap-2 border-t border-[var(--border-c)] p-2",
                 textarea {
                     class: "min-h-9 flex-1 resize-none rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1 text-sm",
                     rows: "2",
@@ -778,19 +1262,31 @@ pub fn AssistantLayer(workflow: String, on_open: EventHandler<PathBuf>) -> Eleme
         return rsx! {};
     };
     let reload = try_use_context::<Reload>();
+    // The canvases read their file again.
+    let bump = move || {
+        if let Some(r) = reload {
+            let mut n = r.0;
+            *n.write() += 1;
+        }
+    };
     let first = assistant.clone();
     let mut settings = use_signal(move || first.settings());
     let mut open = use_signal(|| false);
     close_on_escape(open);
-    let mut chats = use_signal(Vec::<SessionInfo>::new);
+    let mut chats = use_signal(Vec::<ChatInfo>::new);
     let mut current = use_signal(|| None::<String>);
     let mut lines = use_signal(Vec::<Line>::new);
-    let mut cards = use_signal(Vec::<Card>::new);
-    let mut running = use_signal(|| false);
+    let mut cards = use_signal(Vec::<ChatCard>::new);
+    let mut active = use_signal(Vec::<(String, ChatState)>::new);
+    let mut drafts = use_signal(Vec::<DraftView>::new);
+    // Why the last "Gộp" of a draft did nothing, by (chat, workflow).
+    let mut blocked = use_signal(HashMap::<(String, String), String>::new);
     let mut undo = use_signal(|| None::<String>);
     let mut input = use_signal(String::new);
     let mut error = use_signal(|| None::<String>);
-    let mut list_open = use_signal(|| false);
+    let mut list_open = use_signal(|| true);
+    // The list and the drafts are read from disk: slowly, or at once after a button changed them.
+    let mut fresh = use_signal(|| true);
     // Pointer press on the bubble: where inside it, and whether it moved (then it was a drag).
     // (where inside the bubble, where on the window, moved far enough to be a drag)
     let mut press = use_signal(|| None::<(f64, f64, f64, f64, bool)>);
@@ -805,6 +1301,8 @@ pub fn AssistantLayer(workflow: String, on_open: EventHandler<PathBuf>) -> Eleme
         let a = poll.clone();
         let opened = opened.clone();
         async move {
+            let mut tick = 0u32;
+            let mut was_busy = 0usize;
             loop {
                 let s = a.settings();
                 if *settings.peek() != s {
@@ -827,27 +1325,46 @@ pub fn AssistantLayer(workflow: String, on_open: EventHandler<PathBuf>) -> Eleme
                         .count();
                     if edits != *edits_seen.peek() {
                         edits_seen.set(edits);
-                        if let Some(r) = reload {
-                            let mut n = r.0;
-                            *n.write() += 1;
-                        }
+                        bump();
                     }
                     if *lines.peek() != got {
                         lines.set(got);
                     }
-                    let u = a.last_edit(&id).map(|(what, _)| what);
+                    let u = a.undo_words(&id).map(|(what, _)| what);
                     if *undo.peek() != u {
                         undo.set(u);
                     }
                 }
-                let now = a.pending();
+                let now = a.pending_cards();
                 if *cards.peek() != now {
                     cards.set(now);
                 }
-                let r = a.running().is_some();
-                if *running.peek() != r {
-                    running.set(r);
+                let busy = a.active();
+                // A turn ended: it may have merged its draft into a workflow.
+                if busy.len() < was_busy {
+                    bump();
+                    fresh.set(true);
                 }
+                was_busy = busy.len();
+                if *active.peek() != busy {
+                    active.set(busy);
+                }
+                if *open.peek() && (tick.is_multiple_of(4) || *fresh.peek()) {
+                    fresh.set(false);
+                    let list = a.chats();
+                    if *chats.peek() != list {
+                        chats.set(list);
+                    }
+                    let mut mine = a.drafts(&id);
+                    for d in &mut mine {
+                        let key = (d.chat.clone(), d.workflow.clone());
+                        d.blocked = blocked.peek().get(&key).cloned();
+                    }
+                    if *drafts.peek() != mine {
+                        drafts.set(mine);
+                    }
+                }
+                tick = tick.wrapping_add(1);
                 // Collected before waiting: the guard must not live across the sleep.
                 let dirs: Vec<PathBuf> = {
                     let rx = lock(&opened);
@@ -864,13 +1381,22 @@ pub fn AssistantLayer(workflow: String, on_open: EventHandler<PathBuf>) -> Eleme
     if !settings.read().bubble {
         return rsx! {};
     }
-    let state = if !cards.read().is_empty() {
+    let busy_now = active.read().len();
+    let state = if active
+        .read()
+        .iter()
+        .any(|(_, s)| *s == ChatState::WaitingConfirm)
+    {
         BubbleState::Waiting
-    } else if running() {
+    } else if busy_now > 0 {
         BubbleState::Running
     } else {
         BubbleState::Idle
     };
+    let current_running = current
+        .read()
+        .as_ref()
+        .is_some_and(|id| active.read().iter().any(|(c, _)| c == id));
     let send = {
         let a = assistant.clone();
         let workflow = workflow.clone();
@@ -900,6 +1426,7 @@ pub fn AssistantLayer(workflow: String, on_open: EventHandler<PathBuf>) -> Eleme
                 Ok(()) => {
                     input.set(String::new());
                     error.set(None);
+                    fresh.set(true);
                 }
             }
         }
@@ -910,22 +1437,26 @@ pub fn AssistantLayer(workflow: String, on_open: EventHandler<PathBuf>) -> Eleme
             Ok(id) => {
                 current.set(Some(id));
                 lines.set(Vec::new());
-                list_open.set(false);
                 error.set(None);
+                fresh.set(true);
             }
             Err(e) => error.set(Some(e)),
         }
     };
     let stop = assistant.clone();
+    let stop_one = assistant.clone();
     let decide = assistant.clone();
     let undo_it = assistant.clone();
     let save = assistant.clone();
-    let list = assistant.clone();
+    let rename = assistant.clone();
+    let merge = assistant.clone();
+    let discard = assistant.clone();
     rsx! {
         Bubble {
             pos: pos(),
             open: open(),
             state,
+            count: busy_now,
             on_down: move |e: PointerEvent| {
                 let at = e.element_coordinates();
                 let c = e.client_coordinates();
@@ -978,40 +1509,76 @@ pub fn AssistantLayer(workflow: String, on_open: EventHandler<PathBuf>) -> Eleme
             ChatBox {
                 view: BoxView {
                     lines: lines(),
-                    running: running(),
-                    cards: cards(),
-                    chats: chats(),
+                    running: current_running,
+                    cards: Vec::new(),
+                    chats: Vec::new(),
                     current: current(),
                     list_open: list_open(),
                     input: input(),
                     error: error(),
                     undo: undo(),
                 },
+                multi: MultiView { chats: chats(), drafts: drafts(), cards: cards() },
                 on_input: move |v| input.set(v),
                 on_send: send,
-                on_stop: move |()| stop.stop(),
+                on_stop: move |()| {
+                    if let Some(id) = current() {
+                        stop.stop(&id);
+                    }
+                },
+                on_stop_chat: move |id: String| {
+                    stop_one.stop(&id);
+                    fresh.set(true);
+                },
                 on_new: new_chat,
                 on_toggle_list: move |()| {
-                    chats.set(list.list());
                     list_open.set(!list_open());
+                    fresh.set(true);
                 },
                 on_open_chat: move |id| {
                     current.set(Some(id));
-                    list_open.set(false);
+                    lines.set(Vec::new());
+                    error.set(None);
+                    fresh.set(true);
+                },
+                on_rename: move |(id, name): (String, String)| {
+                    match rename.rename(&id, &name) {
+                        Ok(()) => error.set(None),
+                        Err(e) => error.set(Some(e)),
+                    }
+                    fresh.set(true);
                 },
                 on_decide: move |(id, d): (String, Decision)| {
                     decide.decide(&id, d);
+                },
+                on_decide_chat: {
+                    let a = assistant.clone();
+                    move |(chat, card, d): (String, String, Decision)| {
+                        a.decide_in(&chat, &card, d);
+                    }
+                },
+                on_merge: move |(chat, wf): (String, String)| {
+                    match merge.merge_draft(&chat, &wf) {
+                        Ok(_) => {
+                            blocked.write().remove(&(chat, wf));
+                            bump();
+                        }
+                        Err(why) => {
+                            blocked.write().insert((chat, wf), why);
+                        }
+                    }
+                    fresh.set(true);
+                },
+                on_discard: move |(chat, wf): (String, String)| {
+                    discard.discard_draft(&chat, &wf);
+                    blocked.write().remove(&(chat, wf));
+                    fresh.set(true);
                 },
                 on_undo: move |()| {
                     let Some(id) = current() else { return };
                     if let Some((_, wf)) = undo_it.last_edit(&id) {
                         match undo_it.undo(&wf) {
-                            Ok(_) => {
-                                if let Some(r) = reload {
-                                    let mut n = r.0;
-                                    *n.write() += 1;
-                                }
-                            }
+                            Ok(_) => bump(),
                             Err(e) => error.set(Some(e)),
                         }
                     }
@@ -1080,6 +1647,11 @@ mod tests {
     }
 
     fn rig(script: Vec<Response>) -> Rig {
+        let script = Arc::new(Script(Mutex::new(script.into())));
+        rig_with(Arc::new(move |_| Ok(script.clone() as Arc<dyn Provider>)))
+    }
+
+    fn rig_with(provider: MakeProvider) -> Rig {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path();
         let wf = data.join("workflows").join("wf");
@@ -1133,8 +1705,6 @@ mod tests {
         ));
         let tools =
             Arc::new(Tools::new(ctx.clone(), data, host.clone()).with_remover(Arc::new(NoRemove)));
-        let script = Arc::new(Script(Mutex::new(script.into())));
-        let provider: MakeProvider = Arc::new(move |_| Ok(script.clone() as Arc<dyn Provider>));
         let assistant = Arc::new(Assistant::new(data, ctx, host, tools, provider));
         Rig {
             dir,
@@ -1540,5 +2110,469 @@ mod tests {
         let back = ahw_core::model::Workflow::load(&wf).unwrap();
         assert_eq!(back.blocks[0].position.x, 0.0);
         assert!(r.opened.try_recv().is_err());
+    }
+
+    // ---- G5d2 M8: many chats, the draft card, the summary bar ----------------------------
+
+    /// A model that answers only when the test lets it, so turns stay running.
+    struct Gate(Arc<(Mutex<bool>, std::sync::Condvar)>);
+
+    impl Gate {
+        fn open(&self) {
+            *lock(&self.0.0) = true;
+            self.0.1.notify_all();
+        }
+    }
+
+    impl Provider for Gate {
+        fn complete(&self, req: &Request) -> Result<Response, ProviderError> {
+            let mut open = lock(&self.0.0);
+            while !*open {
+                open = self.0.1.wait(open).unwrap_or_else(|e| e.into_inner());
+            }
+            // Asks for a tool first, so a stop is seen between the two steps of the turn.
+            let answered = matches!(
+                req.messages.last(),
+                Some(ahw_core::ai::provider::Message::Tool { .. })
+            );
+            Ok(if answered {
+                say("xong")
+            } else {
+                call("g", "get_workflow", json!({"workflow": "wf"}))
+            })
+        }
+    }
+
+    fn gated() -> (Rig, Arc<Gate>) {
+        let gate = Arc::new(Gate(Arc::default()));
+        let g = gate.clone();
+        (
+            rig_with(Arc::new(move |_| Ok(g.clone() as Arc<dyn Provider>))),
+            gate,
+        )
+    }
+
+    fn until(what: &str, mut ready: impl FnMut() -> bool) {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while !ready() {
+            assert!(std::time::Instant::now() < end, "timed out: {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn multi_box(view: BoxView, multi: MultiView) -> String {
+        #[component]
+        fn Frame(view: BoxView, multi: MultiView) -> Element {
+            rsx! { ChatBox { view, multi, on_input: |_| {}, on_send: |_| {}, on_stop: |_| {}, on_new: |_| {}, on_toggle_list: |_| {}, on_open_chat: |_| {}, on_decide: |_| {}, on_undo: |_| {}, on_close: |_| {} } }
+        }
+        let mut dom = VirtualDom::new_with_props(Frame, FrameProps { view, multi });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    #[test]
+    fn ad35_the_list_names_each_chat_stops_one_and_turns_back_the_fourth() {
+        let (r, gate) = gated();
+        let a = &r.assistant;
+        let long = "việc số một với một câu dài hơn bốn mươi ký tự để cắt bớt";
+        let ids: Vec<String> = (0..4).map(|_| a.new_chat().unwrap()).collect();
+        assert_eq!(
+            a.chats()[0].name,
+            "Chat mới",
+            "an empty chat is named Chat mới"
+        );
+        for (i, id) in ids.iter().take(3).enumerate() {
+            let text = if i == 0 {
+                long.to_owned()
+            } else {
+                format!("việc số {i}")
+            };
+            a.send(id, &text, ScreenContext::default()).unwrap();
+        }
+        until("three turns running", || a.active().len() == 3);
+        // The fourth is turned back, says so, and nothing of it is written.
+        let err = a
+            .send(&ids[3], "tin thứ tư", ScreenContext::default())
+            .unwrap_err();
+        assert!(err.contains("đủ 3 cuộc đang chạy"), "{err}");
+        assert!(a.lines(&ids[3]).is_empty());
+        let shown = multi_box(
+            BoxView {
+                input: "tin thứ tư".into(),
+                error: Some(err),
+                ..view(vec![], false, vec![])
+            },
+            MultiView {
+                chats: a.chats(),
+                drafts: vec![],
+                cards: vec![],
+            },
+        );
+        assert!(
+            shown.contains("tin thứ tư") && shown.contains("đủ 3 cuộc đang chạy"),
+            "{shown}"
+        );
+        // Names: the first 40 characters of the first message; states in words, not colour.
+        let chats = a.chats();
+        let name = |id: &str| chats.iter().find(|c| c.id == id).unwrap().name.clone();
+        assert_eq!(name(&ids[0]), long.chars().take(40).collect::<String>());
+        assert_eq!(name(&ids[1]), "việc số 1");
+        assert!(
+            chats
+                .iter()
+                .filter(|c| c.state == ChatState::Running)
+                .count()
+                == 3
+        );
+        let list = multi_box(
+            BoxView {
+                list_open: true,
+                ..view(vec![], false, vec![])
+            },
+            MultiView {
+                chats: chats.clone(),
+                drafts: vec![],
+                cards: vec![],
+            },
+        );
+        assert_eq!(list.matches("data-role=\"chat-stop\"").count(), 3, "{list}");
+        assert!(
+            list.contains("Đang chạy") && list.contains("Nghỉ"),
+            "{list}"
+        );
+        assert!(
+            list.contains("aria-label=\"Dừng cuộc «việc số 1»\""),
+            "{list}"
+        );
+        // The bubble counts the running chats and marks a chat that waits.
+        #[component]
+        fn Frame(state: BubbleState, count: usize) -> Element {
+            rsx! { Bubble { pos: None, open: false, state, count, on_down: |_| {}, on_up: |_| {}, on_click: |_| {} } }
+        }
+        let bubble = |state, count| {
+            let mut dom = VirtualDom::new_with_props(Frame, FrameProps { state, count });
+            dom.rebuild_in_place();
+            dioxus_ssr::render(&dom)
+        };
+        let b = bubble(BubbleState::Running, 3);
+        assert!(b.contains("3 cuộc đang chạy") && b.contains(">3<"), "{b}");
+        let b = bubble(BubbleState::Waiting, 2);
+        assert!(
+            b.contains("2!") || (b.contains(">2") && b.contains("!")),
+            "{b}"
+        );
+        assert!(!bubble(BubbleState::Idle, 0).contains("assistant-badge"));
+        // Stop ends that chat only.
+        assert!(a.stop(&ids[1]));
+        assert!(!a.stop(&ids[3]), "an idle chat has nothing to stop");
+        gate.open();
+        until("every turn ended", || a.active().is_empty());
+        let ended = |id: &str| a.lines(id).into_iter().map(|l| l.event).collect::<Vec<_>>();
+        assert!(
+            ended(&ids[1]).contains(&E::Cancelled),
+            "{:?}",
+            ended(&ids[1])
+        );
+        for id in [&ids[0], &ids[2]] {
+            let lines = ended(id);
+            assert!(!lines.contains(&E::Cancelled), "{lines:?}");
+            assert!(
+                lines.iter().any(|e| matches!(e, E::Assistant { .. })),
+                "{lines:?}"
+            );
+        }
+        // A free place: the fourth goes now.
+        a.send(&ids[3], "tin thứ tư", ScreenContext::default())
+            .unwrap();
+        until("the fourth ended", || a.active().is_empty());
+        // Rename: kept in a file; empty goes back to the first message.
+        a.rename(&ids[0], "  Việc   A ").unwrap();
+        assert_eq!(
+            a.chats().iter().find(|c| c.id == ids[0]).unwrap().name,
+            "Việc A"
+        );
+        assert_eq!(
+            load_names(r.dir.path()).get(&ids[0]).map(String::as_str),
+            Some("Việc A")
+        );
+        a.rename(&ids[0], "").unwrap();
+        assert_eq!(
+            a.chats().iter().find(|c| c.id == ids[0]).unwrap().name,
+            name(&ids[0])
+        );
+        assert!(load_names(r.dir.path()).is_empty());
+    }
+
+    fn move_to(flow: &Arc<dyn ahw_core::assistant::hub::FlowAccess>, dir: &Path, x: f64) {
+        let cmd = ahw_core::command::Command::MoveBlock {
+            id: "a".into(),
+            position: ahw_core::model::Position { x, y: 60.0 },
+        };
+        flow.apply(dir, cmd).unwrap();
+    }
+
+    fn x_of_a(dir: &Path) -> (f64, u64) {
+        let wf = ahw_core::model::Workflow::load(dir).unwrap();
+        (wf.blocks[0].position.x, wf.revision)
+    }
+
+    #[test]
+    fn a_key_in_the_first_message_or_a_typed_name_never_reaches_a_chat_name() {
+        let r = rig(vec![say("xong")]);
+        let a = &r.assistant;
+        let id = a.new_chat().unwrap();
+        a.send(
+            &id,
+            &format!("khóa của tôi là {KEY} hãy dùng"),
+            ScreenContext::default(),
+        )
+        .unwrap();
+        wait(a);
+        let name_of_chat = |a: &Assistant| a.chats().into_iter().find(|c| c.id == id).unwrap().name;
+        assert!(
+            !name_of_chat(a).contains(KEY),
+            "the key is in the chat name"
+        );
+        assert!(
+            !a.chat_name(&id).contains(KEY),
+            "the key is in the draft title"
+        );
+        a.rename(&id, &format!("tên {KEY}")).unwrap();
+        assert!(
+            !name_of_chat(a).contains(KEY),
+            "the key is in the typed name"
+        );
+        let saved = std::fs::read_to_string(names_path(r.dir.path())).unwrap();
+        assert!(!saved.contains(KEY), "the key is in chat-names.json");
+    }
+
+    #[test]
+    fn ad36_the_draft_card_merges_in_one_undoable_step_discards_and_shows_why_not() {
+        let r = rig(vec![]);
+        let a = &r.assistant;
+        let dir = r.dir.path().join("workflows").join("wf");
+        let id = a.new_chat().unwrap();
+        a.rename(&id, "Sửa mẫu dịch").unwrap();
+        let flow = a.pool.flow(&id).unwrap();
+        move_to(&flow, &dir, 50.0);
+        let title = ahw_core::command::Command::RenameBlock {
+            id: "b".into(),
+            title: "Hai".into(),
+        };
+        flow.apply(&dir, title).unwrap();
+        let (x0, rev0) = x_of_a(&dir);
+        assert_eq!(x0, 0.0, "a draft writes nothing");
+        let drafts = a.drafts(&id);
+        assert_eq!(drafts.len(), 1);
+        assert_eq!((drafts[0].workflow.as_str(), drafts[0].changes), ("wf", 2));
+        assert!(!drafts[0].summary.values_changed.is_empty());
+        assert_eq!(
+            a.chats().iter().find(|c| c.id == id).map(|c| c.has_draft),
+            Some(true)
+        );
+        // The card: count, summary, two real buttons, and a card of a chat names the chat.
+        let card = Card {
+            id: "k1".into(),
+            tool: "purge".into(),
+            summary: "Dọn job cũ".into(),
+            args: json!({}),
+            wants_secret: false,
+        };
+        let multi = MultiView {
+            chats: a.chats(),
+            drafts: drafts.clone(),
+            cards: vec![ChatCard {
+                chat: id.clone(),
+                chat_name: "Sửa mẫu dịch".into(),
+                card,
+            }],
+        };
+        let h = multi_box(
+            BoxView {
+                current: Some(id.clone()),
+                ..view(vec![], false, vec![])
+            },
+            multi,
+        );
+        for part in [
+            "draft-card",
+            "draft-merge",
+            "draft-discard",
+            "2 thay đổi",
+            "Cuộc «Sửa mẫu dịch»",
+            "Dọn job cũ",
+        ] {
+            assert!(h.contains(part), "{part}: {h}");
+        }
+        assert!(
+            h.contains("aria-label=\"Gộp bản nháp của `wf` vào luồng thật\""),
+            "{h}"
+        );
+        assert!(
+            crate::a11y::unnamed_controls(&h).is_empty(),
+            "{:?}",
+            crate::a11y::unnamed_controls(&h)
+        );
+        // "Gộp": the canvas file changes by one revision, and one Undo takes all of it back.
+        assert_eq!(a.merge_draft(&id, "wf").unwrap(), 2);
+        assert_eq!(x_of_a(&dir), (50.0, rev0 + 1));
+        assert!(a.drafts(&id).is_empty());
+        assert!(
+            a.merge_draft(&id, "wf")
+                .unwrap_err()
+                .contains("không có bản nháp")
+        );
+        let editor = r.assistant.host.editor("wf").unwrap();
+        let label = lock(&editor).history().undo_label().map(str::to_owned);
+        assert_eq!(
+            label.as_deref(),
+            Some("Trợ lý (Sửa mẫu dịch): gộp 2 thay đổi")
+        );
+        assert!(a.undo("wf").unwrap());
+        assert_eq!(x_of_a(&dir).0, 0.0);
+        // "Bỏ nháp": the workflow stays as it is and the card goes.
+        move_to(&flow, &dir, 70.0);
+        assert!(a.discard_draft(&id, "wf"));
+        assert!(a.drafts(&id).is_empty() && !a.discard_draft(&id, "wf"));
+        assert_eq!(x_of_a(&dir).0, 0.0);
+        // A merge that cannot go says why, and the draft stays for another try.
+        move_to(&flow, &dir, 80.0);
+        let mut live = Editor::open(&dir, r.assistant.ctx.clone(), PortTypes::default()).unwrap();
+        live.apply(ahw_core::command::Command::RemoveBlock { id: "a".into() })
+            .unwrap();
+        let why = a.merge_draft(&id, "wf").unwrap_err();
+        assert!(why.contains("`a`") && why.contains("đã bị xóa"), "{why}");
+        let mut again = a.drafts(&id);
+        assert_eq!(again.len(), 1);
+        again[0].blocked = Some(why.clone());
+        let h = multi_box(
+            view(vec![], false, vec![]),
+            MultiView {
+                chats: vec![],
+                drafts: again,
+                cards: vec![],
+            },
+        );
+        assert!(
+            h.contains("draft-blocked") && h.contains("role=\"alert\"") && h.contains("đã bị xóa"),
+            "{h}"
+        );
+    }
+
+    #[test]
+    fn ad36_a_turn_that_ends_well_merges_and_the_undo_button_says_so() {
+        let r = rig(vec![
+            call(
+                "c1",
+                "move_block",
+                json!({"workflow": "wf", "block": "a", "x": 50.0, "y": 60.0}),
+            ),
+            say("đã dời"),
+        ]);
+        let id = r.assistant.new_chat().unwrap();
+        r.assistant
+            .send(&id, "dời khối a", ScreenContext::default())
+            .unwrap();
+        wait(&r.assistant);
+        let dir = r.dir.path().join("workflows").join("wf");
+        assert_eq!(x_of_a(&dir).0, 50.0);
+        assert!(r.assistant.drafts(&id).is_empty());
+        let (what, wf) = r.assistant.undo_words(&id).unwrap();
+        assert_eq!(
+            (what.as_str(), wf.as_str()),
+            ("Trợ lý (dời khối a): gộp 1 thay đổi", "wf")
+        );
+    }
+
+    #[test]
+    fn ad37_the_summary_bar_sits_where_the_old_messages_end_and_every_line_stays() {
+        let say_it = |text: &str| {
+            line(E::Assistant {
+                text: text.into(),
+                tokens_in: 1,
+                tokens_out: 1,
+                cost: 0.0,
+            })
+        };
+        let user = |text: &str| line(E::User { text: text.into() });
+        let lines = vec![
+            user("cũ một"),
+            say_it("cũ hai"),
+            user("cũ ba"),
+            say_it("cũ bốn"),
+            user("mới năm"),
+            say_it("mới sáu"),
+            line(E::Summary {
+                upto: 3,
+                text: "tóm".into(),
+                tokens_in: 1,
+                tokens_out: 1,
+                cost: 0.0,
+            }),
+        ];
+        #[component]
+        fn Frame(lines: Vec<Line>) -> Element {
+            rsx! { Transcript { lines } }
+        }
+        let mut dom = VirtualDom::new_with_props(Frame, FrameProps { lines });
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        let at = |s: &str| h.find(s).unwrap_or_else(|| panic!("{s} missing: {h}"));
+        assert!(
+            at("cũ bốn") < at("msg-summary") && at("msg-summary") < at("mới năm"),
+            "{h}"
+        );
+        for text in ["cũ một", "cũ hai", "cũ ba", "mới năm", "mới sáu"] {
+            assert!(h.contains(text), "{text}");
+        }
+        assert_eq!(h.matches("msg-summary").count(), 1, "one bar, not two");
+        assert!(
+            h.contains("Đã tóm tắt 4 tin cũ") && h.contains("role=\"separator\""),
+            "{h}"
+        );
+    }
+
+    #[test]
+    fn m8_drafts_and_cards_scroll_in_a_strip_and_the_input_stays_last() {
+        let chats = vec![ChatInfo {
+            id: "a".into(),
+            name: "Chat mới".into(),
+            state: ChatState::Idle,
+            has_draft: true,
+        }];
+        let draft = DraftView {
+            chat: "a".into(),
+            chat_name: "Chat mới".into(),
+            workflow: "wf".into(),
+            changes: 1,
+            summary: Summary::default(),
+            blocked: None,
+        };
+        let h = multi_box(
+            BoxView {
+                list_open: true,
+                error: Some("lỗi".into()),
+                undo: Some("dời khối a".into()),
+                current: Some("a".into()),
+                ..view(vec![], false, vec![])
+            },
+            MultiView {
+                chats,
+                drafts: vec![draft],
+                cards: vec![],
+            },
+        );
+        let at = |needle: &str| h.find(needle).unwrap_or_else(|| panic!("{needle} in {h}"));
+        // The strip scrolls on its own, so the input row never leaves the box (375 x 700
+        // defect of QA v1).
+        let order = [
+            at("min-h-0 flex-col overflow-y-auto"),
+            at("draft-card"),
+            at("assistant-error"),
+            at("assistant-undo"),
+            at("assistant-input"),
+        ];
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+        assert!(h.contains("overflow-hidden"), "{h}");
     }
 }
