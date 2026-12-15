@@ -43,6 +43,8 @@ const USAGE: &str = "usage:
   ahw actions [user|assistant]     (the action log, newest first)
   ahw assistant ask <text> [--model <id>]   (one chat turn; tools that ask first are refused)
   ahw assistant cost               (tokens and USD of all assistant chats)
+  ahw assistant chats [--all]      (newest first, 50 unless --all)
+  ahw assistant draft <chat> --merge|--discard
   ahw plugin list
   ahw plugin install <folder|file.zip>     (lists the programs the plugin will run)
   ahw plugin remove <id> [--yes]           (without --yes it only says what is used)
@@ -180,6 +182,16 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
                 .map(|c| print!("{}", ahw_core::report::render_assistant_cost(&c)))
                 .map_err(|e| e.to_string())
         }
+        [cmd, sub, rest @ ..] if cmd == "assistant" && sub == "chats" => match rest {
+            [] => list_chats(false),
+            [all] if all == "--all" => list_chats(true),
+            _ => return None,
+        },
+        [cmd, sub, id, how] if cmd == "assistant" && sub == "draft" => match how.as_str() {
+            "--merge" => draft(id, true),
+            "--discard" => draft(id, false),
+            _ => return None,
+        },
         [cmd] if cmd == "actions" => list_actions(None),
         [cmd, by] if cmd == "actions" && matches!(by.as_str(), "user" | "assistant") => {
             list_actions(Some(if by == "user" {
@@ -338,6 +350,114 @@ fn assistant_ask(text: &str, model: Option<&str>) -> Result<(), String> {
     }
     println!("{}", done.map_err(|e| e.to_string())?.text);
     Ok(())
+}
+
+/// The chats the app's list shows; a longer list is for `--all`.
+const CHATS_SHOWN: usize = 50;
+
+/// The name the user gave a chat in the app (`assistant/chat-names.json`), if any.
+fn chat_name(data: &Path, id: &str) -> Option<String> {
+    let text = std::fs::read_to_string(data.join("assistant").join("chat-names.json")).ok()?;
+    let names: std::collections::BTreeMap<String, String> = serde_json::from_str(&text).ok()?;
+    names.get(id).cloned()
+}
+
+/// A chat's drafts from its folder, merged or thrown away through `ctx`.
+fn chat_flow(
+    ctx: Context,
+    dir: &Path,
+    id: &str,
+    name: &str,
+) -> Result<ahw_core::assistant::hub::ChatFlow, String> {
+    let hub = ahw_core::assistant::hub::FlowHub::new(ctx, PortTypes::default());
+    ahw_core::assistant::hub::ChatFlow::open(hub, dir, id, name).map_err(|e| e.to_string())
+}
+
+/// `ahw assistant chats`: `id  name  state  N thay đổi  time`, newest first. Reads only.
+fn list_chats(all: bool) -> Result<(), String> {
+    use ahw_core::assistant::Redactor;
+    use ahw_core::assistant::session::Sessions;
+
+    let data = data_dir();
+    let chats = Sessions::new(&data).list().map_err(|e| e.to_string())?;
+    if chats.is_empty() {
+        println!("chưa có cuộc chat nào");
+        return Ok(());
+    }
+    let store = ahw_core::secrets::default_store();
+    let known = list_models(&models()).unwrap_or_default();
+    let redactor = Redactor::collect(&known, |n| std::env::var(n).ok(), Some(&*store), &[]);
+    let sessions = Sessions::new(&data);
+    let shown = if all { chats.len() } else { CHATS_SHOWN };
+    for c in chats.iter().take(shown) {
+        let log = sessions.open(&c.id).map_err(|e| e.to_string())?;
+        let cut = ahw_core::assistant::pool::mid_turn(&log.events().map_err(|e| e.to_string())?);
+        let name = chat_name(&data, &c.id)
+            .or_else(|| Some(c.title.clone()).filter(|t| !t.is_empty()))
+            .unwrap_or_else(|| c.id.clone());
+        let drafts = chat_flow(Context::new(), log.dir(), &c.id, &name)?.pending();
+        let changes: usize = drafts.iter().map(|d| d.1).sum();
+        let state = match (cut, drafts.is_empty()) {
+            (true, _) => "dở lượt",
+            (false, false) => "có nháp",
+            (false, true) => "nghỉ",
+        };
+        let ms = i64::try_from(c.time_ms).unwrap_or_default();
+        let time = chrono::DateTime::from_timestamp_millis(ms).unwrap_or_default();
+        let name = redactor.redact(&name).replace(['\t', '\n', '\r'], " ");
+        println!(
+            "{}\t{name}\t{state}\t{changes} thay đổi\t{}",
+            c.id,
+            time.format("%Y-%m-%d %H:%M")
+        );
+    }
+    if chats.len() > shown {
+        println!(
+            "còn {} cuộc cũ hơn; xem hết: ahw assistant chats --all",
+            chats.len() - shown
+        );
+    }
+    Ok(())
+}
+
+/// `ahw assistant draft <id> --merge|--discard`: every draft of the chat, as the app's buttons.
+fn draft(id: &str, merge: bool) -> Result<(), String> {
+    use ahw_core::assistant::hub::FlowAccess;
+
+    let data = data_dir();
+    let log = ahw_core::assistant::session::Sessions::new(&data)
+        .open(id)
+        .map_err(|_| format!("không có cuộc chat `{id}` (xem `ahw assistant chats`)"))?;
+    let name = chat_name(&data, id).unwrap_or_else(|| id.to_owned());
+    let (ctx, _log) = audited();
+    let flow = chat_flow(ctx, log.dir(), id, &name)?;
+    let drafts = flow.pending();
+    if drafts.is_empty() {
+        return Err(format!("cuộc `{id}` không có nháp nào"));
+    }
+    let mut blocked = 0;
+    for (dir, n, _) in drafts {
+        let wf = dir.file_name().unwrap_or_default().to_string_lossy();
+        if !merge {
+            flow.discard(&dir);
+            println!("đã bỏ nháp {n} thay đổi của `{wf}`");
+            continue;
+        }
+        match flow.merge_now(&dir) {
+            Ok(m) => println!(
+                "đã gộp {} thay đổi vào `{wf}`",
+                m.map_or(0, |m| m.n_changes)
+            ),
+            Err(b) => {
+                eprintln!("chưa gộp `{wf}`: {}", b.reason);
+                blocked += 1;
+            }
+        }
+    }
+    match blocked {
+        0 => Ok(()),
+        n => Err(format!("{n} nháp chưa gộp được; nháp vẫn còn")),
+    }
 }
 
 /// A context whose commands write to the action log of the data folder, as the user.

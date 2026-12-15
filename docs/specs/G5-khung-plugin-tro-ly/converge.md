@@ -37,3 +37,26 @@ Trạng thái: **bản nháp của robot, còn hai việc chờ PO** (chạy tay
 - **Chạy tay với khóa thật (PO):** lưu một khóa thật qua trang Model và API, chạy khối `ai` hoặc "Thử kết nối", rồi `cargo test -- --ignored` cho E-30; dọn dữ liệu cũ với vài job giả có tuổi khác nhau và kiểm Thùng rác Windows; đổi múi giờ và xem chuông, nhật ký sự kiện, chi phí đổi theo. Đây là mục "Kiểm tay" của `g5a-tests.md`.
 - **Ảnh chụp app thật ở hai theme, 1000 x 640 và 375 x 700:** robot không làm được trên máy này. Dựng `ahw-app.exe` và chạy với thư mục dữ liệu riêng (`USERPROFILE` đặt sang thư mục thử, `AHW_SECRETS=memory`) thì app lên; nhưng WebView2 không mở cổng gỡ lỗi (`--remote-debugging-port` không nghe), còn script chụp cửa sổ bị phần mềm diệt virus chặn, nên không điều khiển và chụp được app. Cửa sổ thật cũng không hẹp hơn 1000 px (`window.rs`, `MIN_WIDTH`), nên 375 x 700 chỉ là bố cục hẹp của trang. Ảnh đã có từ các việc trước: `shots/t2-lang-*` (Ngôn ngữ và định dạng) và `shots/t8-*` (Lưu trữ, hộp xác nhận), tối và sáng, 1000 và 375. **Chưa có ảnh** cho trang Nhật ký thao tác và thẻ model có ô khóa.
 - Bàn phím chưa bấm Tab tay trong app thật; chỉ có test `e26`.
+
+## G5d2: Nhiều cuộc chat, bản nháp và gộp, nén ngữ cảnh
+
+Trạng thái: **bản nháp của robot, còn kiểm tay chờ PO** (thử với model thật, ảnh chụp app thật). Đối chiếu làm ngày 2026-12-15 trên nhánh `issue-338-g5d2-m9-hoan-thien`, dựng từ `staging` 50bff0a (M1 đến M8 đã vào).
+
+### Cách làm
+
+- Test: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` đều qua: **943 test xanh, 0 đỏ, 1 bỏ qua** (E-30, cần Credential Manager thật). Không test khóa nào bị sửa; M9 thêm AD-38, AD-39 (`ahw-core/tests/ad38_cli.rs`) và AD-40 (`assistant.rs`).
+- `node tools/app-css/build.mjs --check` qua: `app.css` không đổi.
+- Chuỗi: các câu mô tả việc sửa luồng cho nút Hoàn tác (`edit_words`) và lỗi "không có workflow" chuyển vào `strings.rs`; AD-40 quét phần code (không tính test) của `assistant.rs`, không còn chữ tiếng Việt viết thẳng.
+- Dòng lệnh: AD-38, AD-39 chạy `ahw` thật với `AHW_SECRETS=memory` và thư mục dữ liệu tạm.
+
+### Yêu cầu của spec (mục 17, 18)
+
+| Mục spec | Chứng minh | Còn thiếu |
+|---|---|---|
+| 17 Hộp chat nhiều cuộc: danh sách, Chat mới, đổi tên, dừng từng cuộc, thẻ nháp có Gộp, Bỏ nháp, tóm tắt | `assistant.rs` AD-35, AD-36, AD-37, M8; AD-40: mọi `button` có `onclick`, mọi điều khiển có tên truy cập, không lớp rộng cố định, bề rộng hộp theo `100vw` | Chưa bấm tay trong app thật |
+| 18 `ahw assistant chats`, `ahw assistant draft <id> --merge/--discard` | AD-38: mới nhất trước, mã, tên, trạng thái (`nghỉ`, `có nháp`, `dở lượt`), số thay đổi, thời gian, che khóa, 50 cuộc hoặc `--all`, không có cuộc thì một dòng; AD-39: gộp tăng `revision` 1, dòng `merge`, `draft.json` mất; bỏ nháp không đổi luồng; mã sai hoặc không nháp báo lỗi; gộp bị chặn nêu khối, nháp còn; thiếu hoặc thừa cờ: lỗi cách dùng (mã 2) | Không |
+
+### Chưa làm hoặc chưa bấm tay
+
+- **Kiểm tay với model thật (PO):** chín mục "Kiểm tay" của `g5d2-tests.md`, nhất là mục 7 (tóm tắt với model thật). Robot không có khóa thật.
+- **Ảnh chụp app thật ở hai theme, 1000 x 640 và 375 x 700:** như G5a, robot không điều khiển và chụp được cửa sổ WebView2 trên máy này. M9 không đổi giao diện (chữ trên nút giữ nguyên, chỉ đổi chỗ lấy chuỗi), nên chưa có ảnh mới.

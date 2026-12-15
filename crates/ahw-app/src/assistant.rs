@@ -86,7 +86,7 @@ impl AppHost {
         if plain && dir.join("workflow.json").is_file() {
             Ok(dir)
         } else {
-            Err(format!("không có workflow `{workflow}`"))
+            Err(t("assistant.no_workflow").replace("{workflow}", workflow))
         }
     }
 }
@@ -466,7 +466,7 @@ impl Assistant {
         let (words, workflow) = self.last_edit(id)?;
         let editor = self.host.editor(&workflow).ok()?;
         let label = lock(&editor).history().undo_label().map(str::to_owned);
-        let label = label.filter(|l| l.starts_with("Trợ lý ("));
+        let label = label.filter(|l| l.starts_with(ahw_core::assistant::hub::MERGE_LABEL));
         Some((label.unwrap_or(words), workflow))
     }
 
@@ -503,17 +503,22 @@ impl Assistant {
 /// What an edit tool did, in a few words, for the Undo button.
 fn edit_words(tool: &str, args: &Value) -> String {
     let arg = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("?");
-    match tool {
-        "add_block" => format!("thêm khối {}", arg("kind")),
-        "remove_block" => format!("xóa khối {}", arg("block")),
-        "move_block" => format!("dời khối {}", arg("block")),
-        "rename_block" => format!("đổi tên khối {}", arg("block")),
-        "connect" => format!("nối {} đến {}", arg("from"), arg("to")),
-        "disconnect" => format!("ngắt {} khỏi {}", arg("from"), arg("to")),
-        "set_block_config" => format!("sửa cấu hình khối {}", arg("block")),
-        "assign_model" => format!("gán model {} cho khối {}", arg("model"), arg("block")),
-        other => other.to_owned(),
-    }
+    let words = match tool {
+        "add_block" => t("assistant.edit_add_block"),
+        "remove_block" => t("assistant.edit_remove_block"),
+        "move_block" => t("assistant.edit_move_block"),
+        "rename_block" => t("assistant.edit_rename_block"),
+        "connect" => t("assistant.edit_connect"),
+        "disconnect" => t("assistant.edit_disconnect"),
+        "set_block_config" => t("assistant.edit_set_block_config"),
+        "assign_model" => t("assistant.edit_assign_model"),
+        other => return other.to_owned(),
+    };
+    ["kind", "block", "from", "to", "model"]
+        .iter()
+        .fold(words.to_owned(), |w, k| {
+            w.replace(&format!("{{{k}}}"), arg(k))
+        })
 }
 
 /// `lines` with every key of `r` replaced by `***`, in the texts and the tool arguments.
@@ -2574,5 +2579,116 @@ mod tests {
         ];
         assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
         assert!(h.contains("overflow-hidden"), "{h}");
+    }
+
+    /// The text from `{` (already passed) to its matching `}`.
+    fn braced(rest: &str) -> &str {
+        let mut depth = 1;
+        for (i, c) in rest.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 {
+                return &rest[..i];
+            }
+        }
+        rest
+    }
+
+    /// AD-40: no dead control, no string outside `strings.rs`, nothing fixed-wide at 375 px.
+    /// `app.css` against `node tools/app-css/build.mjs` is V15-02 (`tests/v15_shell.rs`).
+    #[test]
+    fn ad40_every_control_acts_every_string_is_in_strings_and_nothing_is_fixed_wide() {
+        let src = include_str!("assistant.rs");
+        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        for (i, part) in code.split("button {").enumerate().skip(1) {
+            let body = braced(part);
+            assert!(body.contains("onclick"), "button {i} does nothing: {body}");
+        }
+        for (n, line) in code.lines().enumerate() {
+            let line = line.trim_start();
+            if line.starts_with("//") {
+                continue;
+            }
+            for lit in line.split('"').skip(1).step_by(2) {
+                assert!(
+                    !lit.chars().any(|c| !c.is_ascii() && c.is_alphabetic()),
+                    "line {}: \"{lit}\" belongs in strings.rs",
+                    n + 1
+                );
+            }
+        }
+        let summary = Summary {
+            blocks_added: vec!["moi".into()],
+            values_changed: vec!["a.title".into()],
+            ..Summary::default()
+        };
+        let chats = vec![
+            ChatInfo {
+                id: "a".into(),
+                name: "Một tên cuộc chat rất dài để thử cửa sổ hẹp 375 px".into(),
+                state: ChatState::Running,
+                has_draft: true,
+            },
+            ChatInfo {
+                id: "b".into(),
+                name: "b".into(),
+                state: ChatState::WaitingConfirm,
+                has_draft: false,
+            },
+        ];
+        let draft = DraftView {
+            chat: "a".into(),
+            chat_name: "a".into(),
+            workflow: "wf".into(),
+            changes: 2,
+            summary,
+            blocked: Some("lỗi".into()),
+        };
+        let card = Card {
+            id: "k".into(),
+            tool: "purge".into(),
+            summary: "Dọn".into(),
+            args: json!({}),
+            wants_secret: true,
+        };
+        let h = multi_box(
+            BoxView {
+                list_open: true,
+                error: Some("lỗi".into()),
+                undo: Some("dời khối a".into()),
+                current: Some("a".into()),
+                ..view(vec![], true, vec![])
+            },
+            MultiView {
+                chats,
+                drafts: vec![draft],
+                cards: vec![ChatCard {
+                    chat: "b".into(),
+                    chat_name: "b".into(),
+                    card,
+                }],
+            },
+        );
+        assert!(h.contains("draft-card") && h.contains("chat-stop"), "{h}");
+        // Built from parts: a whole class name here would put its rule into `app.css`.
+        let too_wide = |t: &str| {
+            let rest = t.strip_prefix("min-w-").or_else(|| t.strip_prefix("w-"));
+            rest.is_some_and(|r| r.starts_with('[') || r.parse::<u32>().is_ok_and(|n| n >= 64))
+        };
+        for token in h.split(['"', ' ']) {
+            assert!(!too_wide(token), "{token} is wider than a 375 px window");
+        }
+        for width in h.split("width:").skip(1) {
+            let value = width.split([';', '"']).next().unwrap_or_default();
+            assert!(value.contains("100vw"), "width{value} ignores the window");
+        }
+        assert!(
+            crate::a11y::unnamed_controls(&h).is_empty(),
+            "{:?}",
+            crate::a11y::unnamed_controls(&h)
+        );
     }
 }

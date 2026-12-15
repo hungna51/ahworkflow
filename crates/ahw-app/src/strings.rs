@@ -43,6 +43,21 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("assistant.state_timeout", "Hết giờ chờ, coi như từ chối"),
     ("assistant.state_asked", "Đang chờ bạn"),
     ("assistant.undo", "Hoàn tác: {what}"),
+    ("assistant.edit_add_block", "thêm khối {kind}"),
+    ("assistant.edit_remove_block", "xóa khối {block}"),
+    ("assistant.edit_move_block", "dời khối {block}"),
+    ("assistant.edit_rename_block", "đổi tên khối {block}"),
+    ("assistant.edit_connect", "nối {from} đến {to}"),
+    ("assistant.edit_disconnect", "ngắt {from} khỏi {to}"),
+    (
+        "assistant.edit_set_block_config",
+        "sửa cấu hình khối {block}",
+    ),
+    (
+        "assistant.edit_assign_model",
+        "gán model {model} cho khối {block}",
+    ),
+    ("assistant.no_workflow", "không có workflow `{workflow}`"),
     (
         "assistant.no_model",
         "Chưa chọn model cho Trợ lý. Vào Cài đặt, trang Trợ lý AI.",
