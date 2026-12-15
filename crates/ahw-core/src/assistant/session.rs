@@ -1,0 +1,385 @@
+//! The chat log: `assistant/sessions/<id>/events.jsonl`, append-only, the source of truth
+//! (plan.md H6). The history sent to the model is derived from it by [`replay`].
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::Redactor;
+use crate::ai::provider::{Message, ToolCall};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SessionEvent {
+    User {
+        text: String,
+    },
+    /// The screen context of one turn; replayed for display, never sent again.
+    Context {
+        workflow: String,
+        selected: String,
+        failing: Vec<String>,
+    },
+    Assistant {
+        text: String,
+        tokens_in: u64,
+        tokens_out: u64,
+        cost: f64,
+    },
+    ToolCall {
+        id: String,
+        tool: String,
+        args: Value,
+        level: String,
+    },
+    /// A confirmation card: `state` is `asked`, `approved`, `denied` or `timeout`.
+    Confirm {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+        state: String,
+    },
+    ToolResult {
+        id: String,
+        ok: bool,
+        summary: String,
+    },
+    Error {
+        text: String,
+    },
+    /// The user pressed Stop.
+    Cancelled,
+    /// The chat up to event number `upto` (from 0, counting every line) in words, written
+    /// when the chat grew long (G5d2 plan.md J10). The lines before it stay in the file.
+    Summary {
+        upto: usize,
+        text: String,
+        tokens_in: u64,
+        tokens_out: u64,
+        cost: f64,
+    },
+    /// A line for the person reading the chat; never sent to the model.
+    SystemNote {
+        text: String,
+    },
+}
+
+/// One line of the file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Line {
+    pub time_ms: u64,
+    #[serde(flatten)]
+    pub event: SessionEvent,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    #[error("cannot read or write {path}: {source}")]
+    Io { path: PathBuf, source: io::Error },
+    #[error("{path} line {line} is not a chat event: {source}")]
+    Parse {
+        path: PathBuf,
+        line: usize,
+        source: serde_json::Error,
+    },
+    #[error("no chat `{0}`")]
+    NotFound(String),
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// One chat. Several handles on the same directory append to the same file.
+#[derive(Clone)]
+pub struct SessionLog {
+    dir: PathBuf,
+    redactor: Option<Arc<Redactor>>,
+}
+
+impl SessionLog {
+    pub fn open(dir: impl Into<PathBuf>) -> Result<Self, SessionError> {
+        let dir = dir.into();
+        fs::create_dir_all(&dir).map_err(|source| SessionError::Io {
+            path: dir.clone(),
+            source,
+        })?;
+        Ok(Self {
+            dir,
+            redactor: None,
+        })
+    }
+
+    /// Every string written from now on passes through `redactor` (plan.md H8).
+    pub fn with_redactor(mut self, redactor: Arc<Redactor>) -> Self {
+        self.redactor = Some(redactor);
+        self
+    }
+
+    pub fn id(&self) -> &str {
+        self.dir.file_name().and_then(|n| n.to_str()).unwrap_or("")
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn file(&self) -> PathBuf {
+        self.dir.join("events.jsonl")
+    }
+
+    pub fn append(&self, event: &SessionEvent) -> Result<(), SessionError> {
+        let mut value = serde_json::to_value(Line {
+            time_ms: now_ms(),
+            event: event.clone(),
+        })
+        .expect("event serializes");
+        if let Some(r) = &self.redactor {
+            mask(&mut value, r);
+        }
+        let mut line = value.to_string();
+        line.push('\n');
+        let path = self.file();
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .and_then(|mut f| f.write_all(line.as_bytes()))
+            .map_err(|source| SessionError::Io { path, source })
+    }
+
+    /// Every line; a missing file is an empty chat.
+    pub fn events(&self) -> Result<Vec<Line>, SessionError> {
+        let path = self.file();
+        let text = match fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(source) => return Err(SessionError::Io { path, source }),
+        };
+        text.lines()
+            .enumerate()
+            .map(|(n, l)| {
+                serde_json::from_str(l).map_err(|source| SessionError::Parse {
+                    path: path.clone(),
+                    line: n + 1,
+                    source,
+                })
+            })
+            .collect()
+    }
+
+    /// The newest summary and the messages after it, derived from the file.
+    pub fn compacted(&self) -> Result<(Option<String>, Vec<Message>), SessionError> {
+        let events: Vec<SessionEvent> = self.events()?.into_iter().map(|l| l.event).collect();
+        Ok(replay_compacted(&events))
+    }
+
+    /// The history to send the model, derived from the file.
+    pub fn history(&self) -> Result<Vec<Message>, SessionError> {
+        let events: Vec<SessionEvent> = self.events()?.into_iter().map(|l| l.event).collect();
+        Ok(replay(&events))
+    }
+}
+
+fn mask(value: &mut Value, r: &Redactor) {
+    match value {
+        Value::String(s) => *s = r.redact(s),
+        Value::Array(a) => a.iter_mut().for_each(|v| mask(v, r)),
+        Value::Object(o) => o.values_mut().for_each(|v| mask(v, r)),
+        _ => {}
+    }
+}
+
+/// The messages a chat's events stand for. `Context`, `Confirm`, `Error` and `Cancelled`
+/// are for display and are not sent again.
+pub fn replay(events: &[SessionEvent]) -> Vec<Message> {
+    let mut out: Vec<Message> = Vec::new();
+    for e in events {
+        match e {
+            SessionEvent::User { text } => out.push(Message::User(text.clone())),
+            SessionEvent::Assistant { text, .. } => out.push(Message::Assistant {
+                text: text.clone(),
+                tool_calls: Vec::new(),
+            }),
+            SessionEvent::ToolCall { id, tool, args, .. } => {
+                let call = ToolCall {
+                    id: id.clone(),
+                    name: tool.clone(),
+                    input: args.clone(),
+                };
+                match out.last_mut() {
+                    Some(Message::Assistant { tool_calls, .. }) => tool_calls.push(call),
+                    _ => out.push(Message::Assistant {
+                        text: String::new(),
+                        tool_calls: vec![call],
+                    }),
+                }
+            }
+            SessionEvent::ToolResult { id, summary, .. } => out.push(Message::Tool {
+                id: id.clone(),
+                content: summary.clone(),
+            }),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The newest summary, and the messages of the events after the last one it covers. Without
+/// a summary this is [`replay`] of every event.
+pub fn replay_compacted(events: &[SessionEvent]) -> (Option<String>, Vec<Message>) {
+    let last = events.iter().enumerate().rev().find_map(|(i, e)| match e {
+        SessionEvent::Summary { upto, text, .. } => Some((i, *upto, text.clone())),
+        _ => None,
+    });
+    match last {
+        Some((_, upto, text)) => (Some(text), replay(events.get(upto + 1..).unwrap_or(&[]))),
+        None => (None, replay(events)),
+    }
+}
+
+/// A chat in the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionInfo {
+    pub id: String,
+    /// The first message, cut to 60 characters.
+    pub title: String,
+    pub time_ms: u64,
+}
+
+/// The chats under `<data>/assistant/sessions/`.
+pub struct Sessions {
+    root: PathBuf,
+    redactor: Option<Arc<Redactor>>,
+}
+
+impl Sessions {
+    pub fn new(data_dir: &Path) -> Self {
+        Self {
+            root: data_dir.join("assistant").join("sessions"),
+            redactor: None,
+        }
+    }
+
+    pub fn with_redactor(mut self, redactor: Arc<Redactor>) -> Self {
+        self.redactor = Some(redactor);
+        self
+    }
+
+    fn log(&self, id: &str) -> Result<SessionLog, SessionError> {
+        let log = SessionLog::open(self.root.join(id))?;
+        Ok(match &self.redactor {
+            Some(r) => log.with_redactor(Arc::clone(r)),
+            None => log,
+        })
+    }
+
+    /// "Chat mới": a new directory; ids sort by creation time.
+    pub fn create(&self) -> Result<SessionLog, SessionError> {
+        let ms = now_ms();
+        let id = (0..)
+            .map(|n| format!("{ms:013}-{n:03}"))
+            .find(|id| !self.root.join(id).exists())
+            .expect("an unused id");
+        self.log(&id)
+    }
+
+    /// An existing chat to carry on.
+    pub fn open(&self, id: &str) -> Result<SessionLog, SessionError> {
+        let plain = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        if !plain || !self.root.join(id).is_dir() {
+            return Err(SessionError::NotFound(id.to_owned()));
+        }
+        self.log(id)
+    }
+
+    /// Tokens and USD of every turn and every summary in every chat: the assistant's line of
+    /// the cost report. Each line keeps the price it was made at.
+    pub fn cost(&self) -> Result<crate::ai::cost::Cost, SessionError> {
+        let mut total = crate::ai::cost::Cost::default();
+        for (_, c) in self.cost_by_chat()? {
+            total.tokens_in += c.tokens_in;
+            total.tokens_out += c.tokens_out;
+            total.usd += c.usd;
+        }
+        Ok(total)
+    }
+
+    /// [`Self::cost`] split by chat, newest chat first.
+    pub fn cost_by_chat(&self) -> Result<Vec<(SessionInfo, crate::ai::cost::Cost)>, SessionError> {
+        self.list()?
+            .into_iter()
+            .map(|info| {
+                let mut total = crate::ai::cost::Cost::default();
+                for line in self.open(&info.id)?.events()? {
+                    if let SessionEvent::Assistant {
+                        tokens_in,
+                        tokens_out,
+                        cost,
+                        ..
+                    }
+                    | SessionEvent::Summary {
+                        tokens_in,
+                        tokens_out,
+                        cost,
+                        ..
+                    } = line.event
+                    {
+                        total.tokens_in += tokens_in;
+                        total.tokens_out += tokens_out;
+                        total.usd += cost;
+                    }
+                }
+                Ok((info, total))
+            })
+            .collect()
+    }
+
+    /// Newest first.
+    pub fn list(&self) -> Result<Vec<SessionInfo>, SessionError> {
+        let entries = match fs::read_dir(&self.root) {
+            Ok(e) => e,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(source) => {
+                return Err(SessionError::Io {
+                    path: self.root.clone(),
+                    source,
+                });
+            }
+        };
+        let mut ids: Vec<String> = entries
+            .filter_map(Result::ok)
+            .filter(|e| e.path().is_dir())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        ids.sort_by(|a, b| b.cmp(a));
+        ids.into_iter()
+            .map(|id| {
+                let title = self
+                    .open(&id)?
+                    .events()?
+                    .into_iter()
+                    .find_map(|l| match l.event {
+                        SessionEvent::User { text } => Some(text.chars().take(60).collect()),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                let time_ms = id
+                    .split('-')
+                    .next()
+                    .and_then(|t| t.parse().ok())
+                    .unwrap_or(0);
+                Ok(SessionInfo { id, title, time_ms })
+            })
+            .collect()
+    }
+}

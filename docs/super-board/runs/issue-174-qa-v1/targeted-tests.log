@@ -1,0 +1,34 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.70s
+     Running unittests src\main.rs (target\debug\build\ahw-app/3a9effabb0691957\out\ahw_app-3a9effabb0691957.exe)
+
+running 27 tests
+test canvas::draw::tests::v20_03_block_places_are_position_times_zoom_plus_pan ... ok
+test canvas::draw::tests::v20_01_each_block_is_a_named_element_and_each_wire_a_path ... ok
+test canvas::draw::tests::v20_02_ports_carry_their_type_and_colour_follows_the_type ... ok
+test canvas::draw::tests::qa_v23_a_canvas_locked_elsewhere_refuses_every_wire_edit ... ok
+test canvas::draw::tests::v23_04_a_release_away_from_any_port_cancels ... ok
+test canvas::draw::tests::v24_01_tab_walks_the_blocks_in_reading_order ... ok
+test canvas::draw::tests::v20_04_the_grid_shows_or_hides_with_the_setting ... ok
+test canvas::draw::tests::qa_v23_01_dropping_the_same_wire_again_adds_no_second_wire ... ok
+test canvas::draw::tests::qa_v23_03_a_wire_from_a_block_back_into_itself_is_a_loop_naming_that_block ... ok
+test canvas::draw::tests::v23_03_a_drop_that_makes_a_loop_names_the_blocks_and_does_not_connect ... ok
+test canvas::draw::tests::w09_an_input_is_a_14_square_and_an_output_a_round_dot_on_the_block_edge ... ok
+test canvas::geometry::tests::w01_a_free_wire_is_square_and_runs_14_out_of_the_output_and_14_into_the_input ... ok
+test canvas::draw::tests::w08_each_wire_has_one_turning_arrow_with_its_number_and_no_delete_button ... ok
+test canvas::geometry::tests::w02_a_wire_goes_round_the_blocks_between_its_ends ... ok
+test canvas::geometry::tests::w03_a_second_wire_keeps_off_the_lanes_of_the_first ... ok
+test canvas::draw::tests::w07_a_wire_from_a_switched_off_block_is_dashed_and_faint_a_chosen_one_is_thick ... ok
+test canvas::geometry::tests::w05_rounded_corners_pass_every_corner_and_never_break_on_short_pieces ... ok
+test canvas::geometry::tests::w04_a_wire_with_no_way_still_gets_a_path ... ok
+test canvas::draw::tests::w06_wires_take_the_flow_colours_in_turn_unless_they_have_their_own ... ok
+test canvas::draw::tests::v23_02_inputs_the_type_cannot_feed_are_dimmed_and_a_drop_there_says_why ... ok
+test canvas::draw::tests::v24_03_enter_starts_at_an_output_steps_through_valid_inputs_and_connects ... ok
+test canvas::draw::tests::v23_01_a_wire_follows_the_pointer_and_a_drop_on_a_valid_input_connects ... ok
+test canvas::draw::tests::v24_04_delete_removes_the_chosen_wire_or_block_like_the_mouse ... ok
+test canvas::draw::tests::v23_05_a_chosen_wire_can_be_disconnected_or_given_a_palette_colour ... ok
+test canvas::draw::tests::v24_02_arrows_move_10px_or_50px_with_shift_one_command_per_press ... ok
+test canvas::draw::tests::v20_05_one_hundred_blocks_and_two_hundred_wires_in_one_go ... ok
+test canvas::draw::tests::w10_the_press_area_follows_the_route_and_200_wires_draw_in_time ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 177 filtered out; finished in 0.08s
+

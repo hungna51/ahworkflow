@@ -12,6 +12,14 @@ use crate::types::PortTypes;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Workflow {
     pub schema_version: u32,
+    /// Display name; empty means "use the folder name".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Bumped by every edit; 0 for a workflow never edited by the app.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub revision: u64,
     pub blocks: Vec<Block>,
     #[serde(default)]
     pub wires: Vec<Wire>,
@@ -21,6 +29,11 @@ pub struct Workflow {
 pub struct Block {
     pub id: String,
     pub kind: String,
+    /// Display title; empty means "use the block type's label".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
     #[serde(default)]
     pub position: Position,
     #[serde(default)]
@@ -56,6 +69,13 @@ pub struct Port {
 pub struct Wire {
     pub from: String,
     pub to: String,
+    /// Display colour; empty means "default".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub color: String,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Wire {
@@ -130,20 +150,33 @@ impl Workflow {
     /// Checks block ids, `if` expressions, wire endpoints, wire types and
     /// that the graph is a DAG.
     pub fn validate(&self, types: &PortTypes) -> Result<(), ModelError> {
-        let mut by_id = HashMap::new();
-        for (i, b) in self.blocks.iter().enumerate() {
-            if by_id.insert(b.id.as_str(), i).is_some() {
+        let mut ids = std::collections::HashSet::new();
+        for b in &self.blocks {
+            if !ids.insert(b.id.as_str()) {
                 return Err(ModelError::DuplicateBlock(b.id.clone()));
             }
-            if b.kind == "if" {
-                let expr = b.config.get("expr").unwrap_or(&serde_json::Value::Null);
+            // `"expr": null` or `""` is the placeholder of a block not
+            // configured yet: it opens, and the engine names the key when a
+            // job reaches it. A missing `expr` key is still refused (T11).
+            let expr = b.config.get("expr");
+            let placeholder = expr.is_some_and(|e| e.is_null() || e.as_str() == Some(""));
+            if b.kind == "if" && !placeholder {
+                let expr = expr.unwrap_or(&serde_json::Value::Null);
                 crate::registry::compile_expr(expr).map_err(|message| ModelError::BadExpr {
                     block: b.id.clone(),
                     message,
                 })?;
             }
         }
+        self.check_wires(types)
+    }
 
+    /// The wire part of [`Self::validate`]: endpoints, wire types, no cycle.
+    /// Block ids must be unique.
+    pub fn check_wires(&self, types: &PortTypes) -> Result<(), ModelError> {
+        let by_id: HashMap<&str, usize> = (self.blocks.iter().enumerate())
+            .map(|(i, b)| (b.id.as_str(), i))
+            .collect();
         let mut next: Vec<Vec<usize>> = vec![Vec::new(); self.blocks.len()];
         for w in &self.wires {
             let (fb, from) = self.endpoint(w, &w.from, &by_id, false)?;

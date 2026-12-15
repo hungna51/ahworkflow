@@ -1,0 +1,7 @@
+QA issue #84 v2, PR #140 head 203237c, Windows 11, debug build, isolated USERPROFILE
+Checks: cargo fmt --all --check = 0; cargo clippy --workspace --all-targets -- -D warnings = 0; cargo test --workspace = 0 (fmt.log, clippy.log, test.log)
+Diff vs staging: only crates/ahw-app/src/status.rs (log line key = dropped + index; in-flight drops jobs with a Finished event)
+V28-01, 02, 04, 05: code paths unchanged by this PR; v1 real-app evidence (c8e4350) stands; status tests green
+V28-03: unit test v28_03 asserts dropped = 2 after 2 lines cut; anchor-probe.html in Chromium 156: removing 2 top nodes + appending 2 keeps the first visible line (scrollTop 3000 -> 2972), v1-style text shift moves it 2 lines (anchor-result.json)
+In-flight fix: unit test a_finished_job_is_not_counted_in_flight_while_the_engine_clears_it; engine emits Finished (engine.rs:500) before clearing in-flight
+Not done: click-through in the real window. Seed ready (1-chain, 520 jobs), app ran, UI Automation reached the toolbar, but canvas blocks expose no invoke/focus, so selecting block src needs a mouse click; computer-use approval could not be given during this run (user on Remote Control)

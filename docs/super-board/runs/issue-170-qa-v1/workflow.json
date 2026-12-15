@@ -1,0 +1,13 @@
+{ "schema_version": 1,
+  "name": "mau",
+  "blocks": [
+    {"id": "src", "kind": "manual_input", "title": "Nhập bản vẽ khách", "description": "Kéo thả file PDF hoặc DXF vào đây", "position": {"x": 20, "y": 20}, "outputs": [{"name": "text", "type": "json"}, {"name": "file", "type": "file"}]},
+    {"id": "run", "kind": "process", "title": "Chạy công cụ đọc bản vẽ có tên rất dài để thử cắt chữ", "description": "Mô tả dài để xem chữ bị cắt bằng dấu ba chấm theo bề rộng khối", "position": {"x": 290, "y": 20}, "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "out", "type": "json"}], "config": {"command": "echo"}},
+    {"id": "c", "kind": "if", "title": "Kiểm tra kết quả", "position": {"x": 290, "y": 200}, "config": {"expr": "data.ok"}, "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "true", "type": "json"}, {"name": "false", "type": "json"}]},
+    {"id": "out", "kind": "write_files", "title": "Ghi file kết quả", "description": "Lưu vào thư mục đơn", "position": {"x": 560, "y": 200}, "inputs": [{"name": "in", "type": "file"}], "config": {"dir": "out"}}
+  ],
+  "wires": [
+    {"from": "src.text", "to": "run.in"},
+    {"from": "run.out", "to": "c.in"}
+  ]
+}

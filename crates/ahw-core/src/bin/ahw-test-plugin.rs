@@ -5,19 +5,44 @@
 //!   request   outputs = { "request": <the whole stdin json> }
 //!   fail <n>  exit 1 on the first n runs in this working directory, then echo
 //!   hang      never return (for timeout tests)
+//!   hang_once never return the first run in this working directory, then echo
+//!   sleep <s> wait <s> seconds, then echo
 //!   garbage   print text that is not json
+//!   exit <n>  print a note on stderr and exit with code <n>
+//!   noise <n> write <n> bytes on stderr, then echo
+//!   idle      sleep forever without reading stdin (a helper process)
+//!   tree      start an `idle` child (pid in `child.pid`) that shares our pipes, then hang
+//!   write     write the `file` input into a file named by the `name` input, outputs = { "result": "wrote" }
+//!   tool <m>  a G4 tool: echo | fail | write-file (see `tool`)
+//!   settings [fail]  outputs = { "settings", "reversed" }: the `AHW_SETTING_*` variables and
+//!             each value reversed; `fail` prints them on stderr and exits 1
+//!   argv ...  outputs = { "argv": <the arguments after `argv`>, "env": <$AHW_T or null> }
+//!   tab <json>      print <json> as it is (a plugin tab's reply)
+//!   tab-argv ...    a text view that shows the arguments after `tab-argv`
+//!   tab-rows <n>    a table view with n rows
+//!   tab-text <n>    a text view of n letters
+//!   cli <m>   a G4 `cli` model: stdin is plain text (see `cli`)
 
 use std::io::Read;
 use std::process::ExitCode;
 
 const ATTEMPTS_FILE: &str = ".ahw-test-plugin-attempts";
+const HUNG_FILE: &str = ".ahw-test-plugin-hung";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("idle") {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(3600));
+        }
+    }
     let mut stdin = String::new();
     if let Err(e) = std::io::stdin().read_to_string(&mut stdin) {
         eprintln!("ahw-test-plugin: cannot read stdin: {e}");
         return ExitCode::FAILURE;
+    }
+    if args.first().map(String::as_str) == Some("cli") {
+        return cli(args.get(1).map(String::as_str), &stdin);
     }
     let request: serde_json::Value = match serde_json::from_str(&stdin) {
         Ok(v) => v,
@@ -27,6 +52,7 @@ fn main() -> ExitCode {
         }
     };
 
+    let hung_before = std::path::Path::new(HUNG_FILE).exists();
     match args.first().map(String::as_str).unwrap_or("echo") {
         "echo" => {}
         "request" => {
@@ -55,6 +81,105 @@ fn main() -> ExitCode {
         "hang" => loop {
             std::thread::sleep(std::time::Duration::from_secs(3600));
         },
+        "hang_once" => {
+            if !hung_before {
+                let _ = std::fs::write(HUNG_FILE, "");
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(3600));
+                }
+            }
+        }
+        "sleep" => {
+            let secs: f64 = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(1.0);
+            std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+        }
+        "tree" => {
+            let mut child = std::process::Command::new(std::env::current_exe().expect("own path"))
+                .arg("idle")
+                .spawn()
+                .expect("start child");
+            let _ = std::fs::write("child.pid", child.id().to_string());
+            // Blocks for good, like the real tool a cancel or timeout must stop.
+            let _ = child.wait();
+            return ExitCode::SUCCESS;
+        }
+        "exit" => {
+            let code: u8 = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(1);
+            eprintln!("ahw-test-plugin: exiting with {code}");
+            return ExitCode::from(code);
+        }
+        "noise" => {
+            let n: usize = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(0);
+            let _ = std::io::Write::write_all(&mut std::io::stderr(), &vec![b'x'; n]);
+        }
+        "tab" => {
+            println!("{}", args.get(1).map_or("", String::as_str));
+            return ExitCode::SUCCESS;
+        }
+        "tab-argv" => {
+            println!(
+                "{}",
+                serde_json::json!({ "view": "text", "text": args[1..].join(" ") })
+            );
+            return ExitCode::SUCCESS;
+        }
+        "tab-rows" => {
+            let n: usize = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(0);
+            let rows: Vec<_> = (0..n).map(|i| vec![i.to_string()]).collect();
+            println!(
+                "{}",
+                serde_json::json!({ "view": "table", "columns": ["n"], "rows": rows })
+            );
+            return ExitCode::SUCCESS;
+        }
+        "tab-text" => {
+            let n: usize = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(0);
+            println!(
+                "{}",
+                serde_json::json!({ "view": "text", "text": "a".repeat(n) })
+            );
+            return ExitCode::SUCCESS;
+        }
+        "settings" => {
+            if args.get(1).map(String::as_str) == Some("fail") {
+                for (k, v) in settings() {
+                    eprintln!("{k}={v}");
+                }
+                return ExitCode::FAILURE;
+            }
+            let reversed: serde_json::Map<_, _> = settings()
+                .map(|(k, v)| (k, v.chars().rev().collect::<String>().into()))
+                .collect();
+            let settings: serde_json::Map<_, _> = settings().map(|(k, v)| (k, v.into())).collect();
+            println!(
+                "{}",
+                serde_json::json!({ "outputs": { "settings": settings, "reversed": reversed } })
+            );
+            return ExitCode::SUCCESS;
+        }
+        "argv" => {
+            let env = std::env::var("AHW_T").ok();
+            println!(
+                "{}",
+                serde_json::json!({ "outputs": { "argv": &args[1..], "env": env } })
+            );
+            return ExitCode::SUCCESS;
+        }
+        "write" => {
+            let input = |k: &str| request["inputs"][k].as_str().unwrap_or_default().to_owned();
+            if let Err(e) = std::fs::write(input("name"), input("file")) {
+                eprintln!("ahw-test-plugin: cannot write: {e}");
+                return ExitCode::FAILURE;
+            }
+            println!(
+                "{}",
+                serde_json::json!({ "outputs": { "result": "wrote" } })
+            );
+            return ExitCode::SUCCESS;
+        }
+        // Tool protocol (G4 plan.md §7): stdin = the arguments the model sent,
+        // stdout = `{ "result": .. }` or `{ "error": .. }`.
+        "tool" => return tool(args.get(1).map(String::as_str), &request),
         "garbage" => {
             println!("this is not json");
             return ExitCode::SUCCESS;
@@ -70,5 +195,76 @@ fn main() -> ExitCode {
         .cloned()
         .unwrap_or_else(|| serde_json::json!({}));
     println!("{}", serde_json::json!({ "outputs": outputs }));
+    ExitCode::SUCCESS
+}
+
+/// A fake CLI agent; the reply echoes the prompt. `usage`: JSON shaped like
+/// `claude -p --output-format json` (`result`, `usage`). `plain`: the prompt as
+/// plain text. `fail`: stderr note, exit 1. `hang`: never return. `tree`: start
+/// an `idle` child (pid in `child.pid`), then block on it.
+fn cli(mode: Option<&str>, prompt: &str) -> ExitCode {
+    match mode.unwrap_or("plain") {
+        "usage" => println!(
+            "{}",
+            serde_json::json!({ "type": "result", "result": prompt,
+                "usage": { "input_tokens": 11, "output_tokens": 7 } })
+        ),
+        "plain" => print!("{prompt}"),
+        "fail" => {
+            eprintln!("ahw-test-plugin: planned cli failure");
+            return ExitCode::FAILURE;
+        }
+        "hang" => loop {
+            std::thread::sleep(std::time::Duration::from_secs(3600));
+        },
+        "tree" => {
+            let mut child = std::process::Command::new(std::env::current_exe().expect("own path"))
+                .arg("idle")
+                .spawn()
+                .expect("start child");
+            let _ = std::fs::write("child.pid", child.id().to_string());
+            let _ = child.wait();
+        }
+        other => {
+            eprintln!("ahw-test-plugin: unknown cli mode `{other}`");
+            return ExitCode::FAILURE;
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// The `AHW_SETTING_*` variables this process got (G5b P4).
+fn settings() -> impl Iterator<Item = (String, String)> {
+    std::env::vars().filter(|(k, _)| k.starts_with("AHW_SETTING_"))
+}
+
+/// `tool echo`: result = the arguments. `tool fail`: an error object and exit 1.
+/// `tool write-file`: write `content` to `path` (relative to the working dir).
+fn tool(mode: Option<&str>, args: &serde_json::Value) -> ExitCode {
+    match mode.unwrap_or("echo") {
+        "echo" => println!("{}", serde_json::json!({ "result": args })),
+        "fail" => {
+            println!("{}", serde_json::json!({ "error": "planned tool failure" }));
+            eprintln!("ahw-test-plugin: planned tool failure");
+            return ExitCode::FAILURE;
+        }
+        "write-file" => {
+            let path = args.get("path").and_then(|v| v.as_str());
+            let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
+            let Some(path) = path else {
+                println!("{}", serde_json::json!({ "error": "missing `path`" }));
+                return ExitCode::FAILURE;
+            };
+            if let Err(e) = std::fs::write(path, content) {
+                println!("{}", serde_json::json!({ "error": e.to_string() }));
+                return ExitCode::FAILURE;
+            }
+            println!("{}", serde_json::json!({ "result": { "written": path } }));
+        }
+        other => {
+            eprintln!("ahw-test-plugin: unknown tool mode `{other}`");
+            return ExitCode::FAILURE;
+        }
+    }
     ExitCode::SUCCESS
 }

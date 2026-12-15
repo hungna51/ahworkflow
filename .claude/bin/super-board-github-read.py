@@ -35,7 +35,8 @@ class GitHubErrors(ValueError):
 # Valid read per --kind, quoted back when a payload fails its shape.
 FORMS = {
     'issue': 'issue view <N> --json number,title,body',
-    'comments': 'api repos/{owner}/{repo}/issues/<N>/comments --paginate --slurp',
+    'comments': 'api repos/{owner}/{repo}/issues/<N>/comments --paginate --slurp '
+                '(PR review comments: .../pulls/<N>/comments; filter the output afterwards, never --jq with --slurp)',
     'json': '<gh args> (JSON output; no --jq that prints a plain string)',
     'head': 'pr view <N> --json headRefName,headRefOid --jq \'"\\(.headRefName) \\(.headRefOid)"\'',
     'body': 'pr view <N> --json body,headRefOid',
@@ -50,7 +51,7 @@ def halt_path():
     if override:
         return Path(override)
     result = subprocess.run(['git', 'rev-parse', '--git-common-dir'], capture_output=True,
-                            text=True, timeout=5, cwd=os.environ.get('SB_REPO_PATH'))
+                            text=True, encoding='utf-8', errors='replace', timeout=5, cwd=os.environ.get('SB_REPO_PATH'))
     cwd = Path(os.environ.get('SB_REPO_PATH') or Path.cwd())
     common = Path(result.stdout.strip())
     root = (cwd / common).resolve().parent if result.returncode == 0 else cwd
@@ -281,7 +282,10 @@ def read(args, kind='json', meta=None, recovering=False):
         if not recovering:
             check_halt()
         try:
-            result = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=30)
+            result = subprocess.run(['gh', *args], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
+            # `gh pr checks` exits 8 while CI is still running: pending, not failed. Keep the list it printed.
+            if result.returncode == 8 and args[:2] == ['pr', 'checks']:
+                return result.stdout, None
             diagnostic = result.stderr
             if result.returncode:
                 diagnostic += result.stdout
@@ -293,9 +297,21 @@ def read(args, kind='json', meta=None, recovering=False):
                     pass
             # A flag/field gh itself refuses is the caller's malformed read, not an outage: fail this call only.
             if (result.returncode and kind in FORMS and not os.environ.get('SB_GITHUB_READ_STRICT')
-                    and re.search(r'Unknown JSON field|unknown flag|unknown shorthand flag|unknown command', result.stderr, re.I)):
+                    and re.search(r'Unknown JSON field|unknown flag|unknown shorthand flag|unknown command|'
+                                  r'option is not supported with|cannot be used (?:together )?with|mutually exclusive|'
+                                  r'required flag|invalid argument|required when not running interactively|'
+                                  r'accepts \d+ arg|requires (?:at least|exactly) \d+ arg', result.stderr, re.I)):
                 raise ValueError(f'gh rejected the arguments ({' '.join(result.stderr.split())[:600]}); this call failed, '
                                  f'the run continues. Valid form: --kind {kind} -- {FORMS[kind]}')
+            # A REST endpoint GitHub does not know (a lane guessing `contents/<dir>?ref=main` for code that lives on
+            # staging, or `repos/<o>/<r>/search/code`) is the caller's wrong guess, not an outage: fail this call only.
+            # `issue view`, `pr view` and GraphQL 404s mean the repo is unreachable and still halt.
+            if (result.returncode and kind in FORMS and not os.environ.get('SB_GITHUB_READ_STRICT')
+                    and re.search(r'HTTP 404', result.stderr) and args[:1] == ['api'] and 'graphql' not in args):
+                raise ValueError(f"gh got 404 for {' '.join(args)[:300]}: that endpoint or path does not exist; this call "
+                                 f'failed, the run continues. Valid form: --kind {kind} -- {FORMS[kind]} '
+                                 f'(read repository files with `git show origin/<branch>:<path>` or from your worktree; '
+                                 f'search code with `git grep`)')
             if permanent_error(diagnostic):
                 halt('GitHub rejected a required read (query, authentication, or permission error); fix it before restarting', attempt, operation)
             if result.returncode:
@@ -322,7 +338,14 @@ def read(args, kind='json', meta=None, recovering=False):
     halt(f'{last}; stopped after 3 failed attempts', 3, operation)
 
 
+def utf8_streams():
+    # gh speaks UTF-8; the machine code page (cp932 on a Japanese Windows) cannot carry Vietnamese text.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding='utf-8', errors='replace')
+
+
 def main():
+    utf8_streams()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--kind', choices=('json','scalar','issue-number','head','state','diff','metadata','items','issues','quota','projects','project','fields','status-field','permission','comments','approval','merge-state','body','dedupe','prs-open','prs-merged','issues-closed','issue','object','array'))
     parser.add_argument('--meta')

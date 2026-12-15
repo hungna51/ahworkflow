@@ -1,0 +1,19 @@
+//! The floating assistant's base (G5d1 D1): its settings, the key redactor and the chat
+//! log. The agent loop and the tools come in later cards. See
+//! `docs/specs/G5-khung-plugin-tro-ly/g5d1-plan.md`.
+
+pub mod agent;
+pub mod compact;
+pub mod confirm;
+pub mod draft;
+pub mod hub;
+pub mod merge;
+pub mod pool;
+pub mod prompt;
+mod redact;
+pub mod session;
+mod settings;
+pub mod tools;
+
+pub use redact::Redactor;
+pub use settings::{ALWAYS_ASK, AssistantSettings, Level, SettingsError};

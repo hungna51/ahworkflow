@@ -1,0 +1,5 @@
+     Running tests\v8_job_revision_qa.rs (target\debug\build\ahw-core/704f09796aac3333\out\v8_job_revision_qa-704f09796aac3333.exe)
+running 2 tests
+test v8_qa_02_a_job_missing_its_revision_snapshot_fails_loudly ... ok
+test v8_qa_01_split_children_and_gather_keep_the_parent_revision ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s

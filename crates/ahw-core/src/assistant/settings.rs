@@ -1,0 +1,111 @@
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::store::write_atomic;
+
+/// Tools that always ask first; their level cannot be lowered (plan.md H4). Tools of a
+/// plugin that declares `irreversible` are checked where the tool table is built (D2).
+pub const ALWAYS_ASK: &[&str] = &[
+    "purge",
+    "delete_workflow",
+    "delete_workspace",
+    "install_plugin",
+    "remove_plugin",
+    "set_key",
+    "delete_key",
+];
+
+/// How much a tool may do without asking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    Read,
+    Direct,
+    Undoable,
+    Ask,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    #[error("cannot read or write {path}: {source}")]
+    Io { path: PathBuf, source: io::Error },
+    #[error("{path} is not valid: {source}")]
+    Parse {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+    #[error("công cụ `{0}` luôn hỏi trước, không hạ mức được")]
+    AlwaysAsk(String),
+}
+
+/// `assistant/settings.json` in the data directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AssistantSettings {
+    /// A model id of the G4 list; `None` until the user picks one.
+    pub model: Option<String>,
+    /// `vi`, or `user` to answer in the language the user writes.
+    pub language: String,
+    pub bubble: bool,
+    /// Where the user dragged the bubble to (pixels from the window's top left); `None`: the
+    /// default corner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bubble_pos: Option<(i32, i32)>,
+    pub max_steps: u32,
+    pub skills: Vec<String>,
+    /// Levels the user changed, by tool name.
+    pub levels: BTreeMap<String, Level>,
+}
+
+impl Default for AssistantSettings {
+    fn default() -> Self {
+        Self {
+            model: None,
+            language: "vi".into(),
+            bubble: true,
+            bubble_pos: None,
+            max_steps: 15,
+            skills: Vec::new(),
+            levels: BTreeMap::new(),
+        }
+    }
+}
+
+fn path(data_dir: &Path) -> PathBuf {
+    data_dir.join("assistant").join("settings.json")
+}
+
+impl AssistantSettings {
+    /// The defaults when the file does not exist.
+    pub fn load(data_dir: &Path) -> Result<Self, SettingsError> {
+        let path = path(data_dir);
+        match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|source| SettingsError::Parse { path, source }),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(source) => Err(SettingsError::Io { path, source }),
+        }
+    }
+
+    pub fn save(&self, data_dir: &Path) -> Result<(), SettingsError> {
+        let path = path(data_dir);
+        let bytes = serde_json::to_vec_pretty(self).expect("settings serialize");
+        std::fs::create_dir_all(path.parent().expect("has a parent"))
+            .and_then(|()| write_atomic(&path, &bytes))
+            .map_err(|source| SettingsError::Io { path, source })
+    }
+
+    /// Saves one tool's level. An always-ask tool stays at `Ask`; otherwise the file is
+    /// not touched.
+    pub fn set_level(data_dir: &Path, tool: &str, level: Level) -> Result<(), SettingsError> {
+        if level != Level::Ask && ALWAYS_ASK.contains(&tool) {
+            return Err(SettingsError::AlwaysAsk(tool.to_owned()));
+        }
+        let mut s = Self::load(data_dir)?;
+        s.levels.insert(tool.to_owned(), level);
+        s.save(data_dir)
+    }
+}

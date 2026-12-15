@@ -1,0 +1,14 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.87s
+     Running tests\v12_settings.rs (target\debug\build\ahw-core/9de02d627aa59fff\out\v12_settings-9de02d627aa59fff.exe)
+
+running 7 tests
+test v12_01_missing_file_reads_defaults ... ok
+test v12_03_broken_file_gives_defaults_and_error ... ok
+test v12_02_failed_write_keeps_old_file_and_value ... ok
+test v12_04_watchers_get_every_write ... ok
+test v12_06_window_and_tabs_round_trip ... ok
+test v12_05_view_round_trip_without_revision ... ok
+test v12_07_zoom_out_of_range_is_clamped ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+

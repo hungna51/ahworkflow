@@ -1,0 +1,50 @@
+run1 rect L=200 T=150 R=1316 B=929
+run1 settings at start: {
+  "theme": "dark",
+  "accent": "blue",
+  "grid": true,
+  "window": {
+    "x": 200,
+    "y": 150,
+    "width": 1100,
+    "height": 720
+  },
+  "open_tabs": [
+    "3-merge-branch",
+    "1-chain"
+  ]
+}
+run1 close: 
+run1 settings after close: {
+  "theme": "dark",
+  "accent": "blue",
+  "grid": true,
+  "window": {
+    "x": 200,
+    "y": 150,
+    "width": 1100,
+    "height": 720
+  },
+  "open_tabs": [
+    "3-merge-branch",
+    "1-chain"
+  ]
+}
+run2 (saved x=y=-20000) rect L=0 T=0 R=1116 B=779
+second start exited=True code=0; first alive=True; ahw-app windows=1
+run2 close: 
+run2 settings after close: {
+  "theme": "dark",
+  "accent": "blue",
+  "grid": true,
+  "window": {
+    "x": 0,
+    "y": 0,
+    "width": 1100,
+    "height": 720
+  },
+  "open_tabs": [
+    "3-merge-branch",
+    "1-chain"
+  ]
+}

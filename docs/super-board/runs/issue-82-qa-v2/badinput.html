@@ -1,0 +1,7 @@
+<!doctype html><html><body><input id="n" type="number"><pre id="out"></pre><script>
+const n=document.getElementById('n'), out=[];
+for (const t of ['1e','-','12','']) { n.value=''; n.focus(); if(t) document.execCommand('insertText', false, t);
+  const bad = (new Function("return document.getElementById(\"n\")?.validity.badInput === true;"))();
+  out.push(JSON.stringify({typed:t, value:n.value, badInput:bad})); }
+document.getElementById('out').textContent = out.join('\n');
+</script></body></html>

@@ -1,0 +1,8 @@
+QA issue #100 v3, PR #149 head 044abed, Windows 11 96 DPI, debug build, isolated USERPROFILE seeded with examples/1-chain
+cargo fmt --all --check: ok
+cargo clippy --workspace --all-targets -- -D warnings: ok
+cargo test --workspace: passed 342 failed 0
+cargo test -p ahw-app v36: 4 passed (V36-01..04)
+Real window 1000 x 640 (dark, light): Hoan tac + Lam lai on row 1, Can vua khung wraps to row 2, nothing under the palette
+Real window 1280 x 800 (dark): all three buttons on one row
+Window captured with PrintWindow (client area); no clicks driven

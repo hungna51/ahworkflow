@@ -1,0 +1,4 @@
+fmt: ok
+clippy -D warnings: ok
+cargo test --workspace: all green (100 G1 + 4 V1 + 2 QA gap tests)
+Mutation check: removing skip_serializing_if on Workflow.revision turns defaults_are_not_written_back red; restored, green.

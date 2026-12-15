@@ -1,0 +1,16 @@
+# QA v1 evidence, issue #66, head abecbf7
+command: cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+exit: 0
+
+     Running tests\v13_snapshot.rs (target\debug\build\ahw-core/fd27da9060698d86\out\v13_snapshot-fd27da9060698d86.exe)
+test v13_03_empty_workflow_has_no_jobs ... ok
+test v13_06_snapshot_reads_without_a_running_engine ... ok
+test v13_02_counts_queued_and_inflight_jobs_apart ... ok
+test v13_01_block_states_match_block_state ... ok
+test v13_05_structured_report_carries_what_ahw_job_prints ... ok
+test v13_04_log_keeps_the_newest_500_lines_and_skips_cut_ones ... ok
+test v13_03_job_list_pages_of_200_newest_first ... ok
+
+all suites:
+ok suites: 31
+failed suites: 0

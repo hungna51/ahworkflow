@@ -1,0 +1,47 @@
+
+client=1000x640
+OK   initial
+OK   sidebar: Thu gọn
+OK   sidebar: Mở rộng (bấm lại)
+OK   sidebar: Cài đặt
+OK   sidebar: Workflow
+OK   tab: chọn 2-if
+OK   tab: Tùy chọn tab 2-if
+OK   tab menu: Esc
+OK   tab: Thêm workflow (+)
+OK   add menu: Esc
+OK   tab: chọn 1-chain
+OK   canvas: Vừa khung
+OK   canvas: Phóng to
+OK   canvas: Thu nhỏ
+OK   canvas: đặt lại 100%
+OK   canvas: Vừa khung lại
+OK   canvas: Xếp gọn
+Hoàn tác enabled=True
+Làm lại enabled=False
+OK   canvas: Hoàn tác
+Hoàn tác enabled=False
+Làm lại enabled=True
+OK   canvas: Làm lại
+OK   canvas: Ẩn hoạt động
+OK   canvas: Hiện lại hoạt động
+OK   canvas: + Thêm khối
+OK   drawer: Đóng
+OK   canvas: Vừa khung sau khi đóng
+OK   block: chọn khối Gộp
+OK   inspector: tab Trạng thái
+OK   inspector: tab Thông tin
+OK   inspector: Xóa khối
+OK   canvas: Hoàn tác xóa
+Chạy luồng enabled=True
+Dừng enabled=False
+Qua 1 nhịp enabled=True
+OK   run: Chạy luồng
+Chạy luồng enabled=False
+Dừng enabled=True
+Qua 1 nhịp enabled=False
+OK   run: Dừng
+OK   run: Qua 1 nhịp
+OK   bell: Thông báo
+OK   bell: đóng bằng bấm lại
+DONE

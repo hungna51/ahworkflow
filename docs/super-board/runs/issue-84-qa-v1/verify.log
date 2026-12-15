@@ -1,0 +1,10 @@
+QA issue #84 v1, head f8b538a, Windows 11, debug build, isolated USERPROFILE
+Seed: examples/5-broken (1 job, step x2 -> c paused_error, pause after); examples/1-chain (520 jobs via `ahw trigger`)
+V28-01 c = "Tạm dừng vì lỗi" + reason; after = "Tạm dừng do bạn tắt"; src = "Đang hoạt động"
+V28-02 1-chain src: 200 jobs + "Tải thêm"; click 1 -> button stays; click 2 -> button gone; list ends at oldest job 01M94MAHCPT08VNFPVNZNC841K (= first triggered)
+V28-03 log at end + "Qua 1 nhịp": 2 new lines at end, view followed
+V28-03 log scrolled up (log full, 500 lines) + "Qua 1 nhịp": scroll bar stays, but visible text moves up 2 lines (first visible line 01M94MB0TAVDK... -> 01M94MB11MWMVVK...), because the 2 oldest lines are dropped from the top
+V28-04 "Mở thư mục" on 5-broken/src opened Explorer at ...\home\AHWorkflow\workflows\5-broken\workspaces\src (Shell.Application window list)
+V28-05 c -> after -> src: state, reason, queue head and log replaced each time
+Extra: after a step finishes at src, tab shows "519 job chờ · 1 job đang chạy"; disk state/inflight/src is empty. Engine emits Finished (engine.rs:500) before q.complete (engine.rs:502); catch_up rereads on that event.
+cargo test --workspace run 1: v9_reload_qa::qa_lowering_concurrency_applies_to_new_takes failed (1 vs 3, timing); 5 reruns of that file pass; file not touched by this PR

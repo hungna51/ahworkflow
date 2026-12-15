@@ -2,36 +2,102 @@
 //! the plugin protocol to a child process, and the `plugin.toml` loader,
 //! which registers each declared block type with that same runner.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use crate::ai::tool::ToolDef;
 use crate::context::{Context, Registration};
+use crate::plugin_settings::{PluginEnv, ProcessEnv};
 use crate::registry::{self, BlockType, DuplicateKind, Port, RunInput};
 
 /// Default `timeout_s` of a process block (spec A5: 10 minutes).
 pub const DEFAULT_TIMEOUT_S: u64 = 600;
+
+/// Process blocks running now: their workspace and the flag that kills them.
+static LIVE: Mutex<Vec<(PathBuf, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
+
+/// Takes its entry out of `LIVE` when the process block ends.
+pub(crate) struct Live(Arc<AtomicBool>);
+
+impl Live {
+    pub(crate) fn register(workspace: &Path) -> Self {
+        let kill = Arc::new(AtomicBool::new(false));
+        let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+        live.push((workspace.to_owned(), Arc::clone(&kill)));
+        Self(kill)
+    }
+
+    /// Whether [`kill_under`] was called for this workspace.
+    pub(crate) fn killed(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+        live.retain(|(_, kill)| !Arc::ptr_eq(kill, &self.0));
+    }
+}
+
+/// Kills every process block now running under `dir` (a workflow folder); each
+/// ends with an error. A block that starts afterwards is not touched, so call
+/// again until the blocks are gone.
+pub fn kill_under(dir: &Path) {
+    let live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+    for (workspace, kill) in live.iter() {
+        if workspace.starts_with(dir) {
+            kill.store(true, Ordering::Relaxed);
+        }
+    }
+}
 
 /// Runs `config.command` in the job workspace: `{ "job", "inputs" }` on
 /// stdin, `{ "outputs" }` expected on stdout. A non-zero exit, a reply that
 /// is not that json, or running past `config.timeout_s` is a block error,
 /// and the error carries the child's stderr.
 pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
+    run_process_with(input, &ProcessEnv::default())
+}
+
+/// [`run_process`] with a plugin's settings in the child's environment; each secret of
+/// `settings` reads `***` in the streams, so in the logs, the outputs and the error.
+pub(crate) fn run_process_with(
+    input: &RunInput,
+    settings: &ProcessEnv,
+) -> Result<Map<String, Value>, String> {
     let command: Vec<&str> = match input.config.get("command") {
         Some(Value::String(s)) => vec![s.as_str()],
         Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
         _ => vec![],
     };
-    let Some((program, args)) = command.split_first() else {
+    if command.is_empty() {
         return Err("process needs a `command` config (string or array of strings)".to_owned());
-    };
+    }
+    let command = command
+        .iter()
+        .map(|c| expand(c, input.inputs))
+        .collect::<Result<Vec<_>, _>>()?;
+    let (program, args) = command.split_first().expect("checked non-empty");
+    let mut envs = settings.vars.clone();
+    if let Some(Value::Object(env)) = input.config.get("env") {
+        for (k, v) in env {
+            let v = v
+                .as_str()
+                .ok_or_else(|| format!("`env.{k}` must be a string"))?;
+            envs.push((k.clone(), expand(v, input.inputs)?));
+        }
+    }
     let timeout_s = input
         .config
         .get("timeout_s")
@@ -40,55 +106,275 @@ pub fn run_process(input: &RunInput) -> Result<Map<String, Value>, String> {
     let timeout = Duration::try_from_secs_f64(timeout_s)
         .map_err(|_| format!("bad `timeout_s` {timeout_s}"))?;
 
+    let started = Instant::now();
+    let request = json!({ "job": input.job, "inputs": input.inputs }).to_string();
+    let (status, stdout, stderr) =
+        run_child(program, args, envs, input.workspace, request, timeout)?;
+    let hide = |text: String| {
+        settings
+            .secrets
+            .iter()
+            .fold(text, |t, s| crate::ai::provider::redact(&t, s))
+    };
+    let (stdout, stderr) = (hide(stdout), hide(stderr));
+    let (exit_code, mut outcome) = match &status {
+        Ok(s) => (s.code(), if s.success() { "ok" } else { "exit" }),
+        Err(m) if m.starts_with("timed out") => (None, "timeout"),
+        Err(m) if m.starts_with("stopped") => (None, "cancelled"),
+        Err(_) => (None, "error"),
+    };
+    let with_stderr = |msg: String| match stderr.trim() {
+        "" => msg,
+        err => format!("{msg}\nstderr:\n{err}"),
+    };
+    let result = status.map_err(with_stderr).and_then(|status| {
+        if !status.success() {
+            return Err(with_stderr(format!("`{program}` exited with {status}")));
+        }
+        match serde_json::from_str::<Value>(&stdout) {
+            Ok(Value::Object(mut reply)) => match reply.remove("outputs") {
+                Some(Value::Object(outputs)) => Ok(outputs),
+                _ => Err(with_stderr(format!(
+                    "`{program}` reply has no `outputs` object: {stdout}"
+                ))),
+            },
+            _ => Err(with_stderr(format!(
+                "`{program}` stdout is not a json object: {stdout}"
+            ))),
+        }
+    });
+    if outcome == "ok" && result.is_err() {
+        outcome = "bad_output";
+    }
+    let report = RunReport {
+        command: &command,
+        exit_code,
+        duration_ms: started.elapsed().as_millis() as u64,
+        outcome,
+        stdout: &stdout,
+        stderr: &stderr,
+    };
+    report.write(input.workspace);
+    result
+}
+
+/// Runs `program` in `workspace` with `stdin` fed and both streams read. A
+/// cancel of `workspace` ([`kill_under`]) or running past `timeout` kills it and
+/// its tree; that is the `Err` of the status. The outer `Err` is a failed start.
+#[allow(clippy::type_complexity)]
+pub(crate) fn run_child<K: AsRef<OsStr>, V: AsRef<OsStr>>(
+    program: &str,
+    args: &[String],
+    envs: impl IntoIterator<Item = (K, V)>,
+    workspace: &Path,
+    stdin: String,
+    timeout: Duration,
+) -> Result<(Result<ExitStatus, String>, String, String), String> {
     let mut child = Command::new(program)
         .args(args)
-        .current_dir(input.workspace)
+        .envs(envs)
+        .current_dir(workspace)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot start `{program}`: {e}"))?;
-    let request = json!({ "job": input.job, "inputs": input.inputs }).to_string();
-    let mut stdin = child.stdin.take().expect("stdin is piped");
+    bind_to_job(&child);
+    let live = Live::register(workspace);
+    let mut pipe = child.stdin.take().expect("stdin is piped");
     // Fed on a thread so a child that never reads stdin cannot block us.
-    thread::spawn(move || stdin.write_all(request.as_bytes()));
+    thread::spawn(move || pipe.write_all(stdin.as_bytes()));
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
+    let status = wait(&mut child, timeout, &live.0);
+    Ok((status, join(stdout), join(stderr)))
+}
 
-    let status = wait(&mut child, timeout);
-    // shortcut: a grandchild that inherited the pipes keeps these joins waiting
-    // after a kill; kill the process tree if plugins start spawning helpers.
-    let (stdout, stderr) = (join(stdout), join(stderr));
-    let with_stderr = |msg: String| match stderr.trim() {
-        "" => msg,
-        err => format!("{msg}\nstderr:\n{err}"),
-    };
-    let status = status.map_err(with_stderr)?;
-    if !status.success() {
-        return Err(with_stderr(format!("`{program}` exited with {status}")));
-    }
-    match serde_json::from_str::<Value>(&stdout) {
-        Ok(Value::Object(mut reply)) => match reply.remove("outputs") {
-            Some(Value::Object(outputs)) => Ok(outputs),
-            _ => Err(with_stderr(format!(
-                "`{program}` reply has no `outputs` object: {stdout}"
-            ))),
-        },
-        _ => Err(with_stderr(format!(
-            "`{program}` stdout is not a json object: {stdout}"
-        ))),
+/// File the engine reads after a run to log it; one attempt, overwritten.
+pub const REPORT_FILE: &str = "run.json";
+/// Per stream, the most that goes into the job log; the full text is in `run.log`.
+const LOG_LIMIT: usize = 1 << 20;
+
+/// What one run of a process block did (spec G3, A4 and A6).
+struct RunReport<'a> {
+    command: &'a [String],
+    exit_code: Option<i32>,
+    duration_ms: u64,
+    outcome: &'a str,
+    stdout: &'a str,
+    stderr: &'a str,
+}
+
+impl RunReport<'_> {
+    /// Appends the full streams to `run.log` and leaves `run.json` for the
+    /// engine. Best effort: a workspace that cannot be written to must not
+    /// turn a good run into a failure.
+    fn write(&self, workspace: &Path) {
+        let log = format!(
+            "$ {}\n[{}] exit {:?} in {} ms\n--- stdout ---\n{}\n--- stderr ---\n{}\n\n",
+            self.command.join(" "),
+            self.outcome,
+            self.exit_code,
+            self.duration_ms,
+            self.stdout,
+            self.stderr,
+        );
+        if let Ok(mut f) = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(workspace.join("run.log"))
+        {
+            let _ = f.write_all(log.as_bytes());
+        }
+        let (stdout, cut_out) = cut(self.stdout);
+        let (stderr, cut_err) = cut(self.stderr);
+        let json = json!({
+            "command": self.command, "exit_code": self.exit_code,
+            "duration_ms": self.duration_ms, "outcome": self.outcome,
+            "stdout": stdout, "stderr": stderr, "truncated": cut_out || cut_err,
+        });
+        let _ = fs::write(workspace.join(REPORT_FILE), json.to_string());
     }
 }
 
-/// Waits for `child`, killing it once `timeout` has passed.
-fn wait(child: &mut Child, timeout: Duration) -> Result<std::process::ExitStatus, String> {
+/// `text` as it goes into the job log: kept whole up to 1 MB, else its first and
+/// last half with a marker between; the flag says it was cut.
+fn cut(text: &str) -> (String, bool) {
+    if text.len() <= LOG_LIMIT {
+        return (text.to_owned(), false);
+    }
+    let mut head = LOG_LIMIT / 2;
+    while !text.is_char_boundary(head) {
+        head -= 1;
+    }
+    let mut tail = text.len() - LOG_LIMIT / 2;
+    while !text.is_char_boundary(tail) {
+        tail += 1;
+    }
+    let skipped = tail - head;
+    (
+        format!(
+            "{}\n... {skipped} bytes cut, see run.log ...\n{}",
+            &text[..head],
+            &text[tail..]
+        ),
+        true,
+    )
+}
+
+/// Replaces each `{{in.<port>[.<path>]}}` in `text` with that value of the job
+/// inputs: a string as it is, anything else as compact json. A path step is an
+/// object key or an array index; on a file port a number picks the n-th file
+/// (by name, from 0) of its folder. A name that does not resolve is an error,
+/// so a typo never runs the tool. The result is one argument, never a shell line.
+pub fn expand(text: &str, inputs: &Map<String, Value>) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            return Err(format!("unclosed `{{{{` in `{text}`"));
+        };
+        let name = after[..end].trim();
+        let path = name
+            .strip_prefix("in.")
+            .ok_or_else(|| format!("unknown variable `{name}` (use `in.<port>`)"))?;
+        let mut steps = path.split('.');
+        let port = steps.next().unwrap_or_default();
+        let mut value = inputs
+            .get(port)
+            .cloned()
+            .ok_or_else(|| format!("unknown variable `{name}`: no input port `{port}`"))?;
+        for step in steps {
+            value = match &value {
+                Value::Object(m) => m.get(step).cloned(),
+                Value::Array(a) => step.parse::<usize>().ok().and_then(|i| a.get(i).cloned()),
+                Value::String(dir) if Path::new(dir).is_dir() => nth_file(Path::new(dir), step),
+                _ => None,
+            }
+            .ok_or_else(|| format!("unknown variable `{name}`: nothing at `{step}`"))?;
+        }
+        match value {
+            Value::String(s) => out.push_str(&s),
+            other => out.push_str(&other.to_string()),
+        }
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// The `n`-th file (by name, from 0) directly inside `dir`, as a path string.
+fn nth_file(dir: &Path, n: &str) -> Option<Value> {
+    let mut files: Vec<PathBuf> = fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_file())
+        .collect();
+    files.sort();
+    let path = files.get(n.parse::<usize>().ok()?)?;
+    Some(Value::String(path.to_string_lossy().into_owned()))
+}
+
+/// Puts `child` in one Job Object shared by the whole process. The job kills
+/// everything in it when its last handle closes, which also happens when this
+/// process is killed, so a force-killed app leaves no tool behind. Helpers the
+/// tool starts later join the job. `shortcut:` a helper started in the instant
+/// between spawn and this call stays outside; a failure here is ignored and
+/// leaves only the `taskkill` below.
+#[cfg(windows)]
+fn bind_to_job(child: &Child) {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+    static JOB: OnceLock<Option<win32job::Job>> = OnceLock::new();
+    let job = JOB.get_or_init(|| {
+        let job = win32job::Job::create().ok()?;
+        let mut info = job.query_extended_limit_info().ok()?;
+        info.limit_kill_on_job_close();
+        job.set_extended_limit_info(&info).ok()?;
+        Some(job)
+    });
+    if let Some(job) = job {
+        let _ = job.assign_process(child.as_raw_handle() as isize);
+    }
+}
+
+#[cfg(not(windows))]
+fn bind_to_job(_: &Child) {}
+
+/// Ends `child` and the helpers it started on a cancel or timeout. On Windows
+/// `taskkill /T` walks the tree from the live parent. `shortcut:` a helper
+/// whose parent already exited is not reached, and one left after a normal
+/// exit keeps the pipes open.
+fn kill_tree(child: &mut Child) {
+    #[cfg(windows)]
+    let _ = Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &child.id().to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Waits for `child`, killing it (and its `tree`) once `timeout` has passed or `kill` is set.
+fn wait(
+    child: &mut Child,
+    timeout: Duration,
+    kill: &AtomicBool,
+) -> Result<std::process::ExitStatus, String> {
     let start = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
+            Ok(None) if kill.load(Ordering::Relaxed) => {
+                kill_tree(child);
+                return Err("stopped by the host".to_owned());
+            }
             Ok(None) if start.elapsed() >= timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_tree(child);
                 return Err(format!("timed out after {}s", timeout.as_secs_f64()));
             }
             Ok(None) => thread::sleep(Duration::from_millis(20)),
@@ -125,13 +411,114 @@ pub enum PluginError {
     },
     #[error(transparent)]
     Duplicate(#[from] DuplicateKind),
+    /// A `[[tool]]` the registry refused (G4).
+    #[error("{0}")]
+    Tool(String),
+    /// A manifest that parses but cannot be used (a `[[setting]]` or `[[tab]]` mistake).
+    #[error("{path}: {message}")]
+    Invalid { path: PathBuf, message: String },
+}
+
+/// What a plugin declares besides its blocks and tools.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginInfo {
+    /// The folder name under `plugins/`.
+    pub id: String,
+    /// `[plugin].title`, or the folder name when there is none.
+    pub title: String,
+    pub version: String,
+    pub description: String,
+    /// Kinds of the `[[block]]` tables and names of the `[[tool]]` tables.
+    pub blocks: Vec<String>,
+    pub tools: Vec<String>,
+    pub settings: Vec<SettingDecl>,
+    pub tabs: Vec<TabDecl>,
+    /// Every program the plugin can run, as declared (before a relative one is looked up).
+    pub commands: Vec<PluginCommand>,
+}
+
+/// One `command` of a `[[block]]`, `[[tool]]` or `[[tab]]`, so an install can show what will run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginCommand {
+    /// `block`, `tool` or `tab`.
+    pub of: &'static str,
+    /// The block kind, tool name or tab name.
+    pub name: String,
+    /// Program and arguments, as written.
+    pub line: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SettingKind {
+    Text,
+    Number,
+    Bool,
+    Choice,
+    Dir,
+    Secret,
+}
+
+/// One `[[setting]]`: a value the user sets for the plugin.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SettingDecl {
+    pub key: String,
+    pub label: String,
+    pub kind: SettingKind,
+    #[serde(default)]
+    pub default: Option<Value>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub choices: Vec<String>,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// One `[[tab]]`: a page the plugin adds, filled by running `command`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct TabDecl {
+    pub name: String,
+    pub title: String,
+    pub command: Vec<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct PluginMeta {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    description: String,
+}
+
+/// A loaded plugin: its registrations (drop them to unregister) and what it declares.
+pub struct Loaded {
+    pub regs: Vec<Registration>,
+    pub info: PluginInfo,
+}
+
+/// What [`load_all`] found: the plugins that loaded and, per plugin folder, why the others did not.
+pub struct LoadReport {
+    pub loaded: Vec<Loaded>,
+    pub failed: Vec<(String, PluginError)>,
 }
 
 /// `plugin.toml`: one `[[block]]` table per block type.
 #[derive(Deserialize)]
 struct Manifest {
     #[serde(default)]
+    plugin: PluginMeta,
+    #[serde(default)]
     block: Vec<BlockDecl>,
+    #[serde(default)]
+    setting: Vec<SettingDecl>,
+    #[serde(default)]
+    tab: Vec<TabDecl>,
+    /// Tools an `ai` block may call (G4).
+    #[serde(default)]
+    tool: Vec<ToolDef>,
 }
 
 #[derive(Deserialize)]
@@ -145,6 +532,9 @@ struct BlockDecl {
     #[serde(default)]
     outputs: Vec<PortDecl>,
     timeout_s: Option<f64>,
+    /// Environment variables of the child; values may use `{{in.<port>}}`.
+    #[serde(default)]
+    env: Map<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -174,31 +564,138 @@ pub fn load_dir(ctx: &Context, plugins_dir: &Path) -> Result<Vec<Registration>, 
     Ok(regs)
 }
 
+/// Loads every plugin folder of `plugins_dir` on its own: one that fails (bad toml, a
+/// block kind taken by an earlier plugin) is listed in `failed` and the others still load.
+/// Folders go in name order; `Err` only when `plugins_dir` cannot be read.
+pub fn load_all(ctx: &Context, plugins_dir: &Path) -> Result<LoadReport, PluginError> {
+    let io = |source| PluginError::Io {
+        path: plugins_dir.to_owned(),
+        source,
+    };
+    let mut dirs: Vec<PathBuf> = fs::read_dir(plugins_dir)
+        .map_err(io)?
+        .map(|e| e.map(|e| e.path()))
+        .collect::<Result<_, _>>()
+        .map_err(io)?;
+    dirs.sort();
+    let mut report = LoadReport {
+        loaded: Vec::new(),
+        failed: Vec::new(),
+    };
+    for dir in dirs.iter().filter(|d| d.join("plugin.toml").is_file()) {
+        match load_info(ctx, dir) {
+            Ok(l) => report.loaded.push(l),
+            Err(e) => report.failed.push((folder_name(dir), e)),
+        }
+    }
+    Ok(report)
+}
+
+fn folder_name(dir: &Path) -> String {
+    dir.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// Registers the block types declared in `<plugin_dir>/plugin.toml`.
 pub fn load(ctx: &Context, plugin_dir: &Path) -> Result<Vec<Registration>, PluginError> {
+    load_info(ctx, plugin_dir).map(|l| l.regs)
+}
+
+/// [`load`] plus what the plugin declares. On an error nothing stays registered.
+pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError> {
     let path = plugin_dir.join("plugin.toml");
     let text = fs::read_to_string(&path).map_err(|source| PluginError::Io {
         path: path.clone(),
         source,
     })?;
-    let manifest: Manifest =
-        toml::from_str(&text).map_err(|source| PluginError::Toml { path, source })?;
+    let manifest: Manifest = toml::from_str(&text).map_err(|source| PluginError::Toml {
+        path: path.clone(),
+        source,
+    })?;
+    check_declared(&manifest, &path)?;
+    let id = folder_name(plugin_dir);
+    let command = |of, name: &str, line: &[String]| PluginCommand {
+        of,
+        name: name.to_owned(),
+        line: line.join(" "),
+    };
+    let commands = manifest
+        .block
+        .iter()
+        .map(|b| command("block", &b.kind, &b.command))
+        .chain(
+            manifest
+                .tool
+                .iter()
+                .map(|t| command("tool", &t.name, &t.command)),
+        )
+        .chain(
+            manifest
+                .tab
+                .iter()
+                .map(|t| command("tab", &t.name, &t.command)),
+        )
+        .collect();
+    let info = PluginInfo {
+        title: if manifest.plugin.title.is_empty() {
+            id.clone()
+        } else {
+            manifest.plugin.title.clone()
+        },
+        id,
+        version: manifest.plugin.version.clone(),
+        description: manifest.plugin.description.clone(),
+        blocks: manifest.block.iter().map(|b| b.kind.clone()).collect(),
+        tools: manifest.tool.iter().map(|t| t.name.clone()).collect(),
+        settings: manifest.setting,
+        tabs: manifest.tab,
+        commands,
+    };
+    // Settings are read on each run, so a saved value counts without a reload (plan §3).
+    let settings = (!info.settings.is_empty()).then(|| {
+        Arc::new(PluginEnv {
+            dir: plugin_dir.to_owned(),
+            decls: Arc::new(info.settings.clone()),
+            ctx: ctx.downgrade(),
+        })
+    });
     let ports = |ps: Vec<PortDecl>| ps.into_iter().map(|p| Port::new(&p.name, &p.ty)).collect();
-    manifest
+    // A relative program, or a relative argument naming a file of the plugin folder (the script of
+    // `python script.py`), becomes its full path: a block runs in its job folder, not in this one.
+    let local = |command: &mut Vec<String>| {
+        for (i, part) in command.iter_mut().enumerate() {
+            let local = plugin_dir.join(&*part);
+            if Path::new(part).is_relative() && (i == 0 && local.exists() || local.is_file()) {
+                *part = local.to_string_lossy().into_owned();
+            }
+        }
+    };
+    let mut regs = Vec::new();
+    for mut def in manifest.tool {
+        local(&mut def.command);
+        let name = def.name.clone();
+        regs.push(crate::ai::tool::register(ctx, def).map_err(PluginError::Tool)?);
+        if let Some(env) = &settings {
+            regs.push(crate::ai::tool::provide_env(ctx, &name, Arc::clone(env)));
+        }
+    }
+    let blocks: Result<Vec<_>, _> = manifest
         .block
         .into_iter()
         .map(|b| {
             let mut command = b.command;
-            if let Some(program) = command.first_mut() {
-                let local = plugin_dir.join(&*program);
-                if Path::new(program).is_relative() && local.exists() {
-                    *program = local.to_string_lossy().into_owned();
-                }
-            }
+            local(&mut command);
             let mut config = Map::new();
             config.insert("command".to_owned(), json!(command));
             let timeout = b.timeout_s.unwrap_or(DEFAULT_TIMEOUT_S as f64);
             config.insert("timeout_s".to_owned(), json!(timeout));
+            // Only when declared: the type's config keys are its form fields (V3-01),
+            // and a block may still set `env` by hand in its own config.
+            if !b.env.is_empty() {
+                config.insert("env".to_owned(), Value::Object(b.env));
+            }
             registry::register(
                 ctx,
                 BlockType {
@@ -206,10 +703,45 @@ pub fn load(ctx: &Context, plugin_dir: &Path) -> Result<Vec<Registration>, Plugi
                     inputs: ports(b.inputs),
                     outputs: ports(b.outputs),
                     config,
-                    run: Arc::new(run_process),
+                    run: match settings.clone() {
+                        Some(env) => Arc::new(move |input: &RunInput| {
+                            run_process_with(input, &env.resolve()?)
+                        }),
+                        None => Arc::new(run_process),
+                    },
                 },
             )
             .map_err(PluginError::from)
         })
-        .collect()
+        .collect();
+    regs.extend(blocks?);
+    Ok(Loaded { regs, info })
+}
+
+/// Mistakes a plugin author can make in `[[setting]]` and `[[tab]]` that the toml parser cannot see.
+fn check_declared(m: &Manifest, path: &Path) -> Result<(), PluginError> {
+    let bad = |message: String| PluginError::Invalid {
+        path: path.to_owned(),
+        message,
+    };
+    for (i, s) in m.setting.iter().enumerate() {
+        if m.setting[..i].iter().any(|o| o.key == s.key) {
+            return Err(bad(format!("setting `{}` is declared twice", s.key)));
+        }
+        if s.kind == SettingKind::Choice && s.choices.is_empty() {
+            return Err(bad(format!(
+                "setting `{}` is a choice with no `choices`",
+                s.key
+            )));
+        }
+    }
+    for (i, t) in m.tab.iter().enumerate() {
+        if t.command.is_empty() {
+            return Err(bad(format!("tab `{}` has an empty `command`", t.name)));
+        }
+        if m.tab[..i].iter().any(|o| o.name == t.name) {
+            return Err(bad(format!("tab `{}` is declared twice", t.name)));
+        }
+    }
+    Ok(())
 }

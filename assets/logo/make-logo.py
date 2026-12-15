@@ -2,9 +2,9 @@ from PIL import Image, ImageDraw, ImageChops
 import numpy as np
 src = Image.open("logo-source.webp").convert("L")
 a = np.asarray(src).astype(float)
-# chỉ lấy vùng bên trong tấm nền, bỏ viền và bóng
-mask = np.zeros_like(a); mask[180:800, 150:880] = 1
-alpha = np.clip((200 - a) / 200 * 255 * 1.25, 0, 255) * mask   # đen -> đục, trắng/xám nhạt -> trong
+# chỉ lấy vùng bên trong tấm nền đen (bỏ nền kem bên ngoài): trắng -> đục, đen -> trong
+mask = np.zeros_like(a); mask[220:800, 220:800] = 1
+alpha = np.clip((a - 55) / 170 * 255, 0, 255) * mask
 alpha = alpha.astype(np.uint8)
 bbox = Image.fromarray(alpha).point(lambda v: 255 if v > 40 else 0).getbbox()
 print("bbox", bbox)
@@ -23,7 +23,7 @@ def mark(color, size=1024, fill=0.74):
 mark((17,17,17), fill=0.9).save("logo-mark-dark.png")     # chữ đen, nền trong suốt (cho nền sáng)
 mark((245,245,245), fill=0.9).save("logo-mark-light.png") # chữ trắng, nền trong suốt (cho nền tối)
 
-def tile(bg, fg, size=1024, radius=0.225, fill=0.88):
+def tile(bg, fg, size=1024, radius=0.225, fill=0.75):
     S = size*4
     m = Image.new("L", (S, S), 0)
     ImageDraw.Draw(m).rounded_rectangle((0,0,S-1,S-1), radius=int(S*radius), fill=255)
@@ -34,7 +34,7 @@ def tile(bg, fg, size=1024, radius=0.225, fill=0.88):
 icon_light = tile((255,255,255), (17,17,17))
 icon_dark  = tile((20,20,22), (245,245,245))
 icon_light.save("app-icon-light.png"); icon_dark.save("app-icon-dark.png")
-icon_light.save("app-icon.ico", sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
+icon_dark.save("app-icon.ico", sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
 # bản xem thử
 sheet = Image.new("RGBA", (2048, 1024), (255,255,255,255))
 sheet.paste(Image.new("RGBA",(1024,1024),(24,24,27,255)),(1024,0))

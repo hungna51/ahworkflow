@@ -1,0 +1,7 @@
+test canvas::draw::tests::v36_03_the_shortcuts_live_on_the_canvas_not_around_the_inspector_text_boxes ... ok
+test canvas::draw::tests::v36_02_a_blocked_undo_says_why_and_changes_nothing ... ok
+test canvas::draw::tests::v36_01_ctrl_z_and_ctrl_y_step_the_history_and_do_nothing_at_the_end ... ok
+test canvas::draw::tests::v36_04_after_undo_the_canvas_and_inspector_match_the_workflow ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 118 filtered out; finished in 0.07s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s

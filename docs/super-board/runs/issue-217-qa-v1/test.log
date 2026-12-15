@@ -1,0 +1,1371 @@
+   Compiling cfg-if v1.0.5
+   Compiling windows-link v0.2.1
+   Compiling once_cell v1.21.4
+   Compiling smallvec v1.16.6
+   Compiling memchr v2.8.3
+   Compiling serde_core v1.0.229
+   Compiling pin-project-lite v0.2.19
+   Compiling scopeguard v1.2.0
+   Compiling libc v0.2.191
+   Compiling num-traits v0.2.19
+   Compiling thiserror v2.0.21
+   Compiling log v0.4.35
+   Compiling dunce v1.0.5
+   Compiling lock_api v0.4.14
+   Compiling itoa v1.0.19
+   Compiling getrandom v0.4.3
+   Compiling parking_lot_core v0.9.12
+   Compiling windows-sys v0.61.2
+   Compiling simd-adler32 v0.3.10
+   Compiling adler2 v2.0.1
+   Compiling byteorder v1.5.1
+   Compiling parking_lot v0.12.5
+   Compiling jobserver v0.1.35
+   Compiling percent-encoding v2.3.2
+   Compiling aho-corasick v1.1.5
+   Compiling miniz_oxide v0.9.1
+   Compiling crc32fast v1.5.6
+   Compiling zmij v1.0.23
+   Compiling windows-strings v0.5.1
+   Compiling windows-result v0.4.1
+   Compiling cc v1.13.0
+   Compiling regex-syntax v0.8.12
+   Compiling uuid v1.29.3
+   Compiling windows-core v0.62.2
+   Compiling flate2 v1.1.11
+   Compiling httparse v1.10.1
+   Compiling lazy_static v1.5.1
+   Compiling zeroize v1.9.2
+   Compiling rand_core v0.10.1
+   Compiling rustls-pki-types v1.16.0
+   Compiling windows-threading v0.2.1
+   Compiling subtle v2.6.1
+   Compiling siphasher v1.0.4
+   Compiling phf_shared v0.12.1
+   Compiling windows-future v0.3.2
+   Compiling windows-numerics v0.3.1
+   Compiling windows-collections v0.3.2
+   Compiling serde v1.0.229
+   Compiling bitflags v2.13.2
+   Compiling cmake v0.1.58
+   Compiling serde_json v1.0.154
+   Compiling cpufeatures v0.3.1
+   Compiling base64 v0.22.1
+   Compiling untrusted v0.9.0
+   Compiling bit-vec v0.10.2
+   Compiling chacha20 v0.10.2
+   Compiling windows v0.62.2
+   Compiling bytes v1.12.2
+   Compiling regex-automata v0.4.19
+   Compiling bit-set v0.11.1
+   Compiling chrono v0.4.45
+   Compiling phf v0.12.1
+   Compiling murmur3 v0.4.1
+   Compiling minimal-lexical v0.2.1
+   Compiling typed-arena v2.0.2
+   Compiling base64 v0.23.1
+   Compiling winnow v1.0.5
+   Compiling aws-lc-sys v0.48.0
+   Compiling nom v7.1.3
+   Compiling http v1.6.0
+   Compiling tokio v1.54.1
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling chrono-tz v0.10.4
+   Compiling ureq-proto v0.7.2
+   Compiling antlr4rust v0.6.0
+   Compiling thiserror v1.0.69
+   Compiling rand v0.10.4
+   Compiling notify-types v2.3.1
+   Compiling serde_spanned v1.1.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling regex v1.13.2
+   Compiling webpki-roots v1.0.12
+   Compiling utf8-zero v0.8.1
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling winapi-util v0.1.11
+   Compiling xxhash-rust v0.8.21
+   Compiling toml v1.2.3+spec-1.1.0
+   Compiling ulid v3.0.0
+   Compiling same-file v1.0.6
+   Compiling fastrand v2.5.0
+   Compiling stable_deref_trait v1.2.1
+   Compiling anyhow v1.0.105
+   Compiling walkdir v2.5.1
+   Compiling tempfile v3.27.0
+   Compiling tracing-core v0.1.36
+   Compiling zerofrom v0.1.8
+   Compiling notify v9.0.0
+   Compiling tracing v0.1.44
+   Compiling crossbeam-utils v0.8.23
+   Compiling yoke v0.8.4
+   Compiling futures-core v0.3.34
+   Compiling dioxus-core-types v0.7.10
+   Compiling unicode-segmentation v1.13.3
+   Compiling konst_macro_rules v0.2.19
+   Compiling konst v0.2.20
+   Compiling zerovec v0.11.9
+   Compiling subsecond-types v0.7.10
+   Compiling libloading v0.8.9
+   Compiling futures-task v0.3.34
+   Compiling windows-link v0.1.3
+   Compiling slab v0.4.12
+   Compiling memmap2 v0.9.12
+   Compiling futures-util v0.3.34
+   Compiling const_format v0.2.37
+   Compiling slotmap v1.1.1
+   Compiling futures-channel v0.3.34
+   Compiling cel v0.16.1
+   Compiling subsecond v0.7.10
+   Compiling generational-box v0.7.10
+   Compiling rustc-hash v2.1.4
+   Compiling fnv v1.0.7
+   Compiling longest-increasing-subsequence v0.1.0
+   Compiling zerocopy v0.8.66
+   Compiling crossbeam-epoch v0.9.21
+   Compiling tinystr v0.8.5
+   Compiling windows-result v0.3.4
+   Compiling dioxus-core v0.7.10
+   Compiling windows-strings v0.4.2
+   Compiling litemap v0.8.3
+   Compiling writeable v0.6.4
+   Compiling utf_types v1.0.0
+   Compiling utf8_iter v1.1.0
+   Compiling icu_locale_core v2.4.0
+   Compiling windows-core v0.61.2
+   Compiling pin-project v1.2.0
+   Compiling crossbeam-deque v0.8.8
+   Compiling potential_utf v0.1.6
+   Compiling zerotrie v0.2.5
+   Compiling rayon-core v1.13.0
+   Compiling darling_core v0.21.3
+   Compiling equator v0.4.2
+   Compiling warnings v0.2.1
+   Compiling icu_collections v2.4.0
+   Compiling convert_case v0.8.0
+   Compiling num-integer v0.1.47
+   Compiling either v1.19.0
+   Compiling icu_provider v2.4.0
+   Compiling typenum v1.20.1
+   Compiling dioxus-signals v0.7.10
+   Compiling num-bigint v0.4.8
+   Compiling aligned-vec v0.6.4
+   Compiling icu_normalizer_data v2.4.0
+   Compiling icu_properties_data v2.4.0
+   Compiling windows-threading v0.1.0
+   Compiling keyboard-types v0.7.0
+   Compiling generic-array v0.14.7
+   Compiling arrayvec v0.7.9
+   Compiling const-serialize v0.7.2
+   Compiling icu_properties v2.4.0
+   Compiling num-rational v0.4.2
+   Compiling windows-future v0.2.1
+   Compiling v_frame v0.3.9
+   Compiling icu_normalizer v2.4.0
+   Compiling getrandom v0.3.4
+   Compiling rayon v1.12.0
+   Compiling win32job v2.1.0
+   Compiling trash v5.4.0
+   Compiling windows-numerics v0.2.0
+   Compiling windows-collections v0.2.0
+   Compiling as-slice v0.2.1
+   Compiling dioxus-cli-config v0.7.10
+   Compiling windows v0.61.3
+   Compiling aligned v0.4.3
+   Compiling idna_adapter v1.2.2
+   Compiling ppv-lite86 v0.2.21
+   Compiling rand_core v0.9.5
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling target-features v0.1.6
+   Compiling windows_x86_64_msvc v0.53.1
+   Compiling crossbeam-channel v0.5.17
+   Compiling no_std_io2 v0.9.4
+   Compiling nom v8.0.0
+   Compiling webview2-com-sys v0.38.2
+   Compiling quick-error v2.0.1
+   Compiling dpi v0.1.2
+   Compiling y4m v0.8.0
+   Compiling darling_macro v0.21.3
+   Compiling num-conv v0.2.2
+   Compiling time-core v0.1.9
+   Compiling av-scenechange v0.14.1
+   Compiling maybe-rayon v0.1.1
+   Compiling multiversion-macros v0.8.1
+   Compiling profiling v1.0.18
+   Compiling darling v0.21.3
+   Compiling time-macros v0.2.32
+   Compiling bitstream-io v4.10.0
+   Compiling windows-targets v0.53.5
+   Compiling enumset_derive v0.15.1
+   Compiling rand_chacha v0.9.0
+   Compiling digest v0.10.7
+   Compiling dioxus-core-macro v0.7.10
+   Compiling idna v1.1.0
+   Compiling windows_x86_64_msvc v0.52.6
+   Compiling half v2.7.1
+   Compiling dioxus-hooks v0.7.10
+   Compiling dioxus-html-internal-macro v0.7.10
+   Compiling itertools v0.14.0
+   Compiling schannel v0.1.30
+   Compiling av1-grain v0.2.5
+   Compiling euclid v0.22.14
+   Compiling form_urlencoded v1.2.3
+   Compiling enumset v1.1.15
+   Compiling miniz_oxide v0.8.9
+   Compiling weezl v0.1.12
+   Compiling powerfmt v0.2.1
+   Compiling new_debug_unreachable v1.0.6
+   Compiling raw-window-handle v0.6.2
+   Compiling winnow v0.7.15
+   Compiling imgref v1.12.3
+   Compiling zune-core v0.5.4
+   Compiling cpufeatures v0.2.17
+   Compiling deranged v0.5.9
+   Compiling loop9 v0.1.5
+   Compiling sha1 v0.10.7
+   Compiling dioxus-html v0.7.10
+   Compiling rav1e v0.8.1
+   Compiling zune-jpeg v0.5.15
+   Compiling url v2.5.9
+   Compiling native-tls v0.2.18
+   Compiling multiversion v0.8.1
+   Compiling windows-targets v0.52.6
+   Compiling rand v0.9.5
+   Compiling const-serialize v0.8.0-alpha.0
+   Compiling windows-sys v0.60.2
+   Compiling time v0.3.55
+   Compiling avif-serialize v0.8.9
+   Compiling cfb v0.7.3
+   Compiling fdeflate v0.3.7
+   Compiling zune-inflate v0.2.54
+   Compiling windows-version v0.1.7
+   Compiling utf-8 v0.7.6
+   Compiling rgb v0.8.53
+   Compiling fax v0.2.7
+   Compiling pxfm v0.1.30
+   Compiling byteorder-lite v0.1.0
+   Compiling bytemuck v1.25.2
+   Compiling color_quant v1.1.0
+   Compiling lebe v0.5.3
+   Compiling data-encoding v2.11.1
+   Compiling rustc-hash v1.1.0
+   Compiling bit_field v0.10.4
+   Compiling tungstenite v0.28.0
+   Compiling gif v0.14.2
+   Compiling cookie v0.18.3
+   Compiling exr v1.74.3
+   Compiling muda v0.17.2
+   Compiling moxcms v0.8.1
+   Compiling ravif v0.13.0
+   Compiling sledgehammer_utils v0.3.1
+   Compiling qoi v0.4.1
+   Compiling image-webp v0.2.5
+   Compiling tiff v0.11.3
+   Compiling sledgehammer_bindgen v0.6.0
+   Compiling png v0.18.1
+   Compiling infer v0.19.0
+   Compiling manganis-core v0.7.10
+   Compiling windows-sys v0.59.0
+   Compiling dioxus-devtools-types v0.7.10
+   Compiling matchers v0.2.0
+   Compiling sharded-slab v0.1.7
+   Compiling thread_local v1.1.10
+   Compiling raw-window-handle v0.5.2
+   Compiling image v0.25.10
+   Compiling tracing-subscriber v0.3.23
+   Compiling manganis-macro v0.7.10
+   Compiling dioxus-devtools v0.7.10
+   Compiling global-hotkey v0.7.0
+   Compiling dioxus-document v0.7.10
+   Compiling dioxus-interpreter-js v0.7.10
+   Compiling dioxus-asset-resolver v0.7.10
+   Compiling rfd v0.17.2
+   Compiling tray-icon v0.21.3
+   Compiling webbrowser v1.2.8
+   Compiling dioxus-stores-macro v0.7.10
+   Compiling dioxus-history v0.7.10
+   Compiling manganis v0.7.10
+   Compiling dioxus-logger v0.7.10
+   Compiling dioxus-config-macros v0.7.10
+   Compiling askama_escape v0.13.0
+   Compiling dioxus-ssr v0.7.10
+   Compiling dioxus-stores v0.7.10
+   Compiling tao v0.34.8
+   Compiling webview2-com v0.38.2
+   Compiling aws-lc-rs v1.20.0
+   Compiling rustls v0.23.48
+   Compiling wry v0.53.5
+   Compiling rustls-webpki v0.103.17
+   Compiling dioxus-desktop v0.7.10
+   Compiling dioxus v0.7.10
+   Compiling ureq v3.6.0
+   Compiling ahw-core v0.0.1 (D:\dev\ahworkflow\.claude\worktrees\issue-217-qa\crates\ahw-core)
+   Compiling ahw-app v0.0.1 (D:\dev\ahworkflow\.claude\worktrees\issue-217-qa\crates\ahw-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 40s
+     Running unittests src\main.rs (target\debug\build\ahw-app/7ab524281c4b63fe\out\ahw_app-7ab524281c4b63fe.exe)
+
+running 254 tests
+test a11y::tests::the_contrast_formula_matches_known_values ... ok
+test a11y::tests::v39_05_reduced_motion_turns_animation_and_transition_off ... ok
+test a11y::tests::the_checker_finds_unnamed_controls_and_accepts_named_ones ... ok
+test a11y::tests::v39_03_focus_visible_draws_an_outline_of_3_to_1_in_both_themes ... ok
+test approval::tests::w22_04_only_the_newest_200_waiting_jobs_are_listed ... ok
+test a11y::tests::v39_04_main_and_muted_text_reach_4_5_to_1_in_both_themes ... ok
+test bell::g3_tests::w23_01_a_job_awaiting_approval_makes_an_unread_row_that_points_at_the_block ... ok
+test bell::g3_tests::q9_04_workflows_without_waiting_jobs_or_unreadable_ones_add_nothing ... ok
+test bell::tests::g2c7_esc_closes_the_bell_list ... ok
+test bell::tests::v33_01_a_row_shows_workflow_block_reason_and_time ... ok
+test bell::tests::v33_02_a_plugin_that_fails_to_load_adds_a_row ... ok
+test bell::tests::v33_01_a_block_paused_event_adds_a_row_with_workflow_block_reason_time ... ok
+test bell::tests::v33_03_pressing_a_row_targets_its_workflow_and_block_and_marks_it_read ... ok
+test bell::tests::v33_04_mark_all_read_brings_unread_to_zero ... ok
+test bell::tests::v33_05_the_101st_row_pushes_out_the_oldest ... ok
+test bell::tests::v39_01_every_control_of_the_open_bell_has_a_name ... ok
+test bell::tests::workflow_of_skips_events_other_than_block_paused ... ok
+test a11y::tests::h07_canvas_and_inspector_frames_12px_apart_theme_colours_and_no_fake_features ... ok
+test a11y::tests::v39_01_every_control_of_the_main_window_has_a_name ... ok
+test a11y::tests::v39_06_blocks_and_wires_have_descriptive_labels ... ok
+test a11y::tests::v39_02_tab_order_of_the_main_window_follows_reading_order ... ok
+test canvas::draw::tests::a_wire_to_a_missing_port_is_left_out ... ok
+test a11y::tests::g2c7_a_narrow_window_stacks_scrolls_and_keeps_the_board_a_height ... ok
+test canvas::draw::tests::b03_name_12_bold_note_11_cut_to_the_width_and_the_full_name_on_hover ... ok
+test canvas::draw::tests::b02_the_header_names_the_group_in_its_palette_colour_and_the_kind_in_monospace ... ok
+test canvas::draw::tests::b06_input_labels_left_output_labels_right_none_past_half_the_card ... ok
+test canvas::draw::tests::b04_the_switch_sits_at_the_right_of_the_header_inside_the_card ... ok
+test canvas::draw::tests::b05_off_is_45_percent_running_is_not_chosen_is_accent_failed_is_red ... ok
+test canvas::draw::tests::block_switch_knob_is_white_and_inset_2px_on_both_sides ... ok
+test canvas::draw::tests::g2c7_fit_keeps_every_wire_and_its_number_inside_the_frame ... ok
+test canvas::draw::tests::g2c7_fit_of_a_workflow_without_wires_is_the_blocks_alone ... ok
+test canvas::draw::tests::b08_card_graphics_use_theme_variables_only ... ok
+test bell::tests::v33_06_after_a_restart_the_list_is_empty_but_the_failed_block_is_still_red ... ok
+test canvas::draw::tests::p01_no_fixed_palette_column_and_the_frame_is_titled ... ok
+test canvas::draw::tests::p03_the_toolbar_is_in_the_head_with_every_button_in_order_and_named ... ok
+test canvas::draw::tests::p02_the_count_chip_shows_the_real_number_of_blocks_and_wires ... ok
+test canvas::draw::tests::port_colours_are_stable_and_built_in_types_differ ... ok
+test canvas::draw::tests::qa_v22_02_a_jiggle_that_snaps_back_to_the_same_cell_writes_nothing ... ok
+test canvas::draw::tests::qa_v22_02_zoomed_out_the_block_moves_further_than_the_pointer ... ok
+test canvas::draw::tests::a_rename_from_the_sidebar_survives_undo_and_later_edits ... ok
+test canvas::draw::tests::b07_one_hundred_titled_blocks_of_every_group_draw_in_one_go ... ok
+test canvas::draw::tests::qa_v23_01_dropping_the_same_wire_again_adds_no_second_wire ... ok
+test canvas::draw::tests::p05_the_add_drawer_starts_closed_and_nothing_about_it_is_saved ... ok
+test canvas::draw::tests::qa_v23_a_canvas_locked_elsewhere_refuses_every_wire_edit ... ok
+test canvas::draw::tests::v20_01_each_block_is_a_named_element_and_each_wire_a_path ... ok
+test canvas::draw::tests::v20_02_ports_carry_their_type_and_colour_follows_the_type ... ok
+test canvas::draw::tests::v20_03_block_places_are_position_times_zoom_plus_pan ... ok
+test canvas::draw::tests::g2c7_a_placed_workflow_a_single_block_and_a_locked_canvas_are_left_alone ... ok
+test canvas::draw::tests::qa_v23_03_a_wire_from_a_block_back_into_itself_is_a_loop_naming_that_block ... ok
+test canvas::draw::tests::v20_04_the_grid_shows_or_hides_with_the_setting ... ok
+test canvas::draw::tests::v22_01_the_pressed_block_is_marked_and_a_background_press_clears_it ... ok
+test canvas::draw::tests::v22_03_esc_while_dragging_puts_the_block_back_and_sends_nothing ... ok
+test canvas::draw::tests::g2c7_blocks_with_no_positions_are_laid_out_apart_when_the_canvas_opens ... ok
+test bell::g3_tests::q9_03_a_row_for_a_job_already_in_the_bell_is_not_added_twice ... ok
+test canvas::draw::tests::the_canvas_text_is_not_selectable_but_the_rule_comes_with_the_app_css ... ok
+test canvas::draw::tests::the_canvas_draws_the_workflow_folder_with_its_saved_view ... ok
+test canvas::draw::tests::v22_02_a_drag_follows_the_pointer_over_zoom_and_writes_one_snapped_move_on_release ... ok
+test canvas::draw::tests::v23_04_a_release_away_from_any_port_cancels ... ok
+test canvas::draw::tests::v23_02_inputs_the_type_cannot_feed_are_dimmed_and_a_drop_there_says_why ... ok
+test canvas::draw::tests::v23_03_a_drop_that_makes_a_loop_names_the_blocks_and_does_not_connect ... ok
+test canvas::draw::tests::v24_01_tab_walks_the_blocks_in_reading_order ... ok
+test canvas::draw::tests::v22_05_a_canvas_locked_elsewhere_cannot_drag_or_delete ... ok
+test canvas::draw::tests::v22_04_delete_removes_the_block_and_a_guard_refusal_says_why_and_keeps_it ... ok
+test canvas::draw::tests::v24_03_enter_starts_at_an_output_steps_through_valid_inputs_and_connects ... ok
+test canvas::draw::tests::v20_05_one_hundred_blocks_and_two_hundred_wires_in_one_go ... ok
+test canvas::draw::tests::v23_01_a_wire_follows_the_pointer_and_a_drop_on_a_valid_input_connects ... ok
+test canvas::draw::tests::v23_05_a_chosen_wire_can_be_disconnected_or_given_a_palette_colour ... ok
+test canvas::draw::tests::v24_04_delete_removes_the_chosen_wire_or_block_like_the_mouse ... ok
+test canvas::draw::tests::v31_01_the_switch_shows_on_only_while_the_block_runs ... ok
+test canvas::draw::tests::v26_02_renaming_calls_rename_block_and_the_code_stays ... ok
+test canvas::draw::tests::v31_02_running_shows_no_chip_off_says_tat_an_error_is_red_with_its_queue ... ok
+test canvas::draw::tests::v31_01_the_canvas_draws_the_state_the_host_wrote ... ok
+test bell::g3_tests::q9_02_a_job_still_waiting_reminds_again_next_time_and_a_decided_one_does_not ... ok
+test canvas::draw::tests::v36_03_the_shortcuts_live_on_the_canvas_not_around_the_inspector_text_boxes ... ok
+test canvas::draw::tests::v25_02_hiding_the_inspector_flips_the_button_and_is_kept_per_workflow ... ok
+test canvas::draw::tests::w06_wires_take_the_flow_colours_in_turn_unless_they_have_their_own ... ok
+test canvas::draw::tests::v36_02_a_blocked_undo_says_why_and_changes_nothing ... ok
+test canvas::draw::tests::w08_each_wire_has_one_turning_arrow_with_its_number_and_no_delete_button ... ok
+test canvas::draw::tests::w07_a_wire_from_a_switched_off_block_is_dashed_and_faint_a_chosen_one_is_thick ... ok
+test canvas::draw::tests::w09_an_input_is_a_14_square_and_an_output_a_round_dot_on_the_block_edge ... ok
+test canvas::geometry::tests::b01_blocks_are_228_wide_with_ports_on_the_edges_and_grow_with_port_rows ... ok
+test canvas::geometry::tests::p04_zoom_buttons_step_inside_the_limits_and_the_percent_resets_to_100 ... ok
+test canvas::geometry::tests::v19_01_screen_and_canvas_are_inverse ... ok
+test canvas::geometry::tests::v19_02_zoom_at_cursor_keeps_the_point_under_it ... ok
+test canvas::geometry::tests::v19_03_zoom_is_clamped ... ok
+test canvas::geometry::tests::v19_04_snap_to_the_10px_grid ... ok
+test canvas::geometry::tests::v19_05_ports_are_spread_down_the_edges_in_port_order ... ok
+test canvas::geometry::tests::v19_06_port_under_the_cursor ... ok
+test canvas::geometry::tests::v19_07_fit_puts_every_block_inside_the_viewport_with_margin ... ok
+test canvas::geometry::tests::v19_08_wire_runs_from_output_to_input ... ok
+test canvas::geometry::tests::v19_09_tidy_snaps_without_overlap_and_keeps_left_to_right_order ... ok
+test canvas::geometry::tests::w01_a_free_wire_is_square_and_runs_14_out_of_the_output_and_14_into_the_input ... ok
+test canvas::geometry::tests::w02_a_wire_goes_round_the_blocks_between_its_ends ... ok
+test canvas::geometry::tests::w03_a_second_wire_keeps_off_the_lanes_of_the_first ... ok
+test canvas::geometry::tests::w04_a_wire_with_no_way_still_gets_a_path ... ok
+test canvas::geometry::tests::w05_rounded_corners_pass_every_corner_and_never_break_on_short_pieces ... ok
+test canvas::draw::tests::v25_01_tidy_is_one_undo_step_and_undo_puts_every_block_back ... ok
+test config_form::tests::v27_02_labels_and_help_come_from_the_field_not_the_key ... ok
+test canvas::draw::tests::v37_04_pan_and_zoom_come_back_per_workflow ... ok
+test config_form::tests::v27_01_each_kind_gets_its_own_control ... ok
+test config_form::tests::v27_04_the_same_value_is_not_handed_on ... ok
+test config_form::tests::v27_05_a_required_field_left_empty_is_marked ... ok
+test canvas::draw::tests::v36_01_ctrl_z_and_ctrl_y_step_the_history_and_do_nothing_at_the_end ... ok
+test config_form::tests::v27_06_a_plugin_key_without_description_takes_its_kind_from_the_default ... ok
+test config_form::tests::v39_01_every_kind_of_config_control_has_a_name ... ok
+test dialogs::tests::v18_01_create_rejects_empty_and_forbidden_names_with_a_reason ... ok
+test approval::tests::w22_02_empty_panel_says_nothing_waits_and_preview_is_cut ... ok
+test dialogs::tests::v18_01_a_valid_name_creates_the_workflow_in_the_catalog ... ok
+test dialogs::tests::v18_02_delete_names_the_workflow_and_says_recycle_bin ... ok
+test approval::tests::w22_01_panel_lists_waiting_jobs_with_data_and_buttons_but_no_editor ... ok
+test config_form::tests::v27_03_a_wrong_value_shows_an_error_and_is_not_handed_on ... ok
+test canvas::draw::tests::v36_04_after_undo_the_canvas_and_inspector_match_the_workflow ... ok
+test dialogs::tests::v39_01_every_control_of_every_dialog_has_a_name ... ok
+test inspector::tests::h05_the_inspector_is_a_frame_headed_block_activity_with_the_workflow_name ... ok
+test inspector::tests::g2c7_the_name_and_id_boxes_set_their_text_and_placeholder_colours ... ok
+test inspector::tests::narrow_window_stacks_the_inspector_under_the_board ... ok
+test inspector::tests::v22_04_and_05_the_delete_button_is_there_and_off_while_locked_elsewhere ... ok
+test inspector::tests::v26_01_a_block_without_title_or_description_says_so ... ok
+test inspector::tests::h06_a_selected_block_shows_its_group_chip_in_the_group_colour_and_its_name ... ok
+test inspector::tests::v26_01_a_selected_block_shows_title_description_type_and_a_read_only_code ... ok
+test dialogs::tests::v18_01_rename_checks_the_name_and_changes_the_display_name ... ok
+test dialogs::tests::v18_02_cancel_does_not_touch_the_catalog ... ok
+test inspector::tests::v26_04_nothing_selected_shows_the_hint_and_no_fields ... ok
+test inspector::tests::v26_03_the_width_is_kept_between_280_and_560 ... ok
+test inspector::tests::v28_a_selected_block_has_info_and_status_tabs_info_first ... ok
+test inspector::tests::v27_the_info_tab_ends_with_the_config_form_of_the_block_type ... ok
+test inspector::tests::v39_01_every_control_of_the_inspector_has_a_name ... ok
+test inspector::tests::v32_the_inspector_shows_the_manual_form_and_the_watched_folder_on_their_blocks ... ok
+test bell::g3_tests::q9_01_reopening_gives_one_unread_row_per_waiting_job_pointing_at_the_block ... ok
+test dialogs::tests::v18_04_delete_is_refused_while_an_engine_holds_the_lock ... ok
+test canvas::draw::tests::w10_the_press_area_follows_the_route_and_200_wires_draw_in_time ... ok
+test job_view::tests::v29_03_a_job_with_no_log_says_there_is_no_data ... ok
+test inspector::tests::v26_03_the_width_comes_back_after_the_app_is_reopened ... ok
+test dialogs::tests::v18_03_import_copies_the_chosen_folder_and_tells_a_numbered_name ... ok
+test manual::tests::v32_03_no_text_no_file_turns_create_off ... ok
+test config_form::tests::v27_04_a_right_value_is_one_set_block_config_with_that_key ... ok
+test manual::tests::v32_05_folder_watch_shows_the_path_from_its_config ... ok
+test manual::tests::v32_04_a_gone_file_is_named_and_no_job_is_made ... ok
+test manual::tests::v32_01_create_with_text_triggers_one_job ... ok
+test manual::tests::v39_01_every_control_of_the_manual_input_has_a_name ... ok
+test palette::tests::g2c7_the_drawer_overlays_the_canvas_and_is_at_most_half_as_tall ... ok
+test palette::tests::p05_the_drawer_has_a_title_and_a_close_button ... ok
+test palette::tests::p06_the_open_drawer_lists_the_registered_kinds_in_four_coloured_groups ... ok
+test palette::tests::p07_a_drop_lands_where_the_pointer_is_at_any_zoom_and_pan ... ok
+test palette::tests::v21_01_palette_lists_registered_kinds_in_five_groups_with_prototype_colours ... ok
+test palette::tests::v21_02_drop_on_canvas_adds_the_block_at_the_snapped_canvas_point ... ok
+test palette::tests::v21_03_missing_plugins_folder_is_not_an_error ... ok
+test palette::tests::v21_03_valid_plugin_joins_the_tool_group_and_a_broken_one_gives_one_error ... ok
+test palette::tests::v21_04_drop_outside_the_canvas_gives_no_command ... ok
+test run::g3_tests::w22_03_approval_block_with_waiting_jobs_shows_the_awaiting_chip_only_when_running ... ok
+test run::tests::an_off_header_button_does_not_light_up_on_hover ... ok
+test run::tests::g2c7_the_run_bar_wraps_instead_of_running_off_a_narrow_window ... ok
+test run::tests::h01_the_header_shows_the_workflow_name_cut_with_an_ellipsis_and_a_full_title ... ok
+test run::tests::h02_run_stop_step_and_status_in_order_named_run_in_accent_with_an_icon ... ok
+test run::tests::h03_the_header_buttons_follow_the_engine_like_v30_01 ... ok
+test manual::tests::v32_qa_text_alone_makes_one_job_in_all_mode_too ... ok
+test run::tests::v30_01_button_table ... ok
+test run::tests::v30_01_every_status_draws_its_own_badge ... ok
+test run::tests::v30_02_badge_follows_the_host ... ok
+test manual::tests::v32_qa_files_without_text_make_jobs_with_no_text_input ... ok
+test run::tests::v30_04_an_invalid_workflow_does_not_run_and_says_why ... ok
+test run::tests::v30_03_the_pane_hides_the_palette_while_locked_elsewhere ... ok
+test run::tests::v38_01_closing_shows_stopping_and_finds_the_running_host ... ok
+test run::tests::v31_01_the_switch_calls_pause_or_resume_and_returns_what_the_host_wrote ... ok
+test manual::tests::v32_02_three_files_each_makes_three_jobs_all_makes_one_text_on_every_job ... ok
+test settings::tests::a20_01_the_page_lists_models_and_builds_the_new_model_form_from_field_kinds ... ok
+test settings::tests::a20_02_test_connection_reports_success_a_refusal_and_a_missing_variable ... ok
+test settings::tests::a20_04_every_control_of_the_models_page_has_a_name ... ok
+test settings::tests::a20_03_add_edit_and_undo_go_through_the_command_layer ... ok
+test settings::tests::narrow_window_stacks_the_page_bar_above_the_content ... ok
+test settings::tests::s03_settings_page_has_a_named_back_button ... ok
+test settings::tests::a21_01_removing_a_used_model_asks_first_and_names_the_blocks ... ok
+test settings::tests::s08_there_is_no_separate_settings_window_left ... ok
+test settings::tests::s09_embedded_page_has_no_screen_size_or_pixel_height ... ok
+test settings::tests::s10_new_strings_are_vietnamese_in_strings_rs ... ok
+test settings::tests::th01_the_theme_choice_is_two_icon_buttons_that_keep_roles_names_and_pressed_state ... ok
+test settings::tests::th02_the_switch_script_reveals_the_new_theme_from_the_press_point ... ok
+test settings::tests::th03_the_icons_turn_and_scale_when_their_button_is_pressed ... ok
+test settings::tests::v34_05_choosing_a_page_changes_the_content ... ok
+test settings::tests::v34_05_page_bar_lists_two_pages_and_marks_the_current_one ... ok
+test settings::tests::a21_02_cancelling_the_question_changes_nothing ... ok
+test settings::tests::s07_theme_change_on_the_page_switches_the_frame_data_theme_at_once ... ok
+test settings::tests::v35_01_each_change_is_written_at_once_and_there_is_no_save_button ... ok
+test settings::tests::v35_04_storage_page_shows_the_data_folder_and_open_button_no_path_field ... ok
+test settings::tests::v35_05_accent_takes_only_palette_values ... ok
+test settings::tests::v35_03_main_window_gets_the_new_values_over_watch_at_once ... ok
+test settings::tests::v39_01_every_control_of_every_settings_page_has_a_name ... ok
+test shell::tests::left_bar_is_narrower_below_sm ... ok
+test shell::tests::open_left_bar_is_an_icon_column_below_sm ... ok
+test shell::tests::s01_v16_03_frame_has_title_bar_left_bar_with_workflow_and_settings_and_workspace ... ok
+test shell::tests::s03_back_and_esc_return_to_workflow ... ok
+test shell::tests::s02_settings_view_shows_the_settings_page_and_hides_the_canvas ... ok
+test shell::tests::s04_workflow_content_stays_mounted_while_settings_shows ... ok
+test shell::tests::s05_ctrl_comma_opens_settings_unless_dragging_or_a_dialog_is_open ... ok
+test shell::tests::t01_t02_the_left_bar_has_four_things_and_no_fake_items ... ok
+test shell::tests::s06_settings_again_changes_nothing ... ok
+test shell::tests::t03_the_current_item_is_marked_and_settings_sits_above_collapse ... ok
+test settings::tests::v35_02_undo_writes_back_the_previous_values_one_step_at_a_time ... ok
+test shell::tests::t05_collapse_folds_to_an_icon_column_and_opens_again ... ok
+test shell::tests::t04_items_are_named_buttons_and_icons_use_current_colour ... ok
+test shell::tests::t06_folding_is_not_a_saved_setting ... ok
+test shell::tests::t10_the_bar_does_not_push_the_workspace_out_of_the_window ... ok
+test shell::tests::t13_left_bar_uses_sample_typography_and_active_surface ... ok
+test shell::tests::t11_title_bar_spans_full_width_with_subtitle_and_no_sidebar_box ... ok
+test shell::tests::v16_04_workspace_stretches_and_nothing_has_a_fixed_pixel_height ... ok
+test state::tests::g2c7_esc_closes_what_is_open ... ok
+test state::tests::v16_01_reducer_gives_the_ui_state_for_each_event_sequence ... ok
+test shell::tests::t14_frame_uses_theme_variables_in_both_themes ... ok
+test state::tests::v28_03_each_block_keeps_its_newest_500_live_events_and_a_count ... ok
+test state::tests::workflow_changed_adds_no_block ... ok
+test canvas::draw::tests::p08_the_head_uses_theme_colours_only_and_a_big_workflow_still_draws_in_time ... ok
+test shell::tests::v16_05_data_theme_follows_settings_and_changes_with_them ... ok
+test status::tests::a_finished_job_is_not_counted_in_flight_while_the_engine_clears_it ... ok
+test state::tests::v16_02_a_frame_of_1000_events_is_one_update_with_the_last_event ... ok
+test run::tests::h04_the_description_line_shows_only_when_there_is_one ... ok
+test canvas::draw::tests::v30_03_a_view_only_canvas_applies_no_edit ... ok
+test canvas::draw::tests::v24_02_arrows_move_10px_or_50px_with_shift_one_command_per_press ... ok
+test job_view::tests::v29_01_a_job_paused_by_hand_and_one_not_started_read_right ... ok
+test job_view::tests::v39_01_every_control_of_the_job_view_has_a_name ... ok
+test job_view::tests::v29_01_a_job_shows_passed_blocks_where_it_waits_and_why ... ok
+test status::tests::v28_03_log_lines_read_in_vietnamese_with_time_and_job ... ok
+test status::tests::h06_the_block_log_is_a_terminal_frame_of_the_real_events ... ok
+test status::tests::v28_01_the_three_block_states_and_the_pause_reason_show ... ok
+test strings::tests::v15_01_keys_are_unique_and_values_not_empty ... ok
+test strings::tests::v15_01_lookup_returns_value_or_key ... ok
+test tabs::tests::qa_the_add_menu_scrolls_inside_itself_when_the_catalog_is_long ... ok
+test tabs::tests::t07_add_menu_opens_and_closes_on_press_esc_and_outside_click ... ok
+test status::tests::v28_04_open_folder_points_at_the_block_workspace ... ok
+test tabs::tests::t08_create_and_import_in_the_menu_keep_the_roles_of_the_old_buttons ... ok
+test status::tests::v28_05_choosing_another_block_reloads_everything ... ok
+test tabs::tests::t09_one_tab_menu_at_a_time ... ok
+test tabs::tests::t07_the_tab_bar_has_a_named_add_button_with_a_closed_menu ... ok
+test status::tests::v29_each_job_in_the_list_is_a_button_and_none_is_open_at_first ... ok
+test tabs::tests::t09_every_tab_has_a_more_button_with_rename_and_delete ... ok
+test tabs::tests::v17_02_no_workflow_shows_create_and_import_buttons ... ok
+test tabs::tests::v17_03_a_broken_workflow_shows_reason_path_open_folder_and_no_run_button ... ok
+test tabs::tests::v17_01_the_left_bar_lists_every_catalog_workflow ... ok
+test tabs::tests::v17_01_tabs_are_named_by_the_catalog_open_selects_close_picks_a_neighbour ... ok
+test tabs::tests::v17_01_the_tab_bar_marks_the_selected_tab_and_labels_each_close_button ... ok
+test tests::show_tab_leaves_settings_for_the_opened_workflow ... ok
+test tests::t12_desktop_config_disables_os_menu_bar ... ok
+test tabs::tests::v17_04_opening_the_same_workflow_twice_keeps_one_tab ... ok
+test window::tests::v37_02_a_window_off_every_monitor_moves_to_the_primary_one ... ok
+test window::tests::v15_04_min_size_is_1000_by_640_and_used_by_the_window ... ok
+test tabs::tests::v18_the_left_bar_offers_create_import_and_per_workflow_rename_delete ... ok
+test tabs::tests::v37_03_tabs_come_back_in_order_and_a_deleted_workflow_is_skipped ... ok
+test status::tests::v31_04_open_folder_calls_the_opener_with_the_block_workspace ... ok
+test status::tests::v31_03_resume_shows_only_while_paused_and_resumes_the_block ... ok
+test status::tests::v39_01_every_control_of_the_status_tab_has_a_name ... ok
+test status::tests::w24_01_tool_run_details_and_cancel_buttons_show ... ok
+test job_view::tests::v29_02_child_jobs_list_in_numeric_order ... ok
+test status::tests::v28_03_the_log_keeps_500_lines_and_adds_live_ones_at_the_end ... ok
+test status::tests::v28_02_job_list_shows_200_and_load_more_takes_the_next_page ... ok
+test instance::tests::a_second_start_reaches_the_running_app_and_a_stale_file_does_not ... ok
+
+test result: ok. 254 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.30s
+
+     Running tests\v15_shell.rs (target\debug\build\ahw-app/e8efcf365b4ebb06\out\v15_shell-e8efcf365b4ebb06.exe)
+
+running 3 tests
+test v15_03_css_has_prototype_colour_variables_for_both_themes ... ok
+test v15_05_watch_delivers_to_two_listeners_on_different_threads ... ok
+Browserslist: caniuse-lite is outdated. Please run:
+  npx update-browserslist-db@latest
+  Why you should do it regularly: https://github.com/browserslist/update-db#readme
+
+Rebuilding...
+
+Done in 439ms.
+app.css is up to date
+(node:3244) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+test v15_02_regenerating_css_gives_the_committed_file_with_every_used_class ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.55s
+
+     Running tests\v37_single_instance.rs (target\debug\build\ahw-app/0efa09ab92a7bdcb\out\v37_single_instance-0efa09ab92a7bdcb.exe)
+
+running 1 test
+test v37_01_a_second_start_brings_the_first_window_forward_and_exits_0 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.48s
+
+     Running unittests src\lib.rs (target\debug\build\ahw-core/7774545f291588bd\out\ahw_core-7774545f291588bd.exe)
+
+running 6 tests
+test ai::provider::tests::split_command_keeps_quoted_spaces_and_runs_no_shell ... ok
+test context::tests::dropping_listener_that_owns_a_registration_does_not_deadlock ... ok
+test context::tests::replacing_provider_that_owns_a_registration_does_not_deadlock ... ok
+test context::tests::dropping_service_that_owns_a_registration_does_not_deadlock ... ok
+test engine::tests::backoff_doubles_from_one_second_up_to_sixty ... ok
+test tests::schema_version_starts_at_one ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\ahw.rs (target\debug\build\ahw-core/86c881443b217ebe\out\ahw-86c881443b217ebe.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\bin\ahw-test-plugin.rs (target\debug\build\ahw-core/a5773a8204ac1620\out\ahw_test_plugin-a5773a8204ac1620.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\a00_fake_model.rs (target\debug\build\ahw-core/8700899a20c8f6b2\out\a00_fake_model-8700899a20c8f6b2.exe)
+
+running 9 tests
+test a00_08_requests_keep_headers ... ok
+test a00_01_openai_fixed_reply ... ok
+test a00_02_anthropic_fixed_reply ... ok
+test a00_04_rate_limit_with_retry_after ... ok
+test a00_05_server_error ... ok
+test a00_03_tool_request_then_reply_both_formats ... ok
+test a00_07_script_from_file_last_step_repeats_unknown_path_404 ... ok
+test a00_09_test_plugin_tool_modes ... ok
+test a00_06_slow_reply_times_out_the_client ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.82s
+
+     Running tests\a01_ai_plain.rs (target\debug\build\ahw-core/bdad84c67fc04060\out\a01_ai_plain-bdad84c67fc04060.exe)
+
+running 4 tests
+test a01_03_missing_key_names_the_variable ... ok
+test a01_02_local_endpoint_needs_no_key ... ok
+test a01_01_plain_reply_with_tokens ... ok
+test a01_04_tool_call_round_trip ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\a02_ai_tool.rs (target\debug\build\ahw-core/90aca3819da2b984\out\a02_ai_tool-90aca3819da2b984.exe)
+
+running 5 tests
+test a02_04_anthropic_errors_and_missing_key ... ok
+test a02_03_anthropic_results_of_one_turn_share_one_user_message ... ok
+test a02_01_anthropic_tool_round_trip ... ok
+test a02_02_openai_tool_round_trip ... ok
+test a02_05_anthropic_waits_on_retry_after ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
+
+     Running tests\a03_ai_cli.rs (target\debug\build\ahw-core/926a4f15b6b2d832\out\a03_ai_cli-926a4f15b6b2d832.exe)
+
+running 6 tests
+test a03_04_an_empty_command_is_refused ... ok
+test a03_01_prompt_goes_on_stdin_and_usage_is_read ... ok
+test a03_03_a_failing_cli_is_a_block_error_with_its_stderr ... ok
+test a03_02_plain_stdout_is_the_reply_and_costs_nothing ... ok
+test a03_05_running_past_the_timeout_is_a_timeout ... ok
+test a03_06_cancel_kills_the_cli_and_its_children ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+
+     Running tests\a04_ai_levels.rs (target\debug\build\ahw-core/83b9b4d5b447bd37\out\a04_ai_levels-83b9b4d5b447bd37.exe)
+
+running 6 tests
+test a04_01_tool_tables_register_with_their_level_and_a_missing_level_is_irreversible ... ok
+test a04_04_a_tool_without_a_declared_level_is_treated_as_irreversible ... ok
+test a04_02_an_irreversible_tool_not_allowed_does_not_run ... ok
+test a04_03_allowing_exactly_that_tool_runs_it ... ok
+test a04_05_a_read_tool_needs_no_allow_but_a_tool_the_block_does_not_list_is_refused ... ok
+test a04_06_a_failing_tool_is_an_error_for_the_model_and_a_bad_level_is_refused_on_load ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests\a05_ai_prompt.rs (target\debug\build\ahw-core/7a27fb6faedd1a41\out\a05_ai_prompt-7a27fb6faedd1a41.exe)
+
+running 6 tests
+test a05_01_the_prompt_receives_the_value_whole ... ok
+test a05_05_a_skill_name_with_dots_or_slashes_is_refused_and_nothing_outside_is_read ... ok
+test a05_03_a_tool_command_may_not_take_variables_so_arguments_never_reach_the_command_line ... ok
+test a05_04_skills_join_in_the_order_given_without_front_matter ... ok
+test a05_06_a_skill_over_20_kb_is_an_error_naming_it ... ok
+test a05_02_tool_arguments_reach_the_tool_whole_over_stdin_and_run_nothing_else ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests\a07_ai_retry.rs (target\debug\build\ahw-core/4a27a0c58dadd009\out\a07_ai_retry-4a27a0c58dadd009.exe)
+
+running 4 tests
+test a07_02_rate_limit_longer_than_timeout_is_an_error ... ok
+test a07_03_server_error_is_an_error ... ok
+test a07_04_slow_reply_times_out ... ok
+test a07_01_rate_limit_waits_retry_after_then_succeeds ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
+
+     Running tests\a08_ai_parallel.rs (target\debug\build\ahw-core/2c7775e0a47b6054\out\a08_ai_parallel-2c7775e0a47b6054.exe)
+
+running 5 tests
+test a08_05_zero_max_parallel_still_lets_one_through ... ok
+test a08_02_limit_is_per_model ... ok
+test a08_04_freed_slot_wakes_a_waiter ... ok
+test a08_03_waiter_sees_cancel_within_100_ms ... ok
+test a08_01_two_parallel_five_jobs ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.91s
+
+     Running tests\a09_ai_secret.rs (target\debug\build\ahw-core/b8ff52d37814327d\out\a09_ai_secret-b8ff52d37814327d.exe)
+
+running 3 tests
+test a09_03_redact_replaces_every_copy_and_leaves_an_empty_key_alone ... ok
+test a09_02_a_missing_variable_is_named_and_its_value_never_shown ... ok
+test a09_01_a_401_that_echoes_the_key_leaves_no_trace_in_the_data_folder ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests\a10_models_cmd.rs (target\debug\build\ahw-core/5645d20b92bb269e\out\a10_models_cmd-5645d20b92bb269e.exe)
+
+running 5 tests
+test a10_01_a_missing_file_is_an_empty_list ... ok
+test a10_05_the_file_keeps_the_name_of_the_key_variable ... ok
+test a10_04_a_wrong_command_changes_nothing ... ok
+test a10_02_add_update_remove_write_models_json_in_order ... ok
+test a10_03_the_change_object_undoes_each_command ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests\a11_model_remove.rs (target\debug\build\ahw-core/ca2cde5d6bcac9ae\out\a11_model_remove-ca2cde5d6bcac9ae.exe)
+
+running 5 tests
+test a11_04_workflows_are_not_rewritten_to_another_model ... ok
+test a11_01_removing_a_used_model_lists_the_blocks_it_affects ... ok
+test a11_05_the_list_is_a_service_the_blocks_read_at_run_time ... ok
+test a11_02_an_unused_model_affects_nothing ... ok
+test a11_03_after_removal_the_block_says_no_model_chosen_and_others_run_on ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests\a12_ai_register.rs (target\debug\build\ahw-core/dc94e120fcb0f1e3\out\a12_ai_register-dc94e120fcb0f1e3.exe)
+
+running 4 tests
+test a12_03_model_and_list_describe_the_form_and_check_values ... ok
+test a12_02_config_defaults_match_the_plan ... ok
+test a12_01_ai_is_a_registered_kind_with_in_and_out_ports ... ok
+test a12_04_ai_twice_is_refused_and_older_blocks_are_unchanged ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\a17_assign.rs (target\debug\build\ahw-core/bae4a95112c25c1e\out\a17_assign-bae4a95112c25c1e.exe)
+
+running 5 tests
+test a17_05_a_workflow_without_ai_blocks_changes_nothing ... ok
+test a17_04_a_block_that_is_not_ai_or_does_not_exist_is_refused_and_nothing_changes ... ok
+test a17_01_assign_all_changes_every_ai_block_and_only_those ... ok
+test a17_03_assign_model_changes_one_block_and_undoes ... ok
+test a17_02_one_undo_gives_everything_back_and_redo_does_it_again ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests\a18_cli_bin.rs (target\debug\build\ahw-core/633e9de65a95fffc\out\a18_cli_bin-633e9de65a95fffc.exe)
+
+running 5 tests
+test a18_02_a_bad_model_is_refused_with_the_reason_and_a_nonzero_exit ... ok
+test a18_01_model_add_and_list_match_the_command_layer ... ok
+test a18_05_assign_refuses_an_unknown_model_a_non_ai_block_and_bad_usage ... ok
+test a18_03_model_remove_names_the_blocks_it_leaves_without_a_model ... ok
+test a18_04_assign_one_block_and_assign_all_match_the_command_layer ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
+
+     Running tests\a20_connect.rs (target\debug\build\ahw-core/ba300f4b7d017645\out\a20_connect-ba300f4b7d017645.exe)
+
+running 6 tests
+test a20_05_with_no_provider_yet_it_says_so ... ok
+test a20_01_success ... ok
+test a20_03_a_missing_variable_is_named_and_nothing_is_sent ... ok
+test a20_04_a_model_without_a_key_variable_needs_none ... ok
+test a20_02_an_auth_error_comes_back_with_its_reason_and_never_the_key ... ok
+test a20_06_the_form_is_described_by_config_fields ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\i155_unconfigured_block.rs (target\debug\build\ahw-core/ba9c921fe9928e5d\out\i155_unconfigured_block-ba9c921fe9928e5d.exe)
+
+running 3 tests
+test if_with_cleared_expr_still_opens ... ok
+test running_unconfigured_block_names_block_and_key_and_keeps_file ... ok
+test every_builtin_kind_added_with_defaults_reopens_and_toggles ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+     Running tests\qa212_openai_edges.rs (target\debug\build\ahw-core/b442768fe1d2c2a9\out\qa212_openai_edges-b442768fe1d2c2a9.exe)
+
+running 1 test
+test qa212_rate_limit_without_retry_after_fails_at_once ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\registry_qa.rs (target\debug\build\ahw-core/36d8d3fcb792b125\out\registry_qa-36d8d3fcb792b125.exe)
+
+running 2 tests
+test kind_can_register_again_after_drop ... ok
+test test_plugin_unknown_mode_fails ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\registry_test_plugin.rs (target\debug\build\ahw-core/95397c4f8fc184fb\out\registry_test_plugin-95397c4f8fc184fb.exe)
+
+running 6 tests
+test duplicate_kind_is_rejected_and_keeps_the_first ... ok
+test builtins_are_listed_with_ports_and_config ... ok
+test plugin_type_registers_like_a_builtin_and_unregisters_on_drop ... ok
+test test_plugin_garbage_is_not_json ... ok
+test test_plugin_echoes_inputs_as_outputs ... ok
+test test_plugin_fails_n_times_then_passes ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests\store_queue.rs (target\debug\build\ahw-core/43c3d9c24dc6d80a\out\store_queue-43c3d9c24dc6d80a.exe)
+
+running 4 tests
+test t3_01_atomic_write_never_leaves_partial_file ... ok
+test t3_04_second_engine_gets_lock_error_and_leaves_queue_alone ... ok
+test t3_02_queue_keeps_push_order_across_reopen ... ok
+test t3_03_take_moves_to_inflight_and_return_goes_to_front ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests\store_queue_qa.rs (target\debug\build\ahw-core/62f843ad79f21e19\out\store_queue_qa-62f843ad79f21e19.exe)
+
+running 3 tests
+test job_id_with_underscore_round_trips ... ok
+test return_below_seq_zero_stays_in_front_across_reopen ... ok
+test queue_order_is_numeric_past_ten_jobs ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests\t10_process.rs (target\debug\build\ahw-core/b03823dcf76fe060\out\t10_process-b03823dcf76fe060.exe)
+
+running 5 tests
+test t10_01_plugin_gets_the_job_json_on_stdin_and_runs_in_the_job_workspace ... ok
+test t10_02_plugin_outputs_reach_the_next_block ... ok
+test t10_03_nonzero_exit_or_bad_stdout_is_a_block_error_with_stderr ... ok
+test t10_05_plugin_toml_block_and_builtin_share_the_registry_and_run_alike ... ok
+test t10_04_plugin_past_its_timeout_is_killed_and_is_an_error ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.86s
+
+     Running tests\t10_process_qa.rs (target\debug\build\ahw-core/7b421b76cd0b4b94\out\t10_process_qa-7b421b76cd0b4b94.exe)
+
+running 3 tests
+test plugin_toml_kind_clashing_with_a_builtin_is_rejected ... ok
+test process_block_without_command_is_a_block_error ... ok
+test plugin_toml_relative_command_resolves_in_plugin_folder_and_timeout_applies ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.94s
+
+     Running tests\t11_if.rs (target\debug\build\ahw-core/1c3be0792fe264e3\out\t11_if-1c3be0792fe264e3.exe)
+
+running 5 tests
+test if_without_expr_is_refused_at_load ... ok
+test t11_01_bad_syntax_is_refused_at_load ... ok
+test t11_03_runtime_error_is_a_block_error ... ok
+test t11_03_wrong_type_or_non_bool_is_a_block_error ... ok
+test t11_02_expression_picks_the_port_from_the_data ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+
+     Running tests\t11_if_qa.rs (target\debug\build\ahw-core/cd2ea1731de0a63e\out\t11_if_qa-cd2ea1731de0a63e.exe)
+
+running 1 test
+test non_string_expr_is_refused_at_load ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\t12_merge_branch.rs (target\debug\build\ahw-core/ba824fc7b2930d66\out\t12_merge_branch-ba824fc7b2930d66.exe)
+
+running 2 tests
+test t12_01_merge_waits_for_every_port ... ok
+test t12_02_result_holds_each_port_under_its_own_name ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests\t12_merge_branch_qa.rs (target\debug\build\ahw-core/9eac588ad9f3501f\out\t12_merge_branch_qa-9eac588ad9f3501f.exe)
+
+running 2 tests
+test other_block_kind_runs_on_partial_input ... ok
+test merge_without_mode_defaults_to_branch_and_waits ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests\t13_split_gather.rs (target\debug\build\ahw-core/d8ed2a94fa288e32\out\t13_split_gather-d8ed2a94fa288e32.exe)
+
+running 6 tests
+test t13_03_empty_list_has_no_children_and_the_merge_gets_an_empty_package ... ok
+test t13_01_folder_becomes_one_child_job_per_file_in_name_order ... ok
+test t13_04_split_without_a_gather_merge_only_warns ... ok
+test t13_01_array_becomes_one_child_job_per_element ... ok
+test t13_05_a_failed_child_pauses_its_block_and_the_merge_keeps_waiting ... ok
+test t13_02_gather_merges_in_order_when_children_finish_out_of_order ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.05s
+
+     Running tests\t14_folder_watch.rs (target\debug\build\ahw-core/2f68e9212341ea36\out\t14_folder_watch-2f68e9212341ea36.exe)
+
+running 4 tests
+test t14_03_the_file_is_copied_into_the_job_and_the_original_stays ... ok
+test t14_01_a_file_there_at_start_stays_ignored_when_written_to ... ok
+test t14_01_files_there_at_start_make_no_job ... ok
+test t14_02_a_new_file_makes_one_job_after_two_quiet_seconds ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.11s
+
+     Running tests\t15_examples.rs (target\debug\build\ahw-core/a2610acb5f0a5c69\out\t15_examples-a2610acb5f0a5c69.exe)
+
+running 1 test
+test t15_02_examples_run_to_their_expected_results ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.87s
+
+     Running tests\t15_job.rs (target\debug\build\ahw-core/969c67699ded998b\out\t15_job-969c67699ded998b.exe)
+
+running 2 tests
+test t15_01_says_why_a_job_is_stopped ... ok
+test t15_01_lists_passed_blocks_the_current_block_and_child_jobs ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s
+
+     Running tests\t15_job_qa.rs (target\debug\build\ahw-core/850c830145105b6d\out\t15_job_qa-850c830145105b6d.exe)
+
+running 4 tests
+test t15_01_qa_unknown_job_names_the_job ... ok
+test t15_01_qa_a_log_cut_mid_line_is_skipped_and_a_plain_job_has_one_line ... ok
+test t15_01_fan_out_keeps_the_paused_branch_after_the_other_finishes ... ok
+test t15_01_qa_children_are_listed_in_numeric_order ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+     Running tests\t2_model.rs (target\debug\build\ahw-core/f03166c18b930b4b\out\t2_model-f03166c18b930b4b.exe)
+
+running 7 tests
+test t2_02_wrong_type_wire_rejected ... ok
+test t2_05_schema_version_newer_rejected_equal_accepted ... ok
+test t2_03_cycle_lists_only_blocks_in_the_loop ... ok
+test t2_03_cycle_rejected_naming_blocks ... ok
+test t2_01_valid_workflow_loads_faithfully ... ok
+test t2_04_missing_block_or_port_rejected_naming_it ... ok
+test t2_06_cli_validate_exit_codes ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests\t2_model_qa.rs (target\debug\build\ahw-core/dd5b39693750a1a7\out\t2_model_qa-dd5b39693750a1a7.exe)
+
+running 3 tests
+test self_loop_is_a_cycle_of_one_block ... ok
+test unknown_source_block_or_input_used_as_source_rejected ... ok
+test cli_reports_malformed_json_and_missing_file ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests\t4_events_context.rs (target\debug\build\ahw-core/fa2f83d74fcacc4b\out\t4_events_context-fa2f83d74fcacc4b.exe)
+
+running 5 tests
+test dropping_a_replaced_provider_keeps_the_new_one ... ok
+test listener_may_drop_its_own_registration_while_handling ... ok
+test t4_03_dropping_registration_removes_listener_and_service ... ok
+test t4_01_event_reaches_every_listener ... ok
+test t4_02_job_events_append_to_jsonl_with_time ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\t6_engine.rs (target\debug\build\ahw-core/99c3b68ac9fd463e\out\t6_engine-99c3b68ac9fd463e.exe)
+
+running 7 tests
+test t6_01_trigger_queues_a_job_and_prints_its_id ... ok
+test t6_04_unwired_output_stays_in_the_producing_block ... ok
+test t6_07_nothing_is_deleted_after_the_job_finishes ... ok
+test t6_02_wired_output_is_moved ... ok
+test t6_03_output_wired_to_two_blocks_is_copied_to_both ... ok
+test t6_05_write_files_copies_bytes_exactly ... ok
+test t6_06_step_runs_exactly_one_job_per_block ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running tests\t7_run.rs (target\debug\build\ahw-core/0cc36030e1af14c8\out\t7_run-0cc36030e1af14c8.exe)
+
+running 3 tests
+test t7_01_run_processes_a_job_triggered_by_another_process ... ok
+test t7_02_a_failing_branch_does_not_stop_the_other ... ok
+test t7_03_concurrency_caps_parallel_jobs ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s
+
+     Running tests\t7_run_qa.rs (target\debug\build\ahw-core/f360e882c2714b99\out\t7_run_qa-f360e882c2714b99.exe)
+
+running 2 tests
+test second_ahw_run_on_the_same_workflow_is_refused ... ok
+test block_without_concurrency_runs_one_job_at_a_time ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+     Running tests\t8_pause.rs (target\debug\build\ahw-core/4eb52aff1dd4fdf8\out\t8_pause-4eb52aff1dd4fdf8.exe)
+
+running 5 tests
+test t8_05_ahw_resume_after_the_fix_works_the_queue_in_order ... ok
+test t8_03_paused_block_queues_new_jobs_while_upstream_runs_and_downstream_waits ... ok
+test t8_04_ahw_pause_keeps_the_queue_and_stops_work ... ok
+test t8_02_out_of_retries_pauses_the_block_with_the_job_at_the_front ... ok
+test t8_01_retry_waits_one_then_two_seconds_and_the_job_passes ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.08s
+
+     Running tests\t8_pause_qa.rs (target\debug\build\ahw-core/c05a93bda33af6f2\out\t8_pause_qa-c05a93bda33af6f2.exe)
+
+running 5 tests
+test qa_pause_and_resume_reject_an_unknown_block ... ok
+test qa_retry_defaults_to_zero_so_one_failure_pauses ... ok
+test qa_manual_pause_then_resume_under_step ... ok
+test qa_concurrent_failures_keep_the_queue_order ... ok
+test qa_resume_after_error_lets_step_work_the_queue_in_order ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.11s
+
+     Running tests\t9_recover.rs (target\debug\build\ahw-core/20610419e616f912\out\t9_recover-20610419e616f912.exe)
+
+running 3 tests
+test t9_02_job_with_done_is_only_delivered_and_each_block_gets_one_copy ... ok
+test t9_01_job_inflight_without_done_runs_again_at_the_same_block ... ok
+test t9_03_pause_and_queue_order_survive_a_kill ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.50s
+
+     Running tests\types_can_connect.rs (target\debug\build\ahw-core/128511b452d0fd53\out\types_can_connect-128511b452d0fd53.exe)
+
+running 5 tests
+test t1_02_child_connects_to_parent ... ok
+test qa_grandchild_connects_transitively_and_duplicate_rejected ... ok
+test t1_01_same_type_connects ... ok
+test t1_04_unknown_parent_rejected ... ok
+test t1_03_reverse_and_unrelated_rejected ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\v10_guard.rs (target\debug\build\ahw-core/fefbcacaf9790626\out\v10_guard-fefbcacaf9790626.exe)
+
+running 7 tests
+test v10_06_undoing_an_add_block_whose_block_has_jobs_is_refused ... ok
+test v10_07_a_refusal_names_every_block_and_counts_every_job ... ok
+test v10_02_removing_a_block_with_an_inflight_job_is_refused ... ok
+test v10_01_removing_a_block_with_queued_jobs_is_refused ... ok
+test v10_04_a_wire_an_old_revision_job_still_needs_stays_others_can_go ... ok
+test v10_03_a_block_with_only_old_workspaces_can_go_and_they_stay_on_disk ... ok
+test v10_05_removing_a_gather_merge_with_children_outstanding_is_refused ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running tests\v11_catalog.rs (target\debug\build\ahw-core/26dccd70bfacc7bf\out\v11_catalog-26dccd70bfacc7bf.exe)
+
+running 9 tests
+test v11_08_import_without_workflow_json_errors ... ok
+test v11_01_list_names_and_block_counts_skips_folders_without_workflow ... ok
+test v11_05_delete_refused_while_engine_lock_held ... ok
+test v11_04_delete_calls_trash_with_path_and_keeps_folder_on_failure ... ok
+test v11_07_open_broken_workflow_names_reason_and_path ... ok
+test v11_03_rename_changes_name_only ... ok
+test v11_06_import_copies_files_skips_run_data_numbers_duplicates ... ok
+test v11_02_create_makes_valid_empty_workflow_clean_unique_folder ... ok
+test v11_09_all_examples_import_and_open ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests\v12_settings.rs (target\debug\build\ahw-core/72295a5cbbcddf70\out\v12_settings-72295a5cbbcddf70.exe)
+
+running 7 tests
+test v12_01_missing_file_reads_defaults ... ok
+test v12_03_broken_file_gives_defaults_and_error ... ok
+test v12_02_failed_write_keeps_old_file_and_value ... ok
+test v12_06_window_and_tabs_round_trip ... ok
+test v12_04_watchers_get_every_write ... ok
+test v12_07_zoom_out_of_range_is_clamped ... ok
+test v12_05_view_round_trip_without_revision ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests\v13_snapshot.rs (target\debug\build\ahw-core/56b8b1a321da83a8\out\v13_snapshot-56b8b1a321da83a8.exe)
+
+running 7 tests
+test v13_03_empty_workflow_has_no_jobs ... ok
+test v13_06_snapshot_reads_without_a_running_engine ... ok
+test v13_02_counts_queued_and_inflight_jobs_apart ... ok
+test v13_01_block_states_match_block_state ... ok
+test v13_05_structured_report_carries_what_ahw_job_prints ... ok
+test v13_04_log_keeps_the_newest_500_lines_and_skips_cut_ones ... ok
+test v13_03_job_list_pages_of_200_newest_first ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.73s
+
+     Running tests\v14_host.rs (target\debug\build\ahw-core/e7d172896a79b8bb\out\v14_host-e7d172896a79b8bb.exe)
+
+running 9 tests
+test v14_07_lock_held_by_ahw_run_is_reported_and_noticed_again_when_it_exits ... ok
+test v14_05_step_only_when_stopped_and_never_hangs ... ok
+test v14_06_pause_and_resume_set_the_same_block_state_as_ahw ... ok
+test v14_08_trigger_makes_jobs_by_files_per_job ... ok
+test v14_02_stop_when_idle_takes_under_a_second ... ok
+test v14_01_start_runs_a_triggered_job_to_the_end ... ok
+test v14_09_other_calls_answer_while_a_job_runs_in_the_background ... ok
+test v14_03_stop_waits_for_a_running_job_to_finish ... ok
+test v14_04_stop_kills_a_hung_plugin_and_the_job_runs_again_when_reopened ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.55s
+
+     Running tests\v14_qa_host.rs (target\debug\build\ahw-core/1e2e64d30b16b231\out\v14_qa_host-1e2e64d30b16b231.exe)
+
+running 2 tests
+test start_twice_is_refused_not_a_second_engine ... ok
+test stop_takes_no_new_job_and_other_calls_say_stopping ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.17s
+
+     Running tests\v1_model_fields.rs (target\debug\build\ahw-core/af14b209b8a1a218\out\v1_model_fields-af14b209b8a1a218.exe)
+
+running 4 tests
+test v1_01_old_workflow_reads_with_defaults ... ok
+test v1_03_unknown_fields_are_ignored_and_schema_stays_1 ... ok
+test v1_02_new_fields_round_trip ... ok
+test v1_04_examples_still_validate ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests\v1_qa_gaps.rs (target\debug\build\ahw-core/eb3a01d6995af24f\out\v1_qa_gaps-eb3a01d6995af24f.exe)
+
+running 2 tests
+test revision_keeps_u64_max_through_round_trip ... ok
+test defaults_are_not_written_back ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\v28_block_status.rs (target\debug\build\ahw-core/927f982e382f6f75\out\v28_block_status-927f982e382f6f75.exe)
+
+running 2 tests
+test v28_01_block_gives_the_pause_reason_and_the_queue_head_first ... ok
+test v28_03_block_log_keeps_only_this_block_newest_500_oldest_first ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+
+     Running tests\v2_config_field.rs (target\debug\build\ahw-core/b45c26f440717445\out\v2_config_field-b45c26f440717445.exe)
+
+running 4 tests
+test v2_03_required_field_left_empty_is_rejected ... ok
+test v2_01_defaults_map_keys_to_defaults_and_null_for_required ... ok
+test v2_04_defaults_match_the_config_g1_blocks_read ... ok
+test v2_02_values_are_checked_by_kind ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\v38_close.rs (target\debug\build\ahw-core/9cdefbf125dadebe\out\v38_close-9cdefbf125dadebe.exe)
+
+running 3 tests
+test v38_02_closing_when_idle_exits_now ... ok
+test v38_01_closing_while_running_stops_and_exits_when_done_or_after_5_seconds ... ok
+test v38_03_the_job_running_at_close_runs_on_at_the_same_block_when_reopened ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.54s
+
+     Running tests\v38_close_qa.rs (target\debug\build\ahw-core/86fe6935baf36835\out\v38_close_qa-86fe6935baf36835.exe)
+
+running 2 tests
+test closing_after_the_stop_button_waits_for_that_stop ... ok
+test closing_waits_only_for_the_running_hosts ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.38s
+
+     Running tests\v3_labels_files_per_job.rs (target\debug\build\ahw-core/1e598bbc644585d3\out\v3_labels_files_per_job-1e598bbc644585d3.exe)
+
+running 8 tests
+test v3_02_manual_input_has_files_per_job_each_or_all_default_each ... ok
+test v3_01_text_kind_takes_a_string_list_but_not_mixed ... ok
+test v3_unknown_block_is_rejected ... ok
+test v3_01_builtins_and_test_plugin_have_vietnamese_labels_and_kinds ... ok
+test v3_01_every_kind_accepts_its_own_default ... ok
+test v3_04_three_files_all_makes_one_job_with_every_file ... ok
+test v3_05_text_only_makes_one_job_like_g1 ... ok
+test v3_03_three_files_each_makes_three_jobs_one_file_each_same_text ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests\v4_change.rs (target\debug\build\ahw-core/dd5f2e3c146997bb\out\v4_change-dd5f2e3c146997bb.exe)
+
+running 5 tests
+test v4_03_remove_block_takes_its_wires_and_inverse_restores_order ... ok
+test v4_04_unknown_block_is_an_error_naming_it ... ok
+test v4_02_forward_after_inverse_redoes ... ok
+test v4_05_edits_leave_unrelated_blocks_and_wires_alone ... ok
+test v4_01_inverse_restores_every_field ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\v5_command.rs (target\debug\build\ahw-core/cad87220a1478c6f\out\v5_command-cad87220a1478c6f.exe)
+
+running 9 tests
+test v5_05_add_block_takes_ports_and_config_from_the_registry ... ok
+test v5_01_valid_command_writes_atomically_bumps_revision_returns_change ... ok
+test v5_08_success_announces_once_and_rejection_announces_nothing ... ok
+test v5_02_wrong_type_wire_is_rejected_naming_wire_and_types ... ok
+test v5_03_wire_making_a_cycle_is_rejected_naming_the_blocks ... ok
+test v5_07_engine_lock_held_elsewhere_refuses_every_edit_but_reading_works ... ok
+test v5_09_rename_changes_only_the_title ... ok
+test v5_06_set_block_config_rejects_wrong_kind_naming_the_key ... ok
+test v5_04_new_ids_are_unique_and_skip_workspaces_left_on_disk ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running tests\v5_command_qa.rs (target\debug\build\ahw-core/1d2c85bf40205a88\out\v5_command_qa-1d2c85bf40205a88.exe)
+
+running 5 tests
+test qa_v5_05_kind_unknown_once_its_registration_is_dropped ... ok
+test qa_v5_06_choice_outside_its_options_is_rejected_naming_the_key ... ok
+test qa_v5_06_valid_choice_with_other_keys_unset_is_accepted_and_written ... ok
+test qa_v5_01_revision_survives_reopen_and_lock_is_released_after_each_edit ... ok
+test qa_v5_03_longer_cycle_names_every_block_and_self_loop_is_rejected ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests\v6_history.rs (target\debug\build\ahw-core/07ef21dd1f973d94\out\v6_history-07ef21dd1f973d94.exe)
+
+running 6 tests
+test v6_02_a_new_edit_after_undo_clears_redo ... ok
+test v6_05_history_is_per_workflow_and_empty_after_reopen ... ok
+test v6_04_a_blocked_undo_gives_the_reason_and_keeps_history ... ok
+test v6_06_run_stop_pause_and_new_jobs_are_not_in_history ... ok
+test v6_03_moves_of_one_drag_are_one_undo_step ... ok
+test v6_01_do_undo_redo_walks_every_state_and_revision_never_goes_back ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+     Running tests\v6_history_qa.rs (target\debug\build\ahw-core/55758615aebfeca7\out\v6_history_qa-55758615aebfeca7.exe)
+
+running 5 tests
+test qa_a_failed_command_neither_records_nor_clears_redo ... ok
+test qa_undo_of_a_drag_sends_one_event_and_a_blocked_undo_sends_none ... ok
+test qa_undo_of_removing_a_wired_block_brings_back_block_and_wire ... ok
+test qa_a_drag_after_redo_does_not_join_the_redone_step ... ok
+test qa_same_drag_id_split_by_another_edit_is_two_steps ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests\v7_revision.rs (target\debug\build\ahw-core/76c74603b0045daa\out\v7_revision-76c74603b0045daa.exe)
+
+running 4 tests
+test v7_02_a_new_job_pins_the_current_revision ... ok
+test v7_01_each_edit_snapshots_the_new_workflow ... ok
+test v7_04_a_never_edited_workflow_runs_at_revision_0 ... ok
+test v7_03_split_children_inherit_the_parent_revision ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+     Running tests\v8_job_revision.rs (target\debug\build\ahw-core/435083280192ec6b\out\v8_job_revision-435083280192ec6b.exe)
+
+running 4 tests
+test v8_02_a_job_created_after_the_edit_uses_the_new_config ... ok
+test v8_01_a_running_job_finishes_with_the_config_it_started_with ... ok
+test v8_04_a_job_run_again_after_a_kill_keeps_its_pinned_revision ... ok
+test v8_03_an_old_job_follows_the_wires_of_its_own_revision ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+     Running tests\v8_job_revision_qa.rs (target\debug\build\ahw-core/e8744a7de909f138\out\v8_job_revision_qa-e8744a7de909f138.exe)
+
+running 2 tests
+test v8_qa_02_a_job_missing_its_revision_snapshot_fails_loudly ... ok
+test v8_qa_01_split_children_and_gather_keep_the_parent_revision ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running tests\v9_reload.rs (target\debug\build\ahw-core/d7930b54ca84f9fb\out\v9_reload-d7930b54ca84f9fb.exe)
+
+running 6 tests
+test v9_06_a_lock_held_by_someone_else_still_refuses_edits ... ok
+test v9_03_a_block_added_while_running_has_its_own_loop ... ok
+test v9_05_a_rejected_command_leaves_the_engine_as_it_was ... ok
+test v9_01_a_job_goes_through_a_block_and_wire_added_while_running ... ok
+test v9_02_an_inflight_job_is_not_interrupted_by_an_edit ... ok
+test v9_04_new_concurrency_and_retry_apply_to_new_jobs ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.68s
+
+     Running tests\v9_reload_qa.rs (target\debug\build\ahw-core/5f59447b429ea42e\out\v9_reload_qa-5f59447b429ea42e.exe)
+
+running 4 tests
+test qa_a_block_removed_while_running_does_not_stop_the_engine ... ok
+test qa_a_bad_workflow_file_keeps_the_running_one_and_a_good_edit_recovers ... ok
+test qa_an_inflight_job_ends_by_the_config_it_started_with ... ok
+test qa_lowering_concurrency_applies_to_new_takes ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.14s
+
+     Running tests\w01_args.rs (target\debug\build\ahw-core/7748824bd880be55\out\w01_args-7748824bd880be55.exe)
+
+running 5 tests
+test w01_04_file_port_expands_to_its_folder_and_to_files_by_index ... ok
+test w03_01_command_without_placeholders_is_unchanged ... ok
+test w01_02_path_whole_value_and_env_expand ... ok
+test w01_03_unknown_variable_is_a_block_error_naming_it_and_nothing_runs ... ok
+test w01_01_hostile_text_reaches_the_tool_as_one_argument ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.35s
+
+     Running tests\w02_run_log.rs (target\debug\build\ahw-core/e9d6d1389826077f\out\w02_run_log-e9d6d1389826077f.exe)
+
+running 4 tests
+test w02_01_exit_codes_are_logged_with_outcome_and_duration ... ok
+test w02_03_streams_are_in_run_log_and_cut_at_one_megabyte_in_the_event ... ok
+test w02_04_timeout_kills_within_a_second_and_pauses_the_block ... ok
+test w02_02_retry_two_runs_three_times_then_the_block_pauses ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.72s
+
+     Running tests\w04_cancel.rs (target\debug\build\ahw-core/bf9b07203d04ffa4\out\w04_cancel-bf9b07203d04ffa4.exe)
+
+running 6 tests
+test w04_04_cancel_keeps_workspaces_and_logs_and_unknown_jobs_are_errors ... ok
+test w04_03_cancelling_a_parent_cancels_its_children ... ok
+test w04_02_cancel_a_queued_job_leaves_the_others_in_order ... ok
+test w04_01_cancel_a_running_job_kills_it_and_does_not_pause_the_block ... ok
+test w04_05_cancel_kills_the_whole_process_tree ... ok
+test w04_06_timeout_kills_the_whole_process_tree ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+
+     Running tests\w05_approval.rs (target\debug\build\ahw-core/bf576f6f0677d162\out\w05_approval-bf576f6f0677d162.exe)
+
+running 8 tests
+test w05_01_approval_is_registered_like_any_block_with_two_outputs ... ok
+test w05_07_cancel_works_on_a_waiting_job ... ok
+test w05_03_approve_sends_the_data_out_of_approved ... ok
+test w05_02_a_job_waits_at_the_block_and_others_pass ... ok
+test w05_06_a_second_decision_is_refused_and_a_race_has_one_winner ... ok
+test w05_04_reject_sends_the_data_out_of_rejected_with_the_reason ... ok
+test w05_05_waiting_jobs_survive_a_restart_and_the_block_does_not_run_again ... ok
+test w05_09_continuous_run_parks_the_job_instead_of_failing_the_block ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.90s
+
+     Running tests\w05_host.rs (target\debug\build\ahw-core/bea6d970852c16ef\out\w05_host-bea6d970852c16ef.exe)
+
+running 1 test
+test w05_08_host_approve_reject_cancel_and_pending_match_the_engine ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running tests\w07_cli.rs (target\debug\build\ahw-core/fd8a9e9d7636b2a1\out\w07_cli-fd8a9e9d7636b2a1.exe)
+
+running 1 test
+test w07_01_cli_lists_approves_rejects_and_cancels ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+
+     Running tests\w08_job_object.rs (target\debug\build\ahw-core/11994f50c6578d4e\out\w08_job_object-11994f50c6578d4e.exe)
+
+running 1 test
+test w08_01_killing_the_host_ends_the_tool_and_its_helper ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+   Doc-tests ahw_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

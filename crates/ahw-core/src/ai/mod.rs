@@ -1,0 +1,336 @@
+//! The `ai` block (G4 plan.md §6, §10, §12): builds the prompt, asks the model, runs the
+//! tools it asks for and asks again until it answers. One run of this loop is one attempt of
+//! the block; a retry (G1) starts it again from the first message.
+
+pub mod cost;
+pub mod limits;
+pub mod models;
+pub mod provider;
+pub mod skill;
+pub mod tool;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Map, Value, json};
+
+use crate::context::Context;
+use crate::events::{self, Event, EventKind};
+use crate::plugin::{self, Live};
+use crate::registry::{RunInput, Runner};
+use crate::secrets;
+use limits::Limits;
+use models::{ModelDef, ModelKind, Models};
+use provider::{Anthropic, Cli, Message, OpenAi, Provider, ProviderError, Request, Response};
+use provider::{ToolCall, ToolSpec};
+
+/// Longest one call to a model may take (plan.md §10); `timeout_s` can only shorten it.
+const CALL_TIMEOUT: Duration = Duration::from_secs(120);
+/// How often the block looks at its cancel flag while a call is in flight (plan.md §10).
+const POLL: Duration = Duration::from_millis(100);
+/// Largest share of the context window the input may fill before the next call (spec B10).
+const WINDOW_PERCENT: u64 = 95;
+/// `args` and `summary` of the tool events are cut to this many bytes (plan.md §12).
+const CUT: usize = 4096;
+const STOPPED: &str = "stopped: the job was cancelled";
+
+/// The runner of the `ai` block. It holds only a weak handle to `ctx`, which owns it.
+pub fn runner(ctx: &Context) -> Runner {
+    let weak = ctx.downgrade();
+    Arc::new(move |input: &RunInput| {
+        let ctx = weak
+            .upgrade()
+            .ok_or_else(|| "the host is gone".to_owned())?;
+        run(&ctx, input)
+    })
+}
+
+struct Config {
+    model: Option<String>,
+    prompt: String,
+    skills: Vec<String>,
+    tools: Vec<String>,
+    allow_irreversible: Vec<String>,
+    max_steps: u64,
+    timeout: Duration,
+}
+
+impl Config {
+    fn read(config: &Map<String, Value>) -> Result<Self, String> {
+        let text = |k: &str| config.get(k).and_then(Value::as_str).map(str::to_owned);
+        let list = |k: &str| -> Vec<String> {
+            let items = config.get(k).and_then(Value::as_array);
+            let strings = items.into_iter().flatten().filter_map(Value::as_str);
+            strings.map(str::to_owned).collect()
+        };
+        let timeout_s = config.get("timeout_s").and_then(Value::as_f64);
+        let timeout_s = timeout_s.unwrap_or(plugin::DEFAULT_TIMEOUT_S as f64);
+        Ok(Self {
+            model: text("model"),
+            prompt: text("prompt").ok_or("config `prompt` is required")?,
+            skills: list("skills"),
+            tools: list("tools"),
+            allow_irreversible: list("allow_irreversible"),
+            max_steps: config
+                .get("max_steps")
+                .and_then(Value::as_u64)
+                .unwrap_or(20),
+            timeout: Duration::try_from_secs_f64(timeout_s)
+                .map_err(|_| format!("bad `timeout_s` {timeout_s}"))?,
+        })
+    }
+}
+
+/// `workspaces/<block>/<job>` under the workflow folder, which the block runner is not told
+/// otherwise: the workflow folder and the block id.
+fn locate(workspace: &Path) -> Result<(PathBuf, String), String> {
+    let block = workspace.parent();
+    let found = block.and_then(|b| Some((b.parent()?.parent()?, b.file_name()?)));
+    found
+        .map(|(dir, name)| (dir.to_owned(), name.to_string_lossy().into_owned()))
+        .ok_or_else(|| format!("{} is not a job workspace", workspace.display()))
+}
+
+/// The key comes from the variable, else the `secrets` service of `ctx` (G5a plan.md §3).
+pub fn provider_for(
+    ctx: Option<&Context>,
+    def: &ModelDef,
+    workspace: &Path,
+) -> Result<Arc<dyn Provider>, ProviderError> {
+    let key = || {
+        let store = ctx.and_then(secrets::store);
+        secrets::resolve_key(def, |name| std::env::var(name).ok(), store.as_deref())
+    };
+    Ok(match def.kind {
+        ModelKind::OpenAi => Arc::new(OpenAi::with_key(def, key()?)),
+        ModelKind::Anthropic => Arc::new(Anthropic::with_key(def, key()?)?),
+        ModelKind::Cli => Arc::new(Cli::from_def(def, workspace)?),
+    })
+}
+
+/// Provides the `ai.ping` service ("Thử kết nối", spec 2): one short message through
+/// the same provider the block uses, no tools. The app and `ahw` both call it.
+pub fn provide_ping(ctx: &Context) -> crate::context::Registration {
+    let weak = ctx.downgrade();
+    let ping: models::Ping = Arc::new(move |def: &ModelDef| {
+        let req = Request {
+            system: String::new(),
+            messages: vec![Message::User("ping".to_owned())],
+            tools: vec![],
+            timeout: CALL_TIMEOUT,
+        };
+        // A CLI model runs somewhere harmless: there is no job workspace here.
+        provider_for(weak.upgrade().as_ref(), def, &std::env::temp_dir())
+            .and_then(|p| p.complete(&req))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    });
+    ctx.provide("ai.ping", ping)
+}
+
+/// What one run needs besides its config.
+struct Agent<'a> {
+    ctx: &'a Context,
+    input: &'a RunInput<'a>,
+    dir: PathBuf,
+    block: String,
+    def: ModelDef,
+    provider: Arc<dyn Provider>,
+    limits: Option<Arc<Limits>>,
+    /// Set when the job is cancelled; also kills the tool or CLI running now.
+    live: Live,
+}
+
+fn run(ctx: &Context, input: &RunInput) -> Result<Map<String, Value>, String> {
+    let cfg = Config::read(input.config)?;
+    let (dir, block) = locate(input.workspace)?;
+    let models = ctx
+        .service::<Models>("ai.models")
+        .ok_or("chưa có danh sách model")?;
+    let def = models
+        .resolve(&block, cfg.model.as_deref())
+        .map_err(|e| e.to_string())?;
+    let provider = provider_for(Some(ctx), &def, input.workspace).map_err(|e| e.to_string())?;
+    let agent = Agent {
+        ctx,
+        input,
+        dir,
+        block,
+        def,
+        provider,
+        limits: ctx.service("ai.limits"),
+        live: Live::register(input.workspace),
+    };
+    let text = agent.converse(&cfg)?;
+    Ok(Map::from_iter([("out".to_owned(), Value::String(text))]))
+}
+
+impl Agent<'_> {
+    fn converse(&self, cfg: &Config) -> Result<String, String> {
+        let started = Instant::now();
+        let system = self.system(&cfg.skills)?;
+        let prompt = plugin::expand(&cfg.prompt, self.input.inputs)?;
+        let specs = self.tool_specs(&cfg.tools)?;
+        let mut messages = vec![Message::User(prompt)];
+        let mut last_in = 0;
+        for step in 1..=cfg.max_steps {
+            self.check_window(last_in, step)?;
+            let left = cfg.timeout.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                return Err(format!("hết giờ ({} giây)", cfg.timeout.as_secs()));
+            }
+            let request = Request {
+                system: system.clone(),
+                messages: messages.clone(),
+                tools: specs.clone(),
+                timeout: left.min(CALL_TIMEOUT),
+            };
+            let at = Instant::now();
+            let reply = self.complete(request)?;
+            last_in = reply.tokens_in;
+            self.emit(EventKind::AiCall {
+                model: self.def.id.clone(),
+                tokens_in: reply.tokens_in,
+                tokens_out: reply.tokens_out,
+                price_in: self.def.price_in,
+                price_out: self.def.price_out,
+                duration_ms: at.elapsed().as_millis() as u64,
+            })?;
+            if reply.tool_calls.is_empty() {
+                self.emit(EventKind::AiFinal { steps: step })?;
+                return Ok(reply.text);
+            }
+            if step == cfg.max_steps {
+                break;
+            }
+            let grant = tool::Grant {
+                tools: &cfg.tools,
+                allow_irreversible: &cfg.allow_irreversible,
+            };
+            let answers = self.run_tools(&reply.tool_calls, &grant)?;
+            messages.push(Message::Assistant {
+                text: reply.text,
+                tool_calls: reply.tool_calls,
+            });
+            messages.extend(answers);
+        }
+        Err(format!("quá số bước (max_steps = {})", cfg.max_steps))
+    }
+
+    /// The skills joined in the order given; a skill needs the `ai.skills` folder.
+    fn system(&self, skills: &[String]) -> Result<String, String> {
+        if skills.is_empty() {
+            return Ok(String::new());
+        }
+        let dir =
+            (self.ctx.service::<skill::SkillsDir>("ai.skills")).ok_or("chưa có thư mục skill")?;
+        skill::system_prompt(&dir.0, skills)
+    }
+
+    fn tool_specs(&self, names: &[String]) -> Result<Vec<ToolSpec>, String> {
+        names
+            .iter()
+            .map(|name| {
+                let def = tool::get(self.ctx, name).ok_or(format!("không có công cụ `{name}`"))?;
+                let schema = match &def.input_schema {
+                    Value::Null => json!({ "type": "object" }),
+                    schema => schema.clone(),
+                };
+                Ok(ToolSpec {
+                    name: def.name.clone(),
+                    description: def.description.clone(),
+                    input_schema: schema,
+                })
+            })
+            .collect()
+    }
+
+    /// Refuses a call once the last answer's input filled the window (spec B10).
+    fn check_window(&self, last_in: u64, step: u64) -> Result<(), String> {
+        let window = self.def.context_tokens;
+        if step > 1 && window > 0 && last_in.saturating_mul(100) > window * WINDOW_PERCENT {
+            return Err(format!(
+                "vượt cửa sổ ngữ cảnh: {last_in} / {window} token (quá {WINDOW_PERCENT}%)"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Runs the calls in order; a failing tool is an answer for the model, not a block error.
+    fn run_tools(&self, calls: &[ToolCall], grant: &tool::Grant) -> Result<Vec<Message>, String> {
+        let mut answers = Vec::new();
+        for call in calls {
+            self.emit(EventKind::AiToolCall {
+                tool: call.name.clone(),
+                args: cut(&call.input.to_string()),
+            })?;
+            let (workspace, job) = (self.input.workspace, self.input.job);
+            let result = tool::call(self.ctx, &call.name, &call.input, grant, workspace, job);
+            // The engine logs a `ToolRun` from this file; a tool is not a process block.
+            let _ = fs::remove_file(workspace.join(plugin::REPORT_FILE));
+            if self.live.killed() {
+                return Err(STOPPED.to_owned());
+            }
+            let (ok, content) = match result {
+                Ok(Value::String(s)) => (true, s),
+                Ok(v) => (true, v.to_string()),
+                Err(e) => (false, e),
+            };
+            self.emit(EventKind::AiToolResult {
+                tool: call.name.clone(),
+                ok,
+                summary: cut(&content),
+            })?;
+            answers.push(Message::Tool {
+                id: call.id.clone(),
+                content,
+            });
+        }
+        Ok(answers)
+    }
+
+    /// One call, on its own thread (a call in flight cannot be aborted, plan.md §10): waits
+    /// for a free slot of the model, then for the answer, and gives up at once on a cancel.
+    fn complete(&self, request: Request) -> Result<Response, String> {
+        let is_stopped = || self.live.killed();
+        let _slot = match &self.limits {
+            Some(l) => Some(
+                l.acquire(&self.def.id, self.def.max_parallel, is_stopped)
+                    .ok_or(STOPPED)?,
+            ),
+            None => None,
+        };
+        let (tx, rx) = mpsc::channel();
+        let provider = Arc::clone(&self.provider);
+        thread::spawn(move || drop(tx.send(provider.complete(&request))));
+        loop {
+            match rx.recv_timeout(POLL) {
+                Ok(answer) => return answer.map_err(|e| e.to_string()),
+                Err(RecvTimeoutError::Timeout) if is_stopped() => return Err(STOPPED.to_owned()),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Err("the model call failed".into()),
+            }
+        }
+    }
+
+    fn emit(&self, kind: EventKind) -> Result<(), String> {
+        let event = Event::now(self.input.job, &self.block, kind);
+        events::record(self.ctx, &self.dir, &event).map_err(|e| e.to_string())
+    }
+}
+
+/// `text` cut to [`CUT`] bytes on a character boundary, with `...` where it was cut.
+fn cut(text: &str) -> String {
+    if text.len() <= CUT {
+        return text.to_owned();
+    }
+    let end = (0..=CUT)
+        .rev()
+        .find(|&n| text.is_char_boundary(n))
+        .unwrap_or(0);
+    format!("{}...", &text[..end])
+}

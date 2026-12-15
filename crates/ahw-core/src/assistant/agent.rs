@@ -1,0 +1,530 @@
+//! The assistant's agent loop (plan.md H1): written apart from the loop of the `ai` block,
+//! which has locked tests of its own. It shares the layers below it (`Provider`, `Request`,
+//! `Limits`, `skill`). Every event goes to the chat log; the history sent to the model is
+//! derived from that log.
+// shortcut: a second small loop beside `ai/mod.rs`; merge the two when a reason comes (d2).
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use super::compact::{self, Compactor};
+use super::confirm::{Card, Confirmer, Outcome};
+use super::hub::FlowAccess;
+use super::prompt::{self, ScreenContext};
+use super::session::{SessionError, SessionEvent as E, SessionLog};
+use super::tools::Tools;
+use super::{AssistantSettings, Level, Redactor};
+use crate::ai::limits::Limits;
+use crate::ai::models::ModelDef;
+use crate::ai::provider::{Message, Provider, Request, Response, ToolCall};
+use crate::context::Context;
+
+/// Largest share of the model's window the input may fill before the next call (G4 B10).
+const WINDOW_PERCENT: u64 = 95;
+const CALL_TIMEOUT: Duration = Duration::from_secs(120);
+const POLL: Duration = Duration::from_millis(100);
+
+#[derive(Debug, thiserror::Error)]
+pub enum AgentError {
+    #[error("cuộc chat quá dài, mở chat mới")]
+    TooLong,
+    #[error("quá số bước (max_steps = {0})")]
+    MaxSteps(u32),
+    #[error("đã dừng")]
+    Cancelled,
+    #[error("{0}")]
+    Model(String),
+    #[error("{0}")]
+    Prompt(String),
+    #[error(transparent)]
+    Log(#[from] SessionError),
+}
+
+/// What one turn ended with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TurnOutcome {
+    pub text: String,
+    /// Calls to the model in this turn.
+    pub steps: u32,
+}
+
+/// Why a turn ended (G5d2 J8). Only a `Normal` end merges the chat's drafts on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnEnd {
+    Normal,
+    /// The user pressed Stop.
+    Stopped,
+    /// An error: the model, the window, the step limit, the log.
+    Failed,
+    /// The user refused, or let time run out on, a confirmation card in this turn.
+    Refused,
+}
+
+/// A turn's result, why it ended, and whether a draft of the chat is still unmerged.
+pub struct TurnReport {
+    pub result: Result<TurnOutcome, AgentError>,
+    pub end: TurnEnd,
+    pub draft_left: bool,
+}
+
+pub struct Agent {
+    ctx: Context,
+    data_dir: PathBuf,
+    tools: Arc<Tools>,
+    def: ModelDef,
+    provider: Arc<dyn Provider>,
+    settings: AssistantSettings,
+    log: SessionLog,
+    redactor: Arc<Redactor>,
+    confirmer: Option<Arc<Confirmer>>,
+    compact_timeout: Duration,
+    flow: Option<Arc<dyn FlowAccess>>,
+    /// Lines for the model's screen-context message of the next turn (what other chats did).
+    notes: Vec<String>,
+    /// A card was refused in the turn that runs now.
+    refused: AtomicBool,
+}
+
+impl Agent {
+    pub fn new(
+        ctx: Context,
+        data_dir: &Path,
+        tools: Arc<Tools>,
+        def: ModelDef,
+        provider: Arc<dyn Provider>,
+        settings: AssistantSettings,
+        log: SessionLog,
+    ) -> Self {
+        Self {
+            ctx,
+            data_dir: data_dir.to_owned(),
+            tools,
+            def,
+            provider,
+            settings,
+            log,
+            redactor: Arc::default(),
+            confirmer: None,
+            compact_timeout: CALL_TIMEOUT,
+            flow: None,
+            notes: Vec::new(),
+            refused: AtomicBool::new(false),
+        }
+    }
+
+    /// The chat's drafts: a turn that ends normally merges them (give the `Tools` the same).
+    pub fn with_flow(mut self, flow: Arc<dyn FlowAccess>) -> Self {
+        self.flow = Some(flow);
+        self
+    }
+
+    /// Lines added to the screen-context message of this agent's turn; not kept in the log.
+    pub fn with_notes(mut self, notes: Vec<String>) -> Self {
+        self.notes = notes;
+        self
+    }
+
+    /// Whether the chat has a draft not merged yet.
+    pub fn has_draft(&self) -> bool {
+        self.flow.as_ref().is_some_and(|f| !f.drafts().is_empty())
+    }
+
+    /// Results of tools and the model's messages pass through `redactor` before they are
+    /// logged or sent (plan.md H8). Give the log the same one.
+    pub fn with_redactor(mut self, redactor: Arc<Redactor>) -> Self {
+        self.redactor = redactor;
+        self
+    }
+
+    /// Who answers the cards of tools that ask first. Without one they are refused.
+    pub fn with_confirmer(mut self, confirmer: Arc<Confirmer>) -> Self {
+        self.confirmer = Some(confirmer);
+        self
+    }
+
+    /// How long the call that summarises a long chat may take.
+    pub fn with_compact_timeout(mut self, timeout: Duration) -> Self {
+        self.compact_timeout = timeout;
+        self
+    }
+
+    /// One user message: calls the model and the tools it asks for until it answers.
+    /// `cancel` is checked between steps and while a call is in flight.
+    pub fn run_turn(
+        &self,
+        text: &str,
+        screen: Option<&ScreenContext>,
+        cancel: &AtomicBool,
+    ) -> Result<TurnOutcome, AgentError> {
+        self.run_turn_report(text, screen, cancel).result
+    }
+
+    /// Like [`Agent::run_turn`], and says why the turn ended. At a normal end the drafts of
+    /// the chat are merged; after a stop, an error or a refused card they are kept (J8).
+    pub fn run_turn_report(
+        &self,
+        text: &str,
+        screen: Option<&ScreenContext>,
+        cancel: &AtomicBool,
+    ) -> TurnReport {
+        self.refused.store(false, Ordering::SeqCst);
+        let mut result = self.turn(text, screen, cancel);
+        let logged = match &result {
+            Ok(_) => Ok(()),
+            Err(AgentError::Cancelled) => self.log.append(&E::Cancelled),
+            Err(e) => self.log.append(&E::Error {
+                text: self.redactor.redact(&e.to_string()),
+            }),
+        };
+        let end = match &result {
+            Ok(_) if self.refused.load(Ordering::SeqCst) => TurnEnd::Refused,
+            Ok(_) => TurnEnd::Normal,
+            Err(AgentError::Cancelled) => TurnEnd::Stopped,
+            Err(_) => TurnEnd::Failed,
+        };
+        if let Err(e) = logged {
+            result = result.and(Err(e.into()));
+        }
+        if end == TurnEnd::Normal
+            && let Err(e) = self.merge_drafts()
+        {
+            result = Err(e);
+        }
+        TurnReport {
+            result,
+            end,
+            draft_left: self.has_draft(),
+        }
+    }
+
+    /// Merges every draft of the chat; one that is blocked stays, and the chat says why.
+    fn merge_drafts(&self) -> Result<(), AgentError> {
+        let Some(flow) = &self.flow else {
+            return Ok(());
+        };
+        for dir in flow.drafts() {
+            let name = dir.file_name().unwrap_or_default().to_string_lossy();
+            let text = match flow.merge_now(&dir) {
+                Ok(Some(m)) => {
+                    let renamed: Vec<_> = (m.renamed.iter())
+                        .map(|(old, new)| format!("khối `{old}` của cuộc này thành `{new}`"))
+                        .collect();
+                    let tail = if renamed.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; {}", renamed.join(", "))
+                    };
+                    format!(
+                        "Đã gộp bản nháp của `{name}`: {} thay đổi{tail}",
+                        m.n_changes
+                    )
+                }
+                Ok(None) => continue,
+                Err(b) => format!("Chưa gộp được bản nháp của `{name}`: {}", b.reason),
+            };
+            self.log.append(&E::SystemNote {
+                text: self.redactor.redact(&text),
+            })?;
+        }
+        Ok(())
+    }
+
+    fn turn(
+        &self,
+        text: &str,
+        screen: Option<&ScreenContext>,
+        cancel: &AtomicBool,
+    ) -> Result<TurnOutcome, AgentError> {
+        // A long chat is summarised first; if that cannot be done it goes on in full.
+        Compactor {
+            log: &self.log,
+            def: &self.def,
+            provider: &self.provider,
+            limits: self.ctx.service::<Limits>("ai.limits"),
+            redactor: &self.redactor,
+            timeout: self.compact_timeout,
+        }
+        .run()?;
+        let (summary, before) = {
+            let (summary, messages) = self.log.compacted()?;
+            (summary, messages.len())
+        };
+        let system = prompt::system_with(&self.data_dir, &self.settings, summary.as_deref())
+            .map_err(AgentError::Prompt)?;
+        self.log.append(&E::User {
+            text: self.redactor.redact(text),
+        })?;
+        let context = if screen.is_none() && self.notes.is_empty() {
+            None
+        } else {
+            let mut text = match screen {
+                Some(s) => {
+                    self.log.append(&E::Context {
+                        workflow: s.workflow.clone(),
+                        selected: s.selected.clone(),
+                        failing: s.failing_shown().to_vec(),
+                    })?;
+                    s.message()
+                }
+                None => "[Ngữ cảnh màn hình]".to_owned(),
+            };
+            for n in &self.notes {
+                text.push('\n');
+                text.push_str(n);
+            }
+            Some(Message::User(self.redactor.redact(&text)))
+        };
+
+        let specs: Vec<_> = self.tools.specs().into_iter().map(|t| t.spec).collect();
+        let mut last_in = self.last_input_tokens()?;
+        let (mut tokens_out, mut cost) = (0u64, 0.0f64);
+        for step in 1..=self.settings.max_steps {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(AgentError::Cancelled);
+            }
+            self.check_window(last_in)?;
+            let mut messages = self.log.compacted()?.1;
+            if let Some(c) = &context {
+                // Its own message, just before this turn's user message; never in the log's history.
+                messages.insert(before, c.clone());
+            }
+            let reply = self.complete(
+                Request {
+                    system: system.clone(),
+                    messages,
+                    tools: specs.clone(),
+                    timeout: CALL_TIMEOUT,
+                },
+                cancel,
+            )?;
+            last_in = reply.tokens_in;
+            tokens_out += reply.tokens_out;
+            cost += self.cost(&reply);
+            let calls = reply.tool_calls.clone();
+            if calls.is_empty() || !reply.text.is_empty() {
+                self.log.append(&E::Assistant {
+                    text: self.redactor.redact(&reply.text),
+                    tokens_in: last_in,
+                    tokens_out,
+                    cost,
+                })?;
+                (tokens_out, cost) = (0, 0.0);
+            }
+            if calls.is_empty() {
+                return Ok(TurnOutcome {
+                    text: reply.text,
+                    steps: step,
+                });
+            }
+            for call in &calls {
+                self.run_tool(call, cancel)?;
+            }
+        }
+        Err(AgentError::MaxSteps(self.settings.max_steps))
+    }
+
+    /// The input tokens of the last answer since the last summary, from the log.
+    fn last_input_tokens(&self) -> Result<u64, AgentError> {
+        let events: Vec<_> = self.log.events()?.into_iter().map(|l| l.event).collect();
+        Ok(compact::last_input_tokens(&events))
+    }
+
+    fn check_window(&self, last_in: u64) -> Result<(), AgentError> {
+        let window = self.def.context_tokens;
+        if window > 0 && last_in.saturating_mul(100) > window * WINDOW_PERCENT {
+            return Err(AgentError::TooLong);
+        }
+        Ok(())
+    }
+
+    fn cost(&self, r: &Response) -> f64 {
+        (r.tokens_in as f64 * self.def.price_in + r.tokens_out as f64 * self.def.price_out) / 1e6
+    }
+
+    /// Logs the call, runs it, logs the result. A failing tool is an answer for the model.
+    fn run_tool(&self, call: &ToolCall, cancel: &AtomicBool) -> Result<(), AgentError> {
+        // The model never saw a key, so a key in its arguments is not one it may use: it is
+        // masked before the log, the card, a draft or a workflow file can take it.
+        let call = &ToolCall {
+            input: self.redactor.redact_value(&call.input),
+            ..call.clone()
+        };
+        let level = self.tools.level(&call.name, &call.input);
+        self.log.append(&E::ToolCall {
+            id: call.id.clone(),
+            tool: call.name.clone(),
+            args: call.input.clone(),
+            level: format!("{:?}", level.as_ref().unwrap_or(&Level::Ask)).to_lowercase(),
+        })?;
+        let result = match level {
+            Err(e) => Err(e),
+            Ok(Level::Ask) => self.asked(call, cancel)?,
+            Ok(_) => self
+                .checked(call)
+                .and_then(|()| self.tools.call(&call.name, &call.input)),
+        };
+        let (ok, summary) = match result {
+            Ok(Value::String(s)) => (true, s),
+            Ok(v) => (true, v.to_string()),
+            Err(e) => (false, e),
+        };
+        self.log.append(&E::ToolResult {
+            id: call.id.clone(),
+            ok,
+            summary: self.redactor.redact(&summary),
+        })?;
+        Ok(())
+    }
+
+    /// A tool that asks first: shows the card, waits, and runs the tool with the very
+    /// arguments the card showed only when the user allows it (plan.md H5).
+    fn asked(
+        &self,
+        call: &ToolCall,
+        cancel: &AtomicBool,
+    ) -> Result<Result<Value, String>, AgentError> {
+        if let Err(e) = self.checked(call) {
+            return Ok(Err(e));
+        }
+        let wants_secret = call.name == "set_key";
+        let summary = self
+            .redactor
+            .redact(&self.tools.describe(&call.name, &call.input));
+        self.log.append(&E::Confirm {
+            id: call.id.clone(),
+            tool: Some(call.name.clone()),
+            summary: Some(summary.clone()),
+            state: "asked".into(),
+        })?;
+        let outcome = match &self.confirmer {
+            Some(c) => c.ask(
+                Card {
+                    id: call.id.clone(),
+                    tool: call.name.clone(),
+                    summary,
+                    args: call.input.clone(),
+                    wants_secret,
+                },
+                cancel,
+            ),
+            None => Outcome::Denied,
+        };
+        let state = match &outcome {
+            Outcome::Allowed { .. } => "approved",
+            Outcome::Denied => "denied",
+            Outcome::TimedOut => "timeout",
+            Outcome::Cancelled => return Err(AgentError::Cancelled),
+        };
+        self.log.append(&E::Confirm {
+            id: call.id.clone(),
+            tool: None,
+            summary: None,
+            state: state.into(),
+        })?;
+        if matches!(outcome, Outcome::Denied | Outcome::TimedOut) {
+            self.refused.store(true, Ordering::SeqCst);
+        }
+        Ok(match outcome {
+            Outcome::Allowed { secret } => {
+                self.tools
+                    .call_with_secret(&call.name, &call.input, secret.as_deref())
+            }
+            Outcome::TimedOut => Err(format!(
+                "không được phép: hết giờ chờ xác nhận `{}`",
+                call.name
+            )),
+            _ => Err(format!(
+                "không được phép: người dùng không cho `{}`",
+                call.name
+            )),
+        })
+    }
+
+    /// The arguments have every required name, of the type the schema says.
+    fn checked(&self, call: &ToolCall) -> Result<(), String> {
+        let Some(info) = self
+            .tools
+            .specs()
+            .into_iter()
+            .find(|t| t.spec.name == call.name)
+        else {
+            return Ok(());
+        };
+        let schema = &info.spec.input_schema;
+        let Value::Object(args) = &call.input else {
+            return Err(format!(
+                "công cụ `{}`: đối số phải là một đối tượng json",
+                call.name
+            ));
+        };
+        for name in schema["required"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            if !args.contains_key(name) {
+                return Err(format!("công cụ `{}`: thiếu đối số `{name}`", call.name));
+            }
+        }
+        for (name, value) in args {
+            let want = schema["properties"][name]["type"].as_str().unwrap_or("");
+            let fits = match want {
+                "string" => value.is_string(),
+                "integer" => value.is_u64() || value.is_i64(),
+                "number" => value.is_number(),
+                "boolean" => value.is_boolean(),
+                "object" => value.is_object(),
+                _ => true,
+            };
+            if !fits {
+                return Err(format!(
+                    "công cụ `{}`: đối số `{name}` phải là {want}",
+                    call.name
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// One call on its own thread (a call in flight cannot be aborted): waits for a free
+    /// slot of the model, then for the answer, and gives up at once on a cancel.
+    fn complete(&self, request: Request, cancel: &AtomicBool) -> Result<Response, AgentError> {
+        let stopped = || cancel.load(Ordering::SeqCst);
+        let limits = self.ctx.service::<Limits>("ai.limits");
+        let _slot = match &limits {
+            Some(l) => Some(
+                l.acquire(&self.def.id, self.def.max_parallel, stopped)
+                    .ok_or(AgentError::Cancelled)?,
+            ),
+            None => None,
+        };
+        let (tx, rx) = mpsc::channel();
+        let provider = Arc::clone(&self.provider);
+        std::thread::spawn(move || drop(tx.send(provider.complete(&request))));
+        let started = Instant::now();
+        loop {
+            match rx.recv_timeout(POLL) {
+                Ok(answer) => {
+                    return answer
+                        .map_err(|e| AgentError::Model(self.redactor.redact(&e.to_string())));
+                }
+                Err(RecvTimeoutError::Timeout) if stopped() => return Err(AgentError::Cancelled),
+                Err(RecvTimeoutError::Timeout) if started.elapsed() > CALL_TIMEOUT => {
+                    return Err(AgentError::Model(
+                        "model không trả lời kịp (hết giờ)".into(),
+                    ));
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(AgentError::Model("cuộc gọi model bị lỗi".into()));
+                }
+            }
+        }
+    }
+}

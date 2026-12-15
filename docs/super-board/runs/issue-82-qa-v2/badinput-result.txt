@@ -1,0 +1,6 @@
+# Headless Chrome (Chromium, same engine as WebView2), typing into <input type="number"> via insertText,
+# then running the exact JS from config_form.rs:119 (`validity.badInput === true`):
+{"typed":"1e","value":"","badInput":true}
+{"typed":"-","value":"","badInput":true}
+{"typed":"12","value":"12","badInput":false}
+{"typed":"","value":"","badInput":false}

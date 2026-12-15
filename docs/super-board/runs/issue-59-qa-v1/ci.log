@@ -1,0 +1,98 @@
+$ cargo fmt --all --check
+exit=0
+$ cargo clippy --workspace --all-targets -- -D warnings
+    Checking tao v0.34.8
+    Checking webview2-com v0.38.2
+    Checking dioxus v0.7.10
+    Checking ahw-app v0.0.1 (D:\dev\ahworkflow\.claude\worktrees\issue-59-qa\crates\ahw-app)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 14s
+exit=0
+$ cargo test --workspace
+     Running unittests src\main.rs (target\debug\build\ahw-app/62b3061d1d00865b\out\ahw_app-62b3061d1d00865b.exe)
+test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.04s
+     Running tests\v15_shell.rs (target\debug\build\ahw-app/7f0f6a98b0dfacce\out\v15_shell-7f0f6a98b0dfacce.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.91s
+     Running tests\v37_single_instance.rs (target\debug\build\ahw-app/bf1462b0fcf2c74f\out\v37_single_instance-bf1462b0fcf2c74f.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.00s
+     Running unittests src\lib.rs (target\debug\build\ahw-core/44b454b777467b76\out\ahw_core-44b454b777467b76.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running unittests src\bin\ahw.rs (target\debug\build\ahw-core/ebe39b4ec91f58c6\out\ahw-ebe39b4ec91f58c6.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\bin\ahw-test-plugin.rs (target\debug\build\ahw-core/227c9bd828789b12\out\ahw_test_plugin-227c9bd828789b12.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\registry_qa.rs (target\debug\build\ahw-core/5a41acf07bb45c0a\out\registry_qa-5a41acf07bb45c0a.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+     Running tests\registry_test_plugin.rs (target\debug\build\ahw-core/8bb34a36976d9eb3\out\registry_test_plugin-8bb34a36976d9eb3.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+     Running tests\store_queue.rs (target\debug\build\ahw-core/a3c866b1ec8256f7\out\store_queue-a3c866b1ec8256f7.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+     Running tests\store_queue_qa.rs (target\debug\build\ahw-core/d6ce8b7ae47b443f\out\store_queue_qa-d6ce8b7ae47b443f.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+     Running tests\t10_process.rs (target\debug\build\ahw-core/952f445aeb9a3224\out\t10_process-952f445aeb9a3224.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.34s
+     Running tests\t10_process_qa.rs (target\debug\build\ahw-core/9d2f9c1b0e168f07\out\t10_process_qa-9d2f9c1b0e168f07.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.06s
+     Running tests\t11_if.rs (target\debug\build\ahw-core/f99c40269e69f8f9\out\t11_if-f99c40269e69f8f9.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.82s
+     Running tests\t11_if_qa.rs (target\debug\build\ahw-core/5bf6af942d1d8464\out\t11_if_qa-5bf6af942d1d8464.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests\t12_merge_branch.rs (target\debug\build\ahw-core/5ea2c4cf019fbe4c\out\t12_merge_branch-5ea2c4cf019fbe4c.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+     Running tests\t12_merge_branch_qa.rs (target\debug\build\ahw-core/22aabbc485d01567\out\t12_merge_branch_qa-22aabbc485d01567.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests\t13_split_gather.rs (target\debug\build\ahw-core/eccaa268798d418a\out\t13_split_gather-eccaa268798d418a.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.46s
+     Running tests\t14_folder_watch.rs (target\debug\build\ahw-core/fbf8775fe318b426\out\t14_folder_watch-fbf8775fe318b426.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.18s
+     Running tests\t15_examples.rs (target\debug\build\ahw-core/8d480b6929dd8688\out\t15_examples-8d480b6929dd8688.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.04s
+     Running tests\t15_job.rs (target\debug\build\ahw-core/f69fd4194a811df8\out\t15_job-f69fd4194a811df8.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.26s
+     Running tests\t15_job_qa.rs (target\debug\build\ahw-core/ad9e5942829e6ad4\out\t15_job_qa-ad9e5942829e6ad4.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+     Running tests\t2_model.rs (target\debug\build\ahw-core/855f5a391950fc4d\out\t2_model-855f5a391950fc4d.exe)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.72s
+     Running tests\t2_model_qa.rs (target\debug\build\ahw-core/adf5ab97e9d74e1a\out\t2_model_qa-adf5ab97e9d74e1a.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.27s
+     Running tests\t4_events_context.rs (target\debug\build\ahw-core/83e30c8788688984\out\t4_events_context-83e30c8788688984.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests\t6_engine.rs (target\debug\build\ahw-core/29662ac84e6a6164\out\t6_engine-29662ac84e6a6164.exe)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.41s
+     Running tests\t7_run.rs (target\debug\build\ahw-core/56e83e8c022bd151\out\t7_run-56e83e8c022bd151.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.88s
+     Running tests\t7_run_qa.rs (target\debug\build\ahw-core/ccc8582ccf720090\out\t7_run_qa-ccc8582ccf720090.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.95s
+     Running tests\t8_pause.rs (target\debug\build\ahw-core/5efba69b5f849a10\out\t8_pause-5efba69b5f849a10.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.12s
+     Running tests\t8_pause_qa.rs (target\debug\build\ahw-core/18095ed976612a90\out\t8_pause_qa-18095ed976612a90.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.08s
+     Running tests\t9_recover.rs (target\debug\build\ahw-core/597659701255dc0f\out\t9_recover-597659701255dc0f.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.20s
+     Running tests\types_can_connect.rs (target\debug\build\ahw-core/b9186c53056b947f\out\types_can_connect-b9186c53056b947f.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\v11_catalog.rs (target\debug\build\ahw-core/c4a049ff8ba1926b\out\v11_catalog-c4a049ff8ba1926b.exe)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+     Running tests\v12_settings.rs (target\debug\build\ahw-core/39ced5d39067cb6d\out\v12_settings-39ced5d39067cb6d.exe)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests\v13_snapshot.rs (target\debug\build\ahw-core/fad813e11b0cb3ee\out\v13_snapshot-fad813e11b0cb3ee.exe)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.54s
+     Running tests\v1_model_fields.rs (target\debug\build\ahw-core/9a96dfb031f12fa0\out\v1_model_fields-9a96dfb031f12fa0.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests\v1_qa_gaps.rs (target\debug\build\ahw-core/914dc485a9396e5b\out\v1_qa_gaps-914dc485a9396e5b.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\v2_config_field.rs (target\debug\build\ahw-core/31cef4d7af30a7bd\out\v2_config_field-31cef4d7af30a7bd.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests\v3_labels_files_per_job.rs (target\debug\build\ahw-core/fa81ab07df99deae\out\v3_labels_files_per_job-fa81ab07df99deae.exe)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+     Running tests\v4_change.rs (target\debug\build\ahw-core/a47200b6466b5b37\out\v4_change-a47200b6466b5b37.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\v5_command.rs (target\debug\build\ahw-core/aea02e88200c214d\out\v5_command-aea02e88200c214d.exe)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests\v5_command_qa.rs (target\debug\build\ahw-core/f53056a81fc1fc0b\out\v5_command_qa-f53056a81fc1fc0b.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests\v6_history.rs (target\debug\build\ahw-core/6236fd3d00655474\out\v6_history-6236fd3d00655474.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+     Running tests\v6_history_qa.rs (target\debug\build\ahw-core/e89da6f368457ab9\out\v6_history_qa-e89da6f368457ab9.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+exit=0

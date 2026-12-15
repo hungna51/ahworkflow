@@ -1,0 +1,10 @@
+head: d08128f
+cargo fmt --all --check: ok
+cargo clippy --workspace --all-targets -- -D warnings: ok
+cargo test --workspace: ok
+test settings::tests::v34_05_choosing_a_page_changes_the_content ... ok
+test window::tests::v34_01_open_creates_once_then_brings_the_same_window_forward ... ok
+test settings::tests::v34_05_page_bar_lists_two_pages_and_marks_the_current_one ... ok
+test window::tests::v34_02_closing_the_main_window_closes_settings ... ok
+test window::tests::v34_03_reopening_after_settings_was_closed_creates_a_new_window ... ok
+test window::tests::v34_04_ctrl_comma_opens_settings ... ok

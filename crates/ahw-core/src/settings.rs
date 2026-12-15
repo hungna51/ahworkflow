@@ -1,0 +1,244 @@
+//! App settings (`settings.json`) and per-workflow view state
+//! (`state/view.json`). Both are written atomically; settings changes are
+//! broadcast on a `watch` channel so every window sees them.
+//! See `docs/specs/G2-canvas/spec.md` stories 16 and 20.
+
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
+
+use crate::format::DateFormat;
+use crate::store::{write_atomic, write_atomic_with};
+
+/// Smallest and largest canvas zoom (25% to 300%).
+pub const ZOOM_MIN: f64 = 0.25;
+pub const ZOOM_MAX: f64 = 3.0;
+
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    #[error("cannot read {path}: {source}")]
+    Io { path: PathBuf, source: io::Error },
+    #[error("{path} is not valid: {source}")]
+    Parse {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+}
+
+/// Size and position of the main window, in screen pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowState {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LengthUnit {
+    #[default]
+    Mm,
+    In,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub theme: Theme,
+    /// Accent colour name; the app maps it to `--accent-c`.
+    pub accent: String,
+    /// Show the canvas grid.
+    pub grid: bool,
+    /// `None` until the window was first closed.
+    pub window: Option<WindowState>,
+    /// Open workflow tabs, by workflow folder name, in tab order.
+    pub open_tabs: Vec<String>,
+    /// Width in px of the right-hand Inspector; the app keeps it within its own limits.
+    pub inspector_width: u32,
+    /// Fixed display offset from UTC in minutes; `None` follows the machine.
+    pub utc_offset_min: Option<i32>,
+    pub date_format: DateFormat,
+    pub length_unit: LengthUnit,
+    /// Finished jobs older than this many days may be cleaned; `None` keeps them forever.
+    pub retention_days: Option<u32>,
+}
+
+pub const DEFAULT_ACCENT: &str = "blue";
+pub const DEFAULT_INSPECTOR_WIDTH: u32 = 360;
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: Theme::Dark,
+            accent: DEFAULT_ACCENT.into(),
+            grid: true,
+            window: None,
+            open_tabs: Vec::new(),
+            inspector_width: DEFAULT_INSPECTOR_WIDTH,
+            utc_offset_min: None,
+            date_format: DateFormat::Dmy,
+            length_unit: LengthUnit::Mm,
+            retention_days: None,
+        }
+    }
+}
+
+/// Reads `path`; a missing file gives the defaults.
+pub fn load_settings(path: &Path) -> Result<Settings, SettingsError> {
+    read_json(path)
+}
+
+/// The app's `settings.json` plus a `watch` channel carrying its current value.
+pub struct SettingsStore {
+    path: PathBuf,
+    tx: watch::Sender<Settings>,
+}
+
+impl SettingsStore {
+    /// Opens `path`. A broken file never stops the app: the store starts from
+    /// the defaults and the error comes back for the caller to report.
+    pub fn open(path: impl Into<PathBuf>) -> (Self, Option<SettingsError>) {
+        let path = path.into();
+        let (settings, err) = match load_settings(&path) {
+            Ok(s) => (s, None),
+            Err(e) => (Settings::default(), Some(e)),
+        };
+        let (tx, _) = watch::channel(settings);
+        (Self { path, tx }, err)
+    }
+
+    pub fn get(&self) -> Settings {
+        self.tx.borrow().clone()
+    }
+
+    pub fn subscribe(&self) -> watch::Receiver<Settings> {
+        self.tx.subscribe()
+    }
+
+    /// Writes `settings` and, once it is on disk, sends it to every listener.
+    pub fn save(&self, settings: Settings) -> io::Result<()> {
+        self.save_with(settings, |f, bytes| f.write_all(bytes))
+    }
+
+    /// Like [`Self::save`], but `write` puts the bytes into the temp file
+    /// (lets tests fail mid-write). On error the old file and value stay.
+    pub fn save_with(
+        &self,
+        settings: Settings,
+        write: impl FnOnce(&mut File, &[u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
+        if let Some(dir) = self.path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let bytes = serde_json::to_vec_pretty(&settings)?;
+        write_atomic_with(&self.path, |f| write(f, &bytes))?;
+        self.tx.send_replace(settings);
+        Ok(())
+    }
+}
+
+/// The tab shown in the right column of a workflow's canvas (G5c). G5d adds the assistant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dock {
+    #[default]
+    Inspector,
+    Files,
+}
+
+/// Pan and zoom of one workflow's canvas, and its right column. Kept out of
+/// `workflow.json` so moving the view never creates a revision.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct View {
+    pub pan_x: f64,
+    pub pan_y: f64,
+    pub zoom: f64,
+    pub dock: Dock,
+    /// The Files pane shows the tree and the preview side by side.
+    pub files_split: bool,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            pan_x: 0.0,
+            pan_y: 0.0,
+            zoom: 1.0,
+            dock: Dock::Inspector,
+            files_split: false,
+        }
+    }
+}
+
+fn view_path(workflow_dir: &Path) -> PathBuf {
+    workflow_dir.join("state").join("view.json")
+}
+
+/// Reads `state/view.json` of the workflow in `workflow_dir`; missing gives
+/// the default view. Zoom is clamped to 25%..300%.
+pub fn load_view(workflow_dir: &Path) -> Result<View, SettingsError> {
+    let mut view: View = read_json(&view_path(workflow_dir))?;
+    view.zoom = if view.zoom.is_finite() {
+        view.zoom.clamp(ZOOM_MIN, ZOOM_MAX)
+    } else {
+        1.0
+    };
+    Ok(view)
+}
+
+pub fn save_view(workflow_dir: &Path, view: &View) -> io::Result<()> {
+    let path = view_path(workflow_dir);
+    fs::create_dir_all(workflow_dir.join("state"))?;
+    write_atomic(&path, &serde_json::to_vec_pretty(view)?)
+}
+
+/// Panels a workflow's canvas hides, in `state/panels.json`, beside the view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Panels {
+    pub inspector_hidden: bool,
+}
+
+fn panels_path(workflow_dir: &Path) -> PathBuf {
+    workflow_dir.join("state").join("panels.json")
+}
+
+/// Reads `state/panels.json`; missing gives every panel shown.
+pub fn load_panels(workflow_dir: &Path) -> Result<Panels, SettingsError> {
+    read_json(&panels_path(workflow_dir))
+}
+
+pub fn save_panels(workflow_dir: &Path, panels: &Panels) -> io::Result<()> {
+    fs::create_dir_all(workflow_dir.join("state"))?;
+    write_atomic(
+        &panels_path(workflow_dir),
+        &serde_json::to_vec_pretty(panels)?,
+    )
+}
+
+fn read_json<T: Default + for<'de> Deserialize<'de>>(path: &Path) -> Result<T, SettingsError> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|source| SettingsError::Parse {
+            path: path.into(),
+            source,
+        }),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        Err(source) => Err(SettingsError::Io {
+            path: path.into(),
+            source,
+        }),
+    }
+}

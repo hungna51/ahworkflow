@@ -1,0 +1,1435 @@
+//! The Settings page: page bar on the left, the chosen page on the right.
+//! Every change is written at once (no Save button) and has its own Undo.
+
+use std::io;
+use std::sync::Arc;
+
+use ahw_core::ai::models::Models;
+use ahw_core::context::Context;
+use ahw_core::format::{DateFormat, Display, fmt_datetime};
+use ahw_core::plugins::PluginManager;
+use ahw_core::settings::{Settings, SettingsStore, Theme};
+use dioxus::prelude::*;
+
+use crate::accent_picker::AccentPicker;
+use crate::actions_page::ActionsPage;
+use crate::models_page::{ModelAction, ModelsController, ModelsPage, ModelsView, REVEAL};
+use crate::plugins_page::{self, PluginSettingsPage, PluginsPage, Rev, UndoStack};
+use crate::strings::t;
+
+/// The accent palette: (name stored in `settings.json`, colour on dark, colour on light).
+/// Green, yellow and red stay for statuses (DESIGN.md).
+pub const ACCENTS: [(&str, &str, &str); 5] = [
+    ("blue", "#7aaaff", "#1d4ed8"),
+    ("teal", "#5eead4", "#0f766e"),
+    ("indigo", "#a5b4fc", "#4338ca"),
+    ("purple", "#d8b4fe", "#7e22ce"),
+    ("pink", "#f9a8d4", "#be185d"),
+];
+
+/// `#rrggbb` (the `#` may be left out, any case) as bytes.
+pub fn parse_hex(text: &str) -> Option<[u8; 3]> {
+    let h = text.trim().trim_start_matches('#');
+    if h.len() != 6 || !h.is_ascii() {
+        return None;
+    }
+    let b = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
+    Some([b(0)?, b(2)?, b(4)?])
+}
+
+pub fn hex_of([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// A palette name or a free `#rrggbb` colour.
+pub fn accent_ok(name: &str) -> bool {
+    ACCENTS.iter().any(|(n, ..)| *n == name) || (name.starts_with('#') && parse_hex(name).is_some())
+}
+
+/// The colour `accent` shows as on `theme`; blue for anything unknown.
+pub fn accent_rgb(theme: Theme, accent: &str) -> [u8; 3] {
+    let named = ACCENTS
+        .iter()
+        .find(|(n, ..)| *n == accent)
+        .or(Some(&ACCENTS[0]));
+    parse_hex(accent)
+        .filter(|_| accent.starts_with('#'))
+        .or_else(|| named.and_then(|(_, d, l)| parse_hex(if theme == Theme::Dark { d } else { l })))
+        .unwrap_or([0x7a, 0xaa, 0xff])
+}
+
+/// Inline style setting `--accent-c` for `accent`; empty for a name outside
+/// the palette, so the stylesheet's default (blue) stays.
+pub fn accent_style(theme: Theme, accent: &str) -> String {
+    if accent.starts_with('#') {
+        return parse_hex(accent).map_or_else(String::new, |c| {
+            format!(
+                "--accent-c: {}; --accent-fg: {}",
+                hex_of(c),
+                crate::accent_picker::fg_on(c)
+            )
+        });
+    }
+    ACCENTS
+        .iter()
+        .find(|(n, ..)| *n == accent)
+        .map(|(_, dark, light)| {
+            let c = if theme == Theme::Dark { dark } else { light };
+            format!("--accent-c: {c}")
+        })
+        .unwrap_or_default()
+}
+
+/// `+HH:MM` or `-HH:MM` as minutes from UTC, from -12:00 to +14:00.
+pub fn parse_offset(text: &str) -> Option<i32> {
+    let text = text.trim();
+    let sign = match text.as_bytes().first()? {
+        b'+' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    let (h, m) = text[1..].split_once(':')?;
+    let digits = |s: &str| s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(h) || !digits(m) {
+        return None;
+    }
+    let (h, m): (i32, i32) = (h.parse().ok()?, m.parse().ok()?);
+    let min = sign * (h * 60 + m);
+    (m < 60 && offset_ok(min)).then_some(min)
+}
+
+pub fn offset_ok(min: i32) -> bool {
+    (-12 * 60..=14 * 60).contains(&min)
+}
+
+/// `+HH:MM` for a fixed offset (what the manual box shows).
+fn offset_text(min: i32) -> String {
+    let a = min.abs();
+    format!(
+        "{}{:02}:{:02}",
+        if min < 0 { '-' } else { '+' },
+        a / 60,
+        a % 60
+    )
+}
+
+pub(crate) fn accent_label(name: &str) -> &'static str {
+    match name {
+        "teal" => t("accent.teal"),
+        "indigo" => t("accent.indigo"),
+        "purple" => t("accent.purple"),
+        "pink" => t("accent.pink"),
+        _ => t("accent.blue"),
+    }
+}
+
+/// The Settings page's undo: the settings before each change, newest last.
+/// Lives in memory only, like the workflow undo.
+#[derive(Default)]
+pub struct History(Vec<Settings>);
+
+/// `base` with the fields the Settings page edits taken from `from`.
+/// Window size and open tabs belong to the main window and are kept.
+fn with_appearance(mut base: Settings, from: &Settings) -> Settings {
+    base.theme = from.theme;
+    base.accent.clone_from(&from.accent);
+    base.grid = from.grid;
+    base.utc_offset_min = from.utc_offset_min;
+    base.date_format = from.date_format;
+    base
+}
+
+impl History {
+    /// Writes `next`'s theme, accent and grid now and remembers the old ones.
+    /// An accent outside [`ACCENTS`] is refused and nothing is written.
+    pub fn change(&mut self, store: &SettingsStore, next: &Settings) -> io::Result<()> {
+        if next.utc_offset_min.is_some_and(|m| !offset_ok(m)) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "time zone offset must be from -12:00 to +14:00",
+            ));
+        }
+        if !accent_ok(&next.accent) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("accent {:?} is not in the palette", next.accent),
+            ));
+        }
+        let old = store.get();
+        let new = with_appearance(old.clone(), next);
+        if new != old {
+            store.save(new)?;
+            self.0.push(old);
+        }
+        Ok(())
+    }
+
+    /// Writes back the values from before the last change. Nothing to undo is not an error.
+    pub fn undo(&mut self, store: &SettingsStore) -> io::Result<()> {
+        let Some(prev) = self.0.pop() else {
+            return Ok(());
+        };
+        let result = store.save(with_appearance(store.get(), &prev));
+        if result.is_err() {
+            self.0.push(prev);
+        }
+        result
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.0.is_empty()
+    }
+}
+
+fn report(result: io::Result<()>) {
+    if let Err(e) = result {
+        // shortcut: printed only, until the notification bell (V33) can show it.
+        eprintln!("settings.json: {e}");
+    }
+}
+
+/// One change made on the Appearance page.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Edit {
+    Theme(Theme),
+    Accent(&'static str),
+    /// A free colour from the picker, stored as `#rrggbb`.
+    Custom([u8; 3]),
+    Grid(bool),
+    /// A fixed UTC offset in minutes; `None` follows the machine.
+    Offset(Option<i32>),
+    DateFmt(DateFormat),
+}
+
+impl Edit {
+    fn apply(self, s: &mut Settings) {
+        match self {
+            Edit::Theme(th) => s.theme = th,
+            Edit::Accent(name) => s.accent = name.to_owned(),
+            Edit::Custom(c) => s.accent = hex_of(c),
+            Edit::Grid(on) => s.grid = on,
+            Edit::Offset(m) => s.utc_offset_min = m,
+            Edit::DateFmt(f) => s.date_format = f,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    Appearance,
+    Language,
+    Storage,
+    Models,
+    Actions,
+    Assistant,
+    /// Follows `ALL` in the page bar, with a page per plugin that has settings.
+    Plugins,
+}
+
+impl Page {
+    pub const ALL: [Page; 6] = [
+        Page::Appearance,
+        Page::Language,
+        Page::Storage,
+        Page::Models,
+        Page::Actions,
+        Page::Assistant,
+    ];
+
+    fn id(self) -> &'static str {
+        match self {
+            Page::Appearance => "appearance",
+            Page::Language => "language",
+            Page::Storage => "storage",
+            Page::Models => "models",
+            Page::Actions => "actions",
+            Page::Assistant => "assistant",
+            Page::Plugins => "plugins",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Page::Appearance => t("settings.appearance"),
+            Page::Language => t("settings.language"),
+            Page::Storage => t("settings.storage"),
+            Page::Models => t("settings.models"),
+            Page::Actions => t("settings.actions"),
+            Page::Assistant => t("settings.assistant"),
+            Page::Plugins => t("settings.plugins"),
+        }
+    }
+}
+
+/// The Settings page in the main window's workspace. `settings` are the current ones; the
+/// main window follows the store, so a change shows at once.
+#[component]
+pub fn SettingsView(settings: Settings, on_back: EventHandler<()>) -> Element {
+    let store = use_context::<Arc<SettingsStore>>();
+    let mut page = use_signal(|| Page::Appearance);
+    let mut history = use_signal(History::default);
+    let ctx = try_use_context::<Context>().unwrap_or_default();
+    let secret_store = ahw_core::secrets::store(&ctx);
+    let manager = try_use_context::<Arc<PluginManager>>();
+    // Reading the signal here makes this page draw again when plugins are installed or removed.
+    let rev = try_use_context::<Rev>();
+    let _ = rev.map(|r| (r.0)());
+    let mut plugin = use_signal(|| None::<String>);
+    let mut undo_stack = use_context_provider(|| UndoStack(Signal::new(Vec::new())));
+    let plugin_pages = manager
+        .as_ref()
+        .map_or_else(Vec::new, |m| plugins_page::settings_pages(m));
+    let picked = plugin().filter(|id| plugin_pages.iter().any(|(p, _)| p == id));
+    let mut models = use_signal(|| {
+        let data = crate::data_dir();
+        ModelsController::new(
+            Models::open(data.join("models.json")),
+            data.join("workflows"),
+            ctx,
+        )
+    });
+    let changer = store.clone();
+    rsx! {
+        SettingsFrame {
+            settings,
+            page: page(),
+            can_undo: if picked.is_some() {
+                !undo_stack.0.read().is_empty()
+            } else if page() == Page::Models {
+                models.read().can_undo()
+            } else {
+                history.read().can_undo()
+            },
+            plugin_pages,
+            plugin: picked.clone(),
+            on_plugin: move |id: String| {
+                models.write().act(ModelAction::HideKey);
+                undo_stack.0.write().clear();
+                plugin.set(Some(id));
+                page.set(Page::Plugins);
+            },
+            models: models.read().view.clone(),
+            on_model: move |action: ModelAction| match action {
+                // A test may wait on the network, so it runs on a thread of its own.
+                ModelAction::Test(id) => {
+                    let job = models.read().test_job(&id);
+                    if let Some(job) = job {
+                        models.write().view.testing = Some(id);
+                        spawn(async move {
+                            let done = tokio::task::spawn_blocking(move || (job.id.clone(), job.run())).await;
+                            if let Ok((id, result)) = done {
+                                models.write().finish_test(&id, result);
+                            }
+                        });
+                    }
+                }
+                // A shown key covers itself again; `tick` ignores a timer a newer reveal outlived.
+                ModelAction::ConfirmReveal => {
+                    models.write().act(ModelAction::ConfirmReveal);
+                    spawn(async move {
+                        let _ = tokio::task::spawn_blocking(|| std::thread::sleep(REVEAL)).await;
+                        models.write().tick(std::time::Instant::now());
+                    });
+                }
+                other => models.write().act(other),
+            },
+            on_select: move |p| {
+                models.write().act(ModelAction::HideKey);
+                if p == Page::Models {
+                    models.write().refresh();
+                }
+                undo_stack.0.write().clear();
+                plugin.set(None);
+                page.set(p);
+            },
+            on_change: move |edit: Edit| {
+                let mut next = changer.get();
+                edit.apply(&mut next);
+                report(history.write().change(&changer, &next));
+            },
+            on_undo: move |_| {
+                if picked.is_some() {
+                    let prev = undo_stack.0.write().pop();
+                    if let (Some(prev), Some(m)) = (prev, &manager) {
+                        let _ = plugins_page::undo(m, secret_store.as_deref(), prev);
+                        if let Some(r) = rev {
+                            r.bump();
+                        }
+                    }
+                } else if page() == Page::Models {
+                    models.write().undo();
+                } else {
+                    report(history.write().undo(&store));
+                }
+            },
+            on_back,
+        }
+    }
+}
+
+#[component]
+pub fn SettingsFrame(
+    settings: Settings,
+    page: Page,
+    can_undo: bool,
+    on_select: EventHandler<Page>,
+    on_change: EventHandler<Edit>,
+    on_undo: EventHandler<()>,
+    on_back: EventHandler<()>,
+    #[props(default)] models: ModelsView,
+    #[props(default)] on_model: EventHandler<ModelAction>,
+    /// `(id, title)` of every plugin with settings: a page each, after the Plugin page.
+    #[props(default)]
+    plugin_pages: Vec<(String, String)>,
+    /// The plugin whose page shows (then `page` is `Page::Plugins`).
+    #[props(default)]
+    plugin: Option<String>,
+    #[props(default)] on_plugin: EventHandler<String>,
+) -> Element {
+    let heading = match &plugin {
+        Some(id) => {
+            let title = plugin_pages
+                .iter()
+                .find(|(p, _)| p == id)
+                .map_or(id.as_str(), |(_, t)| t.as_str());
+            format!("{} {title}", t("plugins.page"))
+        }
+        None => page.label().to_owned(),
+    };
+    let item = "w-full truncate rounded px-2 py-1 text-left text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]";
+    let current =
+        "w-full truncate rounded px-2 py-1 text-left bg-[var(--hover-bg)] text-[var(--text)]";
+    rsx! {
+        // Sized by the workspace it sits in; the theme comes from the main window's frame.
+        // Below sm (QA tries 375px) the page bar sits above the content instead of beside it.
+        div { class: "flex min-h-0 flex-1 flex-col overflow-hidden sm:flex-row", "data-role": "settings",
+            nav {
+                class: "shrink-0 border-b border-[var(--border-c)] bg-[var(--sidebar)] p-3 text-sm sm:w-56 sm:border-b-0 sm:border-r",
+                "aria-label": t("settings.pages"),
+                button {
+                    class: "mb-2 w-full truncate rounded px-2 py-1 text-left text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
+                    r#type: "button",
+                    "data-role": "settings-back",
+                    onclick: move |_| on_back.call(()),
+                    {t("settings.back")}
+                }
+                ul { class: "mt-1 space-y-0.5",
+                    for p in Page::ALL {
+                        li { key: "{p.id()}",
+                            button {
+                                class: if p == page {
+                                    "w-full truncate rounded px-2 py-1 text-left bg-[var(--hover-bg)] text-[var(--text)]"
+                                } else {
+                                    "w-full truncate rounded px-2 py-1 text-left text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]"
+                                },
+                                r#type: "button",
+                                "aria-current": (p == page).then_some("page"),
+                                "data-role": "settings-nav",
+                                onclick: move |_| on_select.call(p),
+                                {p.label()}
+                            }
+                        }
+                    }
+                    li {
+                        button {
+                            class: if page == Page::Plugins && plugin.is_none() { current } else { item },
+                            r#type: "button",
+                            "aria-current": (page == Page::Plugins && plugin.is_none()).then_some("page"),
+                            "data-role": "settings-nav-plugins",
+                            onclick: move |_| on_select.call(Page::Plugins),
+                            {Page::Plugins.label()}
+                        }
+                    }
+                    for (id, title) in plugin_pages.clone() {
+                        li { key: "{id}",
+                            button {
+                                class: if plugin.as_deref() == Some(id.as_str()) { current } else { item },
+                                r#type: "button",
+                                "aria-current": (plugin.as_deref() == Some(id.as_str())).then_some("page"),
+                                "data-role": "settings-nav-plugin",
+                                onclick: {
+                                    let id = id.clone();
+                                    move |_| on_plugin.call(id.clone())
+                                },
+                                "{t(\"plugins.page\")} {title}"
+                            }
+                        }
+                    }
+                }
+            }
+            main { class: "flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-auto p-4 text-sm sm:p-6", "data-role": "settings-page-{page.id()}",
+                div { class: "flex items-center justify-between",
+                    h1 { class: "text-sm font-semibold", {heading.as_str()} }
+                    button {
+                        class: "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)] disabled:opacity-50",
+                        r#type: "button",
+                        disabled: !can_undo,
+                        "data-role": "settings-undo",
+                        onclick: move |_| on_undo.call(()),
+                        {t("settings.undo")}
+                    }
+                }
+                match page {
+                    Page::Appearance => rsx! { AppearancePage { settings, on_change } },
+                    Page::Language => rsx! { LanguagePage { settings, on_change } },
+                    Page::Storage => rsx! { crate::storage_page::StoragePage { settings } },
+                    Page::Models => rsx! { ModelsPage { view: models, on_action: on_model } },
+                    Page::Actions => rsx! { ActionsPage {} },
+                    Page::Assistant => rsx! { crate::assistant_page::AssistantPage {} },
+                    Page::Plugins => match &plugin {
+                        Some(id) => rsx! { PluginSettingsPage { key: "{id}", id: id.clone() } },
+                        None => rsx! { PluginsPage {} },
+                    },
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn AppearancePage(settings: Settings, on_change: EventHandler<Edit>) -> Element {
+    let grid = settings.grid;
+    // The button that shows as pressed leads the settings until the switch has finished.
+    let mut chosen = use_signal(|| None::<Theme>);
+    let current = chosen().unwrap_or(settings.theme);
+    let btn = "group flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] hover:text-[var(--text)] aria-pressed:bg-[var(--accent-c)] aria-pressed:text-[var(--accent-fg)]";
+    rsx! {
+        fieldset { "data-role": "theme",
+            legend { class: "mb-2 text-[var(--text-muted)]", {t("settings.theme")} }
+            div { class: "inline-flex gap-1 rounded-full border border-[var(--border-c)] bg-[var(--surface)] p-1",
+                for (th, role, label) in [(Theme::Dark, "theme-dark", t("theme.dark")), (Theme::Light, "theme-light", t("theme.light"))] {
+                    button {
+                        key: "{role}",
+                        class: btn,
+                        r#type: "button",
+                        title: label,
+                        "aria-label": label,
+                        "aria-pressed": if current == th { "true" } else { "false" },
+                        "data-role": role,
+                        onclick: move |e| {
+                            let at = e.client_coordinates();
+                            let Some(js) = switch_script(current, th, at.x, at.y) else {
+                                return;
+                            };
+                            chosen.set(Some(th));
+                            spawn(async move {
+                                // The page animates the reveal itself; the setting is written once it
+                                // is over (or after a limit, for a window the webview does not draw).
+                                let run = document::eval(&js).join::<bool>();
+                                let _ = tokio::time::timeout(SWITCH_LIMIT, run).await;
+                                on_change.call(Edit::Theme(th));
+                                chosen.set(None);
+                            });
+                        },
+                        ThemeIcon { dark: th == Theme::Dark }
+                    }
+                }
+            }
+        }
+        AccentPicker { accent: settings.accent.clone(), theme: settings.theme, on_change }
+        label { class: "flex items-center gap-2", "data-role": "grid",
+            input {
+                r#type: "checkbox",
+                checked: grid,
+                onchange: move |_| on_change.call(Edit::Grid(!grid)),
+            }
+            {t("settings.grid")}
+        }
+    }
+}
+
+/// The longest a theme switch may take before the setting is written anyway.
+const SWITCH_LIMIT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// The script that switches the theme class with a reveal of the new theme growing from the
+/// press point (the View Transitions API of the webview), so the whole page stays visible.
+/// Reduced motion, or a webview without the API, switches at once. `None` when `to` is already on.
+pub fn switch_script(from: Theme, to: Theme, x: f64, y: f64) -> Option<String> {
+    let class = |t| match t {
+        Theme::Dark => "theme-dark",
+        Theme::Light => "theme-light",
+    };
+    (from != to).then(|| {
+        format!(
+            r#"const root = document.querySelector('.theme-dark, .theme-light');
+const flip = () => {{ root.classList.remove('{from}'); root.classList.add('{to}'); }};
+if (!root || !document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) {{ flip(); return false; }}
+if (!document.getElementById('ahw-vt')) {{
+  const s = document.createElement('style');
+  s.id = 'ahw-vt';
+  s.textContent = '::view-transition-old(root), ::view-transition-new(root) {{ animation: none; mix-blend-mode: normal; }}';
+  document.head.appendChild(s);
+}}
+const t = document.startViewTransition(flip);
+await t.ready;
+const r = Math.hypot(Math.max({x}, innerWidth - {x}), Math.max({y}, innerHeight - {y}));
+document.documentElement.animate(
+  {{ clipPath: ['circle(0px at {x}px {y}px)', 'circle(' + r + 'px at {x}px {y}px)'] }},
+  {{ duration: 520, easing: 'ease-in', pseudoElement: '::view-transition-new(root)' }});
+await t.finished;
+return true;"#,
+            from = class(from),
+            to = class(to),
+        )
+    })
+}
+
+/// A moon (dark) or a sun (light), drawn with the text colour.
+#[component]
+fn ThemeIcon(dark: bool) -> Element {
+    rsx! {
+        svg {
+            class: "transition-transform duration-500 ease-out rotate-[-360deg] scale-75 group-aria-pressed:rotate-0 group-aria-pressed:scale-100",
+            width: "20",
+            height: "20",
+            view_box: "0 0 24 24",
+            fill: "none",
+            stroke: "currentColor",
+            stroke_width: "2",
+            stroke_linecap: "round",
+            stroke_linejoin: "round",
+            "aria-hidden": "true",
+            if dark {
+                path { d: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" }
+            } else {
+                circle { cx: "12", cy: "12", r: "4" }
+                path { d: "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" }
+            }
+        }
+    }
+}
+
+/// Time zone and date order. Changes are written at once and every clock follows.
+#[component]
+fn LanguagePage(settings: Settings, on_change: EventHandler<Edit>) -> Element {
+    let fixed = settings.utc_offset_min;
+    let mut text = use_signal(|| fixed.map(offset_text).unwrap_or_default());
+    let mut bad = use_signal(|| false);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let shown = fmt_datetime(now, &Display::now(&settings));
+    let zone = match fixed {
+        None => "auto",
+        Some(0) => "0",
+        Some(420) => "420",
+        Some(540) => "540",
+        Some(_) => "custom",
+    };
+    let field =
+        "mt-1 block rounded border border-[var(--border-c)] bg-[var(--surface)] px-2 py-1.5";
+    rsx! {
+        label { class: "block", "data-role": "lang-zone",
+            {t("lang.zone")}
+            select {
+                class: field,
+                onchange: move |e| match e.value().as_str() {
+                    "auto" => on_change.call(Edit::Offset(None)),
+                    "0" => on_change.call(Edit::Offset(Some(0))),
+                    "420" => on_change.call(Edit::Offset(Some(420))),
+                    "540" => on_change.call(Edit::Offset(Some(540))),
+                    _ => {}
+                },
+                for (value, label) in [("auto", t("lang.zone_auto")), ("0", t("lang.zone_utc")), ("420", t("lang.zone_7")), ("540", t("lang.zone_9")), ("custom", t("lang.zone_custom"))] {
+                    option { key: "{value}", value, selected: zone == value, {label} }
+                }
+            }
+        }
+        div {
+            label { class: "block", "data-role": "lang-manual",
+                {t("lang.manual")}
+                input {
+                    class: field,
+                    r#type: "text",
+                    value: "{text}",
+                    placeholder: "+07:00",
+                    "aria-invalid": if bad() { "true" } else { "false" },
+                    oninput: move |e| text.set(e.value()),
+                    onchange: move |e| match parse_offset(&e.value()) {
+                        Some(m) => {
+                            bad.set(false);
+                            on_change.call(Edit::Offset(Some(m)));
+                        }
+                        None => bad.set(true),
+                    },
+                }
+            }
+            if bad() {
+                p { class: "mt-1 text-[var(--err)]", role: "alert", "data-role": "lang-manual-error", {t("lang.manual_bad")} }
+            }
+        }
+        label { class: "block", "data-role": "lang-date",
+            {t("lang.date")}
+            select {
+                class: field,
+                onchange: move |e| on_change.call(Edit::DateFmt(if e.value() == "ymd" { DateFormat::Ymd } else { DateFormat::Dmy })),
+                option { value: "dmy", selected: settings.date_format == DateFormat::Dmy, {t("lang.date_dmy")} }
+                option { value: "ymd", selected: settings.date_format == DateFormat::Ymd, {t("lang.date_ymd")} }
+            }
+        }
+        p { class: "text-[var(--text-muted)]", "data-role": "lang-now", "{t(\"lang.now\")}: {shown}" }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use ahw_core::settings::load_settings;
+
+    use crate::shell::{Shell, follow_settings};
+    use crate::state::View;
+
+    // Event handlers can only be built inside a runtime, so the frame renders under a VirtualDom.
+    #[component]
+    fn Frame(page: Page, settings: Settings, can_undo: bool) -> Element {
+        rsx! {
+            SettingsFrame {
+                settings,
+                page,
+                can_undo,
+                on_select: |_| {},
+                on_change: |_| {},
+                on_undo: |_| {},
+                on_back: |_| {},
+            }
+        }
+    }
+
+    /// The main window frame showing the Settings page, as the app renders it.
+    #[component]
+    fn InShell(settings: Settings) -> Element {
+        rsx! {
+            Shell { theme: settings.theme, accent: settings.accent.clone(), view: View::Settings,
+                settings: rsx! { Frame { page: Page::Appearance, settings, can_undo: false } },
+                "canvas"
+            }
+        }
+    }
+
+    fn in_shell(settings: Settings) -> String {
+        let mut dom = VirtualDom::new_with_props(InShell, InShellProps { settings });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    #[test]
+    fn s03_settings_page_has_a_named_back_button() {
+        for page in Page::ALL {
+            let h = html(page);
+            assert!(tag(&h, "settings-back").starts_with("<button"));
+            assert!(h.contains(&format!(">{}</button>", t("settings.back"))));
+        }
+    }
+
+    #[test]
+    fn s07_theme_change_on_the_page_switches_the_frame_data_theme_at_once() {
+        let (_dir, store) = store();
+        let rx = store.subscribe();
+        let mut seen = Vec::new();
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let change = async {
+                    let mut history = History::default();
+                    for th in [Theme::Light, Theme::Dark, Theme::Light] {
+                        history
+                            .change(&store, &edited(&store, Edit::Theme(th)))
+                            .unwrap();
+                    }
+                    drop(store);
+                };
+                tokio::join!(follow_settings(rx, |s| seen.push(s.clone())), change);
+            });
+        // A watch keeps only the newest value, so the middle steps may be skipped.
+        assert_eq!(seen.first().unwrap().theme, Theme::Dark);
+        assert_eq!(seen.last().unwrap().theme, Theme::Light);
+        for s in seen {
+            let h = in_shell(s.clone());
+            let name = crate::shell::theme_name(s.theme);
+            // The outermost element is the frame, and the page is inside it.
+            assert!(h.starts_with(&format!("<div data-theme=\"{name}\"")), "{h}");
+            assert!(h.contains("data-role=\"settings-page-appearance\""));
+            assert_eq!(h.matches("data-theme=").count(), 1, "page has no own theme");
+        }
+    }
+
+    #[test]
+    fn s08_there_is_no_separate_settings_window_left() {
+        let sources = [
+            include_str!("main.rs"),
+            include_str!("window.rs"),
+            include_str!("settings.rs"),
+            include_str!("shell.rs"),
+        ];
+        // Built from parts so this test does not find itself.
+        let gone = [
+            ["fn settings", "_app"].concat(),
+            ["struct Win", "dows"].concat(),
+            ["trait Window", "Host"].concat(),
+            ["Window", "Host"].concat(),
+            ["settings", "_window()"].concat(),
+            ["new", "_window("].concat(),
+        ];
+        for src in sources {
+            for word in &gone {
+                assert!(!src.contains(word.as_str()), "{word} is still in the code");
+            }
+        }
+    }
+
+    #[test]
+    fn s09_embedded_page_has_no_screen_size_or_pixel_height() {
+        for page in Page::ALL {
+            let h = html(page);
+            for bad in ["h-screen", "w-screen", "h-[", "height:"] {
+                assert!(!h.contains(bad), "{bad} in the Settings page");
+            }
+            let root = tag(&h, "settings");
+            assert!(root.contains("flex-1") && root.contains("min-h-0"));
+        }
+    }
+
+    /// QA v1 on #156: at 375px two fixed `w-56` bars left no room for the Dark/Light buttons.
+    #[test]
+    fn narrow_window_stacks_the_page_bar_above_the_content() {
+        for page in Page::ALL {
+            let h = html(page);
+            let root = tag(&h, "settings");
+            for class in ["flex-col", "sm:flex-row"] {
+                assert!(
+                    root.split(['"', ' ']).any(|c| c == class),
+                    "root lacks {class}"
+                );
+            }
+            assert!(
+                !h.split(['"', ' ']).any(|c| c == "w-56"),
+                "fixed w-56 below sm"
+            );
+        }
+    }
+
+    #[test]
+    fn e05_language_page_sits_second_with_zone_box_manual_box_and_no_language_or_unit() {
+        let labels: Vec<_> = Page::ALL.iter().map(|p| p.label()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Giao diện",
+                "Ngôn ngữ và định dạng",
+                "Lưu trữ và lưu giữ",
+                "Model và API",
+                "Nhật ký thao tác",
+                "Trợ lý AI"
+            ]
+        );
+        let h = html(Page::Language);
+        for text in ["Theo máy", "UTC", "UTC+07:00", "UTC+09:00"] {
+            assert!(h.contains(&format!(">{text}</option>")), "{text}");
+        }
+        assert!(h.contains("data-role=\"lang-manual\"") && h.contains("data-role=\"lang-date\""));
+        // Nothing to pick a language or a unit with.
+        assert_eq!(h.matches("<select").count(), 2, "zone and date order only");
+        assert!(!h.contains("inch") && !h.contains("mm"));
+    }
+
+    #[test]
+    fn e05_manual_offset_takes_plus_14_and_minus_12_and_refuses_the_rest() {
+        assert_eq!(parse_offset("+14:00"), Some(840));
+        assert_eq!(parse_offset("-12:00"), Some(-720));
+        assert_eq!(parse_offset(" +05:30 "), Some(330));
+        for bad in [
+            "+15:00", "-12:01", "+14:01", "07:00", "+7:00", "+07:60", "abc", "", "+07",
+        ] {
+            assert_eq!(parse_offset(bad), None, "{bad}");
+        }
+        let (dir, store) = store();
+        let mut history = History::default();
+        history
+            .change(&store, &edited(&store, Edit::Offset(Some(840))))
+            .unwrap();
+        assert_eq!(on_disk(&dir).utc_offset_min, Some(840));
+        // An offset outside the range is refused and nothing is written.
+        assert!(
+            history
+                .change(&store, &edited(&store, Edit::Offset(Some(900))))
+                .is_err()
+        );
+        assert_eq!(on_disk(&dir).utc_offset_min, Some(840));
+        history
+            .change(&store, &edited(&store, Edit::DateFmt(DateFormat::Ymd)))
+            .unwrap();
+        assert_eq!(on_disk(&dir).date_format, DateFormat::Ymd);
+        history.undo(&store).unwrap();
+        assert_eq!(on_disk(&dir).date_format, DateFormat::Dmy);
+    }
+
+    #[test]
+    fn s10_new_strings_are_vietnamese_in_strings_rs() {
+        assert_eq!(t("settings.title"), "Cài đặt");
+        assert_eq!(t("settings.back"), "Quay lại Workflow");
+    }
+
+    fn render(page: Page, settings: Settings, can_undo: bool) -> String {
+        let props = FrameProps {
+            page,
+            settings,
+            can_undo,
+        };
+        let mut dom = VirtualDom::new_with_props(Frame, props);
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    fn html(page: Page) -> String {
+        render(page, Settings::default(), false)
+    }
+
+    /// The opening tag of the first element carrying `data-role="<role>"`.
+    fn tag<'a>(html: &'a str, role: &str) -> &'a str {
+        let at = html
+            .find(&format!("data-role=\"{role}\""))
+            .unwrap_or_else(|| panic!("no {role}"));
+        let start = html[..at].rfind('<').unwrap();
+        &html[start..at + html[at..].find('>').unwrap()]
+    }
+
+    fn store() -> (tempfile::TempDir, SettingsStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, err) = SettingsStore::open(dir.path().join("settings.json"));
+        assert!(err.is_none());
+        (dir, store)
+    }
+
+    fn on_disk(dir: &tempfile::TempDir) -> Settings {
+        load_settings(&dir.path().join("settings.json")).unwrap()
+    }
+
+    fn edited(store: &SettingsStore, edit: Edit) -> Settings {
+        let mut next = store.get();
+        edit.apply(&mut next);
+        next
+    }
+
+    #[test]
+    fn v35_01_each_change_is_written_at_once_and_there_is_no_save_button() {
+        let (dir, store) = store();
+        let mut history = History::default();
+        for edit in [
+            Edit::Theme(Theme::Light),
+            Edit::Accent("purple"),
+            Edit::Grid(false),
+        ] {
+            history.change(&store, &edited(&store, edit)).unwrap();
+            assert_eq!(on_disk(&dir), store.get(), "written after {edit:?}");
+        }
+        let s = on_disk(&dir);
+        assert_eq!(
+            (s.theme, s.accent.as_str(), s.grid),
+            (Theme::Light, "purple", false)
+        );
+
+        let h = html(Page::Appearance);
+        for role in ["theme-dark", "theme-light", "accent-blue", "grid"] {
+            tag(&h, role);
+        }
+        assert_eq!(h.matches("data-role=\"accent-").count(), ACCENTS.len());
+        assert!(!h.contains(">Lưu<"), "no Save button");
+        assert!(tag(&h, "theme-dark").contains("aria-pressed=\"true\""));
+        assert!(tag(&h, "theme-light").contains("aria-pressed=\"false\""));
+    }
+
+    #[test]
+    fn v35_02_undo_writes_back_the_previous_values_one_step_at_a_time() {
+        let (dir, store) = store();
+        let mut history = History::default();
+        assert!(!history.can_undo());
+        history
+            .change(&store, &edited(&store, Edit::Theme(Theme::Light)))
+            .unwrap();
+        history
+            .change(&store, &edited(&store, Edit::Accent("teal")))
+            .unwrap();
+        // The main window saves its tabs meanwhile; undo must not lose them.
+        store
+            .save(Settings {
+                open_tabs: vec!["a".into()],
+                ..store.get()
+            })
+            .unwrap();
+
+        history.undo(&store).unwrap();
+        let s = on_disk(&dir);
+        assert_eq!((s.theme, s.accent.as_str()), (Theme::Light, "blue"));
+        assert_eq!(s.open_tabs, ["a"]);
+        history.undo(&store).unwrap();
+        assert_eq!(on_disk(&dir).theme, Theme::Dark);
+        assert!(!history.can_undo());
+        history.undo(&store).unwrap();
+
+        let off = render(Page::Appearance, Settings::default(), false);
+        assert!(tag(&off, "settings-undo").contains(" disabled=true"));
+        let on = render(Page::Storage, Settings::default(), true);
+        assert!(!tag(&on, "settings-undo").contains(" disabled="));
+        assert!(on.contains(t("settings.undo")));
+    }
+
+    #[test]
+    fn v35_03_main_window_gets_the_new_values_over_watch_at_once() {
+        let (_dir, store) = store();
+        let rx = store.subscribe();
+        let mut seen = Vec::new();
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let change = async {
+                    let mut history = History::default();
+                    let next = edited(&store, Edit::Theme(Theme::Light));
+                    history.change(&store, &next).unwrap();
+                    history
+                        .change(&store, &edited(&store, Edit::Accent("pink")))
+                        .unwrap();
+                    drop(store);
+                };
+                tokio::join!(
+                    follow_settings(rx, |s| seen.push((s.theme, s.accent.clone()))),
+                    change
+                );
+            });
+        assert_eq!(seen.first().unwrap().0, Theme::Dark);
+        let (theme, accent) = seen.last().unwrap().clone();
+        assert_eq!((theme, accent.as_str()), (Theme::Light, "pink"));
+
+        let h = dioxus_ssr::render_element(rsx! {
+            crate::shell::Shell { theme, accent, "x" }
+        });
+        assert!(h.contains("data-theme=\"light\""));
+        assert!(h.contains("--accent-c: #be185d"));
+    }
+
+    #[test]
+    fn v35_04_storage_page_shows_the_data_folder_and_open_button_no_path_field() {
+        let h = html(Page::Storage);
+        assert!(tag(&h, "data-dir").starts_with("<p"));
+        assert!(h.contains(&crate::data_dir().display().to_string()));
+        assert!(tag(&h, "open-data-dir").starts_with("<button"));
+        assert!(h.contains(t("storage.open")));
+        assert!(!h.contains("<input") && !h.contains("<textarea"));
+    }
+
+    #[test]
+    fn v35_05_accent_takes_only_palette_values() {
+        for (name, ..) in ACCENTS {
+            assert!(accent_ok(name));
+            assert!(accent_style(Theme::Dark, name).starts_with("--accent-c: #"));
+        }
+        assert!(!accent_ok("neon") && !accent_ok(""));
+        assert_eq!(accent_style(Theme::Light, "neon"), "");
+
+        let (dir, store) = store();
+        let mut history = History::default();
+        let bad = Settings {
+            accent: "neon".into(),
+            ..store.get()
+        };
+        let err = history.change(&store, &bad).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(store.get().accent, "blue");
+        assert!(
+            !dir.path().join("settings.json").exists(),
+            "nothing written"
+        );
+        assert!(!history.can_undo());
+    }
+
+    #[test]
+    fn v34_05_page_bar_lists_two_pages_and_marks_the_current_one() {
+        for page in Page::ALL {
+            let h = html(page);
+            let nav = &h[h.find("<nav").expect("page bar")..h.find("</nav>").unwrap()];
+            assert!(nav.contains(&format!("aria-label=\"{}\"", t("settings.pages"))));
+            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 6);
+            let appearance = nav.find(t("settings.appearance")).expect("Giao diện");
+            let storage = nav.find(t("settings.storage")).expect("Lưu trữ");
+            assert!(appearance < storage, "Giao diện first");
+            assert_eq!(nav.matches("aria-current=\"page\"").count(), 1);
+
+            // The current page's button carries aria-current.
+            let at = nav.find("aria-current=\"page\"").unwrap();
+            let button = &nav[at..nav[at..].find("</button>").unwrap() + at];
+            assert!(button.contains(page.label()));
+        }
+    }
+
+    #[test]
+    fn v34_05_choosing_a_page_changes_the_content() {
+        let a = html(Page::Appearance);
+        let s = html(Page::Storage);
+        assert!(a.contains("data-role=\"settings-page-appearance\""));
+        assert!(!a.contains("settings-page-storage"));
+        assert!(s.contains("data-role=\"settings-page-storage\""));
+        assert!(!s.contains("settings-page-appearance"));
+        let heading = |h: &str| h[h.find("<h1").unwrap()..h.find("</h1>").unwrap()].to_owned();
+        assert!(heading(&a).contains(t("settings.appearance")));
+        assert!(heading(&s).contains(t("settings.storage")));
+    }
+
+    #[test]
+    fn v39_01_every_control_of_every_settings_page_has_a_name() {
+        for page in Page::ALL {
+            crate::a11y::assert_controls_named(&html(page));
+        }
+    }
+
+    // G4 T14: the "Model và API" page (A-20, A-21).
+
+    use crate::models_page::{ModelAction, ModelsController, ModelsView};
+    use ahw_core::ai::models::{ConnectResult, ModelDef, ModelKind, Models, Ping, to_value};
+    use ahw_core::command::add_model;
+    use ahw_core::context::Context;
+
+    #[component]
+    fn ModelsFrame(view: ModelsView) -> Element {
+        rsx! {
+            SettingsFrame {
+                settings: Settings::default(),
+                page: Page::Models,
+                can_undo: false,
+                models: view,
+                on_select: |_| {},
+                on_change: |_| {},
+                on_undo: |_| {},
+                on_back: |_| {},
+            }
+        }
+    }
+
+    fn models_html(view: ModelsView) -> String {
+        let mut dom = VirtualDom::new_with_props(ModelsFrame, ModelsFrameProps { view });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    fn model(id: &str, key_env: &str) -> ModelDef {
+        ModelDef {
+            id: id.to_owned(),
+            name: format!("Model {id}"),
+            kind: ModelKind::OpenAi,
+            model_id: "gpt-x".to_owned(),
+            endpoint: String::new(),
+            key_env: key_env.to_owned(),
+            price_in: 2.5,
+            price_out: 10.0,
+            context_tokens: 128_000,
+            max_parallel: 4,
+        }
+    }
+
+    /// Three models (`m1` is used by blocks `a1` and `b1`), a fake provider that refuses `m2`,
+    /// and an environment where only `AHW_UNSET` is missing.
+    struct Fixture {
+        dir: tempfile::TempDir,
+        ctl: ModelsController,
+        _ping: ahw_core::context::Registration,
+    }
+
+    fn fixture() -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let models = Models::open(dir.path().join("models.json"));
+        for m in [
+            model("m1", "AHW_KEY"),
+            model("m2", "AHW_KEY"),
+            model("m3", "AHW_UNSET"),
+        ] {
+            add_model(&models, m).unwrap();
+        }
+        for (name, blocks) in [
+            (
+                "wf-a",
+                r#"[{"id":"a1","kind":"ai","config":{"model":"m1"}},{"id":"a2","kind":"ai","config":{"model":"m2"}}]"#,
+            ),
+            (
+                "wf-b",
+                r#"[{"id":"b1","kind":"ai","config":{"model":"m1"}}]"#,
+            ),
+        ] {
+            let wf = dir.path().join("workflows").join(name);
+            std::fs::create_dir_all(&wf).unwrap();
+            std::fs::write(
+                wf.join("workflow.json"),
+                format!(r#"{{"schema_version":1,"blocks":{blocks},"wires":[]}}"#),
+            )
+            .unwrap();
+        }
+        let ctx = Context::new();
+        let ping: Ping = Arc::new(|m| {
+            if m.id == "m2" {
+                Err("401 invalid key sk-secret".to_owned())
+            } else {
+                Ok(())
+            }
+        });
+        let _ping = ctx.provide("ai.ping", ping);
+        let ctl = ModelsController::new(models, dir.path().join("workflows"), ctx)
+            .with_env(|n| (n != "AHW_UNSET").then(|| "sk-secret".to_owned()));
+        Fixture { dir, ctl, _ping }
+    }
+
+    #[test]
+    fn a20_01_the_page_lists_models_and_builds_the_new_model_form_from_field_kinds() {
+        let mut f = fixture();
+        f.ctl.act(ModelAction::New);
+        let h = models_html(f.ctl.view.clone());
+        assert!(h.contains("data-role=\"settings-page-models\""));
+        assert_eq!(h.matches("data-role=\"model-card\"").count(), 3);
+        for name in ["Model m1", "Model m2", "Model m3"] {
+            assert!(h.contains(name), "{name}");
+        }
+        // One control per field: a choice for the kind, number boxes for prices and limits.
+        let form = &h[h.find("data-role=\"model-draft\"").unwrap()..];
+        for key in [
+            "id",
+            "name",
+            "kind",
+            "model_id",
+            "endpoint",
+            "key_env",
+            "price_in",
+            "price_out",
+            "context_tokens",
+            "max_parallel",
+        ] {
+            assert!(form.contains(&format!("data-key=\"{key}\"")), "{key}");
+        }
+        assert!(form.contains("<select") && form.contains("value=\"anthropic\""));
+        assert_eq!(form.matches("type=\"number\"").count(), 4);
+        // Only the name of the key variable is on the page, never a key.
+        assert!(h.contains("AHW_KEY") && !h.contains("sk-secret"));
+    }
+
+    #[test]
+    fn a20_02_test_connection_reports_success_a_refusal_and_a_missing_variable() {
+        let mut f = fixture();
+        for id in ["m1", "m2", "m3"] {
+            f.ctl.act(ModelAction::Test(id.to_owned()));
+        }
+        let h = models_html(f.ctl.view.clone());
+        let result = |id: &str| {
+            let card = &h[h.find(&format!("data-id=\"{id}\"")).unwrap()..];
+            let at = card.find("data-role=\"model-result\"").unwrap();
+            let end = card[at..].find("</p>").unwrap();
+            card[at..at + end].to_owned()
+        };
+        assert!(
+            result("m1").contains("data-result=\"connected\"")
+                && result("m1").contains(t("models.ok"))
+        );
+        let refused = result("m2");
+        assert!(
+            refused.contains("data-result=\"failed\"") && refused.contains("401"),
+            "{refused}"
+        );
+        assert!(!h.contains("sk-secret"), "the key never reaches the page");
+        let missing = result("m3");
+        assert!(
+            missing.contains("data-result=\"missing-env\"") && missing.contains("AHW_UNSET"),
+            "{missing}"
+        );
+        assert_eq!(f.ctl.view.results.len(), 3);
+        assert!(matches!(f.ctl.view.results[0].1, ConnectResult::Connected));
+    }
+
+    #[test]
+    fn a20_03_add_edit_and_undo_go_through_the_command_layer() {
+        let mut f = fixture();
+        let file = f.dir.path().join("models.json");
+        let count = |f: &Fixture| f.ctl.view.models.len();
+        f.ctl.act(ModelAction::New);
+        // An incomplete draft is refused and shown; nothing is written.
+        f.ctl.act(ModelAction::AddDraft);
+        assert!(f.ctl.view.error.is_some() && count(&f) == 3 && f.ctl.view.draft.is_some());
+        let draft = to_value(&model("m4", "AHW_KEY"));
+        f.ctl.act(ModelAction::Draft(draft));
+        f.ctl.act(ModelAction::AddDraft);
+        assert!(f.ctl.view.error.is_none() && f.ctl.view.draft.is_none() && count(&f) == 4);
+
+        let cheaper = ModelDef {
+            price_in: 0.5,
+            ..model("m4", "AHW_KEY")
+        };
+        f.ctl.act(ModelAction::Update(to_value(&cheaper)));
+        let on_disk: Vec<ModelDef> =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(on_disk[3], cheaper);
+
+        // Each change is one undo step: the update first, then the add.
+        f.ctl.undo();
+        assert_eq!(f.ctl.view.models[3], model("m4", "AHW_KEY"));
+        f.ctl.undo();
+        assert_eq!(count(&f), 3);
+        assert!(!f.ctl.can_undo());
+    }
+
+    #[test]
+    fn a21_01_removing_a_used_model_asks_first_and_names_the_blocks() {
+        let mut f = fixture();
+        f.ctl.act(ModelAction::AskRemove("m1".to_owned()));
+        // Nothing is removed yet.
+        assert_eq!(f.ctl.view.models.len(), 3);
+        let h = models_html(f.ctl.view.clone());
+        let ask = &h[h.find("data-role=\"model-confirm\"").unwrap()..];
+        assert!(
+            ask.contains("wf-a / a1") && ask.contains("wf-b / b1"),
+            "{ask}"
+        );
+        assert!(!ask.contains("a2"), "a block on another model is not named");
+        assert!(
+            ask.contains("data-role=\"model-confirm-ok\"")
+                && ask.contains("data-role=\"model-confirm-cancel\"")
+        );
+
+        f.ctl.act(ModelAction::ConfirmRemove);
+        let ids: Vec<&str> = f.ctl.view.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["m2", "m3"]);
+        // The blocks keep pointing at the gone model: they say "chưa chọn model" when they run.
+        let wf =
+            std::fs::read_to_string(f.dir.path().join("workflows/wf-a/workflow.json")).unwrap();
+        assert!(wf.contains("\"model\":\"m1\""));
+        f.ctl.undo();
+        assert_eq!(f.ctl.view.models.len(), 3, "the removal can be undone");
+    }
+
+    #[test]
+    fn a21_02_cancelling_the_question_changes_nothing() {
+        let mut f = fixture();
+        let file = f.dir.path().join("models.json");
+        let before = std::fs::read(&file).unwrap();
+        f.ctl.act(ModelAction::AskRemove("m1".to_owned()));
+        f.ctl.act(ModelAction::CancelRemove);
+        assert!(f.ctl.view.confirm.is_none() && f.ctl.view.models.len() == 3);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        assert!(!f.ctl.can_undo());
+        // A model nobody uses still asks, and says no block is affected.
+        f.ctl.act(ModelAction::AskRemove("m3".to_owned()));
+        assert!(f.ctl.view.confirm.as_ref().unwrap().affected.is_empty());
+        assert!(models_html(f.ctl.view.clone()).contains(t("models.confirm_none")));
+    }
+
+    #[test]
+    fn a20_04_every_control_of_the_models_page_has_a_name() {
+        let mut f = fixture();
+        f.ctl.act(ModelAction::New);
+        f.ctl.act(ModelAction::Edit("m1".to_owned()));
+        f.ctl.act(ModelAction::AskRemove("m1".to_owned()));
+        crate::a11y::assert_controls_named(&models_html(f.ctl.view.clone()));
+    }
+
+    // The theme switch: a moon and a sun, and a flood of the new theme from the press point.
+
+    #[test]
+    fn th01_the_theme_choice_is_two_icon_buttons_that_keep_roles_names_and_pressed_state() {
+        let h = html(Page::Appearance);
+        for (role, name) in [
+            ("theme-dark", t("theme.dark")),
+            ("theme-light", t("theme.light")),
+        ] {
+            let button = &h[h.find(&format!("data-role=\"{role}\"")).unwrap()..];
+            let button = &button[..button.find("</button>").unwrap()];
+            assert!(button.contains("<svg"), "{role} has an icon");
+            assert!(
+                button.contains("aria-hidden=\"true\""),
+                "the icon is decorative"
+            );
+            let open = tag(&h, role);
+            assert!(open.contains(&format!("aria-label=\"{name}\"")), "{open}");
+            assert!(open.contains(&format!("title=\"{name}\"")), "{open}");
+        }
+        assert!(tag(&h, "theme-dark").contains("aria-pressed=\"true\""));
+        assert!(tag(&h, "theme-light").contains("aria-pressed=\"false\""));
+    }
+
+    #[test]
+    fn th02_the_switch_script_reveals_the_new_theme_from_the_press_point() {
+        let js = switch_script(Theme::Dark, Theme::Light, 120.5, 64.0).expect("a script");
+        for part in [
+            "120.5",
+            "64",
+            "theme-dark",
+            "theme-light",
+            "startViewTransition",
+            "clipPath",
+        ] {
+            assert!(js.contains(part), "{part} missing from {js}");
+        }
+        // The page stays visible while it runs: it animates a reveal, it never covers the window.
+        assert!(
+            !js.contains("position:fixed") && !js.contains("background"),
+            "{js}"
+        );
+        // Reduced motion, or a webview without the API, falls back to a plain switch.
+        assert!(js.contains("prefers-reduced-motion"));
+        let up = switch_script(Theme::Light, Theme::Dark, 0.0, 0.0).unwrap();
+        assert!(up.contains("theme-light") && up.contains("theme-dark"));
+        // Pressing the theme already on changes nothing.
+        assert!(switch_script(Theme::Dark, Theme::Dark, 1.0, 1.0).is_none());
+    }
+
+    #[test]
+    fn th03_the_icons_turn_and_scale_when_their_button_is_pressed() {
+        let h = html(Page::Appearance);
+        for role in ["theme-dark", "theme-light"] {
+            let button = &h[h.find(&format!("data-role=\"{role}\"")).unwrap()..];
+            let svg = &button[button.find("<svg").unwrap()..];
+            let svg = &svg[..svg.find('>').unwrap()];
+            assert!(
+                svg.contains("transition") && svg.contains("rotate"),
+                "{role}: {svg}"
+            );
+            assert!(svg.contains("group-aria-pressed:rotate-0"), "{role}: {svg}");
+        }
+    }
+
+    #[test]
+    fn ac01_picker_takes_free_hex_colours() {
+        assert_eq!(parse_hex("#FF5a5F"), Some([255, 90, 95]));
+        assert_eq!(parse_hex("16c784"), Some([22, 199, 132]));
+        for bad in ["", "#fff", "#12345g", "#1234567", "é12345"] {
+            assert_eq!(parse_hex(bad), None, "{bad:?}");
+        }
+        assert!(accent_ok("#2f80ed") && !accent_ok("2f80ed") && !accent_ok("#2f80e"));
+        let st = accent_style(Theme::Dark, "#ffb020");
+        assert!(st.starts_with("--accent-c: #ffb020") && st.contains("--accent-fg: #0f1115"));
+        assert_eq!(accent_style(Theme::Dark, "#zzz"), "");
+        assert_eq!(accent_rgb(Theme::Light, "pink"), [0xbe, 0x18, 0x5d]);
+        assert_eq!(accent_rgb(Theme::Light, "#010203"), [1, 2, 3]);
+        assert_eq!(accent_rgb(Theme::Dark, "neon"), [0x7a, 0xaa, 0xff]);
+
+        let (dir, store) = store();
+        let mut history = History::default();
+        history
+            .change(&store, &edited(&store, Edit::Custom([255, 90, 95])))
+            .unwrap();
+        assert_eq!(on_disk(&dir).accent, "#ff5a5f");
+        history.undo(&store).unwrap();
+        assert_eq!(on_disk(&dir).accent, "blue");
+    }
+
+    #[test]
+    fn ac02_page_shows_field_hue_hex_preview_and_swatches() {
+        let h = html(Page::Appearance);
+        for role in [
+            "picker-field",
+            "picker-hue",
+            "picker-hex",
+            "picker-preview",
+            "accent-blue",
+            "accent-pink",
+        ] {
+            tag(&h, role);
+        }
+        assert_eq!(h.matches("role=\"slider\"").count(), 2);
+        assert!(h.contains("aria-label=\"Mã màu HEX\""));
+    }
+}

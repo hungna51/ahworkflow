@@ -1,0 +1,869 @@
+//! The main window frame: title bar, left bar, workspace. Fills the window height.
+
+use ahw_core::settings::{Settings, Theme};
+use dioxus::prelude::*;
+use tokio::sync::watch;
+
+use crate::bell::{Bell, BellMenu};
+use crate::settings::accent_style;
+use crate::state::View;
+use crate::strings::t;
+
+pub fn theme_name(theme: Theme) -> &'static str {
+    match theme {
+        Theme::Dark => "dark",
+        Theme::Light => "light",
+    }
+}
+
+pub fn theme_class(theme: Theme) -> &'static str {
+    match theme {
+        Theme::Dark => "theme-dark",
+        Theme::Light => "theme-light",
+    }
+}
+
+/// Calls `on` with the current settings, then again on every change,
+/// until the settings store is gone.
+pub async fn follow_settings(mut rx: watch::Receiver<Settings>, mut on: impl FnMut(&Settings)) {
+    loop {
+        // Cloned so `on` never runs while the channel is locked.
+        let current = rx.borrow_and_update().clone();
+        on(&current);
+        if rx.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Keeps an icon from shrinking inside a button.
+const ICON: &str = "shrink-0";
+
+/// A thin line icon from 24 x 24 paths; `currentColor` so it follows the theme.
+fn icon(paths: Element) -> Element {
+    rsx! {
+        svg {
+            class: ICON,
+            width: "16",
+            height: "16",
+            view_box: "0 0 24 24",
+            fill: "none",
+            stroke: "currentColor",
+            stroke_width: "2",
+            stroke_linecap: "round",
+            stroke_linejoin: "round",
+            "aria-hidden": "true",
+            {paths}
+        }
+    }
+}
+
+/// One entry of the left bar. Folded, only the icon shows, and the name moves to
+/// `aria-label` and `title`.
+#[component]
+fn NavButton(
+    role: &'static str,
+    #[props(into)] label: String,
+    #[props(default)] current: bool,
+    #[props(default)] collapsed: bool,
+    expanded: Option<bool>,
+    onclick: EventHandler<()>,
+    children: Element,
+) -> Element {
+    let class = format!(
+        "relative flex w-full items-center rounded-md border px-2.5 py-2 text-sm font-medium {} {}",
+        if current {
+            "border-[var(--border-c)] bg-[var(--surface)] text-[var(--text)]"
+        } else {
+            "border-transparent text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]"
+        },
+        if collapsed {
+            "justify-center"
+        } else {
+            "gap-2.5 max-sm:justify-center max-sm:gap-0 max-sm:text-[0px]"
+        },
+    );
+    rsx! {
+        button {
+            class,
+            r#type: "button",
+            "aria-label": label.clone(),
+            title: collapsed.then(|| label.clone()),
+            "aria-current": current.then_some("page"),
+            "aria-expanded": expanded.map(|e| e.to_string()),
+            "data-role": role,
+            onclick: move |_| onclick.call(()),
+            if current {
+                span {
+                    class: if collapsed {
+                        "absolute left-1 top-1/2 h-4 w-1 -translate-y-1/2 rounded-full bg-[var(--accent-c)]"
+                    } else {
+                        "h-4 w-1 shrink-0 rounded-full bg-[var(--accent-c)]"
+                    },
+                    "data-role": "nav-mark",
+                    "aria-hidden": "true",
+                }
+            }
+            {children}
+            if !collapsed {
+                span { class: "truncate", {label.as_str()} }
+            }
+        }
+    }
+}
+
+/// One left-bar item for a plugin's `[[tab]]` (G5b P7).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginNav {
+    pub plugin: String,
+    pub tab: String,
+    pub title: String,
+}
+
+#[component]
+pub fn Shell(
+    theme: Theme,
+    #[props(default)] accent: String,
+    #[props(default)] bell: Bell,
+    on_bell: Option<EventHandler<usize>>,
+    on_read_all: Option<EventHandler<()>>,
+    /// Extra content under the Workflow item. The app passes none: the workflows are in the
+    /// tab bar's + menu (G2c).
+    sidebar: Option<Element>,
+    #[props(default)] view: View,
+    on_view: Option<EventHandler<View>>,
+    /// True when the left bar is folded to its icon column; the app keeps it while it runs.
+    #[props(default)]
+    collapsed: bool,
+    on_collapse: Option<EventHandler<()>>,
+    on_drag: Option<EventHandler<()>>,
+    on_minimize: Option<EventHandler<()>>,
+    on_maximize: Option<EventHandler<()>>,
+    on_close: Option<EventHandler<()>>,
+    /// The Settings page, shown in the workspace when `view` is Settings.
+    settings: Option<Element>,
+    /// One item per tab of the plugins that are on, between Workflow and Settings. None when no
+    /// plugin has a tab, so the bar is as it was.
+    #[props(default)]
+    plugin_tabs: Vec<PluginNav>,
+    /// The (plugin, tab) shown while `view` is Plugin.
+    #[props(default)]
+    plugin_current: Option<(String, String)>,
+    on_plugin_tab: Option<EventHandler<(String, String)>>,
+    /// The plugin tab's area, shown in the workspace when `view` is Plugin.
+    plugin_view: Option<Element>,
+    /// Dialogs and notices that cover the window whatever the page.
+    overlay: Option<Element>,
+    children: Element,
+) -> Element {
+    let on_settings = view == View::Settings;
+    let on_plugin = view == View::Plugin;
+    let go = move |to: View| {
+        move |()| {
+            if let Some(h) = on_view {
+                h.call(to);
+            }
+        }
+    };
+    rsx! {
+        // The theme class sits on its own element: the CSS check reads only literal class strings.
+        div { "data-theme": theme_name(theme), class: theme_class(theme), style: accent_style(theme, &accent),
+        div { class: "flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]",
+            header {
+                class: "flex h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-[var(--border-c)] bg-[var(--surface)] px-3",
+                "data-role": "title-bar",
+                onmousedown: move |e: MouseEvent| {
+                    if e.trigger_button() == Some(dioxus::html::input_data::MouseButton::Primary)
+                        && let Some(h) = on_drag
+                    {
+                        h.call(());
+                    }
+                },
+                ondoubleclick: move |_| {
+                    if let Some(h) = on_maximize {
+                        h.call(());
+                    }
+                },
+                div {
+                    class: "flex min-w-0 items-center gap-2",
+                    role: "img",
+                    "aria-label": t("app.title"),
+                    "data-role": "logo",
+                    svg {
+                        class: "h-6 w-6 shrink-0",
+                        view_box: "0 0 610 630",
+                        fill: "currentColor",
+                        stroke: "currentColor",
+                        stroke_width: "32",
+                        stroke_linecap: "butt",
+                        stroke_linejoin: "round",
+                        "aria-hidden": "true",
+                        rect { x: "245", y: "40", width: "110", height: "110", rx: "20", stroke: "none" }
+                        rect { x: "465", y: "40", width: "110", height: "110", rx: "20", stroke: "none" }
+                        rect { x: "140", y: "260", width: "110", height: "110", rx: "20", stroke: "none" }
+                        rect { x: "465", y: "260", width: "110", height: "110", rx: "20", stroke: "none" }
+                        rect { x: "35", y: "480", width: "110", height: "110", rx: "20", stroke: "none" }
+                        rect { x: "245", y: "480", width: "110", height: "110", rx: "20", stroke: "none" }
+                        rect { x: "465", y: "480", width: "110", height: "110", rx: "20", stroke: "none" }
+                        path { fill: "none", d: "M300 174V456M274 315H441M520 174V236M520 394V456M262 172L218 242M170 392L120 462" }
+                    }
+                    div { class: "flex min-w-0 items-center gap-2",
+                        span { class: "truncate text-sm font-semibold", {t("app.title")} }
+                        span { class: "hidden rounded border border-[var(--border-c)] bg-[var(--surface-2)] px-2 py-0.5 text-xs text-[var(--text-muted)] sm:inline-block", {t("app.subtitle")} }
+                    }
+                }
+                div {
+                    class: "ml-auto flex shrink-0 items-center gap-1",
+                    onmousedown: |e: MouseEvent| e.stop_propagation(),
+                    ondoubleclick: |e: MouseEvent| e.stop_propagation(),
+                    BellMenu { bell, on_open: on_bell, on_read_all }
+                    button {
+                        class: "inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
+                        r#type: "button",
+                        "aria-label": t("win.minimize"),
+                        title: t("win.minimize"),
+                        "data-role": "win-minimize",
+                        onclick: move |_| {
+                            if let Some(h) = on_minimize {
+                                h.call(());
+                            }
+                        },
+                        {icon(rsx! { line { x1: "5", y1: "12", x2: "19", y2: "12" } })}
+                    }
+                    button {
+                        class: "inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
+                        r#type: "button",
+                        "aria-label": t("win.maximize"),
+                        title: t("win.maximize"),
+                        "data-role": "win-maximize",
+                        onclick: move |_| {
+                            if let Some(h) = on_maximize {
+                                h.call(());
+                            }
+                        },
+                        {icon(rsx! { rect { x: "5", y: "5", width: "14", height: "14", rx: "2" } })}
+                    }
+                    button {
+                        class: "inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--err)] hover:text-white",
+                        r#type: "button",
+                        "aria-label": t("win.close"),
+                        title: t("win.close"),
+                        "data-role": "win-close",
+                        onclick: move |_| {
+                            if let Some(h) = on_close {
+                                h.call(());
+                            }
+                        },
+                        {icon(rsx! { path { d: "M18 6 6 18M6 6l12 12" } })}
+                    }
+                }
+            }
+            div { class: "flex min-h-0 flex-1",
+                nav {
+                    class: if collapsed {
+                        "flex w-14 shrink-0 flex-col border-r border-[var(--border-c)] bg-[var(--sidebar)] p-2 text-sm"
+                    } else {
+                        "flex w-14 shrink-0 flex-col border-r border-[var(--border-c)] bg-[var(--sidebar)] p-2 text-sm sm:w-56"
+                    },
+                    "aria-label": t("nav.label"),
+                    ul { class: "flex min-h-0 flex-1 flex-col",
+                        li {
+                            class: if plugin_tabs.is_empty() { "min-h-0 flex-1 overflow-auto" } else { "min-h-0 overflow-auto" },
+                            "data-role": "nav-item",
+                            NavButton {
+                                role: "nav-workflow",
+                                label: t("nav.workflow"),
+                                current: !on_settings && !on_plugin,
+                                collapsed,
+                                onclick: go(View::Workflow),
+                                {icon(rsx! {
+                                    rect { x: "3", y: "3", width: "8", height: "8", rx: "2" }
+                                    path { d: "M7 11v4a2 2 0 0 0 2 2h4" }
+                                    rect { x: "13", y: "13", width: "8", height: "8", rx: "2" }
+                                })}
+                            }
+                            {sidebar}
+                        }
+                        for p in plugin_tabs.iter() {
+                            li { key: "{p.plugin}/{p.tab}", "data-role": "nav-item",
+                                NavButton {
+                                    role: "nav-plugin",
+                                    label: p.title.clone(),
+                                    current: on_plugin && plugin_current.as_ref() == Some(&(p.plugin.clone(), p.tab.clone())),
+                                    collapsed,
+                                    onclick: {
+                                        let at = (p.plugin.clone(), p.tab.clone());
+                                        move |()| {
+                                            if let Some(h) = on_plugin_tab {
+                                                h.call(at.clone());
+                                            }
+                                        }
+                                    },
+                                    {icon(rsx! {
+                                        path { d: "m7.5 4.27 9 5.15" }
+                                        path { d: "M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" }
+                                        path { d: "m3.3 7 8.7 5 8.7-5" }
+                                        path { d: "M12 22V12" }
+                                    })}
+                                }
+                            }
+                        }
+                    }
+                    ul { class: "space-y-0.5 border-t border-[var(--border-c)] pt-2",
+                        li { "data-role": "nav-item",
+                            NavButton {
+                                role: "nav-settings",
+                                label: t("settings.title"),
+                                current: on_settings,
+                                collapsed,
+                                onclick: go(View::Settings),
+                                {icon(rsx! {
+                                    path { d: "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" }
+                                    circle { cx: "12", cy: "12", r: "3" }
+                                })}
+                            }
+                        }
+                        li {
+                            NavButton {
+                                role: "nav-collapse",
+                                label: if collapsed { t("nav.expand") } else { t("nav.collapse") },
+                                collapsed,
+                                expanded: !collapsed,
+                                onclick: move |()| {
+                                    if let Some(h) = on_collapse {
+                                        h.call(());
+                                    }
+                                },
+                                {icon(rsx! {
+                                    rect { x: "3", y: "3", width: "18", height: "18", rx: "2" }
+                                    path { d: "M9 3v18" }
+                                })}
+                            }
+                        }
+                    }
+                }
+                main { class: "flex min-h-0 min-w-0 flex-1 flex-col", "data-role": "workspace",
+                    if on_settings {
+                        {settings}
+                    }
+                    if on_plugin {
+                        {plugin_view}
+                    }
+                    // Hidden, not removed, so tabs, view and selection are as they were on return.
+                    div {
+                        class: if on_settings || on_plugin { "hidden" } else { "flex min-h-0 flex-1 flex-col" },
+                        "data-role": "workflow-view",
+                        {children}
+                    }
+                }
+            }
+            {overlay}
+        }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ahw_core::settings::SettingsStore;
+
+    fn html(theme: Theme) -> String {
+        dioxus_ssr::render_element(rsx! {
+            Shell { theme, "x" }
+        })
+    }
+
+    /// The opening tag of the first element carrying `data-role="<role>"`.
+    fn tag<'a>(html: &'a str, role: &str) -> &'a str {
+        let at = html
+            .find(&format!("data-role=\"{role}\""))
+            .unwrap_or_else(|| panic!("no {role}"));
+        let start = html[..at].rfind('<').unwrap();
+        &html[start..at + html[at..].find('>').unwrap()]
+    }
+
+    /// The shell on `view`, with a stand-in Settings page and workflow content.
+    fn on(view: View) -> String {
+        dioxus_ssr::render_element(rsx! {
+            Shell { theme: Theme::Dark, view,
+                settings: rsx! { div { "data-role": "settings-stub" } },
+                overlay: rsx! { div { "data-role": "overlay-stub" } },
+                div { "data-role": "canvas-stub" }
+            }
+        })
+    }
+
+    /// The element carrying `data-role="<role>"`, up to its closing `</div>`.
+    fn block<'a>(html: &'a str, role: &str) -> &'a str {
+        let at = html.find(&format!("data-role=\"{role}\"")).unwrap();
+        let start = html[..at].rfind('<').unwrap();
+        &html[start..]
+    }
+
+    /// The shell with the left bar open or folded, on the Workflow page or on Settings.
+    fn bar(collapsed: bool, view: View) -> String {
+        dioxus_ssr::render_element(rsx! {
+            Shell { theme: Theme::Dark, collapsed, view, "x" }
+        })
+    }
+
+    /// The left bar: from `<nav` to `</nav>`.
+    fn nav_of(h: &str) -> &str {
+        &h[h.find("<nav").expect("left bar")..h.find("</nav>").unwrap()]
+    }
+
+    /// Every class token of the tag, split on spaces.
+    fn has_class(tag: &str, class: &str) -> bool {
+        let at = tag.find("class=\"").expect("class") + "class=\"".len();
+        tag[at..][..tag[at..].find('"').unwrap()]
+            .split(' ')
+            .any(|c| c == class)
+    }
+
+    #[test]
+    fn s01_v16_03_frame_has_title_bar_left_bar_with_workflow_and_settings_and_workspace() {
+        let h = html(Theme::Dark);
+        let header = &h[h.find("<header").expect("title bar")..h.find("</header>").unwrap()];
+        assert!(
+            header.contains("data-role=\"logo\""),
+            "logo heads the left bar"
+        );
+        assert!(header.contains(t("app.title")));
+        assert!(header.contains("data-role=\"bell\""), "bell in title bar");
+        assert!(tag(&h, "bell").contains(&format!("aria-label=\"{}\"", t("bell.label"))));
+
+        let nav = nav_of(&h);
+        assert_eq!(nav.matches("data-role=\"nav-item\"").count(), 2);
+        let workflow = nav
+            .find("data-role=\"nav-workflow\"")
+            .expect("Workflow item");
+        let settings = nav
+            .find("data-role=\"nav-settings\"")
+            .expect("Settings item");
+        let collapse = nav
+            .find("data-role=\"nav-collapse\"")
+            .expect("Collapse button");
+        assert!(
+            workflow < settings && settings < collapse,
+            "Collapse comes last"
+        );
+        assert!(nav.contains(t("nav.workflow")));
+        assert!(tag(&h, "nav-settings").starts_with("<button"));
+        assert!(nav.contains(&format!(
+            "<span class=\"truncate\">{}</span>",
+            t("settings.title")
+        )));
+        assert!(nav.contains(t("nav.collapse")));
+        crate::a11y::assert_controls_named(nav);
+
+        assert!(tag(&h, "workspace").starts_with("<main"));
+    }
+
+    /// T-01, T-02: the bar has the logo, Workflow, Settings and Collapse, and nothing else.
+    #[test]
+    fn t01_t02_the_left_bar_has_four_things_and_no_fake_items() {
+        let h = html(Theme::Dark);
+        let nav = nav_of(&h);
+        assert_eq!(
+            nav.matches("<button").count(),
+            3,
+            "Workflow, Settings, Collapse"
+        );
+        assert!(h.contains("data-role=\"logo\""));
+        // The workflow list moved to the tab bar's + menu (G2c).
+        for gone in [
+            "catalog-item",
+            "list-create",
+            "list-import",
+            "rename-workflow",
+            "delete-workflow",
+            t("list.create"),
+            t("list.import"),
+        ] {
+            assert!(!h.contains(gone), "{gone} is not in the left bar");
+        }
+        // Items of the prototype that have no feature yet.
+        for fake in ["Đơn hàng", "Plugin", "Hùng Nguyễn", "<select", "<input"] {
+            assert!(!nav.contains(fake), "no fake {fake} in left bar");
+        }
+    }
+
+    /// T-03: the current page has `aria-current` and the accent mark; Settings sits between
+    /// Workflow and Collapse.
+    #[test]
+    fn t03_the_current_item_is_marked_and_settings_sits_above_collapse() {
+        for (view, current, other) in [
+            (View::Workflow, "nav-workflow", "nav-settings"),
+            (View::Settings, "nav-settings", "nav-workflow"),
+        ] {
+            let h = bar(false, view);
+            let nav = nav_of(&h);
+            assert!(
+                tag(&h, current).contains("aria-current=\"page\""),
+                "{current}"
+            );
+            assert!(!tag(&h, other).contains("aria-current"), "{other}");
+            assert_eq!(nav.matches("aria-current=\"page\"").count(), 1);
+            assert_eq!(nav.matches("data-role=\"nav-mark\"").count(), 1);
+            let at = nav.find(&format!("data-role=\"{current}\"")).unwrap();
+            assert!(
+                nav[at..].find("nav-mark").unwrap() < nav[at..].find("</button>").unwrap(),
+                "the mark is inside the current item"
+            );
+            assert!(
+                nav.contains("bg-[var(--accent-c)]"),
+                "the mark is the accent colour"
+            );
+        }
+    }
+
+    /// T-04: every control is named, and every icon follows the theme.
+    #[test]
+    fn t04_items_are_named_buttons_and_icons_use_current_colour() {
+        for collapsed in [false, true] {
+            let h = bar(collapsed, View::Workflow);
+            let nav = nav_of(&h);
+            let logo =
+                &h[h.find("data-role=\"logo\"").unwrap()..h.find("data-role=\"bell\"").unwrap()];
+            crate::a11y::assert_controls_named(nav);
+            for part in [nav] {
+                let icons = part.matches("<svg").count();
+                assert!(icons > 0);
+                assert_eq!(part.matches("stroke=\"currentColor\"").count(), icons);
+                for hard in ["#", "rgb(", "fill=\"black\"", "fill=\"white\""] {
+                    assert!(!part.contains(hard), "{hard} is a hard-coded colour");
+                }
+            }
+            assert!(logo.contains("<svg"), "logo has an SVG mark");
+            assert_eq!(
+                nav.matches("<svg").count(),
+                3,
+                "Workflow, Settings, Collapse"
+            );
+        }
+    }
+
+    /// T-05: Collapse folds the bar to a 56 px icon column, open again it is 224 px, and the
+    /// page does not change.
+    #[test]
+    fn t05_collapse_folds_to_an_icon_column_and_opens_again() {
+        let open = bar(false, View::Settings);
+        let folded = bar(true, View::Settings);
+
+        let (n, f) = (nav_of(&open), nav_of(&folded));
+        assert!(has_class(n, "sm:w-56"), "224 px open");
+        assert!(
+            has_class(f, "w-14") && !f.contains("sm:w-56"),
+            "56 px folded"
+        );
+
+        for (role, name) in [
+            ("nav-workflow", t("nav.workflow")),
+            ("nav-settings", t("settings.title")),
+            ("nav-collapse", t("nav.expand")),
+        ] {
+            let el = tag(&folded, role);
+            assert!(
+                el.contains(&format!("aria-label=\"{name}\"")),
+                "{role} aria-label"
+            );
+            assert!(el.contains(&format!("title=\"{name}\"")), "{role} title");
+        }
+        // Names are hidden, not drawn.
+        for name in [t("nav.workflow"), t("settings.title"), t("nav.collapse")] {
+            assert!(
+                !f.contains(&format!(">{name}<")),
+                "{name} is hidden when folded"
+            );
+        }
+        assert!(tag(&folded, "nav-collapse").contains("aria-expanded=\"false\""));
+        assert!(tag(&open, "nav-collapse").contains("aria-expanded=\"true\""));
+        assert!(nav_of(&open).contains(&format!(">{}<", t("nav.collapse"))));
+
+        // The same page, folded or not.
+        for h in [&open, &folded] {
+            assert!(tag(h, "nav-settings").contains("aria-current=\"page\""));
+            assert!(tag(h, "workflow-view").contains("class=\"hidden\""));
+        }
+    }
+
+    /// T-06: folding is kept only while the app runs.
+    #[test]
+    fn t06_folding_is_not_a_saved_setting() {
+        let saved = serde_json::to_string(&Settings::default()).unwrap();
+        for word in ["collapse", "sidebar", "fold"] {
+            assert!(
+                !saved.contains(word),
+                "settings.json would keep {word}: {saved}"
+            );
+        }
+        assert!(!nav_of(&bar(false, View::Workflow)).contains(t("nav.expand")));
+    }
+
+    /// T-10: the bar and its logo cell are fixed columns and the workspace may shrink, so no
+    /// width pushes the window into a horizontal scroll at 1000 x 640.
+    #[test]
+    fn t10_the_bar_does_not_push_the_workspace_out_of_the_window() {
+        for collapsed in [false, true] {
+            let h = bar(collapsed, View::Workflow);
+            assert!(has_class(&h[h.find("<nav").unwrap()..], "shrink-0"));
+            assert!(has_class(tag(&h, "workspace"), "min-w-0"));
+            let root = &h[h.find("class=\"flex h-screen").unwrap()..];
+            assert!(root[..root.find('>').unwrap()].contains("overflow-hidden"));
+        }
+    }
+
+    #[test]
+    fn s02_settings_view_shows_the_settings_page_and_hides_the_canvas() {
+        let w = on(View::Workflow);
+        assert!(!w.contains("settings-stub"));
+        assert!(!tag(&w, "workflow-view").contains("hidden"));
+        assert!(!tag(&w, "nav-settings").contains("aria-current"));
+
+        let s = on(View::Settings);
+        let main = block(&s, "workspace");
+        assert!(main.contains("data-role=\"settings-stub\""));
+        assert!(tag(&s, "workflow-view").contains("class=\"hidden\""));
+        assert!(tag(&s, "nav-settings").contains("aria-current=\"page\""));
+        // Overlays (dialogs) sit after the workspace, outside the hidden part, on either page.
+        for h in [&w, &s] {
+            assert!(h.find("overlay-stub").unwrap() > h.find("</main>").unwrap());
+        }
+    }
+
+    #[test]
+    fn s03_back_and_esc_return_to_workflow() {
+        assert_eq!(
+            View::Settings.on_key("Escape", false, false),
+            View::Workflow
+        );
+        assert_eq!(
+            View::Workflow.on_key("Escape", false, false),
+            View::Workflow
+        );
+        // The Back button itself is tested with the Settings page (settings.rs).
+    }
+
+    #[test]
+    fn s04_workflow_content_stays_mounted_while_settings_shows() {
+        // Not unmounted, so the canvas keeps its tab, view and selection signals.
+        let s = on(View::Settings);
+        assert!(block(&s, "workflow-view").contains("data-role=\"canvas-stub\""));
+    }
+
+    #[test]
+    fn s05_ctrl_comma_opens_settings_unless_dragging_or_a_dialog_is_open() {
+        assert_eq!(View::Workflow.on_key(",", true, false), View::Settings);
+        assert_eq!(View::Workflow.on_key(",", false, false), View::Workflow);
+        assert_eq!(View::Workflow.on_key(".", true, false), View::Workflow);
+        assert_eq!(View::Workflow.on_key(",", true, true), View::Workflow);
+        assert_eq!(View::Settings.on_key("Escape", false, true), View::Settings);
+    }
+
+    #[test]
+    fn s06_settings_again_changes_nothing() {
+        assert_eq!(View::Settings.on_key(",", true, false), View::Settings);
+        // The button only ever asks for Settings, so on Settings it renders the same page.
+        assert_eq!(on(View::Settings), on(View::Settings));
+    }
+
+    #[test]
+    fn v16_04_workspace_stretches_and_nothing_has_a_fixed_pixel_height() {
+        let h = html(Theme::Dark);
+        let main = tag(&h, "workspace");
+        for class in ["flex-1", "min-h-0"] {
+            assert!(
+                main.split(['"', ' ']).any(|c| c == class),
+                "workspace lacks {class}"
+            );
+        }
+        let row = &h[..h.find("data-role=\"workspace\"").unwrap()];
+        let row = &row[row.rfind("<div").unwrap()..];
+        assert!(row.contains("flex-1") && row.contains("min-h-0"));
+        assert!(!h.contains("h-["), "no arbitrary height class");
+        assert!(!h.contains("height:"), "no inline height");
+    }
+
+    #[test]
+    fn v16_05_data_theme_follows_settings_and_changes_with_them() {
+        assert!(html(Theme::Dark).contains("data-theme=\"dark\""));
+        assert!(html(Theme::Light).contains("data-theme=\"light\""));
+
+        let dir = tempfile::tempdir().unwrap();
+        let (store, err) = SettingsStore::open(dir.path().join("settings.json"));
+        assert!(err.is_none());
+        let rx = store.subscribe();
+        let mut seen = Vec::new();
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let change = async {
+                    let light = Settings {
+                        theme: Theme::Light,
+                        ..store.get()
+                    };
+                    store.save(light).unwrap();
+                    drop(store);
+                };
+                tokio::join!(follow_settings(rx, |s| seen.push(s.theme)), change);
+            });
+        assert_eq!(seen, [Theme::Dark, Theme::Light]);
+        assert!(html(*seen.last().unwrap()).contains("data-theme=\"light\""));
+    }
+
+    /// QA v1 on #156: a fixed `w-56` left bar took most of a 375px window.
+    #[test]
+    fn left_bar_is_narrower_below_sm() {
+        let h = html(Theme::Dark);
+        assert!(
+            !h.split(['"', ' ']).any(|c| c == "w-56"),
+            "fixed w-56 below sm"
+        );
+        assert!(h.split(['"', ' ']).any(|c| c == "sm:w-56"));
+    }
+
+    /// A 375px window: the open bar is an icon column below `sm`, so the board keeps its room.
+    #[test]
+    fn open_left_bar_is_an_icon_column_below_sm() {
+        let h = bar(false, View::Workflow);
+        let classes: Vec<&str> = h.split(['"', ' ']).collect();
+        assert!(classes.contains(&"w-14") && classes.contains(&"sm:w-56"));
+        assert!(
+            classes.contains(&"max-sm:text-[0px]"),
+            "labels shrink to nothing"
+        );
+    }
+
+    /// T-11: the title bar spans the full width on `--surface`, with logo, title, subtitle and bell.
+    #[test]
+    fn t11_title_bar_spans_full_width_with_subtitle_and_no_sidebar_box() {
+        for collapsed in [false, true] {
+            let h = bar(collapsed, View::Workflow);
+            let header = &h[h.find("<header").unwrap()..h.find("</header>").unwrap()];
+            assert!(has_class(tag(&h, "title-bar"), "bg-[var(--surface)]"));
+            assert!(!header.contains("bg-[var(--sidebar)]"));
+            assert!(!has_class(tag(&h, "logo"), "sm:w-56"));
+            assert!(!has_class(tag(&h, "logo"), "w-14"));
+            assert!(header.contains(t("app.title")));
+            assert!(header.contains(t("app.subtitle")));
+            assert!(header.contains("data-role=\"bell\""));
+            for role in ["win-minimize", "win-maximize", "win-close"] {
+                assert!(header.contains(&format!("data-role=\"{role}\"")), "{role}");
+            }
+            crate::a11y::assert_controls_named(header);
+        }
+    }
+
+    /// T-13: left bar items use `text-sm font-medium`; the current item uses `--surface`, `--border-c`
+    /// and a rounded accent pill mark.
+    #[test]
+    fn t13_left_bar_uses_sample_typography_and_active_surface() {
+        let h = bar(false, View::Workflow);
+        let current = tag(&h, "nav-workflow");
+        assert!(has_class(current, "text-sm"));
+        assert!(has_class(current, "font-medium"));
+        assert!(has_class(current, "bg-[var(--surface)]"));
+        assert!(has_class(current, "border-[var(--border-c)]"));
+        let mark = tag(&h, "nav-mark");
+        assert!(has_class(mark, "w-1"));
+        assert!(has_class(mark, "h-4"));
+        assert!(has_class(mark, "rounded-full"));
+        assert!(has_class(mark, "bg-[var(--accent-c)]"));
+    }
+
+    /// T-14: both dark and light themes use the prototype CSS variables without hard-coded colours
+    /// on the frame classes.
+    #[test]
+    fn t14_frame_uses_theme_variables_in_both_themes() {
+        for (theme, cls) in [(Theme::Dark, "theme-dark"), (Theme::Light, "theme-light")] {
+            let h = html(theme);
+            assert!(h.contains(cls));
+            assert!(h.contains("bg-[var(--bg)]"));
+            assert!(h.contains("bg-[var(--surface)]"));
+            assert!(h.contains("bg-[var(--sidebar)]"));
+            assert!(h.contains("border-[var(--border-c)]"));
+            let nav = nav_of(&h);
+            assert!(!nav.contains("bg-[#") && !nav.contains("text-[#"));
+        }
+    }
+    fn navs() -> Vec<PluginNav> {
+        [("a", "don", "Đơn hàng"), ("b", "kho", "Kho")]
+            .map(|(plugin, tab, title)| PluginNav {
+                plugin: plugin.into(),
+                tab: tab.into(),
+                title: title.into(),
+            })
+            .to_vec()
+    }
+
+    fn with_plugin_tabs(
+        view: View,
+        tabs: Vec<PluginNav>,
+        current: Option<(String, String)>,
+    ) -> String {
+        dioxus_ssr::render_element(rsx! {
+            Shell {
+                theme: Theme::Dark,
+                view,
+                plugin_tabs: tabs,
+                plugin_current: current,
+                plugin_view: rsx! { div { "data-role": "the-plugin-tab" } },
+                settings: rsx! { div { "data-role": "the-settings" } },
+                div { "data-role": "the-workflow" }
+            }
+        })
+    }
+
+    /// PL-22: no plugin tab, two items as before; with tabs, one item each between Workflow
+    /// and Settings, named, and gone again when the list is empty.
+    #[test]
+    fn pl22_plugin_tabs_add_one_item_each_between_workflow_and_settings() {
+        let none = with_plugin_tabs(View::Workflow, vec![], None);
+        assert_eq!(nav_of(&none).matches("data-role=\"nav-item\"").count(), 2);
+        assert!(!none.contains("nav-plugin"));
+        let h = with_plugin_tabs(View::Workflow, navs(), None);
+        let nav = nav_of(&h);
+        assert_eq!(nav.matches("data-role=\"nav-item\"").count(), 4);
+        assert_eq!(nav.matches("data-role=\"nav-plugin\"").count(), 2);
+        let at = |role: &str| nav.find(&format!("data-role=\"{role}\"")).unwrap();
+        let first_plugin = at("nav-plugin");
+        assert!(at("nav-workflow") < first_plugin && first_plugin < at("nav-settings"));
+        for name in ["Đơn hàng", "Kho"] {
+            assert!(nav.contains(&format!("aria-label=\"{name}\"")), "{nav}");
+        }
+        assert!(nav.find("Đơn hàng").unwrap() < nav.find("Kho").unwrap());
+        crate::a11y::assert_controls_named(nav);
+        // Folded, the name moves to the tooltip like the other items.
+        let folded = dioxus_ssr::render_element(
+            rsx! { Shell { theme: Theme::Dark, collapsed: true, plugin_tabs: navs(), "x" } },
+        );
+        assert!(nav_of(&folded).contains("title=\"Đơn hàng\""));
+        // Taken away again (the plugin was switched off), the bar is as before: nothing to rebuild.
+        let gone = with_plugin_tabs(View::Workflow, vec![], None);
+        assert_eq!(nav_of(&gone).matches("data-role=\"nav-item\"").count(), 2);
+    }
+
+    /// PL-22: the shown tab is the current item; its area replaces the page and the workflow
+    /// stays mounted, hidden.
+    #[test]
+    fn pl22_the_chosen_plugin_tab_is_current_and_shows_its_area() {
+        let h = with_plugin_tabs(View::Plugin, navs(), Some(("b".into(), "kho".into())));
+        let nav = nav_of(&h);
+        let current: Vec<_> = nav.match_indices("aria-current=\"page\"").collect();
+        assert_eq!(current.len(), 1, "{nav}");
+        let tag_at = nav[..current[0].0].rfind("<button").unwrap();
+        assert!(
+            nav[tag_at..current[0].0].contains("aria-label=\"Kho\""),
+            "{nav}"
+        );
+        assert!(h.contains("the-plugin-tab") && !h.contains("the-settings"));
+        assert!(has_class(tag(&h, "workflow-view"), "hidden"));
+        assert!(h.contains("the-workflow"), "the workflow stays mounted");
+        // On the workflow page the plugin area is not drawn.
+        let w = with_plugin_tabs(View::Workflow, navs(), None);
+        assert!(!w.contains("the-plugin-tab"));
+        assert!(nav_of(&w).contains("aria-label=\"Workflow\""));
+    }
+}

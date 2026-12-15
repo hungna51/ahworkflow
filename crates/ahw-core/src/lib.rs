@@ -2,13 +2,31 @@
 //! port, job, queue, workspace); anything domain-specific is a plugin.
 //! See `docs/decisions.md`.
 
+pub mod actions;
+pub mod ai;
+pub mod assistant;
+pub mod catalog;
+pub mod change;
+pub mod command;
 pub mod context;
 pub mod engine;
 pub mod events;
+pub mod files;
+pub mod format;
+mod guard;
+pub mod history;
+pub mod host;
 pub mod model;
 pub mod plugin;
+pub mod plugin_settings;
+pub mod plugin_tab;
+pub mod plugins;
 pub mod registry;
 pub mod report;
+pub mod retention;
+pub mod secrets;
+pub mod settings;
+pub mod snapshot;
 pub mod store;
 pub mod types;
 
