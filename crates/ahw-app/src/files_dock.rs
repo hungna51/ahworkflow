@@ -449,6 +449,8 @@ pub fn FilesDock() -> Element {
 }
 
 /// The small icon buttons of the bars, as in the prototype.
+/// From this dock width up, split puts the tree and the file side by side.
+const BESIDE_MIN: u32 = 640;
 const ICON_BTN: &str = "flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]";
 const BTN: &str = "rounded border border-[var(--border-c)] px-2 py-1 hover:bg-[var(--hover-bg)]";
 
@@ -499,6 +501,7 @@ pub fn DockView(
     };
     let content = content.and_then(|i| model.tabs.get(i).cloned().map(|tab| (i, tab)));
     let show_content = split || active.is_some();
+    let beside = show_tree && show_content && (maxed || model.width >= BESIDE_MIN);
     let selected = content
         .as_ref()
         .filter(|(_, tab)| tab.file.root == model.root_path())
@@ -716,10 +719,11 @@ pub fn DockView(
             if let Some(text) = model.tree.notice.clone() {
                 p { class: "shrink-0 border-b border-[var(--border-c)] px-3 py-2 text-[var(--text-muted)]", role: "status", "data-role": "files-notice", {text} }
             }
-            // The dock is narrow, so split stacks: the tree above, the file below.
-            div { class: "flex min-h-0 flex-1 flex-col overflow-hidden",
+            // A narrow dock stacks split: the tree above, the file below. A wide one puts
+            // them side by side: the tree left, the file right.
+            div { class: if beside { "flex min-h-0 flex-1 flex-row overflow-hidden" } else { "flex min-h-0 flex-1 flex-col overflow-hidden" },
                 if show_tree {
-                    div { class: "min-h-0 min-w-0 flex-1 overflow-auto p-2", "data-role": "files-tree-pane",
+                    div { class: if beside { "min-h-0 w-72 shrink-0 overflow-auto p-2" } else { "min-h-0 min-w-0 flex-1 overflow-auto p-2" }, "data-role": "files-tree-pane",
                         ul {
                             class: "space-y-0.5",
                             role: "tree",
@@ -737,7 +741,7 @@ pub fn DockView(
                     }
                 }
                 if show_content {
-                    div { class: "min-h-0 min-w-0 flex-1 overflow-auto border-t border-[var(--border-c)] p-3", "data-role": "files-preview-pane",
+                    div { class: if beside { "min-h-0 min-w-0 flex-1 overflow-auto border-l border-[var(--border-c)] p-3" } else { "min-h-0 min-w-0 flex-1 overflow-auto border-t border-[var(--border-c)] p-3" }, "data-role": "files-preview-pane",
                         match content {
                             Some((i, tab)) => rsx! { PreviewView { preview: tab.preview, index: i, on } },
                             None => rsx! { p { class: "text-[var(--text-muted)]", "data-role": "files-pick", {t("files.pick")} } },
@@ -1627,6 +1631,22 @@ mod tests {
         assert!(
             !h.contains(r#"data-role="files-tree""#) && h.contains(r#"data-role="files-preview""#)
         );
+    }
+
+    #[test]
+    fn a_wide_dock_puts_the_tree_left_and_the_file_right() {
+        let (_d, mut m) = two_tabs();
+        m.split = true;
+        let beside =
+            |m: &DockModel| render_dock(m).contains("border-l border-[var(--border-c)] p-3");
+        assert!(!beside(&m), "360px: stacked");
+        m.maxed = true;
+        assert!(beside(&m), "maximised");
+        m.maxed = false;
+        m.width = BESIDE_MIN;
+        assert!(beside(&m), "dragged wide");
+        m.split = false;
+        assert!(!beside(&m), "one pane: nothing to put beside");
     }
 
     #[test]
