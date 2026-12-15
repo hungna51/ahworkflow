@@ -6,6 +6,9 @@ use crate::listen::Listener;
 use crate::plugin::{self, Listen};
 use crate::plugin_settings::ProcessEnv;
 
+/// How often a running listener is told which of its jobs ended (plan K6).
+const DONE_EVERY: Duration = Duration::from_secs(1);
+
 /// `state/listen/<plugin>.json`: the blocks a dead listener paused, and with what error.
 /// Kept on disk so the next run can tell them from blocks paused for another reason.
 #[derive(Serialize, Deserialize)]
@@ -107,8 +110,8 @@ impl Engine {
         }
     }
 
-    /// Starts the listener and sends what it must know first: `blocks`, then `ready`
-    /// (spec item 43). `Err` is the reason the plugin's blocks pause with.
+    /// Starts the listener and sends what it must know first: `blocks`, `done` for every
+    /// job that ended unreported, then `ready` (spec item 43). `Err` is the reason the plugin's blocks pause with.
     fn start_listener(
         &self,
         plugin: &str,
@@ -124,12 +127,16 @@ impl Engine {
         let log = self.dir.join("runs/listen").join(format!("{plugin}.log"));
         let l = Listener::start(listen, env, &log).map_err(failed)?;
         l.send(&serde_json::json!({ "blocks": blocks }));
+        self.send_done(plugin, &l);
         l.send(&serde_json::json!({ "ready": true }));
         Ok(l)
     }
 
-    /// One line from the listener. `job` and `resume` come with the next tasks (L2, L3).
-    fn on_line(&self, l: &Listener, line: &Value) {
+    /// One line from the listener. `resume` comes with the next task (L3).
+    fn on_line(&self, plugin: &str, listen: &Listen, l: &Listener, line: &Value) {
+        if let Some(job) = line.get("job") {
+            return self.on_job(plugin, &listen.dir, l, job);
+        }
         let kind = line.as_object().and_then(|o| o.keys().next());
         l.note(&format!(
             "ignored a line of unknown type `{}`",
@@ -147,6 +154,7 @@ impl Engine {
         let mut live: Option<Listener> = None;
         // The `blocks` the listener was last told.
         let mut told = Vec::new();
+        let mut scanned = Instant::now();
         loop {
             let stopping = stop.load(Ordering::Relaxed);
             let blocks = self.plugin_blocks(&plugin);
@@ -161,7 +169,7 @@ impl Engine {
                         Err(reason) => dead = Some(reason),
                     }
                 }
-                (Some(l), Some(_)) => {
+                (Some(l), Some(listen)) => {
                     if let Some((code, stderr)) = l.exited() {
                         let code = code.map_or("không có".to_owned(), |c| c.to_string());
                         let mut reason = format!(
@@ -173,7 +181,11 @@ impl Engine {
                         dead = Some(reason);
                     } else {
                         while let Some(line) = l.next() {
-                            self.on_line(l, &line);
+                            self.on_line(&plugin, &listen, l, &line);
+                        }
+                        if scanned.elapsed() >= DONE_EVERY {
+                            self.send_done(&plugin, l);
+                            scanned = Instant::now();
                         }
                         if blocks != told {
                             if l.send(&serde_json::json!({ "blocks": blocks })) {

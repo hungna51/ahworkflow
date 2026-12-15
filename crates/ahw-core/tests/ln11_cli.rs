@@ -44,3 +44,19 @@ fn ln_11_ahw_step_starts_no_listener() {
     assert!(status.success());
     assert!(rig.starts().is_empty());
 }
+
+#[test]
+fn ln_19_ahw_trigger_at_a_source_block_is_refused() {
+    let rig = ListenRig::new(&listen_toml(&scripted()), &[], one());
+    let out = ahw(&rig, "trigger")
+        .args(["n1", "--text", "x"])
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("module nguồn"), "{err}");
+    assert!(rig.jobs_at("n1").is_empty(), "no job");
+    let queued = std::fs::read_dir(rig.wf().join("state/queues/n1"));
+    assert_eq!(queued.map_or(0, Iterator::count), 0);
+}

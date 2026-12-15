@@ -31,6 +31,7 @@ Trạng thái: **tech lead duyệt ngày 15/12/2026; K16 đến K19 thêm ở b�
 - **K16. Cấu hình module của plugin (điều 36, 37).** `BlockDecl` thêm `config`; các khóa đó nhập vào `BlockType.config` cạnh `command`, `timeout_s`. Bảng thuộc tính đã tự suy kiểu ô từ giá trị mặc định cho khóa của plugin (`config_form.rs`, `form_fields`), nên không cần thêm kiểu ô. `run_process_with` thêm `config` vào stdin, chỉ gồm các khóa plugin khai (không lộ `command`, `env`). Vì `command` và `timeout_s` hiện cũng là ô trong bảng của module plugin, kiểm ở PR 1 xem chúng có nên ẩn với module nguồn và module chờ (không có lệnh).
 - **K17. Gửi lại lúc khởi chạy theo thứ tự cố định rồi `ready` (điều 43).** Dựng từ đĩa: `blocks` từ workflow hiện tại, `done` từ các bản ghi `sources` có `done_sent = false` mà job hết sống, `wait` từ `state/parked`.
 - **K18. `done` gửi ít nhất một lần (điều 44, 52).** Bản ghi `state/sources/...` thêm `done_sent`. Đặt `true` **sau** khi ghi dòng `done` vào stdin. Chết giữa chừng thì lần sau gửi lại. Bản ghi có `done_sent = true` được xóa khi `key` đó được dùng lại hoặc sau 7 ngày.
+  Sửa ngày 2026-12-16 khi làm L2: bản ghi **bị xóa ngay sau khi gửi `done`**, không giữ `done_sent` và không chờ 7 ngày. Bản ghi còn nghĩa là "chưa báo `done`"; chết giữa lúc gửi và lúc xóa thì lần sau gửi lại, vẫn là ít nhất một lần. `key` của job đã kết thúc dùng lại được dù bản ghi còn hay mất (điều 42), nên giữ bản ghi thêm không đổi hành vi nào.
 - **K19. Giới hạn hàng đợi module nguồn (điều 49)** kiểm lúc nhận dòng `job`, trước khi ghi `sources`.
 
 ## 1. Cấu trúc mã
