@@ -469,6 +469,7 @@ fn shown(decl: &SettingDecl, values: &Map<String, Value>) -> Option<Value> {
 
 /// Saves one setting of plugin `id`. On success returns what to put back on Undo (none for a secret
 /// or a value there was none of).
+#[cfg(test)]
 pub fn save(
     manager: &PluginManager,
     store: Option<&dyn SecretStore>,
@@ -510,6 +511,7 @@ pub fn save_as(
 }
 
 /// Puts back what `prev` holds.
+#[cfg(test)]
 pub fn undo(
     manager: &PluginManager,
     store: Option<&dyn SecretStore>,
@@ -1140,14 +1142,12 @@ command = ["python", "run.py", "--tab"]
                     SettingsFrame {
                         settings: Settings::default(),
                         page: Page::Plugins,
-                        can_undo: false,
                         plugin_pages: vec![("alpha".to_owned(), "Alpha".to_owned())],
                         plugin: plugin.clone(),
                         on_plugin: |_| {},
                         on_select: |_| {},
                         on_change: |_| {},
-                        on_undo: |_| {},
-                        on_back: |_| {},
+                        on_close: |_| {},
                     }
                 }
             })
@@ -1156,7 +1156,7 @@ command = ["python", "run.py", "--tab"]
         // The six fixed pages keep their data-role; the plugin pages follow them.
         assert_eq!(h.matches("data-role=\"settings-nav\"").count(), 6);
         assert!(h.find("settings-nav-plugins").unwrap() < h.find("settings-nav-plugin\"").unwrap());
-        assert!(h.contains(">Plugin: Alpha</button>"), "{h}");
+        assert!(h.contains(">Plugin: Alpha</span>"), "{h}");
         let h = render(Some("alpha".into()));
         let heading = &h[h.find("<h1").unwrap()..h.find("</h1>").unwrap()];
         assert!(heading.contains("Plugin: Alpha"), "{heading}");
