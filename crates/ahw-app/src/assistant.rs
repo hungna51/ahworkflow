@@ -147,9 +147,13 @@ fn redactor_of(ctx: &Context) -> Arc<Redactor> {
     ))
 }
 
-/// The name a chat gets from its first message.
-fn name_of(text: &str) -> String {
-    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+/// The name a chat gets from its first message; keys are masked before the cut, so no half key stays.
+fn name_of(r: &Redactor, text: &str) -> String {
+    let one_line = r
+        .redact(text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     one_line.chars().take(NAME_MAX).collect()
 }
 
@@ -259,9 +263,10 @@ impl Assistant {
     /// Gives every chat its name: the one the user chose, else the start of its first message.
     fn name_all(&self) {
         let custom = lock(&self.names).clone();
+        let r = self.redactor();
         for info in self.list() {
             let name = custom.get(&info.id).cloned();
-            let name = name.unwrap_or_else(|| name_of(&info.title));
+            let name = name.unwrap_or_else(|| name_of(&r, &info.title));
             if !name.is_empty() {
                 self.pool.rename(&info.id, &name);
             }
@@ -340,12 +345,13 @@ impl Assistant {
 
     /// Gives chat `id` the name the user typed; empty goes back to the start of its first message.
     pub fn rename(&self, id: &str, name: &str) -> Result<(), String> {
+        let name = self.redactor().redact(name);
         let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut names = lock(&self.names);
         let shown = if name.is_empty() {
             names.remove(id);
             let title = self.list().into_iter().find(|c| c.id == id);
-            title.map_or_else(String::new, |c| name_of(&c.title))
+            title.map_or_else(String::new, |c| name_of(&self.redactor(), &c.title))
         } else {
             names.insert(id.to_owned(), name.clone());
             name
@@ -395,7 +401,7 @@ impl Assistant {
             .iter()
             .any(|l| matches!(l.event, E::User { .. }));
         if first && !lock(&self.names).contains_key(id) {
-            self.pool.rename(id, &name_of(text));
+            self.pool.rename(id, &name_of(&self.redactor(), text));
         }
         let screen = Some(screen);
         self.pool.start_turn(id, text, screen).map_err(|e| match e {
@@ -410,8 +416,9 @@ impl Assistant {
         if let Some(n) = lock(&self.names).get(id) {
             return n.clone();
         }
+        let r = self.redactor();
         let first = self.lines(id).into_iter().find_map(|l| match l.event {
-            E::User { text } => Some(name_of(&text)),
+            E::User { text } => Some(name_of(&r, &text)),
             _ => None,
         });
         first.unwrap_or_else(|| t("assistant.chat_untitled").to_owned())
@@ -2307,6 +2314,36 @@ mod tests {
     fn x_of_a(dir: &Path) -> (f64, u64) {
         let wf = ahw_core::model::Workflow::load(dir).unwrap();
         (wf.blocks[0].position.x, wf.revision)
+    }
+
+    #[test]
+    fn a_key_in_the_first_message_or_a_typed_name_never_reaches_a_chat_name() {
+        let r = rig(vec![say("xong")]);
+        let a = &r.assistant;
+        let id = a.new_chat().unwrap();
+        a.send(
+            &id,
+            &format!("khóa của tôi là {KEY} hãy dùng"),
+            ScreenContext::default(),
+        )
+        .unwrap();
+        wait(a);
+        let name_of_chat = |a: &Assistant| a.chats().into_iter().find(|c| c.id == id).unwrap().name;
+        assert!(
+            !name_of_chat(a).contains(KEY),
+            "the key is in the chat name"
+        );
+        assert!(
+            !a.chat_name(&id).contains(KEY),
+            "the key is in the draft title"
+        );
+        a.rename(&id, &format!("tên {KEY}")).unwrap();
+        assert!(
+            !name_of_chat(a).contains(KEY),
+            "the key is in the typed name"
+        );
+        let saved = std::fs::read_to_string(names_path(r.dir.path())).unwrap();
+        assert!(!saved.contains(KEY), "the key is in chat-names.json");
     }
 
     #[test]
