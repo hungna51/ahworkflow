@@ -65,13 +65,14 @@ pub const APP_CSS: &str = include_str!("../assets/app.css");
 
 /// Forwards Ctrl key presses and Esc from anywhere in the page, focused element or not, with
 /// whether a pointer button is held (a block or palette drag is under way) and whether an
-/// `aria-modal="true"` card/dialog was open when the key fired.
+/// inner `aria-modal="true"` card/dialog (other than the Settings modal itself) was open when
+/// the key fired.
 const KEYS_JS: &str = r#"let held = false;
 for (const [name, on] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false], ['blur', false]])
   window.addEventListener(name, () => { held = on; }, true);
 window.addEventListener('keydown', e => {
   if (e.ctrlKey || e.key === 'Escape') {
-    const modal = Boolean(document.querySelector('[aria-modal="true"]'));
+    const modal = Boolean(document.querySelector('[aria-modal="true"]:not([data-role="settings-dialog"])'));
     dioxus.send([e.key, e.ctrlKey, held, modal]);
   }
 });"#;
@@ -84,15 +85,15 @@ fn handle_key(
     modal_dom: bool,
     dialog_open: bool,
     modals: &OpenModals,
-    mut view: Signal<View>,
+    mut settings_open: Signal<bool>,
     escapes: EscapePress,
     modal_escapes: ModalEscape,
 ) {
     let card_open = modals.is_open();
     let busy = held || modal_dom || dialog_open || card_open;
-    let next = view.peek().on_key(key, ctrl, busy);
-    if next != *view.peek() {
-        view.set(next);
+    let next = state::settings_on_key(*settings_open.peek(), key, ctrl, busy);
+    if next != *settings_open.peek() {
+        settings_open.set(next);
     }
     // The drawer and the bell list close on Esc as well, unless a drag or modal dialog has it.
     if key == "Escape" {
@@ -201,10 +202,16 @@ fn main() {
         .launch(app);
 }
 
-/// Opens `dir` as a tab and shows the workflow page, so a tab opened from the left bar,
-/// the bell, create or import is never hidden behind Settings.
-fn show_tab(mut tabs: Signal<Tabs>, mut view: Signal<View>, dir: PathBuf) {
+/// Opens `dir` as a tab, closes Settings if open, and shows the workflow page, so a tab opened
+/// from the left bar, the bell, create or import is never hidden behind Settings or a plugin tab.
+fn show_tab(
+    mut tabs: Signal<Tabs>,
+    mut view: Signal<View>,
+    mut settings_open: Signal<bool>,
+    dir: PathBuf,
+) {
     tabs.write().open(dir);
+    settings_open.set(false);
     view.set(View::Workflow);
 }
 
@@ -413,6 +420,9 @@ fn app() -> Element {
             files_saved.set(state);
         }
     });
+    let mut settings_open = use_signal(|| false);
+    let settings_page = use_signal(|| settings::Page::Appearance);
+    let settings_plugin = use_signal(|| None::<String>);
     // The plugin tab shown while the view is Plugin (G5b P7).
     let mut plugin_tab = use_signal(|| None::<(String, String)>);
     // Read here, so the left bar and the tab draw again when a plugin is switched, added or removed.
@@ -495,7 +505,7 @@ fn app() -> Element {
                     modal_dom,
                     dialog.peek().is_some(),
                     &modals,
-                    view,
+                    settings_open,
                     escapes,
                     modal_escapes,
                 );
@@ -540,7 +550,7 @@ fn app() -> Element {
             Ok(None) => {}
             Ok(Some(done)) => {
                 entries.set(load_catalog());
-                show_tab(tabs, view, done.dir);
+                show_tab(tabs, view, settings_open, done.dir);
                 notice.set(done.notice);
             }
             Err(e) => {
@@ -555,7 +565,7 @@ fn app() -> Element {
         match d.answer(ok, &workflows_dir(), &catalog::SystemTrash) {
             Ok(done) => {
                 match done {
-                    Some(Done::Created(dir)) => show_tab(tabs, view, dir),
+                    Some(Done::Created(dir)) => show_tab(tabs, view, settings_open, dir),
                     Some(Done::Deleted(dir)) => tabs.write().close(&dir),
                     Some(Done::Renamed) | None => {}
                 }
@@ -575,7 +585,7 @@ fn app() -> Element {
             bell: bell(),
             on_bell: move |i| {
                 if let Some((dir, block)) = bell.write().open(i) {
-                    show_tab(tabs, view, dir.clone());
+                    show_tab(tabs, view, settings_open, dir.clone());
                     focus.set(Some((dir, block)));
                 }
             },
@@ -604,8 +614,16 @@ fn app() -> Element {
             },
             collapsed: collapsed(),
             on_collapse: move |()| collapsed.set(!collapsed()),
+            settings_open: settings_open(),
+            on_settings: move |()| settings_open.set(true),
+            on_settings_close: move |()| settings_open.set(false),
             settings: rsx! {
-                settings::SettingsView { settings: look(), on_back: move |()| view.set(View::Workflow) }
+                settings::SettingsView {
+                    settings: look(),
+                    page: settings_page,
+                    plugin: settings_plugin,
+                    on_close: move |()| settings_open.set(false),
+                }
             },
             files_open: files.read().shown,
             on_files: move |()| {
@@ -641,7 +659,7 @@ fn app() -> Element {
                         .find(|t| t.selected)
                         .and_then(|t| t.entry.dir.file_name().map(|n| n.to_string_lossy().into_owned()))
                         .unwrap_or_default(),
-                    on_open: move |dir| show_tab(tabs, view, dir),
+                    on_open: move |dir| show_tab(tabs, view, settings_open, dir),
                 }
                 if let Some(d) = dialog() {
                     DialogBox {
@@ -693,16 +711,17 @@ mod tests {
     #[component]
     fn Probe() -> Element {
         let tabs = use_signal(Tabs::default);
-        let view = use_signal(|| View::Settings);
-        use_hook(|| show_tab(tabs, view, PathBuf::from("wf")));
-        rsx! { "{view():?} {tabs.read().folders().len()}" }
+        let view = use_signal(|| View::Plugin);
+        let settings_open = use_signal(|| true);
+        use_hook(|| show_tab(tabs, view, settings_open, PathBuf::from("wf")));
+        rsx! { "{view():?} {settings_open()} {tabs.read().folders().len()}" }
     }
 
     #[test]
     fn show_tab_leaves_settings_for_the_opened_workflow() {
         let mut dom = VirtualDom::new(Probe);
         dom.rebuild_in_place();
-        assert_eq!(dioxus_ssr::render(&dom), "Workflow 1");
+        assert_eq!(dioxus_ssr::render(&dom), "Workflow false 1");
     }
 
     /// T-12: the desktop window config disables the OS menu bar ("Window Edit Help").
@@ -721,7 +740,7 @@ mod tests {
 
         #[component]
         fn AppHarness() -> Element {
-            let _view = use_context_provider(|| Signal::new(View::Settings));
+            let _settings_open = use_context_provider(|| Signal::new(true));
             let _escapes = use_context_provider(|| EscapePress(Signal::new(0)));
             let _modals = use_context_provider(OpenModals::default);
             let _modal_escapes = use_context_provider(|| ModalEscape(Signal::new(0)));
@@ -748,9 +767,9 @@ mod tests {
         assert!(dioxus_ssr::render(&dom).contains("test-confirm"));
         assert!(dom.in_scope(ScopeId::APP, || consume_context::<OpenModals>().is_open()));
 
-        // First Esc closes the confirmation card while keeping View::Settings.
+        // First Esc closes the confirmation card while keeping Settings open.
         dom.in_scope(ScopeId::APP, || {
-            let view = consume_context::<Signal<View>>();
+            let settings_open = consume_context::<Signal<bool>>();
             let escapes = consume_context::<EscapePress>();
             let modals = consume_context::<OpenModals>();
             let modal_escapes = consume_context::<ModalEscape>();
@@ -761,7 +780,7 @@ mod tests {
                 false,
                 false,
                 &modals,
-                view,
+                settings_open,
                 escapes,
                 modal_escapes,
             );
@@ -771,18 +790,15 @@ mod tests {
         let h = dioxus_ssr::render(&dom);
         assert!(!h.contains("test-confirm"), "card gone after Esc: {h}");
         assert!(!dom.in_scope(ScopeId::APP, || consume_context::<OpenModals>().is_open()));
-        assert_eq!(
-            dom.in_scope(ScopeId::APP, || (consume_context::<Signal<View>>())()),
-            View::Settings
-        );
+        assert!(dom.in_scope(ScopeId::APP, || (consume_context::<Signal<bool>>())()));
         assert_eq!(
             dom.in_scope(ScopeId::APP, || (consume_context::<EscapePress>().0)()),
             0
         );
 
-        // Even if the card's own onkeydown closed it before keys.recv() ran, modal_dom keeps Settings.
+        // Even if the card's own onkeydown closed it before keys.recv() ran, modal_dom keeps Settings open.
         dom.in_scope(ScopeId::APP, || {
-            let view = consume_context::<Signal<View>>();
+            let settings_open = consume_context::<Signal<bool>>();
             let escapes = consume_context::<EscapePress>();
             let modals = consume_context::<OpenModals>();
             let modal_escapes = consume_context::<ModalEscape>();
@@ -793,19 +809,16 @@ mod tests {
                 true,
                 false,
                 &modals,
-                view,
+                settings_open,
                 escapes,
                 modal_escapes,
             );
         });
-        assert_eq!(
-            dom.in_scope(ScopeId::APP, || (consume_context::<Signal<View>>())()),
-            View::Settings
-        );
+        assert!(dom.in_scope(ScopeId::APP, || (consume_context::<Signal<bool>>())()));
 
-        // With no card open, Esc returns to Workflow as before.
+        // With no card open, Esc closes the Settings modal.
         dom.in_scope(ScopeId::APP, || {
-            let view = consume_context::<Signal<View>>();
+            let settings_open = consume_context::<Signal<bool>>();
             let escapes = consume_context::<EscapePress>();
             let modals = consume_context::<OpenModals>();
             let modal_escapes = consume_context::<ModalEscape>();
@@ -816,15 +829,12 @@ mod tests {
                 false,
                 false,
                 &modals,
-                view,
+                settings_open,
                 escapes,
                 modal_escapes,
             );
         });
-        assert_eq!(
-            dom.in_scope(ScopeId::APP, || (consume_context::<Signal<View>>())()),
-            View::Workflow
-        );
+        assert!(!dom.in_scope(ScopeId::APP, || (consume_context::<Signal<bool>>())()));
         assert_eq!(
             dom.in_scope(ScopeId::APP, || (consume_context::<EscapePress>().0)()),
             1

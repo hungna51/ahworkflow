@@ -153,7 +153,12 @@ pub fn Shell(
     on_minimize: Option<EventHandler<()>>,
     on_maximize: Option<EventHandler<()>>,
     on_close: Option<EventHandler<()>>,
-    /// The Settings page, shown in the workspace when `view` is Settings.
+    /// Whether the centered Settings modal is open over the window.
+    #[props(default)]
+    settings_open: bool,
+    on_settings: Option<EventHandler<()>>,
+    on_settings_close: Option<EventHandler<()>>,
+    /// The Settings page, shown inside the centered modal when `settings_open` is true.
     settings: Option<Element>,
     /// One item per tab of the plugins that are on, between Workflow and Settings. None when no
     /// plugin has a tab, so the bar is as it was.
@@ -185,8 +190,8 @@ pub fn Shell(
     // Pointer x and width at the start of a drag.
     let mut dock_drag = use_signal(|| None::<(f64, u32)>);
     let dock_w = dock_width();
-    let on_settings = view == View::Settings;
     let on_plugin = view == View::Plugin;
+    let mut pressed_inside = use_signal(|| false);
     let go = move |to: View| {
         move |()| {
             if let Some(h) = on_view {
@@ -199,7 +204,7 @@ pub fn Shell(
         div { "data-theme": theme_name(theme), class: theme_class(theme), style: accent_style(theme, &accent),
         div { class: "flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]",
             header {
-                class: "flex h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-[var(--border-c)] bg-[var(--surface)] px-3",
+                class: "relative z-50 flex h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-[var(--border-c)] bg-[var(--surface)] px-3",
                 "data-role": "title-bar",
                 onmousedown: move |e: MouseEvent| {
                     if e.trigger_button() == Some(dioxus::html::input_data::MouseButton::Primary)
@@ -323,7 +328,7 @@ pub fn Shell(
                             NavButton {
                                 role: "nav-workflow",
                                 label: t("nav.workflow"),
-                                current: !on_settings && !on_plugin,
+                                current: !settings_open && !on_plugin,
                                 collapsed,
                                 onclick: go(View::Workflow),
                                 {icon(rsx! {
@@ -339,7 +344,7 @@ pub fn Shell(
                                 NavButton {
                                     role: "nav-plugin",
                                     label: p.title.clone(),
-                                    current: on_plugin && plugin_current.as_ref() == Some(&(p.plugin.clone(), p.tab.clone())),
+                                    current: !settings_open && on_plugin && plugin_current.as_ref() == Some(&(p.plugin.clone(), p.tab.clone())),
                                     collapsed,
                                     onclick: {
                                         let at = (p.plugin.clone(), p.tab.clone());
@@ -364,9 +369,13 @@ pub fn Shell(
                             NavButton {
                                 role: "nav-settings",
                                 label: t("settings.title"),
-                                current: on_settings,
+                                current: settings_open,
                                 collapsed,
-                                onclick: go(View::Settings),
+                                onclick: move |()| {
+                                    if let Some(h) = on_settings {
+                                        h.call(());
+                                    }
+                                },
                                 {icon(rsx! {
                                     path { d: "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" }
                                     circle { cx: "12", cy: "12", r: "3" }
@@ -396,15 +405,12 @@ pub fn Shell(
                     // Under 640 px an open dock takes the room of the page.
                     class: if files_open && files_max { "hidden" } else if files_open { "hidden min-h-0 min-w-0 flex-1 flex-col sm:flex" } else { "flex min-h-0 min-w-0 flex-1 flex-col" },
                     "data-role": "workspace",
-                    if on_settings {
-                        {settings}
-                    }
                     if on_plugin {
                         {plugin_view}
                     }
                     // Hidden, not removed, so tabs, view and selection are as they were on return.
                     div {
-                        class: if on_settings || on_plugin { "hidden" } else { "flex min-h-0 flex-1 flex-col" },
+                        class: if on_plugin { "hidden" } else { "flex min-h-0 flex-1 flex-col" },
                         "data-role": "workflow-view",
                         {children}
                     }
@@ -465,6 +471,35 @@ pub fn Shell(
                         {files}
                     }
                 }
+                if settings_open {
+                    div {
+                        class: "fixed inset-x-0 bottom-0 top-12 z-40 flex items-center justify-center bg-black/50 p-4 sm:p-6",
+                        "data-role": "settings-backdrop",
+                        onmousedown: move |_| pressed_inside.set(false),
+                        onclick: move |_| {
+                            if pressed_inside() {
+                                pressed_inside.set(false);
+                                return;
+                            }
+                            if let Some(h) = on_settings_close {
+                                h.call(());
+                            }
+                        },
+                        div {
+                            class: "flex h-full max-h-[40rem] w-full max-w-[920px] flex-col overflow-hidden rounded-2xl border border-[var(--border-c)] bg-[var(--surface)] shadow-xl",
+                            role: "dialog",
+                            "aria-modal": "true",
+                            "aria-label": t("settings.title"),
+                            "data-role": "settings-dialog",
+                            onmousedown: move |e: MouseEvent| {
+                                pressed_inside.set(true);
+                                e.stop_propagation();
+                            },
+                            onclick: |e: MouseEvent| e.stop_propagation(),
+                            {settings}
+                        }
+                    }
+                }
             }
             {overlay}
         }
@@ -492,10 +527,10 @@ mod tests {
         &html[start..at + html[at..].find('>').unwrap()]
     }
 
-    /// The shell on `view`, with a stand-in Settings page and workflow content.
-    fn on(view: View) -> String {
+    /// The shell on `view`, with a stand-in Settings modal and workflow content.
+    fn on(view: View, settings_open: bool) -> String {
         dioxus_ssr::render_element(rsx! {
-            Shell { theme: Theme::Dark, view,
+            Shell { theme: Theme::Dark, view, settings_open,
                 settings: rsx! { div { "data-role": "settings-stub" } },
                 overlay: rsx! { div { "data-role": "overlay-stub" } },
                 div { "data-role": "canvas-stub" }
@@ -510,10 +545,10 @@ mod tests {
         &html[start..]
     }
 
-    /// The shell with the left bar open or folded, on the Workflow page or on Settings.
-    fn bar(collapsed: bool, view: View) -> String {
+    /// The shell with the left bar open or folded, on Workflow or with the Settings modal open.
+    fn bar(collapsed: bool, settings_open: bool) -> String {
         dioxus_ssr::render_element(rsx! {
-            Shell { theme: Theme::Dark, collapsed, view, "x" }
+            Shell { theme: Theme::Dark, collapsed, view: View::Workflow, settings_open, "x" }
         })
     }
 
@@ -602,11 +637,11 @@ mod tests {
     /// Workflow and Collapse.
     #[test]
     fn t03_the_current_item_is_marked_and_settings_sits_above_collapse() {
-        for (view, current, other) in [
-            (View::Workflow, "nav-workflow", "nav-settings"),
-            (View::Settings, "nav-settings", "nav-workflow"),
+        for (settings_open, current, other) in [
+            (false, "nav-workflow", "nav-settings"),
+            (true, "nav-settings", "nav-workflow"),
         ] {
-            let h = bar(false, view);
+            let h = bar(false, settings_open);
             let nav = nav_of(&h);
             assert!(
                 tag(&h, current).contains("aria-current=\"page\""),
@@ -631,7 +666,7 @@ mod tests {
     #[test]
     fn t04_items_are_named_buttons_and_icons_use_current_colour() {
         for collapsed in [false, true] {
-            let h = bar(collapsed, View::Workflow);
+            let h = bar(collapsed, false);
             let nav = nav_of(&h);
             let logo =
                 &h[h.find("data-role=\"logo\"").unwrap()..h.find("data-role=\"bell\"").unwrap()];
@@ -657,8 +692,8 @@ mod tests {
     /// page does not change.
     #[test]
     fn t05_collapse_folds_to_an_icon_column_and_opens_again() {
-        let open = bar(false, View::Settings);
-        let folded = bar(true, View::Settings);
+        let open = bar(false, true);
+        let folded = bar(true, true);
 
         let (n, f) = (nav_of(&open), nav_of(&folded));
         assert!(has_class(n, "sm:w-56"), "224 px open");
@@ -690,10 +725,10 @@ mod tests {
         assert!(tag(&open, "nav-collapse").contains("aria-expanded=\"true\""));
         assert!(nav_of(&open).contains(&format!(">{}<", t("nav.collapse"))));
 
-        // The same page, folded or not.
+        // The same state, folded or not, with workflow kept visible underneath the modal.
         for h in [&open, &folded] {
             assert!(tag(h, "nav-settings").contains("aria-current=\"page\""));
-            assert!(tag(h, "workflow-view").contains("class=\"hidden\""));
+            assert!(!tag(h, "workflow-view").contains("hidden"));
         }
     }
 
@@ -707,7 +742,7 @@ mod tests {
                 "settings.json would keep {word}: {saved}"
             );
         }
-        assert!(!nav_of(&bar(false, View::Workflow)).contains(t("nav.expand")));
+        assert!(!nav_of(&bar(false, false)).contains(t("nav.expand")));
     }
 
     /// T-10: the bar and its logo cell are fixed columns and the workspace may shrink, so no
@@ -715,7 +750,7 @@ mod tests {
     #[test]
     fn t10_the_bar_does_not_push_the_workspace_out_of_the_window() {
         for collapsed in [false, true] {
-            let h = bar(collapsed, View::Workflow);
+            let h = bar(collapsed, false);
             assert!(has_class(&h[h.find("<nav").unwrap()..], "shrink-0"));
             assert!(has_class(tag(&h, "workspace"), "min-w-0"));
             let root = &h[h.find("class=\"flex h-screen").unwrap()..];
@@ -724,57 +759,55 @@ mod tests {
     }
 
     #[test]
-    fn s02_settings_view_shows_the_settings_page_and_hides_the_canvas() {
-        let w = on(View::Workflow);
+    fn s02_settings_modal_opens_centered_over_the_workspace() {
+        let w = on(View::Workflow, false);
         assert!(!w.contains("settings-stub"));
+        assert!(!w.contains("settings-backdrop"));
         assert!(!tag(&w, "workflow-view").contains("hidden"));
         assert!(!tag(&w, "nav-settings").contains("aria-current"));
 
-        let s = on(View::Settings);
-        let main = block(&s, "workspace");
-        assert!(main.contains("data-role=\"settings-stub\""));
-        assert!(tag(&s, "workflow-view").contains("class=\"hidden\""));
+        let s = on(View::Workflow, true);
+        let backdrop = block(&s, "settings-backdrop");
+        assert!(backdrop.contains("data-role=\"settings-dialog\""));
+        assert!(backdrop.contains("data-role=\"settings-stub\""));
+        assert!(tag(&s, "settings-dialog").contains("aria-modal=\"true\""));
+        assert!(!tag(&s, "workflow-view").contains("hidden"));
         assert!(tag(&s, "nav-settings").contains("aria-current=\"page\""));
-        // Overlays (dialogs) sit after the workspace, outside the hidden part, on either page.
+        // Overlays (dialogs) sit after the workspace and Settings modal, outside the hidden part.
         for h in [&w, &s] {
             assert!(h.find("overlay-stub").unwrap() > h.find("</main>").unwrap());
         }
+        assert!(s.find("overlay-stub").unwrap() > s.find("settings-backdrop").unwrap());
     }
 
     #[test]
-    fn s03_back_and_esc_return_to_workflow() {
-        assert_eq!(
-            View::Settings.on_key("Escape", false, false),
-            View::Workflow
-        );
-        assert_eq!(
-            View::Workflow.on_key("Escape", false, false),
-            View::Workflow
-        );
-        // The Back button itself is tested with the Settings page (settings.rs).
+    fn s03_esc_closes_settings_modal() {
+        assert!(!crate::state::settings_on_key(true, "Escape", false, false));
+        assert!(!crate::state::settings_on_key(
+            false, "Escape", false, false
+        ));
     }
 
     #[test]
     fn s04_workflow_content_stays_mounted_while_settings_shows() {
         // Not unmounted, so the canvas keeps its tab, view and selection signals.
-        let s = on(View::Settings);
+        let s = on(View::Workflow, true);
         assert!(block(&s, "workflow-view").contains("data-role=\"canvas-stub\""));
     }
 
     #[test]
     fn s05_ctrl_comma_opens_settings_unless_dragging_or_a_dialog_is_open() {
-        assert_eq!(View::Workflow.on_key(",", true, false), View::Settings);
-        assert_eq!(View::Workflow.on_key(",", false, false), View::Workflow);
-        assert_eq!(View::Workflow.on_key(".", true, false), View::Workflow);
-        assert_eq!(View::Workflow.on_key(",", true, true), View::Workflow);
-        assert_eq!(View::Settings.on_key("Escape", false, true), View::Settings);
+        assert!(crate::state::settings_on_key(false, ",", true, false));
+        assert!(!crate::state::settings_on_key(false, ",", false, false));
+        assert!(!crate::state::settings_on_key(false, ".", true, false));
+        assert!(!crate::state::settings_on_key(false, ",", true, true));
+        assert!(crate::state::settings_on_key(true, "Escape", false, true));
     }
 
     #[test]
-    fn s06_settings_again_changes_nothing() {
-        assert_eq!(View::Settings.on_key(",", true, false), View::Settings);
-        // The button only ever asks for Settings, so on Settings it renders the same page.
-        assert_eq!(on(View::Settings), on(View::Settings));
+    fn s06_ctrl_comma_again_closes_settings() {
+        assert!(!crate::state::settings_on_key(true, ",", true, false));
+        assert_eq!(on(View::Workflow, true), on(View::Workflow, true));
     }
 
     #[test]
@@ -836,7 +869,7 @@ mod tests {
     /// A 375px window: the open bar is an icon column below `sm`, so the board keeps its room.
     #[test]
     fn open_left_bar_is_an_icon_column_below_sm() {
-        let h = bar(false, View::Workflow);
+        let h = bar(false, false);
         let classes: Vec<&str> = h.split(['"', ' ']).collect();
         assert!(classes.contains(&"w-14") && classes.contains(&"sm:w-56"));
         assert!(
@@ -849,7 +882,7 @@ mod tests {
     #[test]
     fn t11_title_bar_spans_full_width_with_subtitle_and_no_sidebar_box() {
         for collapsed in [false, true] {
-            let h = bar(collapsed, View::Workflow);
+            let h = bar(collapsed, false);
             let header = &h[h.find("<header").unwrap()..h.find("</header>").unwrap()];
             assert!(has_class(tag(&h, "title-bar"), "bg-[var(--surface)]"));
             assert!(!header.contains("bg-[var(--sidebar)]"));
@@ -869,7 +902,7 @@ mod tests {
     /// and a rounded accent pill mark.
     #[test]
     fn t13_left_bar_uses_sample_typography_and_active_surface() {
-        let h = bar(false, View::Workflow);
+        let h = bar(false, false);
         let current = tag(&h, "nav-workflow");
         assert!(has_class(current, "text-sm"));
         assert!(has_class(current, "font-medium"));
@@ -1013,7 +1046,8 @@ mod tests {
 
     #[test]
     fn g6b_u2_the_dock_shows_on_every_page_when_open_and_needs_no_workflow() {
-        for view in [View::Workflow, View::Settings, View::Plugin] {
+        // Settings is a dialog over the page now (staging 0a05bba), so the pages are these two.
+        for view in [View::Workflow, View::Plugin] {
             let h = with_dock(view, true);
             assert!(tag(&h, "files-aside").starts_with("<aside"), "{view:?}");
             assert!(h.contains("data-role=\"dock-stub\""), "{view:?}");

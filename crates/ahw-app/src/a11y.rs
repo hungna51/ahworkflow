@@ -531,12 +531,10 @@ mod tests {
             crate::settings::SettingsFrame {
                 settings: ahw_core::settings::Settings::default(),
                 page: crate::settings::Page::Models,
-                can_undo: false,
                 models: view,
                 on_select: |_| {},
                 on_change: |_| {},
-                on_undo: |_| {},
-                on_back: |_| {},
+                on_close: |_| {},
             }
         }
     }
@@ -557,9 +555,8 @@ mod tests {
         assert_keyboard_reachable(
             &h,
             &[
-                "settings-back",
                 "settings-nav",
-                "settings-undo",
+                "settings-close",
                 "model-new",
                 "model-test",
                 "model-edit",
@@ -629,11 +626,9 @@ mod tests {
             crate::settings::SettingsFrame {
                 settings: ahw_core::settings::Settings::default(),
                 page,
-                can_undo: false,
                 on_select: |_| {},
                 on_change: |_| {},
-                on_undo: |_| {},
-                on_back: |_| {},
+                on_close: |_| {},
             }
         }
     }
@@ -649,9 +644,8 @@ mod tests {
         assert_tab_order(
             &h,
             &[
-                "settings-back",
                 "settings-nav",
-                "settings-undo",
+                "settings-close",
                 "lang-zone",
                 "lang-manual",
                 "lang-date",
@@ -800,9 +794,8 @@ mod tests {
         assert_tab_order(
             &h,
             &[
-                "settings-back",
                 "settings-nav",
-                "settings-undo",
+                "settings-close",
                 "model-new",
                 "model-confirm-ok",
                 "model-confirm-cancel",

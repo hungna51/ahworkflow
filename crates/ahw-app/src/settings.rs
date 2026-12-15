@@ -165,6 +165,7 @@ impl History {
     }
 
     /// Writes back the values from before the last change. Nothing to undo is not an error.
+    #[cfg(test)]
     pub fn undo(&mut self, store: &SettingsStore) -> io::Result<()> {
         let Some(prev) = self.0.pop() else {
             return Ok(());
@@ -176,6 +177,7 @@ impl History {
         result
     }
 
+    #[cfg(test)]
     pub fn can_undo(&self) -> bool {
         !self.0.is_empty()
     }
@@ -261,25 +263,33 @@ impl Page {
     }
 }
 
-/// The Settings page in the main window's workspace. `settings` are the current ones; the
-/// main window follows the store, so a change shows at once.
+/// The Settings modal content: page bar on the left, the chosen page on the right.
+/// Every change is written at once (no Save button). `page` and `plugin` live in the
+/// parent window so reopening Settings restores the last visited page during the session.
 #[component]
-pub fn SettingsView(settings: Settings, on_back: EventHandler<()>) -> Element {
+pub fn SettingsView(
+    settings: Settings,
+    mut page: Signal<Page>,
+    mut plugin: Signal<Option<String>>,
+    on_close: EventHandler<()>,
+) -> Element {
     let store = use_context::<Arc<SettingsStore>>();
-    let mut page = use_signal(|| Page::Appearance);
     let mut history = use_signal(History::default);
     let ctx = try_use_context::<Context>().unwrap_or_default();
-    let secret_store = ahw_core::secrets::store(&ctx);
     let manager = try_use_context::<Arc<PluginManager>>();
     // Reading the signal here makes this page draw again when plugins are installed or removed.
     let rev = try_use_context::<Rev>();
     let _ = rev.map(|r| (r.0)());
-    let mut plugin = use_signal(|| None::<String>);
     let mut undo_stack = use_context_provider(|| UndoStack(Signal::new(Vec::new())));
     let plugin_pages = manager
         .as_ref()
         .map_or_else(Vec::new, |m| plugins_page::settings_pages(m));
     let picked = plugin().filter(|id| plugin_pages.iter().any(|(p, _)| p == id));
+    let active_page = if page() == Page::Plugins && plugin().is_some() && picked.is_none() {
+        Page::Plugins
+    } else {
+        page()
+    };
     let mut models = use_signal(|| {
         let data = crate::data_dir();
         ModelsController::new(
@@ -292,16 +302,9 @@ pub fn SettingsView(settings: Settings, on_back: EventHandler<()>) -> Element {
     rsx! {
         SettingsFrame {
             settings,
-            page: page(),
-            can_undo: if picked.is_some() {
-                !undo_stack.0.read().is_empty()
-            } else if page() == Page::Models {
-                models.read().can_undo()
-            } else {
-                history.read().can_undo()
-            },
+            page: active_page,
             plugin_pages,
-            plugin: picked.clone(),
+            plugin: picked,
             on_plugin: move |id: String| {
                 models.write().act(ModelAction::HideKey);
                 undo_stack.0.write().clear();
@@ -347,35 +350,82 @@ pub fn SettingsView(settings: Settings, on_back: EventHandler<()>) -> Element {
                 edit.apply(&mut next);
                 report(history.write().change(&changer, &next));
             },
-            on_undo: move |_| {
-                if picked.is_some() {
-                    let prev = undo_stack.0.write().pop();
-                    if let (Some(prev), Some(m)) = (prev, &manager) {
-                        let _ = plugins_page::undo(m, secret_store.as_deref(), prev);
-                        if let Some(r) = rev {
-                            r.bump();
-                        }
-                    }
-                } else if page() == Page::Models {
-                    models.write().undo();
-                } else {
-                    report(history.write().undo(&store));
-                }
-            },
-            on_back,
+            on_close,
         }
     }
+}
+
+/// Thin 16x16 line icon matching the main shell navigation (`currentColor` follows the theme).
+fn nav_icon(paths: Element) -> Element {
+    rsx! {
+        svg {
+            class: "shrink-0",
+            width: "16",
+            height: "16",
+            view_box: "0 0 24 24",
+            fill: "none",
+            stroke: "currentColor",
+            stroke_width: "2",
+            stroke_linecap: "round",
+            stroke_linejoin: "round",
+            "aria-hidden": "true",
+            {paths}
+        }
+    }
+}
+
+fn page_icon(page: Page) -> Element {
+    match page {
+        Page::Appearance => nav_icon(rsx! {
+            rect { x: "3", y: "3", width: "18", height: "18", rx: "2" }
+            path { d: "M3 9h18M9 21V9" }
+        }),
+        Page::Language => nav_icon(rsx! {
+            circle { cx: "12", cy: "12", r: "10" }
+            path { d: "M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" }
+        }),
+        Page::Storage => nav_icon(rsx! {
+            ellipse { cx: "12", cy: "5", rx: "9", ry: "3" }
+            path { d: "M3 5v14a9 3 0 0 0 18 0V5" }
+            path { d: "M3 12a9 3 0 0 0 18 0" }
+        }),
+        Page::Models => nav_icon(rsx! {
+            rect { x: "4", y: "4", width: "16", height: "16", rx: "2" }
+            rect { x: "9", y: "9", width: "6", height: "6" }
+            path { d: "M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2" }
+        }),
+        Page::Actions => nav_icon(rsx! {
+            path { d: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" }
+            path { d: "M3 3v5h5" }
+            path { d: "M12 7v5l4 2" }
+        }),
+        Page::Assistant => nav_icon(rsx! {
+            path { d: "M12 8V4H8" }
+            rect { width: "16", height: "12", x: "4", y: "8", rx: "2" }
+            path { d: "M2 14h2M20 14h2M15 13v2M9 13v2" }
+        }),
+        Page::Plugins => nav_icon(rsx! {
+            path { d: "m7.5 4.27 9 5.15" }
+            path { d: "M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" }
+            path { d: "m3.3 7 8.7 5 8.7-5" }
+            path { d: "M12 22V12" }
+        }),
+    }
+}
+
+fn plugin_setting_icon() -> Element {
+    nav_icon(rsx! {
+        path { d: "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4" }
+    })
 }
 
 #[component]
 pub fn SettingsFrame(
     settings: Settings,
     page: Page,
-    can_undo: bool,
     on_select: EventHandler<Page>,
     on_change: EventHandler<Edit>,
-    on_undo: EventHandler<()>,
-    on_back: EventHandler<()>,
+    on_close: EventHandler<()>,
     #[props(default)] models: ModelsView,
     #[props(default)] on_model: EventHandler<ModelAction>,
     /// `(id, title)` of every plugin with settings: a page each, after the Plugin page.
@@ -396,37 +446,27 @@ pub fn SettingsFrame(
         }
         None => page.label().to_owned(),
     };
-    let item = "w-full truncate rounded px-2 py-1 text-left text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]";
-    let current =
-        "w-full truncate rounded px-2 py-1 text-left bg-[var(--hover-bg)] text-[var(--text)]";
+    let item = "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]";
+    let current = "flex w-full items-center gap-2.5 rounded-lg bg-[var(--hover-bg)] px-2.5 py-2 text-left text-sm font-medium text-[var(--text)]";
     rsx! {
-        // Sized by the workspace it sits in; the theme comes from the main window's frame.
-        // Below sm (QA tries 375px) the page bar sits above the content instead of beside it.
-        div { class: "flex min-h-0 flex-1 flex-col overflow-hidden sm:flex-row", "data-role": "settings",
+        // Sized by the centered modal container; the theme comes from the main window's frame.
+        // Below sm (375px) the page bar sits above the content instead of beside it.
+        div { class: "flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--surface)] sm:flex-row", "data-role": "settings",
             nav {
-                class: "shrink-0 border-b border-[var(--border-c)] bg-[var(--sidebar)] p-3 text-sm sm:w-56 sm:border-b-0 sm:border-r",
+                class: "flex max-h-40 shrink-0 flex-col gap-3 overflow-y-auto p-4 sm:max-h-none sm:w-56 sm:p-5",
                 "aria-label": t("settings.pages"),
-                button {
-                    class: "mb-2 w-full truncate rounded px-2 py-1 text-left text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
-                    r#type: "button",
-                    "data-role": "settings-back",
-                    onclick: move |_| on_back.call(()),
-                    {t("settings.back")}
-                }
-                ul { class: "mt-1 space-y-0.5",
+                h2 { class: "px-2.5 text-base font-semibold text-[var(--text)]", {t("settings.title")} }
+                ul { class: "space-y-0.5",
                     for p in Page::ALL {
                         li { key: "{p.id()}",
                             button {
-                                class: if p == page {
-                                    "w-full truncate rounded px-2 py-1 text-left bg-[var(--hover-bg)] text-[var(--text)]"
-                                } else {
-                                    "w-full truncate rounded px-2 py-1 text-left text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]"
-                                },
+                                class: if p == page && plugin.is_none() { current } else { item },
                                 r#type: "button",
-                                "aria-current": (p == page).then_some("page"),
+                                "aria-current": (p == page && plugin.is_none()).then_some("page"),
                                 "data-role": "settings-nav",
                                 onclick: move |_| on_select.call(p),
-                                {p.label()}
+                                {page_icon(p)}
+                                span { class: "truncate", {p.label()} }
                             }
                         }
                     }
@@ -437,7 +477,8 @@ pub fn SettingsFrame(
                             "aria-current": (page == Page::Plugins && plugin.is_none()).then_some("page"),
                             "data-role": "settings-nav-plugins",
                             onclick: move |_| on_select.call(Page::Plugins),
-                            {Page::Plugins.label()}
+                            {page_icon(Page::Plugins)}
+                            span { class: "truncate", {Page::Plugins.label()} }
                         }
                     }
                     for (id, title) in plugin_pages.clone() {
@@ -451,22 +492,24 @@ pub fn SettingsFrame(
                                     let id = id.clone();
                                     move |_| on_plugin.call(id.clone())
                                 },
-                                "{t(\"plugins.page\")} {title}"
+                                {plugin_setting_icon()}
+                                span { class: "truncate", "{t(\"plugins.page\")} {title}" }
                             }
                         }
                     }
                 }
             }
             main { class: "flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-auto p-4 text-sm sm:p-6", "data-role": "settings-page-{page.id()}",
-                div { class: "flex items-center justify-between",
-                    h1 { class: "text-sm font-semibold", {heading.as_str()} }
+                div { class: "flex items-center justify-between gap-2",
+                    h1 { class: "text-base font-semibold text-[var(--text)]", {heading.as_str()} }
                     button {
-                        class: "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)] disabled:opacity-50",
+                        class: "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
                         r#type: "button",
-                        disabled: !can_undo,
-                        "data-role": "settings-undo",
-                        onclick: move |_| on_undo.call(()),
-                        {t("settings.undo")}
+                        "aria-label": t("settings.close"),
+                        title: t("settings.close"),
+                        "data-role": "settings-close",
+                        onclick: move |_| on_close.call(()),
+                        {nav_icon(rsx! { path { d: "M18 6 6 18M6 6l12 12" } })}
                     }
                 }
                 match page {
@@ -678,30 +721,27 @@ mod tests {
     use ahw_core::settings::load_settings;
 
     use crate::shell::{Shell, follow_settings};
-    use crate::state::View;
 
     // Event handlers can only be built inside a runtime, so the frame renders under a VirtualDom.
     #[component]
-    fn Frame(page: Page, settings: Settings, can_undo: bool) -> Element {
+    fn Frame(page: Page, settings: Settings) -> Element {
         rsx! {
             SettingsFrame {
                 settings,
                 page,
-                can_undo,
                 on_select: |_| {},
                 on_change: |_| {},
-                on_undo: |_| {},
-                on_back: |_| {},
+                on_close: |_| {},
             }
         }
     }
 
-    /// The main window frame showing the Settings page, as the app renders it.
+    /// The main window frame showing the centered Settings modal, as the app renders it.
     #[component]
     fn InShell(settings: Settings) -> Element {
         rsx! {
-            Shell { theme: settings.theme, accent: settings.accent.clone(), view: View::Settings,
-                settings: rsx! { Frame { page: Page::Appearance, settings, can_undo: false } },
+            Shell { theme: settings.theme, accent: settings.accent.clone(), settings_open: true,
+                settings: rsx! { Frame { page: Page::Appearance, settings } },
                 "canvas"
             }
         }
@@ -714,11 +754,14 @@ mod tests {
     }
 
     #[test]
-    fn s03_settings_page_has_a_named_back_button() {
+    fn s03_settings_page_has_a_named_close_button() {
         for page in Page::ALL {
             let h = html(page);
-            assert!(tag(&h, "settings-back").starts_with("<button"));
-            assert!(h.contains(&format!(">{}</button>", t("settings.back"))));
+            let close = tag(&h, "settings-close");
+            assert!(close.starts_with("<button"));
+            assert!(close.contains(&format!("aria-label=\"{}\"", t("settings.close"))));
+            assert!(!h.contains("settings-back"));
+            assert!(!h.contains("settings-undo"));
         }
     }
 
@@ -868,22 +911,18 @@ mod tests {
     #[test]
     fn s10_new_strings_are_vietnamese_in_strings_rs() {
         assert_eq!(t("settings.title"), "Cài đặt");
-        assert_eq!(t("settings.back"), "Quay lại Workflow");
+        assert_eq!(t("settings.close"), "Đóng Cài đặt");
     }
 
-    fn render(page: Page, settings: Settings, can_undo: bool) -> String {
-        let props = FrameProps {
-            page,
-            settings,
-            can_undo,
-        };
+    fn render(page: Page, settings: Settings) -> String {
+        let props = FrameProps { page, settings };
         let mut dom = VirtualDom::new_with_props(Frame, props);
         dom.rebuild_in_place();
         dioxus_ssr::render(&dom)
     }
 
     fn html(page: Page) -> String {
-        render(page, Settings::default(), false)
+        render(page, Settings::default())
     }
 
     /// The opening tag of the first element carrying `data-role="<role>"`.
@@ -968,11 +1007,7 @@ mod tests {
         assert!(!history.can_undo());
         history.undo(&store).unwrap();
 
-        let off = render(Page::Appearance, Settings::default(), false);
-        assert!(tag(&off, "settings-undo").contains(" disabled=true"));
-        let on = render(Page::Storage, Settings::default(), true);
-        assert!(!tag(&on, "settings-undo").contains(" disabled="));
-        assert!(on.contains(t("settings.undo")));
+        assert!(!html(Page::Appearance).contains("settings-undo"));
     }
 
     #[test]
@@ -1096,12 +1131,10 @@ mod tests {
             SettingsFrame {
                 settings: Settings::default(),
                 page: Page::Models,
-                can_undo: false,
                 models: view,
                 on_select: |_| {},
                 on_change: |_| {},
-                on_undo: |_| {},
-                on_back: |_| {},
+                on_close: |_| {},
             }
         }
     }

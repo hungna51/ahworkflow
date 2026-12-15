@@ -647,7 +647,7 @@ pub fn Bubble(
     };
     rsx! {
         button {
-            class: "fixed z-40 flex h-12 w-12 touch-none items-center justify-center rounded-full border border-[var(--border-c)] bg-[var(--accent)] text-lg text-[var(--on-accent)] shadow-lg",
+            class: "fixed z-30 flex h-12 w-12 touch-none items-center justify-center rounded-full border border-[var(--border-c)] bg-[var(--accent)] text-lg text-[var(--on-accent)] shadow-lg",
             style: bubble_style(pos),
             r#type: "button",
             "data-role": "assistant-bubble",
