@@ -96,7 +96,7 @@ pub enum Row {
 }
 
 /// A path under the root: only plain names, never `..`, a drive or a leading slash.
-fn plain(rel: &Path) -> bool {
+pub(crate) fn plain(rel: &Path) -> bool {
     rel.components()
         .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }

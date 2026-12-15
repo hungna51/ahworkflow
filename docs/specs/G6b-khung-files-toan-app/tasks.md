@@ -44,3 +44,11 @@ Trạng thái: AI tự làm, 2026-12-15. Theo `spec.md`, `plan.md`. Mã test (S,
 | Chỗ mỏng của checklist đã có test | Đạt: điều 12, 13, 14 (U4, U5, M4); 23 (M7, M9); 25 (M11); 35 (S3); 31 (M18) |
 | **Lệch 1** | Bảng "Test khóa bị đụng" của spec ghi FL-11 phải đổi. Plan mục 1 giữ hai trường trong `View`, nên FL-11 **không đổi**. Spec sửa dòng đó khi PO duyệt `tests.md` |
 | **Lệch 2** | Plan không nói PR 1 làm sao giữ màn hình như cũ khi mô hình đã đổi. Thêm T9: khung cũ tạm chạy trên mô hình mới. T9 bị gỡ ở T14 |
+
+## Đổi so với bảng trên khi làm PR 1 (2026-12-15)
+
+- **Mô hình mới nằm ở file mới** `crates/ahw-app/src/files_model.rs` (`DockModel`), không viết đè `Model` trong `files_dock.rs`. `DockModel` dùng lại `Model` cũ làm cây của gốc đang chọn. Nhờ vậy PR 1 không sửa dòng nào của khung đang chạy và không đụng test khóa nào; thay đổi duy nhất trong `files_dock.rs` là hàm `plain` thành `pub(crate)`.
+- **T8 và T9 chuyển sang PR 2.** Vì khung cũ không bị đụng, không cần cho nó tạm chạy trên mô hình mới (T9), và 11 test nhóm K2 chưa phải chuyển API ở PR 1 (T8). Chúng được chuyển cùng lúc giao diện đổi.
+- **Test M nằm trong `files_model.rs`**, không phải `files_dock.rs` như `tests.md` ghi. Tên và điều kiện kiểm đúng như `tests.md`.
+- **PR 1 dựng trên `origin/staging`**, không trên `chinh-2026-12-15`: phần mô hình không cần commit phần nhìn cd5d24a. PR 2 mới cần.
+- `files_model.rs` có `#![allow(dead_code)]` kèm ghi chú: chưa nơi nào vẽ mô hình này; PR 2 gỡ dòng đó.

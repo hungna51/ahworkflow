@@ -1,0 +1,856 @@
+//! The app-wide Files dock as data (G6b, `docs/specs/G6b-khung-files-toan-app/plan.md` part 2):
+//! the roots, the tree of the chosen root, one tab per open file, the files opened lately. It
+//! only reads; nothing here edits, renames or deletes.
+// shortcut: nothing draws this yet, PR 2 of G6b puts it in the shell and drops this allow.
+#![allow(dead_code)]
+
+use std::path::{Path, PathBuf};
+
+use ahw_core::files::{Kind, Preview};
+use ahw_core::settings::{FileRef, FilesDockState, RECENT_FILES};
+
+use crate::files_dock::{Fs, Model as Tree, plain};
+
+/// Lines of the quick-open list behind `+`.
+pub const QUICK_OPEN: usize = 8;
+
+/// Where a root comes from; also the order of the root picker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootSort {
+    /// The data folder of the app: always there.
+    Data,
+    /// The workflow on screen.
+    Workflow,
+    /// The folder of the plugin whose tab is on screen.
+    Plugin,
+    /// A folder the user added.
+    User,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Root {
+    pub sort: RootSort,
+    /// The workflow or plugin name, or the folder name; empty for the data folder.
+    pub name: String,
+    pub path: PathBuf,
+}
+
+/// One open file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tab {
+    pub file: FileRef,
+    pub preview: Result<Preview, String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DockModel {
+    pub open: bool,
+    data: PathBuf,
+    workflow: Option<(String, PathBuf)>,
+    plugin: Option<(String, PathBuf)>,
+    users: Vec<PathBuf>,
+    chosen: RootSort,
+    /// The tree of the chosen root.
+    pub tree: Tree,
+    pub tabs: Vec<Tab>,
+    /// The chosen file tab; `None` is the Files tab.
+    pub active: Option<usize>,
+    /// The file tab used last: what a split Files tab shows beside the tree.
+    last_file: Option<FileRef>,
+    pub split: bool,
+    /// Newest first, at most [`RECENT_FILES`].
+    pub recent: Vec<FileRef>,
+}
+
+fn on_disk(file: &FileRef) -> bool {
+    file.root.join(&file.rel).is_file()
+}
+
+impl DockModel {
+    /// The dock as it was saved. Tabs and recent files that are no longer on disk are left out
+    /// without an error; when the chosen tab is one of them the Files tab is chosen.
+    pub fn new(data: PathBuf, state: FilesDockState, fs: &dyn Fs) -> Self {
+        let mut users: Vec<PathBuf> = Vec::new();
+        for root in state.roots {
+            if !users.contains(&root) {
+                users.push(root);
+            }
+        }
+        let (chosen, root) = match state.root.filter(|r| users.contains(r)) {
+            Some(r) => (RootSort::User, r),
+            None => (RootSort::Data, data.clone()),
+        };
+        let mut active = None;
+        let mut tabs = Vec::new();
+        for (i, file) in state.tabs.into_iter().enumerate() {
+            if !plain(&file.rel) || !on_disk(&file) {
+                continue;
+            }
+            if state.active == Some(i) {
+                active = Some(tabs.len());
+            }
+            let preview = fs.preview(&file.root, &file.rel).map_err(|e| e.to_string());
+            tabs.push(Tab { file, preview });
+        }
+        let mut recent = state.recent;
+        recent.truncate(RECENT_FILES);
+        Self {
+            open: state.open,
+            tree: Tree::new(root, data.clone(), false, fs),
+            data,
+            workflow: None,
+            plugin: None,
+            users,
+            chosen,
+            last_file: active.map(|i: usize| tabs[i].file.clone()),
+            tabs,
+            active,
+            split: state.split,
+            recent,
+        }
+    }
+
+    /// What to write to `files-dock.json`. The tree (open folders, focus) is not part of it.
+    pub fn to_state(&self) -> FilesDockState {
+        FilesDockState {
+            open: self.open,
+            tabs: self.tabs.iter().map(|t| t.file.clone()).collect(),
+            active: self.active,
+            split: self.split,
+            roots: self.users.clone(),
+            root: (self.chosen == RootSort::User).then(|| self.root_path().to_owned()),
+            recent: self.recent.clone(),
+        }
+    }
+
+    /// The roots of the picker, in its order: data, workflow, plugin, then the user's own.
+    pub fn roots(&self) -> Vec<Root> {
+        let folder_name = |p: &Path| {
+            p.file_name()
+                .map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into())
+        };
+        let mut out = vec![Root {
+            sort: RootSort::Data,
+            name: String::new(),
+            path: self.data.clone(),
+        }];
+        for (sort, at) in [
+            (RootSort::Workflow, &self.workflow),
+            (RootSort::Plugin, &self.plugin),
+        ] {
+            if let Some((name, path)) = at {
+                out.push(Root {
+                    sort,
+                    name: name.clone(),
+                    path: path.clone(),
+                });
+            }
+        }
+        out.extend(self.users.iter().map(|p| Root {
+            sort: RootSort::User,
+            name: folder_name(p),
+            path: p.clone(),
+        }));
+        out
+    }
+
+    pub fn root_path(&self) -> &Path {
+        self.tree.root_path()
+    }
+
+    pub fn chosen(&self) -> RootSort {
+        self.chosen
+    }
+
+    fn show(&mut self, sort: RootSort, path: PathBuf, fs: &dyn Fs) {
+        if self.chosen != sort || self.root_path() != path {
+            self.tree = Tree::new(path, self.data.clone(), false, fs);
+        }
+        self.chosen = sort;
+    }
+
+    /// Chooses the root at `index` of [`Self::roots`].
+    pub fn pick_root(&mut self, index: usize, fs: &dyn Fs) {
+        if let Some(root) = self.roots().into_iter().nth(index) {
+            self.show(root.sort, root.path, fs);
+        }
+    }
+
+    /// The page on screen changed. The workflow and plugin roots follow it: a chosen one moves to
+    /// the new workflow or plugin, or to the data folder when there is none. File tabs stay.
+    pub fn set_context(
+        &mut self,
+        workflow: Option<(String, PathBuf)>,
+        plugin: Option<(String, PathBuf)>,
+        fs: &dyn Fs,
+    ) {
+        self.workflow = workflow;
+        self.plugin = plugin;
+        let now = match self.chosen {
+            RootSort::Workflow => self.workflow.clone(),
+            RootSort::Plugin => self.plugin.clone(),
+            RootSort::Data | RootSort::User => return,
+        };
+        match now {
+            Some((_, path)) => self.show(self.chosen, path, fs),
+            None => self.show(RootSort::Data, self.data.clone(), fs),
+        }
+    }
+
+    /// Adds the folder the user picked as a root and chooses it; `None` is a cancelled picker.
+    /// A folder that is already a root is only chosen.
+    // shortcut: paths are compared as written, so `D:\a` and `d:\A` are two roots.
+    pub fn add_root(&mut self, picked: Option<PathBuf>, fs: &dyn Fs) {
+        let Some(path) = picked else { return };
+        if !self.users.contains(&path) {
+            self.users.push(path.clone());
+        }
+        self.show(RootSort::User, path, fs);
+    }
+
+    /// Takes the chosen root off the list when it is one the user added: its tabs close, its
+    /// recent files go, the data folder is chosen. Nothing on disk is touched. False when the
+    /// chosen root is not the user's.
+    pub fn remove_root(&mut self, fs: &dyn Fs) -> bool {
+        if self.chosen != RootSort::User {
+            return false;
+        }
+        let gone = self.root_path().to_owned();
+        self.users.retain(|p| *p != gone);
+        let chosen_file = self.active.map(|i| self.tabs[i].file.clone());
+        self.tabs.retain(|t| t.file.root != gone);
+        self.active = chosen_file.and_then(|f| self.tabs.iter().position(|t| t.file == f));
+        self.recent.retain(|f| f.root != gone);
+        if self.last_file.as_ref().is_some_and(|f| f.root == gone) {
+            self.last_file = None;
+        }
+        self.show(RootSort::Data, self.data.clone(), fs);
+        true
+    }
+
+    /// Opens the file `rel` of the chosen root in a tab.
+    pub fn open_file(&mut self, rel: &Path, fs: &dyn Fs) {
+        self.open_ref(
+            FileRef {
+                root: self.root_path().to_owned(),
+                rel: rel.to_owned(),
+            },
+            fs,
+        );
+    }
+
+    /// Opens `file` in a tab and chooses it. A file that has a tab is only chosen.
+    pub fn open_ref(&mut self, file: FileRef, fs: &dyn Fs) {
+        if !plain(&file.rel) {
+            return;
+        }
+        let at = match self.tabs.iter().position(|t| t.file == file) {
+            Some(at) => at,
+            None => {
+                let preview = fs.preview(&file.root, &file.rel).map_err(|e| e.to_string());
+                self.tabs.push(Tab {
+                    file: file.clone(),
+                    preview,
+                });
+                self.tabs.len() - 1
+            }
+        };
+        self.recent.retain(|f| *f != file);
+        self.recent.insert(0, file);
+        self.recent.truncate(RECENT_FILES);
+        self.pick_tab(Some(at));
+    }
+
+    /// Chooses a file tab, or the Files tab with `None`.
+    pub fn pick_tab(&mut self, tab: Option<usize>) {
+        self.active = tab.filter(|i| *i < self.tabs.len());
+        if let Some(i) = self.active {
+            self.last_file = Some(self.tabs[i].file.clone());
+        }
+    }
+
+    /// Closes a file tab. Closing the chosen one chooses the tab on its left (the Files tab when
+    /// it was the first file).
+    pub fn close_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        self.tabs.remove(index);
+        self.active = match self.active {
+            Some(a) if a == index => index.checked_sub(1),
+            Some(a) if a > index => Some(a - 1),
+            other => other,
+        };
+    }
+
+    /// Reads the file of a tab again. A file that went away shows its error; the tab stays.
+    pub fn reload_tab(&mut self, index: usize, fs: &dyn Fs) {
+        if let Some(tab) = self.tabs.get_mut(index) {
+            tab.preview = fs
+                .preview(&tab.file.root, &tab.file.rel)
+                .map_err(|e| e.to_string());
+        }
+    }
+
+    /// From a file tab to the Files tab, the tree open at the folder of that file. When the root
+    /// of the file is no longer in the picker the tree stays where it is.
+    pub fn goto_folder_of(&mut self, index: usize, fs: &dyn Fs) {
+        let Some(file) = self.tabs.get(index).map(|t| t.file.clone()) else {
+            return;
+        };
+        self.active = None;
+        if let Some(root) = self.roots().into_iter().find(|r| r.path == file.root) {
+            self.show(root.sort, root.path, fs);
+            if let Some(folder) = file.rel.parent() {
+                self.tree.reveal(folder, fs);
+            }
+        }
+    }
+
+    /// What shows beside the tree when the dock is split: the chosen file tab, else the file tab
+    /// used last, else the first one.
+    pub fn split_content(&self) -> Option<&Tab> {
+        if let Some(i) = self.active {
+            return self.tabs.get(i);
+        }
+        self.last_file
+            .as_ref()
+            .and_then(|f| self.tabs.iter().find(|t| t.file == *f))
+            .or_else(|| self.tabs.first())
+    }
+
+    /// The list behind `+`: files opened lately that have no tab and are still on disk, newest
+    /// first; when there are none, the files at the top of the chosen root.
+    pub fn quick_open(&self) -> Vec<FileRef> {
+        let has_tab = |f: &FileRef| self.tabs.iter().any(|t| t.file == *f);
+        let recent: Vec<FileRef> = self
+            .recent
+            .iter()
+            .filter(|f| !has_tab(f) && on_disk(f))
+            .take(QUICK_OPEN)
+            .cloned()
+            .collect();
+        if !recent.is_empty() {
+            return recent;
+        }
+        let Some(Ok(top)) = self.tree.dirs.get(Path::new("")) else {
+            return Vec::new();
+        };
+        top.entries
+            .iter()
+            .filter(|e| e.kind == Kind::File && !e.name.is_empty())
+            .map(|e| FileRef {
+                root: self.root_path().to_owned(),
+                rel: PathBuf::from(&e.name),
+            })
+            .filter(|f| !has_tab(f))
+            .take(QUICK_OPEN)
+            .collect()
+    }
+
+    /// "Xem trong khung Files": opens the dock on `rel` of the workflow on screen. A file gets a
+    /// tab; a folder shows in the tree with the folders on the way open; a folder that is not
+    /// there yet leaves the tree's notice saying so.
+    pub fn reveal(&mut self, rel: &Path, fs: &dyn Fs) {
+        let Some((_, dir)) = self.workflow.clone() else {
+            return;
+        };
+        if !plain(rel) {
+            return;
+        }
+        self.open = true;
+        self.show(RootSort::Workflow, dir.clone(), fs);
+        if dir.join(rel).is_file() {
+            self.open_file(rel, fs);
+        } else {
+            self.active = None;
+            self.tree.reveal(rel, fs);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use ahw_core::files::Body;
+    use ahw_core::settings::save_files_dock;
+
+    use super::*;
+    use crate::files_dock::{RealFs, Row};
+
+    /// A data folder and a model over it, nothing saved.
+    fn fresh() -> (tempfile::TempDir, DockModel) {
+        let d = tempfile::tempdir().unwrap();
+        let data = d.path().join("data");
+        fs::create_dir_all(&data).unwrap();
+        let m = DockModel::new(data, FilesDockState::default(), &RealFs);
+        (d, m)
+    }
+
+    fn write(path: &Path, text: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn names(m: &DockModel) -> Vec<String> {
+        m.tabs
+            .iter()
+            .map(|t| t.file.rel.display().to_string().replace('\\', "/"))
+            .collect()
+    }
+
+    fn text(tab: &Tab) -> &str {
+        match &tab.preview.as_ref().unwrap().body {
+            Body::Text(s) => s,
+            other => panic!("not text: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn g6b_m1_a_file_opens_one_tab_and_opening_it_again_only_picks_it() {
+        let (_d, mut m) = fresh();
+        write(&m.root_path().join("a.txt"), "một");
+        write(&m.root_path().join("b.txt"), "hai");
+        m.open_file(Path::new("a.txt"), &RealFs);
+        assert_eq!((names(&m), m.active), (vec!["a.txt".to_owned()], Some(0)));
+        assert_eq!(text(&m.tabs[0]), "một");
+        m.open_file(Path::new("b.txt"), &RealFs);
+        assert_eq!(m.active, Some(1));
+        m.open_file(Path::new("a.txt"), &RealFs);
+        assert_eq!((m.tabs.len(), m.active), (2, Some(0)), "no second tab");
+    }
+
+    #[test]
+    fn g6b_m2_closing_the_chosen_tab_picks_the_one_on_its_left() {
+        let (_d, mut m) = fresh();
+        for n in ["a.txt", "b.txt", "c.txt"] {
+            write(&m.root_path().join(n), n);
+            m.open_file(Path::new(n), &RealFs);
+        }
+        m.pick_tab(Some(1));
+        m.close_tab(1);
+        assert_eq!(
+            (names(&m), m.active),
+            (vec!["a.txt".into(), "c.txt".into()], Some(0))
+        );
+        m.close_tab(0);
+        assert_eq!(m.active, None, "left of the first file is the Files tab");
+        m.pick_tab(Some(0));
+        m.close_tab(0);
+        assert!(m.tabs.is_empty());
+        assert_eq!(m.active, None, "the last file tab closed: the Files tab");
+    }
+
+    #[test]
+    fn g6b_m3_closing_another_tab_keeps_the_chosen_one() {
+        let (_d, mut m) = fresh();
+        for n in ["a.txt", "b.txt", "c.txt"] {
+            write(&m.root_path().join(n), n);
+            m.open_file(Path::new(n), &RealFs);
+        }
+        m.close_tab(0);
+        assert_eq!(m.active, Some(1));
+        assert_eq!(m.tabs[1].file.rel, Path::new("c.txt"));
+        m.pick_tab(Some(0));
+        m.close_tab(1);
+        assert_eq!(m.tabs[m.active.unwrap()].file.rel, Path::new("b.txt"));
+    }
+
+    #[test]
+    fn g6b_m4_two_files_of_one_name_are_two_tabs() {
+        let (_d, mut m) = fresh();
+        write(&m.root_path().join("a").join("x.txt"), "của a");
+        write(&m.root_path().join("b").join("x.txt"), "của b");
+        m.open_file(Path::new("a/x.txt"), &RealFs);
+        m.open_file(Path::new("b/x.txt"), &RealFs);
+        assert_eq!(m.tabs.len(), 2);
+        let full: Vec<PathBuf> = m
+            .tabs
+            .iter()
+            .map(|t| t.file.root.join(&t.file.rel))
+            .collect();
+        assert_ne!(full[0], full[1]);
+        assert_eq!((text(&m.tabs[0]), text(&m.tabs[1])), ("của a", "của b"));
+    }
+
+    #[test]
+    fn g6b_m5_split_on_the_files_tab_shows_the_last_file_tab() {
+        let (_d, mut m) = fresh();
+        m.split = true;
+        assert!(m.split_content().is_none(), "no file tab: nothing to show");
+        for n in ["a.txt", "b.txt"] {
+            write(&m.root_path().join(n), n);
+            m.open_file(Path::new(n), &RealFs);
+        }
+        m.pick_tab(Some(0));
+        m.pick_tab(None);
+        assert_eq!(m.split_content().unwrap().file.rel, Path::new("a.txt"));
+        m.pick_tab(Some(1));
+        assert_eq!(m.split_content().unwrap().file.rel, Path::new("b.txt"));
+    }
+
+    #[test]
+    fn g6b_m6_a_tab_whose_file_went_away_shows_an_error_and_stays() {
+        let (_d, mut m) = fresh();
+        let path = m.root_path().join("a.txt");
+        write(&path, "x");
+        m.open_file(Path::new("a.txt"), &RealFs);
+        fs::remove_file(&path).unwrap();
+        m.reload_tab(0, &RealFs);
+        assert_eq!(m.tabs.len(), 1);
+        assert!(m.tabs[0].preview.is_err());
+    }
+
+    #[test]
+    fn g6b_m7_quick_open_lists_recent_files_without_a_tab_newest_first() {
+        let (_d, mut m) = fresh();
+        for i in 0..11 {
+            let n = format!("f{i:02}.txt");
+            write(&m.root_path().join(&n), "x");
+            m.open_file(Path::new(&n), &RealFs);
+        }
+        // f10 keeps its tab; f09 is deleted; the rest are closed.
+        while m.tabs.len() > 1 {
+            m.close_tab(0);
+        }
+        fs::remove_file(m.root_path().join("f09.txt")).unwrap();
+        let got: Vec<String> = m
+            .quick_open()
+            .iter()
+            .map(|f| f.rel.display().to_string())
+            .collect();
+        let want: Vec<String> = (1..=8).rev().map(|i| format!("f{i:02}.txt")).collect();
+        assert_eq!(
+            got, want,
+            "8 at most, newest first, no open tab, none that is gone"
+        );
+    }
+
+    #[test]
+    fn g6b_m8_quick_open_falls_back_to_the_files_of_the_root() {
+        let (_d, mut m) = fresh();
+        assert!(m.quick_open().is_empty(), "an empty root has nothing");
+        for i in 0..10 {
+            write(&m.root_path().join(format!("f{i}.txt")), "x");
+        }
+        fs::create_dir_all(m.root_path().join("sub")).unwrap();
+        m.tree.refresh(&RealFs);
+        let got = m.quick_open();
+        assert_eq!(got.len(), QUICK_OPEN);
+        assert!(got.iter().all(|f| f.rel != Path::new("sub")), "files only");
+        assert!(got.iter().all(|f| f.root == m.root_path()));
+    }
+
+    #[test]
+    fn g6b_m9_recent_keeps_twenty_and_no_duplicate() {
+        let (_d, mut m) = fresh();
+        for i in 0..25 {
+            let n = format!("f{i:02}.txt");
+            write(&m.root_path().join(&n), "x");
+            m.open_file(Path::new(&n), &RealFs);
+        }
+        assert_eq!(m.recent.len(), RECENT_FILES);
+        assert_eq!(m.recent[0].rel, Path::new("f24.txt"));
+        m.open_file(Path::new("f10.txt"), &RealFs);
+        assert_eq!(m.recent[0].rel, Path::new("f10.txt"));
+        assert_eq!(m.recent.len(), RECENT_FILES);
+        assert_eq!(
+            m.recent
+                .iter()
+                .filter(|f| f.rel == Path::new("f10.txt"))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn g6b_m10_roots_are_data_workflow_plugin_then_the_users_own() {
+        let (d, mut m) = fresh();
+        let sorts = |m: &DockModel| m.roots().iter().map(|r| r.sort).collect::<Vec<_>>();
+        assert_eq!(sorts(&m), [RootSort::Data], "no workflow, no plugin");
+        let (wf, pl, own) = (
+            d.path().join("wf"),
+            d.path().join("pl"),
+            d.path().join("own"),
+        );
+        for p in [&wf, &pl, &own] {
+            fs::create_dir_all(p).unwrap();
+        }
+        m.add_root(Some(own.clone()), &RealFs);
+        m.set_context(
+            Some(("Đơn A".into(), wf)),
+            Some(("Cắt".into(), pl)),
+            &RealFs,
+        );
+        assert_eq!(
+            sorts(&m),
+            [
+                RootSort::Data,
+                RootSort::Workflow,
+                RootSort::Plugin,
+                RootSort::User
+            ]
+        );
+        let roots = m.roots();
+        assert_eq!(
+            (roots[1].name.as_str(), roots[2].name.as_str()),
+            ("Đơn A", "Cắt")
+        );
+        assert_eq!((roots[3].name.as_str(), &roots[3].path), ("own", &own));
+    }
+
+    #[test]
+    fn g6b_m11_adding_a_root_picks_it_and_never_adds_it_twice() {
+        let (d, mut m) = fresh();
+        let own = d.path().join("own");
+        write(&own.join("in.txt"), "x");
+        let before = m.clone();
+        m.add_root(None, &RealFs);
+        assert_eq!(m, before, "a cancelled picker changes nothing");
+        m.add_root(Some(own.clone()), &RealFs);
+        assert_eq!((m.chosen(), m.root_path()), (RootSort::User, own.as_path()));
+        assert!(
+            m.tree
+                .rows()
+                .iter()
+                .any(|r| matches!(r, Row::Entry { entry, .. } if entry.name == "in.txt"))
+        );
+        m.pick_root(0, &RealFs);
+        m.add_root(Some(own.clone()), &RealFs);
+        assert_eq!(m.roots().len(), 2, "the same folder is not added twice");
+        assert_eq!(m.root_path(), own, "but it is chosen");
+    }
+
+    #[test]
+    fn g6b_m12_removing_a_root_closes_its_tabs_and_touches_nothing_on_disk() {
+        let (d, mut m) = fresh();
+        let data = m.root_path().to_owned();
+        write(&data.join("keep.txt"), "x");
+        assert!(!m.remove_root(&RealFs), "the data folder cannot be removed");
+        m.open_file(Path::new("keep.txt"), &RealFs);
+        let own = d.path().join("own");
+        write(&own.join("a.txt"), "x");
+        write(&own.join("b.txt"), "x");
+        m.add_root(Some(own.clone()), &RealFs);
+        m.open_file(Path::new("a.txt"), &RealFs);
+        m.open_file(Path::new("b.txt"), &RealFs);
+        assert!(m.remove_root(&RealFs));
+        assert_eq!(names(&m), ["keep.txt"], "tabs of the other root stay");
+        assert_eq!(m.active, None);
+        assert_eq!(
+            (m.chosen(), m.root_path()),
+            (RootSort::Data, data.as_path())
+        );
+        assert_eq!(m.roots().len(), 1);
+        assert!(m.recent.iter().all(|f| f.root != own));
+        assert!(own.join("a.txt").is_file() && own.join("b.txt").is_file());
+
+        let wf = d.path().join("wf");
+        fs::create_dir_all(&wf).unwrap();
+        m.set_context(Some(("wf".into(), wf)), None, &RealFs);
+        m.pick_root(1, &RealFs);
+        assert!(
+            !m.remove_root(&RealFs),
+            "the workflow root cannot be removed"
+        );
+    }
+
+    #[test]
+    fn g6b_m13_the_workflow_and_plugin_roots_follow_the_page() {
+        let (d, mut m) = fresh();
+        let (one, two) = (d.path().join("one"), d.path().join("two"));
+        write(&one.join("in-one.txt"), "một");
+        write(&two.join("in-two.txt"), "hai");
+        m.set_context(Some(("one".into(), one.clone())), None, &RealFs);
+        assert_eq!(
+            m.chosen(),
+            RootSort::Data,
+            "showing a workflow does not move the tree"
+        );
+        m.pick_root(1, &RealFs);
+        m.open_file(Path::new("in-one.txt"), &RealFs);
+
+        m.set_context(Some(("two".into(), two.clone())), None, &RealFs);
+        assert_eq!(
+            (m.chosen(), m.root_path()),
+            (RootSort::Workflow, two.as_path())
+        );
+        m.set_context(None, None, &RealFs);
+        assert_eq!(m.chosen(), RootSort::Data);
+        assert_eq!(m.roots().len(), 1);
+
+        assert_eq!(names(&m), ["in-one.txt"], "the file tab stays");
+        m.reload_tab(0, &RealFs);
+        assert_eq!(text(&m.tabs[0]), "một", "and still reads");
+
+        let pl = d.path().join("pl");
+        fs::create_dir_all(&pl).unwrap();
+        m.set_context(None, Some(("pl".into(), pl.clone())), &RealFs);
+        m.pick_root(1, &RealFs);
+        assert_eq!(
+            (m.chosen(), m.root_path()),
+            (RootSort::Plugin, pl.as_path())
+        );
+        m.set_context(None, None, &RealFs);
+        assert_eq!(m.chosen(), RootSort::Data);
+    }
+
+    #[test]
+    fn g6b_m14_a_users_root_that_is_gone_shows_an_error_line_and_can_be_removed() {
+        let (d, mut m) = fresh();
+        let own = d.path().join("own");
+        fs::create_dir_all(&own).unwrap();
+        m.add_root(Some(own.clone()), &RealFs);
+        fs::remove_dir_all(&own).unwrap();
+        m.tree.refresh(&RealFs);
+        assert_eq!(m.roots().len(), 2, "still in the picker");
+        assert!(matches!(m.tree.rows()[..], [Row::Error { .. }]));
+        assert!(m.remove_root(&RealFs));
+        assert_eq!(m.roots().len(), 1);
+    }
+
+    #[test]
+    fn g6b_m15_restoring_drops_tabs_of_missing_files() {
+        let (_d, mut m) = fresh();
+        let data = m.root_path().to_owned();
+        for n in ["a.txt", "b.txt", "c.txt"] {
+            write(&data.join(n), n);
+            m.open_file(Path::new(n), &RealFs);
+        }
+        m.split = true;
+        m.open = true;
+        let saved = m.to_state();
+        assert_eq!(saved.active, Some(2));
+
+        let again = DockModel::new(data.clone(), saved.clone(), &RealFs);
+        assert_eq!((names(&again), again.active), (names(&m), Some(2)));
+        assert!(again.open && again.split);
+
+        fs::remove_file(data.join("a.txt")).unwrap();
+        let moved = DockModel::new(data.clone(), saved.clone(), &RealFs);
+        assert_eq!(names(&moved), ["b.txt", "c.txt"]);
+        assert_eq!(moved.active, Some(1), "the chosen tab is still c.txt");
+
+        fs::remove_file(data.join("c.txt")).unwrap();
+        let lost = DockModel::new(data, saved, &RealFs);
+        assert_eq!(
+            (names(&lost), lost.active),
+            (vec!["b.txt".to_owned()], None)
+        );
+        assert!(lost.tabs[0].preview.is_ok());
+    }
+
+    #[test]
+    fn g6b_m16_a_request_for_a_file_opens_the_dock_and_a_tab() {
+        let (d, mut m) = fresh();
+        let before = m.clone();
+        m.reveal(Path::new("workspaces/b1"), &RealFs);
+        assert_eq!(m, before, "no workflow on screen: nothing to show");
+
+        let wf = d.path().join("wf");
+        write(&wf.join("workspaces").join("b1").join("out.txt"), "kết quả");
+        m.set_context(Some(("wf".into(), wf.clone())), None, &RealFs);
+        m.reveal(Path::new("workspaces/b1/out.txt"), &RealFs);
+        assert!(m.open);
+        assert_eq!((m.chosen(), m.active), (RootSort::Workflow, Some(0)));
+        assert_eq!(text(&m.tabs[0]), "kết quả");
+
+        m.reveal(Path::new("workspaces/b1"), &RealFs);
+        assert_eq!(m.active, None, "a folder shows in the Files tab");
+        assert!(m.tree.open.contains(Path::new("workspaces/b1")));
+        assert!(m.tree.notice.is_none());
+
+        m.reveal(Path::new("workspaces/b2"), &RealFs);
+        assert_eq!(m.tree.notice.as_deref(), Some(crate::strings::t("files.no_data")));
+        assert_eq!(m.tabs.len(), 1);
+
+        m.reveal(Path::new("../outside"), &RealFs);
+        assert_eq!(
+            m.tabs.len(),
+            1,
+            "a path out of the workflow is not asked for"
+        );
+    }
+
+    #[test]
+    fn g6b_m17_a_link_out_of_a_users_root_cannot_be_opened() {
+        let (d, mut m) = fresh();
+        let own = d.path().join("own");
+        fs::create_dir_all(&own).unwrap();
+        write(&d.path().join("secret.txt"), "bí mật");
+        m.add_root(Some(own), &RealFs);
+        m.open_file(Path::new("../secret.txt"), &RealFs);
+        assert!(m.tabs.is_empty(), "`..` is never asked for");
+        m.open_ref(
+            FileRef {
+                root: m.root_path().to_owned(),
+                rel: d.path().join("secret.txt"),
+            },
+            &RealFs,
+        );
+        assert!(m.tabs.is_empty(), "nor an absolute path");
+    }
+
+    #[test]
+    fn g6b_m18_adding_a_root_changes_only_files_dock_json() {
+        let (d, mut m) = fresh();
+        let data = m.root_path().to_owned();
+        let others = [
+            data.join("settings.json"),
+            data.join("plugins").join("p1").join("settings.json"),
+            data.join("assistant").join("settings.json"),
+            data.join("models.json"),
+        ];
+        for (i, p) in others.iter().enumerate() {
+            write(p, &format!("{{\"n\":{i}}}"));
+        }
+        let read = |p: &Path| fs::read(p).unwrap();
+        let before: Vec<Vec<u8>> = others.iter().map(|p| read(p)).collect();
+        let listed = |dir: &Path| {
+            let mut out: Vec<PathBuf> = Vec::new();
+            let mut todo = vec![dir.to_owned()];
+            while let Some(at) = todo.pop() {
+                for e in fs::read_dir(at).unwrap().flatten() {
+                    if e.path().is_dir() {
+                        todo.push(e.path());
+                    } else {
+                        out.push(e.path());
+                    }
+                }
+            }
+            out.sort();
+            out
+        };
+        let files_before = listed(&data);
+
+        let own = d.path().join("own");
+        write(&own.join("a.txt"), "x");
+        m.add_root(Some(own), &RealFs);
+        m.open_file(Path::new("a.txt"), &RealFs);
+        let dock_file = data.join("files-dock.json");
+        save_files_dock(&dock_file, &m.to_state()).unwrap();
+
+        let after: Vec<Vec<u8>> = others.iter().map(|p| read(p)).collect();
+        assert_eq!(
+            before, after,
+            "every other settings file is byte for byte the same"
+        );
+        let mut want = files_before;
+        want.push(dock_file);
+        want.sort();
+        assert_eq!(listed(&data), want, "the one new file is files-dock.json");
+    }
+
+    #[test]
+    fn g6b_m19_the_state_to_save_is_equal_when_nothing_saved_changed() {
+        let (_d, mut m) = fresh();
+        fs::create_dir_all(m.root_path().join("sub")).unwrap();
+        m.tree.refresh(&RealFs);
+        let before = m.to_state();
+        m.tree.toggle(Path::new("sub"), &RealFs);
+        m.tree.refresh(&RealFs);
+        assert!(m.tree.open.contains(Path::new("sub")));
+        assert_eq!(m.to_state(), before);
+    }
+}

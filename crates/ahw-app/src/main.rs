@@ -15,6 +15,7 @@ mod dialogs;
 mod display;
 mod dock;
 mod files_dock;
+mod files_model;
 mod inspector;
 mod instance;
 mod job_view;
