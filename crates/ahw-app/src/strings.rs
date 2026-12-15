@@ -561,6 +561,7 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("files.maximize", "Phóng to khung Files"),
     ("files.restore", "Thu nhỏ khung Files"),
     ("files.resize", "Đổi độ rộng khung Files"),
+    ("files.resize_tree", "Đổi độ rộng cây thư mục"),
     ("files.quick_title", "Mở nhanh"),
     ("files.quick_empty", "Chưa có file nào để mở nhanh."),
     ("files.reload", "Tải lại file"),

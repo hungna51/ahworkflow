@@ -300,6 +300,15 @@ impl DockModel {
     }
 
     /// Chooses a file tab, or the Files tab with `None`.
+    /// Turns split on or off. Off closes the preview: back to the tree alone, the file tabs
+    /// stay in the row.
+    pub fn set_split(&mut self, on: bool) {
+        self.split = on;
+        if !on {
+            self.active = None;
+        }
+    }
+
     pub fn pick_tab(&mut self, tab: Option<usize>) {
         self.active = tab.filter(|i| *i < self.tabs.len());
         if let Some(i) = self.active {
@@ -885,6 +894,16 @@ mod tests {
         want.push(dock_file);
         want.sort();
         assert_eq!(listed(&data), want, "the one new file is files-dock.json");
+    }
+
+    #[test]
+    fn turning_split_off_closes_the_preview_and_keeps_the_tabs() {
+        let (_d, mut m) = fresh();
+        m.open_file(Path::new("plan.dxf"), &RealFs);
+        m.set_split(true);
+        assert_eq!(m.active, Some(0), "on: the file stays chosen");
+        m.set_split(false);
+        assert_eq!((m.split, m.active, m.tabs.len()), (false, None, 1));
     }
 
     #[test]
