@@ -14,12 +14,24 @@ pub const MIN_HEIGHT: f64 = 640.0;
 
 const APP_ICON_ICO: &[u8] = include_bytes!("../../../assets/logo/app-icon.ico");
 
-/// Decodes `assets/logo/app-icon.ico` into a window/taskbar icon.
-pub fn app_icon() -> Option<Icon> {
+/// `assets/logo/app-icon.ico` as RGBA pixels with its width and height.
+fn app_icon_rgba() -> Option<(Vec<u8>, u32, u32)> {
     let img = image::load_from_memory_with_format(APP_ICON_ICO, image::ImageFormat::Ico).ok()?;
     let rgba = img.into_rgba8();
     let (w, h) = rgba.dimensions();
-    Icon::from_rgba(rgba.into_raw(), w, h).ok()
+    Some((rgba.into_raw(), w, h))
+}
+
+/// Decodes `assets/logo/app-icon.ico` into a window/taskbar icon.
+pub fn app_icon() -> Option<Icon> {
+    let (rgba, w, h) = app_icon_rgba()?;
+    Icon::from_rgba(rgba, w, h).ok()
+}
+
+/// The same logo as the system tray icon.
+pub fn tray_icon() -> Option<dioxus::desktop::trayicon::Icon> {
+    let (rgba, w, h) = app_icon_rgba()?;
+    dioxus::desktop::trayicon::Icon::from_rgba(rgba, w, h).ok()
 }
 
 pub fn main_window() -> WindowBuilder {

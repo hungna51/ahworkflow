@@ -32,9 +32,11 @@ mod status;
 mod storage_page;
 mod strings;
 mod tabs;
+mod tray;
 mod window;
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -43,7 +45,11 @@ use ahw_core::host::Shutdown;
 use ahw_core::plugins::{PluginManager, Status as PluginStatus};
 use ahw_core::settings::{Settings, SettingsStore};
 use dioxus::desktop::tao::event::Event;
-use dioxus::desktop::{Config, WindowCloseBehaviour, WindowEvent, use_wry_event_handler};
+use dioxus::desktop::trayicon::menu as tray_menu;
+use dioxus::desktop::{
+    Config, WindowCloseBehaviour, WindowEvent, use_muda_event_handler, use_tray_icon_event_handler,
+    use_tray_menu_event_handler, use_wry_event_handler,
+};
 use dioxus::prelude::*;
 use tokio::sync::Notify;
 
@@ -218,44 +224,106 @@ fn app() -> Element {
         remember(&store, |s| s.open_tabs = open);
     });
     let hosts = use_context_provider(run::Hosts::default);
-    let mut closing = use_signal(|| false);
+    let closing = use_signal(|| false);
+    let mut quit_ask = use_signal(|| false);
     let main_window = dioxus::desktop::window();
-    // Closing hides the window unless the handler below lets it close (V38).
+    // The window's X (and Alt+F4) only hide it: the app keeps running in the system tray and
+    // only "Thoát" in the tray menu quits it (tray.rs).
     use_hook(|| main_window.set_close_behavior(WindowCloseBehaviour::WindowHides));
+    use_hook(tray::install);
+    // Quits now: stops the running workflows (up to 5 s, V38), then closes the window for good.
+    let quit_now = Rc::new({
+        let main_window = main_window.clone();
+        let hosts = hosts.clone();
+        let store = settings.clone();
+        move || {
+            let mut closing = closing;
+            if closing() {
+                return;
+            }
+            if let Some(at) = window::current(&main_window) {
+                remember(&store, |s| s.window = Some(at));
+            }
+            let Some(stops) = Shutdown::begin(&hosts.all()) else {
+                main_window.set_close_behavior(WindowCloseBehaviour::WindowCloses);
+                main_window.close();
+                return;
+            };
+            closing.set(true);
+            let main = main_window.clone();
+            spawn(async move {
+                main.set_visible(true);
+                let since = Instant::now();
+                while !stops.may_exit(since.elapsed()) {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                main.set_close_behavior(WindowCloseBehaviour::WindowCloses);
+                main.close();
+            });
+        }
+    });
+    // "Thoát": quits at once when idle, asks first when a workflow runs.
+    let quit_request = {
+        let main_window = main_window.clone();
+        let hosts = hosts.clone();
+        let quit_now = quit_now.clone();
+        move || {
+            let mut quit_ask = quit_ask;
+            if Shutdown::any_busy(&hosts.all()) {
+                main_window.set_visible(true);
+                main_window.set_minimized(false);
+                main_window.set_focus();
+                quit_ask.set(true);
+            } else {
+                quit_now();
+            }
+        }
+    };
+    let show_window = {
+        let main_window = main_window.clone();
+        move || {
+            main_window.set_visible(true);
+            main_window.set_minimized(false);
+            main_window.set_focus();
+        }
+    };
+    // Which of the two menu hooks gets a tray menu click depends on who set the one global
+    // menu handler last (dioxus sets both), so the same handler is registered on both.
+    let on_menu = Rc::new({
+        let (quit_request, show_window) = (quit_request.clone(), show_window.clone());
+        move |event: &tray_menu::MenuEvent| match tray::menu_action(event) {
+            Some(tray::Action::Open) => show_window(),
+            Some(tray::Action::Quit) => quit_request(),
+            None => {}
+        }
+    });
+    {
+        let on_menu = on_menu.clone();
+        use_tray_menu_event_handler(move |event| on_menu(event));
+    }
+    use_muda_event_handler(move |event| on_menu(event));
+    {
+        let show_window = show_window.clone();
+        use_tray_icon_event_handler(move |event| {
+            if tray::icon_action(event) == Some(tray::Action::Open) {
+                show_window();
+            }
+        });
+    }
+    // The window position is saved when it is closed to the tray, so a restart finds it there.
     let store = settings.clone();
+    let saved_window = main_window.clone();
     use_wry_event_handler(move |event, _| {
-        let Event::WindowEvent {
+        if let Event::WindowEvent {
             event: WindowEvent::CloseRequested,
             window_id,
             ..
         } = event
-        else {
-            return;
-        };
-        if *window_id != main_window.id() || closing() {
-            return;
-        }
-        if let Some(at) = window::current(&main_window) {
+            && *window_id == saved_window.id()
+            && let Some(at) = window::current(&saved_window)
+        {
             remember(&store, |s| s.window = Some(at));
         }
-        let Some(stops) = Shutdown::begin(&hosts.all()) else {
-            // Runs before dioxus handles the request, so the window closes now (V38-02).
-            main_window.set_close_behavior(WindowCloseBehaviour::WindowCloses);
-            return;
-        };
-        closing.set(true);
-        let main = main_window.clone();
-        spawn(async move {
-            // shortcut: dioxus hides the window before this runs, so it flashes once; dioxus
-            // 0.7 has no way to refuse a close request.
-            main.set_visible(true);
-            let since = Instant::now();
-            while !stops.may_exit(since.elapsed()) {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            main.set_close_behavior(WindowCloseBehaviour::WindowCloses);
-            main.close();
-        });
     });
     let mut dialog = use_signal(|| None::<Dialog>);
     let mut dialog_error = use_signal(|| None::<String>);
@@ -474,6 +542,19 @@ fn app() -> Element {
             overlay: rsx! {
                 if closing() {
                     run::ClosingNotice {}
+                }
+                if quit_ask() && !closing() {
+                    tray::QuitBox {
+                        on_answer: {
+                            let quit_now = quit_now.clone();
+                            move |ok: bool| {
+                                quit_ask.set(false);
+                                if ok {
+                                    quit_now();
+                                }
+                            }
+                        },
+                    }
                 }
                 assistant::AssistantLayer {
                     workflow: tabs
