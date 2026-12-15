@@ -25,6 +25,7 @@ use crate::types::PortTypes;
 use tokio::task::JoinSet;
 
 mod listening;
+mod sourcing;
 
 /// Text and json ports hold a value in `<port>/value.json`; every other port
 /// holds files, and a block sees the port directory as the path.
@@ -170,9 +171,10 @@ impl Engine {
         text: Option<&str>,
         file: Option<&Path>,
     ) -> Result<String, EngineError> {
-        if !self.current().blocks.iter().any(|b| b.id == block) {
-            return Err(EngineError::UnknownBlock(block.to_owned()));
-        }
+        let wf = self.current();
+        let b = (wf.blocks.iter().find(|b| b.id == block))
+            .ok_or_else(|| EngineError::UnknownBlock(block.to_owned()))?;
+        self.refuse_source(b)?;
         self.new_job(block, text, file.as_slice())
     }
 
@@ -188,6 +190,7 @@ impl Engine {
         let b = (self.current().blocks.iter().find(|b| b.id == block))
             .cloned()
             .ok_or_else(|| EngineError::UnknownBlock(block.to_owned()))?;
+        self.refuse_source(&b)?;
         let all = self
             .config(&b)?
             .get("files_per_job")

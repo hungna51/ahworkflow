@@ -80,7 +80,7 @@ kind = "secret"
 [[block]]
 kind = "ln-nguon"
 source = true
-outputs = [{{ name = "don", type = "json" }}]
+outputs = [{{ name = "don", type = "json" }}, {{ name = "tep", type = "file" }}]
 config = {{ nguon = "N1", so = 5 }}
 
 [[block]]
@@ -143,10 +143,33 @@ impl ListenRig {
     /// A data folder with plugin `p` (manifest `toml`, listener `script`) and a workflow of
     /// `blocks`; the engine is not started yet.
     pub fn new(toml: &str, script: &[Value], blocks: Value) -> Self {
+        Self::wired(toml, script, blocks, json!([]))
+    }
+
+    /// [`ListenRig::new`] with the listening test plugin and a source block `n1` whose two
+    /// outputs go to `x`, a `process` block that runs `ahw-test-plugin <x_mode>`.
+    pub fn sourced(script: &[Value], x_mode: &[&str]) -> Self {
+        let mut command = vec![TEST_PLUGIN];
+        command.extend(x_mode);
+        let ports = json!([{ "name": "don", "type": "json" }, { "name": "tep", "type": "file" }]);
+        let blocks = json!([
+            { "id": "n1", "kind": "ln-nguon", "outputs": ports },
+            { "id": "x", "kind": "process", "config": { "command": command },
+              "inputs": ports, "outputs": ports },
+        ]);
+        let wires = json!([
+            { "from": "n1.don", "to": "x.don" },
+            { "from": "n1.tep", "to": "x.tep" },
+        ]);
+        Self::wired(&listen_toml(&scripted()), script, blocks, wires)
+    }
+
+    /// [`ListenRig::new`] with `wires` between the blocks.
+    pub fn wired(toml: &str, script: &[Value], blocks: Value, wires: Value) -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let wf = tmp.path().join("wf");
         fs::create_dir_all(&wf).unwrap();
-        let flow = json!({ "schema_version": 1, "blocks": blocks, "wires": [] });
+        let flow = json!({ "schema_version": 1, "blocks": blocks, "wires": wires });
         fs::write(wf.join("workflow.json"), flow.to_string()).unwrap();
         let ctx = Context::new();
         let mut regs = ahw_core::registry::register_builtins(&ctx).unwrap();
@@ -219,6 +242,34 @@ impl ListenRig {
             self.received().len() >= n
         });
         self.received()
+    }
+
+    /// How many lines of type `kind` the listener got.
+    pub fn count(&self, kind: &str) -> usize {
+        let got = self.received();
+        got.iter().filter(|l| l.get(kind).is_some()).count()
+    }
+
+    /// Waits until the listener got `n` lines of type `kind`.
+    pub fn wait_count(&self, kind: &str, n: usize) {
+        wait_until(&format!("{n} `{kind}` lines"), || self.count(kind) >= n);
+    }
+
+    /// The jobs that have a workspace at `block`, oldest first.
+    pub fn jobs_at(&self, block: &str) -> Vec<String> {
+        let dir = fs::read_dir(self.wf().join("workspaces").join(block));
+        let names = dir.into_iter().flatten().flatten();
+        let mut jobs: Vec<String> = names
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        jobs.sort();
+        jobs
+    }
+
+    /// Whether `block` has finished `job`.
+    pub fn done(&self, block: &str, job: &str) -> bool {
+        let ws = self.wf().join("workspaces").join(block).join(job);
+        ws.join("done.json").exists()
     }
 
     pub fn log(&self) -> String {
