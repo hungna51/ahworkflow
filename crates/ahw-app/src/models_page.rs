@@ -1,15 +1,17 @@
 //! The Settings page "Model và API": provider catalog, shared provider API key,
 //! model list (fetchable from provider or added from suggestions / custom id),
-//! collapsible advanced settings, and Cancel / Apply actions.
+//! per-model options (context window, max output tokens, input types, reasoning levels),
+//! collapsible advanced settings (Base URL, retry policy), and Cancel / Apply actions.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ahw_core::actions::Actor;
 use ahw_core::ai::models::{
-    Affected, ConnectResult, ModelChange, ModelDef, ModelKind, Models, Ping, blocks_using, fields,
-    from_value, test_connection_store, to_value,
+    Affected, ConnectResult, ModelChange, ModelDef, ModelKind, ModelOptions, Models, Ping,
+    ReasoningLevel, RetryPolicy, blocks_using, from_value, test_connection_store, to_value,
 };
 use ahw_core::ai::provider::fetch_models;
 use ahw_core::catalog;
@@ -22,7 +24,6 @@ use ahw_core::secrets::{self, Secret, SecretStore};
 use dioxus::prelude::*;
 use serde_json::Value;
 
-use crate::config_form::ConfigForm;
 use crate::strings::t;
 
 type Env = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
@@ -32,6 +33,7 @@ type Fetcher =
 /// How long "Hiện" shows a key before it is covered again.
 pub const REVEAL: Duration = Duration::from_secs(5);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
+const REASONING_LEVELS: [&str; 5] = ["minimal", "low", "medium", "high", "xhigh"];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct CatalogModel {
@@ -40,6 +42,9 @@ pub struct CatalogModel {
     pub price_in: f64,
     pub price_out: f64,
     pub context_tokens: u64,
+    pub max_output_tokens: u64,
+    pub input_image: bool,
+    pub reasoning_enabled: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -66,6 +71,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
                 price_in: 2.5,
                 price_out: 10.0,
                 context_tokens: 128_000,
+                max_output_tokens: 16_384,
+                input_image: true,
+                reasoning_enabled: false,
             },
             CatalogModel {
                 model_id: "gpt-4o-mini",
@@ -73,6 +81,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
                 price_in: 0.15,
                 price_out: 0.6,
                 context_tokens: 128_000,
+                max_output_tokens: 16_384,
+                input_image: true,
+                reasoning_enabled: false,
             },
             CatalogModel {
                 model_id: "gpt-4.1",
@@ -80,6 +91,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
                 price_in: 2.0,
                 price_out: 8.0,
                 context_tokens: 1_000_000,
+                max_output_tokens: 32_768,
+                input_image: true,
+                reasoning_enabled: false,
             },
             CatalogModel {
                 model_id: "gpt-4.1-mini",
@@ -87,6 +101,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
                 price_in: 0.4,
                 price_out: 1.6,
                 context_tokens: 1_000_000,
+                max_output_tokens: 32_768,
+                input_image: true,
+                reasoning_enabled: false,
             },
             CatalogModel {
                 model_id: "o3-mini",
@@ -94,6 +111,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
                 price_in: 1.1,
                 price_out: 4.4,
                 context_tokens: 200_000,
+                max_output_tokens: 100_000,
+                input_image: false,
+                reasoning_enabled: true,
             },
         ],
     },
@@ -110,6 +130,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
                 price_in: 3.0,
                 price_out: 15.0,
                 context_tokens: 200_000,
+                max_output_tokens: 16_384,
+                input_image: true,
+                reasoning_enabled: true,
             },
             CatalogModel {
                 model_id: "claude-opus-4-20250514",
@@ -117,6 +140,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
                 price_in: 15.0,
                 price_out: 75.0,
                 context_tokens: 200_000,
+                max_output_tokens: 32_000,
+                input_image: true,
+                reasoning_enabled: true,
             },
             CatalogModel {
                 model_id: "claude-3-5-haiku-20241022",
@@ -124,6 +150,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
                 price_in: 0.8,
                 price_out: 4.0,
                 context_tokens: 200_000,
+                max_output_tokens: 8_192,
+                input_image: true,
+                reasoning_enabled: false,
             },
         ],
     },
@@ -140,6 +169,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
                 price_in: 0.27,
                 price_out: 1.1,
                 context_tokens: 64_000,
+                max_output_tokens: 8_192,
+                input_image: false,
+                reasoning_enabled: false,
             },
             CatalogModel {
                 model_id: "deepseek-reasoner",
@@ -147,6 +179,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
                 price_in: 0.55,
                 price_out: 2.19,
                 context_tokens: 64_000,
+                max_output_tokens: 8_192,
+                input_image: false,
+                reasoning_enabled: true,
             },
         ],
     },
@@ -163,6 +198,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
                 price_in: 1.25,
                 price_out: 10.0,
                 context_tokens: 1_000_000,
+                max_output_tokens: 65_536,
+                input_image: true,
+                reasoning_enabled: true,
             },
             CatalogModel {
                 model_id: "gemini-2.5-flash",
@@ -170,6 +208,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
                 price_in: 0.15,
                 price_out: 0.6,
                 context_tokens: 1_000_000,
+                max_output_tokens: 65_536,
+                input_image: true,
+                reasoning_enabled: true,
             },
         ],
     },
@@ -186,6 +227,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
                 price_in: 0.6,
                 price_out: 2.5,
                 context_tokens: 128_000,
+                max_output_tokens: 16_384,
+                input_image: false,
+                reasoning_enabled: false,
             },
             CatalogModel {
                 model_id: "moonshot-v1-8k",
@@ -193,6 +237,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
                 price_in: 0.2,
                 price_out: 0.8,
                 context_tokens: 8_192,
+                max_output_tokens: 4_096,
+                input_image: false,
+                reasoning_enabled: false,
             },
         ],
     },
@@ -209,6 +256,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
                 price_in: 2.5,
                 price_out: 10.0,
                 context_tokens: 128_000,
+                max_output_tokens: 16_384,
+                input_image: true,
+                reasoning_enabled: false,
             },
             CatalogModel {
                 model_id: "anthropic/claude-sonnet-4",
@@ -216,6 +266,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
                 price_in: 3.0,
                 price_out: 15.0,
                 context_tokens: 200_000,
+                max_output_tokens: 16_384,
+                input_image: true,
+                reasoning_enabled: true,
             },
         ],
     },
@@ -232,6 +285,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
                 price_in: 0.0,
                 price_out: 0.0,
                 context_tokens: 128_000,
+                max_output_tokens: 8_192,
+                input_image: false,
+                reasoning_enabled: false,
             },
             CatalogModel {
                 model_id: "qwen2.5-coder",
@@ -239,6 +295,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
                 price_in: 0.0,
                 price_out: 0.0,
                 context_tokens: 32_768,
+                max_output_tokens: 8_192,
+                input_image: false,
+                reasoning_enabled: false,
             },
         ],
     },
@@ -254,6 +313,9 @@ pub const PROVIDERS: &[ProviderPreset] = &[
             price_in: 0.0,
             price_out: 0.0,
             context_tokens: 200_000,
+            max_output_tokens: 16_384,
+            input_image: true,
+            reasoning_enabled: false,
         }],
     },
     ProviderPreset {
@@ -363,6 +425,43 @@ pub fn unique_model_id(raw: &str, existing: &[ModelDef]) -> String {
     unreachable!()
 }
 
+/// Formats token count cleanly like `1M`, `128K`, or `8192`.
+pub fn format_tokens(n: u64) -> String {
+    if n >= 1_000_000 && n.is_multiple_of(1_000_000) {
+        format!("{}M", n / 1_000_000)
+    } else if n >= 1_000 && n.is_multiple_of(1_000) {
+        format!("{}K", n / 1_000)
+    } else {
+        n.to_string()
+    }
+}
+
+/// Parses `1M`, `1.5M`, `128K`, `128k`, or plain integers like `128000` (commas/spaces ignored).
+pub fn parse_tokens(text: &str) -> Option<u64> {
+    let clean: String = text
+        .trim()
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != ',')
+        .collect();
+    if clean.is_empty() {
+        return None;
+    }
+    let upper = clean.to_ascii_uppercase();
+    let (num, mult) = if let Some(s) = upper.strip_suffix('M') {
+        (s, 1_000_000.0)
+    } else if let Some(s) = upper.strip_suffix('K') {
+        (s, 1_000.0)
+    } else {
+        (upper.as_str(), 1.0)
+    };
+    let val = num.parse::<f64>().ok()?;
+    if !val.is_finite() || val < 1.0 {
+        return None;
+    }
+    let total = (val * mult).round();
+    (total >= 1.0 && total <= u64::MAX as f64).then_some(total as u64)
+}
+
 /// Asked before a used model is removed.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Confirm {
@@ -380,6 +479,10 @@ pub struct ModelsView {
     pub models: Vec<ModelDef>,
     /// Snapshot of `models.json` on disk.
     pub saved_models: Vec<ModelDef>,
+    /// Working extended options per model id.
+    pub options: BTreeMap<String, ModelOptions>,
+    /// Snapshot of `models-options.json` on disk.
+    pub saved_options: BTreeMap<String, ModelOptions>,
     /// Currently selected provider preset id.
     pub provider: String,
     /// Provider-level connection settings (also editable in Advanced settings).
@@ -388,17 +491,19 @@ pub struct ModelsView {
     pub key_env: String,
     pub default_context: u64,
     pub default_parallel: u32,
+    pub retry_policy: RetryPolicy,
     pub env_present: bool,
     pub has_pending_key: bool,
     /// Incremented to reset the password input box on Apply, Cancel, or provider switch.
     pub key_epoch: u64,
     pub show_key_tip: bool,
+    pub show_reasoning_tip: bool,
     pub models_open: bool,
     pub add_open: bool,
     pub advanced_open: bool,
     pub fetched_models: Vec<String>,
     pub fetching: bool,
-    /// The model whose inline Edit form is open.
+    /// The model whose inline detail panel is expanded.
     pub editing: Option<String>,
     pub confirm: Option<Confirm>,
     /// Last result of "Thử kết nối", by model id.
@@ -422,16 +527,20 @@ impl Default for ModelsView {
         Self {
             models: Vec::new(),
             saved_models: Vec::new(),
+            options: BTreeMap::new(),
+            saved_options: BTreeMap::new(),
             provider: p.id.to_owned(),
             kind: p.kind,
             endpoint: p.default_endpoint.to_owned(),
             key_env: p.default_key_env.to_owned(),
             default_context: 128_000,
             default_parallel: 4,
+            retry_policy: RetryPolicy::Default,
             env_present: false,
             has_pending_key: false,
             key_epoch: 0,
             show_key_tip: false,
+            show_reasoning_tip: false,
             models_open: true,
             add_open: false,
             advanced_open: false,
@@ -453,7 +562,9 @@ impl Default for ModelsView {
 
 impl ModelsView {
     pub fn dirty(&self) -> bool {
-        self.models != self.saved_models || self.has_pending_key
+        self.models != self.saved_models
+            || self.options != self.saved_options
+            || self.has_pending_key
     }
 
     pub fn provider_models(&self) -> Vec<&ModelDef> {
@@ -475,18 +586,24 @@ impl ModelsView {
             })
             .map(|m| m.id.clone())
     }
+
+    pub fn options_of(&self, id: &str) -> ModelOptions {
+        self.options.get(id).cloned().unwrap_or_default()
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum ModelAction {
     SelectProvider(String),
     ToggleKeyTip,
+    ToggleReasoningTip,
     SetProviderKey(Secret),
     SetKind(ModelKind),
     SetEndpoint(String),
     SetKeyEnv(String),
     SetDefaultContext(u64),
     SetDefaultParallel(u32),
+    SetRetryPolicy(RetryPolicy),
     ToggleModels,
     ToggleAdd,
     ToggleAdvanced,
@@ -495,6 +612,7 @@ pub enum ModelAction {
     AddCustomModel(String),
     Edit(String),
     Update(Value),
+    SetModelOptions(String, ModelOptions),
     Test(String),
     AskRemove(String),
     ConfirmRemove,
@@ -618,17 +736,23 @@ impl ModelsController {
         !self.undo.is_empty()
     }
 
-    /// Re-reads `models.json` and where each key comes from.
+    /// Re-reads `models.json` and `models-options.json`, plus where each key comes from.
     pub fn refresh(&mut self) {
+        let keep_draft = self.view.models != self.view.saved_models;
+        let keep_opts = self.view.options != self.view.saved_options;
         match self.models.list() {
             Ok(list) => {
-                let keep_draft = self.view.models != self.view.saved_models;
                 self.view.saved_models = list.clone();
                 if !keep_draft {
                     self.view.models = list;
                 }
             }
             Err(e) => self.view.error = Some(format!("{}: {e}", t("models.save_error"))),
+        }
+        let opts = self.models.load_options();
+        self.view.saved_options = opts.clone();
+        if !keep_opts {
+            self.view.options = opts;
         }
         let store = secrets::store(&self.ctx);
         self.view.keys = (self.view.saved_models.iter())
@@ -672,12 +796,14 @@ impl ModelsController {
             self.view.key_env = existing.key_env;
             self.view.default_context = existing.context_tokens;
             self.view.default_parallel = existing.max_parallel;
+            self.view.retry_policy = self.view.options_of(&existing.id).retry_policy;
         } else {
             self.view.kind = p.kind;
             self.view.endpoint = p.default_endpoint.to_owned();
             self.view.key_env = p.default_key_env.to_owned();
             self.view.default_context = 128_000;
             self.view.default_parallel = 4;
+            self.view.retry_policy = RetryPolicy::Default;
         }
         self.sync_env_status();
     }
@@ -688,20 +814,27 @@ impl ModelsController {
         self.view.key_epoch += 1;
     }
 
-    /// Syncs provider-level endpoint / key_env / kind changes onto working models of this provider.
+    /// Syncs provider-level endpoint / key_env / kind / retry_policy onto working models of this provider.
     fn sync_provider_models(&mut self) {
         let provider_id = self.view.provider.clone();
         let kind = self.view.kind;
         let endpoint = self.view.endpoint.clone();
         let key_env = self.view.key_env.clone();
+        let policy = self.view.retry_policy;
+        let mut updated_ids = Vec::new();
         for m in &mut self.view.models {
             if provider_of(m) == provider_id {
                 m.kind = kind;
                 m.endpoint.clone_from(&endpoint);
                 m.key_env.clone_from(&key_env);
+                updated_ids.push(m.id.clone());
             }
         }
-        // Keep `provider` pointing at the matching preset if endpoint changed to a custom one.
+        for id in updated_ids {
+            let mut opts = self.view.options_of(&id);
+            opts.retry_policy = policy;
+            self.view.options.insert(id, opts);
+        }
         if let Some(first) = self
             .view
             .models
@@ -734,27 +867,41 @@ impl ModelsController {
         self.revealed_at = None;
     }
 
-    fn add_model_def(
-        &mut self,
-        model_id: &str,
-        display_name: &str,
-        price_in: f64,
-        price_out: f64,
-        context_tokens: u64,
-    ) {
+    fn add_model_def(&mut self, model_id: &str, preset_model: Option<&CatalogModel>) {
         let model_id = model_id.trim();
         if model_id.is_empty() {
             self.view.error = Some(t("models.custom_placeholder").to_owned());
             return;
         }
         let id = unique_model_id(model_id, &self.view.models);
-        let name = if display_name.trim().is_empty() {
-            model_id.to_owned()
-        } else {
-            display_name.trim().to_owned()
+        let (name, price_in, price_out, context_tokens, opts) = match preset_model {
+            Some(cm) => (
+                cm.display_name.to_owned(),
+                cm.price_in,
+                cm.price_out,
+                cm.context_tokens.max(1),
+                ModelOptions {
+                    max_output_tokens: Some(cm.max_output_tokens),
+                    input_text: true,
+                    input_image: cm.input_image,
+                    reasoning_enabled: cm.reasoning_enabled,
+                    retry_policy: self.view.retry_policy,
+                    ..ModelOptions::default()
+                },
+            ),
+            None => (
+                model_id.to_owned(),
+                0.0,
+                0.0,
+                self.view.default_context.max(1),
+                ModelOptions {
+                    retry_policy: self.view.retry_policy,
+                    ..ModelOptions::default()
+                },
+            ),
         };
         self.view.models.push(ModelDef {
-            id,
+            id: id.clone(),
             name,
             kind: self.view.kind,
             model_id: model_id.to_owned(),
@@ -762,10 +909,12 @@ impl ModelsController {
             key_env: self.view.key_env.clone(),
             price_in,
             price_out,
-            context_tokens: context_tokens.max(1),
+            context_tokens,
             max_parallel: self.view.default_parallel.max(1),
         });
+        self.view.options.insert(id.clone(), opts);
         self.view.models_open = true;
+        self.view.editing = Some(id);
     }
 
     fn apply(&mut self) -> Result<(), String> {
@@ -784,6 +933,20 @@ impl ModelsController {
                     .map_err(|e| format!("{}: {e}", t("models.save_error")))?;
                 self.undo.push(change);
             }
+        }
+
+        if self.view.options != self.view.saved_options {
+            let mut to_save = BTreeMap::new();
+            for (k, v) in &self.view.options {
+                if current.iter().any(|m| &m.id == k) && *v != ModelOptions::default() {
+                    to_save.insert(k.clone(), v.clone());
+                }
+            }
+            self.models
+                .save_options(&to_save)
+                .map_err(|e| format!("{}: {e}", t("models.save_error")))?;
+            self.view.saved_options = to_save.clone();
+            self.view.options = to_save;
         }
 
         if let Some(secret) = self
@@ -823,6 +986,7 @@ impl ModelsController {
 
     fn cancel(&mut self) {
         self.view.models = self.view.saved_models.clone();
+        self.view.options = self.view.saved_options.clone();
         self.clear_pending_key();
         self.view.editing = None;
         self.view.add_open = false;
@@ -856,8 +1020,6 @@ impl ModelsController {
                     return Ok(());
                 };
                 let store = self.store()?;
-                // Delete stored key for all models of the current provider if invoked from provider bar,
-                // or for that specific model id.
                 let ids: Vec<String> = self
                     .view
                     .saved_models
@@ -962,6 +1124,9 @@ impl ModelsController {
             }
             ModelAction::SelectProvider(id) => self.select_provider(&id),
             ModelAction::ToggleKeyTip => self.view.show_key_tip = !self.view.show_key_tip,
+            ModelAction::ToggleReasoningTip => {
+                self.view.show_reasoning_tip = !self.view.show_reasoning_tip
+            }
             ModelAction::SetProviderKey(secret) => {
                 self.view.has_pending_key = !secret.expose().trim().is_empty();
                 self.pending_key = self.view.has_pending_key.then_some(secret);
@@ -981,6 +1146,10 @@ impl ModelsController {
             }
             ModelAction::SetDefaultContext(n) => self.view.default_context = n.max(1),
             ModelAction::SetDefaultParallel(n) => self.view.default_parallel = n.max(1),
+            ModelAction::SetRetryPolicy(policy) => {
+                self.view.retry_policy = policy;
+                self.sync_provider_models();
+            }
             ModelAction::ToggleModels => self.view.models_open = !self.view.models_open,
             ModelAction::ToggleAdd => self.view.add_open = !self.view.add_open,
             ModelAction::ToggleAdvanced => self.view.advanced_open = !self.view.advanced_open,
@@ -991,17 +1160,10 @@ impl ModelsController {
                 }
             }
             ModelAction::AddCatalogModel(cm) => {
-                self.add_model_def(
-                    cm.model_id,
-                    cm.display_name,
-                    cm.price_in,
-                    cm.price_out,
-                    cm.context_tokens,
-                );
+                self.add_model_def(cm.model_id, Some(&cm));
             }
             ModelAction::AddCustomModel(model_id) => {
-                let ctx = self.view.default_context;
-                self.add_model_def(&model_id, "", 0.0, 0.0, ctx);
+                self.add_model_def(&model_id, None);
             }
             ModelAction::Edit(id) => {
                 self.view.editing = (self.view.editing.as_deref() != Some(&id)).then_some(id);
@@ -1014,6 +1176,13 @@ impl ModelsController {
                 }
                 Err(e) => self.view.error = Some(format!("{}: {e}", t("models.save_error"))),
             },
+            ModelAction::SetModelOptions(id, opts) => {
+                if opts == ModelOptions::default() {
+                    self.view.options.remove(&id);
+                } else {
+                    self.view.options.insert(id, opts);
+                }
+            }
             ModelAction::Test(id) => {
                 if let Some(job) = self.test_job(&id) {
                     let r = job.run();
@@ -1066,6 +1235,10 @@ impl ModelsController {
                             Ok(change) => {
                                 self.undo.push(change);
                                 self.view.models.retain(|m| m.id != c.id);
+                                self.view.options.remove(&c.id);
+                                if self.view.saved_options.remove(&c.id).is_some() {
+                                    let _ = self.models.save_options(&self.view.saved_options);
+                                }
                                 self.refresh();
                             }
                             Err(e) => {
@@ -1074,6 +1247,7 @@ impl ModelsController {
                         }
                     } else {
                         self.view.models.retain(|m| m.id != c.id);
+                        self.view.options.remove(&c.id);
                     }
                     if self.view.revealed.as_ref().is_some_and(|(r, _)| *r == c.id) {
                         self.hide_key();
@@ -1120,6 +1294,7 @@ fn result_text(r: &ConnectResult) -> String {
 }
 
 const BUTTON: &str = "rounded-lg border border-[var(--border-c)] px-3 py-1.5 text-sm hover:bg-[var(--hover-bg)] disabled:opacity-50";
+const ICON_BUTTON: &str = "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]";
 const FIELD: &str = "w-full rounded-lg border border-[var(--border-c)] bg-[var(--surface-2)] px-3 py-2 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)]";
 
 fn chevron(down: bool) -> Element {
@@ -1140,6 +1315,26 @@ fn chevron(down: bool) -> Element {
             } else {
                 path { d: "m9 18 6-6-6-6" }
             }
+        }
+    }
+}
+
+fn trash_icon() -> Element {
+    rsx! {
+        svg {
+            class: "shrink-0",
+            width: "14",
+            height: "14",
+            view_box: "0 0 24 24",
+            fill: "none",
+            stroke: "currentColor",
+            stroke_width: "2",
+            stroke_linecap: "round",
+            stroke_linejoin: "round",
+            "aria-hidden": "true",
+            path { d: "M3 6h18" }
+            path { d: "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" }
+            path { d: "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" }
         }
     }
 }
@@ -1392,19 +1587,24 @@ pub fn ModelsPage(view: ModelsView, on_action: EventHandler<ModelAction>) -> Ele
                             {t("models.empty_provider")}
                         }
                     } else {
-                        ul { class: "flex flex-col gap-2", "aria-label": t("settings.models"),
+                        ul { class: "flex flex-col gap-3", "aria-label": t("settings.models"),
                             for m in provider_models.iter().cloned() {
                                 {
                                     let is_saved = view.saved_models.iter().any(|s| s.id == m.id);
+                                    let opts = view.options_of(&m.id);
                                     let key_status = view.keys.iter().find(|(i, _)| *i == m.id).map(|(_, s)| s.clone());
                                     let result = view.results.iter().find(|(i, _)| *i == m.id).map(|(_, r)| r.clone());
+                                    let editing = view.editing.as_deref() == Some(&m.id);
+                                    let testing = view.testing.as_deref() == Some(&m.id);
                                     rsx! {
                                         ModelRow {
                                             key: "{m.id}",
-                                            model: m.clone(),
+                                            model: m,
+                                            options: opts,
                                             is_saved,
-                                            editing: view.editing.as_deref() == Some(&m.id),
-                                            testing: view.testing.as_deref() == Some(&m.id),
+                                            editing,
+                                            testing,
+                                            show_reasoning_tip: view.show_reasoning_tip,
                                             result,
                                             key_status,
                                             on_action,
@@ -1517,7 +1717,7 @@ pub fn ModelsPage(view: ModelsView, on_action: EventHandler<ModelAction>) -> Ele
                 }
             }
 
-            // Collapsible Advanced settings
+            // Collapsible Advanced settings (Base URL, Retry policy, key env, defaults)
             div { class: "flex flex-col gap-3 border-t border-[var(--border-c)] pt-4",
                 button {
                     class: "flex items-center gap-1.5 self-start text-sm font-semibold text-[var(--text)]",
@@ -1531,7 +1731,7 @@ pub fn ModelsPage(view: ModelsView, on_action: EventHandler<ModelAction>) -> Ele
                 if view.advanced_open {
                     div { class: "grid gap-3 rounded-xl border border-[var(--border-c)] bg-[var(--surface-2)] p-3 sm:grid-cols-2", "data-role": "advanced-panel",
                         if view.provider.starts_with("custom-") {
-                            label { class: "flex flex-col gap-1 text-xs",
+                            label { class: "flex flex-col gap-1 text-xs sm:col-span-2",
                                 span { class: "text-[var(--text-muted)]", {t("models.kind")} }
                                 select {
                                     class: FIELD,
@@ -1552,17 +1752,36 @@ pub fn ModelsPage(view: ModelsView, on_action: EventHandler<ModelAction>) -> Ele
                         }
                         label { class: "flex flex-col gap-1 text-xs sm:col-span-2",
                             span { class: "text-[var(--text-muted)]",
-                                if view.kind == ModelKind::Cli { {t("models.cli_command")} } else { {t("models.endpoint")} }
+                                if view.kind == ModelKind::Cli { {t("models.cli_command")} } else { {t("models.base_url")} }
                             }
                             input {
                                 class: FIELD,
                                 r#type: "text",
+                                placeholder: current_preset.default_endpoint,
                                 "data-role": "adv-endpoint",
                                 value: "{view.endpoint}",
                                 oninput: move |e| on_action.call(ModelAction::SetEndpoint(e.value())),
                             }
                         }
-                        label { class: "flex flex-col gap-1 text-xs sm:col-span-2",
+                        label { class: "flex flex-col gap-1 text-xs",
+                            span { class: "text-[var(--text-muted)]", {t("models.retry_policy")} }
+                            select {
+                                class: FIELD,
+                                "data-role": "adv-retry-policy",
+                                onchange: move |e| {
+                                    let p = match e.value().as_str() {
+                                        "transient" => RetryPolicy::Transient,
+                                        "all_errors" => RetryPolicy::AllErrors,
+                                        _ => RetryPolicy::Default,
+                                    };
+                                    on_action.call(ModelAction::SetRetryPolicy(p));
+                                },
+                                option { value: "default", selected: view.retry_policy == RetryPolicy::Default, {t("models.retry_default")} }
+                                option { value: "transient", selected: view.retry_policy == RetryPolicy::Transient, {t("models.retry_transient")} }
+                                option { value: "all_errors", selected: view.retry_policy == RetryPolicy::AllErrors, {t("models.retry_all")} }
+                            }
+                        }
+                        label { class: "flex flex-col gap-1 text-xs",
                             span { class: "text-[var(--text-muted)]", {t("models.key_env_field")} }
                             input {
                                 class: FIELD,
@@ -1632,15 +1851,16 @@ pub fn ModelsPage(view: ModelsView, on_action: EventHandler<ModelAction>) -> Ele
 #[component]
 fn ModelRow(
     model: ModelDef,
+    options: ModelOptions,
     is_saved: bool,
     editing: bool,
     testing: bool,
+    show_reasoning_tip: bool,
     result: Option<ConnectResult>,
     key_status: Option<Result<KeyStatus, String>>,
     on_action: EventHandler<ModelAction>,
 ) -> Element {
     let (id_edit, id_test, id_remove) = (model.id.clone(), model.id.clone(), model.id.clone());
-    let form_fields: Vec<_> = fields().into_iter().filter(|f| f.key != "id").collect();
     let name = model.name.clone();
     let key_label = match key_status.as_ref() {
         Some(Ok(s)) => match &s.source {
@@ -1652,49 +1872,428 @@ fn ModelRow(
         Some(Err(why)) => format!("{}: {why}", t("models.key_error")),
         None => t("models.apply").to_owned(),
     };
+    let ctx_text = format_tokens(model.context_tokens);
+    let max_out_text = options
+        .max_output_tokens
+        .map(format_tokens)
+        .unwrap_or_else(|| "8192".to_owned());
+
+    fn update_def(on_action: EventHandler<ModelAction>, next: ModelDef) {
+        on_action.call(ModelAction::Update(to_value(&next)));
+    }
+    fn update_opts(on_action: EventHandler<ModelAction>, id: &str, next: ModelOptions) {
+        on_action.call(ModelAction::SetModelOptions(id.to_owned(), next));
+    }
 
     rsx! {
         li { class: "rounded-xl border border-[var(--border-c)] bg-[var(--surface-2)] p-3", "data-role": "model-card", "data-id": "{model.id}",
-            div { class: "flex flex-wrap items-center justify-between gap-2",
-                div { class: "min-w-0",
+            if editing {
+                // Expanded layout matching screenshot 1: [Model ID] [Display name] v Trash
+                div { class: "flex flex-col gap-3", "data-role": "model-edit-form",
                     div { class: "flex flex-wrap items-center gap-2",
-                        span { class: "font-semibold text-[var(--text)]", "data-role": "model-name", {model.name.as_str()} }
-                        span { class: "rounded border border-[var(--border-c)] px-1.5 py-0.5 font-mono text-xs text-[var(--text-muted)]", {model.model_id.as_str()} }
+                        input {
+                            class: "min-w-0 flex-1 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 font-mono text-sm text-[var(--text)]",
+                            r#type: "text",
+                            "aria-label": t("models.model_id_label"),
+                            placeholder: "Model ID",
+                            "data-role": "model-id-input",
+                            value: "{model.model_id}",
+                            oninput: {
+                                let m = model.clone();
+                                move |e| {
+                                    let mut next = m.clone();
+                                    next.model_id = e.value();
+                                    update_def(on_action, next);
+                                }
+                            },
+                        }
+                        input {
+                            class: "min-w-0 flex-1 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--text)]",
+                            r#type: "text",
+                            "aria-label": t("models.display_name_label"),
+                            placeholder: "Display name",
+                            "data-role": "model-name-input",
+                            value: "{model.name}",
+                            oninput: {
+                                let m = model.clone();
+                                move |e| {
+                                    let mut next = m.clone();
+                                    next.name = e.value();
+                                    update_def(on_action, next);
+                                }
+                            },
+                        }
+                        if is_saved {
+                            button { class: BUTTON, r#type: "button", disabled: testing, "data-role": "model-test",
+                                "aria-label": format!("{} {name}", t("models.test")),
+                                onclick: move |_| on_action.call(ModelAction::Test(id_test.clone())), {t("models.test")} }
+                        }
+                        button {
+                            class: ICON_BUTTON,
+                            r#type: "button",
+                            "data-role": "model-edit",
+                            "aria-expanded": "true",
+                            "aria-label": format!("{} {name}", t("models.done")),
+                            title: t("models.done"),
+                            onclick: move |_| on_action.call(ModelAction::Edit(id_edit.clone())),
+                            {chevron(true)}
+                        }
+                        button {
+                            class: ICON_BUTTON,
+                            r#type: "button",
+                            "data-role": "model-remove",
+                            "aria-label": format!("{} {name}", t("models.remove")),
+                            title: t("models.remove"),
+                            onclick: move |_| on_action.call(ModelAction::AskRemove(id_remove.clone())),
+                            {trash_icon()}
+                        }
                     }
-                    p { class: "mt-1 text-xs text-[var(--text-muted)]",
-                        {format!("${} / ${} · {} · {} {}", model.price_in, model.price_out, key_label, model.max_parallel, t("models.parallel"))}
+
+                    // Context window & Max output tokens
+                    div { class: "grid gap-3 sm:grid-cols-2",
+                        label { class: "flex flex-col gap-1 text-xs",
+                            span { class: "text-[var(--text-muted)]", {t("models.context_window")} }
+                            input {
+                                class: "w-full rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--text)]",
+                                r#type: "text",
+                                "data-role": "model-context",
+                                value: "{ctx_text}",
+                                onchange: {
+                                    let m = model.clone();
+                                    move |e| {
+                                        if let Some(n) = parse_tokens(&e.value()) {
+                                            let mut next = m.clone();
+                                            next.context_tokens = n;
+                                            update_def(on_action, next);
+                                        }
+                                    }
+                                },
+                            }
+                        }
+                        label { class: "flex flex-col gap-1 text-xs",
+                            span { class: "text-[var(--text-muted)]", {t("models.max_output_tokens")} }
+                            input {
+                                class: "w-full rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--text)]",
+                                r#type: "text",
+                                placeholder: "8192",
+                                "data-role": "model-max-output",
+                                value: "{max_out_text}",
+                                onchange: {
+                                    let id = model.id.clone();
+                                    let opts = options.clone();
+                                    move |e| {
+                                        let raw = e.value();
+                                        let mut next = opts.clone();
+                                        next.max_output_tokens = if raw.trim().is_empty() {
+                                            None
+                                        } else {
+                                            parse_tokens(&raw).or(next.max_output_tokens)
+                                        };
+                                        update_opts(on_action, &id, next);
+                                    }
+                                },
+                            }
+                        }
+                    }
+
+                    // Input types: [x] Text [ ] Image
+                    div { class: "flex flex-col gap-1.5",
+                        span { class: "text-xs text-[var(--text-muted)]", {t("models.input_types")} }
+                        div { class: "flex flex-wrap items-center gap-4 text-sm",
+                            label { class: "inline-flex items-center gap-2",
+                                input {
+                                    r#type: "checkbox",
+                                    "data-role": "model-input-text",
+                                    checked: options.input_text,
+                                    onchange: {
+                                        let id = model.id.clone();
+                                        let opts = options.clone();
+                                        move |_| {
+                                            let mut next = opts.clone();
+                                            next.input_text = !next.input_text;
+                                            update_opts(on_action, &id, next);
+                                        }
+                                    },
+                                }
+                                {t("models.input_text")}
+                            }
+                            label { class: "inline-flex items-center gap-2",
+                                input {
+                                    r#type: "checkbox",
+                                    "data-role": "model-input-image",
+                                    checked: options.input_image,
+                                    onchange: {
+                                        let id = model.id.clone();
+                                        let opts = options.clone();
+                                        move |_| {
+                                            let mut next = opts.clone();
+                                            next.input_image = !next.input_image;
+                                            update_opts(on_action, &id, next);
+                                        }
+                                    },
+                                }
+                                {t("models.input_image")}
+                            }
+                        }
+                    }
+
+                    // Reasoning levels: label + ? + switch, and level table when ON
+                    div { class: "flex flex-col gap-2",
+                        div { class: "flex items-center justify-between gap-2",
+                            div { class: "flex items-center gap-2",
+                                span { class: "text-xs font-medium text-[var(--text-muted)]", {t("models.reasoning_levels")} }
+                                button {
+                                    class: "inline-flex h-4 w-4 items-center justify-center rounded-full border border-[var(--border-c)] text-[10px] text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
+                                    r#type: "button",
+                                    "aria-label": t("models.reasoning_help"),
+                                    "aria-expanded": "{show_reasoning_tip}",
+                                    title: t("models.reasoning_tip"),
+                                    "data-role": "reasoning-help",
+                                    onclick: move |_| on_action.call(ModelAction::ToggleReasoningTip),
+                                    "?"
+                                }
+                            }
+                            button {
+                                class: if options.reasoning_enabled {
+                                    "relative inline-flex h-5 w-10 items-center rounded-full bg-[var(--accent-c)] p-0.5 transition-colors"
+                                } else {
+                                    "relative inline-flex h-5 w-10 items-center rounded-full border border-[var(--border-c)] bg-[var(--surface)] p-0.5 transition-colors"
+                                },
+                                r#type: "button",
+                                role: "switch",
+                                "aria-checked": "{options.reasoning_enabled}",
+                                "aria-label": t("models.reasoning_levels"),
+                                "data-role": "reasoning-toggle",
+                                onclick: {
+                                    let id = model.id.clone();
+                                    let opts = options.clone();
+                                    move |_| {
+                                        let mut next = opts.clone();
+                                        next.reasoning_enabled = !next.reasoning_enabled;
+                                        update_opts(on_action, &id, next);
+                                    }
+                                },
+                                span {
+                                    class: if options.reasoning_enabled {
+                                        "ml-auto block h-4 w-4 rounded-full bg-[var(--accent-fg)]"
+                                    } else {
+                                        "block h-4 w-4 rounded-full bg-[var(--text-muted)]"
+                                    },
+                                }
+                            }
+                        }
+                        if show_reasoning_tip {
+                            p { class: "text-xs text-[var(--text-muted)]", "data-role": "reasoning-tip", {t("models.reasoning_tip")} }
+                        }
+                        if options.reasoning_enabled {
+                            div { class: "flex flex-col gap-2", "data-role": "reasoning-table",
+                                div { class: "grid grid-cols-2 gap-2 text-xs text-[var(--text-muted)]",
+                                    span { {t("models.reasoning_level")} }
+                                    span { {t("models.reasoning_api_value")} }
+                                }
+                                for (idx, row) in options.reasoning_levels.iter().enumerate() {
+                                    div { key: "{idx}", class: "flex items-center gap-2", "data-role": "reasoning-row",
+                                        select {
+                                            class: "min-w-0 flex-1 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-1.5 text-sm text-[var(--text)]",
+                                            "aria-label": format!("{} {}", t("models.reasoning_level"), idx + 1),
+                                            "data-role": "reasoning-level-select",
+                                            onchange: {
+                                                let id = model.id.clone();
+                                                let opts = options.clone();
+                                                move |e| {
+                                                    let mut next = opts.clone();
+                                                    if let Some(item) = next.reasoning_levels.get_mut(idx) {
+                                                        item.level = e.value();
+                                                    }
+                                                    update_opts(on_action, &id, next);
+                                                }
+                                            },
+                                            for lv in REASONING_LEVELS {
+                                                option { key: "{lv}", value: "{lv}", selected: row.level == lv, "{lv}" }
+                                            }
+                                        }
+                                        input {
+                                            class: "min-w-0 flex-1 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-1.5 text-sm text-[var(--text)]",
+                                            r#type: "text",
+                                            "aria-label": format!("{} {}", t("models.reasoning_api_value"), idx + 1),
+                                            "data-role": "reasoning-api-input",
+                                            value: "{row.api_value}",
+                                            oninput: {
+                                                let id = model.id.clone();
+                                                let opts = options.clone();
+                                                move |e| {
+                                                    let mut next = opts.clone();
+                                                    if let Some(item) = next.reasoning_levels.get_mut(idx) {
+                                                        item.api_value = e.value();
+                                                    }
+                                                    update_opts(on_action, &id, next);
+                                                }
+                                            },
+                                        }
+                                        button {
+                                            class: ICON_BUTTON,
+                                            r#type: "button",
+                                            "aria-label": format!("{} {}", t("models.remove_level"), idx + 1),
+                                            title: t("models.remove_level"),
+                                            "data-role": "reasoning-remove",
+                                            onclick: {
+                                                let id = model.id.clone();
+                                                let opts = options.clone();
+                                                move |_| {
+                                                    let mut next = opts.clone();
+                                                    if idx < next.reasoning_levels.len() {
+                                                        next.reasoning_levels.remove(idx);
+                                                        update_opts(on_action, &id, next);
+                                                    }
+                                                }
+                                            },
+                                            {trash_icon()}
+                                        }
+                                    }
+                                }
+                                button {
+                                    class: "self-start rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1 text-xs hover:bg-[var(--hover-bg)]",
+                                    r#type: "button",
+                                    "data-role": "reasoning-add",
+                                    onclick: {
+                                        let id = model.id.clone();
+                                        let opts = options.clone();
+                                        move |_| {
+                                            let mut next = opts.clone();
+                                            let pick = REASONING_LEVELS
+                                                .iter()
+                                                .find(|l| !next.reasoning_levels.iter().any(|r| r.level == **l))
+                                                .copied()
+                                                .unwrap_or("medium");
+                                            next.reasoning_levels.push(ReasoningLevel {
+                                                level: pick.to_owned(),
+                                                api_value: pick.to_owned(),
+                                            });
+                                            update_opts(on_action, &id, next);
+                                        }
+                                    },
+                                    "+ {t(\"models.add_level\")}"
+                                }
+                            }
+                        }
+                    }
+
+                    // Pricing & parallelism
+                    div { class: "grid gap-3 border-t border-[var(--border-c)] pt-2 sm:grid-cols-3",
+                        label { class: "flex flex-col gap-1 text-xs",
+                            span { class: "text-[var(--text-muted)]", {t("models.price_in")} }
+                            input {
+                                class: "w-full rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-1.5 text-sm text-[var(--text)]",
+                                r#type: "number",
+                                step: "any",
+                                min: "0",
+                                "data-role": "model-price-in",
+                                value: "{model.price_in}",
+                                onchange: {
+                                    let m = model.clone();
+                                    move |e| {
+                                        if let Ok(v) = e.value().trim().parse::<f64>() {
+                                            let mut next = m.clone();
+                                            next.price_in = v;
+                                            update_def(on_action, next);
+                                        }
+                                    }
+                                },
+                            }
+                        }
+                        label { class: "flex flex-col gap-1 text-xs",
+                            span { class: "text-[var(--text-muted)]", {t("models.price_out")} }
+                            input {
+                                class: "w-full rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-1.5 text-sm text-[var(--text)]",
+                                r#type: "number",
+                                step: "any",
+                                min: "0",
+                                "data-role": "model-price-out",
+                                value: "{model.price_out}",
+                                onchange: {
+                                    let m = model.clone();
+                                    move |e| {
+                                        if let Ok(v) = e.value().trim().parse::<f64>() {
+                                            let mut next = m.clone();
+                                            next.price_out = v;
+                                            update_def(on_action, next);
+                                        }
+                                    }
+                                },
+                            }
+                        }
+                        label { class: "flex flex-col gap-1 text-xs",
+                            span { class: "text-[var(--text-muted)]", {t("models.max_parallel")} }
+                            input {
+                                class: "w-full rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-1.5 text-sm text-[var(--text)]",
+                                r#type: "number",
+                                min: "1",
+                                "data-role": "model-parallel",
+                                value: "{model.max_parallel}",
+                                onchange: {
+                                    let m = model.clone();
+                                    move |e| {
+                                        if let Ok(v) = e.value().trim().parse::<u32>() {
+                                            let mut next = m.clone();
+                                            next.max_parallel = v.max(1);
+                                            update_def(on_action, next);
+                                        }
+                                    }
+                                },
+                            }
+                        }
                     }
                 }
-                div { class: "flex flex-wrap gap-2",
-                    if is_saved {
-                        button { class: BUTTON, r#type: "button", disabled: testing, "data-role": "model-test",
-                            "aria-label": format!("{} {name}", t("models.test")),
-                            onclick: move |_| on_action.call(ModelAction::Test(id_test.clone())), {t("models.test")} }
+            } else {
+                // Collapsed summary row
+                div { class: "flex flex-wrap items-center justify-between gap-2",
+                    div { class: "min-w-0",
+                        div { class: "flex flex-wrap items-center gap-2",
+                            span { class: "font-semibold text-[var(--text)]", "data-role": "model-name", {model.name.as_str()} }
+                            span { class: "rounded border border-[var(--border-c)] px-1.5 py-0.5 font-mono text-xs text-[var(--text-muted)]", {model.model_id.as_str()} }
+                            if options.input_image {
+                                span { class: "rounded border border-[var(--border-c)] px-1.5 py-0.5 text-xs text-[var(--text-muted)]", {t("models.input_image")} }
+                            }
+                            if options.reasoning_enabled {
+                                span { class: "rounded border border-[var(--border-c)] px-1.5 py-0.5 text-xs text-[var(--text-muted)]", {t("models.reasoning_levels")} }
+                            }
+                        }
+                        p { class: "mt-1 text-xs text-[var(--text-muted)]",
+                            {format!("{ctx_text} · ${} / ${} · {} · {} {}", model.price_in, model.price_out, key_label, model.max_parallel, t("models.parallel"))}
+                        }
                     }
-                    button { class: BUTTON, r#type: "button", "data-role": "model-edit",
-                        "aria-expanded": "{editing}",
-                        "aria-label": format!("{} {name}", t("models.edit")),
-                        onclick: move |_| on_action.call(ModelAction::Edit(id_edit.clone())),
-                        if editing { {t("models.done")} } else { {t("models.edit")} } }
-                    button { class: BUTTON, r#type: "button", "data-role": "model-remove",
-                        "aria-label": format!("{} {name}", t("models.remove")),
-                        onclick: move |_| on_action.call(ModelAction::AskRemove(id_remove.clone())), {t("models.remove")} }
+                    div { class: "flex flex-wrap items-center gap-1.5",
+                        if is_saved {
+                            button { class: BUTTON, r#type: "button", disabled: testing, "data-role": "model-test",
+                                "aria-label": format!("{} {name}", t("models.test")),
+                                onclick: move |_| on_action.call(ModelAction::Test(id_test.clone())), {t("models.test")} }
+                        }
+                        button {
+                            class: ICON_BUTTON,
+                            r#type: "button",
+                            "data-role": "model-edit",
+                            "aria-expanded": "false",
+                            "aria-label": format!("{} {name}", t("models.edit")),
+                            title: t("models.edit"),
+                            onclick: move |_| on_action.call(ModelAction::Edit(id_edit.clone())),
+                            {chevron(false)}
+                        }
+                        button {
+                            class: ICON_BUTTON,
+                            r#type: "button",
+                            "data-role": "model-remove",
+                            "aria-label": format!("{} {name}", t("models.remove")),
+                            title: t("models.remove"),
+                            onclick: move |_| on_action.call(ModelAction::AskRemove(id_remove.clone())),
+                            {trash_icon()}
+                        }
+                    }
                 }
             }
             if testing {
                 p { class: "mt-2 text-xs", role: "status", "data-role": "model-result", {t("models.testing")} }
             } else if let Some(r) = result {
                 p { class: "mt-2 text-xs", role: "status", "data-role": "model-result", "data-result": result_kind(&r), {result_text(&r)} }
-            }
-            if editing {
-                div { class: "mt-3 border-t border-[var(--border-c)] pt-3", "data-role": "model-edit-form",
-                    ConfigForm {
-                        block_id: model.id.clone(),
-                        fields: form_fields,
-                        config: to_value(&model),
-                        on_config: move |(_, v): (String, Value)| on_action.call(ModelAction::Update(v)),
-                    }
-                }
             }
         }
     }
@@ -1726,7 +2325,7 @@ mod tests {
             key_env: key_env.to_owned(),
             price_in: 1.0,
             price_out: 2.0,
-            context_tokens: 1000,
+            context_tokens: 128_000,
             max_parallel: 1,
         }
     }
@@ -1792,6 +2391,17 @@ mod tests {
     }
 
     #[test]
+    fn token_formatting_and_parsing_round_trips() {
+        assert_eq!(format_tokens(1_000_000), "1M");
+        assert_eq!(format_tokens(128_000), "128K");
+        assert_eq!(format_tokens(8_192), "8192");
+        assert_eq!(parse_tokens("1M"), Some(1_000_000));
+        assert_eq!(parse_tokens("128k"), Some(128_000));
+        assert_eq!(parse_tokens("8,192"), Some(8_192));
+        assert_eq!(parse_tokens("0"), None);
+    }
+
+    #[test]
     fn provider_catalog_fills_defaults_and_detects_env() {
         let mut f = fixture();
         f.ctl
@@ -1825,6 +2435,43 @@ mod tests {
         let h = html(&ctl.view);
         assert!(h.contains("data-role=\"fetched-pick\""));
         assert!(!h.contains(KEY));
+    }
+
+    #[test]
+    fn expanded_model_saves_output_tokens_input_types_reasoning_and_retry_policy() {
+        let mut f = fixture();
+        f.ctl.act(ModelAction::Edit("m1".to_owned()));
+        let mut opts = f.ctl.view.options_of("m1");
+        opts.max_output_tokens = Some(64_000);
+        opts.input_image = true;
+        opts.reasoning_enabled = true;
+        f.ctl
+            .act(ModelAction::SetModelOptions("m1".to_owned(), opts));
+        f.ctl
+            .act(ModelAction::SetRetryPolicy(RetryPolicy::AllErrors));
+        assert!(f.ctl.view.dirty());
+        let h = html(&f.ctl.view);
+        for role in [
+            "model-id-input",
+            "model-name-input",
+            "model-context",
+            "model-max-output",
+            "model-input-text",
+            "model-input-image",
+            "reasoning-toggle",
+            "reasoning-table",
+            "reasoning-add",
+        ] {
+            assert!(h.contains(&format!("data-role=\"{role}\"")), "{role}");
+        }
+        f.ctl.act(ModelAction::Apply);
+        assert!(f.ctl.view.error.is_none());
+        let saved = f.ctl.models.load_options();
+        let m1 = saved.get("m1").unwrap();
+        assert_eq!(m1.max_output_tokens, Some(64_000));
+        assert!(m1.input_image);
+        assert!(m1.reasoning_enabled);
+        assert_eq!(m1.retry_policy, RetryPolicy::AllErrors);
     }
 
     #[test]
@@ -1915,6 +2562,10 @@ mod tests {
         f.ctl.act(ModelAction::ToggleAdd);
         f.ctl.act(ModelAction::ToggleAdvanced);
         f.ctl.act(ModelAction::Edit("m1".to_owned()));
+        let mut opts = f.ctl.view.options_of("m1");
+        opts.reasoning_enabled = true;
+        f.ctl
+            .act(ModelAction::SetModelOptions("m1".to_owned(), opts));
         f.ctl.act(ModelAction::AskRemove("m1".to_owned()));
         f.ctl.act(ModelAction::AskReveal("m1".to_owned()));
         f.ctl.act(ModelAction::AskDeleteKey("m1".to_owned()));

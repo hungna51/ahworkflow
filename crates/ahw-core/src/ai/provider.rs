@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::ai::models::{ModelDef, ModelKind};
+use crate::ai::models::{ModelDef, ModelKind, ModelOptions, RetryPolicy};
 use crate::secrets::{Secret, resolve_key};
 
 /// Longest single wait on a `Retry-After` (plan.md §9).
@@ -154,6 +154,7 @@ pub struct OpenAi {
     model_id: String,
     url: String,
     key: Option<String>,
+    options: ModelOptions,
 }
 
 fn endpoint_url(endpoint: &str, suffix: &str) -> String {
@@ -177,7 +178,14 @@ impl OpenAi {
             model_id: def.model_id.clone(),
             url: endpoint_url(&def.endpoint, "/chat/completions"),
             key: key.map(|k| k.expose().to_owned()),
+            options: ModelOptions::default(),
         }
+    }
+
+    /// Applies extended model options (max output tokens, reasoning level, retry policy).
+    pub fn with_options(mut self, options: ModelOptions) -> Self {
+        self.options = options;
+        self
     }
 
     fn body(&self, req: &Request) -> Value {
@@ -205,6 +213,18 @@ impl OpenAi {
             }
         }));
         let mut body = json!({ "model": self.model_id, "messages": messages });
+        if let Some(max_out) = self.options.max_output_tokens {
+            body["max_tokens"] = json!(max_out);
+        }
+        if self.options.reasoning_enabled
+            && let Some(first) = self
+                .options
+                .reasoning_levels
+                .iter()
+                .find(|l| !l.api_value.trim().is_empty())
+        {
+            body["reasoning_effort"] = json!(first.api_value.trim());
+        }
         if !req.tools.is_empty() {
             body["tools"] = req
                 .tools
@@ -225,9 +245,15 @@ impl Provider for OpenAi {
         let headers: Vec<(&str, &str)> =
             auth.iter().map(|a| ("authorization", a.as_str())).collect();
         let key = self.key.as_deref().unwrap_or_default();
-        send(&self.url, &headers, &self.body(req), req.timeout)
-            .and_then(|text| parse(&text))
-            .map_err(|e| e.redact(key))
+        send_with_policy(
+            &self.url,
+            &headers,
+            &self.body(req),
+            req.timeout,
+            self.options.retry_policy,
+        )
+        .and_then(|text| parse(&text))
+        .map_err(|e| e.redact(key))
     }
 }
 
@@ -237,6 +263,7 @@ pub struct Anthropic {
     model_id: String,
     url: String,
     key: String,
+    options: ModelOptions,
 }
 
 impl Anthropic {
@@ -255,7 +282,14 @@ impl Anthropic {
             model_id: def.model_id.clone(),
             url: endpoint_url(&def.endpoint, "/v1/messages"),
             key: key.expose().to_owned(),
+            options: ModelOptions::default(),
         })
+    }
+
+    /// Applies extended model options (max output tokens, retry policy).
+    pub fn with_options(mut self, options: ModelOptions) -> Self {
+        self.options = options;
+        self
     }
 
     fn body(&self, req: &Request) -> Value {
@@ -286,7 +320,12 @@ impl Anthropic {
                 }
             }
         }
-        let mut body = json!({ "model": self.model_id, "max_tokens": ANTHROPIC_MAX_TOKENS, "messages": messages });
+        let max_tokens = self
+            .options
+            .max_output_tokens
+            .unwrap_or(ANTHROPIC_MAX_TOKENS);
+        let mut body =
+            json!({ "model": self.model_id, "max_tokens": max_tokens, "messages": messages });
         if !req.system.is_empty() {
             body["system"] = json!(req.system);
         }
@@ -307,9 +346,15 @@ impl Provider for Anthropic {
             ("x-api-key", self.key.as_str()),
             ("anthropic-version", ANTHROPIC_VERSION),
         ];
-        send(&self.url, &headers, &self.body(req), req.timeout)
-            .and_then(|text| parse_anthropic(&text))
-            .map_err(|e| e.redact(&self.key))
+        send_with_policy(
+            &self.url,
+            &headers,
+            &self.body(req),
+            req.timeout,
+            self.options.retry_policy,
+        )
+        .and_then(|text| parse_anthropic(&text))
+        .map_err(|e| e.redact(&self.key))
     }
 }
 
@@ -418,33 +463,64 @@ fn split_command(line: &str) -> Vec<String> {
     out
 }
 
-/// POST `body`, waiting on 429 `Retry-After` inside the same attempt; returns the
-/// 2xx body.
-fn send(
+/// POST `body`, waiting on 429 `Retry-After` (or configured `policy`) inside the same
+/// attempt; returns the 2xx body.
+fn send_with_policy(
     url: &str,
     headers: &[(&str, &str)],
     body: &Value,
     timeout: Duration,
+    policy: RetryPolicy,
 ) -> Result<String, ProviderError> {
     let body = body.to_string();
     let deadline = Instant::now() + timeout;
+    let mut attempt: u32 = 0;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(ProviderError::Timeout);
         }
-        let (status, retry_after, text) = post(url, headers, &body, left)?;
-        match status {
-            200..=299 => return Ok(text),
-            // A 429 waits inside the same attempt; no Retry-After, or one past the
-            // deadline, falls through to the block's retry.
-            429 => match retry_after {
-                Some(wait) if Instant::now() + wait.min(MAX_RETRY_AFTER) < deadline => {
-                    std::thread::sleep(wait.min(MAX_RETRY_AFTER));
+        attempt += 1;
+        let retry_backoff = Duration::from_secs(1);
+        match post(url, headers, &body, left) {
+            Ok((status, retry_after, text)) => match status {
+                200..=299 => return Ok(text),
+                429 => match retry_after {
+                    Some(wait) if Instant::now() + wait.min(MAX_RETRY_AFTER) < deadline => {
+                        std::thread::sleep(wait.min(MAX_RETRY_AFTER));
+                    }
+                    None if policy != RetryPolicy::Default
+                        && attempt < 3
+                        && Instant::now() + retry_backoff < deadline =>
+                    {
+                        std::thread::sleep(retry_backoff);
+                    }
+                    _ => return Err(status_error(status, &text)),
+                },
+                500 | 502 | 503 | 529
+                    if policy != RetryPolicy::Default
+                        && attempt < 3
+                        && Instant::now() + retry_backoff < deadline =>
+                {
+                    std::thread::sleep(retry_backoff);
+                }
+                _ if policy == RetryPolicy::AllErrors
+                    && attempt < 3
+                    && Instant::now() + retry_backoff < deadline =>
+                {
+                    std::thread::sleep(retry_backoff);
                 }
                 _ => return Err(status_error(status, &text)),
             },
-            _ => return Err(status_error(status, &text)),
+            Err(e)
+                if policy != RetryPolicy::Default
+                    && attempt < 3
+                    && Instant::now() + retry_backoff < deadline =>
+            {
+                let _ = e;
+                std::thread::sleep(retry_backoff);
+            }
+            Err(e) => return Err(e),
         }
     }
 }
