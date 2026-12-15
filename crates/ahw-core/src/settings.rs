@@ -205,6 +205,58 @@ pub fn save_view(workflow_dir: &Path, view: &View) -> io::Result<()> {
     write_atomic(&path, &serde_json::to_vec_pretty(view)?)
 }
 
+/// A file the app-wide Files dock knows: the root folder it was opened from and its path under it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileRef {
+    pub root: PathBuf,
+    pub rel: PathBuf,
+}
+
+/// Files of [`FilesDockState::recent`] that are kept.
+pub const RECENT_FILES: usize = 20;
+
+/// What the app-wide Files dock remembers (G6b), in `files-dock.json` of the data folder. Its own
+/// file, so a broken one never takes `settings.json` with it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FilesDockState {
+    pub open: bool,
+    /// The file tabs, in order.
+    pub tabs: Vec<FileRef>,
+    /// The chosen file tab; `None` is the Files tab.
+    pub active: Option<usize>,
+    /// Tree and content side by side.
+    pub split: bool,
+    /// The folders the user added as roots.
+    pub roots: Vec<PathBuf>,
+    /// The chosen root when it is one of `roots`; `None` is the data folder.
+    pub root: Option<PathBuf>,
+    /// Files opened lately, newest first, at most [`RECENT_FILES`].
+    pub recent: Vec<FileRef>,
+}
+
+/// Reads `path`; a missing file gives a closed dock with nothing in it.
+pub fn load_files_dock(path: &Path) -> Result<FilesDockState, SettingsError> {
+    read_json(path)
+}
+
+/// As [`load_files_dock`], but a file that cannot be read never stops the app: the dock starts
+/// from the defaults and the error comes back for the log.
+pub fn load_files_dock_or_default(path: &Path) -> (FilesDockState, Option<SettingsError>) {
+    match load_files_dock(path) {
+        Ok(state) => (state, None),
+        Err(e) => (FilesDockState::default(), Some(e)),
+    }
+}
+
+pub fn save_files_dock(path: &Path, state: &FilesDockState) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    write_atomic(path, &serde_json::to_vec_pretty(state)?)
+}
+
 /// Panels a workflow's canvas hides, in `state/panels.json`, beside the view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
