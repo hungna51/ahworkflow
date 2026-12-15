@@ -76,7 +76,7 @@ pub(crate) fn run_process_with(
     input: &RunInput,
     settings: &ProcessEnv,
 ) -> Result<Map<String, Value>, String> {
-    run_process_keys(input, settings, &[])
+    run_process_keys(input, settings, &[], false)
 }
 
 /// [`run_process_with`] for a plugin block that declares config: the values of `keys`
@@ -86,6 +86,7 @@ fn run_process_keys(
     input: &RunInput,
     settings: &ProcessEnv,
     keys: &[String],
+    may_wait: bool,
 ) -> Result<Map<String, Value>, String> {
     let command: Vec<&str> = match input.config.get("command") {
         Some(Value::String(s)) => vec![s.as_str()],
@@ -165,7 +166,17 @@ fn run_process_keys(
     if outcome == "ok" && result.is_err() {
         outcome = "bad_output";
     }
+    // A block of a listening plugin asks to wait with exit code 75 and `{ "wait", "reason" }`
+    // on stdout (G7 item 18); anything else about that exit is an ordinary failure.
+    let wait = (may_wait && exit_code == Some(WAIT_EXIT))
+        .then(|| serde_json::from_str::<Value>(&stdout).ok())
+        .flatten()
+        .filter(|ask| ask["wait"].as_str().is_some_and(|k| !k.is_empty()));
+    if wait.is_some() {
+        outcome = "wait";
+    }
     let report = RunReport {
+        wait: wait.as_ref(),
         command: &command,
         exit_code,
         duration_ms: started.elapsed().as_millis() as u64,
@@ -209,6 +220,9 @@ pub(crate) fn run_child<K: AsRef<OsStr>, V: AsRef<OsStr>>(
     Ok((status, join(stdout), join(stderr)))
 }
 
+/// Exit code by which a block of a listening plugin asks to wait (`EX_TEMPFAIL`).
+const WAIT_EXIT: i32 = 75;
+
 /// File the engine reads after a run to log it; one attempt, overwritten.
 pub const REPORT_FILE: &str = "run.json";
 /// Per stream, the most that goes into the job log; the full text is in `run.log`.
@@ -222,6 +236,8 @@ struct RunReport<'a> {
     outcome: &'a str,
     stdout: &'a str,
     stderr: &'a str,
+    /// The block asked to wait: its `{ "wait", "reason" }`.
+    wait: Option<&'a Value>,
 }
 
 impl RunReport<'_> {
@@ -251,6 +267,7 @@ impl RunReport<'_> {
             "command": self.command, "exit_code": self.exit_code,
             "duration_ms": self.duration_ms, "outcome": self.outcome,
             "stdout": stdout, "stderr": stderr, "truncated": cut_out || cut_err,
+            "wait": self.wait,
         });
         let _ = fs::write(workspace.join(REPORT_FILE), json.to_string());
     }
@@ -828,7 +845,7 @@ pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError
                         Some(env) => env.resolve()?,
                         None => ProcessEnv::default(),
                     };
-                    run_process_keys(input, &settings, &keys)
+                    run_process_keys(input, &settings, &keys, listens)
                 })
             };
             let ty = registry::register(

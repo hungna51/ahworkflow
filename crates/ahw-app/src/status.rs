@@ -190,6 +190,10 @@ fn event_text(kind: &EventKind) -> String {
             format!("{} {tool}: {summary}", t("status.ev_ai_tool_result"))
         }
         EventKind::AiFinal { steps } => format!("{} {steps} lượt", t("status.ev_ai_final")),
+        EventKind::AwaitingPlugin { reason } => {
+            format!("{} {reason}", t("status.ev_awaiting_plugin"))
+        }
+        EventKind::Resumed { .. } => t("status.ev_resumed").to_owned(),
         EventKind::ListenerExited { plugin, error } => {
             format!("{} {plugin}: {error}", t("status.ev_listener_exited"))
         }
