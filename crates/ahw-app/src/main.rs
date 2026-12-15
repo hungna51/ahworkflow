@@ -1,3 +1,6 @@
+// Bản release không mở cửa sổ console; bản debug giữ console để thấy eprintln!.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 #[cfg(test)]
 mod a11y;
 mod accent_picker;
