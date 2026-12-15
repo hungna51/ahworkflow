@@ -13,8 +13,9 @@ mod canvas;
 mod config_form;
 mod dialogs;
 mod display;
-mod dock;
 mod files_dock;
+mod files_menu;
+mod files_model;
 mod inspector;
 mod instance;
 mod job_view;
@@ -32,9 +33,12 @@ mod status;
 mod storage_page;
 mod strings;
 mod tabs;
+mod tray;
+mod update;
 mod window;
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -43,7 +47,11 @@ use ahw_core::host::Shutdown;
 use ahw_core::plugins::{PluginManager, Status as PluginStatus};
 use ahw_core::settings::{Settings, SettingsStore};
 use dioxus::desktop::tao::event::Event;
-use dioxus::desktop::{Config, WindowCloseBehaviour, WindowEvent, use_wry_event_handler};
+use dioxus::desktop::trayicon::menu as tray_menu;
+use dioxus::desktop::{
+    Config, WindowCloseBehaviour, WindowEvent, use_muda_event_handler, use_tray_icon_event_handler,
+    use_tray_menu_event_handler, use_wry_event_handler,
+};
 use dioxus::prelude::*;
 use tokio::sync::Notify;
 
@@ -59,13 +67,14 @@ pub const APP_CSS: &str = include_str!("../assets/app.css");
 
 /// Forwards Ctrl key presses and Esc from anywhere in the page, focused element or not, with
 /// whether a pointer button is held (a block or palette drag is under way) and whether an
-/// `aria-modal="true"` card/dialog was open when the key fired.
+/// inner `aria-modal="true"` card/dialog (other than the Settings modal itself) was open when
+/// the key fired.
 const KEYS_JS: &str = r#"let held = false;
 for (const [name, on] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false], ['blur', false]])
   window.addEventListener(name, () => { held = on; }, true);
 window.addEventListener('keydown', e => {
   if (e.ctrlKey || e.key === 'Escape') {
-    const modal = Boolean(document.querySelector('[aria-modal="true"]'));
+    const modal = Boolean(document.querySelector('[aria-modal="true"]:not([data-role="settings-dialog"])'));
     dioxus.send([e.key, e.ctrlKey, held, modal]);
   }
 });"#;
@@ -78,15 +87,15 @@ fn handle_key(
     modal_dom: bool,
     dialog_open: bool,
     modals: &OpenModals,
-    mut view: Signal<View>,
+    mut settings_open: Signal<bool>,
     escapes: EscapePress,
     modal_escapes: ModalEscape,
 ) {
     let card_open = modals.is_open();
     let busy = held || modal_dom || dialog_open || card_open;
-    let next = view.peek().on_key(key, ctrl, busy);
-    if next != *view.peek() {
-        view.set(next);
+    let next = state::settings_on_key(*settings_open.peek(), key, ctrl, busy);
+    if next != *settings_open.peek() {
+        settings_open.set(next);
     }
     // The drawer and the bell list close on Esc as well, unless a drag or modal dialog has it.
     if key == "Escape" {
@@ -195,10 +204,16 @@ fn main() {
         .launch(app);
 }
 
-/// Opens `dir` as a tab and shows the workflow page, so a tab opened from the left bar,
-/// the bell, create or import is never hidden behind Settings.
-fn show_tab(mut tabs: Signal<Tabs>, mut view: Signal<View>, dir: PathBuf) {
+/// Opens `dir` as a tab, closes Settings if open, and shows the workflow page, so a tab opened
+/// from the left bar, the bell, create or import is never hidden behind Settings or a plugin tab.
+fn show_tab(
+    mut tabs: Signal<Tabs>,
+    mut view: Signal<View>,
+    mut settings_open: Signal<bool>,
+    dir: PathBuf,
+) {
     tabs.write().open(dir);
+    settings_open.set(false);
     view.set(View::Workflow);
 }
 
@@ -218,44 +233,106 @@ fn app() -> Element {
         remember(&store, |s| s.open_tabs = open);
     });
     let hosts = use_context_provider(run::Hosts::default);
-    let mut closing = use_signal(|| false);
+    let closing = use_signal(|| false);
+    let mut quit_ask = use_signal(|| false);
     let main_window = dioxus::desktop::window();
-    // Closing hides the window unless the handler below lets it close (V38).
+    // The window's X (and Alt+F4) only hide it: the app keeps running in the system tray and
+    // only "Thoát" in the tray menu quits it (tray.rs).
     use_hook(|| main_window.set_close_behavior(WindowCloseBehaviour::WindowHides));
+    use_hook(tray::install);
+    // Quits now: stops the running workflows (up to 5 s, V38), then closes the window for good.
+    let quit_now = Rc::new({
+        let main_window = main_window.clone();
+        let hosts = hosts.clone();
+        let store = settings.clone();
+        move || {
+            let mut closing = closing;
+            if closing() {
+                return;
+            }
+            if let Some(at) = window::current(&main_window) {
+                remember(&store, |s| s.window = Some(at));
+            }
+            let Some(stops) = Shutdown::begin(&hosts.all()) else {
+                main_window.set_close_behavior(WindowCloseBehaviour::WindowCloses);
+                main_window.close();
+                return;
+            };
+            closing.set(true);
+            let main = main_window.clone();
+            spawn(async move {
+                main.set_visible(true);
+                let since = Instant::now();
+                while !stops.may_exit(since.elapsed()) {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                main.set_close_behavior(WindowCloseBehaviour::WindowCloses);
+                main.close();
+            });
+        }
+    });
+    // "Thoát": quits at once when idle, asks first when a workflow runs.
+    let quit_request = {
+        let main_window = main_window.clone();
+        let hosts = hosts.clone();
+        let quit_now = quit_now.clone();
+        move || {
+            let mut quit_ask = quit_ask;
+            if Shutdown::any_busy(&hosts.all()) {
+                main_window.set_visible(true);
+                main_window.set_minimized(false);
+                main_window.set_focus();
+                quit_ask.set(true);
+            } else {
+                quit_now();
+            }
+        }
+    };
+    let show_window = {
+        let main_window = main_window.clone();
+        move || {
+            main_window.set_visible(true);
+            main_window.set_minimized(false);
+            main_window.set_focus();
+        }
+    };
+    // Which of the two menu hooks gets a tray menu click depends on who set the one global
+    // menu handler last (dioxus sets both), so the same handler is registered on both.
+    let on_menu = Rc::new({
+        let (quit_request, show_window) = (quit_request.clone(), show_window.clone());
+        move |event: &tray_menu::MenuEvent| match tray::menu_action(event) {
+            Some(tray::Action::Open) => show_window(),
+            Some(tray::Action::Quit) => quit_request(),
+            None => {}
+        }
+    });
+    {
+        let on_menu = on_menu.clone();
+        use_tray_menu_event_handler(move |event| on_menu(event));
+    }
+    use_muda_event_handler(move |event| on_menu(event));
+    {
+        let show_window = show_window.clone();
+        use_tray_icon_event_handler(move |event| {
+            if tray::icon_action(event) == Some(tray::Action::Open) {
+                show_window();
+            }
+        });
+    }
+    // The window position is saved when it is closed to the tray, so a restart finds it there.
     let store = settings.clone();
+    let saved_window = main_window.clone();
     use_wry_event_handler(move |event, _| {
-        let Event::WindowEvent {
+        if let Event::WindowEvent {
             event: WindowEvent::CloseRequested,
             window_id,
             ..
         } = event
-        else {
-            return;
-        };
-        if *window_id != main_window.id() || closing() {
-            return;
-        }
-        if let Some(at) = window::current(&main_window) {
+            && *window_id == saved_window.id()
+            && let Some(at) = window::current(&saved_window)
+        {
             remember(&store, |s| s.window = Some(at));
         }
-        let Some(stops) = Shutdown::begin(&hosts.all()) else {
-            // Runs before dioxus handles the request, so the window closes now (V38-02).
-            main_window.set_close_behavior(WindowCloseBehaviour::WindowCloses);
-            return;
-        };
-        closing.set(true);
-        let main = main_window.clone();
-        spawn(async move {
-            // shortcut: dioxus hides the window before this runs, so it flashes once; dioxus
-            // 0.7 has no way to refuse a close request.
-            main.set_visible(true);
-            let since = Instant::now();
-            while !stops.may_exit(since.elapsed()) {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            main.set_close_behavior(WindowCloseBehaviour::WindowCloses);
-            main.close();
-        });
     });
     let mut dialog = use_signal(|| None::<Dialog>);
     let mut dialog_error = use_signal(|| None::<String>);
@@ -276,6 +353,98 @@ fn app() -> Element {
         b.remind_waiting(&waiting);
         b
     });
+    // Updates (G6): look once when the app opens; the page's buttons drive the rest.
+    let updater = use_hook(|| {
+        Arc::new(std::sync::Mutex::new(update::Updater::new(
+            update::Config::from_build(),
+        )))
+    });
+    let mut update_view =
+        use_context_provider(|| update::UpdateCtx(Signal::new(update::UpdateView::default()))).0;
+    let mut update_ask = use_context_provider(|| update::UpdateAsk(Signal::new(false))).0;
+    let mut run_update = {
+        let (updater, store) = (updater.clone(), settings.clone());
+        move |op: update::Op| {
+            let (updater, store) = (updater.clone(), store.clone());
+            if op == update::Op::Download {
+                let mut v = update_view();
+                v.downloading = true;
+                update_view.set(v);
+            }
+            spawn(async move {
+                let done = tokio::task::spawn_blocking(move || {
+                    let mut s = store.get();
+                    let mut u = updater
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    match op {
+                        update::Op::Start => u.on_start(&mut s),
+                        update::Op::Check => u.check_now(&mut s),
+                        update::Op::Download => u.download_blocking(),
+                    }
+                    let ready = matches!(u.state(), update::State::Ready(_));
+                    let out = (u.view(), u.take_notices(), ready, s);
+                    drop(u);
+                    if let Err(e) = store.save(out.3.clone()) {
+                        eprintln!("settings: {e}");
+                    }
+                    out
+                })
+                .await;
+                let Ok((view, notices, ready, _)) = done else {
+                    return;
+                };
+                update_view.set(view);
+                if op == update::Op::Download && ready {
+                    update_ask.set(true);
+                }
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+                for n in notices {
+                    let text = match n {
+                        update::Notice::NewVersion(v) => {
+                            strings::t("update.available").replace("{version}", &v)
+                        }
+                        update::Notice::Updated(v) => {
+                            strings::t("update.updated").replace("{version}", &v)
+                        }
+                    };
+                    bell.write().push(Row::info(text, now));
+                }
+            });
+        }
+    };
+    {
+        let cancel_updater = updater.clone();
+        let (updater, hosts, quit_now) = (updater.clone(), hosts.clone(), quit_now.clone());
+        let confirm = move |()| {
+            let outcome = updater
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .install(&update::AppHost(hosts.clone()), &update::SpawnRunner, false);
+            match outcome {
+                // A workflow is running: the window's own "Dừng và thoát" question comes first.
+                update::Install::NeedsStop => quit_ask.set(true),
+                update::Install::Launched => quit_now(),
+                update::Install::NothingReady => update_ask.set(false),
+            }
+        };
+        let (mut run_check, mut run_download) = (run_update.clone(), run_update.clone());
+        use_context_provider(|| update::UpdateActions {
+            check: Callback::new(move |()| run_check(update::Op::Check)),
+            install: Callback::new(move |()| run_download(update::Op::Download)),
+            confirm: Callback::new(confirm),
+            cancel: Callback::new(move |()| {
+                cancel_updater
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .cancel_install();
+                update_ask.set(false);
+            }),
+        });
+    }
+    use_hook(move || run_update(update::Op::Start));
     let mut focus = use_context_provider(|| Focus(Signal::new(None))).0;
     // The canvases' editors, so the action log page can undo in their history (G5a T6).
     use_context_provider(actions_page::EditorSlots::default);
@@ -315,6 +484,39 @@ fn app() -> Element {
         }
     });
     let mut view = use_signal(View::default);
+    // The Files dock of the app (G6b): one for every page, kept in `files-dock.json`.
+    let files_path = data_dir().join("files-dock.json");
+    let mut files = use_context_provider({
+        let files_path = files_path.clone();
+        move || {
+            let (state, err) = ahw_core::settings::load_files_dock_or_default(&files_path);
+            if let Some(e) = err {
+                // shortcut: printed only, until the notification bell (V33) can show it.
+                eprintln!("files-dock.json: {e}");
+            }
+            files_dock::DockCtx(Signal::new(files_model::DockModel::new(
+                data_dir(),
+                state,
+                &files_dock::RealFs,
+            )))
+        }
+    })
+    .0;
+    let mut files_request = use_context_provider(|| files_dock::FilesRequest(Signal::new(None))).0;
+    let mut files_saved = use_signal(|| files.peek().to_state());
+    use_effect(move || {
+        let state = files.read().to_state();
+        if state != *files_saved.peek() {
+            if let Err(e) = ahw_core::settings::save_files_dock(&files_path, &state) {
+                // shortcut: printed only, until the notification bell (V33) can show it.
+                eprintln!("files-dock.json: {e}");
+            }
+            files_saved.set(state);
+        }
+    });
+    let mut settings_open = use_signal(|| false);
+    let settings_page = use_signal(|| settings::Page::Appearance);
+    let settings_plugin = use_signal(|| None::<String>);
     // The plugin tab shown while the view is Plugin (G5b P7).
     let mut plugin_tab = use_signal(|| None::<(String, String)>);
     // Read here, so the left bar and the tab draw again when a plugin is switched, added or removed.
@@ -329,6 +531,44 @@ fn app() -> Element {
     } else {
         view()
     };
+    // The workflow and plugin roots of the Files dock follow the page on screen.
+    {
+        let plugins = use_context::<Arc<PluginManager>>();
+        let plugin_on_screen = (shown_view == View::Plugin)
+            .then(|| plugin_now.clone())
+            .flatten()
+            .map(|(id, _)| (id.clone(), plugins.plugin_dir(&id)));
+        let workflow_on_screen = (shown_view == View::Workflow)
+            .then(|| {
+                tabs.read()
+                    .list(&entries.read())
+                    .into_iter()
+                    .find(|t| t.selected)
+                    .map(|t| (t.entry.name, t.entry.dir))
+            })
+            .flatten();
+        use_effect(use_reactive(
+            (&workflow_on_screen, &plugin_on_screen),
+            move |(workflow, plugin)| {
+                let same = {
+                    let m = files.peek();
+                    m.context() == (&workflow, &plugin)
+                };
+                if !same {
+                    files
+                        .write()
+                        .set_context(workflow, plugin, &files_dock::RealFs);
+                }
+            },
+        ));
+    }
+    // "Xem trong khung Files" of a module's status tab: the dock opens on that file or folder.
+    use_effect(move || {
+        if files_request.read().is_some() {
+            let mut request = files_request.take();
+            files_dock::answer(&mut request, &mut files.write(), &files_dock::RealFs);
+        }
+    });
     let escapes = use_context_provider(|| EscapePress(Signal::new(0)));
     let modals = use_context_provider(OpenModals::default);
     let modal_escapes = use_context_provider(|| ModalEscape(Signal::new(0)));
@@ -359,7 +599,7 @@ fn app() -> Element {
                     modal_dom,
                     dialog.peek().is_some(),
                     &modals,
-                    view,
+                    settings_open,
                     escapes,
                     modal_escapes,
                 );
@@ -404,7 +644,7 @@ fn app() -> Element {
             Ok(None) => {}
             Ok(Some(done)) => {
                 entries.set(load_catalog());
-                show_tab(tabs, view, done.dir);
+                show_tab(tabs, view, settings_open, done.dir);
                 notice.set(done.notice);
             }
             Err(e) => {
@@ -419,7 +659,7 @@ fn app() -> Element {
         match d.answer(ok, &workflows_dir(), &catalog::SystemTrash) {
             Ok(done) => {
                 match done {
-                    Some(Done::Created(dir)) => show_tab(tabs, view, dir),
+                    Some(Done::Created(dir)) => show_tab(tabs, view, settings_open, dir),
                     Some(Done::Deleted(dir)) => tabs.write().close(&dir),
                     Some(Done::Renamed) | None => {}
                 }
@@ -439,7 +679,7 @@ fn app() -> Element {
             bell: bell(),
             on_bell: move |i| {
                 if let Some((dir, block)) = bell.write().open(i) {
-                    show_tab(tabs, view, dir.clone());
+                    show_tab(tabs, view, settings_open, dir.clone());
                     focus.set(Some((dir, block)));
                 }
             },
@@ -468,12 +708,42 @@ fn app() -> Element {
             },
             collapsed: collapsed(),
             on_collapse: move |()| collapsed.set(!collapsed()),
+            settings_open: settings_open(),
+            on_settings: move |()| settings_open.set(true),
+            on_settings_close: move |()| settings_open.set(false),
             settings: rsx! {
-                settings::SettingsView { settings: look(), on_back: move |()| view.set(View::Workflow) }
+                settings::SettingsView {
+                    settings: look(),
+                    page: settings_page,
+                    plugin: settings_plugin,
+                    on_close: move |()| settings_open.set(false),
+                }
             },
+            files_open: files.read().shown,
+            on_files: move |()| {
+                let shown = files.peek().shown;
+                files.write().shown = !shown;
+            },
+            files_width: files.read().width,
+            files_max: files.read().maxed,
+            on_files_width: move |px: u32| files.write().set_width(px),
+            files: rsx! { files_dock::FilesDock {} },
             overlay: rsx! {
                 if closing() {
                     run::ClosingNotice {}
+                }
+                if quit_ask() && !closing() {
+                    tray::QuitBox {
+                        on_answer: {
+                            let quit_now = quit_now.clone();
+                            move |ok: bool| {
+                                quit_ask.set(false);
+                                if ok {
+                                    quit_now();
+                                }
+                            }
+                        },
+                    }
                 }
                 assistant::AssistantLayer {
                     workflow: tabs
@@ -483,7 +753,7 @@ fn app() -> Element {
                         .find(|t| t.selected)
                         .and_then(|t| t.entry.dir.file_name().map(|n| n.to_string_lossy().into_owned()))
                         .unwrap_or_default(),
-                    on_open: move |dir| show_tab(tabs, view, dir),
+                    on_open: move |dir| show_tab(tabs, view, settings_open, dir),
                 }
                 if let Some(d) = dialog() {
                     DialogBox {
@@ -535,16 +805,17 @@ mod tests {
     #[component]
     fn Probe() -> Element {
         let tabs = use_signal(Tabs::default);
-        let view = use_signal(|| View::Settings);
-        use_hook(|| show_tab(tabs, view, PathBuf::from("wf")));
-        rsx! { "{view():?} {tabs.read().folders().len()}" }
+        let view = use_signal(|| View::Plugin);
+        let settings_open = use_signal(|| true);
+        use_hook(|| show_tab(tabs, view, settings_open, PathBuf::from("wf")));
+        rsx! { "{view():?} {settings_open()} {tabs.read().folders().len()}" }
     }
 
     #[test]
     fn show_tab_leaves_settings_for_the_opened_workflow() {
         let mut dom = VirtualDom::new(Probe);
         dom.rebuild_in_place();
-        assert_eq!(dioxus_ssr::render(&dom), "Workflow 1");
+        assert_eq!(dioxus_ssr::render(&dom), "Workflow false 1");
     }
 
     /// T-12: the desktop window config disables the OS menu bar ("Window Edit Help").
@@ -563,7 +834,7 @@ mod tests {
 
         #[component]
         fn AppHarness() -> Element {
-            let _view = use_context_provider(|| Signal::new(View::Settings));
+            let _settings_open = use_context_provider(|| Signal::new(true));
             let _escapes = use_context_provider(|| EscapePress(Signal::new(0)));
             let _modals = use_context_provider(OpenModals::default);
             let _modal_escapes = use_context_provider(|| ModalEscape(Signal::new(0)));
@@ -590,9 +861,9 @@ mod tests {
         assert!(dioxus_ssr::render(&dom).contains("test-confirm"));
         assert!(dom.in_scope(ScopeId::APP, || consume_context::<OpenModals>().is_open()));
 
-        // First Esc closes the confirmation card while keeping View::Settings.
+        // First Esc closes the confirmation card while keeping Settings open.
         dom.in_scope(ScopeId::APP, || {
-            let view = consume_context::<Signal<View>>();
+            let settings_open = consume_context::<Signal<bool>>();
             let escapes = consume_context::<EscapePress>();
             let modals = consume_context::<OpenModals>();
             let modal_escapes = consume_context::<ModalEscape>();
@@ -603,7 +874,7 @@ mod tests {
                 false,
                 false,
                 &modals,
-                view,
+                settings_open,
                 escapes,
                 modal_escapes,
             );
@@ -613,18 +884,15 @@ mod tests {
         let h = dioxus_ssr::render(&dom);
         assert!(!h.contains("test-confirm"), "card gone after Esc: {h}");
         assert!(!dom.in_scope(ScopeId::APP, || consume_context::<OpenModals>().is_open()));
-        assert_eq!(
-            dom.in_scope(ScopeId::APP, || (consume_context::<Signal<View>>())()),
-            View::Settings
-        );
+        assert!(dom.in_scope(ScopeId::APP, || (consume_context::<Signal<bool>>())()));
         assert_eq!(
             dom.in_scope(ScopeId::APP, || (consume_context::<EscapePress>().0)()),
             0
         );
 
-        // Even if the card's own onkeydown closed it before keys.recv() ran, modal_dom keeps Settings.
+        // Even if the card's own onkeydown closed it before keys.recv() ran, modal_dom keeps Settings open.
         dom.in_scope(ScopeId::APP, || {
-            let view = consume_context::<Signal<View>>();
+            let settings_open = consume_context::<Signal<bool>>();
             let escapes = consume_context::<EscapePress>();
             let modals = consume_context::<OpenModals>();
             let modal_escapes = consume_context::<ModalEscape>();
@@ -635,19 +903,16 @@ mod tests {
                 true,
                 false,
                 &modals,
-                view,
+                settings_open,
                 escapes,
                 modal_escapes,
             );
         });
-        assert_eq!(
-            dom.in_scope(ScopeId::APP, || (consume_context::<Signal<View>>())()),
-            View::Settings
-        );
+        assert!(dom.in_scope(ScopeId::APP, || (consume_context::<Signal<bool>>())()));
 
-        // With no card open, Esc returns to Workflow as before.
+        // With no card open, Esc closes the Settings modal.
         dom.in_scope(ScopeId::APP, || {
-            let view = consume_context::<Signal<View>>();
+            let settings_open = consume_context::<Signal<bool>>();
             let escapes = consume_context::<EscapePress>();
             let modals = consume_context::<OpenModals>();
             let modal_escapes = consume_context::<ModalEscape>();
@@ -658,15 +923,12 @@ mod tests {
                 false,
                 false,
                 &modals,
-                view,
+                settings_open,
                 escapes,
                 modal_escapes,
             );
         });
-        assert_eq!(
-            dom.in_scope(ScopeId::APP, || (consume_context::<Signal<View>>())()),
-            View::Workflow
-        );
+        assert!(!dom.in_scope(ScopeId::APP, || (consume_context::<Signal<bool>>())()));
         assert_eq!(
             dom.in_scope(ScopeId::APP, || (consume_context::<EscapePress>().0)()),
             1

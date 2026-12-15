@@ -73,6 +73,12 @@ pub struct Settings {
     pub length_unit: LengthUnit,
     /// Finished jobs older than this many days may be cleaned; `None` keeps them forever.
     pub retention_days: Option<u32>,
+    /// Look for a new version when the app starts (G6).
+    pub auto_check_updates: bool,
+    /// Latest version already announced in the bell; it is not announced again.
+    pub last_notified_version: Option<String>,
+    /// Version that ran last time, to say "updated to X" once.
+    pub last_run_version: Option<String>,
 }
 
 pub const DEFAULT_ACCENT: &str = "blue";
@@ -91,6 +97,9 @@ impl Default for Settings {
             date_format: DateFormat::Dmy,
             length_unit: LengthUnit::Mm,
             retention_days: None,
+            auto_check_updates: true,
+            last_notified_version: None,
+            last_run_version: None,
         }
     }
 }
@@ -203,6 +212,80 @@ pub fn save_view(workflow_dir: &Path, view: &View) -> io::Result<()> {
     let path = view_path(workflow_dir);
     fs::create_dir_all(workflow_dir.join("state"))?;
     write_atomic(&path, &serde_json::to_vec_pretty(view)?)
+}
+
+/// A file the app-wide Files dock knows: the root folder it was opened from and its path under it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileRef {
+    pub root: PathBuf,
+    pub rel: PathBuf,
+}
+
+/// Files of [`FilesDockState::recent`] that are kept.
+pub const RECENT_FILES: usize = 20;
+
+/// What the app-wide Files dock remembers (G6b), in `files-dock.json` of the data folder. Its own
+/// file, so a broken one never takes `settings.json` with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FilesDockState {
+    pub open: bool,
+    /// The file tabs, in order.
+    pub tabs: Vec<FileRef>,
+    /// The chosen file tab; `None` is the Files tab.
+    pub active: Option<usize>,
+    /// Tree and content side by side.
+    pub split: bool,
+    /// The folders the user added as roots.
+    pub roots: Vec<PathBuf>,
+    /// The chosen root when it is one of `roots`; `None` is the data folder.
+    pub root: Option<PathBuf>,
+    /// Files opened lately, newest first, at most [`RECENT_FILES`].
+    pub recent: Vec<FileRef>,
+    /// Width in px while the dock is not maximised; the app keeps it within its own limits.
+    pub width: u32,
+    /// The dock covers the page, up to the left bar.
+    pub max: bool,
+}
+
+pub const DEFAULT_FILES_WIDTH: u32 = 360;
+
+impl Default for FilesDockState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            tabs: Vec::new(),
+            active: None,
+            split: false,
+            roots: Vec::new(),
+            root: None,
+            recent: Vec::new(),
+            width: DEFAULT_FILES_WIDTH,
+            max: false,
+        }
+    }
+}
+
+/// Reads `path`; a missing file gives a closed dock with nothing in it.
+pub fn load_files_dock(path: &Path) -> Result<FilesDockState, SettingsError> {
+    read_json(path)
+}
+
+/// As [`load_files_dock`], but a file that cannot be read never stops the app: the dock starts
+/// from the defaults and the error comes back for the log.
+pub fn load_files_dock_or_default(path: &Path) -> (FilesDockState, Option<SettingsError>) {
+    match load_files_dock(path) {
+        Ok(state) => (state, None),
+        Err(e) => (FilesDockState::default(), Some(e)),
+    }
+}
+
+pub fn save_files_dock(path: &Path, state: &FilesDockState) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    write_atomic(path, &serde_json::to_vec_pretty(state)?)
 }
 
 /// Panels a workflow's canvas hides, in `state/panels.json`, beside the view.

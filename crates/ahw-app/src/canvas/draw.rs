@@ -1352,8 +1352,6 @@ pub fn WorkflowCanvas(
 ) -> Element {
     let path = use_signal(|| dir.clone());
     // The Files pane in the right column reads this workflow's folder.
-    use_context_provider(|| crate::files_dock::WorkflowDir(path));
-    let files_request = use_context_provider(|| crate::files_dock::FilesRequest(Signal::new(None)));
     let mut loaded = use_signal(|| catalog::open(&dir).map_err(|e| e.to_string()));
     let ctx = try_use_context::<Context>();
     let dragging = try_use_context::<Dragging>().map(|d| d.0);
@@ -1579,18 +1577,9 @@ pub fn WorkflowCanvas(
             eprintln!("panels.json: {e}");
         }
     };
-    let mut dock = use_signal(|| crate::dock::saved_dock(&dir));
-    let pick_dock = move |d| {
-        dock.set(d);
-        crate::dock::save_dock(&path.read(), d);
-    };
-    // "Xem trong khung Files" in the status tab: show the Files tab (the pane takes the request).
-    use_effect(move || {
-        if files_request.0.read().is_some() && *dock.peek() != settings::Dock::Files {
-            dock.set(settings::Dock::Files);
-            crate::dock::save_dock(&path.peek(), settings::Dock::Files);
-        }
-    });
+    // Between 640 and 1279 px an open Files dock takes the place of this column (G6b Q1).
+    let files_open =
+        try_use_context::<crate::files_dock::DockCtx>().is_some_and(|c| c.0.read().shown);
     let history_ctx = ctx.clone();
     let step = use_callback(move |redo: bool| {
         let Some(ctx) = history_ctx.clone() else {
@@ -1950,6 +1939,7 @@ pub fn WorkflowCanvas(
         }
         }
         if !inspector_hidden() {
+            div { class: if files_open { "hidden xl:contents" } else { "contents" }, "data-role": "inspector-slot",
             Inspector {
                 dir: path(),
                 block: chosen,
@@ -1960,8 +1950,7 @@ pub fn WorkflowCanvas(
                 on_delete: remove,
                 locked: !editable,
                 workflow: workflow_name,
-                tabs: rsx! { crate::dock::DockTabs { current: dock(), on_pick: pick_dock } },
-                other: crate::dock::pane(dock()),
+            }
             }
         }
     }
@@ -2677,6 +2666,120 @@ mod tests {
         assert_eq!((read.pan_x, read.pan_y, read.zoom), (4.0, -6.0, 1.5));
         assert_eq!(read.dock, settings::Dock::Files);
         assert!(read.files_split);
+    }
+
+    // G6b U3, U12, U15 (docs/specs/G6b-khung-files-toan-app/tests.md).
+
+    #[component]
+    fn WithDock(dir: PathBuf, shown: bool) -> Element {
+        use_context_provider(|| {
+            let data = dir.join("data");
+            let mut m = crate::files_model::DockModel::new(
+                data,
+                Default::default(),
+                &crate::files_dock::RealFs,
+            );
+            m.shown = shown;
+            crate::files_dock::DockCtx(Signal::new(m))
+        });
+        rsx! { WorkflowCanvas { dir, grid: false, editable: true } }
+    }
+
+    fn canvas_dir() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("workflow.json"),
+            serde_json_string(&two_blocks()),
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn g6b_u3_the_canvas_column_has_no_tab_row_and_no_files_pane() {
+        let dir = canvas_dir();
+        for shown in [false, true] {
+            let h = render(
+                WithDock,
+                WithDockProps {
+                    dir: dir.path().to_path_buf(),
+                    shown,
+                },
+            );
+            assert_eq!(tags(&h, "inspector").len(), 1);
+            assert_eq!(tags(&h, "inspector-head").len(), 1);
+            assert!(h.contains(t("inspector.activity")));
+            assert!(
+                !h.contains("dock-tabs") && !h.contains("dock-tab-files"),
+                "no tab row"
+            );
+            assert!(
+                !h.contains("data-role=\"files-dock\""),
+                "the dock is not in the canvas"
+            );
+            assert!(!h.contains("role=\"tablist\"") || !h.contains("files-tabs"));
+        }
+    }
+
+    #[test]
+    fn g6b_u12_an_open_dock_takes_the_inspectors_place_under_1280() {
+        let dir = canvas_dir();
+        let slot = |shown: bool| {
+            let h = render(
+                WithDock,
+                WithDockProps {
+                    dir: dir.path().to_path_buf(),
+                    shown,
+                },
+            );
+            attr(tags(&h, "inspector-slot")[0], "class").to_owned()
+        };
+        assert_eq!(slot(true), "hidden xl:contents");
+        assert_eq!(slot(false), "contents");
+        // Without a dock around (a bare canvas) the column is as it was.
+        let bare = render(
+            Open,
+            OpenProps {
+                dir: dir.path().to_path_buf(),
+                grid: false,
+                editable: true,
+            },
+        );
+        assert_eq!(attr(tags(&bare, "inspector-slot")[0], "class"), "contents");
+    }
+
+    #[test]
+    fn g6b_u15_an_old_view_json_that_says_files_still_opens_the_canvas() {
+        let dir = canvas_dir();
+        std::fs::create_dir_all(dir.path().join("state")).unwrap();
+        std::fs::write(
+            dir.path().join("state").join("view.json"),
+            br#"{"pan_x":7.0,"pan_y":9.0,"zoom":2.0,"dock":"files","files_split":true}"#,
+        )
+        .unwrap();
+        let h = render(
+            Open,
+            OpenProps {
+                dir: dir.path().to_path_buf(),
+                grid: false,
+                editable: true,
+            },
+        );
+        assert_eq!(tags(&h, "block").len(), 2);
+        assert_eq!(
+            attr(tags(&h, "block")[0], "transform"),
+            "translate(67.00 109.00) scale(2.000)"
+        );
+        assert_eq!(
+            tags(&h, "inspector-head").len(),
+            1,
+            "the Inspector shows, not Files"
+        );
+        assert!(!h.contains("dock-tabs") && !h.contains("data-role=\"files-dock\""));
+        // Moving the canvas still saves pan and zoom.
+        save_view(dir.path(), View::new(Point::new(4.0, -6.0), 1.5));
+        let read = settings::load_view(dir.path()).unwrap();
+        assert_eq!((read.pan_x, read.pan_y, read.zoom), (4.0, -6.0, 1.5));
     }
 
     #[component]
@@ -4218,13 +4321,13 @@ mod tests {
     #[test]
     fn p02_the_count_chip_shows_the_real_number_of_blocks_and_wires() {
         let wf = two_blocks();
-        assert_eq!(count_label(&wf), "2 khối · 1 dây nối");
+        assert_eq!(count_label(&wf), "2 module · 1 dây nối");
         let h = frame(&wf, None);
         let chip = tags(&h, "count");
         assert_eq!(chip.len(), 1);
         let at = h.find(chip[0]).unwrap() + chip[0].len() + 1;
         assert!(
-            h[at..].starts_with("2 khối · 1 dây nối"),
+            h[at..].starts_with("2 module · 1 dây nối"),
             "{}",
             &h[at..at + 40]
         );
@@ -4246,11 +4349,11 @@ mod tests {
         let wired = [("a.text".to_owned(), "b.in".to_owned())];
         assert_eq!(
             count_label(&workflow(&blocks, &wired)),
-            "3 khối · 1 dây nối"
+            "3 module · 1 dây nối"
         );
-        assert_eq!(count_label(&workflow(&blocks, &[])), "3 khối · 0 dây nối");
-        assert_eq!(count_label(&workflow(&[], &[])), "0 khối · 0 dây nối");
-        assert!(frame(&workflow(&blocks, &[]), None).contains("3 khối · 0 dây nối"));
+        assert_eq!(count_label(&workflow(&blocks, &[])), "3 module · 0 dây nối");
+        assert_eq!(count_label(&workflow(&[], &[])), "0 module · 0 dây nối");
+        assert!(frame(&workflow(&blocks, &[]), None).contains("3 module · 0 dây nối"));
     }
 
     #[test]
@@ -4268,7 +4371,7 @@ mod tests {
             ("zoom-in", "Phóng to sơ đồ"),
             ("fit", "Vừa khung"),
             ("toggle-inspector", "Ẩn hoạt động"),
-            ("add-block", "+ Thêm khối"),
+            ("add-block", "+ Thêm module"),
             ("tidy", "Xếp gọn"),
             ("undo", "Hoàn tác"),
             ("redo", "Làm lại"),
@@ -4378,7 +4481,7 @@ mod tests {
         let start = std::time::Instant::now();
         let h = frame(&big, None);
         let took = start.elapsed();
-        assert!(h.contains("100 khối · 294 dây nối"), "{}", &h[..300]);
+        assert!(h.contains("100 module · 294 dây nối"), "{}", &h[..300]);
         assert_eq!(tags(&h, "block").len(), 100);
         assert!(took.as_secs_f64() < 5.0, "{took:?}");
     }

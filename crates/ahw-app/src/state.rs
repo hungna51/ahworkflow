@@ -19,22 +19,21 @@ pub const FRAME: Duration = Duration::from_millis(16);
 pub enum View {
     #[default]
     Workflow,
-    Settings,
     /// A plugin's `[[tab]]` (G5b P7); which one is kept by the app, so this stays `Copy`.
     Plugin,
 }
 
-impl View {
-    /// The page after a key press: `Ctrl + ,` opens Settings, Esc goes back to Workflow.
-    /// `busy` (a drag or an open dialog) leaves the page as it is. `key` is the DOM
-    /// `KeyboardEvent.key`.
-    pub fn on_key(self, key: &str, ctrl: bool, busy: bool) -> View {
-        match key {
-            _ if busy => self,
-            "," if ctrl => View::Settings,
-            "Escape" => View::Workflow,
-            _ => self,
-        }
+/// Whether the Settings modal is open after a key press: `Ctrl + ,` toggles it, Esc closes it.
+/// `busy` (a drag or an open inner modal/dialog) leaves it as it is. `key` is the DOM
+/// `KeyboardEvent.key`.
+pub fn settings_on_key(open: bool, key: &str, ctrl: bool, busy: bool) -> bool {
+    if busy {
+        return open;
+    }
+    match key {
+        "," if ctrl => !open,
+        "Escape" => false,
+        _ => open,
     }
 }
 
@@ -173,7 +172,8 @@ impl UiState {
             | EventKind::AiCall { .. }
             | EventKind::AiToolCall { .. }
             | EventKind::AiToolResult { .. }
-            | EventKind::AiFinal { .. } => {}
+            | EventKind::AiFinal { .. }
+            | EventKind::ListenerExited { .. } => {}
         }
     }
 }

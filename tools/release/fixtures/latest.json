@@ -1,0 +1,8 @@
+{
+  "version": "0.1.1",
+  "pub_date": "2026-12-20T09:00:00Z",
+  "notes": "- Thêm cập nhật tự động\n- Sửa lỗi khay hệ thống",
+  "url": "https://github.com/hungna51/ahworkflow/releases/download/v0.1.1/AHWorkflow_0.1.1_x64-setup.exe",
+  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "signature": "untrusted comment: signature from minisign secret key\nRUQ-example-not-a-real-signature\ntrusted comment: AHWorkflow 0.1.1\nexample-not-a-real-global-signature"
+}

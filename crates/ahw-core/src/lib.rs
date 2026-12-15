@@ -16,6 +16,7 @@ pub mod format;
 mod guard;
 pub mod history;
 pub mod host;
+mod listen;
 pub mod model;
 pub mod plugin;
 pub mod plugin_settings;
@@ -29,6 +30,7 @@ pub mod settings;
 pub mod snapshot;
 pub mod store;
 pub mod types;
+pub mod update;
 
 /// Version of the on-disk `workflow.json` format.
 pub const WORKFLOW_SCHEMA_VERSION: u32 = 1;

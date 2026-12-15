@@ -24,6 +24,9 @@ use crate::store::{EngineLock, Queue, StoreError, copy_into, write_atomic};
 use crate::types::PortTypes;
 use tokio::task::JoinSet;
 
+mod listening;
+mod sourcing;
+
 /// Text and json ports hold a value in `<port>/value.json`; every other port
 /// holds files, and a block sees the port directory as the path.
 pub(crate) const VALUE: &str = "value.json";
@@ -168,9 +171,10 @@ impl Engine {
         text: Option<&str>,
         file: Option<&Path>,
     ) -> Result<String, EngineError> {
-        if !self.current().blocks.iter().any(|b| b.id == block) {
-            return Err(EngineError::UnknownBlock(block.to_owned()));
-        }
+        let wf = self.current();
+        let b = (wf.blocks.iter().find(|b| b.id == block))
+            .ok_or_else(|| EngineError::UnknownBlock(block.to_owned()))?;
+        self.refuse_source(b)?;
         self.new_job(block, text, file.as_slice())
     }
 
@@ -186,6 +190,7 @@ impl Engine {
         let b = (self.current().blocks.iter().find(|b| b.id == block))
             .cloned()
             .ok_or_else(|| EngineError::UnknownBlock(block.to_owned()))?;
+        self.refuse_source(&b)?;
         let all = self
             .config(&b)?
             .get("files_per_job")
@@ -287,6 +292,7 @@ impl Engine {
         _lock: EngineLock,
     ) -> Result<(), EngineError> {
         self.recover()?;
+        self.clear_halts();
         let mut loops = JoinSet::new();
         let mut spawned = HashSet::new();
         loop {
@@ -308,7 +314,8 @@ impl Engine {
         }
     }
 
-    /// Starts the loop (and folder watch) of every block that has none yet.
+    /// Starts the loop (and folder watch) of every block that has none yet, and the
+    /// listener task of every plugin that has none yet.
     fn spawn_new(
         self: &Arc<Self>,
         loops: &mut JoinSet<Result<(), EngineError>>,
@@ -316,6 +323,14 @@ impl Engine {
         stop: &Arc<AtomicBool>,
     ) {
         for b in &self.current().blocks {
+            // One listener task per plugin, however many of its blocks there are (G7 item 2).
+            // The NUL keeps its key apart from every block id.
+            if let Some(meta) = crate::plugin::block_meta(&self.ctx, &b.kind)
+                && spawned.insert(format!("\0listen:{}", meta.plugin))
+            {
+                let plugin = meta.plugin.clone();
+                loops.spawn(Arc::clone(self).listen_loop(plugin, Arc::clone(stop)));
+            }
             if !spawned.insert(b.id.clone()) {
                 continue;
             }

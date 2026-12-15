@@ -469,6 +469,7 @@ fn shown(decl: &SettingDecl, values: &Map<String, Value>) -> Option<Value> {
 
 /// Saves one setting of plugin `id`. On success returns what to put back on Undo (none for a secret
 /// or a value there was none of).
+#[cfg(test)]
 pub fn save(
     manager: &PluginManager,
     store: Option<&dyn SecretStore>,
@@ -510,6 +511,7 @@ pub fn save_as(
 }
 
 /// Puts back what `prev` holds.
+#[cfg(test)]
 pub fn undo(
     manager: &PluginManager,
     store: Option<&dyn SecretStore>,
@@ -892,7 +894,7 @@ command = ["python", "run.py", "--tab"]
         let h = view(&r.page());
         has_all(
             &h,
-            "Alpha|v1.2.3|Làm thử một plugin|1 khối · 1 công cụ · 1 tab|Đang bật|Đã tắt|beta|1 khối · 0 công cụ · 0 tab",
+            "Alpha|v1.2.3|Làm thử một plugin|1 module · 1 công cụ · 1 tab|Đang bật|Đã tắt|beta|1 module · 0 công cụ · 0 tab",
         );
         assert_eq!(h.matches("data-role=\"plugin-row\"").count(), 3);
         assert!(h.contains("aria-label=\"Bật plugin Alpha\""), "{h}");
@@ -930,7 +932,7 @@ command = ["python", "run.py", "--tab"]
         assert!(h.contains("data-role=\"plugin-install-confirm\""), "{h}");
         has_all(
             &h,
-            "Alpha v1.2.3|1 khối · 1 công cụ · 1 tab|khối k_alpha: |python run.py --khoi|công cụ t_alpha: |python run.py --tool|tab tab_alpha: |python run.py --tab",
+            "Alpha v1.2.3|1 module · 1 công cụ · 1 tab|module k_alpha: |python run.py --khoi|công cụ t_alpha: |python run.py --tool|tab tab_alpha: |python run.py --tab",
         );
         assert!(h.contains(">Hủy</button>") && h.contains("data-role=\"plugin-install-ok\""));
         crate::a11y::assert_controls_named(&h);
@@ -1013,7 +1015,10 @@ command = ["python", "run.py", "--tab"]
         page.begin_remove("alpha");
         let h = view(&page);
         assert!(h.contains("data-role=\"plugin-remove-confirm\""), "{h}");
-        assert!(h.contains("2 khối đang dùng trong 1 workflow: wf1"), "{h}");
+        assert!(
+            h.contains("2 module đang dùng trong 1 workflow: wf1"),
+            "{h}"
+        );
         assert!(
             h.contains("Cài đặt và khóa bí mật của plugin cũng bị xóa"),
             "{h}"
@@ -1033,7 +1038,7 @@ command = ["python", "run.py", "--tab"]
         save_text(&r, "khoa", "SECRET-VALUE").unwrap();
         let mut page = r.page();
         page.begin_remove("alpha");
-        assert!(view(&page).contains("Chưa workflow nào dùng khối của plugin này."));
+        assert!(view(&page).contains("Chưa workflow nào dùng module của plugin này."));
         assert!(page.answer(true));
         assert!(r.manager.list().is_empty());
         assert!(!registry::kinds(&r.ctx).contains(&"k_alpha".to_owned()));
@@ -1137,23 +1142,21 @@ command = ["python", "run.py", "--tab"]
                     SettingsFrame {
                         settings: Settings::default(),
                         page: Page::Plugins,
-                        can_undo: false,
                         plugin_pages: vec![("alpha".to_owned(), "Alpha".to_owned())],
                         plugin: plugin.clone(),
                         on_plugin: |_| {},
                         on_select: |_| {},
                         on_change: |_| {},
-                        on_undo: |_| {},
-                        on_back: |_| {},
+                        on_close: |_| {},
                     }
                 }
             })
         };
         let h = render(None);
-        // The six fixed pages keep their data-role; the plugin pages follow them.
-        assert_eq!(h.matches("data-role=\"settings-nav\"").count(), 6);
+        // The seven fixed pages keep their data-role; the plugin pages follow them.
+        assert_eq!(h.matches("data-role=\"settings-nav\"").count(), 7);
         assert!(h.find("settings-nav-plugins").unwrap() < h.find("settings-nav-plugin\"").unwrap());
-        assert!(h.contains(">Plugin: Alpha</button>"), "{h}");
+        assert!(h.contains(">Plugin: Alpha</span>"), "{h}");
         let h = render(Some("alpha".into()));
         let heading = &h[h.find("<h1").unwrap()..h.find("</h1>").unwrap()];
         assert!(heading.contains("Plugin: Alpha"), "{heading}");
