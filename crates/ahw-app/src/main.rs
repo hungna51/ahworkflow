@@ -345,6 +345,64 @@ fn app() -> Element {
         b.remind_waiting(&waiting);
         b
     });
+    // Updates (G6): look once when the app opens; "Kiểm tra ngay" looks again on demand.
+    let updater = use_hook(|| {
+        Arc::new(std::sync::Mutex::new(update::Updater::new(
+            update::Config::from_build(),
+        )))
+    });
+    let mut update_view =
+        use_context_provider(|| update::UpdateCtx(Signal::new(update::UpdateView::default()))).0;
+    {
+        let (updater, store) = (updater.clone(), settings.clone());
+        let run = move |manual: bool| {
+            let (updater, store) = (updater.clone(), store.clone());
+            spawn(async move {
+                let done = tokio::task::spawn_blocking(move || {
+                    let mut s = store.get();
+                    let mut u = updater
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if manual {
+                        u.check_now(&mut s)
+                    } else {
+                        u.on_start(&mut s)
+                    }
+                    let out = (u.view(), u.take_notices(), s);
+                    drop(u);
+                    if let Err(e) = store.save(out.2.clone()) {
+                        eprintln!("settings: {e}");
+                    }
+                    out
+                })
+                .await;
+                if let Ok((view, notices, _)) = done {
+                    update_view.set(view);
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+                    for n in notices {
+                        let text = match n {
+                            update::Notice::NewVersion(v) => {
+                                strings::t("update.available").replace("{version}", &v)
+                            }
+                            update::Notice::Updated(v) => {
+                                strings::t("update.updated").replace("{version}", &v)
+                            }
+                        };
+                        bell.write().push(Row::info(text, now));
+                    }
+                }
+            });
+        };
+        use_context_provider(|| update::UpdateActions {
+            check: Callback::new({
+                let run = run.clone();
+                move |()| run(true)
+            }),
+        });
+        use_hook(move || run(false));
+    }
     let mut focus = use_context_provider(|| Focus(Signal::new(None))).0;
     // The canvases' editors, so the action log page can undo in their history (G5a T6).
     use_context_provider(actions_page::EditorSlots::default);

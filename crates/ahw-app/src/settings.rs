@@ -199,7 +199,6 @@ pub enum Edit {
     /// A fixed UTC offset in minutes; `None` follows the machine.
     Offset(Option<i32>),
     DateFmt(DateFormat),
-    #[allow(dead_code)] // wired up in G6 T4
     AutoUpdate(bool),
 }
 
@@ -212,7 +211,7 @@ impl Edit {
             Edit::Grid(on) => s.grid = on,
             Edit::Offset(m) => s.utc_offset_min = m,
             Edit::DateFmt(f) => s.date_format = f,
-            Edit::AutoUpdate(_) => todo!("G6 T4"),
+            Edit::AutoUpdate(on) => s.auto_check_updates = on,
         }
     }
 }
@@ -876,6 +875,23 @@ mod tests {
 
     // ---- G6: the "Cập nhật" page (U-01, U-17) ----
 
+    /// The Update page inside the main window shell, as the app draws it.
+    #[component]
+    fn UpdateInShell(settings: Settings) -> Element {
+        rsx! {
+            Shell { theme: settings.theme, accent: settings.accent.clone(), view: View::Settings,
+                settings: rsx! { Frame { page: Page::Update, settings, can_undo: false } },
+                "canvas"
+            }
+        }
+    }
+
+    fn update_in_shell(settings: Settings) -> String {
+        let mut dom = VirtualDom::new_with_props(UpdateInShell, UpdateInShellProps { settings });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
     #[component]
     fn UpdateFrame(view: crate::update::UpdateView, settings: Settings) -> Element {
         use_context_provider(|| crate::update::UpdateCtx(Signal::new(view.clone())));
@@ -970,17 +986,16 @@ mod tests {
 
     #[test]
     fn u17_both_themes_and_the_narrow_layout() {
+        // The theme lives on the shell (like s07), so the page is drawn inside it.
         for theme in [Theme::Dark, Theme::Light] {
-            let h = render(
-                Page::Update,
-                Settings {
-                    theme,
-                    ..Settings::default()
-                },
-                false,
-            );
+            let h = update_in_shell(Settings {
+                theme,
+                ..Settings::default()
+            });
             let name = crate::shell::theme_name(theme);
             assert!(h.starts_with(&format!("<div data-theme=\"{name}\"")), "{h}");
+            assert!(h.contains("data-role=\"settings-page-update\""));
+            assert_eq!(h.matches("data-theme=").count(), 1, "page has no own theme");
         }
         let h = html(Page::Update);
         let root = tag(&h, "settings");
