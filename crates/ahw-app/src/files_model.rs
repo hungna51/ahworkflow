@@ -201,6 +201,13 @@ impl DockModel {
         }
     }
 
+    /// Does the item `id` of the menu for the line `rel` of the tree, and leaves what came of
+    /// it in the tree's notice.
+    pub fn run_menu(&mut self, id: &str, rel: &Path, shell: &dyn crate::files_menu::FileShell) {
+        let _ = (id, rel, shell);
+        todo!("G6c M2")
+    }
+
     fn show(&mut self, sort: RootSort, path: PathBuf, fs: &dyn Fs) {
         if self.chosen != sort || self.root_path() != path {
             self.tree = Tree::new(path, fs);
@@ -894,6 +901,113 @@ mod tests {
         want.push(dock_file);
         want.sort();
         assert_eq!(listed(&data), want, "the one new file is files-dock.json");
+    }
+
+    /// A shell that only writes down what it was asked; `fail` makes `reveal` an error.
+    #[derive(Default)]
+    struct Shell {
+        revealed: std::cell::RefCell<Vec<PathBuf>>,
+        copied: std::cell::RefCell<Vec<String>>,
+        fail: bool,
+    }
+
+    impl crate::files_menu::FileShell for Shell {
+        fn reveal(&self, path: &Path) -> std::io::Result<()> {
+            if self.fail {
+                return Err(std::io::Error::other("explorer"));
+            }
+            self.revealed.borrow_mut().push(path.to_owned());
+            Ok(())
+        }
+        fn copy(&self, text: &str) {
+            self.copied.borrow_mut().push(text.to_owned());
+        }
+    }
+
+    /// A model over a data folder with `note.txt` and `runs/a,b/out.txt`.
+    fn with_files() -> (tempfile::TempDir, DockModel) {
+        let (d, mut m) = fresh();
+        write(&m.root_path().join("note.txt"), "x");
+        write(&m.root_path().join("runs/a,b/out.txt"), "y");
+        m.tree.refresh(&RealFs);
+        (d, m)
+    }
+
+    #[test]
+    fn g6c_c3_show_in_folder_reveals_the_full_path_of_a_file_or_a_folder() {
+        use crate::files_menu::SHOW;
+        let (_d, mut m) = with_files();
+        let root = m.root_path().to_owned();
+        let shell = Shell::default();
+        m.run_menu(SHOW, Path::new("note.txt"), &shell);
+        m.run_menu(SHOW, Path::new("runs/a,b"), &shell);
+        assert_eq!(
+            *shell.revealed.borrow(),
+            [root.join("note.txt"), root.join("runs").join("a,b")]
+        );
+        assert!(shell.copied.borrow().is_empty());
+        assert!(m.tree.notice.is_none(), "nothing to say when it worked");
+    }
+
+    #[test]
+    fn g6c_c4_copy_path_copies_the_full_path_of_the_entry_itself_and_says_so() {
+        use crate::files_menu::COPY;
+        let (_d, mut m) = with_files();
+        let root = m.root_path().to_owned();
+        let shell = Shell::default();
+        m.run_menu(COPY, Path::new("runs/a,b/out.txt"), &shell);
+        m.run_menu(COPY, Path::new("runs"), &shell);
+        let file = root.join("runs").join("a,b").join("out.txt");
+        assert_eq!(
+            *shell.copied.borrow(),
+            [
+                file.display().to_string(),
+                root.join("runs").display().to_string()
+            ]
+        );
+        assert!(shell.revealed.borrow().is_empty());
+        assert_eq!(m.tree.notice.as_deref(), Some("Đã chép đường dẫn"));
+    }
+
+    #[test]
+    fn g6c_c5_a_file_that_is_gone_or_an_explorer_that_fails_leaves_an_error_line() {
+        use crate::files_menu::SHOW;
+        let (_d, mut m) = with_files();
+        fs::remove_file(m.root_path().join("note.txt")).unwrap();
+        let shell = Shell::default();
+        m.run_menu(SHOW, Path::new("note.txt"), &shell);
+        assert!(shell.revealed.borrow().is_empty(), "nothing to show");
+        assert!(
+            m.tree
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("note.txt"))
+        );
+
+        let (_d, mut m) = with_files();
+        let broken = Shell {
+            fail: true,
+            ..Shell::default()
+        };
+        m.run_menu(SHOW, Path::new("note.txt"), &broken);
+        assert!(
+            m.tree
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("note.txt"))
+        );
+    }
+
+    #[test]
+    fn g6c_c6_a_path_outside_the_root_does_nothing() {
+        use crate::files_menu::{COPY, SHOW};
+        let (_d, mut m) = with_files();
+        let shell = Shell::default();
+        m.run_menu(SHOW, Path::new("../data/note.txt"), &shell);
+        m.run_menu(COPY, Path::new("../data/note.txt"), &shell);
+        m.run_menu("no_such_item", Path::new("note.txt"), &shell);
+        assert!(shell.revealed.borrow().is_empty() && shell.copied.borrow().is_empty());
+        assert_ne!(m.tree.notice.as_deref(), Some("Đã chép đường dẫn"));
     }
 
     #[test]

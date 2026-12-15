@@ -337,6 +337,15 @@ fn human(bytes: u64) -> String {
 #[derive(Clone, Copy)]
 pub struct DockCtx(pub Signal<DockModel>);
 
+/// The menu of a line of the tree, where the pointer was.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MenuAt {
+    pub rel: PathBuf,
+    pub is_dir: bool,
+    pub x: f64,
+    pub y: f64,
+}
+
 /// What the user did in the dock.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cmd {
@@ -359,6 +368,10 @@ pub enum Cmd {
     /// The dock covers the page, or goes back to its width.
     Max(bool),
     QuickOpen(FileRef),
+    /// Opens the menu of a line, or closes it.
+    Menu(Option<MenuAt>),
+    /// The item of the menu with this id, for this line.
+    MenuRun(&'static str, PathBuf),
 }
 
 /// The tab a key of the tab row goes to: Left and Right step, Home is the Files tab, End the last
@@ -402,6 +415,8 @@ pub fn FilesDock() -> Element {
         plus.set(matches!(cmd, Cmd::Plus(true)));
         match cmd {
             Cmd::Plus(_) => {}
+            // G6c M4: not wired yet.
+            Cmd::Menu(_) | Cmd::MenuRun(..) => {}
             Cmd::Max(on) => model.write().maxed = on,
             Cmd::PickTab(tab) => model.write().pick_tab(tab),
             Cmd::CloseTab(i) => model.write().close_tab(i),
@@ -491,8 +506,10 @@ fn root_label(root: &Root) -> String {
 pub fn DockView(
     model: DockModel,
     #[props(default)] plus_open: bool,
+    #[props(default)] menu: Option<MenuAt>,
     #[props(default)] on: EventHandler<Cmd>,
 ) -> Element {
+    let _ = &menu;
     let split = model.split;
     let maxed = model.maxed;
     // shortcut: the tree's width beside the file is not saved, it is 288 px again after a restart; save it in files-dock.json if users ask.
@@ -1678,6 +1695,79 @@ mod tests {
         assert!(
             !h.contains(r#"data-role="files-tree""#) && h.contains(r#"data-role="files-preview""#)
         );
+    }
+
+    fn draw_menu(m: &DockModel, menu: Option<MenuAt>) -> String {
+        #[component]
+        fn Page(m: DockModel, menu: Option<MenuAt>) -> Element {
+            rsx! { DockView { model: m, menu } }
+        }
+        let mut dom = VirtualDom::new_with_props(Page, PageProps { m: m.clone(), menu });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    #[test]
+    fn g6c_c7_no_menu_is_drawn_until_one_is_asked_for() {
+        let d = fixture();
+        let m = dock(&d, &RealFs);
+        let h = draw_menu(&m, None);
+        assert!(
+            !h.contains(r#"role="menu""#) && !h.contains("files-menu"),
+            "{h}"
+        );
+    }
+
+    #[test]
+    fn g6c_c8_the_menu_is_at_the_pointer_with_two_named_items() {
+        let d = fixture();
+        let m = dock(&d, &RealFs);
+        let at = MenuAt {
+            rel: PathBuf::from("note.txt"),
+            is_dir: false,
+            x: 123.0,
+            y: 77.0,
+        };
+        let h = draw_menu(&m, Some(at));
+        let menu = &h[h.find(r#"data-role="files-menu""#).expect("a menu")..];
+        let open = &h[..h.find(r#"data-role="files-menu""#).unwrap()];
+        let tag = &open[open.rfind('<').unwrap()..];
+        let menu_tag = format!("{tag}{}", &menu[..menu.find('>').unwrap()]);
+        assert!(menu_tag.contains(r#"role="menu""#), "{menu_tag}");
+        assert!(
+            menu_tag.contains(r#"aria-label="Thao tác với note.txt""#),
+            "{menu_tag}"
+        );
+        assert!(
+            menu_tag.contains("123px") && menu_tag.contains("77px"),
+            "{menu_tag}"
+        );
+        assert_eq!(menu.matches(r#"role="menuitem""#).count(), 2);
+        let show = menu.find("Hiện trong thư mục").expect("show");
+        let copy = menu.find("Chép đường dẫn").expect("copy");
+        assert!(show < copy);
+        // Something behind the menu takes the click that closes it.
+        assert!(h.contains(r#"data-role="files-menu-away""#));
+    }
+
+    #[test]
+    fn g6c_c9_the_copied_line_is_a_status_in_the_dock() {
+        struct Quiet;
+        impl crate::files_menu::FileShell for Quiet {
+            fn reveal(&self, _: &Path) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn copy(&self, _: &str) {}
+        }
+        let d = fixture();
+        let mut m = dock(&d, &RealFs);
+        m.run_menu(crate::files_menu::COPY, Path::new("note.txt"), &Quiet);
+        let h = render_dock(&m);
+        let line = after(&h, "files-notice");
+        assert!(line.contains("Đã chép đường dẫn"), "{h}");
+        let at = h.find(r#"data-role="files-notice""#).unwrap();
+        let tag = &h[h[..at].rfind('<').unwrap()..at];
+        assert!(tag.contains(r#"role="status""#), "{tag}");
     }
 
     #[test]
