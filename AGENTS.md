@@ -44,6 +44,15 @@ AI làm cả 9 bước. Người chỉ duyệt 5 bước (1, 2, 3, 4, 7): dừng
 - `main` luôn xanh. Không commit thẳng lên `main`; mọi thay đổi đi qua PR.
 - Sơ đồ thư mục: sau khi merge PR làm đổi cấu trúc thư mục, hoặc khi qua một bước hay một giai đoạn, cập nhật `docs/folder-map.json` (mô tả đường dẫn mới, `current_phase`), chạy `node tools/folder-map/build.mjs` trên `main` rồi republish `target/folder-map/index.html` vào artifact có slug ghi trong file đó.
 
+## Chỉnh app theo ngày (PO sửa nhiều, gửi một lần)
+
+- PO có thể gom nhiều chỗ chỉnh trong một ngày rồi gửi một lần cuối ngày, không phải đẩy từng chút. Làm trên một nhánh riêng `chinh-<ngày>` dựng từ `origin/staging` (worktree riêng, ví dụ `D:\dev\ahworkflow-chinh`), không sửa thẳng `staging`.
+- Giữa ngày: chạy app để xem (`cargo run -p ahw-app` hoặc `cargo build --release -p ahw-app`), không chạy `cargo test`. Mỗi chỗ chỉnh xong lưu thành một commit trên máy, chưa đẩy.
+- Cuối ngày: chạy `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` và `cargo test -p ahw-app` một lần, rồi đẩy nhánh và mở một PR vào `staging` (tiêu đề và thân PR tiếng Việt). PR trên 1500 dòng thì không tự gộp, chờ PO duyệt.
+- CI vẫn chạy `cargo test --workspace`; không tắt, không bỏ qua, không sửa test cho code qua. Test chập chờn (`qa_lowering_concurrency_applies_to_new_takes`, `qa_concurrent_failures_keep_the_queue_order`, `t13_02`) thì chạy lại job lỗi.
+- Bản app để PO thử: `D:\dev\ahworkflow\target\release\ahw-app.exe`; dữ liệu thử `D:\dev\ahw-test` (đặt `$env:USERPROFILE='D:\dev\ahw-test'` trước khi chạy). Không bao giờ ghi khóa API thật vào file hay lệnh.
+- Gộp PR `staging` sang `main` bằng "Create a merge commit", không squash: squash làm hai nhánh tách lịch sử và PR lại báo xung đột.
+
 <!-- super-board:begin v3.1.2 (managed; edits inside are overwritten on upgrade) -->
 ## Super Board
 
