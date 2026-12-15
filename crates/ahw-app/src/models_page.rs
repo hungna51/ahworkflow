@@ -13,7 +13,7 @@ use ahw_core::ai::models::{
     Affected, ConnectResult, ModelChange, ModelDef, ModelKind, ModelOptions, Models, Ping,
     ReasoningLevel, RetryPolicy, blocks_using, from_value, test_connection_store, to_value,
 };
-use ahw_core::ai::provider::fetch_models;
+use ahw_core::ai::provider::{LocalCliInfo, cli_command_for, fetch_models, scan_local_clis};
 use ahw_core::catalog;
 use ahw_core::command::{
     KeySource, KeyStatus, add_model_as, delete_key_as, key_status, remove_model_and_key_as,
@@ -29,6 +29,7 @@ use crate::strings::t;
 type Env = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 type Fetcher =
     Arc<dyn Fn(ModelKind, &str, Option<&str>) -> Result<Vec<String>, String> + Send + Sync>;
+type CliScanner = Arc<dyn Fn() -> Vec<LocalCliInfo> + Send + Sync>;
 
 /// How long "Hiện" shows a key before it is covered again.
 pub const REVEAL: Duration = Duration::from_secs(5);
@@ -303,20 +304,140 @@ pub const PROVIDERS: &[ProviderPreset] = &[
     },
     ProviderPreset {
         id: "claude-cli",
-        label: "Claude CLI",
+        label: "Claude Code (CLI)",
         kind: ModelKind::Cli,
         default_endpoint: "claude -p --output-format json",
         default_key_env: "",
-        catalog: &[CatalogModel {
-            model_id: "default",
-            display_name: "Claude Code CLI",
-            price_in: 0.0,
-            price_out: 0.0,
-            context_tokens: 200_000,
-            max_output_tokens: 16_384,
-            input_image: true,
-            reasoning_enabled: false,
-        }],
+        catalog: &[
+            CatalogModel {
+                model_id: "default",
+                display_name: "Claude Code CLI (mặc định)",
+                price_in: 0.0,
+                price_out: 0.0,
+                context_tokens: 200_000,
+                max_output_tokens: 16_384,
+                input_image: true,
+                reasoning_enabled: false,
+            },
+            CatalogModel {
+                model_id: "sonnet",
+                display_name: "Claude Sonnet (CLI)",
+                price_in: 0.0,
+                price_out: 0.0,
+                context_tokens: 200_000,
+                max_output_tokens: 16_384,
+                input_image: true,
+                reasoning_enabled: true,
+            },
+            CatalogModel {
+                model_id: "opus",
+                display_name: "Claude Opus (CLI)",
+                price_in: 0.0,
+                price_out: 0.0,
+                context_tokens: 200_000,
+                max_output_tokens: 32_000,
+                input_image: true,
+                reasoning_enabled: true,
+            },
+            CatalogModel {
+                model_id: "haiku",
+                display_name: "Claude Haiku (CLI)",
+                price_in: 0.0,
+                price_out: 0.0,
+                context_tokens: 200_000,
+                max_output_tokens: 8_192,
+                input_image: true,
+                reasoning_enabled: false,
+            },
+        ],
+    },
+    ProviderPreset {
+        id: "codex-cli",
+        label: "Codex (CLI)",
+        kind: ModelKind::Cli,
+        default_endpoint: "codex exec --skip-git-repo-check --ephemeral --json -",
+        default_key_env: "",
+        catalog: &[
+            CatalogModel {
+                model_id: "default",
+                display_name: "Codex CLI (mặc định)",
+                price_in: 0.0,
+                price_out: 0.0,
+                context_tokens: 200_000,
+                max_output_tokens: 32_768,
+                input_image: true,
+                reasoning_enabled: true,
+            },
+            CatalogModel {
+                model_id: "gpt-5.4",
+                display_name: "GPT-5.4 (Codex CLI)",
+                price_in: 0.0,
+                price_out: 0.0,
+                context_tokens: 272_000,
+                max_output_tokens: 32_768,
+                input_image: true,
+                reasoning_enabled: true,
+            },
+            CatalogModel {
+                model_id: "o3",
+                display_name: "o3 (Codex CLI)",
+                price_in: 0.0,
+                price_out: 0.0,
+                context_tokens: 200_000,
+                max_output_tokens: 100_000,
+                input_image: false,
+                reasoning_enabled: true,
+            },
+        ],
+    },
+    ProviderPreset {
+        id: "agy-cli",
+        label: "Antigravity (CLI)",
+        kind: ModelKind::Cli,
+        default_endpoint: "agy --output-format json -p {prompt}",
+        default_key_env: "",
+        catalog: &[
+            CatalogModel {
+                model_id: "gemini-4-hydrogen-high",
+                display_name: "Gemini 4 Hydrogen (High)",
+                price_in: 0.0,
+                price_out: 0.0,
+                context_tokens: 1_000_000,
+                max_output_tokens: 65_536,
+                input_image: true,
+                reasoning_enabled: true,
+            },
+            CatalogModel {
+                model_id: "gemini-4-neon-high",
+                display_name: "Gemini 4 Neon (High)",
+                price_in: 0.0,
+                price_out: 0.0,
+                context_tokens: 1_000_000,
+                max_output_tokens: 65_536,
+                input_image: true,
+                reasoning_enabled: true,
+            },
+            CatalogModel {
+                model_id: "claude-sonnet-5-5-high",
+                display_name: "Claude Sonnet 5.5 (High)",
+                price_in: 0.0,
+                price_out: 0.0,
+                context_tokens: 200_000,
+                max_output_tokens: 32_000,
+                input_image: true,
+                reasoning_enabled: true,
+            },
+            CatalogModel {
+                model_id: "claude-opus-5-5-high",
+                display_name: "Claude Opus 5.5 (High)",
+                price_in: 0.0,
+                price_out: 0.0,
+                context_tokens: 200_000,
+                max_output_tokens: 32_000,
+                input_image: true,
+                reasoning_enabled: true,
+            },
+        ],
     },
     ProviderPreset {
         id: "custom-openai",
@@ -351,6 +472,24 @@ pub fn preset(id: &str) -> &'static ProviderPreset {
         .unwrap_or(&PROVIDERS[0])
 }
 
+fn cli_program_stem(endpoint: &str) -> String {
+    let trimmed = endpoint.trim();
+    let head = if let Some(rest) = trimmed.strip_prefix('"') {
+        rest.split('"').next().unwrap_or("")
+    } else {
+        trimmed.split_whitespace().next().unwrap_or("")
+    };
+    std::path::Path::new(head)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(head)
+        .to_ascii_lowercase()
+}
+
+fn cli_supports_fetch(endpoint: &str) -> bool {
+    cli_program_stem(endpoint) == "agy"
+}
+
 /// Maps an existing `ModelDef` to its matching provider preset id.
 pub fn provider_of(def: &ModelDef) -> &'static str {
     let ep = def.endpoint.trim().to_ascii_lowercase();
@@ -375,8 +514,13 @@ pub fn provider_of(def: &ModelDef) -> &'static str {
     if ep.contains("11434") {
         return "ollama";
     }
-    if def.kind == ModelKind::Cli && ep.starts_with("claude") {
-        return "claude-cli";
+    if def.kind == ModelKind::Cli {
+        match cli_program_stem(&def.endpoint).as_str() {
+            "claude" => return "claude-cli",
+            "codex" => return "codex-cli",
+            "agy" => return "agy-cli",
+            _ => {}
+        }
     }
     match def.key_env.trim() {
         "OPENAI_API_KEY" => return "openai",
@@ -503,6 +647,8 @@ pub struct ModelsView {
     pub advanced_open: bool,
     pub fetched_models: Vec<String>,
     pub fetching: bool,
+    /// Local AI CLIs scanned on the machine (`claude`, `codex`, `agy`).
+    pub local_clis: Vec<LocalCliInfo>,
     /// The model whose inline detail panel is expanded.
     pub editing: Option<String>,
     pub confirm: Option<Confirm>,
@@ -546,6 +692,7 @@ impl Default for ModelsView {
             advanced_open: false,
             fetched_models: Vec::new(),
             fetching: false,
+            local_clis: default_cli_slots(),
             editing: None,
             confirm: None,
             results: Vec::new(),
@@ -558,6 +705,22 @@ impl Default for ModelsView {
             revealed: None,
         }
     }
+}
+
+fn default_cli_slots() -> Vec<LocalCliInfo> {
+    [
+        ("claude-cli", "claude"),
+        ("codex-cli", "codex"),
+        ("agy-cli", "agy"),
+    ]
+    .into_iter()
+    .map(|(provider_id, command)| LocalCliInfo {
+        provider_id,
+        command,
+        path: None,
+        on_path: false,
+    })
+    .collect()
 }
 
 impl ModelsView {
@@ -595,6 +758,8 @@ impl ModelsView {
 #[derive(Clone, PartialEq, Debug)]
 pub enum ModelAction {
     SelectProvider(String),
+    ScanLocalClis,
+    UseLocalCli(String),
     ToggleKeyTip,
     ToggleReasoningTip,
     SetProviderKey(Secret),
@@ -672,6 +837,7 @@ pub struct ModelsController {
     ctx: Context,
     env: Env,
     fetcher: Fetcher,
+    scanner: CliScanner,
     pending_key: Option<Secret>,
     undo: Vec<ModelChange>,
     /// When the shown key was revealed.
@@ -685,12 +851,14 @@ impl ModelsController {
         let fetcher: Fetcher = Arc::new(|kind, endpoint, key| {
             fetch_models(kind, endpoint, key, FETCH_TIMEOUT).map_err(|e| e.to_string())
         });
+        let scanner: CliScanner = Arc::new(scan_local_clis);
         let mut c = Self {
             models,
             root,
             ctx,
             env,
             fetcher,
+            scanner,
             pending_key: None,
             undo: Vec::new(),
             revealed_at: None,
@@ -731,6 +899,17 @@ impl ModelsController {
         self
     }
 
+    /// Replaces the local CLI scanner (tests).
+    #[cfg(test)]
+    pub fn with_cli_scanner(
+        mut self,
+        scanner: impl Fn() -> Vec<LocalCliInfo> + Send + Sync + 'static,
+    ) -> Self {
+        self.scanner = Arc::new(scanner);
+        self.scan_clis();
+        self
+    }
+
     #[cfg(test)]
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
@@ -766,7 +945,19 @@ impl ModelsController {
                 (m.id.clone(), status)
             })
             .collect();
+        self.scan_clis();
         self.sync_env_status();
+    }
+
+    fn scan_clis(&mut self) {
+        self.view.local_clis = (self.scanner)();
+    }
+
+    fn resolved_cli_endpoint(&self, p: &ProviderPreset) -> String {
+        if let Some(info) = self.view.local_clis.iter().find(|c| c.provider_id == p.id) {
+            return cli_command_for(p.default_endpoint, info.path.as_deref(), info.on_path);
+        }
+        p.default_endpoint.to_owned()
     }
 
     fn sync_env_status(&mut self) {
@@ -799,7 +990,11 @@ impl ModelsController {
             self.view.retry_policy = self.view.options_of(&existing.id).retry_policy;
         } else {
             self.view.kind = p.kind;
-            self.view.endpoint = p.default_endpoint.to_owned();
+            self.view.endpoint = if p.kind == ModelKind::Cli {
+                self.resolved_cli_endpoint(p)
+            } else {
+                p.default_endpoint.to_owned()
+            };
             self.view.key_env = p.default_key_env.to_owned();
             self.view.default_context = 128_000;
             self.view.default_parallel = 4;
@@ -1123,6 +1318,14 @@ impl ModelsController {
                 }
             }
             ModelAction::SelectProvider(id) => self.select_provider(&id),
+            ModelAction::ScanLocalClis => self.scan_clis(),
+            ModelAction::UseLocalCli(id) => {
+                self.select_provider(&id);
+                if self.view.provider_models().is_empty() {
+                    self.view.models_open = true;
+                    self.view.add_open = true;
+                }
+            }
             ModelAction::ToggleKeyTip => self.view.show_key_tip = !self.view.show_key_tip,
             ModelAction::ToggleReasoningTip => {
                 self.view.show_reasoning_tip = !self.view.show_reasoning_tip
@@ -1365,10 +1568,87 @@ pub fn ModelsPage(view: ModelsView, on_action: EventHandler<ModelAction>) -> Ele
         )
     };
     let dirty = view.dirty();
+    let selected_cli = view
+        .local_clis
+        .iter()
+        .find(|c| c.provider_id == view.provider);
+    let can_fetch = view.kind != ModelKind::Cli || cli_supports_fetch(&view.endpoint);
 
     rsx! {
         div { class: "flex flex-col gap-5", "data-role": "models",
             p { class: "text-xs text-[var(--text-muted)]", {t("models.subtitle")} }
+
+            // Local AI CLI scan card
+            div {
+                class: "flex flex-col gap-2.5 rounded-xl border border-[var(--border-c)] bg-[var(--surface-2)] p-3",
+                "data-role": "cli-scan",
+                div { class: "flex items-center justify-between gap-2",
+                    span { class: "text-xs font-semibold text-[var(--text)]", {t("models.cli_scan_title")} }
+                    button {
+                        class: "rounded border border-[var(--border-c)] bg-[var(--surface)] px-2 py-0.5 text-xs text-[var(--text)] hover:bg-[var(--hover-bg)]",
+                        r#type: "button",
+                        "data-role": "cli-rescan",
+                        onclick: move |_| on_action.call(ModelAction::ScanLocalClis),
+                        {t("models.cli_rescan")}
+                    }
+                }
+                div { class: "grid gap-2 sm:grid-cols-3",
+                    for cli in view.local_clis.iter() {
+                        {
+                            let p = preset(cli.provider_id);
+                            let installed = cli.path.is_some();
+                            let active = view.provider == cli.provider_id;
+                            let pid = cli.provider_id.to_owned();
+                            let path_text = cli
+                                .path
+                                .as_ref()
+                                .map(|path| path.display().to_string())
+                                .unwrap_or_default();
+                            rsx! {
+                                div {
+                                    key: "{cli.provider_id}",
+                                    class: "flex items-center justify-between gap-2 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-2",
+                                    "data-role": "cli-scan-item",
+                                    "data-cli": "{cli.provider_id}",
+                                    title: "{path_text}",
+                                    div { class: "min-w-0 flex-1",
+                                        div { class: "truncate text-xs font-medium text-[var(--text)]", {p.label} }
+                                        div {
+                                            class: if installed {
+                                                "truncate text-[11px] text-[var(--ok)]"
+                                            } else {
+                                                "truncate text-[11px] text-[var(--text-muted)]"
+                                            },
+                                            if installed {
+                                                "{t(\"models.cli_installed\")} · {cli.command}"
+                                            } else {
+                                                "{t(\"models.cli_missing\")} · {cli.command}"
+                                            }
+                                        }
+                                    }
+                                    button {
+                                        class: if active {
+                                            "shrink-0 rounded border border-[var(--accent-c)] px-2 py-1 text-[11px] font-medium text-[var(--accent-c)]"
+                                        } else {
+                                            "shrink-0 rounded border border-[var(--border-c)] px-2 py-1 text-[11px] hover:bg-[var(--hover-bg)] disabled:opacity-50"
+                                        },
+                                        r#type: "button",
+                                        disabled: active,
+                                        "aria-label": format!("{} {}", t("models.cli_use"), p.label),
+                                        "data-role": "cli-use",
+                                        onclick: move |_| on_action.call(ModelAction::UseLocalCli(pid.clone())),
+                                        if active {
+                                            {t("models.cli_using")}
+                                        } else {
+                                            {t("models.cli_use")}
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             // Provider dropdown
             div { class: "flex flex-col gap-1.5",
@@ -1441,7 +1721,23 @@ pub fn ModelsPage(view: ModelsView, on_action: EventHandler<ModelAction>) -> Ele
                     },
                 }
                 div { class: "flex flex-wrap items-center justify-between gap-2",
-                    if view.env_present {
+                    if view.kind == ModelKind::Cli {
+                        if let Some(cli) = selected_cli {
+                            if let Some(ref p) = cli.path {
+                                p { class: "text-xs text-[var(--ok)]", "data-role": "key-env-status",
+                                    "{t(\"models.cli_installed\")}: {p.display()} · {t(\"models.cli_key_note\")}"
+                                }
+                            } else {
+                                p { class: "text-xs text-[var(--warn)]", "data-role": "key-env-status",
+                                    {t("models.cli_not_installed_hint")}
+                                }
+                            }
+                        } else {
+                            p { class: "text-xs text-[var(--text-muted)]", "data-role": "key-env-status",
+                                {t("models.cli_key_note")}
+                            }
+                        }
+                    } else if view.env_present {
                         p { class: "text-xs text-[var(--ok)]", "data-role": "key-env-status",
                             "{t(\"models.env_detected\")} {view.key_env}"
                         }
@@ -1541,7 +1837,7 @@ pub fn ModelsPage(view: ModelsView, on_action: EventHandler<ModelAction>) -> Ele
                         }
                         {chevron(view.models_open)}
                     }
-                    if view.kind != ModelKind::Cli {
+                    if can_fetch {
                         button {
                             class: BUTTON,
                             r#type: "button",
@@ -2570,5 +2866,59 @@ mod tests {
         f.ctl.act(ModelAction::AskReveal("m1".to_owned()));
         f.ctl.act(ModelAction::AskDeleteKey("m1".to_owned()));
         crate::a11y::assert_controls_named(&html(&f.ctl.view));
+    }
+
+    #[test]
+    fn cli_scan_detects_installed_tools_and_use_action_configures_provider() {
+        let dir = tempfile::tempdir().unwrap();
+        let models = Models::open(dir.path().join("models.json"));
+        let ctx = Context::new();
+        let mut ctl = ModelsController::new(models, dir.path().join("workflows"), ctx)
+            .with_cli_scanner(|| {
+                vec![
+                    LocalCliInfo {
+                        provider_id: "claude-cli",
+                        command: "claude",
+                        path: Some(PathBuf::from(r"C:\bin\claude.exe")),
+                        on_path: true,
+                    },
+                    LocalCliInfo {
+                        provider_id: "codex-cli",
+                        command: "codex",
+                        path: None,
+                        on_path: false,
+                    },
+                    LocalCliInfo {
+                        provider_id: "agy-cli",
+                        command: "agy",
+                        path: Some(PathBuf::from(r"C:\Program Files\Antigravity\agy.exe")),
+                        on_path: false,
+                    },
+                ]
+            });
+
+        let h = html(&ctl.view);
+        assert!(h.contains("data-role=\"cli-scan\""));
+        assert!(h.contains(t("models.cli_installed")));
+        assert!(h.contains(t("models.cli_missing")));
+
+        ctl.act(ModelAction::UseLocalCli("agy-cli".to_owned()));
+        assert_eq!(ctl.view.provider, "agy-cli");
+        assert_eq!(ctl.view.kind, ModelKind::Cli);
+        assert_eq!(
+            ctl.view.endpoint,
+            r#""C:\Program Files\Antigravity\agy.exe" --output-format json -p {prompt}"#
+        );
+        assert!(ctl.view.add_open);
+        assert!(html(&ctl.view).contains("data-role=\"fetch-models\""));
+
+        ctl.act(ModelAction::AddCatalogModel(preset("agy-cli").catalog[0]));
+        let added = ctl.view.models.last().unwrap();
+        assert_eq!(provider_of(added), "agy-cli");
+
+        let mut codex_def = def("c", "");
+        codex_def.kind = ModelKind::Cli;
+        codex_def.endpoint = "codex exec --skip-git-repo-check --json -".into();
+        assert_eq!(provider_of(&codex_def), "codex-cli");
     }
 }

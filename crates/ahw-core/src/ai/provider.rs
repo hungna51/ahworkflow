@@ -31,6 +31,7 @@
 //!   `--output-format json` puts the reply in `result`, plus `usage`):
 //!   https://code.claude.com/docs/en/headless
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -358,11 +359,184 @@ impl Provider for Anthropic {
     }
 }
 
+/// An AI CLI discovered (or missing) on the user's machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalCliInfo {
+    /// Provider preset id in the UI (`claude-cli`, `codex-cli`, `agy-cli`).
+    pub provider_id: &'static str,
+    /// Bare executable name (`claude`, `codex`, `agy`).
+    pub command: &'static str,
+    /// Resolved executable path when installed on the machine.
+    pub path: Option<PathBuf>,
+    /// True when the executable is directly reachable via `PATH`.
+    pub on_path: bool,
+}
+
+fn cli_stem(program: &str) -> String {
+    Path::new(program)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(program)
+        .to_ascii_lowercase()
+}
+
+fn known_cli_family(program: &str) -> Option<&'static str> {
+    match cli_stem(program).as_str() {
+        "claude" => Some("claude"),
+        "codex" => Some("codex"),
+        "agy" => Some("agy"),
+        _ => None,
+    }
+}
+
+fn cli_extensions() -> Vec<String> {
+    if cfg!(windows) {
+        std::env::var("PATHEXT")
+            .unwrap_or_else(|_| ".EXE;.CMD;.BAT;.COM".into())
+            .split(';')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
+fn find_in_dir(dir: &Path, program: &str, exts: &[String]) -> Option<PathBuf> {
+    let direct = dir.join(program);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    for ext in exts {
+        let lower = ext.to_ascii_lowercase();
+        let with_lower = dir.join(format!("{program}{lower}"));
+        if with_lower.is_file() {
+            return Some(with_lower);
+        }
+        if lower != *ext {
+            let with_ext = dir.join(format!("{program}{ext}"));
+            if with_ext.is_file() {
+                return Some(with_ext);
+            }
+        }
+    }
+    None
+}
+
+/// Looks up `program` on `env_path` first, then in `extra_dirs`.
+/// Returns `(resolved_path, found_on_path)`.
+pub fn detect_cli_binary(
+    program: &str,
+    env_path: Option<&OsStr>,
+    extra_dirs: &[PathBuf],
+) -> Option<(PathBuf, bool)> {
+    let exts = cli_extensions();
+    if let Some(path) = env_path {
+        for dir in std::env::split_paths(path) {
+            if let Some(hit) = find_in_dir(&dir, program, &exts) {
+                return Some((hit, true));
+            }
+        }
+    }
+    for dir in extra_dirs {
+        if let Some(hit) = find_in_dir(dir, program, &exts) {
+            return Some((hit, false));
+        }
+    }
+    None
+}
+
+fn common_cli_dirs(program: &str) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from);
+    let local_app = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let app_data = std::env::var_os("APPDATA").map(PathBuf::from);
+
+    match program {
+        "claude" => {
+            if let Some(h) = &home {
+                dirs.push(h.join(".local").join("bin"));
+            }
+            if let Some(a) = &app_data {
+                dirs.push(a.join("npm"));
+            }
+        }
+        "codex" => {
+            if let Some(l) = &local_app {
+                dirs.push(l.join("Programs").join("OpenAI").join("Codex").join("bin"));
+            }
+            if let Some(a) = &app_data {
+                dirs.push(a.join("npm"));
+            }
+        }
+        "agy" => {
+            if let Some(l) = &local_app {
+                dirs.push(l.join("agy").join("bin"));
+                dirs.push(l.join("Programs").join("Antigravity").join("bin"));
+            }
+            if let Some(h) = &home {
+                dirs.push(h.join(".local").join("bin"));
+            }
+        }
+        _ => {}
+    }
+    if !cfg!(windows) {
+        dirs.push(PathBuf::from("/usr/local/bin"));
+        dirs.push(PathBuf::from("/opt/homebrew/bin"));
+    }
+    dirs
+}
+
+/// Scans the machine for supported AI CLIs (`claude`, `codex`, `agy`).
+pub fn scan_local_clis() -> Vec<LocalCliInfo> {
+    let env_path = std::env::var_os("PATH");
+    [
+        ("claude-cli", "claude"),
+        ("codex-cli", "codex"),
+        ("agy-cli", "agy"),
+    ]
+    .into_iter()
+    .map(|(provider_id, command)| {
+        let extra = common_cli_dirs(command);
+        let found = detect_cli_binary(command, env_path.as_deref(), &extra);
+        LocalCliInfo {
+            provider_id,
+            command,
+            path: found.as_ref().map(|(p, _)| p.clone()),
+            on_path: found.is_some_and(|(_, on_path)| on_path),
+        }
+    })
+    .collect()
+}
+
+/// Replaces the leading program token in `default_cmd` with a quoted full path
+/// when the CLI was found only outside `PATH`.
+pub fn cli_command_for(default_cmd: &str, path: Option<&Path>, on_path: bool) -> String {
+    if on_path || path.is_none() {
+        return default_cmd.to_owned();
+    }
+    let resolved = path.unwrap().display().to_string();
+    let mut parts = split_command(default_cmd);
+    if parts.is_empty() {
+        return format!("\"{resolved}\"");
+    }
+    parts[0] = if resolved.chars().any(char::is_whitespace) {
+        format!("\"{resolved}\"")
+    } else {
+        resolved
+    };
+    parts.join(" ")
+}
+
 /// The `cli` kind: `endpoint` is the command line, run without a shell in the
 /// job workspace, so a cancel of that workspace (G3 `kill_under`) kills it.
 #[derive(Debug, Clone)]
 pub struct Cli {
     command: Vec<String>,
+    model_id: String,
     workspace: PathBuf,
 }
 
@@ -374,8 +548,66 @@ impl Cli {
         }
         Ok(Cli {
             command,
+            model_id: def.model_id.trim().to_owned(),
             workspace: workspace.to_owned(),
         })
+    }
+
+    fn build_invocation(&self, prompt_text: String) -> (Vec<String>, String) {
+        let (program, raw_args) = self.command.split_first().expect("checked non-empty");
+        let family = known_cli_family(program);
+        let mut args: Vec<String> = raw_args.to_vec();
+
+        if family.is_some()
+            && !self.model_id.is_empty()
+            && self.model_id != "default"
+            && !args
+                .iter()
+                .any(|a| a == "--model" || a.starts_with("--model=") || a == "-m")
+        {
+            let pos = args
+                .iter()
+                .position(|a| {
+                    a == "-"
+                        || a == "-p"
+                        || a == "--print"
+                        || a == "--prompt"
+                        || a.contains("{prompt}")
+                })
+                .unwrap_or(args.len());
+            args.splice(pos..pos, ["--model".to_owned(), self.model_id.clone()]);
+        }
+
+        let mut used_arg_prompt = false;
+        for arg in &mut args {
+            if arg.contains("{prompt}") {
+                *arg = arg.replace("{prompt}", &prompt_text);
+                used_arg_prompt = true;
+            }
+        }
+        if !used_arg_prompt
+            && family == Some("agy")
+            && !args.iter().any(|a| {
+                a == "-p"
+                    || a.starts_with("-p=")
+                    || a == "--print"
+                    || a.starts_with("--print=")
+                    || a == "--prompt"
+                    || a.starts_with("--prompt=")
+                    || a == "--input-format"
+            })
+        {
+            args.push("-p".to_owned());
+            args.push(prompt_text.clone());
+            used_arg_prompt = true;
+        }
+
+        let stdin = if used_arg_prompt {
+            String::new()
+        } else {
+            prompt_text
+        };
+        (args, stdin)
     }
 }
 
@@ -388,17 +620,12 @@ impl Provider for Cli {
             Message::Tool { content, .. } => content.as_str(),
         }));
         prompt.retain(|p| !p.is_empty());
-        let (program, args) = self.command.split_first().expect("checked non-empty");
+        let program = &self.command[0];
+        let (args, stdin) = self.build_invocation(prompt.join("\n\n"));
         let none: [(&str, &str); 0] = [];
-        let (status, stdout, stderr) = crate::plugin::run_child(
-            program,
-            args,
-            none,
-            &self.workspace,
-            prompt.join("\n\n"),
-            req.timeout,
-        )
-        .map_err(ProviderError::Cli)?;
+        let (status, stdout, stderr) =
+            crate::plugin::run_child(program, &args, none, &self.workspace, stdin, req.timeout)
+                .map_err(ProviderError::Cli)?;
         let with_stderr = |msg: String| match stderr.trim() {
             "" => ProviderError::Cli(msg),
             err => ProviderError::Cli(format!("{msg}\n{err}")),
@@ -409,30 +636,95 @@ impl Provider for Cli {
             Ok(s) if !s.success() => return Err(with_stderr(format!("`{program}` thoát với {s}"))),
             Ok(_) => {}
         }
-        Ok(parse_cli(&stdout))
+        parse_cli(&stdout)
     }
 }
 
-/// JSON with a string `result` (as `claude -p --output-format json`) gives the
-/// text and `usage`; anything else is the reply as is, costing 0.
-fn parse_cli(stdout: &str) -> Response {
-    let v: Value = serde_json::from_str(stdout).unwrap_or(Value::Null);
-    let Some(text) = v["result"].as_str() else {
-        return Response {
-            text: stdout.trim().to_owned(),
-            ..Response::default()
-        };
-    };
-    let u = &v["usage"];
-    let n = |k: &str| u[k].as_u64().unwrap_or(0);
-    Response {
-        text: text.to_owned(),
-        tool_calls: vec![],
-        tokens_in: n("input_tokens")
-            + n("cache_creation_input_tokens")
-            + n("cache_read_input_tokens"),
-        tokens_out: n("output_tokens"),
+/// Parses JSON from Claude Code (`result`), Antigravity (`response`), Codex JSONL
+/// (`item.completed` + `turn.completed`), or falls back to plain text stdout.
+fn parse_cli(stdout: &str) -> Result<Response, ProviderError> {
+    if let Ok(v) = serde_json::from_str::<Value>(stdout) {
+        if let Some(text) = v["result"].as_str() {
+            let u = &v["usage"];
+            let n = |k: &str| u[k].as_u64().unwrap_or(0);
+            return Ok(Response {
+                text: text.to_owned(),
+                tool_calls: vec![],
+                tokens_in: n("input_tokens")
+                    + n("cache_creation_input_tokens")
+                    + n("cache_read_input_tokens"),
+                tokens_out: n("output_tokens"),
+            });
+        }
+        if v["status"].as_str() == Some("ERROR")
+            && let Some(err) = v["error"].as_str()
+        {
+            return Err(ProviderError::Cli(err.to_owned()));
+        }
+        if let Some(text) = v["response"].as_str() {
+            let u = &v["usage"];
+            let n = |k: &str| u[k].as_u64().unwrap_or(0);
+            return Ok(Response {
+                text: text.to_owned(),
+                tool_calls: vec![],
+                tokens_in: n("input_tokens") + n("cache_read_tokens"),
+                tokens_out: n("output_tokens"),
+            });
+        }
     }
+
+    let mut messages = Vec::new();
+    let mut tokens_in = 0;
+    let mut tokens_out = 0;
+    let mut failed = None;
+    let mut saw_jsonl = false;
+    for line in stdout.lines().map(str::trim).filter(|l| l.starts_with('{')) {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let Some(kind) = v["type"].as_str() else {
+            continue;
+        };
+        saw_jsonl = true;
+        match kind {
+            "item.completed" if v["item"]["type"].as_str() == Some("agent_message") => {
+                if let Some(text) = v["item"]["text"].as_str() {
+                    messages.push(text.to_owned());
+                }
+            }
+            "turn.completed" => {
+                let u = &v["usage"];
+                tokens_in += u["input_tokens"].as_u64().unwrap_or(0);
+                tokens_out += u["output_tokens"].as_u64().unwrap_or(0);
+            }
+            "turn.failed" => {
+                if let Some(msg) = v["error"]["message"].as_str() {
+                    failed = Some(msg.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    if saw_jsonl {
+        if let Some(err) = failed
+            && messages.is_empty()
+        {
+            return Err(ProviderError::Cli(err));
+        }
+        if !messages.is_empty() {
+            return Ok(Response {
+                text: messages.join("\n"),
+                tool_calls: vec![],
+                tokens_in,
+                tokens_out,
+            });
+        }
+    }
+
+    Ok(Response {
+        text: stdout.trim().to_owned(),
+        ..Response::default()
+    })
 }
 
 /// Splits on whitespace; `"..."` keeps spaces (a Windows path). No escapes, no shell.
@@ -647,6 +939,36 @@ pub fn fetch_models(
     let key = key.map(str::trim).filter(|k| !k.is_empty());
     let (url, auth_headers): (String, Vec<(&str, String)>) = match kind {
         ModelKind::Cli => {
+            let parts = split_command(base);
+            let Some(program) = parts.first() else {
+                return Err(ProviderError::Invalid("chưa có dòng lệnh CLI".into()));
+            };
+            if known_cli_family(program) == Some("agy") {
+                let none: [(&str, &str); 0] = [];
+                let (status, stdout, stderr) = crate::plugin::run_child(
+                    program,
+                    &["models".to_owned()],
+                    none,
+                    &std::env::temp_dir(),
+                    String::new(),
+                    timeout,
+                )
+                .map_err(ProviderError::Cli)?;
+                match status {
+                    Err(m) if m.starts_with("timed out") => return Err(ProviderError::Timeout),
+                    Err(m) => return Err(ProviderError::Cli(m)),
+                    Ok(s) if !s.success() => {
+                        let msg = if stderr.trim().is_empty() {
+                            format!("`{program} models` thoát với {s}")
+                        } else {
+                            format!("`{program} models` thoát với {s}\n{}", stderr.trim())
+                        };
+                        return Err(ProviderError::Cli(msg));
+                    }
+                    Ok(_) => {}
+                }
+                return Ok(parse_agy_models(&stdout));
+            }
             return Err(ProviderError::Invalid(
                 "loại CLI không hỗ trợ lấy danh sách model".into(),
             ));
@@ -700,6 +1022,20 @@ fn get(url: &str, headers: &[(&str, &str)], timeout: Duration) -> Result<String,
     }
 }
 
+/// Parses `agy models` stdout (`<id>\t<label>` per line) into sorted unique ids.
+pub fn parse_agy_models(stdout: &str) -> Vec<String> {
+    let mut ids: Vec<String> = stdout
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
 /// Extracts unique, sorted model ids from an OpenAI/Anthropic `/models` JSON response.
 pub fn parse_models_list(text: &str) -> Result<Vec<String>, ProviderError> {
     let v: Value = serde_json::from_str(text).map_err(|e| ProviderError::Invalid(e.to_string()))?;
@@ -751,5 +1087,133 @@ mod tests {
         assert_eq!(s(r#"a "" b"#), ["a", "", "b"]);
         assert_eq!(s("a;b & c"), ["a;b", "&", "c"]);
         assert!(s("   ").is_empty());
+    }
+
+    #[test]
+    fn parse_cli_handles_claude_agy_codex_and_plain() {
+        let agy_ok = r#"{"status":"SUCCESS","response":"ok","usage":{"input_tokens":10,"cache_read_tokens":2,"output_tokens":5}}"#;
+        let r = parse_cli(agy_ok).unwrap();
+        assert_eq!(r.text, "ok");
+        assert_eq!((r.tokens_in, r.tokens_out), (12, 5));
+
+        let agy_err = r#"{"status":"ERROR","response":"","error":"empty prompt"}"#;
+        assert!(matches!(parse_cli(agy_err), Err(ProviderError::Cli(_))));
+
+        let codex_jsonl = concat!(
+            r#"{"type":"thread.started","thread_id":"t1"}"#,
+            "\n",
+            r#"{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"done"}}"#,
+            "\n",
+            r#"{"type":"turn.completed","usage":{"input_tokens":20,"output_tokens":6}}"#,
+        );
+        let r = parse_cli(codex_jsonl).unwrap();
+        assert_eq!(r.text, "done");
+        assert_eq!((r.tokens_in, r.tokens_out), (20, 6));
+
+        let codex_fail = r#"{"type":"turn.failed","error":{"message":"401 Unauthorized"}}"#;
+        let err = parse_cli(codex_fail).unwrap_err().to_string();
+        assert!(err.contains("401 Unauthorized"), "{err}");
+
+        assert_eq!(parse_cli("  hello  ").unwrap().text, "hello");
+    }
+
+    #[test]
+    fn build_invocation_forwards_model_and_prompt_correctly() {
+        let mut def = ModelDef {
+            id: "a".into(),
+            name: "A".into(),
+            kind: ModelKind::Cli,
+            model_id: "gemini-4-hydrogen-high".into(),
+            endpoint: "agy --output-format json -p {prompt}".into(),
+            key_env: String::new(),
+            price_in: 0.0,
+            price_out: 0.0,
+            context_tokens: 1000,
+            max_parallel: 1,
+        };
+        let cli = Cli::from_def(&def, Path::new(".")).unwrap();
+        let (args, stdin) = cli.build_invocation("hi".into());
+        assert_eq!(
+            args,
+            [
+                "--output-format",
+                "json",
+                "--model",
+                "gemini-4-hydrogen-high",
+                "-p",
+                "hi"
+            ]
+        );
+        assert!(stdin.is_empty());
+
+        def.endpoint = "codex exec --skip-git-repo-check --json -".into();
+        def.model_id = "gpt-5.4".into();
+        let cli = Cli::from_def(&def, Path::new(".")).unwrap();
+        let (args, stdin) = cli.build_invocation("hi".into());
+        assert_eq!(
+            args,
+            [
+                "exec",
+                "--skip-git-repo-check",
+                "--json",
+                "--model",
+                "gpt-5.4",
+                "-"
+            ]
+        );
+        assert_eq!(stdin, "hi");
+
+        // Unknown / custom binaries keep their arguments untouched.
+        def.endpoint = "\"ahw-test-plugin\" cli plain".into();
+        def.model_id = "x".into();
+        let cli = Cli::from_def(&def, Path::new(".")).unwrap();
+        let (args, stdin) = cli.build_invocation("hi".into());
+        assert_eq!(args, ["cli", "plain"]);
+        assert_eq!(stdin, "hi");
+    }
+
+    #[test]
+    fn detect_cli_binary_finds_on_path_and_extra_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let on_path_dir = tmp.path().join("bin");
+        let extra_dir = tmp.path().join("extra");
+        std::fs::create_dir_all(&on_path_dir).unwrap();
+        std::fs::create_dir_all(&extra_dir).unwrap();
+
+        let bin_name = if cfg!(windows) { "codex.exe" } else { "codex" };
+        let agy_name = if cfg!(windows) { "agy.exe" } else { "agy" };
+        std::fs::write(on_path_dir.join(bin_name), b"").unwrap();
+        std::fs::write(extra_dir.join(agy_name), b"").unwrap();
+
+        let (p, on_path) = detect_cli_binary("codex", Some(on_path_dir.as_os_str()), &[]).unwrap();
+        assert!(on_path);
+        assert_eq!(p, on_path_dir.join(bin_name));
+
+        let (p, on_path) = detect_cli_binary(
+            "agy",
+            Some(on_path_dir.as_os_str()),
+            std::slice::from_ref(&extra_dir),
+        )
+        .unwrap();
+        assert!(!on_path);
+        assert_eq!(p, extra_dir.join(agy_name));
+        assert_eq!(
+            cli_command_for("agy --output-format json -p {prompt}", Some(&p), on_path),
+            format!("{} --output-format json -p {{prompt}}", p.display())
+        );
+
+        assert!(detect_cli_binary("claude", Some(on_path_dir.as_os_str()), &[extra_dir]).is_none());
+    }
+
+    #[test]
+    fn parse_agy_models_reads_first_column_sorted() {
+        let out = "gemini-4-neon-high\tGemini 4 Neon (High)\nclaude-sonnet-5-5-high\tClaude\n";
+        assert_eq!(
+            parse_agy_models(out),
+            vec![
+                "claude-sonnet-5-5-high".to_owned(),
+                "gemini-4-neon-high".to_owned()
+            ]
+        );
     }
 }
