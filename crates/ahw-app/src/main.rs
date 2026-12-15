@@ -177,6 +177,8 @@ fn main() {
     let _ai = registry::register_ai(&ctx).expect("built-in kinds are unique");
     let _ping = ahw_core::ai::provide_ping(&ctx);
     let _limits = ahw_core::ai::limits::provide(&ctx);
+    // One ceiling per listening plugin for every workflow the app runs (G7).
+    let _plugin_limits = ahw_core::plugin_limits::provide(&ctx);
     let _skills = ahw_core::ai::skill::provide(&ctx, &data_dir().join("skills"));
     let _models = ahw_core::ai::models::provide(&ctx, &data_dir().join("models.json"));
     let _secrets = ahw_core::secrets::provide(&ctx, ahw_core::secrets::default_store());

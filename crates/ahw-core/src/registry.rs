@@ -536,6 +536,11 @@ fn describe<'a>(block: &str, key: &'a str, default: &Value) -> (&'a str, &'a str
             "Thử chạy lại khối chừng này lần nếu gặp lỗi",
             FieldKind::Number,
         ),
+        "max_in_flight" => (
+            "Số job chạy cùng lúc tối đa",
+            "Job tạo tại module này chờ trong hàng đợi khi đã có chừng này job đang chạy",
+            FieldKind::Number,
+        ),
         "expr" => (
             "Biểu thức điều kiện",
             "Biểu thức CEL trên `data` và `files`; đúng thì ra cổng true",

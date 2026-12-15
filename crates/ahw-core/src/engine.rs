@@ -88,6 +88,8 @@ pub struct Engine {
     delivery: Mutex<()>,
     /// Set by `abort`: jobs cut short stay inflight and no block pauses.
     aborted: AtomicBool,
+    /// The plugin ceilings when the context has no app-wide `plugin.limits`.
+    own_limits: Arc<crate::plugin_limits::PluginLimits>,
 }
 
 /// A job waiting at an `approval` block (`state/waiting/<block>/<job>.json`).
@@ -161,6 +163,7 @@ impl Engine {
             _regs: Vec::new(),
             delivery: Mutex::new(()),
             aborted: AtomicBool::new(false),
+            own_limits: Arc::default(),
         })
     }
 
@@ -419,8 +422,14 @@ impl Engine {
             // new takes; jobs already running finish.
             let open =
                 !stop.load(Ordering::Relaxed) && self.block_state(&b.id)? == BlockState::Running;
-            while open && running.len() < limit {
-                let Some((job, _)) = q.take()? else { break };
+            // A source block is held back by the jobs it already let out, not by `concurrency`.
+            let source = self.source_of(now);
+            while open && (source.is_some() || running.len() < limit) {
+                let taken = match &source {
+                    Some(plugin) => self.take_at_source(now, plugin, &q)?,
+                    None => q.take()?.map(|(job, _)| job),
+                };
+                let Some(job) = taken else { break };
                 // A person decides it; parking takes no worker slot.
                 if b.kind == "approval" {
                     self.park(&b, &job)?;

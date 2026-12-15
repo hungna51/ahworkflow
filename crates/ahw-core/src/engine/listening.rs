@@ -228,6 +228,9 @@ impl Engine {
                 }
                 self.halt(&plugin, reason);
             }
+            // Kept current even while no job of ours waits to leave: other engines of the
+            // app are held back by what this one reports (plan K9).
+            self.report_running(&plugin, stopping);
             if stopping {
                 return Ok(());
             }
