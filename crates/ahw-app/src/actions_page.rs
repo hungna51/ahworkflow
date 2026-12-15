@@ -167,6 +167,8 @@ pub fn ActionsTable(
         Some(Actor::Assistant) => "assistant",
     };
     let cell = "border-b border-[var(--border-c)] px-2 py-1.5 align-top";
+    // Body cells: bare when stacked, the table-cell look from 1500px.
+    let cell_xl = "min-[1500px]:table-cell min-[1500px]:order-none min-[1500px]:border-b min-[1500px]:border-[var(--border-c)] min-[1500px]:px-2 min-[1500px]:py-1.5 min-[1500px]:align-top";
     rsx! {
         div { class: "flex flex-wrap gap-4", "data-role": "actions-filters",
             label { class: "block", "data-role": "actions-by",
@@ -203,8 +205,10 @@ pub fn ActionsTable(
             p { class: "text-[var(--text-muted)]", "data-role": "actions-empty", {t("actions.empty")} }
         } else {
             div { class: "min-w-0 overflow-x-auto",
-                table { class: "w-full text-left", "data-role": "actions-table",
-                    thead {
+                // Below 1500px the rows stack in wrapping flex boxes (time, who and undo on the first
+                // line) so no column is squeezed; from 1500px up it is a plain table again.
+                table { class: "block w-full text-left min-[1500px]:table", "data-role": "actions-table",
+                    thead { class: "sr-only min-[1500px]:not-sr-only min-[1500px]:table-header-group",
                         tr { class: "text-[var(--text-muted)]",
                             for h in ["actions.time", "actions.by", "actions.command", "actions.target", "actions.summary"] {
                                 th { key: "{h}", class: cell, scope: "col", {t(h)} }
@@ -212,21 +216,24 @@ pub fn ActionsTable(
                             th { class: cell, scope: "col", span { class: "sr-only", {t("actions.undo")} } }
                         }
                     }
-                    tbody {
+                    tbody { class: "block min-[1500px]:table-row-group",
                         for (i, (a, on)) in rows.into_iter().zip(can.into_iter().chain(std::iter::repeat(false))).enumerate() {
-                            tr { key: "{i}", "data-role": "action-row",
-                                td { class: "border-b border-[var(--border-c)] px-2 py-1.5 align-top whitespace-nowrap", {fmt_datetime(a.time_ms, &display)} }
-                                td { class: cell, {actor_label(a.by)} }
-                                td { class: "border-b border-[var(--border-c)] px-2 py-1.5 align-top font-mono", {a.command} }
-                                td { class: "border-b border-[var(--border-c)] px-2 py-1.5 align-top break-all", {a.target} }
-                                td { class: cell,
+                            tr {
+                                key: "{i}",
+                                class: "flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--border-c)] py-2 min-[1500px]:table-row min-[1500px]:border-b-0 min-[1500px]:py-0",
+                                "data-role": "action-row",
+                                td { class: format!("order-1 whitespace-nowrap {cell_xl}"), {fmt_datetime(a.time_ms, &display)} }
+                                td { class: format!("order-2 {cell_xl}"), {actor_label(a.by)} }
+                                td { class: format!("order-5 break-words font-mono {cell_xl}"), {a.command} }
+                                td { class: format!("order-6 break-words {cell_xl}"), {a.target} }
+                                td { class: format!("order-4 basis-full {cell_xl}"),
                                     {a.summary}
                                     if !a.ok {
                                         " "
                                         span { class: "text-[var(--err)]", {t("actions.failed")} }
                                     }
                                 }
-                                td { class: cell,
+                                td { class: format!("order-3 ml-auto min-[1500px]:ml-0 {cell_xl}"),
                                     button {
                                         class: "whitespace-nowrap rounded border border-[var(--border-c)] px-2 py-1 hover:bg-[var(--hover-bg)] disabled:opacity-50",
                                         r#type: "button",
@@ -371,6 +378,38 @@ mod tests {
             "{h}"
         );
         crate::a11y::assert_controls_named(&h);
+    }
+
+    /// The class attribute of the first element whose opening tag carries `marker`.
+    fn classes_of<'a>(h: &'a str, marker: &str) -> &'a str {
+        let at = h.find(marker).unwrap_or_else(|| panic!("{marker} in {h}"));
+        let tag = &h[h[..at].rfind('<').unwrap()..];
+        let tag = &tag[..tag.find('>').unwrap()];
+        let from = tag.find("class=\"").unwrap() + 7;
+        &tag[from..from + tag[from..].find('"').unwrap()]
+    }
+
+    #[test]
+    fn issue_374_the_log_fits_a_narrow_window_without_breaking_words_or_scrolling_sideways() {
+        let rows = vec![act(
+            LATE,
+            Actor::User,
+            "set_block_config",
+            "workflow/that",
+            "sửa",
+        )];
+        let h = html(rows, vec![true], vec![LATE], None);
+        let row = rows_of(&h)[0];
+        // Target and command never break inside a word (only where one would overflow a line).
+        for cell in ["set_block_config", "workflow/that"] {
+            let classes = classes_of(row, &format!(">{cell}</td>"));
+            assert!(!classes.contains("break-all"), "{cell}: {classes}");
+        }
+        // Below the 1500px breakpoint a row stacks in a wrapping flex box, so no column is squeezed
+        // and the undo button stays in view; from 1500px up it is a table row again.
+        assert!(classes_of(&h, "data-role=\"action-row\"").contains("flex-wrap"));
+        assert!(classes_of(&h, "data-role=\"action-row\"").contains("min-[1500px]:table-row"));
+        assert!(h.contains("min-[1500px]:table-row-group"));
     }
 
     #[test]
