@@ -21,5 +21,5 @@ Máy: Windows 11, `dx` 0.7.11 (app dùng Dioxus 0.7.10, `dx` báo "dx and dioxus
 - Khóa công khai cho app là dòng thứ hai của `pub.key` (`PublicKey::from_base64`). `minisign-verify` xác nhận chữ ký đúng và từ chối file bị đổi một byte.
 
 ## S4: cài đè khi app đang chạy: CHƯA KẾT LUẬN
-- Lần thử: app cài thử thoát ngay sau khi mở (`HasExited` đúng sau 6 giây, có thể do chạy với dữ liệu thử hoặc thoát vì lý do khác), nên không có lúc nào "app đang chạy khi cài". Cài lần hai thoát mã 0.
+- Lần thử: app cài thử thoát ngay sau khi mở vì máy đang có sẵn một AHWorkflow chạy (app chỉ cho chạy một bản), nên không có lúc nào "app đang chạy khi cài" của chính bản thử. Cài lần hai thoát mã 0.
 - Cần thử lại: mở app thật, giữ nguyên cửa sổ, rồi chạy `setup.exe /S` và xem có lỗi ghi đè `ahw-app.exe` không. Trong plan app tự thoát trước khi cài nên rủi ro thấp, nhưng cần xác nhận.
