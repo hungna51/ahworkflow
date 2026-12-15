@@ -199,7 +199,6 @@ pub enum Edit {
     /// A fixed UTC offset in minutes; `None` follows the machine.
     Offset(Option<i32>),
     DateFmt(DateFormat),
-    #[allow(dead_code)] // wired up in G6 T4
     AutoUpdate(bool),
 }
 
@@ -212,7 +211,7 @@ impl Edit {
             Edit::Grid(on) => s.grid = on,
             Edit::Offset(m) => s.utc_offset_min = m,
             Edit::DateFmt(f) => s.date_format = f,
-            Edit::AutoUpdate(_) => todo!("G6 T4"),
+            Edit::AutoUpdate(on) => s.auto_check_updates = on,
         }
     }
 }

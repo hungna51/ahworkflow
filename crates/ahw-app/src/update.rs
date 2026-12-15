@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ahw_core::settings::Settings;
-use ahw_core::update::{InstallCommand, Manifest};
+use ahw_core::update::{InstallCommand, Manifest, check, is_newer};
 use dioxus::prelude::*;
 
 use crate::settings::Edit;
@@ -29,16 +29,61 @@ pub struct UpdateView {
 #[derive(Clone, Copy)]
 pub struct UpdateCtx(pub Signal<UpdateView>);
 
+/// What the page's buttons do; the main window provides it.
+#[derive(Clone, Copy)]
+pub struct UpdateActions {
+    pub check: Callback<()>,
+}
+
 /// Version line, auto-check switch, "Kiểm tra ngay", and "Cập nhật" when there is a newer version.
 #[component]
 pub fn UpdatePage(settings: Settings, on_change: EventHandler<Edit>) -> Element {
+    let view = try_use_context::<UpdateCtx>().map_or_else(UpdateView::default, |c| (c.0)());
+    let actions = try_use_context::<UpdateActions>();
+    let btn = "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]";
+    let busy = "rounded border border-[var(--border-c)] px-3 py-1.5 opacity-50";
     rsx! {
-        div { "data-role": "update-page",
+        div { class: "flex flex-col gap-4", "data-role": "update-page",
             p { "data-role": "update-version", "{t(\"update.version\")}: {env!(\"CARGO_PKG_VERSION\")}" }
+            label { class: "flex items-center gap-2",
+                input {
+                    r#type: "checkbox",
+                    checked: settings.auto_check_updates,
+                    "data-role": "update-auto",
+                    onchange: move |e| on_change.call(Edit::AutoUpdate(e.checked())),
+                }
+                {t("update.auto")}
+            }
+            div { class: "flex flex-wrap items-center gap-3",
+                button {
+                    class: btn,
+                    r#type: "button",
+                    "data-role": "update-check",
+                    onclick: move |_| {
+                        if let Some(a) = actions {
+                            a.check.call(());
+                        }
+                    },
+                    {t("update.check_now")}
+                }
+                if view.available.is_some() {
+                    button {
+                        class: if view.downloading { busy } else { btn },
+                        r#type: "button",
+                        disabled: view.downloading,
+                        "data-role": "update-install",
+                        if view.downloading { {t("update.downloading")} } else { {t("update.install")} }
+                    }
+                }
+            }
+            if !view.status.is_empty() {
+                p { class: "text-[var(--text-muted)]", role: "status", "data-role": "update-status", "{view.status}" }
+            }
         }
     }
 }
 
+#[derive(Clone)]
 pub struct Config {
     /// The version this app is (`CARGO_PKG_VERSION`).
     pub current: String,
@@ -115,41 +160,128 @@ impl DownloadJob {
 
 pub struct Updater {
     cfg: Config,
+    state: State,
+    notices: Vec<Notice>,
+}
+
+/// Where the newest `latest.json` lives: the Releases of this repository (public).
+pub const MANIFEST_URL: &str =
+    "https://github.com/hungna51/ahworkflow/releases/latest/download/latest.json";
+
+/// Base64 line of the minisign public key. Empty until the PO generates the key pair
+/// (tasks.md, "Việc của PO" a); with it empty every downloaded installer fails verification,
+/// so nothing can be installed by mistake.
+pub const UPDATE_PUBKEY: &str = "";
+
+impl Config {
+    /// The real settings: this build's version and the public release feed.
+    pub fn from_build() -> Self {
+        Self {
+            current: env!("CARGO_PKG_VERSION").to_owned(),
+            manifest_url: MANIFEST_URL.to_owned(),
+            pubkey: UPDATE_PUBKEY.to_owned(),
+            dir: std::env::temp_dir().join("ahw-update"),
+            timeout: Duration::from_secs(10),
+        }
+    }
 }
 
 impl Updater {
     pub fn new(cfg: Config) -> Self {
-        todo!("G6 T4")
+        Self {
+            cfg,
+            state: State::Idle,
+            notices: Vec::new(),
+        }
     }
 
     pub fn state(&self) -> &State {
-        todo!("G6 T4")
+        &self.state
     }
 
     pub fn view(&self) -> UpdateView {
-        todo!("G6 T4")
+        let available = match &self.state {
+            State::Available(m) | State::Downloading(m) | State::Ready(m) => {
+                Some(m.version.clone())
+            }
+            _ => None,
+        };
+        UpdateView {
+            status: self.status_text(),
+            available,
+            downloading: matches!(self.state, State::Downloading(_)),
+        }
     }
 
     /// The line the Settings page shows for the current state (Vietnamese, from `strings.rs`).
     pub fn status_text(&self) -> String {
-        todo!("G6 T4")
+        match &self.state {
+            State::Idle => String::new(),
+            State::Checking => t("update.checking").to_owned(),
+            State::UpToDate => t("update.up_to_date").to_owned(),
+            State::Available(m) | State::Ready(m) => {
+                t("update.available").replace("{version}", &m.version)
+            }
+            State::Downloading(_) => t("update.downloading").to_owned(),
+            State::Failed(text) => text.clone(),
+        }
     }
 
     /// Notices not yet shown; empties the list.
     pub fn take_notices(&mut self) -> Vec<Notice> {
-        todo!("G6 T4")
+        std::mem::take(&mut self.notices)
     }
 
     /// Run once when the app opens (never for a second launch). Cleans old downloads, says
     /// "updated to X" once, and, when `auto_check_updates` is on, looks for a newer version.
     /// Errors stay silent. Changes `settings`; the caller saves them.
     pub fn on_start(&mut self, settings: &mut Settings) {
-        todo!("G6 T4")
+        let current = self.cfg.current.clone();
+        let updated = settings
+            .last_run_version
+            .as_deref()
+            .is_some_and(|last| is_newer(last, &current) == Ok(true));
+        if updated {
+            // The installer that brought this version is no use any more.
+            let _ = std::fs::remove_dir_all(&self.cfg.dir);
+            self.notices.push(Notice::Updated(current.clone()));
+        }
+        settings.last_run_version = Some(current);
+        if settings.auto_check_updates {
+            self.find(settings, false);
+        }
     }
 
     /// "Kiểm tra ngay": checks whatever the settings say, and shows the result or the reason it failed.
     pub fn check_now(&mut self, settings: &mut Settings) {
-        todo!("G6 T4")
+        self.find(settings, true);
+    }
+
+    /// Looks for a newer version. A manual check shows its result or its failure; an automatic
+    /// one is silent when it fails or finds nothing, and announces a version only once.
+    fn find(&mut self, settings: &mut Settings, manual: bool) {
+        self.state = State::Checking;
+        match check(&self.cfg.current, &self.cfg.manifest_url, self.cfg.timeout) {
+            Ok(Some(m)) => {
+                if !manual && settings.last_notified_version.as_deref() != Some(m.version.as_str())
+                {
+                    self.notices.push(Notice::NewVersion(m.version.clone()));
+                    settings.last_notified_version = Some(m.version.clone());
+                }
+                self.state = State::Available(m);
+            }
+            Ok(None) => {
+                self.state = if manual { State::UpToDate } else { State::Idle };
+            }
+            Err(e) => {
+                eprintln!("update check: {e}");
+                self.state = if manual {
+                    State::Failed(format!("{} {e}", t("update.check_failed")))
+                } else {
+                    State::Idle
+                };
+            }
+        }
     }
 
     /// Marks a download as started and returns it; `None` when one is already under way
