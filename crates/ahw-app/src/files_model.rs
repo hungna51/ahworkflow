@@ -762,7 +762,10 @@ mod tests {
         assert!(m.tree.notice.is_none());
 
         m.reveal(Path::new("workspaces/b2"), &RealFs);
-        assert_eq!(m.tree.notice.as_deref(), Some(crate::strings::t("files.no_data")));
+        assert_eq!(
+            m.tree.notice.as_deref(),
+            Some(crate::strings::t("files.no_data"))
+        );
         assert_eq!(m.tabs.len(), 1);
 
         m.reveal(Path::new("../outside"), &RealFs);
