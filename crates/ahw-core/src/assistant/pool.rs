@@ -185,6 +185,15 @@ impl Shared {
     }
 }
 
+/// The log stops in the middle of a turn: a turn runs now, or the app was closed in one.
+pub fn mid_turn(lines: &[super::session::Line]) -> bool {
+    let last = (lines.iter().map(|l| &l.event)).rfind(|e| !matches!(e, E::SystemNote { .. }));
+    !matches!(
+        last,
+        None | Some(E::Assistant { .. } | E::Error { .. } | E::Cancelled)
+    )
+}
+
 fn show(v: &Option<Value>) -> String {
     match v {
         None => "(không có)".to_owned(),
@@ -531,15 +540,7 @@ impl ChatPool {
         let mut cut = Vec::new();
         for info in self.shared.sessions.list()? {
             let log = self.shared.sessions.open(&info.id)?;
-            let last = log
-                .events()?
-                .into_iter()
-                .map(|l| l.event)
-                .rfind(|e| !matches!(e, E::SystemNote { .. }));
-            if !matches!(
-                last,
-                None | Some(E::Assistant { .. } | E::Error { .. } | E::Cancelled)
-            ) {
+            if mid_turn(&log.events()?) {
                 log.append(&E::Error {
                     text: INTERRUPTED.into(),
                 })?;

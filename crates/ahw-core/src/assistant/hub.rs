@@ -18,6 +18,9 @@ use crate::model::{ModelError, Workflow};
 use crate::types::PortTypes;
 use serde_json::json;
 
+/// How the undo step of a merge starts: `Trợ lý (<chat name>): gộp N thay đổi`.
+pub const MERGE_LABEL: &str = "Trợ lý (";
+
 /// Called inside the merge lock of a workflow, before the live workflow is read. For tests.
 type Hook = Arc<dyn Fn(&Path) + Send + Sync>;
 
@@ -161,7 +164,7 @@ impl FlowHub {
         let live = ed.workflow().clone();
         let who = |k: &Key| self.writer_of(dir, base.revision, k);
         let merged = merge(base, &live, draft, &who, &self.types, Some(dir))?;
-        let label = format!("Trợ lý ({name}): gộp {} thay đổi", merged.n_changes);
+        let label = format!("{MERGE_LABEL}{name}): gộp {} thay đổi", merged.n_changes);
         let committed = ed
             .as_actor(Actor::Assistant)
             .commit_merged(merged.edits.clone(), &label);
