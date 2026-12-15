@@ -154,6 +154,10 @@ pub fn Shell(
     plugin_view: Option<Element>,
     /// Dialogs and notices that cover the window whatever the page.
     overlay: Option<Element>,
+    /// The Files dock of the app (G6b), at the right of every page while `files_open`.
+    files: Option<Element>,
+    #[props(default)] files_open: bool,
+    on_files: Option<EventHandler<()>>,
     children: Element,
 ) -> Element {
     let on_settings = view == View::Settings;
@@ -216,6 +220,27 @@ pub fn Shell(
                     class: "ml-auto flex shrink-0 items-center gap-1",
                     onmousedown: |e: MouseEvent| e.stop_propagation(),
                     ondoubleclick: |e: MouseEvent| e.stop_propagation(),
+                    button {
+                        class: if files_open { "inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--text)] hover:bg-[var(--hover-bg)]" } else { "inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]" },
+                        r#type: "button",
+                        "aria-label": t("files.toggle"),
+                        "aria-pressed": "{files_open}",
+                        title: t("files.toggle"),
+                        "data-role": "files-toggle",
+                        onclick: move |_| {
+                            if let Some(h) = on_files {
+                                h.call(());
+                            }
+                        },
+                        {icon(rsx! {
+                            rect { x: "3", y: "4", width: "18", height: "16", rx: "2" }
+                            path { d: "M15 4v16" }
+                            // The band at the right is filled while the dock is open.
+                            if files_open {
+                                path { d: "M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4z", fill: "currentColor", stroke: "none" }
+                            }
+                        })}
+                    }
                     BellMenu { bell, on_open: on_bell, on_read_all }
                     button {
                         class: "inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
@@ -342,7 +367,10 @@ pub fn Shell(
                         }
                     }
                 }
-                main { class: "flex min-h-0 min-w-0 flex-1 flex-col", "data-role": "workspace",
+                main {
+                    // Under 640 px an open dock takes the room of the page.
+                    class: if files_open { "hidden min-h-0 min-w-0 flex-1 flex-col sm:flex" } else { "flex min-h-0 min-w-0 flex-1 flex-col" },
+                    "data-role": "workspace",
                     if on_settings {
                         {settings}
                     }
@@ -354,6 +382,13 @@ pub fn Shell(
                         class: if on_settings || on_plugin { "hidden" } else { "flex min-h-0 flex-1 flex-col" },
                         "data-role": "workflow-view",
                         {children}
+                    }
+                }
+                if files_open {
+                    aside {
+                        class: "flex min-h-0 min-w-0 flex-1 flex-col border-l border-[var(--border-c)] bg-[var(--surface)] text-sm sm:w-[360px] sm:flex-none",
+                        "data-role": "files-aside",
+                        {files}
                     }
                 }
             }
@@ -865,5 +900,80 @@ mod tests {
         let w = with_plugin_tabs(View::Workflow, navs(), None);
         assert!(!w.contains("the-plugin-tab"));
         assert!(nav_of(&w).contains("aria-label=\"Workflow\""));
+    }
+
+    // G6b U1, U2, U12 (docs/specs/G6b-khung-files-toan-app/tests.md): the Files dock in the frame.
+
+    fn with_dock(view: View, files_open: bool) -> String {
+        dioxus_ssr::render_element(rsx! {
+            Shell { theme: Theme::Dark, view, files_open,
+                files: rsx! { div { "data-role": "dock-stub" } },
+                settings: rsx! { div { "data-role": "settings-stub" } },
+                plugin_view: rsx! { div { "data-role": "plugin-stub" } },
+                div { "data-role": "canvas-stub" }
+            }
+        })
+    }
+
+    #[test]
+    fn g6b_u1_the_title_bar_has_a_named_files_button_before_the_bell() {
+        let h = html(Theme::Dark);
+        let header = &h[h.find("<header").unwrap()..h.find("</header>").unwrap()];
+        let button = tag(header, "files-toggle");
+        assert!(button.starts_with("<button"), "{button}");
+        assert!(
+            button.contains("aria-label=\"Mở hoặc ẩn khung Files\""),
+            "{button}"
+        );
+        assert!(
+            button.contains("aria-pressed=\"false\""),
+            "closed at first: {button}"
+        );
+        assert!(
+            header.find("data-role=\"files-toggle\"") < header.find("data-role=\"bell\""),
+            "before the bell"
+        );
+        let open = with_dock(View::Workflow, true);
+        assert!(tag(&open, "files-toggle").contains("aria-pressed=\"true\""));
+    }
+
+    #[test]
+    fn g6b_u2_the_dock_shows_on_every_page_when_open_and_needs_no_workflow() {
+        for view in [View::Workflow, View::Settings, View::Plugin] {
+            let h = with_dock(view, true);
+            assert!(tag(&h, "files-aside").starts_with("<aside"), "{view:?}");
+            assert!(h.contains("data-role=\"dock-stub\""), "{view:?}");
+            // Beside the page, after it, under the title bar.
+            assert!(h.find("data-role=\"workspace\"") < h.find("data-role=\"files-aside\""));
+            assert!(h.find("</header>") < h.find("data-role=\"files-aside\""));
+            let closed = with_dock(view, false);
+            assert!(
+                !closed.contains("files-aside") && !closed.contains("dock-stub"),
+                "{view:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn g6b_u12_narrow_windows_give_the_dock_the_room() {
+        let open = with_dock(View::Workflow, true);
+        let page = tag(&open, "workspace");
+        assert!(
+            has_class(page, "hidden") && has_class(page, "sm:flex"),
+            "{page}"
+        );
+        let dock = tag(&open, "files-aside");
+        assert!(
+            has_class(dock, "flex-1") && has_class(dock, "sm:w-[360px]"),
+            "{dock}"
+        );
+        // Under 640 px it takes what the left bar leaves; from 640 px it is 360 px wide.
+        assert!(has_class(dock, "min-w-0") && has_class(dock, "sm:flex-none"));
+        let closed = with_dock(View::Workflow, false);
+        let page = tag(&closed, "workspace");
+        assert!(
+            !has_class(page, "hidden") && has_class(page, "flex"),
+            "{page}"
+        );
     }
 }

@@ -834,44 +834,49 @@ mod tests {
     // G5c F6, FL-19 (docs/specs/G5-khung-plugin-tro-ly/g5c-tests.md): the Files pane.
 
     #[component]
-    fn FilesFrame(model: crate::files_dock::Model) -> Element {
-        rsx! {
-            crate::files_dock::FilesView {
-                model,
-                on_root: |_| {},
-                on_refresh: |_| {},
-                on_split: |_| {},
-                on_toggle: |_| {},
-                on_select: |_| {},
-                on_back: |_| {},
-                on_open_external: |_| {},
-            }
-        }
+    fn FilesFrame(model: crate::files_model::DockModel) -> Element {
+        rsx! { crate::files_dock::DockView { model } }
     }
 
     #[test]
     fn fl19_the_files_pane_is_named_in_tab_order_with_one_stop_in_the_tree() {
-        use crate::files_dock::{Model, RealFs};
+        use crate::files_dock::RealFs;
+        use crate::files_model::DockModel;
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("sub")).unwrap();
         std::fs::write(d.path().join("a.txt"), "x").unwrap();
         std::fs::write(d.path().join("b.dxf"), "x").unwrap();
-        let mut m = Model::new(d.path().to_owned(), d.path().to_owned(), true, &RealFs);
-        m.select(std::path::Path::new("b.dxf"), &RealFs);
+        let mut m = DockModel::new(d.path().to_owned(), Default::default(), &RealFs);
+        m.split = true;
+        m.open_file(std::path::Path::new("b.dxf"), &RealFs);
+        // Back on the Files tab: split keeps the file beside the tree.
+        m.pick_tab(None);
         let h = render(FilesFrame, FilesFrameProps { model: m });
-        // Picker, refresh, split: native controls with names. The tree line is a `li` that holds a
-        // button (the W3C tree pattern); the preview's button comes after the tree.
-        assert_keyboard_reachable(&h, &["files-root", "files-refresh", "files-split"]);
+        // The tab row, then quick open, split, picker, refresh: native controls with names. The
+        // tree line is a `li` that holds a button (the W3C tree pattern); the preview's button
+        // comes after the tree.
+        assert_keyboard_reachable(
+            &h,
+            &["files-plus", "files-split", "files-root", "files-refresh"],
+        );
+        assert!(h.find("role=\"tab\"").unwrap() < h.find("files-plus").unwrap());
         let item = h.find("data-role=\"files-item\"").unwrap();
         let button = item + h[item..].find("<button").unwrap();
         assert!(
-            h.find("files-split").unwrap() < item
+            h.find("files-refresh").unwrap() < item
                 && button < h.find("files-open-external").unwrap()
+        );
+        let tree = &h[h.find("role=\"tree\"").unwrap()..];
+        let tree = &tree[..tree.find("</ul>").unwrap()];
+        assert_eq!(
+            tree.matches("tabindex=\"0\"").count(),
+            1,
+            "one Tab stop in the tree"
         );
         assert_eq!(
             h.matches("tabindex=\"0\"").count(),
-            1,
-            "one Tab stop in the tree"
+            2,
+            "and one in the tab row"
         );
         assert!(h.contains("role=\"tree\"") && h.contains("role=\"treeitem\""));
         // The split button says whether it is on, to a screen reader too.

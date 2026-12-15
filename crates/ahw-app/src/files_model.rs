@@ -1,8 +1,6 @@
 //! The app-wide Files dock as data (G6b, `docs/specs/G6b-khung-files-toan-app/plan.md` part 2):
 //! the roots, the tree of the chosen root, one tab per open file, the files opened lately. It
 //! only reads; nothing here edits, renames or deletes.
-// shortcut: nothing draws this yet, PR 2 of G6b puts it in the shell and drops this allow.
-#![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 
@@ -10,6 +8,7 @@ use ahw_core::files::{Kind, Preview};
 use ahw_core::settings::{FileRef, FilesDockState, RECENT_FILES};
 
 use crate::files_dock::{Fs, Model as Tree, plain};
+use crate::tabs::OpenFolder;
 
 /// Lines of the quick-open list behind `+`.
 pub const QUICK_OPEN: usize = 8;
@@ -35,6 +34,9 @@ pub struct Root {
     pub path: PathBuf,
 }
 
+/// A workflow or plugin on screen: its name and its folder.
+pub type Place = Option<(String, PathBuf)>;
+
 /// One open file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tab {
@@ -44,10 +46,11 @@ pub struct Tab {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DockModel {
-    pub open: bool,
+    /// The dock is on screen.
+    pub shown: bool,
     data: PathBuf,
-    workflow: Option<(String, PathBuf)>,
-    plugin: Option<(String, PathBuf)>,
+    workflow: Place,
+    plugin: Place,
     users: Vec<PathBuf>,
     chosen: RootSort,
     /// The tree of the chosen root.
@@ -95,8 +98,8 @@ impl DockModel {
         let mut recent = state.recent;
         recent.truncate(RECENT_FILES);
         Self {
-            open: state.open,
-            tree: Tree::new(root, data.clone(), false, fs),
+            shown: state.open,
+            tree: Tree::new(root, fs),
             data,
             workflow: None,
             plugin: None,
@@ -113,7 +116,7 @@ impl DockModel {
     /// What to write to `files-dock.json`. The tree (open folders, focus) is not part of it.
     pub fn to_state(&self) -> FilesDockState {
         FilesDockState {
-            open: self.open,
+            open: self.shown,
             tabs: self.tabs.iter().map(|t| t.file.clone()).collect(),
             active: self.active,
             split: self.split,
@@ -162,9 +165,29 @@ impl DockModel {
         self.chosen
     }
 
+    /// Where the chosen root is in [`Self::roots`].
+    pub fn root_index(&self) -> usize {
+        self.roots()
+            .iter()
+            .position(|r| r.sort == self.chosen && r.path == self.root_path())
+            .unwrap_or(0)
+    }
+
+    /// The workflow and the plugin on screen, as [`Self::set_context`] last got them.
+    pub fn context(&self) -> (&Place, &Place) {
+        (&self.workflow, &self.plugin)
+    }
+
+    /// Opens the file of a tab with the program the system has for it.
+    pub fn open_external(&self, index: usize, opener: &dyn OpenFolder) {
+        if let Some(tab) = self.tabs.get(index) {
+            opener.open_file(&tab.file.root.join(&tab.file.rel));
+        }
+    }
+
     fn show(&mut self, sort: RootSort, path: PathBuf, fs: &dyn Fs) {
         if self.chosen != sort || self.root_path() != path {
-            self.tree = Tree::new(path, self.data.clone(), false, fs);
+            self.tree = Tree::new(path, fs);
         }
         self.chosen = sort;
     }
@@ -172,18 +195,14 @@ impl DockModel {
     /// Chooses the root at `index` of [`Self::roots`].
     pub fn pick_root(&mut self, index: usize, fs: &dyn Fs) {
         if let Some(root) = self.roots().into_iter().nth(index) {
-            self.show(root.sort, root.path, fs);
+            self.tree = Tree::new(root.path, fs);
+            self.chosen = root.sort;
         }
     }
 
     /// The page on screen changed. The workflow and plugin roots follow it: a chosen one moves to
     /// the new workflow or plugin, or to the data folder when there is none. File tabs stay.
-    pub fn set_context(
-        &mut self,
-        workflow: Option<(String, PathBuf)>,
-        plugin: Option<(String, PathBuf)>,
-        fs: &dyn Fs,
-    ) {
+    pub fn set_context(&mut self, workflow: Place, plugin: Place, fs: &dyn Fs) {
         self.workflow = workflow;
         self.plugin = plugin;
         let now = match self.chosen {
@@ -255,6 +274,9 @@ impl DockModel {
                 self.tabs.len() - 1
             }
         };
+        if file.root == self.root_path() {
+            self.tree.focus = Some(file.rel.clone());
+        }
         self.recent.retain(|f| *f != file);
         self.recent.insert(0, file);
         self.recent.truncate(RECENT_FILES);
@@ -309,14 +331,18 @@ impl DockModel {
 
     /// What shows beside the tree when the dock is split: the chosen file tab, else the file tab
     /// used last, else the first one.
+    pub fn split_index(&self) -> Option<usize> {
+        self.active.or_else(|| {
+            self.last_file
+                .as_ref()
+                .and_then(|f| self.tabs.iter().position(|t| t.file == *f))
+                .or(if self.tabs.is_empty() { None } else { Some(0) })
+        })
+    }
+
+    #[cfg(test)]
     pub fn split_content(&self) -> Option<&Tab> {
-        if let Some(i) = self.active {
-            return self.tabs.get(i);
-        }
-        self.last_file
-            .as_ref()
-            .and_then(|f| self.tabs.iter().find(|t| t.file == *f))
-            .or_else(|| self.tabs.first())
+        self.split_index().and_then(|i| self.tabs.get(i))
     }
 
     /// The list behind `+`: files opened lately that have no tab and are still on disk, newest
@@ -358,7 +384,7 @@ impl DockModel {
         if !plain(rel) {
             return;
         }
-        self.open = true;
+        self.shown = true;
         self.show(RootSort::Workflow, dir.clone(), fs);
         if dir.join(rel).is_file() {
             self.open_file(rel, fs);
@@ -719,13 +745,13 @@ mod tests {
             m.open_file(Path::new(n), &RealFs);
         }
         m.split = true;
-        m.open = true;
+        m.shown = true;
         let saved = m.to_state();
         assert_eq!(saved.active, Some(2));
 
         let again = DockModel::new(data.clone(), saved.clone(), &RealFs);
         assert_eq!((names(&again), again.active), (names(&m), Some(2)));
-        assert!(again.open && again.split);
+        assert!(again.shown && again.split);
 
         fs::remove_file(data.join("a.txt")).unwrap();
         let moved = DockModel::new(data.clone(), saved.clone(), &RealFs);
@@ -752,7 +778,7 @@ mod tests {
         write(&wf.join("workspaces").join("b1").join("out.txt"), "kết quả");
         m.set_context(Some(("wf".into(), wf.clone())), None, &RealFs);
         m.reveal(Path::new("workspaces/b1/out.txt"), &RealFs);
-        assert!(m.open);
+        assert!(m.shown);
         assert_eq!((m.chosen(), m.active), (RootSort::Workflow, Some(0)));
         assert_eq!(text(&m.tabs[0]), "kết quả");
 

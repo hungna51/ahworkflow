@@ -1,18 +1,21 @@
-//! The Files pane of the right column (G5c F4): a lazy folder tree and a read-only quick look at
-//! the chosen file, one root at a time (the workflow folder or the data folder). Nothing here
-//! edits, renames or deletes. See `docs/specs/G5-khung-plugin-tro-ly/g5c-plan.md` E2 to E6.
+//! The Files dock of the app (G6b): a tab row (the Files tab, one tab per open file, `+`), a lazy
+//! folder tree of the chosen root and a read-only quick look at a file. Nothing here edits,
+//! renames or deletes. The data is in `files_model.rs`; this file has the tree and the drawing.
+//! See `docs/specs/G6b-khung-files-toan-app/plan.md`.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 
 use ahw_core::files::{self, Body, Entry, FilesError, Kind, Listing, Preview};
+use ahw_core::settings::FileRef;
 use dioxus::prelude::*;
 
 use crate::display::use_display;
+use crate::files_model::{DockModel, Root, RootSort};
 use crate::strings::t;
-use crate::tabs::{OpenFolder, SystemOpener};
+use crate::tabs::SystemOpener;
 
-/// The two calls the pane makes into `ahw_core::files`, so a test can record them.
+/// The two calls the dock makes into `ahw_core::files`, so a test can record them.
 pub trait Fs {
     fn list(&self, root: &Path, rel: &Path) -> Result<Listing, FilesError>;
     fn preview(&self, root: &Path, rel: &Path) -> Result<Preview, FilesError>;
@@ -30,43 +33,20 @@ impl Fs for RealFs {
     }
 }
 
-/// The folder of the workflow whose canvas hosts the pane; the canvas provides it.
-#[derive(Clone, Copy)]
-pub struct WorkflowDir(pub Signal<PathBuf>);
-
-/// A request for the Files pane to show a folder of the workflow (the path under its folder). The
-/// canvas provides it; the Inspector's status tab sets it, the canvas switches to the Files tab
-/// and the pane takes the request.
+/// A request for the dock to show a file or folder of the workflow on screen (the path under its
+/// folder). The app provides it; the Inspector's status tab sets it and the app opens the dock.
 #[derive(Clone, Copy)]
 pub struct FilesRequest(pub Signal<Option<PathBuf>>);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum RootKind {
-    /// The open workflow's folder.
-    #[default]
-    Workflow,
-    /// The data folder: `workflows/`, `plugins/`, `models.json`...
-    Data,
-}
-
-/// What the pane shows: the tree opened so far (each folder read when it is first opened) and
-/// the file chosen.
+/// The tree of one root: the folders opened so far, each read when it is first opened.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Model {
-    pub workflow: PathBuf,
-    pub data: PathBuf,
-    pub root: RootKind,
+    pub root: PathBuf,
     /// Folders that are open, as paths under the root.
     pub open: BTreeSet<PathBuf>,
     /// The folders read so far; `""` is the root.
     pub dirs: HashMap<PathBuf, Result<Listing, String>>,
-    pub selected: Option<PathBuf>,
-    pub preview: Option<Result<Preview, String>>,
-    /// Tree and preview side by side.
-    pub split: bool,
-    /// Not split: the preview shows instead of the tree.
-    pub viewing: bool,
-    /// A line above the tree, e.g. that a block has no data yet; the next action clears it.
+    /// A line above the tree, e.g. that a block has no data yet; choosing the root clears it.
     pub notice: Option<String>,
     /// The tree line the keyboard is on (the one Tab stop of the tree); none: the first line.
     pub focus: Option<PathBuf>,
@@ -102,17 +82,11 @@ pub(crate) fn plain(rel: &Path) -> bool {
 }
 
 impl Model {
-    pub fn new(workflow: PathBuf, data: PathBuf, split: bool, fs: &dyn Fs) -> Self {
+    pub fn new(root: PathBuf, fs: &dyn Fs) -> Self {
         let mut m = Self {
-            workflow,
-            data,
-            root: RootKind::Workflow,
+            root,
             open: BTreeSet::new(),
             dirs: HashMap::new(),
-            selected: None,
-            preview: None,
-            split,
-            viewing: false,
             notice: None,
             focus: None,
         };
@@ -121,34 +95,21 @@ impl Model {
     }
 
     pub fn root_path(&self) -> &Path {
-        match self.root {
-            RootKind::Workflow => &self.workflow,
-            RootKind::Data => &self.data,
-        }
-    }
-
-    pub fn full_path(&self, rel: &Path) -> PathBuf {
-        self.root_path().join(rel)
+        &self.root
     }
 
     fn load(&mut self, rel: &Path, fs: &dyn Fs) {
-        let got = fs.list(self.root_path(), rel).map_err(|e| e.to_string());
+        let got = fs.list(&self.root, rel).map_err(|e| e.to_string());
         self.dirs.insert(rel.to_owned(), got);
     }
 
-    /// Shows the folder `rel` of the workflow, with every folder on the way open. A folder that is
-    /// not there (a block that has not run) is no error: the pane says it has no data yet.
+    /// Shows the folder `rel`, with every folder on the way open. A folder that is not there (a
+    /// block that has not run) is no error: the tree says it has no data yet.
     pub fn reveal(&mut self, rel: &Path, fs: &dyn Fs) {
         if !plain(rel) {
             return;
         }
-        if self.root != RootKind::Workflow {
-            self.set_root(RootKind::Workflow, fs);
-        }
         self.notice = None;
-        self.selected = None;
-        self.preview = None;
-        self.viewing = false;
         let mut at = PathBuf::new();
         for part in rel
             .components()
@@ -167,18 +128,6 @@ impl Model {
         }
     }
 
-    /// Changes the root: everything opened so far is forgotten.
-    pub fn set_root(&mut self, root: RootKind, fs: &dyn Fs) {
-        self.notice = None;
-        self.root = root;
-        self.open.clear();
-        self.dirs.clear();
-        self.selected = None;
-        self.preview = None;
-        self.viewing = false;
-        self.load(Path::new(""), fs);
-    }
-
     /// Opens or closes a folder; a folder is read only the first time it opens.
     pub fn toggle(&mut self, rel: &Path, fs: &dyn Fs) {
         if !plain(rel) {
@@ -193,28 +142,7 @@ impl Model {
         }
     }
 
-    /// Chooses a file to look at.
-    pub fn select(&mut self, rel: &Path, fs: &dyn Fs) {
-        if !plain(rel) {
-            return;
-        }
-        self.focus = Some(rel.to_owned());
-        self.preview = Some(fs.preview(self.root_path(), rel).map_err(|e| e.to_string()));
-        self.selected = Some(rel.to_owned());
-        self.viewing = !self.split;
-    }
-
-    /// Not split: from the preview back to the tree.
-    pub fn back(&mut self) {
-        self.viewing = false;
-    }
-
-    pub fn set_split(&mut self, on: bool) {
-        self.split = on;
-        self.viewing = false;
-    }
-
-    /// Reads again every folder that is open and the chosen file.
+    /// Reads again every folder that is open.
     // shortcut: no watching for changes; "Làm mới" or opening a folder again shows the new state.
     pub fn refresh(&mut self, fs: &dyn Fs) {
         let open: Vec<PathBuf> = self.open.iter().cloned().collect();
@@ -222,19 +150,6 @@ impl Model {
         self.load(Path::new(""), fs);
         for rel in open {
             self.load(&rel, fs);
-        }
-        if let Some(rel) = self.selected.clone() {
-            self.preview = Some(
-                fs.preview(self.root_path(), &rel)
-                    .map_err(|e| e.to_string()),
-            );
-        }
-    }
-
-    /// Opens the chosen file with the program the system has for it.
-    pub fn open_external(&self, opener: &dyn OpenFolder) {
-        if let Some(rel) = &self.selected {
-            opener.open_file(&self.full_path(rel));
         }
     }
 
@@ -418,173 +333,371 @@ fn human(bytes: u64) -> String {
     }
 }
 
-/// The pane in a workflow's canvas. With no workflow (a bare render) it says so.
-#[component]
-pub fn FilesDock() -> Element {
-    let dir = try_use_context::<WorkflowDir>().map(|d| d.0.read().clone());
-    match dir {
-        Some(dir) => rsx! { Loaded { key: "{dir.display()}", dir } },
-        None => rsx! {
-            section {
-                class: "min-h-0 min-w-0 flex-1 overflow-y-auto p-3 text-[var(--text-muted)]",
-                "aria-label": t("files.label"),
-                "data-role": "files-dock",
-                p { {t("files.no_workflow")} }
-            }
-        },
+/// The app's one Files dock (G6b); `main.rs` provides it, so every page shows the same dock.
+#[derive(Clone, Copy)]
+pub struct DockCtx(pub Signal<DockModel>);
+
+/// What the user did in the dock.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Cmd {
+    /// A file tab, or the Files tab with `None`.
+    PickTab(Option<usize>),
+    CloseTab(usize),
+    PickRoot(usize),
+    AddRoot,
+    RemoveRoot,
+    Refresh,
+    Split(bool),
+    Toggle(PathBuf),
+    OpenFile(PathBuf),
+    Reload(usize),
+    GotoFolder(usize),
+    OpenExternal(usize),
+    Key(TreeKey),
+    /// Opens or closes the quick-open list.
+    Plus(bool),
+    QuickOpen(FileRef),
+}
+
+/// The tab a key of the tab row goes to: Left and Right step, Home is the Files tab, End the last
+/// file. `None` inside is the Files tab; `None` outside is a key the row does not use.
+pub fn tab_key(count: usize, active: Option<usize>, key: &str) -> Option<Option<usize>> {
+    let at = active.map_or(0, |i| i + 1);
+    let to = match key {
+        "ArrowRight" => (at + 1).min(count),
+        "ArrowLeft" => at.saturating_sub(1),
+        "Home" => 0,
+        "End" => count,
+        _ => return None,
+    };
+    Some(to.checked_sub(1))
+}
+
+/// Answers "Xem trong khung Files": takes the request and opens the dock on that file or folder
+/// of the workflow on screen.
+pub fn answer(request: &mut Option<PathBuf>, model: &mut DockModel, fs: &dyn Fs) {
+    if let Some(rel) = request.take() {
+        model.reveal(&rel, fs);
     }
 }
 
+/// Shows in the root picker the root the model has, after "Thêm thư mục…" was chosen in it.
+fn sync_root_picker(index: usize) {
+    let _ = document::eval(&format!(
+        "const s = document.querySelector('[data-role=\"files-root\"]'); if (s) s.value = '{index}';"
+    ));
+}
+
+/// The dock of the app. With no dock in the context (a bare render) it draws nothing.
 #[component]
-fn Loaded(dir: PathBuf) -> Element {
-    let mut model = use_signal(|| {
-        let split = crate::dock::saved_split(&dir);
-        Model::new(dir.clone(), crate::data_dir(), split, &RealFs)
-    });
-    let split_dir = dir.clone();
-    // A request from the Inspector ("Xem trong khung Files") is answered once, as soon as it is there.
-    let request = try_use_context::<FilesRequest>();
-    use_effect(move || {
-        if let Some(mut req) = request {
-            let asked = req.0.read().clone();
-            if let Some(rel) = asked {
-                model.write().reveal(&rel, &RealFs);
-                req.0.set(None);
+pub fn FilesDock() -> Element {
+    let Some(DockCtx(mut model)) = try_use_context::<DockCtx>() else {
+        return rsx! {};
+    };
+    let mut plus = use_signal(|| false);
+    crate::state::close_on_escape(plus);
+    let act = move |cmd: Cmd| {
+        plus.set(matches!(cmd, Cmd::Plus(true)));
+        match cmd {
+            Cmd::Plus(_) => {}
+            Cmd::PickTab(tab) => model.write().pick_tab(tab),
+            Cmd::CloseTab(i) => model.write().close_tab(i),
+            Cmd::PickRoot(i) => model.write().pick_root(i, &RealFs),
+            Cmd::AddRoot => {
+                let picked = rfd::FileDialog::new()
+                    .set_title(t("files.pick_root"))
+                    .pick_folder();
+                model.write().add_root(picked, &RealFs);
+                sync_root_picker(model.peek().root_index());
             }
-        }
-    });
-    rsx! {
-        FilesView {
-            model: model(),
-            on_root: move |r| model.write().set_root(r, &RealFs),
-            on_refresh: move |()| model.write().refresh(&RealFs),
-            on_split: move |on: bool| {
-                model.write().set_split(on);
-                crate::dock::save_split(&split_dir, on);
-            },
-            on_toggle: move |rel: PathBuf| model.write().toggle(&rel, &RealFs),
-            on_select: move |rel: PathBuf| model.write().select(&rel, &RealFs),
-            on_back: move |()| model.write().back(),
-            on_open_external: move |()| model.read().open_external(&SystemOpener),
-            on_key: move |key: TreeKey| {
+            Cmd::RemoveRoot => {
+                model.write().remove_root(&RealFs);
+            }
+            Cmd::Refresh => model.write().tree.refresh(&RealFs),
+            Cmd::Split(on) => model.write().split = on,
+            Cmd::Toggle(rel) => model.write().tree.toggle(&rel, &RealFs),
+            Cmd::OpenFile(rel) => model.write().open_file(&rel, &RealFs),
+            Cmd::Reload(i) => model.write().reload_tab(i, &RealFs),
+            Cmd::GotoFolder(i) => model.write().goto_folder_of(i, &RealFs),
+            Cmd::OpenExternal(i) => model.read().open_external(i, &SystemOpener),
+            Cmd::QuickOpen(file) => model.write().open_ref(file, &RealFs),
+            Cmd::Key(key) => {
                 let act = {
                     let m = model.read();
-                    on_key(&m.rows(), m.tab_stop().as_deref(), key)
+                    on_key(&m.tree.rows(), m.tree.tab_stop().as_deref(), key)
                 };
                 match act {
                     Act::Focus(rel) => {
-                        model.write().focus = Some(rel.clone());
+                        model.write().tree.focus = Some(rel.clone());
                         focus_line(Some(&rel));
                     }
                     Act::Toggle(rel) => {
-                        model.write().toggle(&rel, &RealFs);
+                        model.write().tree.toggle(&rel, &RealFs);
                         focus_line(Some(&rel));
                     }
-                    Act::Select(rel) => model.write().select(&rel, &RealFs),
+                    Act::Select(rel) => model.write().open_file(&rel, &RealFs),
                     Act::FocusRoot => focus_line(None),
                     Act::Nothing => {}
                 }
-            },
+            }
+        }
+    };
+    rsx! { DockView { model: model(), plus_open: plus(), on: act } }
+}
+
+/// The small icon buttons of the bars, as in the prototype.
+const ICON_BTN: &str = "flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]";
+const BTN: &str = "rounded border border-[var(--border-c)] px-2 py-1 hover:bg-[var(--hover-bg)]";
+
+fn folder_icon() -> Element {
+    rsx! {
+        svg { class: "h-3.5 w-3.5 shrink-0", view_box: "0 0 24 24", fill: "#f59e0b", "aria-hidden": "true",
+            path { d: "M3 6a2 2 0 0 1 2-2h4.2c.6 0 1.2.3 1.5.8L12 6.5h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z" }
         }
     }
 }
 
-const BTN: &str = "rounded border border-[var(--border-c)] px-2 py-1 hover:bg-[var(--hover-bg)]";
-/// The small icon buttons of the path bar, as in the prototype.
-const ICON_BTN: &str = "flex h-6 w-6 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]";
+fn file_name(rel: &Path) -> String {
+    rel.file_name()
+        .map_or_else(|| rel.display().to_string(), |n| n.to_string_lossy().into())
+}
 
-/// The pane drawn from a [`Model`].
+fn root_label(root: &Root) -> String {
+    match root.sort {
+        RootSort::Data => t("files.root_app").to_owned(),
+        RootSort::Workflow => t("files.root_workflow_named").replace("{name}", &root.name),
+        RootSort::Plugin => t("files.root_plugin_named").replace("{name}", &root.name),
+        RootSort::User => root.name.clone(),
+    }
+}
+
+/// The dock drawn from a [`DockModel`].
 #[component]
-pub fn FilesView(
-    model: Model,
-    on_root: EventHandler<RootKind>,
-    on_refresh: EventHandler<()>,
-    on_split: EventHandler<bool>,
-    on_toggle: EventHandler<PathBuf>,
-    on_select: EventHandler<PathBuf>,
-    on_back: EventHandler<()>,
-    on_open_external: EventHandler<()>,
-    #[props(default)] on_key: EventHandler<TreeKey>,
+pub fn DockView(
+    model: DockModel,
+    #[props(default)] plus_open: bool,
+    #[props(default)] on: EventHandler<Cmd>,
 ) -> Element {
-    let tab_stop = model.tab_stop();
-    let show_tree = model.split || !model.viewing;
-    let show_preview = model.split || model.viewing;
     let split = model.split;
-    let root = model.root;
-    let rows = model.rows();
-    let selected = model.selected.clone();
-    // The path bar names the file on show, else the root folder; its last part stands out.
-    let shown = match &selected {
-        Some(rel) if model.viewing && !split => model.full_path(rel),
-        _ => model.root_path().to_owned(),
+    let active = model.active;
+    let count = model.tabs.len();
+    let roots = model.roots();
+    let root_at = model.root_index();
+    let own_root = model.chosen() == RootSort::User;
+    let rows = model.tree.rows();
+    let tab_stop = model.tree.tab_stop();
+    let show_tree = split || active.is_none();
+    // The file beside (split) or instead of (not split) the tree.
+    let content = match active {
+        Some(i) => Some(i),
+        None if split => model.split_index(),
+        None => None,
+    };
+    let content = content.and_then(|i| model.tabs.get(i).cloned().map(|tab| (i, tab)));
+    let show_content = split || active.is_some();
+    let selected = content
+        .as_ref()
+        .filter(|(_, tab)| tab.file.root == model.root_path())
+        .map(|(_, tab)| tab.file.rel.clone());
+    // The path bar names the file of the chosen tab, else the root; its last part stands out.
+    let shown = match active.and_then(|i| model.tabs.get(i)) {
+        Some(tab) => tab.file.root.join(&tab.file.rel),
+        None => model.root_path().to_owned(),
     }
     .display()
     .to_string();
     let (prefix, tail) = shown.split_at(shown.rfind(['\\', '/']).map_or(0, |i| i + 1));
+    let quick = if plus_open {
+        model.quick_open()
+    } else {
+        Vec::new()
+    };
     rsx! {
         section {
             class: "flex min-h-0 min-w-0 flex-1 flex-col",
             "aria-label": t("files.label"),
             "data-role": "files-dock",
+            div { class: "relative flex shrink-0 items-center gap-1 border-b border-[var(--border-c)] px-2 py-1",
+                div {
+                    class: "flex min-w-0 flex-1 items-center gap-1 overflow-x-auto",
+                    role: "tablist",
+                    "aria-label": t("files.tabs"),
+                    "data-role": "files-tabs",
+                    onkeydown: move |e: KeyboardEvent| {
+                        if let Some(to) = tab_key(count, active, &e.key().to_string()) {
+                            on.call(Cmd::PickTab(to));
+                        }
+                    },
+                    div {
+                        class: if active.is_none() { "inline-flex shrink-0 items-center rounded-md border border-[var(--border-c)] bg-[var(--surface-2)] px-2.5 py-1 text-xs font-medium text-[var(--text)]" } else { "inline-flex shrink-0 items-center rounded-md border border-transparent px-2.5 py-1 text-xs text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]" },
+                        "data-role": "files-tab",
+                        button {
+                            class: "inline-flex min-w-0 items-center gap-1.5",
+                            r#type: "button",
+                            role: "tab",
+                            "aria-selected": "{active.is_none()}",
+                            tabindex: if active.is_none() { "0" } else { "-1" },
+                            onclick: move |_| on.call(Cmd::PickTab(None)),
+                            {folder_icon()}
+                            span { {t("files.tab_files")} }
+                        }
+                    }
+                    for (i, tab) in model.tabs.iter().enumerate() {
+                        div {
+                            key: "{tab.file.root.display()}|{tab.file.rel.display()}",
+                            class: if active == Some(i) { "inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-c)] bg-[var(--surface-2)] px-2.5 py-1 text-xs font-medium text-[var(--text)]" } else { "inline-flex shrink-0 items-center gap-1 rounded-md border border-transparent px-2.5 py-1 text-xs text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]" },
+                            "data-role": "files-tab",
+                            button {
+                                class: "inline-flex min-w-0 items-center gap-1.5",
+                                r#type: "button",
+                                role: "tab",
+                                "aria-selected": "{active == Some(i)}",
+                                tabindex: if active == Some(i) { "0" } else { "-1" },
+                                title: tab.file.root.join(&tab.file.rel).display().to_string(),
+                                onclick: move |_| on.call(Cmd::PickTab(Some(i))),
+                                {badge(&file_name(&tab.file.rel), false, false)}
+                                span { class: "max-w-[110px] truncate", {file_name(&tab.file.rel)} }
+                            }
+                            button {
+                                class: "flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
+                                r#type: "button",
+                                "aria-label": t("files.close_tab").replace("{name}", &file_name(&tab.file.rel)),
+                                "data-role": "files-tab-close",
+                                onclick: move |_| on.call(Cmd::CloseTab(i)),
+                                "×"
+                            }
+                        }
+                    }
+                }
+                button {
+                    class: ICON_BTN,
+                    r#type: "button",
+                    title: t("files.plus"),
+                    "aria-label": t("files.plus"),
+                    "aria-expanded": "{plus_open}",
+                    "data-role": "files-plus",
+                    onclick: move |_| on.call(Cmd::Plus(!plus_open)),
+                    "+"
+                }
+                button {
+                    class: if split { "flex h-6 w-6 shrink-0 items-center justify-center rounded bg-[var(--hover-bg)] text-[var(--text)]" } else { ICON_BTN },
+                    r#type: "button",
+                    "aria-pressed": "{split}",
+                    "data-role": "files-split",
+                    title: t("files.split"),
+                    "aria-label": t("files.split"),
+                    onclick: move |_| on.call(Cmd::Split(!split)),
+                    svg { class: "h-3.5 w-3.5", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", "aria-hidden": "true",
+                        rect { x: "3", y: "4", width: "18", height: "16", rx: "2" }
+                        path { d: "M12 4v16" }
+                    }
+                }
+                if plus_open {
+                    // Covers the window under the list, so a click anywhere else closes it.
+                    div { class: "fixed inset-0 z-10", "data-role": "files-quick-away", onclick: move |_| on.call(Cmd::Plus(false)) }
+                    div {
+                        class: "absolute right-2 top-full z-20 mt-1 max-w-full rounded-md border border-[var(--border-c)] bg-[var(--surface)] p-1 text-xs shadow-lg",
+                        "data-role": "files-quick",
+                        p { class: "px-2 py-1 font-semibold uppercase text-[var(--text-muted)]", {t("files.quick_title")} }
+                        if quick.is_empty() {
+                            p { class: "px-2 py-1.5 text-[var(--text-muted)]", "data-role": "files-quick-empty", {t("files.quick_empty")} }
+                        }
+                        for file in quick {
+                            button {
+                                key: "{file.root.display()}|{file.rel.display()}",
+                                class: "flex w-full min-w-0 items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-[var(--hover-bg)]",
+                                r#type: "button",
+                                title: file.root.join(&file.rel).display().to_string(),
+                                "data-role": "files-quick-item",
+                                onclick: {
+                                    let file = file.clone();
+                                    move |_| on.call(Cmd::QuickOpen(file.clone()))
+                                },
+                                {badge(&file_name(&file.rel), false, false)}
+                                span { class: "truncate", {file.rel.display().to_string()} }
+                            }
+                        }
+                    }
+                }
+            }
             div { class: "flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-c)] px-3 py-1.5",
                 div { class: "flex min-w-0 font-mono text-[11px]", title: "{shown}",
                     span { class: "truncate text-[var(--text-muted)]", "{prefix}" }
                     span { class: "shrink-0 font-semibold text-[var(--text)]", "{tail}" }
                 }
                 div { class: "flex shrink-0 items-center gap-1",
-                    // First in Tab order, last on screen (as in the prototype).
-                    select {
-                        class: "order-last rounded border border-[var(--border-c)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[11px] text-[var(--text)]",
-                        "aria-label": t("files.root"),
-                        "data-role": "files-root",
-                        onchange: move |e| on_root.call(if e.value() == "data" { RootKind::Data } else { RootKind::Workflow }),
-                        option { value: "workflow", selected: root == RootKind::Workflow, {t("files.root_workflow")} }
-                        option { value: "data", selected: root == RootKind::Data, {t("files.root_data")} }
-                    }
-                    button {
-                        class: ICON_BTN,
-                        r#type: "button",
-                        "data-role": "files-refresh",
-                        title: t("files.refresh"),
-                        "aria-label": t("files.refresh"),
-                        onclick: move |_| on_refresh.call(()),
-                        svg { class: "h-3.5 w-3.5", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", "aria-hidden": "true",
-                            path { d: "M23 4v6h-6" }
-                            path { d: "M20.49 15a9 9 0 1 1-2.12-9.36L23 10" }
-                        }
-                    }
-                    button {
-                        class: if split { "flex h-6 w-6 items-center justify-center rounded bg-[var(--hover-bg)] text-[var(--text)]" } else { ICON_BTN },
-                        r#type: "button",
-                        "aria-pressed": "{split}",
-                        "data-role": "files-split",
-                        title: t("files.split"),
-                        "aria-label": t("files.split"),
-                        onclick: move |_| on_split.call(!split),
-                        svg { class: "h-3.5 w-3.5", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", "aria-hidden": "true",
-                            rect { x: "3", y: "4", width: "18", height: "16", rx: "2" }
-                            path { d: "M12 4v16" }
-                        }
-                    }
-                    if show_preview && !split {
+                    if let Some(i) = active {
                         button {
-                            class: "flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--hover-bg)]",
+                            class: ICON_BTN,
                             r#type: "button",
-                            "data-role": "files-back",
-                            title: t("files.back"),
-                            "aria-label": t("files.back"),
-                            onclick: move |_| on_back.call(()),
-                            svg { class: "h-3.5 w-3.5 text-[var(--warn)]", view_box: "0 0 24 24", fill: "currentColor", "aria-hidden": "true",
-                                path { d: "M3 6a2 2 0 0 1 2-2h4.2c.6 0 1.2.3 1.5.8L12 6.5h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z" }
+                            "data-role": "files-reload",
+                            title: t("files.reload"),
+                            "aria-label": t("files.reload"),
+                            onclick: move |_| on.call(Cmd::Reload(i)),
+                            svg { class: "h-3.5 w-3.5", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", "aria-hidden": "true",
+                                path { d: "M23 4v6h-6" }
+                                path { d: "M20.49 15a9 9 0 1 1-2.12-9.36L23 10" }
+                            }
+                        }
+                        button {
+                            class: "flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-[var(--hover-bg)]",
+                            r#type: "button",
+                            "data-role": "files-goto",
+                            title: t("files.goto"),
+                            "aria-label": t("files.goto"),
+                            onclick: move |_| on.call(Cmd::GotoFolder(i)),
+                            {folder_icon()}
+                        }
+                    } else {
+                        // First in Tab order, last on screen (as in the prototype).
+                        select {
+                            class: "order-last max-w-[9rem] rounded border border-[var(--border-c)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[11px] text-[var(--text)]",
+                            "aria-label": t("files.root"),
+                            "data-role": "files-root",
+                            onchange: move |e| {
+                                let value = e.value();
+                                if value == "add" {
+                                    on.call(Cmd::AddRoot);
+                                } else if let Ok(i) = value.parse() {
+                                    on.call(Cmd::PickRoot(i));
+                                }
+                            },
+                            for (i, root) in roots.iter().enumerate() {
+                                option { key: "{i}", value: "{i}", selected: i == root_at, title: root.path.display().to_string(), {root_label(root)} }
+                            }
+                            option { value: "add", {t("files.add_root")} }
+                        }
+                        button {
+                            class: ICON_BTN,
+                            r#type: "button",
+                            "data-role": "files-refresh",
+                            title: t("files.refresh"),
+                            "aria-label": t("files.refresh"),
+                            onclick: move |_| on.call(Cmd::Refresh),
+                            svg { class: "h-3.5 w-3.5", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", "aria-hidden": "true",
+                                path { d: "M23 4v6h-6" }
+                                path { d: "M20.49 15a9 9 0 1 1-2.12-9.36L23 10" }
+                            }
+                        }
+                        if own_root {
+                            button {
+                                class: "order-last flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
+                                r#type: "button",
+                                "data-role": "files-root-off",
+                                title: t("files.remove_root"),
+                                "aria-label": t("files.remove_root"),
+                                onclick: move |_| on.call(Cmd::RemoveRoot),
+                                "×"
                             }
                         }
                     }
                 }
             }
-            if let Some(text) = model.notice.clone() {
+            if let Some(text) = model.tree.notice.clone() {
                 p { class: "shrink-0 border-b border-[var(--border-c)] px-3 py-2 text-[var(--text-muted)]", role: "status", "data-role": "files-notice", {text} }
             }
-            div { class: "flex min-h-0 flex-1 flex-col overflow-hidden sm:flex-row",
+            // The dock is narrow, so split stacks: the tree above, the file below.
+            div { class: "flex min-h-0 flex-1 flex-col overflow-hidden",
                 if show_tree {
                     div { class: "min-h-0 min-w-0 flex-1 overflow-auto p-2", "data-role": "files-tree-pane",
                         ul {
@@ -594,19 +707,19 @@ pub fn FilesView(
                             "data-role": "files-tree",
                             onkeydown: move |e: KeyboardEvent| {
                                 if let Some(k) = TreeKey::from_dom(&e.key().to_string()) {
-                                    on_key.call(k);
+                                    on.call(Cmd::Key(k));
                                 }
                             },
                             for row in rows {
-                                {tree_row(row, selected.as_deref(), tab_stop.as_deref(), on_toggle, on_select)}
+                                {tree_row(row, selected.as_deref(), tab_stop.as_deref(), on)}
                             }
                         }
                     }
                 }
-                if show_preview {
-                    div { class: "min-h-0 min-w-0 flex-1 overflow-auto border-t border-[var(--border-c)] p-3 sm:border-l sm:border-t-0", "data-role": "files-preview-pane",
-                        match model.preview.clone() {
-                            Some(p) => rsx! { PreviewView { preview: p, on_open: on_open_external } },
+                if show_content {
+                    div { class: "min-h-0 min-w-0 flex-1 overflow-auto border-t border-[var(--border-c)] p-3", "data-role": "files-preview-pane",
+                        match content {
+                            Some((i, tab)) => rsx! { PreviewView { preview: tab.preview, index: i, on } },
                             None => rsx! { p { class: "text-[var(--text-muted)]", "data-role": "files-pick", {t("files.pick")} } },
                         }
                     }
@@ -633,23 +746,23 @@ fn badge(name: &str, is_dir: bool, open: bool) -> Element {
         .to_ascii_lowercase();
     let (class, text) = match ext.as_str() {
         "md" => (
-            "flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] font-bold text-[var(--accent-fg)] bg-[var(--accent-c)] text-[8px]",
+            "flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-[#2563eb] text-[8px] font-bold text-white",
             "MD",
         ),
         "ps1" => (
-            "flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] font-bold text-[var(--accent-fg)] bg-[var(--accent-c)] font-mono text-[8px]",
+            "flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-[#2563eb] font-mono text-[8px] font-bold text-white",
             ">_",
         ),
         "csv" => (
-            "flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] font-bold text-[var(--accent-fg)] bg-[var(--ok)] text-[7.5px]",
+            "flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-[#16a34a] text-[7.5px] font-bold text-white",
             "CSV",
         ),
         "json" => (
-            "flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] font-bold text-[var(--accent-fg)] bg-[var(--warn)] text-[8px]",
+            "flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-[#d97706] text-[8px] font-bold text-white",
             "JS",
         ),
         "dxf" => (
-            "flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] font-bold text-[var(--accent-fg)] bg-[var(--text-muted)] text-[7.5px]",
+            "flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-[#7c3aed] text-[7.5px] font-bold text-white",
             "DXF",
         ),
         _ => {
@@ -669,8 +782,7 @@ fn tree_row(
     row: Row,
     selected: Option<&Path>,
     tab_stop: Option<&Path>,
-    on_toggle: EventHandler<PathBuf>,
-    on_select: EventHandler<PathBuf>,
+    on: EventHandler<Cmd>,
 ) -> Element {
     let pad = |depth: usize| format!("padding-left:{}px", 10 + depth * 14);
     match row {
@@ -723,7 +835,7 @@ fn tree_row(
                             title: entry.error.clone(),
                             onclick: {
                                 let rel = rel.clone();
-                                move |_| if is_dir { on_toggle.call(rel.clone()) } else { on_select.call(rel.clone()) }
+                                move |_| on.call(if is_dir { Cmd::Toggle(rel.clone()) } else { Cmd::OpenFile(rel.clone()) })
                             },
                             {badge(&entry.name, is_dir, open)}
                             span { class: "truncate", "{entry.name}" }
@@ -739,7 +851,7 @@ fn tree_row(
 }
 
 #[component]
-fn PreviewView(preview: Result<Preview, String>, on_open: EventHandler<()>) -> Element {
+fn PreviewView(preview: Result<Preview, String>, index: usize, on: EventHandler<Cmd>) -> Element {
     let display = use_display();
     let p = match preview {
         Ok(p) => p,
@@ -756,7 +868,7 @@ fn PreviewView(preview: Result<Preview, String>, on_open: EventHandler<()>) -> E
             class: BTN,
             r#type: "button",
             "data-role": "files-open-external",
-            onclick: move |_| on_open.call(()),
+            onclick: move |_| on.call(Cmd::OpenExternal(index)),
             {t("files.open_ext")}
         }
     };
@@ -824,7 +936,9 @@ mod tests {
     use std::cell::RefCell;
     use std::fs;
 
-    use ahw_core::settings;
+    use ahw_core::settings::FilesDockState;
+
+    use crate::tabs::OpenFolder;
 
     /// The real files, with every call written down.
     #[derive(Default)]
@@ -889,29 +1003,50 @@ mod tests {
         d
     }
 
+    /// The tree of the folder `d`.
     fn model(d: &tempfile::TempDir, fs: &dyn Fs) -> Model {
-        Model::new(d.path().to_owned(), d.path().join("data"), false, fs)
+        Model::new(d.path().to_owned(), fs)
     }
 
-    fn render(m: &Model) -> String {
+    /// The dock with `workflow` as the workflow on screen and its root chosen; `data` is the
+    /// data folder.
+    fn dock_of(workflow: &Path, data: &Path, fs: &dyn Fs) -> DockModel {
+        let mut m = DockModel::new(data.to_owned(), FilesDockState::default(), fs);
+        m.set_context(Some(("wf".into(), workflow.to_owned())), None, fs);
+        m.pick_root(1, fs);
+        m
+    }
+
+    fn dock(d: &tempfile::TempDir, fs: &dyn Fs) -> DockModel {
+        dock_of(d.path(), &d.path().join("data"), fs)
+    }
+
+    fn draw(m: &DockModel, plus_open: bool) -> String {
         #[component]
-        fn Page(m: Model) -> Element {
-            rsx! {
-                FilesView {
-                    model: m,
-                    on_root: |_| {},
-                    on_refresh: |_| {},
-                    on_split: |_| {},
-                    on_toggle: |_| {},
-                    on_select: |_| {},
-                    on_back: |_| {},
-                    on_open_external: |_| {},
-                }
-            }
+        fn Page(m: DockModel, plus_open: bool) -> Element {
+            rsx! { DockView { model: m, plus_open } }
         }
-        let mut dom = VirtualDom::new_with_props(Page, PageProps { m: m.clone() });
+        let mut dom = VirtualDom::new_with_props(
+            Page,
+            PageProps {
+                m: m.clone(),
+                plus_open,
+            },
+        );
         dom.rebuild_in_place();
         dioxus_ssr::render(&dom)
+    }
+
+    fn render_dock(m: &DockModel) -> String {
+        draw(m, false)
+    }
+
+    /// The dock around a tree, on its Files tab.
+    fn render(tree: &Model) -> String {
+        let data = tempfile::tempdir().unwrap();
+        let mut m = DockModel::new(data.path().to_owned(), FilesDockState::default(), &RealFs);
+        m.tree = tree.clone();
+        render_dock(&m)
     }
 
     /// The text of the tag with `data-role="<role>"` up to the next tag of the same kind.
@@ -922,20 +1057,29 @@ mod tests {
         &html[at..]
     }
 
+    /// The `<ul role="tree">` of the page.
+    fn tree_html(html: &str) -> &str {
+        let from = html.find(r#"role="tree""#).unwrap();
+        &html[from..from + html[from..].find("</ul>").unwrap()]
+    }
+
     #[test]
     fn fl13_the_pane_has_a_root_picker_a_refresh_button_a_split_button_and_the_roots_content() {
         let d = fixture();
-        let m = model(&d, &RealFs);
-        let h = render(&m);
+        let m = dock(&d, &RealFs);
+        let h = render_dock(&m);
         assert!(h.contains(r#"data-role="files-dock""#) && h.contains(r#"role="tree""#));
         let root = after(&h, "files-root");
-        assert!(root.contains(t("files.root_workflow")) && root.contains(t("files.root_data")));
-        assert!(root.contains("selected") && root.find("selected") < root.find("value=\"data\""));
+        assert!(root.contains(t("files.root_app")) && root.contains("Workflow: wf"));
+        assert!(
+            root.contains("selected") && root.find("selected") > root.find(t("files.root_app"))
+        );
         assert!(
             h.contains(r#"data-role="files-refresh""#) && h.contains(r#"data-role="files-split""#)
         );
         // Folders first, then files, each by name; nothing of the folders inside.
         let names: Vec<_> = m
+            .tree
             .rows()
             .iter()
             .filter_map(|r| match r {
@@ -985,21 +1129,22 @@ mod tests {
         }
         let data = tempfile::tempdir().unwrap();
         fs::create_dir_all(data.path().join("plugins")).unwrap();
-        let mut m = Model::new(d.path().to_owned(), data.path().to_owned(), false, &RealFs);
-        let h = render(&m);
+        let mut m = dock_of(d.path(), data.path(), &RealFs);
+        let h = render_dock(&m);
         assert_eq!(h.matches(r#"data-role="files-item""#).count(), 500);
         assert!(after(&h, "files-more").contains("còn 100 mục"), "{h}");
-        m.set_root(RootKind::Data, &RealFs);
-        let h = render(&m);
+        // The data folder comes first in the picker (điều 24).
+        m.pick_root(0, &RealFs);
+        let h = render_dock(&m);
         assert!(h.contains("plugins") && !h.contains("f000.txt"));
         assert!(after(&h, "files-root").contains("selected"));
     }
 
     fn picked(name: &str) -> String {
         let d = fixture();
-        let mut m = model(&d, &RealFs);
-        m.select(Path::new(name), &RealFs);
-        render(&m)
+        let mut m = dock(&d, &RealFs);
+        m.open_file(Path::new(name), &RealFs);
+        render_dock(&m)
     }
 
     #[test]
@@ -1039,9 +1184,9 @@ mod tests {
             ("plan.dxf", "files-no-preview"),
         ] {
             let d = fixture();
-            let mut m = model(&d, &RealFs);
-            m.select(Path::new(name), &RealFs);
-            let h = render(&m);
+            let mut m = dock(&d, &RealFs);
+            m.open_file(Path::new(name), &RealFs);
+            let h = render_dock(&m);
             assert!(h.contains(role), "{name}: {h}");
             assert!(after(&h, "files-preview-name").contains(name));
             assert!(
@@ -1053,7 +1198,7 @@ mod tests {
             assert!(!h.contains("<img"));
             // The button asks the system to open exactly this file.
             let opener = Opened::default();
-            m.open_external(&opener);
+            m.open_external(m.active.unwrap(), &opener);
             assert_eq!(*opener.0.borrow(), [d.path().join(name)]);
         }
     }
@@ -1061,64 +1206,17 @@ mod tests {
     #[test]
     fn fl14_a_missing_file_is_an_error_card_not_a_panic() {
         let d = fixture();
-        let mut m = model(&d, &RealFs);
+        let mut m = dock(&d, &RealFs);
         fs::remove_file(d.path().join("note.txt")).unwrap();
-        m.select(Path::new("note.txt"), &RealFs);
-        assert!(render(&m).contains("files-preview-error"));
-    }
-
-    #[test]
-    fn fl15_the_pane_only_reads_and_has_no_edit_rename_or_delete_control() {
-        let d = fixture();
-        let mut m = model(&d, &RealFs);
-        m.select(Path::new("plan.dxf"), &RealFs);
-        let h = render(&m);
-        let allowed = [
-            "files-dock",
-            "files-root",
-            "files-refresh",
-            "files-split",
-            "files-tree-pane",
-            "files-tree",
-            "files-item",
-            "files-preview-pane",
-            "files-back",
-            "files-preview",
-            "files-preview-name",
-            "files-preview-meta",
-            "files-no-preview",
-            "files-open-external",
-        ];
-        for (at, _) in h.match_indices("data-role=\"") {
-            let role: String = h[at + 11..].chars().take_while(|c| *c != '"').collect();
-            assert!(
-                allowed.contains(&role.as_str()),
-                "unexpected control {role}"
-            );
-        }
-        for word in [
-            "Xóa",
-            "Đổi tên",
-            "Sửa",
-            "Lưu",
-            "delete",
-            "rename",
-            "contenteditable",
-        ] {
-            assert!(!h.contains(word), "{word}");
-        }
-        assert_eq!(
-            h.matches("<textarea").count() + h.matches("type=\"text\"").count(),
-            0
-        );
-        crate::a11y::assert_controls_named(&h);
+        m.open_file(Path::new("note.txt"), &RealFs);
+        assert!(render_dock(&m).contains("files-preview-error"));
     }
 
     #[test]
     fn fl15_a_path_outside_the_root_is_never_asked_for() {
         let d = fixture();
         let rec = Rec::default();
-        let mut m = model(&d, &rec);
+        let mut m = dock(&d, &rec);
         let asked = rec.calls().len();
         for bad in [
             "../secret",
@@ -1128,70 +1226,13 @@ mod tests {
             "C:\\Windows",
             "workspaces/../..",
         ] {
-            m.toggle(Path::new(bad), &rec);
-            m.select(Path::new(bad), &rec);
+            m.tree.toggle(Path::new(bad), &rec);
+            m.open_file(Path::new(bad), &rec);
         }
         assert_eq!(rec.calls().len(), asked, "{:?}", rec.calls());
-        assert!(m.selected.is_none() && m.preview.is_none() && m.open.is_empty());
+        assert!(m.tabs.is_empty() && m.active.is_none() && m.tree.open.is_empty());
         // What the real files do with such a path anyway: refuse.
         assert!(RealFs.list(d.path(), Path::new("..")).is_err());
-    }
-
-    #[test]
-    fn fl16_split_shows_tree_and_preview_together_and_off_the_preview_replaces_the_tree() {
-        let d = fixture();
-        let mut m = model(&d, &RealFs);
-        m.set_split(true);
-        m.select(Path::new("note.txt"), &RealFs);
-        let h = render(&m);
-        assert!(
-            h.contains(r#"data-role="files-tree""#) && h.contains(r#"data-role="files-preview""#)
-        );
-        assert!(!h.contains(r#"data-role="files-back""#));
-        assert!(
-            after(&h, "files-split").contains(r#"aria-pressed="true""#)
-                || h.contains(r#"aria-pressed="true""#)
-        );
-
-        m.set_split(false);
-        m.select(Path::new("note.txt"), &RealFs);
-        let h = render(&m);
-        assert!(!h.contains(r#"data-role="files-tree""#), "{h}");
-        assert!(h.contains(r#"data-role="files-preview""#));
-        assert!(after(&h, "files-back").contains("Quay lại cây"));
-        m.back();
-        let h = render(&m);
-        assert!(
-            h.contains(r#"data-role="files-tree""#) && !h.contains(r#"data-role="files-preview""#)
-        );
-        // Nothing chosen and split: the preview side says to choose.
-        let mut fresh = model(&d, &RealFs);
-        fresh.set_split(true);
-        assert!(render(&fresh).contains(r#"data-role="files-pick""#));
-    }
-
-    #[test]
-    fn fl16_the_split_is_kept_in_view_json_beside_the_pan_zoom_and_tab() {
-        let d = tempfile::tempdir().unwrap();
-        let wf = d.path();
-        assert!(!crate::dock::saved_split(wf));
-        settings::save_view(
-            wf,
-            &settings::View {
-                pan_x: 4.0,
-                zoom: 2.0,
-                ..settings::View::default()
-            },
-        )
-        .unwrap();
-        crate::dock::save_dock(wf, settings::Dock::Files);
-        crate::dock::save_split(wf, true);
-        assert!(crate::dock::saved_split(wf));
-        let v = settings::load_view(wf).unwrap();
-        assert!(v.files_split && v.dock == settings::Dock::Files);
-        assert_eq!((v.pan_x, v.zoom), (4.0, 2.0));
-        crate::dock::save_split(wf, false);
-        assert!(!crate::dock::saved_split(wf));
     }
 
     /// A workflow folder where block `src` has run (`workspaces/src/job1/out.txt`).
@@ -1206,35 +1247,37 @@ mod tests {
     fn fl17_a_request_opens_the_block_workspace_with_the_folders_on_the_way() {
         let d = with_workspace();
         let rec = Rec::default();
-        let mut m = model(&d, &rec);
-        m.select(Path::new("note.txt"), &rec);
+        let mut m = dock(&d, &rec);
+        m.open_file(Path::new("note.txt"), &rec);
         m.reveal(Path::new("workspaces/src"), &rec);
-        assert_eq!(m.root, RootKind::Workflow);
+        assert_eq!(m.chosen(), RootSort::Workflow);
         assert!(
-            m.open.contains(Path::new("workspaces"))
-                && m.open.contains(Path::new("workspaces/src"))
+            m.tree.open.contains(Path::new("workspaces"))
+                && m.tree.open.contains(Path::new("workspaces/src"))
         );
         // Only the folders on the way were read; the job folder inside is not.
         let calls = rec.calls();
         assert!(calls.contains(&("list", "workspaces/src".to_owned())));
         assert!(!calls.contains(&("list", "workspaces/src/job1".to_owned())));
-        assert!(m.selected.is_none() && m.notice.is_none());
-        let h = render(&m);
+        // The folder shows in the Files tab; the file that was open keeps its tab.
+        assert!(m.active.is_none() && m.tree.notice.is_none());
+        assert_eq!(m.tabs.len(), 1);
+        let h = render_dock(&m);
         assert!(h.contains("job1") && !h.contains("files-notice"), "{h}");
-        // From the data root too: the pane goes back to the workflow's own folder.
-        m.set_root(RootKind::Data, &rec);
+        // From the data root too: the dock goes back to the workflow's own folder.
+        m.pick_root(0, &rec);
         m.reveal(Path::new("workspaces/src"), &rec);
-        assert_eq!(m.root, RootKind::Workflow);
-        assert!(m.open.contains(Path::new("workspaces/src")));
+        assert_eq!(m.chosen(), RootSort::Workflow);
+        assert!(m.tree.open.contains(Path::new("workspaces/src")));
     }
 
     #[test]
     fn fl18_a_block_with_no_workspace_gets_a_line_saying_so_not_an_error() {
         let d = fixture();
-        let mut m = model(&d, &RealFs);
+        let mut m = dock(&d, &RealFs);
         m.reveal(Path::new("workspaces/ghost"), &RealFs);
-        assert_eq!(m.notice.as_deref(), Some("Module này chưa có dữ liệu"));
-        let h = render(&m);
+        assert_eq!(m.tree.notice.as_deref(), Some("Module này chưa có dữ liệu"));
+        let h = render_dock(&m);
         assert!(
             after(&h, "files-notice").contains("Module này chưa có dữ liệu"),
             "{h}"
@@ -1242,17 +1285,17 @@ mod tests {
         assert!(!h.contains("files-error"), "{h}");
         // `workspaces` itself is there and open; the missing folder is not listed as a failed one.
         assert!(
-            m.open.contains(Path::new("workspaces"))
-                && !m.open.contains(Path::new("workspaces/ghost"))
+            m.tree.open.contains(Path::new("workspaces"))
+                && !m.tree.open.contains(Path::new("workspaces/ghost"))
         );
         // The next action clears the line.
-        m.refresh(&RealFs);
-        m.toggle(Path::new("runs"), &RealFs);
-        m.set_root(RootKind::Workflow, &RealFs);
-        assert!(m.notice.is_none());
+        m.tree.refresh(&RealFs);
+        m.tree.toggle(Path::new("runs"), &RealFs);
+        m.pick_root(1, &RealFs);
+        assert!(m.tree.notice.is_none());
         // A path that leaves the root is never asked for.
         let rec = Rec::default();
-        let mut m = model(&d, &rec);
+        let mut m = dock(&d, &rec);
         let asked = rec.calls().len();
         m.reveal(Path::new("../x"), &rec);
         assert_eq!(rec.calls().len(), asked);
@@ -1382,12 +1425,20 @@ mod tests {
 
     #[test]
     fn fl19_the_tree_has_tree_roles_levels_expanded_state_and_one_tab_stop() {
-        let (_d, mut m) = opened();
+        let d = fixture();
+        let mut m = dock(&d, &RealFs);
+        m.tree.toggle(Path::new("workspaces"), &RealFs);
+        m.tree.toggle(&Path::new("workspaces").join("a"), &RealFs);
         // Opening folders moved the keyboard there; start from nothing focused.
-        m.focus = None;
-        let h = render(&m);
-        assert!(h.contains(r#"role="tree""#) && h.contains(r#"aria-label="Cây thư mục""#));
-        assert_eq!(h.matches(r#"role="treeitem""#).count(), lines(&m).len());
+        m.tree.focus = None;
+        let page = render_dock(&m);
+        assert!(page.contains(r#"role="tree""#) && page.contains(r#"aria-label="Cây thư mục""#));
+        // The tab row has its own Tab stop; these counts are the tree's.
+        let h = tree_html(&page).to_owned();
+        assert_eq!(
+            h.matches(r#"role="treeitem""#).count(),
+            lines(&m.tree).len()
+        );
         // Folders carry aria-expanded, files do not; levels follow the depth.
         let item = |path: &str| {
             let at = h
@@ -1406,11 +1457,15 @@ mod tests {
         );
         // One Tab stop: the first line until the keyboard moves.
         let stops = |h: &str| h.matches(r#"tabindex="0""#).count();
-        assert_eq!(h.matches(r#"tabindex="-1""#).count(), lines(&m).len() - 1);
-        assert_eq!(m.tab_stop(), Some("runs".into()));
-        m.focus = Some("note.txt".into());
-        let h2 = render(&m);
-        assert_eq!(stops(&h2), 1);
+        assert_eq!(
+            h.matches(r#"tabindex="-1""#).count(),
+            lines(&m.tree).len() - 1
+        );
+        assert_eq!(m.tree.tab_stop(), Some("runs".into()));
+        m.tree.focus = Some("note.txt".into());
+        let page2 = render_dock(&m);
+        let h2 = tree_html(&page2);
+        assert_eq!(stops(h2), 1);
         let at = h2.find(r#"data-path="note.txt""#).unwrap();
         assert!(
             h2[at..]
@@ -1420,72 +1475,390 @@ mod tests {
                 .contains(r#"tabindex="0""#)
         );
         // A line that is gone (its folder closed) hands the stop back to the first line.
-        m.focus = Some("workspaces/a/out.txt".into());
-        m.toggle(Path::new("workspaces"), &RealFs);
-        m.focus = Some("workspaces/a/out.txt".into());
-        assert_eq!(m.tab_stop(), Some("runs".into()));
+        m.tree.focus = Some("workspaces/a/out.txt".into());
+        m.tree.toggle(Path::new("workspaces"), &RealFs);
+        m.tree.focus = Some("workspaces/a/out.txt".into());
+        assert_eq!(m.tree.tab_stop(), Some("runs".into()));
         // Clicking sets it too.
-        m.select(Path::new("note.txt"), &RealFs);
-        assert_eq!(m.tab_stop(), Some("note.txt".into()));
+        m.open_file(Path::new("note.txt"), &RealFs);
+        assert_eq!(m.tree.tab_stop(), Some("note.txt".into()));
+    }
+
+    // G6b U4 to U11, U13 (`docs/specs/G6b-khung-files-toan-app/tests.md`).
+
+    /// The dock of the fixture with `note.txt` and `plan.dxf` open, `plan.dxf` chosen.
+    fn two_tabs() -> (tempfile::TempDir, DockModel) {
+        let d = fixture();
+        let mut m = dock(&d, &RealFs);
+        m.open_file(Path::new("note.txt"), &RealFs);
+        m.open_file(Path::new("plan.dxf"), &RealFs);
+        (d, m)
     }
 
     #[test]
-    fn fl20_the_pane_fits_any_window_uses_theme_colours_and_scrolls_wide_content_inside() {
-        let d = fixture();
-        let mut m = model(&d, &RealFs);
-        m.select(Path::new("table.csv"), &RealFs);
-        let h = render(&m);
-        // The root is a flex child that may shrink; nothing sizes itself to the screen or in fixed px.
-        let root = &h[h.find("<section").unwrap()..];
-        assert!(
-            root.split('>').next().unwrap().contains("min-h-0"),
-            "{root}"
-        );
-        for bad in [
-            "h-screen", "w-screen", "h-[", "w-[", "max-h-[", "min-w-[", "min-h-[", "100vh", "100vw",
-        ] {
-            assert!(!h.contains(bad), "{bad}");
-        }
-        // Narrow: tree above, preview below (a column); wide: side by side.
-        let body = &h[h
-            .find("flex min-h-0 flex-1 flex-col overflow-hidden")
+    fn g6b_u4_the_tab_row_has_files_first_then_file_tabs_then_plus() {
+        let (d, m) = two_tabs();
+        let h = render_dock(&m);
+        let row = after(&h, "files-tabs");
+        let row = &row[..row.find(r#"data-role="files-plus""#).unwrap()];
+        assert!(h.contains(r#"role="tablist""#));
+        assert_eq!(row.matches(r#"role="tab""#).count(), 3);
+        // Files first, with no close button; then the files in the order they were opened.
+        let first = &row[..row.find("note.txt").unwrap()];
+        assert!(first.contains(t("files.tab_files")) && !first.contains("files-tab-close"));
+        assert!(row.find("note.txt") < row.find("plan.dxf"));
+        assert_eq!(row.matches(r#"data-role="files-tab-close""#).count(), 2);
+        assert!(row.contains(r#"aria-label="Đóng tab note.txt""#));
+        assert!(row.contains(r#"aria-label="Đóng tab plan.dxf""#));
+        // The full path tells two files of one name apart.
+        let full = d.path().join("plan.dxf").display().to_string();
+        assert!(row.contains(&format!(r#"title="{full}""#)), "{row}");
+        // A badge before each name.
+        assert!(row.contains(">DXF<"));
+        // One Tab stop in the row: the chosen tab.
+        assert_eq!(row.matches(r#"tabindex="0""#).count(), 1);
+        assert_eq!(row.matches(r#"aria-selected="true""#).count(), 1);
+        let chosen = &row[row.find(r#"aria-selected="true""#).unwrap()..];
+        assert!(chosen.find("plan.dxf") < chosen.find("</button>"));
+        // The row scrolls sideways on its own; `+` is outside it, so it never scrolls away.
+        let list = &h[h[..h.find(r#"role="tablist""#).unwrap()]
+            .rfind('<')
             .unwrap()..];
-        assert!(body.split('>').next().unwrap().contains("sm:flex-row"));
-        // Wide content scrolls in its own box; pictures never exceed the pane.
-        let at = h.find("files-table-scroll").unwrap();
-        let card = &h[h[..at].rfind('<').unwrap()..at];
-        assert!(card.contains("overflow-x-auto"), "{card}");
-        let mut m = model(&d, &RealFs);
-        m.select(Path::new("pixel.png"), &RealFs);
-        assert!(render(&m).contains("max-w-full"));
-        // Colours come from theme variables only.
+        assert!(list.split('>').next().unwrap().contains("overflow-x-auto"));
+        assert!(h.find(r#"data-role="files-plus""#) > h.rfind(r#"data-role="files-tab-close""#));
+        let bar = after(&h, "files-dock");
+        let bar = &bar[bar.find("<div").unwrap()..];
+        assert!(!bar.split('>').next().unwrap().contains("overflow-x-auto"));
+        crate::a11y::assert_controls_named(&h);
+    }
+
+    #[test]
+    fn g6b_u5_left_and_right_move_between_tabs() {
+        // Two file tabs: positions are Files, 0, 1.
+        assert_eq!(tab_key(2, None, "ArrowRight"), Some(Some(0)));
+        assert_eq!(tab_key(2, Some(0), "ArrowRight"), Some(Some(1)));
+        assert_eq!(tab_key(2, Some(1), "ArrowRight"), Some(Some(1)), "no wrap");
+        assert_eq!(tab_key(2, Some(1), "ArrowLeft"), Some(Some(0)));
+        assert_eq!(tab_key(2, Some(0), "ArrowLeft"), Some(None));
+        assert_eq!(tab_key(2, None, "ArrowLeft"), Some(None), "no wrap");
+        assert_eq!(tab_key(2, Some(1), "Home"), Some(None));
+        assert_eq!(tab_key(2, None, "End"), Some(Some(1)));
+        assert_eq!(tab_key(0, None, "End"), Some(None), "only the Files tab");
+        assert_eq!(tab_key(2, None, "Tab"), None, "Tab is left to the browser");
+        assert_eq!(tab_key(2, None, "a"), None);
+    }
+
+    #[test]
+    fn g6b_u6_the_files_tab_has_path_refresh_split_and_a_root_picker_that_can_add() {
+        let d = fixture();
+        let mut m = dock(&d, &RealFs);
+        let h = render_dock(&m);
+        let root = after(&h, "files-root");
+        let root = &root[..root.find("</select>").unwrap()];
+        // Data, the workflow, then "Thêm thư mục…" last.
+        assert_eq!(root.matches("<option").count(), 3);
+        assert!(root.find(t("files.root_app")) < root.find("Workflow: wf"));
+        assert!(root.rfind("<option").unwrap() < root.find(t("files.add_root")).unwrap());
+        assert!(root[root.rfind("<option").unwrap()..].contains(r#"value="add""#));
+        assert!(
+            h.contains(r#"data-role="files-refresh""#) && h.contains(r#"data-role="files-split""#)
+        );
+        // The last part of the path stands out.
+        let name = d.path().file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            h.contains(&format!(r#"font-semibold text-[var(--text)]">{name}<"#)),
+            "{h}"
+        );
+        assert!(
+            !h.contains(r#"data-role="files-root-off""#),
+            "not the user's root"
+        );
+
+        let own = tempfile::tempdir().unwrap();
+        m.add_root(Some(own.path().to_owned()), &RealFs);
+        let h = render_dock(&m);
+        assert!(after(&h, "files-root-off").contains(t("files.remove_root")));
+        assert_eq!(after(&h, "files-root").matches("<option").count(), 4);
+        let label = own
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(after(&h, "files-root").contains(&format!(">{label}<")));
+    }
+
+    #[test]
+    fn g6b_u7_a_file_tab_has_path_reload_and_the_folder_button() {
+        let (_d, m) = two_tabs();
+        let h = render_dock(&m);
+        assert!(
+            h.contains(r#"font-semibold text-[var(--text)]">plan.dxf<"#),
+            "{h}"
+        );
+        assert!(after(&h, "files-reload").contains(t("files.reload")));
+        assert!(after(&h, "files-goto").contains(t("files.goto")));
+        // The root picker and "Làm mới" belong to the Files tab; "Quay lại cây" is gone.
+        assert!(
+            !h.contains(r#"data-role="files-root""#) && !h.contains(r#"data-role="files-refresh""#)
+        );
+        assert!(!h.contains("files-back") && !h.contains("Quay lại cây"));
+        // Not split: the file takes the place of the tree.
+        assert!(
+            !h.contains(r#"data-role="files-tree""#) && h.contains(r#"data-role="files-preview""#)
+        );
+    }
+
+    #[test]
+    fn g6b_u8_split_shows_the_tree_and_the_content_on_both_kinds_of_tab() {
+        let (_d, mut m) = two_tabs();
+        m.split = true;
+        let both = |h: &str| {
+            h.contains(r#"data-role="files-tree""#) && h.contains(r#"data-role="files-preview""#)
+        };
+        let h = render_dock(&m);
+        assert!(both(&h), "a file tab: {h}");
+        assert!(
+            after(&h, "files-split").contains(r#"aria-pressed="true""#)
+                || h.contains(r#"aria-pressed="true""#)
+        );
+        m.pick_tab(None);
+        let h = render_dock(&m);
+        assert!(both(&h), "the Files tab");
+        assert!(
+            after(&h, "files-preview-name").contains("plan.dxf"),
+            "the file used last"
+        );
+        // No file tab: the side of the file says to choose one.
+        let d = fixture();
+        let mut fresh = dock(&d, &RealFs);
+        fresh.split = true;
+        let h = render_dock(&fresh);
+        assert!(h.contains(r#"data-role="files-tree""#) && h.contains(r#"data-role="files-pick""#));
+        // Not split, the Files tab: the tree alone.
+        fresh.split = false;
+        let h = render_dock(&fresh);
+        assert!(h.contains(r#"data-role="files-tree""#) && !h.contains("files-preview-pane"));
+    }
+
+    #[test]
+    fn g6b_u9_plus_opens_a_named_list_and_says_so_when_empty() {
+        let (_d, mut m) = two_tabs();
+        let closed = render_dock(&m);
+        assert!(
+            after(&closed, "files-plus").contains(r#"aria-expanded="false""#)
+                || closed.contains(r#"aria-expanded="false""#)
+        );
+        assert!(!closed.contains(r#"data-role="files-quick""#));
+        // Both files have a tab, so the list falls back to the other files of the root.
+        m.close_tab(0);
+        let h = draw(&m, true);
+        assert!(h.contains(r#"aria-expanded="true""#));
+        let list = after(&h, "files-quick");
+        assert!(list.contains(t("files.quick_title")));
+        let rows = list.matches(r#"data-role="files-quick-item""#).count();
+        assert_eq!(rows, 1, "the one recent file without a tab");
+        let row = after(&h, "files-quick-item");
+        assert!(row.contains("note.txt"));
+        let tag = &h[h[..h.find(r#"data-role="files-quick-item""#).unwrap()]
+            .rfind('<')
+            .unwrap()..];
+        assert!(tag.starts_with("<button"), "a row is a button");
+        // An empty root and nothing recent.
+        let empty = tempfile::tempdir().unwrap();
+        let lone = DockModel::new(empty.path().to_owned(), FilesDockState::default(), &RealFs);
+        let h = draw(&lone, true);
+        assert!(after(&h, "files-quick-empty").contains("Chưa có file nào để mở nhanh."));
+        assert!(!h.contains(r#"data-role="files-quick-item""#));
+        crate::a11y::assert_controls_named(&h);
+    }
+
+    #[test]
+    fn g6b_u10_the_dock_only_reads() {
+        let (_d, mut m) = two_tabs();
+        let own = tempfile::tempdir().unwrap();
+        m.add_root(Some(own.path().to_owned()), &RealFs);
+        m.split = true;
+        let allowed = [
+            "files-dock",
+            "files-tabs",
+            "files-tab",
+            "files-tab-close",
+            "files-plus",
+            "files-split",
+            "files-quick-away",
+            "files-quick",
+            "files-quick-item",
+            "files-quick-empty",
+            "files-root",
+            "files-root-off",
+            "files-refresh",
+            "files-reload",
+            "files-goto",
+            "files-notice",
+            "files-tree-pane",
+            "files-tree",
+            "files-item",
+            "files-empty",
+            "files-preview-pane",
+            "files-preview",
+            "files-preview-name",
+            "files-preview-meta",
+            "files-no-preview",
+            "files-open-external",
+        ];
+        let on_file = draw(&m, true);
+        m.pick_tab(None);
+        let on_files = draw(&m, true);
+        for h in [&on_file, &on_files] {
+            for (at, _) in h.match_indices("data-role=\"") {
+                let role: String = h[at + 11..].chars().take_while(|c| *c != '"').collect();
+                assert!(
+                    allowed.contains(&role.as_str()),
+                    "unexpected control {role}"
+                );
+            }
+            for word in [
+                "Xóa",
+                "Đổi tên",
+                "Sửa",
+                "Lưu",
+                "delete",
+                "rename",
+                "contenteditable",
+            ] {
+                assert!(!h.contains(word), "{word}");
+            }
+            assert_eq!(
+                h.matches("<textarea").count()
+                    + h.matches("type=\"text\"").count()
+                    + h.matches("<input").count(),
+                0
+            );
+            crate::a11y::assert_controls_named(h);
+        }
+        assert!(on_files.contains("files-root-off") && on_file.contains("files-goto"));
+    }
+
+    #[test]
+    fn g6b_u11_only_the_five_badge_colours_are_hard_coded() {
+        let d = fixture();
+        fs::write(d.path().join("a.md"), "# a").unwrap();
+        fs::write(d.path().join("run.ps1"), "echo").unwrap();
+        let mut m = dock(&d, &RealFs);
+        m.split = true;
+        m.open_file(Path::new("table.csv"), &RealFs);
+        m.open_file(Path::new("a.md"), &RealFs);
+        m.open_file(Path::new("run.ps1"), &RealFs);
+        m.open_file(Path::new("data.json"), &RealFs);
+        m.open_file(Path::new("plan.dxf"), &RealFs);
+        m.pick_tab(Some(0));
+        let h = draw(&m, true);
+        // Every hex colour on the page is one of the prototype's five.
+        let allowed = ["#2563eb", "#16a34a", "#d97706", "#7c3aed", "#f59e0b"];
+        let text = h.replace("&#", "");
+        let mut seen = std::collections::BTreeSet::new();
+        for (at, _) in text.match_indices('#') {
+            let hex: String = text[at..].chars().take(7).collect();
+            assert!(allowed.contains(&hex.as_str()), "hard-coded colour {hex}");
+            seen.insert(hex);
+        }
+        assert_eq!(seen.len(), 5, "{seen:?}");
+        // White is the badge's letter colour and nothing else's.
+        for (at, _) in h.match_indices("text-white") {
+            let tag = &h[h[..at].rfind('<').unwrap()..at];
+            assert!(
+                tag.contains("rounded-[3px]"),
+                "text-white outside a badge: {tag}"
+            );
+        }
         for hard in [
-            "#",
             "rgb(",
             "rgba(",
-            "text-white",
             "bg-white",
             "text-black",
             "bg-black",
             "style=\"color",
             "style=\"background",
         ] {
-            assert!(
-                !h.replace("&#", "").contains(hard),
-                "hard-coded colour {hard}"
-            );
+            assert!(!h.contains(hard), "hard-coded colour {hard}");
         }
         assert!(h.contains("var(--"));
+        // The dock is a flex child that may shrink; nothing sizes itself to the screen.
+        let root = &h[h.find("<section").unwrap()..];
+        assert!(
+            root.split('>').next().unwrap().contains("min-h-0"),
+            "{root}"
+        );
+        for bad in ["h-screen", "w-screen", "100vh", "100vw"] {
+            assert!(!h.contains(bad), "{bad}");
+        }
+        // Wide content scrolls in its own box; pictures never exceed the dock.
+        let at = h.find("files-table-scroll").unwrap();
+        let card = &h[h[..at].rfind('<').unwrap()..at];
+        assert!(card.contains("overflow-x-auto"), "{card}");
+        m.open_file(Path::new("pixel.png"), &RealFs);
+        assert!(render_dock(&m).contains("max-w-full"));
     }
 
     #[test]
-    fn fl13_with_no_workflow_the_pane_says_so() {
-        fn app() -> Element {
-            rsx! { FilesDock {} }
+    fn g6b_u13_every_new_word_is_in_strings() {
+        for key in [
+            "files.root_app",
+            "files.root_workflow_named",
+            "files.root_plugin_named",
+            "files.add_root",
+            "files.pick_root",
+            "files.remove_root",
+            "files.toggle",
+            "files.tabs",
+            "files.tab_files",
+            "files.close_tab",
+            "files.plus",
+            "files.quick_title",
+            "files.quick_empty",
+            "files.reload",
+            "files.goto",
+        ] {
+            assert_ne!(t(key), key, "{key} is not in strings.rs");
         }
-        let mut dom = VirtualDom::new(app);
-        dom.rebuild_in_place();
-        let h = dioxus_ssr::render(&dom);
-        assert!(h.contains(r#"data-role="files-dock""#) && h.contains("Chưa mở workflow nào"));
+        // What the dock shows comes from there: none of its labels is written in the page code.
+        let (_d, m) = two_tabs();
+        let h = draw(&m, true);
+        for key in [
+            "files.plus",
+            "files.split",
+            "files.reload",
+            "files.goto",
+            "files.tabs",
+        ] {
+            assert!(h.contains(t(key)), "{key}");
+        }
+    }
+
+    #[test]
+    fn g6b_u14_view_in_files_reaches_the_apps_dock() {
+        let d = with_workspace();
+        let mut m = dock(&d, &RealFs);
+        m.pick_root(0, &RealFs);
+        assert!(!m.shown);
+        // What the status tab asks for: the workspace folder of the block.
+        let mut request = Some(crate::status::workspace_rel("src"));
+        answer(&mut request, &mut m, &RealFs);
+        assert!(request.is_none(), "the request is taken once");
+        assert!(m.shown, "the dock opens");
+        assert_eq!((m.chosen(), m.active), (RootSort::Workflow, None));
+        assert!(m.tree.open.contains(Path::new("workspaces/src")));
+        let h = render_dock(&m);
+        assert!(h.contains("job1"), "{h}");
+        // A file is asked for: it gets a tab.
+        let mut request = Some(PathBuf::from("workspaces/src/job1/out.txt"));
+        answer(&mut request, &mut m, &RealFs);
+        assert_eq!(m.active, Some(0));
+        assert!(after(&render_dock(&m), "files-text").contains("kết quả"));
+        // Nothing asked: nothing changes.
+        let before = m.clone();
+        answer(&mut None, &mut m, &RealFs);
+        assert_eq!(m, before);
     }
 }
