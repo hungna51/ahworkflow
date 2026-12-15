@@ -33,6 +33,7 @@ mod storage_page;
 mod strings;
 mod tabs;
 mod tray;
+mod update;
 mod window;
 
 use std::path::PathBuf;

@@ -73,6 +73,12 @@ pub struct Settings {
     pub length_unit: LengthUnit,
     /// Finished jobs older than this many days may be cleaned; `None` keeps them forever.
     pub retention_days: Option<u32>,
+    /// Look for a new version when the app starts (G6).
+    pub auto_check_updates: bool,
+    /// Latest version already announced in the bell; it is not announced again.
+    pub last_notified_version: Option<String>,
+    /// Version that ran last time, to say "updated to X" once.
+    pub last_run_version: Option<String>,
 }
 
 pub const DEFAULT_ACCENT: &str = "blue";
@@ -91,6 +97,9 @@ impl Default for Settings {
             date_format: DateFormat::Dmy,
             length_unit: LengthUnit::Mm,
             retention_days: None,
+            auto_check_updates: true,
+            last_notified_version: None,
+            last_run_version: None,
         }
     }
 }

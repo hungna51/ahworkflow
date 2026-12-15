@@ -493,12 +493,14 @@ mod tests {
 
     #[test]
     fn as29_the_page_sits_after_the_action_log_and_the_bubble_follows_the_switch() {
-        assert_eq!(Page::ALL.last(), Some(&Page::Assistant));
+        // G6 adds the Update page after it, with PO approval (tests.md, 2026-12-15).
+        assert_eq!(Page::ALL.last(), Some(&Page::Update));
         let at = Page::ALL
             .iter()
             .position(|p| *p == Page::Assistant)
             .unwrap();
         assert_eq!(Page::ALL[at - 1], Page::Actions);
+        assert_eq!(Page::ALL[at + 1], Page::Update);
         // The switch is the same file the bubble reads (D7).
         let d = data();
         assert!(AssistantSettings::load(d.path()).unwrap().bubble);

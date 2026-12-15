@@ -199,6 +199,8 @@ pub enum Edit {
     /// A fixed UTC offset in minutes; `None` follows the machine.
     Offset(Option<i32>),
     DateFmt(DateFormat),
+    #[allow(dead_code)] // wired up in G6 T4
+    AutoUpdate(bool),
 }
 
 impl Edit {
@@ -210,6 +212,7 @@ impl Edit {
             Edit::Grid(on) => s.grid = on,
             Edit::Offset(m) => s.utc_offset_min = m,
             Edit::DateFmt(f) => s.date_format = f,
+            Edit::AutoUpdate(_) => todo!("G6 T4"),
         }
     }
 }
@@ -222,18 +225,20 @@ pub enum Page {
     Models,
     Actions,
     Assistant,
+    Update,
     /// Follows `ALL` in the page bar, with a page per plugin that has settings.
     Plugins,
 }
 
 impl Page {
-    pub const ALL: [Page; 6] = [
+    pub const ALL: [Page; 7] = [
         Page::Appearance,
         Page::Language,
         Page::Storage,
         Page::Models,
         Page::Actions,
         Page::Assistant,
+        Page::Update,
     ];
 
     fn id(self) -> &'static str {
@@ -244,6 +249,7 @@ impl Page {
             Page::Models => "models",
             Page::Actions => "actions",
             Page::Assistant => "assistant",
+            Page::Update => "update",
             Page::Plugins => "plugins",
         }
     }
@@ -256,6 +262,7 @@ impl Page {
             Page::Models => t("settings.models"),
             Page::Actions => t("settings.actions"),
             Page::Assistant => t("settings.assistant"),
+            Page::Update => t("settings.update"),
             Page::Plugins => t("settings.plugins"),
         }
     }
@@ -476,6 +483,7 @@ pub fn SettingsFrame(
                     Page::Models => rsx! { ModelsPage { view: models, on_action: on_model } },
                     Page::Actions => rsx! { ActionsPage {} },
                     Page::Assistant => rsx! { crate::assistant_page::AssistantPage {} },
+                    Page::Update => rsx! { crate::update::UpdatePage { settings, on_change } },
                     Page::Plugins => match &plugin {
                         Some(id) => rsx! { PluginSettingsPage { key: "{id}", id: id.clone() } },
                         None => rsx! { PluginsPage {} },
@@ -821,7 +829,8 @@ mod tests {
                 "Lưu trữ và lưu giữ",
                 "Model và API",
                 "Nhật ký thao tác",
-                "Trợ lý AI"
+                "Trợ lý AI",
+                "Cập nhật"
             ]
         );
         let h = html(Page::Language);
@@ -863,6 +872,96 @@ mod tests {
         assert_eq!(on_disk(&dir).date_format, DateFormat::Ymd);
         history.undo(&store).unwrap();
         assert_eq!(on_disk(&dir).date_format, DateFormat::Dmy);
+    }
+
+    // ---- G6: the "Cập nhật" page (U-01, U-17) ----
+
+    #[component]
+    fn UpdateFrame(view: crate::update::UpdateView, settings: Settings) -> Element {
+        use_context_provider(|| crate::update::UpdateCtx(Signal::new(view.clone())));
+        rsx! { Frame { page: Page::Update, settings, can_undo: false } }
+    }
+
+    fn update_html(view: crate::update::UpdateView, settings: Settings) -> String {
+        let mut dom = VirtualDom::new_with_props(UpdateFrame, UpdateFrameProps { view, settings });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    #[test]
+    fn u01_the_page_shows_the_version_the_app_was_built_with() {
+        let h = html(Page::Update);
+        let at = h.find("data-role=\"update-version\"").unwrap();
+        let shown = &h[at..at + h[at..].find("</").unwrap()];
+        assert!(shown.contains(env!("CARGO_PKG_VERSION")), "{shown}");
+        assert!(h.contains(t("update.version")));
+        let parts: Vec<_> = env!("CARGO_PKG_VERSION").split('.').collect();
+        assert!(parts.len() == 3 && parts.iter().all(|p| p.parse::<u32>().is_ok()));
+    }
+
+    #[test]
+    fn u17_the_update_page_is_last_and_has_named_controls_in_tab_order() {
+        assert_eq!(Page::ALL.last(), Some(&Page::Update));
+        assert_eq!(Page::Update.label(), "Cập nhật");
+        let h = html(Page::Update);
+        let auto = tag(&h, "update-auto");
+        assert!(auto.starts_with("<input") && auto.contains("type=\"checkbox\""), "{auto}");
+        assert!(auto.contains("checked"), "auto-check is on by default");
+        assert!(h.contains(t("update.auto")), "the switch has a visible name");
+        let check = tag(&h, "update-check");
+        assert!(check.starts_with("<button"), "{check}");
+        assert!(h.contains(&format!(">{}</button>", t("update.check_now"))));
+        // Tab order is document order: version, switch, check.
+        let at = |role: &str| h.find(&format!("data-role=\"{role}\"")).unwrap();
+        assert!(at("update-version") < at("update-auto") && at("update-auto") < at("update-check"));
+    }
+
+    #[test]
+    fn u17_the_switch_follows_and_changes_auto_check_updates() {
+        let off = Settings { auto_check_updates: false, ..Settings::default() };
+        let h = update_html(Default::default(), off);
+        assert!(!tag(&h, "update-auto").contains("checked"));
+        let mut s = Settings::default();
+        Edit::AutoUpdate(false).apply(&mut s);
+        assert!(!s.auto_check_updates);
+        Edit::AutoUpdate(true).apply(&mut s);
+        assert!(s.auto_check_updates);
+    }
+
+    #[test]
+    fn u17_no_install_button_without_a_newer_version_and_one_with_it() {
+        let none = update_html(Default::default(), Settings::default());
+        assert!(!none.contains("data-role=\"update-install\""), "a button with nothing to install");
+
+        let view = crate::update::UpdateView {
+            status: "Có bản 0.1.1".into(),
+            available: Some("0.1.1".into()),
+            downloading: false,
+        };
+        let h = update_html(view.clone(), Settings::default());
+        let b = tag(&h, "update-install");
+        assert!(b.starts_with("<button") && !b.contains("disabled"), "{b}");
+        assert!(h.contains(&format!(">{}</button>", t("update.install"))));
+        assert!(h.contains("Có bản 0.1.1"));
+
+        let busy = update_html(crate::update::UpdateView { downloading: true, ..view }, Settings::default());
+        let b = tag(&busy, "update-install");
+        assert!(b.contains("disabled"), "{b}");
+        assert!(busy.contains(&format!(">{}</button>", t("update.downloading"))));
+    }
+
+    #[test]
+    fn u17_both_themes_and_the_narrow_layout() {
+        for theme in [Theme::Dark, Theme::Light] {
+            let h = render(Page::Update, Settings { theme, ..Settings::default() }, false);
+            let name = crate::shell::theme_name(theme);
+            assert!(h.starts_with(&format!("<div data-theme=\"{name}\"")), "{h}");
+        }
+        let h = html(Page::Update);
+        let root = tag(&h, "settings");
+        for class in ["flex-col", "sm:flex-row"] {
+            assert!(root.split(['"', ' ']).any(|c| c == class), "root lacks {class}");
+        }
     }
 
     #[test]
@@ -1050,7 +1149,7 @@ mod tests {
             let h = html(page);
             let nav = &h[h.find("<nav").expect("page bar")..h.find("</nav>").unwrap()];
             assert!(nav.contains(&format!("aria-label=\"{}\"", t("settings.pages"))));
-            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 6);
+            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 7);
             let appearance = nav.find(t("settings.appearance")).expect("Giao diện");
             let storage = nav.find(t("settings.storage")).expect("Lưu trữ");
             assert!(appearance < storage, "Giao diện first");
