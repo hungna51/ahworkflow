@@ -417,7 +417,7 @@ pub fn FilesDock() -> Element {
                 model.write().remove_root(&RealFs);
             }
             Cmd::Refresh => model.write().tree.refresh(&RealFs),
-            Cmd::Split(on) => model.write().split = on,
+            Cmd::Split(on) => model.write().set_split(on),
             Cmd::Toggle(rel) => model.write().tree.toggle(&rel, &RealFs),
             Cmd::OpenFile(rel) => model.write().open_file(&rel, &RealFs),
             Cmd::Reload(i) => model.write().reload_tab(i, &RealFs),
@@ -451,6 +451,16 @@ pub fn FilesDock() -> Element {
 /// The small icon buttons of the bars, as in the prototype.
 /// From this dock width up, split puts the tree and the file side by side.
 const BESIDE_MIN: u32 = 640;
+/// The tree's width beside the file: at the start, and the least a drag leaves.
+const TREE_W: u32 = 288;
+const TREE_MIN: u32 = 160;
+
+/// The tree's width after the pointer moved from `x0` to `x`; the pane's own `max-w-[70%]` stops it on the right.
+fn dragged_tree(x0: f64, w0: u32, x: f64) -> u32 {
+    (f64::from(w0) + x - x0)
+        .clamp(f64::from(TREE_MIN), 4000.0)
+        .round() as u32
+}
 const ICON_BTN: &str = "flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]";
 const BTN: &str = "rounded border border-[var(--border-c)] px-2 py-1 hover:bg-[var(--hover-bg)]";
 
@@ -485,6 +495,11 @@ pub fn DockView(
 ) -> Element {
     let split = model.split;
     let maxed = model.maxed;
+    // shortcut: the tree's width beside the file is not saved, it is 288 px again after a restart; save it in files-dock.json if users ask.
+    let mut tree_w = use_signal(|| TREE_W);
+    // Pointer x and width at the start of a drag.
+    let mut tree_drag = use_signal(|| None::<(f64, u32)>);
+    let tree_width = tree_w();
     let active = model.active;
     let count = model.tabs.len();
     let roots = model.roots();
@@ -723,7 +738,7 @@ pub fn DockView(
             // them side by side: the tree left, the file right.
             div { class: if beside { "flex min-h-0 flex-1 flex-row overflow-hidden" } else { "flex min-h-0 flex-1 flex-col overflow-hidden" },
                 if show_tree {
-                    div { class: if beside { "min-h-0 w-72 shrink-0 overflow-auto p-2" } else { "min-h-0 min-w-0 flex-1 overflow-auto p-2" }, "data-role": "files-tree-pane",
+                    div { class: if beside { "min-h-0 w-[var(--tree-w)] max-w-[70%] shrink-0 overflow-auto p-2" } else { "min-h-0 min-w-0 flex-1 overflow-auto p-2" }, style: "--tree-w:{tree_width}px", "data-role": "files-tree-pane",
                         ul {
                             class: "space-y-0.5",
                             role: "tree",
@@ -740,8 +755,40 @@ pub fn DockView(
                         }
                     }
                 }
+                if beside {
+                    div {
+                        class: "w-1.5 shrink-0 cursor-col-resize border-l border-[var(--border-c)] hover:bg-[var(--accent-c)]",
+                        style: "touch-action:none",
+                        role: "separator",
+                        tabindex: "0",
+                        "aria-orientation": "vertical",
+                        "aria-label": t("files.resize_tree"),
+                        "aria-valuemin": "{TREE_MIN}",
+                        "aria-valuenow": "{tree_width}",
+                        "data-role": "files-tree-resizer",
+                        onpointerdown: move |e: PointerEvent| tree_drag.set(Some((e.client_coordinates().x, tree_w()))),
+                        onkeydown: move |e: KeyboardEvent| match e.key() {
+                            Key::ArrowLeft => tree_w.set(tree_w().saturating_sub(16).max(TREE_MIN)),
+                            Key::ArrowRight => tree_w.set(tree_w() + 16),
+                            _ => {}
+                        },
+                    }
+                    // While dragging, this covers the page so the pointer cannot leave the drag.
+                    if tree_drag().is_some() {
+                        div {
+                            class: "fixed inset-0 z-50 cursor-col-resize",
+                            onpointermove: move |e: PointerEvent| {
+                                if let Some((x0, w0)) = tree_drag() {
+                                    tree_w.set(dragged_tree(x0, w0, e.client_coordinates().x));
+                                }
+                            },
+                            onpointerup: move |_| tree_drag.set(None),
+                            onpointerleave: move |_| tree_drag.set(None),
+                        }
+                    }
+                }
                 if show_content {
-                    div { class: if beside { "min-h-0 min-w-0 flex-1 overflow-auto border-l border-[var(--border-c)] p-3" } else { "min-h-0 min-w-0 flex-1 overflow-auto border-t border-[var(--border-c)] p-3" }, "data-role": "files-preview-pane",
+                    div { class: if beside { "min-h-0 min-w-0 flex-1 overflow-auto p-3" } else { "min-h-0 min-w-0 flex-1 overflow-auto border-t border-[var(--border-c)] p-3" }, "data-role": "files-preview-pane",
                         match content {
                             Some((i, tab)) => rsx! { PreviewView { preview: tab.preview, index: i, on } },
                             None => rsx! { p { class: "text-[var(--text-muted)]", "data-role": "files-pick", {t("files.pick")} } },
@@ -1637,16 +1684,19 @@ mod tests {
     fn a_wide_dock_puts_the_tree_left_and_the_file_right() {
         let (_d, mut m) = two_tabs();
         m.split = true;
-        let beside =
-            |m: &DockModel| render_dock(m).contains("border-l border-[var(--border-c)] p-3");
+        let beside = |m: &DockModel| render_dock(m).contains(r#"data-role="files-tree-resizer""#);
         assert!(!beside(&m), "360px: stacked");
         m.maxed = true;
         assert!(beside(&m), "maximised");
         m.maxed = false;
         m.width = BESIDE_MIN;
         assert!(beside(&m), "dragged wide");
+        assert!(render_dock(&m).contains("--tree-w:288px"));
         m.split = false;
         assert!(!beside(&m), "one pane: nothing to put beside");
+        // A drag: right widens, left narrows, never under 160.
+        assert_eq!(dragged_tree(500.0, 288, 600.0), 388);
+        assert_eq!(dragged_tree(500.0, 288, 0.0), TREE_MIN);
     }
 
     #[test]
