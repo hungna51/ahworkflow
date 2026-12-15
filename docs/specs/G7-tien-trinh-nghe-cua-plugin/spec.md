@@ -1,6 +1,6 @@
-# G7: Tiến trình nghe của plugin (bước 1)
+# G7: Tiến trình nghe của plugin (bước 1 và 2)
 
-Trạng thái: **bước 1 Specify, chờ PO duyệt.** Chưa có plan.
+Trạng thái: **bước 1 và 2 xong, PO duyệt ngày 15/12/2026.** Plan ở `plan.md`.
 
 Nguồn: PO yêu cầu trong chat ngày 15/12/2026 khi làm plugin Teams: đơn mới trên Teams tự chạy workflow; workflow dừng chờ người check trả lời rồi chạy tiếp; job tự chạy tiếp sau khi đăng nhập lại; giới hạn số job chạy cùng lúc. Spec của plugin ở repo `hungna51/ahw-plugin-teams`, tệp `specs/plugin-teams.md`, các mục KH4, KH5, KH8.
 
@@ -113,13 +113,13 @@ Với module chờ, `key` là mã job. Với module thường xin đứng chờ,
 - N4. Plugin không có `[listen]` chạy y như trước; mọi test đã khóa vẫn qua.
 - N5. Bí mật của plugin không xuất hiện trong nhật ký của tiến trình nghe.
 
-## Câu hỏi cho PO
+## Đã chốt với PO (2026-12-15)
 
-Mỗi câu có đề xuất của AI. PO đồng ý thì để nguyên; muốn đổi thì sửa thẳng ở đây.
+PO duyệt cả sáu đề xuất của AI; danh sách câu hỏi mở đã hết.
 
-1. **Một tiến trình nghe cho mỗi plugin mỗi workflow** (điều 2), không phải mỗi module một tiến trình. *Đề xuất: giữ.* Ít tiến trình hơn, và module thường xin đứng chờ (điều 18) cần một nơi nhận chung.
-2. **Tiến trình nghe thoát thì không tự khởi chạy lại** (điều 9); người dùng bấm tiếp tục. *Đề xuất: giữ.* Tự chạy lại có thể lặp vô hạn khi plugin hỏng.
-3. **Trần chung mặc định 3, chỉnh ở trang cài đặt plugin** (điều 25). *Đề xuất: giữ.*
-4. **Job chờ duyệt và chờ plugin không tính vào giới hạn; job tạm dừng vì lỗi có tính** (điều 24). PO đã chốt như vậy cho plugin Teams ngày 15/12/2026; hỏi lại vì đây là luật chung cho mọi plugin. *Đề xuất: giữ.*
-5. **Mã thoát 75 để xin đứng chờ** (điều 18). *Đề xuất: giữ.* Là mã "lỗi tạm thời" quen dùng; khác 0 nên plugin viết cho bản AHW cũ vẫn bị coi là lỗi, không âm thầm sai.
-6. **Tên thư mục giai đoạn là G7.** G6, G6a, G6b đã dùng. *Đề xuất: giữ.*
+1. Một tiến trình nghe cho mỗi plugin mỗi workflow (điều 2).
+2. Tiến trình nghe thoát thì không tự khởi chạy lại; người dùng bấm tiếp tục (điều 9).
+3. Trần chung mặc định 3, chỉnh ở trang cài đặt plugin (điều 25).
+4. Job chờ duyệt và chờ plugin không tính vào giới hạn; job tạm dừng vì lỗi có tính (điều 24).
+5. Mã thoát 75 để xin đứng chờ (điều 18).
+6. Tên thư mục giai đoạn là G7.
