@@ -905,9 +905,15 @@ mod tests {
         assert_eq!(Page::Update.label(), "Cập nhật");
         let h = html(Page::Update);
         let auto = tag(&h, "update-auto");
-        assert!(auto.starts_with("<input") && auto.contains("type=\"checkbox\""), "{auto}");
+        assert!(
+            auto.starts_with("<input") && auto.contains("type=\"checkbox\""),
+            "{auto}"
+        );
         assert!(auto.contains("checked"), "auto-check is on by default");
-        assert!(h.contains(t("update.auto")), "the switch has a visible name");
+        assert!(
+            h.contains(t("update.auto")),
+            "the switch has a visible name"
+        );
         let check = tag(&h, "update-check");
         assert!(check.starts_with("<button"), "{check}");
         assert!(h.contains(&format!(">{}</button>", t("update.check_now"))));
@@ -918,7 +924,10 @@ mod tests {
 
     #[test]
     fn u17_the_switch_follows_and_changes_auto_check_updates() {
-        let off = Settings { auto_check_updates: false, ..Settings::default() };
+        let off = Settings {
+            auto_check_updates: false,
+            ..Settings::default()
+        };
         let h = update_html(Default::default(), off);
         assert!(!tag(&h, "update-auto").contains("checked"));
         let mut s = Settings::default();
@@ -931,7 +940,10 @@ mod tests {
     #[test]
     fn u17_no_install_button_without_a_newer_version_and_one_with_it() {
         let none = update_html(Default::default(), Settings::default());
-        assert!(!none.contains("data-role=\"update-install\""), "a button with nothing to install");
+        assert!(
+            !none.contains("data-role=\"update-install\""),
+            "a button with nothing to install"
+        );
 
         let view = crate::update::UpdateView {
             status: "Có bản 0.1.1".into(),
@@ -944,7 +956,13 @@ mod tests {
         assert!(h.contains(&format!(">{}</button>", t("update.install"))));
         assert!(h.contains("Có bản 0.1.1"));
 
-        let busy = update_html(crate::update::UpdateView { downloading: true, ..view }, Settings::default());
+        let busy = update_html(
+            crate::update::UpdateView {
+                downloading: true,
+                ..view
+            },
+            Settings::default(),
+        );
         let b = tag(&busy, "update-install");
         assert!(b.contains("disabled"), "{b}");
         assert!(busy.contains(&format!(">{}</button>", t("update.downloading"))));
@@ -953,14 +971,24 @@ mod tests {
     #[test]
     fn u17_both_themes_and_the_narrow_layout() {
         for theme in [Theme::Dark, Theme::Light] {
-            let h = render(Page::Update, Settings { theme, ..Settings::default() }, false);
+            let h = render(
+                Page::Update,
+                Settings {
+                    theme,
+                    ..Settings::default()
+                },
+                false,
+            );
             let name = crate::shell::theme_name(theme);
             assert!(h.starts_with(&format!("<div data-theme=\"{name}\"")), "{h}");
         }
         let h = html(Page::Update);
         let root = tag(&h, "settings");
         for class in ["flex-col", "sm:flex-row"] {
-            assert!(root.split(['"', ' ']).any(|c| c == class), "root lacks {class}");
+            assert!(
+                root.split(['"', ' ']).any(|c| c == class),
+                "root lacks {class}"
+            );
         }
     }
 
