@@ -13,7 +13,6 @@ mod canvas;
 mod config_form;
 mod dialogs;
 mod display;
-mod dock;
 mod files_dock;
 mod files_model;
 mod inspector;
@@ -391,6 +390,36 @@ fn app() -> Element {
         }
     });
     let mut view = use_signal(View::default);
+    // The Files dock of the app (G6b): one for every page, kept in `files-dock.json`.
+    let files_path = data_dir().join("files-dock.json");
+    let mut files = use_context_provider({
+        let files_path = files_path.clone();
+        move || {
+            let (state, err) = ahw_core::settings::load_files_dock_or_default(&files_path);
+            if let Some(e) = err {
+                // shortcut: printed only, until the notification bell (V33) can show it.
+                eprintln!("files-dock.json: {e}");
+            }
+            files_dock::DockCtx(Signal::new(files_model::DockModel::new(
+                data_dir(),
+                state,
+                &files_dock::RealFs,
+            )))
+        }
+    })
+    .0;
+    let mut files_request = use_context_provider(|| files_dock::FilesRequest(Signal::new(None))).0;
+    let mut files_saved = use_signal(|| files.peek().to_state());
+    use_effect(move || {
+        let state = files.read().to_state();
+        if state != *files_saved.peek() {
+            if let Err(e) = ahw_core::settings::save_files_dock(&files_path, &state) {
+                // shortcut: printed only, until the notification bell (V33) can show it.
+                eprintln!("files-dock.json: {e}");
+            }
+            files_saved.set(state);
+        }
+    });
     let mut settings_open = use_signal(|| false);
     let settings_page = use_signal(|| settings::Page::Appearance);
     let settings_plugin = use_signal(|| None::<String>);
@@ -408,6 +437,44 @@ fn app() -> Element {
     } else {
         view()
     };
+    // The workflow and plugin roots of the Files dock follow the page on screen.
+    {
+        let plugins = use_context::<Arc<PluginManager>>();
+        let plugin_on_screen = (shown_view == View::Plugin)
+            .then(|| plugin_now.clone())
+            .flatten()
+            .map(|(id, _)| (id.clone(), plugins.plugin_dir(&id)));
+        let workflow_on_screen = (shown_view == View::Workflow)
+            .then(|| {
+                tabs.read()
+                    .list(&entries.read())
+                    .into_iter()
+                    .find(|t| t.selected)
+                    .map(|t| (t.entry.name, t.entry.dir))
+            })
+            .flatten();
+        use_effect(use_reactive(
+            (&workflow_on_screen, &plugin_on_screen),
+            move |(workflow, plugin)| {
+                let same = {
+                    let m = files.peek();
+                    m.context() == (&workflow, &plugin)
+                };
+                if !same {
+                    files
+                        .write()
+                        .set_context(workflow, plugin, &files_dock::RealFs);
+                }
+            },
+        ));
+    }
+    // "Xem trong khung Files" of a module's status tab: the dock opens on that file or folder.
+    use_effect(move || {
+        if files_request.read().is_some() {
+            let mut request = files_request.take();
+            files_dock::answer(&mut request, &mut files.write(), &files_dock::RealFs);
+        }
+    });
     let escapes = use_context_provider(|| EscapePress(Signal::new(0)));
     let modals = use_context_provider(OpenModals::default);
     let modal_escapes = use_context_provider(|| ModalEscape(Signal::new(0)));
@@ -558,6 +625,15 @@ fn app() -> Element {
                     on_close: move |()| settings_open.set(false),
                 }
             },
+            files_open: files.read().shown,
+            on_files: move |()| {
+                let shown = files.peek().shown;
+                files.write().shown = !shown;
+            },
+            files_width: files.read().width,
+            files_max: files.read().maxed,
+            on_files_width: move |px: u32| files.write().set_width(px),
+            files: rsx! { files_dock::FilesDock {} },
             overlay: rsx! {
                 if closing() {
                     run::ClosingNotice {}

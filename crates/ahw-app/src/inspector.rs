@@ -63,12 +63,7 @@ pub fn Inspector(
     #[props(default)] on_delete: EventHandler<String>,
     #[props(default)] locked: bool,
     #[props(default)] workflow: String,
-    // The right column's tab row (`crate::dock`), and the pane of another tab: while it is
-    // shown, the Inspector's own content is only hidden, so it keeps its state.
-    #[props(default)] tabs: Option<Element>,
-    #[props(default)] other: Option<Element>,
 ) -> Element {
-    let away = other.is_some();
     let ctx = try_use_context::<Context>();
     // A plugin was switched: its blocks come and go, so draw the note again.
     let _ = try_use_context::<Rev>().map(|r| (r.0)());
@@ -133,17 +128,15 @@ pub fn Inspector(
                     onpointerleave: end,
                 }
             }
-            {tabs}
-            {other}
             div {
-                class: if away { "hidden" } else { "flex min-w-0 items-baseline gap-2 border-b border-[var(--border-c)] px-3 py-2.5" },
+                class: "flex min-w-0 items-baseline gap-2 border-b border-[var(--border-c)] px-3 py-2.5",
                 "data-role": "inspector-head",
                 h2 { class: "shrink-0 font-semibold", {t("inspector.activity")} }
                 span { class: "truncate font-mono text-xs text-[var(--text-muted)]", title: "{workflow}",
                     {workflow.as_str()}
                 }
             }
-            div { class: if away { "hidden" } else { "min-h-0 flex-1 overflow-y-auto" },
+            div { class: "min-h-0 flex-1 overflow-y-auto",
                 match block {
                     Some(b) => rsx! {
                         {heading(&b)}

@@ -140,3 +140,15 @@ Mỗi câu đã có đề xuất; trả lời "đồng ý" là lấy đề xuấ
 - **Q4. Phím tắt.** Mẫu ghi `Ctrl + P` cho "Workspace files" ở màn Start, mà màn Start ngoài phạm vi. Đề xuất: đợt này không thêm phím tắt mở khung, chỉ có nút trên thanh tiêu đề.
 - **Q5. Chữ huy hiệu màu trắng trên nền cam `#d97706` và xanh lá `#16a34a`** có độ tương phản thấp hơn mức 4,5:1 cho chữ nhỏ. Đề xuất: vẫn theo đúng mẫu, vì huy hiệu chỉ để trang trí (`aria-hidden`), tên file bên cạnh mới là chữ để đọc.
 - **Q6. Độ rộng 360 px** Cột Hoạt động module mặc định cũng 360 px và kéo đổi được (`Settings.inspector_width`). Đề xuất: khung Files cố định 360 px.
+
+## Bổ sung ngày 15/12/2026 (PO yêu cầu trong chat sau khi xem mẫu)
+
+PO chốt: **chia đôi xếp dọc** (cây trên, file dưới), thay cho "cây bên trái, nội dung bên phải" ở điều 17. PO yêu cầu thêm hai việc trước đây nằm ở "Ngoài phạm vi":
+
+39. **Phóng to.** Cạnh nút `+` có nút Phóng to. Bấm thì khung Files chiếm trọn vùng nội dung, tới sát thanh điều hướng bên trái; thanh tiêu đề và thanh điều hướng vẫn thấy. Bấm lần nữa (Thu nhỏ) thì khung về độ rộng trước đó. Trang bị che không mất trạng thái.
+40. **Kéo đổi độ rộng.** Mép trái của khung có thanh kéo. Kéo được từ 280 px tới sát thanh điều hướng bên trái. Thanh kéo dùng được bằng bàn phím (mũi tên trái, phải). Đang phóng to thì không có thanh kéo.
+41. App nhớ độ rộng và trạng thái phóng to cùng chỗ với các trạng thái khác của khung (điều 33). Điều 3 đổi thành: rộng **mặc định** 360 px.
+
+Tiêu chí thêm:
+- N14. Bấm Phóng to: vùng nội dung ẩn, khung rộng tới thanh điều hướng. Bấm Thu nhỏ: về như cũ.
+- N15. Kéo mép trái: khung rộng ra, hẹp lại; không hẹp hơn 280 px; tắt mở lại app thì độ rộng còn nguyên.
