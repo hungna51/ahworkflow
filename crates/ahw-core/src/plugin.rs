@@ -76,6 +76,17 @@ pub(crate) fn run_process_with(
     input: &RunInput,
     settings: &ProcessEnv,
 ) -> Result<Map<String, Value>, String> {
+    run_process_keys(input, settings, &[])
+}
+
+/// [`run_process_with`] for a plugin block that declares config: the values of `keys`
+/// go to the child as `config`, beside `job` and `inputs` (G7 item 37). No key
+/// declared: the request is what it always was.
+fn run_process_keys(
+    input: &RunInput,
+    settings: &ProcessEnv,
+    keys: &[String],
+) -> Result<Map<String, Value>, String> {
     let command: Vec<&str> = match input.config.get("command") {
         Some(Value::String(s)) => vec![s.as_str()],
         Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
@@ -107,7 +118,15 @@ pub(crate) fn run_process_with(
         .map_err(|_| format!("bad `timeout_s` {timeout_s}"))?;
 
     let started = Instant::now();
-    let request = json!({ "job": input.job, "inputs": input.inputs }).to_string();
+    let mut request = json!({ "job": input.job, "inputs": input.inputs });
+    if !keys.is_empty() {
+        let config: Map<String, Value> = keys
+            .iter()
+            .filter_map(|k| Some((k.clone(), input.config.get(k)?.clone())))
+            .collect();
+        request["config"] = Value::Object(config);
+    }
+    let request = request.to_string();
     let (status, stdout, stderr) =
         run_child(program, args, envs, input.workspace, request, timeout)?;
     let hide = |text: String| {
@@ -435,12 +454,57 @@ pub struct PluginInfo {
     pub tabs: Vec<TabDecl>,
     /// Every program the plugin can run, as declared (before a relative one is looked up).
     pub commands: Vec<PluginCommand>,
+    /// `[listen].command` as declared: the program kept running while a workflow that
+    /// uses the plugin runs (G7).
+    pub listen: Option<Vec<String>>,
 }
+
+/// What a plugin declares about one of its block types beyond the type itself (G7).
+/// Kept beside the `BlockType`, under `plugin.block:<kind>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginBlock {
+    /// The plugin's folder name.
+    pub plugin: String,
+    /// The plugin's listener makes this block's jobs.
+    pub source: bool,
+    /// A job waits here until the plugin's listener resumes it.
+    pub wait: bool,
+    /// The `config` keys the plugin declared, sorted.
+    pub keys: Vec<String>,
+}
+
+/// A plugin's `[listen]`: the command to keep running, resolved.
+pub struct Listen {
+    pub command: Vec<String>,
+    /// The plugin folder, the listener's working directory.
+    pub dir: PathBuf,
+}
+
+/// What a listening plugin declared about its block type `kind`; `None` for a built-in type
+/// and for a block of a plugin without `[listen]`.
+pub fn block_meta(ctx: &Context, kind: &str) -> Option<Arc<PluginBlock>> {
+    ctx.service(&format!("plugin.block:{kind}"))
+}
+
+/// The `[listen]` of the enabled plugin `id`, if it has one.
+pub fn listen_of(ctx: &Context, id: &str) -> Option<Arc<Listen>> {
+    ctx.service(&format!("plugin.listen:{id}"))
+}
+
+/// Config keys a plugin may not declare: the engine and the block runner own them.
+const RESERVED_CONFIG: [&str; 6] = [
+    "command",
+    "timeout_s",
+    "env",
+    "retry",
+    "concurrency",
+    "max_in_flight",
+];
 
 /// One `command` of a `[[block]]`, `[[tool]]` or `[[tab]]`, so an install can show what will run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginCommand {
-    /// `block`, `tool` or `tab`.
+    /// `block`, `tool`, `tab` or `listen`.
     pub of: &'static str,
     /// The block kind, tool name or tab name.
     pub name: String,
@@ -519,14 +583,31 @@ struct Manifest {
     /// Tools an `ai` block may call (G4).
     #[serde(default)]
     tool: Vec<ToolDef>,
+    /// The program kept running while a workflow that uses the plugin runs (G7).
+    listen: Option<ListenDecl>,
+}
+
+#[derive(Deserialize)]
+struct ListenDecl {
+    command: Vec<String>,
 }
 
 #[derive(Deserialize)]
 struct BlockDecl {
     kind: String,
     /// Program and arguments; a relative program is looked up in the plugin
-    /// folder first, then on `PATH`.
+    /// folder first, then on `PATH`. A `source` or `wait` block has none.
+    #[serde(default)]
     command: Vec<String>,
+    /// The plugin's listener makes this block's jobs; it has no input port.
+    #[serde(default)]
+    source: bool,
+    /// A job waits here until the plugin's listener resumes it.
+    #[serde(default)]
+    wait: bool,
+    /// Config keys with their defaults (text, number or switch): one Inspector control each.
+    #[serde(default)]
+    config: Map<String, Value>,
     #[serde(default)]
     inputs: Vec<PortDecl>,
     #[serde(default)]
@@ -624,7 +705,15 @@ pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError
     let commands = manifest
         .block
         .iter()
+        // A source or wait block runs no command of its own.
+        .filter(|b| !b.command.is_empty())
         .map(|b| command("block", &b.kind, &b.command))
+        .chain(
+            manifest
+                .listen
+                .iter()
+                .map(|l| command("listen", "", &l.command)),
+        )
         .chain(
             manifest
                 .tool
@@ -652,6 +741,7 @@ pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError
         settings: manifest.setting,
         tabs: manifest.tab,
         commands,
+        listen: manifest.listen.as_ref().map(|l| l.command.clone()),
     };
     // Settings are read on each run, so a saved value counts without a reload (plan §3).
     let settings = (!info.settings.is_empty()).then(|| {
@@ -673,6 +763,16 @@ pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError
         }
     };
     let mut regs = Vec::new();
+    let listens = manifest.listen.is_some();
+    if let Some(l) = manifest.listen {
+        let mut command = l.command;
+        local(&mut command);
+        let listen = Listen {
+            command,
+            dir: plugin_dir.to_owned(),
+        };
+        regs.push(ctx.provide(&format!("plugin.listen:{}", info.id), listen));
+    }
     for mut def in manifest.tool {
         local(&mut def.command);
         let name = def.name.clone();
@@ -688,33 +788,61 @@ pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError
             let mut command = b.command;
             local(&mut command);
             let mut config = Map::new();
-            config.insert("command".to_owned(), json!(command));
-            let timeout = b.timeout_s.unwrap_or(DEFAULT_TIMEOUT_S as f64);
-            config.insert("timeout_s".to_owned(), json!(timeout));
-            // Only when declared: the type's config keys are its form fields (V3-01),
-            // and a block may still set `env` by hand in its own config.
-            if !b.env.is_empty() {
-                config.insert("env".to_owned(), Value::Object(b.env));
+            // A source or wait block runs no command, so it has none of the runner's keys.
+            if !b.source && !b.wait {
+                config.insert("command".to_owned(), json!(command));
+                let timeout = b.timeout_s.unwrap_or(DEFAULT_TIMEOUT_S as f64);
+                config.insert("timeout_s".to_owned(), json!(timeout));
+                // Only when declared: the type's config keys are its form fields (V3-01),
+                // and a block may still set `env` by hand in its own config.
+                if !b.env.is_empty() {
+                    config.insert("env".to_owned(), Value::Object(b.env));
+                }
             }
-            registry::register(
+            let mut keys: Vec<String> = b.config.keys().cloned().collect();
+            keys.sort_unstable();
+            config.extend(b.config);
+            let meta = PluginBlock {
+                plugin: info.id.clone(),
+                source: b.source,
+                wait: b.wait,
+                keys: keys.clone(),
+            };
+            // Only a listening plugin's blocks carry meta: the engine asks for it to find the
+            // listener to start. A plugin without `[listen]` registers what it always did.
+            let meta = listens.then(|| ctx.provide(&format!("plugin.block:{}", b.kind), meta));
+            let env = settings.clone();
+            let run: registry::Runner = if b.source {
+                // The listener puts the job's values in; they go out as they are.
+                Arc::new(|input: &RunInput| Ok(input.inputs.clone()))
+            } else if b.wait {
+                Arc::new(|_: &RunInput| {
+                    Err("a wait block runs nothing: its plugin resumes the job".to_owned())
+                })
+            } else {
+                Arc::new(move |input: &RunInput| {
+                    let settings = match &env {
+                        Some(env) => env.resolve()?,
+                        None => ProcessEnv::default(),
+                    };
+                    run_process_keys(input, &settings, &keys)
+                })
+            };
+            let ty = registry::register(
                 ctx,
                 BlockType {
                     kind: b.kind,
                     inputs: ports(b.inputs),
                     outputs: ports(b.outputs),
                     config,
-                    run: match settings.clone() {
-                        Some(env) => Arc::new(move |input: &RunInput| {
-                            run_process_with(input, &env.resolve()?)
-                        }),
-                        None => Arc::new(run_process),
-                    },
+                    run,
                 },
             )
-            .map_err(PluginError::from)
+            .map_err(PluginError::from)?;
+            Ok::<_, PluginError>(std::iter::once(ty).chain(meta))
         })
         .collect();
-    regs.extend(blocks?);
+    regs.extend(blocks?.into_iter().flatten());
     Ok(Loaded { regs, info })
 }
 
@@ -732,6 +860,35 @@ fn check_declared(m: &Manifest, path: &Path) -> Result<(), PluginError> {
             return Err(bad(format!(
                 "setting `{}` is a choice with no `choices`",
                 s.key
+            )));
+        }
+    }
+    if m.listen.as_ref().is_some_and(|l| l.command.is_empty()) {
+        return Err(bad("`listen` has an empty `command`".to_owned()));
+    }
+    for b in &m.block {
+        let kind = &b.kind;
+        if b.source && b.wait {
+            return Err(bad(format!("block `{kind}` is both `source` and `wait`")));
+        }
+        if (b.source || b.wait) && m.listen.is_none() {
+            return Err(bad(format!(
+                "block `{kind}` is `source` or `wait` but the plugin has no `[listen]`"
+            )));
+        }
+        if b.source && !b.inputs.is_empty() {
+            return Err(bad(format!("source block `{kind}` has an input port")));
+        }
+        if !b.source && !b.wait && b.command.is_empty() {
+            return Err(bad(format!("block `{kind}` has no `command`")));
+        }
+        if let Some(key) = b
+            .config
+            .keys()
+            .find(|k| RESERVED_CONFIG.contains(&k.as_str()))
+        {
+            return Err(bad(format!(
+                "block `{kind}` declares the reserved config key `{key}`"
             )));
         }
     }
