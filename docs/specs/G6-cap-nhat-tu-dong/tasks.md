@@ -1,6 +1,6 @@
 # Tasks G6 (bước 5, AI tự làm; bước 6 ở cuối)
 
-Mỗi việc một nhánh, một PR vào `staging`; mỗi việc thành một GitHub issue theo `docs/agents/issue-tracker.md` (chưa tạo, chờ PO cho phép). Mã tiêu chí `A..` ở `spec.md`. Test viết ở bước 7 trước khi làm T2 trở đi; không sửa test khóa. Việc do người làm (PO) ghi riêng ở "Việc của PO".
+Mỗi việc một nhánh, một PR; mỗi việc thành một GitHub issue theo `docs/agents/issue-tracker.md` (chưa tạo, chờ PO cho phép). Mã tiêu chí `A..` ở `spec.md`. Test viết ở bước 7 trước khi làm T2 trở đi; không sửa test khóa. Việc do người làm (PO) ghi riêng ở "Việc của PO".
 
 ## Nền
 - **T0.** Spike S1 đến S4 của `plan.md` mục 5. Kết quả ghi vào `spikes.md` cạnh file này (lệnh `dx bundle` chính xác, cờ cài im lặng, cách mở lại app, cách ký minisign, S4 có nâng được cam kết "bản cũ còn nguyên" không). Không merge code vào `main`. Chặn: T5, T7. Nếu S1 hoặc S2 không đạt: dừng, hỏi lại PO (đổi Q2).
@@ -21,6 +21,10 @@ Mỗi việc một nhánh, một PR vào `staging`; mỗi việc thành một Gi
 ## Hoàn thiện
 - **T8.** (A9) CSS (`node tools/app-css/build.mjs`), tên truy cập và thứ tự Tab cho mục "Cập nhật", hai theme, 1000 x 640 và 375 x 700, ảnh chụp app thật vào `converge.md`. `cargo fmt`, `clippy`, `test` xanh. Sau T5.
 - **T9.** (A8) Phát hành thử `v0.1.0` rồi `v0.1.1` bằng quy trình thật, cập nhật app thật từ `0.1.0` lên `0.1.1` trên Windows 11, ghi kết quả vào `converge.md`. Sau T7, T8 và "Việc của PO" mục c.
+
+## GitHub issue (đã tạo 2026-12-15)
+
+T0 #390, T1 #391, T2 #392, T3 #394, T4 #395, T5 #396, T6 #393, T7 #397, T8 #398, T9 #399. Mỗi issue ghi nhánh nền `test/g6-red-tests` (có test khóa và khung hàm).
 
 ## Việc của PO (người làm, AI không làm thay)
 - a. Sinh cặp khóa minisign theo hướng dẫn trong `spikes.md`; cất bản sao lưu khóa riêng ngoài GitHub (Q4).
