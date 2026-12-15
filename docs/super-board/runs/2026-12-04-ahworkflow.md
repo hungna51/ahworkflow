@@ -162,3 +162,21 @@
 | 338 | build → qa → review | bounced | Ready | PR #372 (G5d2 M9) review vòng 1: R1 `ahw assistant chats` lộ tiền tố khóa vì cắt 60 ký tự trước khi che, R2 một `draft.json` hỏng làm dừng cả danh sách, R3 thiếu test AD-38; loop:rebuild-1 |
 | 338 | build → qa → review | merged | Done | PR #372 gộp 0ecf36f qua cổng merge sau vòng sửa 1; cả 3 phát hiện đã sửa |
 | 374 | build → qa → review | merged | Done | bug bảng Nhật ký thao tác hẹp ở 1000 px; PR #375 (+64/−11) gộp 7ffd794 qua cổng merge; CI lần đầu đỏ do test chập chờn `qa_lowering_concurrency_applies_to_new_takes`, chạy lại xanh; 2 phát hiện không chặn (R1 Verification miss, R2 Gap) |
+| 275 | máy 2 | merged | Done | PR #284 (G5a T1 múi giờ và định dạng ngày) gộp a0eda4c vào staging, 248 dòng đổi; ghi từ hồ sơ PR, không có báo cáo từng lane |
+| 277 | máy 2 | merged | Done | PR #286 (G5a T7 lưu giữ và dọn dữ liệu) gộp 4905d47 vào staging, 739 dòng đổi; ghi từ hồ sơ PR, không có báo cáo từng lane |
+| 278 | máy 2 | merged | Done | PR #318 (G5a T2 trang Ngôn ngữ và định dạng) gộp 0c2fefa vào staging, 377 dòng đổi; ghi từ hồ sơ PR, không có báo cáo từng lane |
+| 282 | máy 2 | merged | Done | PR #340 (G5a T8 trang Lưu trữ và lưu giữ; nhãn trang đổi ở PR #341 (82d4bbc)) gộp f059222 vào staging, 575 dòng đổi; ghi từ hồ sơ PR, không có báo cáo từng lane |
+| 288 | máy 2 | merged | Done | PR #311 (G5b P1 manifest mở rộng) gộp 3e00662 vào staging, 365 dòng đổi; ghi từ hồ sơ PR, không có báo cáo từng lane |
+| 289 | máy 2 | merged | Done | PR #313 (G5b P2 PluginManager) gộp ad8756f vào staging, 433 dòng đổi; ghi từ hồ sơ PR, không có báo cáo từng lane |
+| 290 | máy 2 | merged | Done | PR #316 (G5b P3 cài từ thư mục và zip, gỡ) gộp 403b05b vào staging, 818 dòng đổi; ghi từ hồ sơ PR, không có báo cáo từng lane |
+| 291 | máy 2 | merged | Done | PR #315 (G5b P5 chạy tab plugin) gộp e9ade3a vào staging, 438 dòng đổi; ghi từ hồ sơ PR, không có báo cáo từng lane |
+| 296 | máy 2 | merged | Done | PR #312 (G5c F1 files.rs danh sách thư mục an toàn) gộp 71949e1 vào staging, 325 dòng đổi; ghi từ hồ sơ PR, không có báo cáo từng lane |
+| 297 | máy 2 | merged | Done | PR #314 (G5c F2 xem nhanh file) gộp 5f382b1 vào staging, 468 dòng đổi; ghi từ hồ sơ PR, không có báo cáo từng lane |
+| 302 | máy 2 | merged | Done | PR #319 (G5d1 D1 nền Trợ lý) gộp 81f989c vào staging, 840 dòng đổi; ghi từ hồ sơ PR, không có báo cáo từng lane |
+| 303 | máy 2 | merged | Done | PR #325 (G5d1 D2 bảng công cụ và mức quyền) gộp 79aa7d8 vào staging, 1102 dòng đổi; ghi từ hồ sơ PR, không có báo cáo từng lane |
+| 304 | máy 2 | merged | Done | PR #327 (G5d1 D3 vòng tác nhân) gộp 27dbbdc vào staging, 832 dòng đổi; ghi từ hồ sơ PR, không có báo cáo từng lane |
+| 305 | máy 2 | merged | Done | PR #328 (G5d1 D4 xác nhận trước khi làm) gộp abbf541 vào staging, 642 dòng đổi; ghi từ hồ sơ PR, không có báo cáo từng lane |
+| 307 | máy 2 | merged | Done | PR #359 (G5d1 D6 công cụ plugin) gộp 3719890 vào staging, 302 dòng đổi; ghi từ hồ sơ PR, không có báo cáo từng lane |
+| 308 | máy 2 | merged | Done | PR #357 (G5d1 D8 trang Trợ lý AI trong Cài đặt) gộp f68a451 vào staging, 546 dòng đổi; ghi từ hồ sơ PR, không có báo cáo từng lane |
+| 309 | máy 2 | merged | Done | PR #355 (G5d1 D7 bong bóng nổi và hộp chat) gộp 308b41b vào staging, 1671 dòng đổi (vượt cap 1500 dòng); ghi từ hồ sơ PR, không có báo cáo từng lane |
+| 310 | máy 2 | merged | Done | PR #361 (G5d1 D9 ahw assistant, chi phí chat, soát truy cập) gộp 54e227e vào staging, 380 dòng đổi; ghi từ hồ sơ PR, không có báo cáo từng lane |
