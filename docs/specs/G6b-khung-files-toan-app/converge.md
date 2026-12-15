@@ -19,10 +19,12 @@ Ngày 15/12/2026, nhánh `feat/g6b-giao-dien`. App thật: bản debug, hồ sơ
 | N11 | Đạt | Test U10 |
 | N12 | Đạt | Test M17, FL-03 |
 | N13 | Đạt | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `node tools/app-css/build.mjs --check` |
+| N14 | Đạt | `g6b-dark-1400-phong-to.png`: bấm Phóng to, vùng nội dung ẩn, khung rộng tới thanh điều hướng; bấm Thu nhỏ thì về như cũ. Test U16, U17 |
+| N15 | **Chưa kiểm trên app** | Chưa kéo mép bằng chuột trên app thật. Có test M20 (giới hạn 280 px, lưu và đọc lại) và U17 (phép tính độ rộng khi kéo) |
 
 ## Chỗ làm khác spec
 
-1. **Chia đôi xếp dọc, không xếp ngang** (điều 17). Khung rộng cố định 360 px; chia trái phải thì mỗi bên còn 180 px, không đọc được đường dẫn hay nội dung file. Code xếp cây ở trên, nội dung ở dưới ở mọi cỡ cửa sổ. Cần PO xem ảnh và chốt.
+1. **Chia đôi xếp dọc, không xếp ngang** (điều 17). **PO đã chốt xếp dọc trong chat ngày 15/12/2026 sau khi xem mẫu; ghi ở mục Bổ sung của spec.** Khung rộng cố định 360 px; chia trái phải thì mỗi bên còn 180 px, không đọc được đường dẫn hay nội dung file. Code xếp cây ở trên, nội dung ở dưới ở mọi cỡ cửa sổ.
 2. **Nút Chia đôi nằm trên hàng tab**, cạnh nút `+`, không nằm trên thanh của tab Files (điều 15). Lý do: chia đôi áp dụng cho cả tab file, mà thanh của tab file không có chỗ đó. Mẫu cũng để nút này ở hàng trên.
 3. **Thứ tự Tab** trong khung: hàng tab, `+`, Chia đôi, ô chọn gốc, Làm mới, cây, phần xem file. `tests.md` ghi ô chọn gốc trước Chia đôi; test FL-19 trong `a11y.rs` theo thứ tự thật.
 4. **Tên plugin trong ô chọn gốc là mã plugin**, chưa phải tên hiển thị (điều 24).
@@ -36,7 +38,9 @@ Ngày 15/12/2026, nhánh `feat/g6b-giao-dien`. App thật: bản debug, hồ sơ
 
 ## Nợ, chưa có thẻ
 
-- Kiểm tay N6, N8, N9.
+- Kiểm tay N6, N8, N9, N15.
+- Khi kéo mép với thanh điều hướng đang mở rộng, 168 px cuối của cú kéo không có tác dụng (giới hạn tính theo thanh đã thu gọn).
+- Bản debug không hiện cửa sổ khi một bản `ahw-app` debug khác đang chạy; đặt `WEBVIEW2_USER_DATA_FOLDER` riêng thì hiện. Chưa tìm nguyên nhân gốc.
 - Mũi tên đổi tab, Esc và bấm ra ngoài để đóng danh sách mở nhanh: có test cho phần tính toán (U5) và có dùng lại `close_on_escape`, chưa bấm thử trên app thật.
 - Đọc thư mục vẫn đồng bộ: gốc tự thêm trên ổ mạng chậm có thể làm đứng giao diện. Chưa thử.
 - So sánh đường dẫn gốc theo đúng chữ đã ghi: `D:\a` và `d:\A` là hai gốc.
