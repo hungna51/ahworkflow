@@ -376,7 +376,7 @@ fn chat_flow(
 /// `ahw assistant chats`: `id  name  state  N thay đổi  time`, newest first. Reads only.
 fn list_chats(all: bool) -> Result<(), String> {
     use ahw_core::assistant::Redactor;
-    use ahw_core::assistant::session::Sessions;
+    use ahw_core::assistant::session::{SessionEvent, Sessions};
 
     let data = data_dir();
     let chats = Sessions::new(&data).list().map_err(|e| e.to_string())?;
@@ -391,11 +391,24 @@ fn list_chats(all: bool) -> Result<(), String> {
     let shown = if all { chats.len() } else { CHATS_SHOWN };
     for c in chats.iter().take(shown) {
         let log = sessions.open(&c.id).map_err(|e| e.to_string())?;
-        let cut = ahw_core::assistant::pool::mid_turn(&log.events().map_err(|e| e.to_string())?);
+        let events = log.events().map_err(|e| e.to_string())?;
+        let cut = ahw_core::assistant::pool::mid_turn(&events);
+        // Mask before the 60-character cut, as the app's `name_of`: a key across the cut leaves no prefix.
+        let first = events.into_iter().find_map(|l| match l.event {
+            SessionEvent::User { text } => Some(redactor.redact(&text).chars().take(60).collect()),
+            _ => None,
+        });
         let name = chat_name(&data, &c.id)
-            .or_else(|| Some(c.title.clone()).filter(|t| !t.is_empty()))
+            .or_else(|| first.filter(|t: &String| !t.is_empty()))
             .unwrap_or_else(|| c.id.clone());
-        let drafts = chat_flow(Context::new(), log.dir(), &c.id, &name)?.pending();
+        // A read-only list: one damaged draft is reported and the rest still print.
+        let drafts = match chat_flow(Context::new(), log.dir(), &c.id, &name) {
+            Ok(flow) => flow.pending(),
+            Err(e) => {
+                eprintln!("{}: {e}", c.id);
+                continue;
+            }
+        };
         let changes: usize = drafts.iter().map(|d| d.1).sum();
         let state = match (cut, drafts.is_empty()) {
             (true, _) => "dở lượt",
