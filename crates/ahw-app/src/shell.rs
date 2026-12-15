@@ -120,6 +120,19 @@ pub struct PluginNav {
     pub title: String,
 }
 
+/// The narrowest the Files dock gets, and one step of its edge on the keyboard.
+const FILES_MIN: u32 = crate::files_model::MIN_WIDTH;
+const FILES_STEP: u32 = 16;
+
+/// The dock's width while its left edge is dragged from `x0` (where it was `w0` wide) to `x`. The
+/// dock is at the right of the window, so moving left widens it, up to the folded left bar.
+// shortcut: the limit is the folded bar (56 px); with the bar unfolded the last 168 px of a drag do nothing.
+fn dragged_width(x0: f64, w0: u32, x: f64) -> u32 {
+    let window = x0 + f64::from(w0);
+    let widest = (window - 56.0).max(f64::from(FILES_MIN));
+    (window - x).clamp(f64::from(FILES_MIN), widest).round() as u32
+}
+
 #[component]
 pub fn Shell(
     theme: Theme,
@@ -158,8 +171,20 @@ pub fn Shell(
     files: Option<Element>,
     #[props(default)] files_open: bool,
     on_files: Option<EventHandler<()>>,
+    /// Width in px of the dock while it is not maximised.
+    #[props(default = 360)]
+    files_width: u32,
+    /// The dock covers the page, up to the left bar (G6b điều 39).
+    #[props(default)]
+    files_max: bool,
+    on_files_width: Option<EventHandler<u32>>,
     children: Element,
 ) -> Element {
+    // The dock's edge (G6b điều 40): dragged like the Inspector's.
+    let mut dock_width = use_signal(|| files_width.max(FILES_MIN));
+    // Pointer x and width at the start of a drag.
+    let mut dock_drag = use_signal(|| None::<(f64, u32)>);
+    let dock_w = dock_width();
     let on_settings = view == View::Settings;
     let on_plugin = view == View::Plugin;
     let go = move |to: View| {
@@ -369,7 +394,7 @@ pub fn Shell(
                 }
                 main {
                     // Under 640 px an open dock takes the room of the page.
-                    class: if files_open { "hidden min-h-0 min-w-0 flex-1 flex-col sm:flex" } else { "flex min-h-0 min-w-0 flex-1 flex-col" },
+                    class: if files_open && files_max { "hidden" } else if files_open { "hidden min-h-0 min-w-0 flex-1 flex-col sm:flex" } else { "flex min-h-0 min-w-0 flex-1 flex-col" },
                     "data-role": "workspace",
                     if on_settings {
                         {settings}
@@ -386,8 +411,57 @@ pub fn Shell(
                 }
                 if files_open {
                     aside {
-                        class: "flex min-h-0 min-w-0 flex-1 flex-col border-l border-[var(--border-c)] bg-[var(--surface)] text-sm sm:w-[360px] sm:flex-none",
+                        // Maximised it takes the whole page; else its width, giving way when the window is small.
+                        class: if files_max { "relative flex min-h-0 min-w-0 flex-1 flex-col border-l border-[var(--border-c)] bg-[var(--surface)] text-sm" } else { "relative flex min-h-0 min-w-0 flex-1 flex-col border-l border-[var(--border-c)] bg-[var(--surface)] text-sm sm:w-[var(--files-w)] sm:flex-initial" },
+                        style: "--files-w:{dock_w}px",
                         "data-role": "files-aside",
+                        if !files_max {
+                            div {
+                                class: "absolute inset-y-0 left-0 z-10 hidden w-1.5 cursor-col-resize hover:bg-[var(--accent-c)] sm:block",
+                                style: "touch-action:none",
+                                role: "separator",
+                                tabindex: "0",
+                                "aria-orientation": "vertical",
+                                "aria-label": t("files.resize"),
+                                "aria-valuemin": "{FILES_MIN}",
+                                "aria-valuenow": "{dock_w}",
+                                "data-role": "files-resizer",
+                                onpointerdown: move |e: PointerEvent| dock_drag.set(Some((e.client_coordinates().x, dock_width()))),
+                                onkeydown: move |e: KeyboardEvent| {
+                                    let next = match e.key() {
+                                        Key::ArrowLeft => dock_width() + FILES_STEP,
+                                        Key::ArrowRight => dock_width().saturating_sub(FILES_STEP).max(FILES_MIN),
+                                        _ => return,
+                                    };
+                                    dock_width.set(next);
+                                    if let Some(h) = on_files_width {
+                                        h.call(next);
+                                    }
+                                },
+                            }
+                            // While dragging, this covers the page so the pointer cannot leave the drag.
+                            if dock_drag().is_some() {
+                                div {
+                                    class: "fixed inset-0 z-50 cursor-col-resize",
+                                    "data-role": "files-drag",
+                                    onpointermove: move |e: PointerEvent| {
+                                        if let Some((x0, w0)) = dock_drag() {
+                                            dock_width.set(dragged_width(x0, w0, e.client_coordinates().x));
+                                        }
+                                    },
+                                    onpointerup: move |_| {
+                                        if dock_drag.take().is_some() && let Some(h) = on_files_width {
+                                            h.call(dock_width());
+                                        }
+                                    },
+                                    onpointerleave: move |_| {
+                                        if dock_drag.take().is_some() && let Some(h) = on_files_width {
+                                            h.call(dock_width());
+                                        }
+                                    },
+                                }
+                            }
+                        }
                         {files}
                     }
                 }
@@ -964,16 +1038,79 @@ mod tests {
         );
         let dock = tag(&open, "files-aside");
         assert!(
-            has_class(dock, "flex-1") && has_class(dock, "sm:w-[360px]"),
+            has_class(dock, "flex-1") && has_class(dock, "sm:w-[var(--files-w)]"),
             "{dock}"
         );
         // Under 640 px it takes what the left bar leaves; from 640 px it is 360 px wide.
-        assert!(has_class(dock, "min-w-0") && has_class(dock, "sm:flex-none"));
+        assert!(
+            has_class(dock, "min-w-0")
+                && has_class(dock, "sm:flex-initial")
+                && dock.contains("--files-w:360px")
+        );
         let closed = with_dock(View::Workflow, false);
         let page = tag(&closed, "workspace");
         assert!(
             !has_class(page, "hidden") && has_class(page, "flex"),
             "{page}"
+        );
+    }
+
+    #[test]
+    fn g6b_u17_max_gives_the_dock_the_whole_page_and_the_edge_resizes() {
+        let page = |files_max: bool| {
+            dioxus_ssr::render_element(rsx! {
+                Shell { theme: Theme::Dark, files_open: true, files_max, files_width: 500,
+                    files: rsx! { div { "data-role": "dock-stub" } },
+                    div { "data-role": "canvas-stub" }
+                }
+            })
+        };
+        let h = page(false);
+        let edge = tag(&h, "files-resizer");
+        assert!(
+            edge.contains("role=\"separator\"") && edge.contains("tabindex=\"0\""),
+            "{edge}"
+        );
+        assert!(
+            edge.contains("aria-label=\"Đổi độ rộng khung Files\""),
+            "{edge}"
+        );
+        assert!(edge.contains("aria-valuenow=\"500\"") && edge.contains("aria-valuemin=\"280\""));
+        assert!(tag(&h, "files-aside").contains("--files-w:500px"));
+        assert!(
+            h.contains("data-role=\"nav-workflow\""),
+            "the left bar stays"
+        );
+
+        let h = page(true);
+        let main = tag(&h, "workspace");
+        assert!(
+            has_class(main, "hidden") && !has_class(main, "sm:flex"),
+            "{main}"
+        );
+        let dock = tag(&h, "files-aside");
+        assert!(
+            has_class(dock, "flex-1") && !has_class(dock, "sm:w-[var(--files-w)]"),
+            "{dock}"
+        );
+        assert!(
+            !h.contains("files-resizer"),
+            "no edge to drag while maximised"
+        );
+        assert!(h.contains("data-role=\"title-bar\"") && h.contains("data-role=\"nav-workflow\""));
+        assert!(
+            h.contains("data-role=\"canvas-stub\""),
+            "the page is hidden, not dropped"
+        );
+
+        // A drag: left widens, right narrows, within 280 and the left bar.
+        assert_eq!(dragged_width(1000.0, 400, 900.0), 500);
+        assert_eq!(dragged_width(1000.0, 400, 1100.0), 300);
+        assert_eq!(dragged_width(1000.0, 400, 1390.0), 280);
+        assert_eq!(
+            dragged_width(1000.0, 400, 0.0),
+            1344,
+            "up to the folded left bar"
         );
     }
 }

@@ -33,6 +33,8 @@ fn g6b_s2_every_field_round_trips() {
         roots: vec![PathBuf::from("D:/b")],
         root: Some(PathBuf::from("D:/b")),
         recent: vec![file("D:/a", "old.json")],
+        width: 512,
+        max: true,
     };
     save_files_dock(&path, &s).unwrap();
     assert_eq!(load_files_dock(&path).unwrap(), s);

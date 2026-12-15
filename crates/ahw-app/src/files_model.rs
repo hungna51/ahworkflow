@@ -10,6 +10,9 @@ use ahw_core::settings::{FileRef, FilesDockState, RECENT_FILES};
 use crate::files_dock::{Fs, Model as Tree, plain};
 use crate::tabs::OpenFolder;
 
+/// The narrowest the dock gets when its edge is dragged.
+pub const MIN_WIDTH: u32 = 280;
+
 /// Lines of the quick-open list behind `+`.
 pub const QUICK_OPEN: usize = 8;
 
@@ -63,6 +66,10 @@ pub struct DockModel {
     pub split: bool,
     /// Newest first, at most [`RECENT_FILES`].
     pub recent: Vec<FileRef>,
+    /// Width in px while not maximised, never under [`MIN_WIDTH`].
+    pub width: u32,
+    /// The dock covers the page, up to the left bar.
+    pub maxed: bool,
 }
 
 fn on_disk(file: &FileRef) -> bool {
@@ -110,6 +117,8 @@ impl DockModel {
             active,
             split: state.split,
             recent,
+            width: state.width.max(MIN_WIDTH),
+            maxed: state.max,
         }
     }
 
@@ -123,6 +132,8 @@ impl DockModel {
             roots: self.users.clone(),
             root: (self.chosen == RootSort::User).then(|| self.root_path().to_owned()),
             recent: self.recent.clone(),
+            width: self.width,
+            max: self.maxed,
         }
     }
 
@@ -159,6 +170,11 @@ impl DockModel {
 
     pub fn root_path(&self) -> &Path {
         self.tree.root_path()
+    }
+
+    /// The width after a drag of the edge.
+    pub fn set_width(&mut self, px: u32) {
+        self.width = px.max(MIN_WIDTH);
     }
 
     pub fn chosen(&self) -> RootSort {
@@ -869,6 +885,27 @@ mod tests {
         want.push(dock_file);
         want.sort();
         assert_eq!(listed(&data), want, "the one new file is files-dock.json");
+    }
+
+    #[test]
+    fn g6b_m20_width_is_kept_at_280_or_more_and_saved_with_max() {
+        let (_d, mut m) = fresh();
+        assert_eq!((m.width, m.maxed), (360, false), "as a first run has it");
+        m.set_width(100);
+        assert_eq!(m.width, MIN_WIDTH);
+        m.set_width(900);
+        m.maxed = true;
+        let saved = m.to_state();
+        assert_eq!((saved.width, saved.max), (900, true));
+        let again = DockModel::new(m.root_path().to_owned(), saved, &RealFs);
+        assert_eq!((again.width, again.maxed), (900, true));
+        // A file written by hand with a width that is too small.
+        let small = FilesDockState {
+            width: 10,
+            ..FilesDockState::default()
+        };
+        let m = DockModel::new(m.root_path().to_owned(), small, &RealFs);
+        assert_eq!(m.width, MIN_WIDTH);
     }
 
     #[test]

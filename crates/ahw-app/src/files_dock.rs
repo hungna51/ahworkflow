@@ -356,6 +356,8 @@ pub enum Cmd {
     Key(TreeKey),
     /// Opens or closes the quick-open list.
     Plus(bool),
+    /// The dock covers the page, or goes back to its width.
+    Max(bool),
     QuickOpen(FileRef),
 }
 
@@ -400,6 +402,7 @@ pub fn FilesDock() -> Element {
         plus.set(matches!(cmd, Cmd::Plus(true)));
         match cmd {
             Cmd::Plus(_) => {}
+            Cmd::Max(on) => model.write().maxed = on,
             Cmd::PickTab(tab) => model.write().pick_tab(tab),
             Cmd::CloseTab(i) => model.write().close_tab(i),
             Cmd::PickRoot(i) => model.write().pick_root(i, &RealFs),
@@ -479,6 +482,7 @@ pub fn DockView(
     #[props(default)] on: EventHandler<Cmd>,
 ) -> Element {
     let split = model.split;
+    let maxed = model.maxed;
     let active = model.active;
     let count = model.tabs.len();
     let roots = model.roots();
@@ -578,6 +582,22 @@ pub fn DockView(
                     "data-role": "files-plus",
                     onclick: move |_| on.call(Cmd::Plus(!plus_open)),
                     "+"
+                }
+                button {
+                    class: if maxed { "flex h-6 w-6 shrink-0 items-center justify-center rounded bg-[var(--hover-bg)] text-[var(--text)]" } else { ICON_BTN },
+                    r#type: "button",
+                    "aria-pressed": "{maxed}",
+                    "data-role": "files-max",
+                    title: if maxed { t("files.restore") } else { t("files.maximize") },
+                    "aria-label": if maxed { t("files.restore") } else { t("files.maximize") },
+                    onclick: move |_| on.call(Cmd::Max(!maxed)),
+                    svg { class: "h-3.5 w-3.5", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", "aria-hidden": "true",
+                        if maxed {
+                            path { d: "M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" }
+                        } else {
+                            path { d: "M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" }
+                        }
+                    }
                 }
                 button {
                     class: if split { "flex h-6 w-6 shrink-0 items-center justify-center rounded bg-[var(--hover-bg)] text-[var(--text)]" } else { ICON_BTN },
@@ -1685,6 +1705,7 @@ mod tests {
             "files-tab",
             "files-tab-close",
             "files-plus",
+            "files-max",
             "files-split",
             "files-quick-away",
             "files-quick",
@@ -1860,5 +1881,32 @@ mod tests {
         let before = m.clone();
         answer(&mut None, &mut m, &RealFs);
         assert_eq!(m, before);
+    }
+
+    #[test]
+    fn g6b_u16_the_max_button_is_beside_plus_and_says_its_state() {
+        let (_d, mut m) = two_tabs();
+        let h = render_dock(&m);
+        let at = h.find(r#"data-role="files-max""#).unwrap();
+        let tag = &h[h[..at].rfind('<').unwrap()..at + h[at..].find('>').unwrap()];
+        assert!(tag.starts_with("<button"), "{tag}");
+        assert!(
+            tag.contains(r#"aria-pressed="false""#) && tag.contains("Phóng to khung Files"),
+            "{tag}"
+        );
+        // Right after +, before split: no other control between + and it.
+        let plus = h.find(r#"data-role="files-plus""#).unwrap();
+        assert!(plus < at && at < h.find(r#"data-role="files-split""#).unwrap());
+        assert_eq!(h[plus..at].matches("<button").count(), 1);
+        m.maxed = true;
+        let h = render_dock(&m);
+        let max = after(&h, "files-max");
+        let max = &h[h[..h.len() - max.len()].rfind('<').unwrap()..];
+        let tag = &max[..max.find('>').unwrap()];
+        assert!(
+            tag.contains(r#"aria-pressed="true""#) && tag.contains("Thu nhỏ khung Files"),
+            "{tag}"
+        );
+        crate::a11y::assert_controls_named(&h);
     }
 }

@@ -218,7 +218,7 @@ pub const RECENT_FILES: usize = 20;
 
 /// What the app-wide Files dock remembers (G6b), in `files-dock.json` of the data folder. Its own
 /// file, so a broken one never takes `settings.json` with it.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FilesDockState {
     pub open: bool,
@@ -234,6 +234,28 @@ pub struct FilesDockState {
     pub root: Option<PathBuf>,
     /// Files opened lately, newest first, at most [`RECENT_FILES`].
     pub recent: Vec<FileRef>,
+    /// Width in px while the dock is not maximised; the app keeps it within its own limits.
+    pub width: u32,
+    /// The dock covers the page, up to the left bar.
+    pub max: bool,
+}
+
+pub const DEFAULT_FILES_WIDTH: u32 = 360;
+
+impl Default for FilesDockState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            tabs: Vec::new(),
+            active: None,
+            split: false,
+            roots: Vec::new(),
+            root: None,
+            recent: Vec::new(),
+            width: DEFAULT_FILES_WIDTH,
+            max: false,
+        }
+    }
 }
 
 /// Reads `path`; a missing file gives a closed dock with nothing in it.

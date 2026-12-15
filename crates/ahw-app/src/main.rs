@@ -612,6 +612,9 @@ fn app() -> Element {
                 let shown = files.peek().shown;
                 files.write().shown = !shown;
             },
+            files_width: files.read().width,
+            files_max: files.read().maxed,
+            on_files_width: move |px: u32| files.write().set_width(px),
             files: rsx! { files_dock::FilesDock {} },
             overlay: rsx! {
                 if closing() {
