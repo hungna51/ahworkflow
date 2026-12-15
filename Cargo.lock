@@ -30,7 +30,7 @@ dependencies = [
 
 [[package]]
 name = "ahw-app"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "ahw-core",
  "dioxus",
@@ -46,7 +46,7 @@ dependencies = [
 
 [[package]]
 name = "ahw-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "cel",
  "chrono",

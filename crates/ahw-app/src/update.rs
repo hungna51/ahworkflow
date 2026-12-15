@@ -13,6 +13,7 @@ use ahw_core::update::{InstallCommand, Manifest};
 use dioxus::prelude::*;
 
 use crate::settings::Edit;
+use crate::strings::t;
 
 /// What the Settings page needs to draw the "Cập nhật" page; the controller makes it.
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -31,7 +32,11 @@ pub struct UpdateCtx(pub Signal<UpdateView>);
 /// Version line, auto-check switch, "Kiểm tra ngay", and "Cập nhật" when there is a newer version.
 #[component]
 pub fn UpdatePage(settings: Settings, on_change: EventHandler<Edit>) -> Element {
-    rsx! { div { "data-role": "update-page" } }
+    rsx! {
+        div { "data-role": "update-page",
+            p { "data-role": "update-version", "{t(\"update.version\")}: {env!(\"CARGO_PKG_VERSION\")}" }
+        }
+    }
 }
 
 pub struct Config {
