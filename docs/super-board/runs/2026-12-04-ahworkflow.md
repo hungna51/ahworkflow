@@ -144,3 +144,21 @@
 | 225 | build → qa → review | merged | Done | halt do gh project item-list thiếu đối số (sửa ở #263); PR #262 +3375 dòng, người gộp 89f0006; lượt Review chưa chạy |
 | 227 | build → qa → review | merged | Done | PR #264 (T17 CSS, chuỗi, bàn phím, ảnh) gộp d5f9a79 qua cổng merge; 1 nit R1 (A-26 bỏ sót tabindex từ 3 trở lên) không chặn |
 | 267 | build → qa → review | merged | Done | bug G4 F1 (ai.ping chưa có provider); lượt 1 dừng ở preflight vì lane không tìm thấy Python thật và nhầm file halt đã lưu, lượt 2 halt vì gh pr checks thoát mã 8 (sửa ở #269); PR #268 (+926 dòng) gộp b823b88 qua cổng merge; 1 Verification miss không chặn: chưa test phần nối provide_ping ở main.rs |
+| 276 | build → qa → review | merged | Done | PR #285 (G5a T3 kho khóa) gộp 68a10bb; PO cho sửa test khóa t15_02 chỉ ở chỗ đặt `AHW_SECRETS=memory` cho tiến trình con |
+| 279 | build → qa → review | merged | Done | PR #317 (G5a T4) gộp 04a151e; Review dừng vì test khóa `a18_cli_bin.rs` chạm Credential Manager thật, PO cho thêm đúng một dòng `AHW_SECRETS=memory` vào `Home::ahw`; thẻ bị planner bỏ qua cho tới khi thả bằng `blocked-by: 276` |
+| 280 | build → qa | merged | Done | PR #320 (G5a T5 nhật ký thao tác) phiên điều phối gộp df989c8; lượt Review của wave bị bỏ |
+| 281 | build → qa → review | merged | Done | PR #326 (G5a T6) gộp 878ef5f; PO cho sửa 2 test khóa e05 và v34_05 (thêm trang thứ 5 "Nhật ký thao tác") |
+| 298 | build → qa → review | merged | Done | PR #339 (G5c F3) vượt cap 1500 dòng (2288, phần lớn là `gate.log` và ảnh QA) nên chờ người; người gộp bd9d015; PO cho sửa 4 test khóa (v12_settings, draw, a11y) |
+| 292 | build → qa → review | merged | Done | PR #342 (G5b P4) gộp 8de58da qua cổng merge |
+| 293 | build → qa → review | merged | Done | PR #345 (G5b P6) gộp 445408a; 3 phát hiện không chặn: Esc trên thẻ xác nhận ở Cài đặt (đã lập #348), lệnh bị ngắt giữa từ ở 359 px, prop `epoch` thừa |
+| 306 | review | merged | Done | halt do `gh pr checks` thoát mã 8 khi CI còn chạy (lưu halt, chép helper từ staging, chạy lại Review theo PO); PR #349 (G5d1 D5) đã được người gộp f10dcf5 trước khi qua cổng; 2 nit test không chặn |
+| 283 | build → qa → review | merged | Done | PR #353 (G5a T9, chỉ test và tài liệu) gộp 62e523c qua cổng merge; 3 phát hiện không chặn; chạy tay với khóa thật và ảnh app thật còn chờ PO (ghi ở `converge.md`) |
+| 334 | build → qa → review | merged | Done | PR #362 (G5d2 M5) lần đầu bị cổng merge exit 5 (xung đột `tools.rs` với D6, D9), gắn loop:rebase; sau rebase gộp b1558a8 |
+| 335 | build → qa → review | merged | Done | PR #368 (G5d2 M6 hồ chat) gộp ee995df qua cổng merge; 4 phát hiện không chặn R1 đến R4 |
+| 336 | build → qa → review | merged | Done | PR #370 (G5d2 M7) gộp 3a1dd19 qua cổng merge; 2 phát hiện không chặn (R1 độ phủ test, R2 nhánh che khóa lặp) |
+| 337 | build → qa | bounced | Ready | PR #371 (G5d2 M8) QA v1 fail ở 375 x 700: hàng Gửi/Dừng tràn hộp Trợ lý 53 px; loop:rebuild-1; QA v2 fail: dải 20% cắt nút Gộp và Bỏ nháp; loop:rebuild-2 |
+| 337 | review | blocked | Blocked | review R1 Bug: tên cuộc chat lấy 40 ký tự đầu của tin đầu không qua Redactor nên khóa API lọt ra giao diện (`assistant.rs:398`); thẻ chạm rebuild_cap; PO đồng ý thêm một vòng (rebuild 3) |
+| 337 | build → qa → review | merged | Done | PR #371 sạch sau vòng 3 (R1 đã sửa); cổng merge exit 7: 1530 > 1500 dòng; người gộp 50bff0a; R2 (chưa chạy app thật), R3, R4 không chặn |
+| 338 | build → qa → review | bounced | Ready | PR #372 (G5d2 M9) review vòng 1: R1 `ahw assistant chats` lộ tiền tố khóa vì cắt 60 ký tự trước khi che, R2 một `draft.json` hỏng làm dừng cả danh sách, R3 thiếu test AD-38; loop:rebuild-1 |
+| 338 | build → qa → review | merged | Done | PR #372 gộp 0ecf36f qua cổng merge sau vòng sửa 1; cả 3 phát hiện đã sửa |
+| 374 | build → qa → review | merged | Done | bug bảng Nhật ký thao tác hẹp ở 1000 px; PR #375 (+64/−11) gộp 7ffd794 qua cổng merge; CI lần đầu đỏ do test chập chờn `qa_lowering_concurrency_applies_to_new_takes`, chạy lại xanh; 2 phát hiện không chặn (R1 Verification miss, R2 Gap) |
