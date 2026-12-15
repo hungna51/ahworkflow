@@ -1,6 +1,6 @@
-# Tests G7, Tiến trình nghe của plugin (bước 7)
+# Tests G7, Tiến trình nghe của plugin (bước 7, đã khóa)
 
-Trạng thái: **chờ QA (PO) duyệt và khóa.** Sau khi khóa: người làm viết test code từ bảng này trước, rồi mới viết code; **không sửa bảng này và không sửa test để cho code qua**. Nếu một test cũ đỏ vì G7 thì dừng, lập danh sách test thật sự đỏ và báo PO.
+Trạng thái: **đã duyệt và khóa (PO, 2026-12-15).** Sau khi khóa: người làm viết test code từ bảng này trước, rồi mới viết code; **không sửa bảng này và không sửa test để cho code qua**. Nếu một test cũ đỏ vì G7 thì dừng, lập danh sách test thật sự đỏ và báo PO.
 
 Quy ước chung cho mọi test:
 
