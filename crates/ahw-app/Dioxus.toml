@@ -1,0 +1,15 @@
+[application]
+name = "AHWorkflow"
+
+[bundle]
+identifier = "com.ahworkflow.app"
+publisher = "AHWorkflow"
+icon = ["../../assets/logo/app-icon.ico"]
+short_description = "AHWorkflow"
+
+[bundle.windows]
+webview_install_mode = { DownloadBootstrapper = { silent = true } }
+
+[bundle.windows.nsis]
+install_mode = "CurrentUser"
+start_menu_folder = "AHWorkflow"
