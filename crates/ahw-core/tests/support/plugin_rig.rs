@@ -164,6 +164,65 @@ impl ListenRig {
         Self::wired(&listen_toml(&scripted()), script, blocks, wires)
     }
 
+    /// [`ListenRig::new`] with the listening test plugin and `a` (manual input) feeding `m`,
+    /// a block of the plugin of `kind` with `config`, which feeds `y` (a `process` echo).
+    pub fn through(script: &[Value], kind: &str, config: Value) -> Self {
+        let port = |name: &str| json!([{ "name": name, "type": "json" }]);
+        let out = if kind == "ln-cho" { "out" } else { "in" };
+        let blocks = json!([
+            { "id": "a", "kind": "manual_input", "outputs": port("text") },
+            { "id": "m", "kind": kind, "config": config,
+              "inputs": port("in"), "outputs": port(out) },
+            { "id": "y", "kind": "process", "config": { "command": [TEST_PLUGIN, "echo"] },
+              "inputs": port("in"), "outputs": port("in") },
+        ]);
+        let wires = json!([
+            { "from": "a.text", "to": "m.in" },
+            { "from": format!("m.{out}"), "to": "y.in" },
+        ]);
+        Self::wired(&listen_toml(&scripted()), script, blocks, wires)
+    }
+
+    /// Triggers `a` and waits until the job is parked at `m`; returns the job id.
+    pub fn park(&self, text: &str) -> String {
+        let job = self.host.trigger("a", Some(text), &[]).unwrap().remove(0);
+        wait_until("the job to park", || self.parked("m", &job));
+        job
+    }
+
+    /// Whether `job` waits for the plugin at `block`.
+    pub fn parked(&self, block: &str, job: &str) -> bool {
+        let marks = self.wf().join("state/parked").join(block);
+        marks.join(format!("{job}.json")).exists()
+    }
+
+    /// Stops the listener by switching the plugin off, then switches it on again with a
+    /// new script: the way a test sends lines that name a job id it only knows by now.
+    pub fn relisten(&mut self, script: &[Value]) {
+        let n = self.starts().len();
+        if n > 0 {
+            let pid = self.pid(n);
+            self.plugin.clear();
+            wait_until("the listener to stop", || !alive(pid));
+        } else {
+            self.plugin.clear();
+        }
+        self.script(script);
+        self.load();
+        self.pid(n + 1);
+    }
+
+    /// The lines the listener got since line `from`, once there are `n` of them.
+    pub fn wait_since(&self, from: usize, n: usize) -> Vec<Value> {
+        self.wait_received(from + n).split_off(from)
+    }
+
+    /// The kinds of the events of `job`, in order.
+    pub fn kinds(&self, job: &str) -> Vec<ahw_core::events::EventKind> {
+        let events = ahw_core::events::read(&self.wf(), job).unwrap_or_default();
+        events.into_iter().map(|e| e.kind).collect()
+    }
+
     /// [`ListenRig::new`] with `wires` between the blocks.
     pub fn wired(toml: &str, script: &[Value], blocks: Value, wires: Value) -> Self {
         let tmp = tempfile::tempdir().unwrap();

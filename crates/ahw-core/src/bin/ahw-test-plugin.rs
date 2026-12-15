@@ -4,6 +4,8 @@
 //!   echo      (default) outputs = inputs
 //!   request   outputs = { "request": <the whole stdin json> }
 //!   fail <n>  exit 1 on the first n runs in this working directory, then echo
+//!   wait75 <key> [n]  on the first n runs in this working directory (default: every run)
+//!             print `{ "wait": <key>, "reason": "cho <key>" }` and exit 75, then echo
 //!   hang      never return (for timeout tests)
 //!   hang_once never return the first run in this working directory, then echo
 //!   sleep <s> wait <s> seconds, then echo
@@ -80,6 +82,20 @@ fn main() -> ExitCode {
             if attempts <= fails {
                 eprintln!("ahw-test-plugin: planned failure {attempts}/{fails}");
                 return ExitCode::FAILURE;
+            }
+        }
+        "wait75" => {
+            let key = args.get(1).map_or("k", String::as_str);
+            let waits: u32 = args.get(2).and_then(|n| n.parse().ok()).unwrap_or(u32::MAX);
+            let runs = std::fs::read_to_string(ATTEMPTS_FILE).ok();
+            let runs: u32 = runs.and_then(|s| s.trim().parse().ok()).unwrap_or(0) + 1;
+            let _ = std::fs::write(ATTEMPTS_FILE, runs.to_string());
+            if runs <= waits {
+                println!(
+                    "{}",
+                    serde_json::json!({ "wait": key, "reason": format!("cho {key}") })
+                );
+                return ExitCode::from(75);
             }
         }
         "hang" => loop {
