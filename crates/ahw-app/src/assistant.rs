@@ -2110,7 +2110,7 @@ mod tests {
         );
         let (what, workflow) = r.assistant.last_edit(&id).expect("an edit to undo");
         assert_eq!(workflow, "wf");
-        assert_eq!(what, "dời khối a");
+        assert_eq!(what, "dời module a");
         assert!(r.assistant.undo("wf").unwrap());
         let back = ahw_core::model::Workflow::load(&wf).unwrap();
         assert_eq!(back.blocks[0].position.x, 0.0);
