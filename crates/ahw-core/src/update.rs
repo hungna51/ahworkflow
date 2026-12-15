@@ -113,9 +113,52 @@ fn net_error(e: ureq::Error) -> UpdateError {
 }
 
 /// Downloads `manifest.url` into `dir` (created if missing). On any error no file is left behind.
-pub fn download(_manifest: &Manifest, _dir: &Path) -> Result<PathBuf, UpdateError> {
-    todo!("G6 T3")
+pub fn download(manifest: &Manifest, dir: &Path) -> Result<PathBuf, UpdateError> {
+    let name = file_name(&manifest.url)?;
+    std::fs::create_dir_all(dir).map_err(io_error)?;
+    let target = dir.join(&name);
+    let part = dir.join(format!("{name}.part"));
+    let result = fetch_to(&manifest.url, &part)
+        .and_then(|()| std::fs::rename(&part, &target).map_err(io_error));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    result.map(|()| target)
 }
+
+/// Last path segment of `url`, refused when it could point outside the download directory.
+fn file_name(url: &str) -> Result<String, UpdateError> {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let name = path.rsplit('/').next().unwrap_or("");
+    if name.is_empty() || name == ".." || name.contains(['\\', ':']) {
+        return Err(UpdateError::Io(format!("bad file name in {url}")));
+    }
+    Ok(name.to_owned())
+}
+
+fn fetch_to(url: &str, part: &Path) -> Result<(), UpdateError> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(DOWNLOAD_TIMEOUT))
+        .build()
+        .into();
+    let mut resp = agent.get(url).call().map_err(net_error)?;
+    let status = resp.status().as_u16();
+    if status != 200 {
+        return Err(UpdateError::Http(status));
+    }
+    let mut file = std::fs::File::create(part).map_err(io_error)?;
+    std::io::copy(&mut resp.body_mut().as_reader(), &mut file)
+        .map_err(|e| UpdateError::Network(e.to_string()))?;
+    file.sync_all().map_err(io_error)
+}
+
+fn io_error(e: std::io::Error) -> UpdateError {
+    UpdateError::Io(e.to_string())
+}
+
+/// An installer is about 10 MB; this only stops a download that never ends.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// A downloaded file whose SHA-256 and minisign signature were both checked.
 /// Cannot be built from a bare path: only [`verify`] makes one.
@@ -132,8 +175,25 @@ impl Verified {
 
 /// Checks the SHA-256 first, then the minisign signature against `pubkey`
 /// (the base64 line of the public key).
-pub fn verify(_file: &Path, _manifest: &Manifest, _pubkey: &str) -> Result<Verified, UpdateError> {
-    todo!("G6 T3")
+pub fn verify(file: &Path, manifest: &Manifest, pubkey: &str) -> Result<Verified, UpdateError> {
+    use sha2::{Digest, Sha256};
+    let data = std::fs::read(file).map_err(io_error)?;
+    let hash: String = Sha256::digest(&data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if hash != manifest.sha256 {
+        return Err(UpdateError::HashMismatch);
+    }
+    let key = minisign_verify::PublicKey::from_base64(pubkey.trim())
+        .map_err(|_| UpdateError::BadSignature)?;
+    let sig = minisign_verify::Signature::decode(&manifest.signature)
+        .map_err(|_| UpdateError::BadSignature)?;
+    key.verify(&data, &sig, false)
+        .map_err(|_| UpdateError::BadSignature)?;
+    Ok(Verified {
+        path: file.to_owned(),
+    })
 }
 
 /// The detached command that installs `file` silently and then starts `exe` again.
@@ -143,6 +203,26 @@ pub struct InstallCommand {
     pub args: Vec<String>,
 }
 
-pub fn install_command(_file: &Verified, _exe: &Path) -> InstallCommand {
-    todo!("G6 T3")
+pub fn install_command(file: &Verified, exe: &Path) -> InstallCommand {
+    // The NSIS installer from `dx bundle` has no relaunch flag (spikes.md S2), so a detached
+    // PowerShell waits for it and starts the app again. `/D=` must be last and is not quoted;
+    // it keeps an update in the folder the app already lives in.
+    let quote = |p: &Path| p.to_string_lossy().replace('\'', "''");
+    let dir = exe.parent().map(quote).unwrap_or_default();
+    let script = format!(
+        "Start-Process -Wait -FilePath '{}' -ArgumentList '/S','/D={}'; Start-Process -FilePath '{}'",
+        quote(file.path()),
+        dir,
+        quote(exe)
+    );
+    InstallCommand {
+        program: "powershell.exe".into(),
+        args: vec![
+            "-NoProfile".into(),
+            "-WindowStyle".into(),
+            "Hidden".into(),
+            "-Command".into(),
+            script,
+        ],
+    }
 }
