@@ -9,7 +9,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ahw_core::settings::Settings;
-use ahw_core::update::{InstallCommand, Manifest, check, is_newer};
+use ahw_core::update::{
+    InstallCommand, Manifest, UpdateError, Verified, check, download, install_command, is_newer,
+    verify,
+};
 use dioxus::prelude::*;
 
 use crate::settings::Edit;
@@ -33,13 +36,24 @@ pub struct UpdateCtx(pub Signal<UpdateView>);
 #[derive(Clone, Copy)]
 pub struct UpdateActions {
     pub check: Callback<()>,
+    /// "Cập nhật": download the new version.
+    pub install: Callback<()>,
+    /// "Cài và khởi động lại" in the question that follows the download.
+    pub confirm: Callback<()>,
+    /// "Hủy" in that question.
+    pub cancel: Callback<()>,
 }
+
+/// True while the page asks "Cài và khởi động lại?" (a downloaded, verified installer is waiting).
+#[derive(Clone, Copy)]
+pub struct UpdateAsk(pub Signal<bool>);
 
 /// Version line, auto-check switch, "Kiểm tra ngay", and "Cập nhật" when there is a newer version.
 #[component]
 pub fn UpdatePage(settings: Settings, on_change: EventHandler<Edit>) -> Element {
     let view = try_use_context::<UpdateCtx>().map_or_else(UpdateView::default, |c| (c.0)());
     let actions = try_use_context::<UpdateActions>();
+    let ask = try_use_context::<UpdateAsk>().is_some_and(|a| (a.0)());
     let btn = "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]";
     let busy = "rounded border border-[var(--border-c)] px-3 py-1.5 opacity-50";
     rsx! {
@@ -72,7 +86,39 @@ pub fn UpdatePage(settings: Settings, on_change: EventHandler<Edit>) -> Element 
                         r#type: "button",
                         disabled: view.downloading,
                         "data-role": "update-install",
+                        onclick: move |_| {
+                            if let Some(a) = actions {
+                                a.install.call(());
+                            }
+                        },
                         if view.downloading { {t("update.downloading")} } else { {t("update.install")} }
+                    }
+                }
+            }
+            if ask {
+                div { class: "flex flex-wrap items-center gap-3", role: "group", "aria-label": t("update.ask_title"), "data-role": "update-ask",
+                    p { {t("update.ask_title")} }
+                    button {
+                        class: btn,
+                        r#type: "button",
+                        "data-role": "update-confirm",
+                        onclick: move |_| {
+                            if let Some(a) = actions {
+                                a.confirm.call(());
+                            }
+                        },
+                        {t("update.ask_install")}
+                    }
+                    button {
+                        class: btn,
+                        r#type: "button",
+                        "data-role": "update-cancel",
+                        onclick: move |_| {
+                            if let Some(a) = actions {
+                                a.cancel.call(());
+                            }
+                        },
+                        {t("update.ask_cancel")}
                     }
                 }
             }
@@ -118,6 +164,44 @@ pub enum Notice {
     Updated(String),
 }
 
+/// The background steps the main window runs for the controller.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    Start,
+    Check,
+    Download,
+}
+
+/// The real answers: is any workflow running.
+pub struct AppHost(pub crate::run::Hosts);
+
+impl Host for AppHost {
+    fn busy(&self) -> bool {
+        ahw_core::host::Shutdown::any_busy(&self.0.all())
+    }
+    /// The window's own quit path stops the work (`Shutdown::begin`), so nothing to do here.
+    fn stop_all(&self) {}
+}
+
+/// Starts the install command as a process of its own, with no window.
+pub struct SpawnRunner;
+
+impl Runner for SpawnRunner {
+    fn launch(&self, cmd: &InstallCommand) {
+        let mut c = std::process::Command::new(&cmd.program);
+        c.args(&cmd.args);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // CREATE_NO_WINDOW | DETACHED_PROCESS: it must outlive this app.
+            c.creation_flags(0x0800_0008);
+        }
+        if let Err(e) = c.spawn() {
+            eprintln!("update install: {e}");
+        }
+    }
+}
+
 /// What the app can ask about running work, and how it stops it.
 pub trait Host {
     fn busy(&self) -> bool;
@@ -148,13 +232,36 @@ pub struct DownloadJob {
 
 pub struct DownloadResult {
     manifest: Manifest,
-    outcome: Result<ahw_core::update::Verified, String>,
+    outcome: Result<Verified, String>,
 }
 
 impl DownloadJob {
     /// Blocking: download, then verify. Touches no controller state.
     pub fn run(self) -> DownloadResult {
-        todo!("G6 T5")
+        let version = self.manifest.version.clone();
+        let failed = |e: UpdateError| {
+            format!(
+                "{} {e}",
+                t("update.download_failed").replace("{version}", &version)
+            )
+        };
+        let outcome = match download(&self.manifest, &self.dir) {
+            Err(e) => Err(failed(e)),
+            Ok(file) => verify(&file, &self.manifest, &self.pubkey).map_err(|e| {
+                // A file that fails the check is never kept.
+                let _ = std::fs::remove_file(&file);
+                match e {
+                    UpdateError::HashMismatch | UpdateError::BadSignature => {
+                        t("update.invalid").to_owned()
+                    }
+                    other => failed(other),
+                }
+            }),
+        };
+        DownloadResult {
+            manifest: self.manifest,
+            outcome,
+        }
     }
 }
 
@@ -162,6 +269,8 @@ pub struct Updater {
     cfg: Config,
     state: State,
     notices: Vec<Notice>,
+    /// The downloaded and verified installer, once there is one.
+    ready: Option<Verified>,
 }
 
 /// Where the newest `latest.json` lives: the Releases of this repository (public).
@@ -192,6 +301,7 @@ impl Updater {
             cfg,
             state: State::Idle,
             notices: Vec::new(),
+            ready: None,
         }
     }
 
@@ -268,7 +378,8 @@ impl Updater {
                     self.notices.push(Notice::NewVersion(m.version.clone()));
                     settings.last_notified_version = Some(m.version.clone());
                 }
-                self.state = State::Available(m);
+                self.state = State::Available(m.clone());
+                self.reuse_download(&m);
             }
             Ok(None) => {
                 self.state = if manual { State::UpToDate } else { State::Idle };
@@ -287,21 +398,73 @@ impl Updater {
     /// Marks a download as started and returns it; `None` when one is already under way
     /// or there is nothing to download.
     pub fn start_download(&mut self) -> Option<DownloadJob> {
-        todo!("G6 T5")
+        let State::Available(m) = &self.state else {
+            return None;
+        };
+        let job = DownloadJob {
+            manifest: m.clone(),
+            dir: self.cfg.dir.clone(),
+            pubkey: self.cfg.pubkey.clone(),
+        };
+        self.state = State::Downloading(m.clone());
+        Some(job)
     }
 
     pub fn finish_download(&mut self, result: DownloadResult) {
-        todo!("G6 T5")
+        match result.outcome {
+            Ok(verified) => {
+                self.ready = Some(verified);
+                self.state = State::Ready(result.manifest);
+            }
+            Err(text) => {
+                self.ready = None;
+                self.state = State::Failed(text);
+            }
+        }
     }
 
     /// `start_download`, `run` and `finish_download` in one go.
     pub fn download_blocking(&mut self) {
-        todo!("G6 T5")
+        if let Some(job) = self.start_download() {
+            let result = job.run();
+            self.finish_download(result);
+        }
     }
 
-    /// The user said "Hủy" at "Cài và khởi động lại?": the downloaded file stays.
-    pub fn cancel_install(&mut self) {
-        todo!("G6 T5")
+    /// The user said "Hủy" at "Cài và khởi động lại?": the downloaded file stays, so the next
+    /// check finds it again (`reuse_download`).
+    pub fn cancel_install(&mut self) {}
+
+    /// Called when a newer version is known: removes downloads of any other version and, when
+    /// this version's installer is already here and still checks out, makes it ready at once.
+    fn reuse_download(&mut self, m: &Manifest) {
+        let Some(name) = m
+            .url
+            .split(['?', '#'])
+            .next()
+            .and_then(|u| u.rsplit('/').next())
+        else {
+            return;
+        };
+        if let Ok(entries) = std::fs::read_dir(&self.cfg.dir) {
+            for e in entries.flatten() {
+                if e.file_name().to_string_lossy() != name {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+        let file = self.cfg.dir.join(name);
+        if file.exists() {
+            match verify(&file, m, &self.cfg.pubkey) {
+                Ok(v) => {
+                    self.ready = Some(v);
+                    self.state = State::Ready(m.clone());
+                }
+                Err(_) => {
+                    let _ = std::fs::remove_file(&file);
+                }
+            }
+        }
     }
 
     /// The user said "Cài và khởi động lại". Stops the work first (asking first when a workflow
@@ -312,7 +475,16 @@ impl Updater {
         runner: &dyn Runner,
         stop_confirmed: bool,
     ) -> Install {
-        todo!("G6 T5")
+        let Some(file) = &self.ready else {
+            return Install::NothingReady;
+        };
+        if host.busy() && !stop_confirmed {
+            return Install::NeedsStop;
+        }
+        host.stop_all();
+        let exe = std::env::current_exe().unwrap_or_default();
+        runner.launch(&install_command(file, &exe));
+        Install::Launched
     }
 }
 

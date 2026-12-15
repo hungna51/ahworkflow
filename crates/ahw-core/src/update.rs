@@ -206,11 +206,13 @@ pub struct InstallCommand {
 pub fn install_command(file: &Verified, exe: &Path) -> InstallCommand {
     // The NSIS installer from `dx bundle` has no relaunch flag (spikes.md S2), so a detached
     // PowerShell waits for it and starts the app again. `/D=` must be last and is not quoted;
-    // it keeps an update in the folder the app already lives in.
+    // it keeps an update in the folder the app already lives in. The script first waits for this
+    // process to exit, because the installer cannot overwrite a running exe.
     let quote = |p: &Path| p.to_string_lossy().replace('\'', "''");
     let dir = exe.parent().map(quote).unwrap_or_default();
     let script = format!(
-        "Start-Process -Wait -FilePath '{}' -ArgumentList '/S','/D={}'; Start-Process -FilePath '{}'",
+        "Wait-Process -Id {} -ErrorAction SilentlyContinue; Start-Process -Wait -FilePath '{}' -ArgumentList '/S','/D={}'; Start-Process -FilePath '{}'",
+        std::process::id(),
         quote(file.path()),
         dir,
         quote(exe)
