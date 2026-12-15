@@ -26,6 +26,10 @@ Mỗi việc một nhánh, một PR; mỗi việc thành một GitHub issue theo
 
 T0 #390, T1 #391, T2 #392, T3 #394, T4 #395, T5 #396, T6 #393, T7 #397, T8 #398, T9 #399. Mỗi issue ghi nhánh nền `test/g6-red-tests` (có test khóa và khung hàm).
 
+### Nhánh cho PR (PO chốt 2026-12-15)
+
+PR của T1 đến T8 đi vào nhánh tích hợp `test/g6-red-tests`, không vào `staging`, vì test khóa còn đỏ và `main` phải xanh. Khi T1 đến T6 xong và `cargo test --workspace` xanh, mở **một** PR từ `test/g6-red-tests` vào `staging` (tiêu đề và thân tiếng Việt). Mỗi việc làm xong thì không sửa test, chỉ làm cho test của nó xanh.
+
 ## Việc của PO (người làm, AI không làm thay)
 - a. Sinh cặp khóa minisign theo hướng dẫn trong `spikes.md`; cất bản sao lưu khóa riêng ngoài GitHub (Q4).
 - b. Tạo GitHub Environment `release`, thêm người duyệt, lưu khóa riêng thành secret `UPDATE_SIGNING_KEY` của Environment đó. Không gửi khóa qua chat hay file trong repo.
