@@ -23,12 +23,18 @@ pub fn app_icon() -> Option<Icon> {
 }
 
 pub fn main_window() -> WindowBuilder {
-    WindowBuilder::new()
+    let builder = WindowBuilder::new()
         .with_title(t("app.title"))
         .with_window_icon(app_icon())
         .with_decorations(false)
         .with_inner_size(LogicalSize::new(1280.0, 800.0))
-        .with_min_inner_size(LogicalSize::new(MIN_WIDTH, MIN_HEIGHT))
+        .with_min_inner_size(LogicalSize::new(MIN_WIDTH, MIN_HEIGHT));
+    #[cfg(target_os = "windows")]
+    let builder = {
+        use dioxus::desktop::tao::platform::windows::WindowBuilderExtWindows;
+        builder.with_taskbar_icon(app_icon())
+    };
+    builder
 }
 
 /// True when the two screen rectangles share at least one pixel.
