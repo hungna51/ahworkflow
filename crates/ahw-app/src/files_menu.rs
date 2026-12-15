@@ -39,20 +39,91 @@ pub trait FileShell {
 
 /// Every item, in the order of the menu: the app's own first.
 pub fn items() -> Vec<MenuItem> {
-    todo!("G6c M1")
+    vec![
+        MenuItem {
+            id: SHOW,
+            label: "files.menu_show",
+            icon: Icon::Folder,
+            on: Target::Both,
+        },
+        MenuItem {
+            id: COPY,
+            label: "files.menu_copy",
+            icon: Icon::Copy,
+            on: Target::Both,
+        },
+    ]
 }
 
 /// The items of `all` for a file, or for a folder.
 pub fn for_entry(all: &[MenuItem], is_dir: bool) -> Vec<MenuItem> {
-    let _ = (all, is_dir);
-    todo!("G6c M1")
+    let other = if is_dir { Target::File } else { Target::Dir };
+    all.iter().filter(|i| i.on != other).cloned().collect()
 }
 
 /// The item a key goes to from item `at` of `count`: Up and Down step and stop at the ends,
 /// Home and End jump. `None` is a key the menu does not use.
 pub fn menu_step(count: usize, at: usize, key: &str) -> Option<usize> {
-    let _ = (count, at, key);
-    todo!("G6c M1")
+    let last = count.saturating_sub(1);
+    Some(match key {
+        "ArrowDown" => (at + 1).min(last),
+        "ArrowUp" => at.saturating_sub(1),
+        "Home" => 0,
+        "End" => last,
+        _ => return None,
+    })
+}
+
+/// The system: File Explorer and the clipboard of the web view.
+pub struct SystemShell;
+
+impl FileShell for SystemShell {
+    fn reveal(&self, path: &Path) -> io::Result<()> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // Explorer reads its own command line: the path goes in quotes after the comma, so a
+            // space or a comma in it stays part of the path.
+            std::process::Command::new("explorer")
+                .raw_arg(format!("/select,\"{}\"", path.display()))
+                .spawn()
+                .map(|_| ())
+        }
+        #[cfg(not(windows))]
+        {
+            crate::tabs::open_folder(path.parent().unwrap_or(path));
+            Ok(())
+        }
+    }
+
+    fn copy(&self, text: &str) {
+        // The web view refuses clipboard-write, so the system's own clip.exe takes the text.
+        // shortcut: clip.exe guesses UTF-16 from the bytes and a failure is only printed; use the clipboard API of Windows if a path ever comes out wrong.
+        #[cfg(windows)]
+        {
+            use std::io::Write;
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let done = std::process::Command::new("clip")
+                .stdin(std::process::Stdio::piped())
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .and_then(|mut child| {
+                    child.stdin.take().expect("piped").write_all(&bytes)?;
+                    child.wait()
+                });
+            if let Err(e) = done {
+                eprintln!("clip: {e}");
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let text = serde_json::Value::String(text.to_owned()).to_string();
+            let _ =
+                dioxus::prelude::document::eval(&format!("navigator.clipboard.writeText({text})"));
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 # G6c: Checklist soát spec
 
-Trạng thái: chờ QA duyệt (bước 4).
+Trạng thái: đã duyệt (2026-12-16).
 
 - [x] Làm gì nói rõ: chuột phải trên dòng cây hiện menu hai mục (điều 1, 2).
 - [x] Mỗi mục nói rõ kết quả: mở Explorer tô sẵn mục đó; chép đường dẫn đầy đủ của chính mục đó (điều 2, Q2).

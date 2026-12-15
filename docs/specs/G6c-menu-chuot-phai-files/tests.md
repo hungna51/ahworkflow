@@ -1,6 +1,6 @@
 # G6c: Bộ test (khóa ở bước 7)
 
-Trạng thái: chờ QA duyệt.
+Trạng thái: đã duyệt và khóa (PO, 2026-12-16).
 
 | Mã | Tên test | Kiểm | Điều |
 |----|----------|------|------|

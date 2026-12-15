@@ -204,8 +204,25 @@ impl DockModel {
     /// Does the item `id` of the menu for the line `rel` of the tree, and leaves what came of
     /// it in the tree's notice.
     pub fn run_menu(&mut self, id: &str, rel: &Path, shell: &dyn crate::files_menu::FileShell) {
-        let _ = (id, rel, shell);
-        todo!("G6c M2")
+        use crate::files_menu::{COPY, SHOW};
+        use crate::strings::t;
+        if !crate::files_dock::plain(rel) || ![SHOW, COPY].contains(&id) {
+            return;
+        }
+        // By its parts, so the path has the separators of the system.
+        let path = self.root_path().join(rel.components().collect::<PathBuf>());
+        let name = rel.display().to_string();
+        if !path.exists() {
+            self.tree.notice = Some(t("files.menu_gone").replace("{name}", &name));
+        } else if id == COPY {
+            shell.copy(&path.display().to_string());
+            self.tree.notice = Some(t("files.copied").to_owned());
+        } else if shell.reveal(&path).is_err() {
+            self.tree.notice = Some(t("files.reveal_failed").replace("{name}", &name));
+        } else if self.tree.notice.as_deref() == Some(t("files.copied")) {
+            // "Copied" was about the item before this one.
+            self.tree.notice = None;
+        }
     }
 
     fn show(&mut self, sort: RootSort, path: PathBuf, fs: &dyn Fs) {

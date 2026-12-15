@@ -1,6 +1,6 @@
 # G6c: Plan
 
-Trạng thái: chờ tech lead duyệt (bước 3).
+Trạng thái: đã duyệt (2026-12-16).
 
 ## Cách làm
 
@@ -31,3 +31,8 @@ Không thêm thư viện. Sửa trong `crates/ahw-app`.
 ## Nhánh và PR
 
 Nhánh `feat/g6c-menu-chuot-phai` từ `staging` sau khi #414 gộp. Một PR, ước dưới 400 dòng.
+
+## Lệch so với plan (bước 9)
+
+- "Chép đường dẫn" dùng `clip.exe` của Windows, không dùng `navigator.clipboard`: WebView của app từ chối quyền `clipboard-write` (thử trên app thật). Vẫn không thêm thư viện.
+- Sau khi "Hiện trong thư mục" chạy được, dòng "Đã chép đường dẫn" của lần trước bị xóa.

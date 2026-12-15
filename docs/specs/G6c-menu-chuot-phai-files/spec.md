@@ -1,6 +1,6 @@
 # G6c: Menu chuột phải trong khung Files
 
-Trạng thái: chờ PO duyệt (bước 1).
+Trạng thái: PO duyệt spec và Q1 đến Q4 (2026-12-16); đã làm xong.
 
 ## Vấn đề
 

@@ -324,6 +324,13 @@ fn focus_line(rel: Option<&Path>) {
     let _ = document::eval(&js);
 }
 
+/// Moves the keyboard to item `index` of the open menu of a line.
+fn focus_menu_item(index: usize) {
+    let _ = document::eval(&format!(
+        "document.querySelectorAll('[data-role=\"files-menu\"] [role=\"menuitem\"]')[{index}]?.focus()"
+    ));
+}
+
 /// "12 B", "3.4 KB", "1.2 MB".
 fn human(bytes: u64) -> String {
     match bytes {
@@ -410,13 +417,23 @@ pub fn FilesDock() -> Element {
         return rsx! {};
     };
     let mut plus = use_signal(|| false);
+    let mut menu = use_signal(|| None::<MenuAt>);
     crate::state::close_on_escape(plus);
     let act = move |cmd: Cmd| {
         plus.set(matches!(cmd, Cmd::Plus(true)));
+        // Anything done closes the menu of a line; only asking for one opens it.
+        if !matches!(cmd, Cmd::Menu(_)) {
+            menu.set(None);
+        }
         match cmd {
             Cmd::Plus(_) => {}
-            // G6c M4: not wired yet.
-            Cmd::Menu(_) | Cmd::MenuRun(..) => {}
+            Cmd::Menu(at) => menu.set(at),
+            Cmd::MenuRun(id, rel) => {
+                model
+                    .write()
+                    .run_menu(id, &rel, &crate::files_menu::SystemShell);
+                focus_line(Some(&rel));
+            }
             Cmd::Max(on) => model.write().maxed = on,
             Cmd::PickTab(tab) => model.write().pick_tab(tab),
             Cmd::CloseTab(i) => model.write().close_tab(i),
@@ -460,7 +477,7 @@ pub fn FilesDock() -> Element {
             }
         }
     };
-    rsx! { DockView { model: model(), plus_open: plus(), on: act } }
+    rsx! { DockView { model: model(), plus_open: plus(), menu: menu(), on: act } }
 }
 
 /// The small icon buttons of the bars, as in the prototype.
@@ -509,7 +526,8 @@ pub fn DockView(
     #[props(default)] menu: Option<MenuAt>,
     #[props(default)] on: EventHandler<Cmd>,
 ) -> Element {
-    let _ = &menu;
+    // The item of the line's menu the keyboard is on.
+    let mut menu_item = use_signal(|| 0usize);
     let split = model.split;
     let maxed = model.maxed;
     // shortcut: the tree's width beside the file is not saved, it is 288 px again after a restart; save it in files-dock.json if users ask.
@@ -556,6 +574,73 @@ pub fn DockView(
             class: "flex min-h-0 min-w-0 flex-1 flex-col",
             "aria-label": t("files.label"),
             "data-role": "files-dock",
+            if let Some(at) = menu {
+                // Covers the window under the menu: a click, a right click or the wheel closes it.
+                div {
+                    class: "fixed inset-0 z-40",
+                    "data-role": "files-menu-away",
+                    onclick: move |_| on.call(Cmd::Menu(None)),
+                    onwheel: move |_| on.call(Cmd::Menu(None)),
+                    oncontextmenu: move |e: MouseEvent| {
+                        e.prevent_default();
+                        on.call(Cmd::Menu(None));
+                    },
+                }
+                ul {
+                    class: "fixed z-50 min-w-44 rounded-md border border-[var(--border-c)] bg-[var(--surface)] p-1 text-sm shadow-lg",
+                    // Kept inside the window when the pointer is near its right or bottom edge.
+                    style: "left:min({at.x}px, calc(100vw - 12rem));top:min({at.y}px, calc(100vh - 6rem))",
+                    role: "menu",
+                    "aria-label": t("files.menu").replace("{name}", &at.rel.file_name().unwrap_or_default().to_string_lossy()),
+                    "data-role": "files-menu",
+                    onmounted: move |_| {
+                        menu_item.set(0);
+                        focus_menu_item(0);
+                    },
+                    onkeydown: {
+                        let rel = at.rel.clone();
+                        let count = crate::files_menu::for_entry(&crate::files_menu::items(), at.is_dir).len();
+                        move |e: KeyboardEvent| {
+                            e.stop_propagation();
+                            let key = e.key().to_string();
+                            if key == "Escape" || key == "Tab" {
+                                e.prevent_default();
+                                on.call(Cmd::Menu(None));
+                                focus_line(Some(&rel));
+                            } else if let Some(to) = crate::files_menu::menu_step(count, menu_item(), &key) {
+                                e.prevent_default();
+                                menu_item.set(to);
+                                focus_menu_item(to);
+                            }
+                        }
+                    },
+                    for item in crate::files_menu::for_entry(&crate::files_menu::items(), at.is_dir) {
+                        li { role: "none",
+                            button {
+                                class: "flex w-full items-center gap-2.5 rounded px-2.5 py-1.5 text-left hover:bg-[var(--hover-bg)] focus:bg-[var(--hover-bg)] focus:outline-none",
+                                r#type: "button",
+                                role: "menuitem",
+                                tabindex: "-1",
+                                "data-item": item.id,
+                                onclick: {
+                                    let rel = at.rel.clone();
+                                    move |_| on.call(Cmd::MenuRun(item.id, rel.clone()))
+                                },
+                                svg { class: "h-4 w-4 shrink-0 text-[var(--text-muted)]", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "1.8", "aria-hidden": "true",
+                                    match item.icon {
+                                        crate::files_menu::Icon::Folder => rsx! { path { d: "M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z" } },
+                                        crate::files_menu::Icon::Copy => rsx! {
+                                            rect { x: "9", y: "9", width: "11", height: "11", rx: "2" }
+                                            path { d: "M5 15V6a2 2 0 0 1 2-2h9" }
+                                        },
+                                    }
+                                }
+                                span { {t(item.label)} }
+                            }
+                        }
+                    }
+                }
+            }
             div { class: "relative flex shrink-0 items-center gap-1 border-b border-[var(--border-c)] px-2 py-1",
                 div {
                     class: "flex min-w-0 flex-1 items-center gap-1 overflow-x-auto",
@@ -921,6 +1006,33 @@ fn tree_row(
                             r#type: "button",
                             tabindex: tab,
                             title: entry.error.clone(),
+                            oncontextmenu: {
+                                let rel = rel.clone();
+                                move |e: MouseEvent| {
+                                    e.prevent_default();
+                                    let at = e.client_coordinates();
+                                    on.call(Cmd::Menu(Some(MenuAt { rel: rel.clone(), is_dir, x: at.x, y: at.y })));
+                                }
+                            },
+                            onkeydown: {
+                                let rel = rel.clone();
+                                move |e: KeyboardEvent| {
+                                    let key = e.key().to_string();
+                                    if key != "ContextMenu" && !(key == "F10" && e.modifiers().shift()) {
+                                        return;
+                                    }
+                                    e.prevent_default();
+                                    let rel = rel.clone();
+                                    // The keyboard has no pointer: the menu opens under the line.
+                                    spawn(async move {
+                                        let (x, y) = document::eval("const r = document.activeElement.getBoundingClientRect(); return [r.left + 24, r.bottom];")
+                                            .join::<(f64, f64)>()
+                                            .await
+                                            .unwrap_or_default();
+                                        on.call(Cmd::Menu(Some(MenuAt { rel, is_dir, x, y })));
+                                    });
+                                }
+                            },
                             onclick: {
                                 let rel = rel.clone();
                                 move |_| on.call(if is_dir { Cmd::Toggle(rel.clone()) } else { Cmd::OpenFile(rel.clone()) })
