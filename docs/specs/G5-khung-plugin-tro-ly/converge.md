@@ -56,7 +56,24 @@ Trạng thái: **bản nháp của robot, còn kiểm tay chờ PO** (thử vớ
 | 17 Hộp chat nhiều cuộc: danh sách, Chat mới, đổi tên, dừng từng cuộc, thẻ nháp có Gộp, Bỏ nháp, tóm tắt | `assistant.rs` AD-35, AD-36, AD-37, M8; AD-40: mọi `button` có `onclick`, mọi điều khiển có tên truy cập, không lớp rộng cố định, bề rộng hộp theo `100vw` | Chưa bấm tay trong app thật |
 | 18 `ahw assistant chats`, `ahw assistant draft <id> --merge/--discard` | AD-38: mới nhất trước, mã, tên, trạng thái (`nghỉ`, `có nháp`, `dở lượt`), số thay đổi, thời gian, che khóa, 50 cuộc hoặc `--all`, không có cuộc thì một dòng; AD-39: gộp tăng `revision` 1, dòng `merge`, `draft.json` mất; bỏ nháp không đổi luồng; mã sai hoặc không nháp báo lỗi; gộp bị chặn nêu khối, nháp còn; thiếu hoặc thừa cờ: lỗi cách dùng (mã 2) | Không |
 
+### Chạy tay trên app thật (2026-12-15, Windows 11, dữ liệu tạm, `AHW_SECRETS=memory`, model giả kiểu OpenAI qua máy chủ cục bộ)
+
+Ảnh trong `shots/` (`g5d2-*`, `g5d1-*`, `g5a-*`, `g5b-*`). Chạy bằng `staging` 0ecf36f. Model giả biết gọi công cụ sửa luồng và trả chậm theo chữ trong tin, nên kiểm được cơ chế; chất lượng ngôn ngữ thì không.
+
+- Mục 4: bấm Dừng giữa lượt có sửa luồng thì cuộc hiện "Nghỉ · Có nháp chưa gộp" và thẻ nháp có Gộp, Bỏ nháp. Gộp: `revision` tăng, giá trị mới vào luồng thật, có nút Hoàn tác và Hoàn tác lấy lại giá trị cũ. Bỏ nháp: luồng không đổi.
+- Mục 6: đóng app khi còn nháp rồi mở lại: danh sách cuộc chat và nháp còn, không tự gộp.
+- Mục 2 (một phần): nháp sửa cùng một giá trị với một lần gộp trước, gộp sau thắng, Hoàn tác lấy lại giá trị trước. Chưa thử hai cuộc cùng chạy rồi cùng gộp.
+- Mục 1 (một phần): ba cuộc chạy cùng lúc, cuộc thứ tư bị từ chối với "Đã đủ 3 cuộc đang chạy…" và tin còn trong ô nhập. Đổi tên cuộc chat chạy được. Chưa thử ba cuộc cùng sửa ba khối rồi gộp cả ba.
+- Mục 5: xóa khối đang có job chạy: gộp bị chặn, nêu khối `claude` và "còn 1 job chưa xong", nháp còn.
+- Mục 7 (cơ chế): cuộc chat dài chạm 80% cửa sổ thì hiện "Đã tóm tắt 2 tin cũ", tóm tắt cũ được đưa vào lần tóm tắt sau. Chất lượng tóm tắt với model thật chưa kiểm (model giả chỉ trả "OK ...").
+- Mục 8: khóa API của model (đặt qua biến môi trường) không hiện trong tên cuộc chat, nội dung chat, file `events.jsonl`, và không gửi sang model; thay bằng `***`. Chuỗi trông như khóa nhưng không phải khóa đã khai báo (ví dụ `sk-ant-...` gõ tay) không bị che, theo thiết kế của `Redactor`.
+- Mục 9: hai theme, 1000 x 700 và 375 x 700. Hộp chat vừa khung ở 375 px, không tràn ngang, thẻ nháp đọc được ở cả hai theme.
+- `ahw assistant chats` (mới nhất trước, tên đã che khóa, "có nháp", số thay đổi), `ahw assistant draft <mã> --merge` (đã gộp 1 thay đổi, `revision` tăng) và `--discard` khi không có nháp (lỗi, mã 1), mã sai (lỗi), thiếu cờ (hướng dẫn, mã 2): đều đúng như spec.
+- Trang Cài đặt › Trợ lý AI chọn được model và lưu vào `assistant/settings.json`; trang Plugin và Trợ lý AI ở 375 px vừa khung.
+
+**Lỗi giao diện thấy được (chưa có thẻ):** trang Nhật ký thao tác ở 1000 px: bảng quá hẹp, cột "Đối tượng" bị ngắt từng ký tự (`workfl ow/th at`) và cột Hoàn tác phải cuộn ngang mới thấy (`shots/g5a-light-1000-nhat-ky-thao-tac-bang-hep.png`). Danh sách cuộc chat trong hộp chat chỉ thấy khoảng hai dòng cùng lúc.
+
 ### Chưa làm hoặc chưa bấm tay
 
-- **Kiểm tay với model thật (PO):** chín mục "Kiểm tay" của `g5d2-tests.md`, nhất là mục 7 (tóm tắt với model thật). Robot không có khóa thật.
-- **Ảnh chụp app thật ở hai theme, 1000 x 640 và 375 x 700:** như G5a, robot không điều khiển và chụp được cửa sổ WebView2 trên máy này. M9 không đổi giao diện (chữ trên nút giữ nguyên, chỉ đổi chỗ lấy chuỗi), nên chưa có ảnh mới.
+- **Kiểm tay với model thật (PO):** mục 7 (chất lượng tóm tắt, hỏi lại việc chỉ có ở phần đã tóm tắt) và một lần chạy với khóa thật. Robot và phiên này không có khóa thật.
+- Mục 3 (tự sửa tay một giá trị trong lúc cuộc chat cũng đổi nó) chưa bấm.
