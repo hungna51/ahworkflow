@@ -221,7 +221,7 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("import.renamed", "Tên đã có, workflow được nhập với tên"),
     ("notice.close", "Đóng thông báo"),
     ("settings.title", "Cài đặt"),
-    ("settings.back", "Quay lại Workflow"),
+    ("settings.close", "Đóng Cài đặt"),
     ("settings.pages", "Trang cài đặt"),
     ("settings.appearance", "Giao diện"),
     ("settings.storage", "Lưu trữ và lưu giữ"),
