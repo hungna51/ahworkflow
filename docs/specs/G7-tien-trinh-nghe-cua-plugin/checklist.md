@@ -20,4 +20,4 @@ Soát `spec.md` và `plan.md` đủ và rõ chưa. Soát bởi AI ngày 2026-12-
 
 ## Lệch giữa spec và plan sau khi soát
 
-Không còn. Plan mục 4 đã gán các điều 36 đến 52 vào từng PR; mọi điều từ 1 đến 52 đều thuộc một PR, trừ điều 28 đến 35 (PR 5) và 34 (plugin giả, PR 1).
+Không còn. Mọi điều từ 1 đến 52 đều đã gán vào một PR ở mục 4 của plan (điều 34, plugin giả, thuộc PR 1; điều 28 đến 33 và 35 thuộc PR 5).
