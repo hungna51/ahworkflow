@@ -1,6 +1,6 @@
 # G7: Tiến trình nghe của plugin, plan (bước 3)
 
-Trạng thái: **bước 3 Plan, chờ tech lead duyệt.** Làm theo `spec.md` (điều 1 đến 35, N1 đến N5). Đọc code tại `staging` 3ba71b5. Chưa chạy thử gì; mọi nhận định về code hiện có là từ đọc mã.
+Trạng thái: **tech lead duyệt ngày 15/12/2026; K16 đến K19 thêm ở bước 4.** Làm theo `spec.md` (điều 1 đến 52, N1 đến N5). Đọc code tại `staging` 3ba71b5. Chưa chạy thử gì; mọi nhận định về code hiện có là từ đọc mã.
 
 ## Quyết định (AI đề xuất, có lý do)
 
@@ -27,6 +27,10 @@ Trạng thái: **bước 3 Plan, chờ tech lead duyệt.** Làm theo `spec.md` 
 - **K13. Sự kiện mới, chỉ thêm.** `EventKind` thêm `AwaitingPlugin { reason }`, `Resumed`, `ListenerExited { plugin, error }`. Kiểm ở bước 7 xem có test khóa nào `match` trọn `EventKind`; nếu có thì đó là việc phải xin duyệt lại test.
 - **K14. `blocks` gửi lại khi dấu vân tay đổi.** Tác vụ nghe mỗi lượt tính băm của (mã, loại, cấu hình) các module của plugin trong workflow hiện tại; khác lần trước thì gửi `blocks`.
 - **K15. Ô trần trong trang cài đặt plugin lưu ở khóa dành riêng `ahw.max_in_flight`** trong `plugins/<id>/settings.json`. Khóa có dấu chấm nên không trùng khóa plugin tự khai; không xuất thành `AHW_SETTING_*`.
+- **K16. Cấu hình module của plugin (điều 36, 37).** `BlockDecl` thêm `config`; các khóa đó nhập vào `BlockType.config` cạnh `command`, `timeout_s`. Bảng thuộc tính đã tự suy kiểu ô từ giá trị mặc định cho khóa của plugin (`config_form.rs`, `form_fields`), nên không cần thêm kiểu ô. `run_process_with` thêm `config` vào stdin, chỉ gồm các khóa plugin khai (không lộ `command`, `env`). Vì `command` và `timeout_s` hiện cũng là ô trong bảng của module plugin, kiểm ở PR 1 xem chúng có nên ẩn với module nguồn và module chờ (không có lệnh).
+- **K17. Gửi lại lúc khởi chạy theo thứ tự cố định rồi `ready` (điều 43).** Dựng từ đĩa: `blocks` từ workflow hiện tại, `done` từ các bản ghi `sources` có `done_sent = false` mà job hết sống, `wait` từ `state/parked`.
+- **K18. `done` gửi ít nhất một lần (điều 44, 52).** Bản ghi `state/sources/...` thêm `done_sent`. Đặt `true` **sau** khi ghi dòng `done` vào stdin. Chết giữa chừng thì lần sau gửi lại. Bản ghi có `done_sent = true` được xóa khi `key` đó được dùng lại hoặc sau 7 ngày.
+- **K19. Giới hạn hàng đợi module nguồn (điều 49)** kiểm lúc nhận dòng `job`, trước khi ghi `sources`.
 
 ## 1. Cấu trúc mã
 
@@ -34,7 +38,7 @@ Trạng thái: **bước 3 Plan, chờ tech lead duyệt.** Làm theo `spec.md` 
 |---|---|
 | `ahw-core/src/plugin.rs` | `Manifest` thêm `listen`; `BlockDecl` thêm `source`, `wait`; kiểm khai báo (module nguồn không có cổng vào; `source` và `wait` không đi cùng nhau; có `source` hoặc `wait` thì phải có `[listen]`); đăng ký `plugin.listen:<id>`; mã thoát 75 (K10); `bind_to_job`, `kill_tree` thành `pub(crate)` |
 | `ahw-core/src/registry.rs` | `BlockType` thêm `plugin`, `source`, `wait`; module nguồn chạy kiểu chuyển thẳng như `manual_input` |
-| `ahw-core/src/listen.rs` (mới) | `Listener`: khởi chạy, ghi dòng, nhận dòng, dừng trong 5 giây, nhật ký stderr có che bí mật; kiểu `Line` cho tám loại dòng |
+| `ahw-core/src/listen.rs` (mới) | `Listener`: khởi chạy, ghi dòng, nhận dòng, dừng trong 5 giây, nhật ký stderr có che bí mật; kiểu `Line` cho chín loại dòng |
 | `ahw-core/src/engine.rs` | tác vụ nghe theo plugin trong `spawn_new`; xử lý `job`, `resume`; gửi `ack`, `nack`, `done`, `wait`, `cancel`, `blocks`; `park_plugin`, `resume_parked`; `live_jobs`; cổng chặn ở `block_loop`; `recover` bỏ qua job đỗ |
 | `ahw-core/src/plugin_limits.rs` (mới) | dịch vụ `plugin.limits` |
 | `ahw-core/src/events.rs`, `snapshot.rs` | sự kiện mới; job chờ plugin trong ảnh chụp trạng thái |
@@ -80,10 +84,10 @@ Mỗi PR dưới 1500 dòng, vào `staging`, xanh riêng. PR sau dựa trên PR 
 
 | PR | Nội dung | Spec |
 |---|---|---|
-| 1 | `[listen]`, `source`, `wait` trong manifest và `BlockType`; `listen.rs`; chế độ `listen` của plugin giả; engine khởi chạy, gửi `blocks`, dừng, xử lý tự thoát | điều 1 đến 10, N1, N3, N5 |
-| 2 | `job`, `ack`, `nack`, chống trùng, `origin.json`, `live_jobs`, `done` | điều 11 đến 15, N2 |
-| 3 | module chờ, `wait`, `resume`, `cancel`, gửi lại sau khởi động; mã thoát 75 | điều 16 đến 22 |
-| 4 | `max_in_flight`, `plugin.limits`, khóa `ahw.max_in_flight` | điều 23 đến 27 |
+| 1 | `[listen]`, `source`, `wait`, `config` trong manifest và `BlockType`; `config` trong stdin của module; `listen.rs`; chế độ `listen` của plugin giả; engine khởi chạy, gửi `blocks` và `ready`, dừng, xử lý tự thoát | điều 1 đến 10, 36 đến 40, 51, N1, N3, N5 |
+| 2 | `job`, `ack`, `nack`, chống trùng, `origin.json`, `live_jobs`, `done` và gửi lại `done` | điều 11 đến 15, 41, 42, 44, 49, 52, N2 |
+| 3 | module chờ, `wait`, `resume`, `cancel`, gửi lại sau khởi động; mã thoát 75 | điều 16 đến 22, 43, 45, 46, 50 |
+| 4 | `max_in_flight`, `plugin.limits`, khóa `ahw.max_in_flight` | điều 23 đến 27, 47, 48 |
 | 5 | giao diện và dòng lệnh | điều 28 đến 33, 35 |
 | 6 | tài liệu: `docs/decisions.md` (đảo quyết định G5), `plugins-mau/README.md` (giao thức nghe), `docs/folder-map.json` | |
 
@@ -96,7 +100,7 @@ Mỗi PR dưới 1500 dòng, vào `staging`, xanh riêng. PR sau dựa trên PR 
 - **Giao diện:** test đơn vị trong `ahw-app` cho nhóm bảng module, ô cấu hình, chữ trạng thái; `a11y.rs` cho điều khiển mới.
 - **Bước 9:** chạy ứng dụng với plugin giả, bấm thử ở hai theme và cửa sổ hẹp nhất.
 
-Ba test hiện bị ghi là chập chờn trong `AGENTS.md` (`qa_lowering_concurrency_applies_to_new_takes`, `qa_concurrent_failures_keep_the_queue_order`, `t13_02`) chạm đúng `block_loop`, chỗ PR 4 sửa. PR 4 phải chạy bộ test 10 lần liên tiếp trước khi mở.
+Ba test hiện bị ghi là chập chờn trong `AGENTS.md` (`qa_lowering_concurrency_applies_to_new_takes`, `qa_concurrent_failures_keep_the_queue_order`, `t13_02`) chạm đúng `block_loop`, chỗ PR 4 sửa. Với PR 4: chạy lặp **riêng ba test đó và các test mới của PR 4** 20 lần trên máy (mỗi lượt vài giây), không chạy lặp cả bộ test. Tỷ lệ đỏ của ba test đó sau PR 4 không được cao hơn trước PR 4; test mới không được đỏ lần nào. CI đỏ ở đúng ba test đó thì chạy lại job như `AGENTS.md` đang quy định.
 
 ## 6. Rủi ro
 

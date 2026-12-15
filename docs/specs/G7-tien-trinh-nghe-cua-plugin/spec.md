@@ -1,6 +1,6 @@
 # G7: Tiến trình nghe của plugin (bước 1 và 2)
 
-Trạng thái: **bước 1 và 2 xong, PO duyệt ngày 15/12/2026.** Plan ở `plan.md`.
+Trạng thái: **bước 4 xong (2026-12-15).** Plan ở `plan.md`, kết quả soát ở `checklist.md`. Các điều 36 đến 52 thêm từ bước soát.
 
 Nguồn: PO yêu cầu trong chat ngày 15/12/2026 khi làm plugin Teams: đơn mới trên Teams tự chạy workflow; workflow dừng chờ người check trả lời rồi chạy tiếp; job tự chạy tiếp sau khi đăng nhập lại; giới hạn số job chạy cùng lúc. Spec của plugin ở repo `hungna51/ahw-plugin-teams`, tệp `specs/plugin-teams.md`, các mục KH4, KH5, KH8.
 
@@ -48,7 +48,7 @@ Spec này **đảo một quyết định cũ**: G5 `spec.md` mục 11 và câu Q
 12. Dòng `job` có `key` trùng với một job **chưa kết thúc** đã tạo tại cùng module: không tạo job mới, vẫn gửi `ack`. Nhờ vậy plugin gửi lại sau sự cố không sinh job trùng.
 13. Dòng `job` trỏ tới module không tồn tại, không phải module nguồn, hoặc có cổng không khai báo: không tạo job, gửi `nack` kèm `key` và lý do.
 14. Khi một job tạo từ dòng `job` kết thúc (xong, lỗi không thử lại nữa, hoặc bị hủy; tính cả các job con do `split` sinh ra), engine gửi `done` kèm `key`.
-15. Module nguồn vẫn nhận job từ `ahw trigger` như các module đầu vào khác.
+15. `ahw trigger` vào một module nguồn bị từ chối kèm lý do. Job từ workflow khác đi vào module nguồn thuộc spec "module gọi workflow khác".
 
 ### C. Job đứng chờ plugin
 
@@ -79,6 +79,26 @@ Spec này **đảo một quyết định cũ**: G5 `spec.md` mục 11 và câu Q
 34. `ahw-test-plugin` có thêm chế độ nghe điều khiển được bằng kịch bản, để test các điều trên mà không cần plugin thật.
 35. Chữ mới trên giao diện dùng "module", không dùng "khối". Điều khiển mới dùng được bằng bàn phím, có tên truy cập; hai theme; cửa sổ hẹp nhất.
 
+### F. Bổ sung từ checklist (2026-12-15)
+
+36. `[[block]]` có thêm `config`: bảng khóa → giá trị mặc định (chữ, số, hoặc bật/tắt). Mỗi khóa thành một ô trong bảng thuộc tính của module. Áp cho **mọi** module của plugin (PO chốt 15/12/2026). Khóa trùng tên dành riêng (`command`, `timeout_s`, `env`, `retry`, `concurrency`, `max_in_flight`) làm plugin không nạp được, kèm lý do.
+37. Lệnh của module thường nhận cấu hình đó trong stdin, ở khóa `config` cạnh `job` và `inputs`. Module nguồn và module chờ nhận qua dòng `blocks`. Chỉ gửi các khóa plugin đã khai.
+38. Làm rõ điều 2: module đầu tiên của plugin được thêm lúc engine đang chạy thì tiến trình nghe khởi chạy; module cuối cùng bị xóa thì nó dừng.
+39. Làm rõ điều 5: nhật ký là `runs/listen/<plugin>.log` trong thư mục workflow, giữ 1 MB cuối.
+40. Làm rõ điều 9: khởi chạy lại thành công, hoặc engine chạy lần kế tiếp, thì mọi module đang tạm dừng **vì tiến trình nghe thoát** tự trở lại chạy. Không khởi chạy được (không thấy chương trình) được coi như tự thoát.
+41. Làm rõ điều 11: `key` là chuỗi 1 đến 200 ký tự. Đường dẫn tệp là tuyệt đối hoặc tương đối với thư mục plugin; engine chép tệp vào job trước khi gửi `ack`, sau đó plugin xóa được.
+42. Làm rõ điều 12: `key` của một job **đã kết thúc** dùng lại được và tạo job mới.
+43. Mỗi lần tiến trình nghe khởi chạy, engine gửi theo thứ tự: `blocks`; `done` cho mọi `key` đã kết thúc mà chưa báo được; `wait` cho mọi job đang chờ plugin; rồi `{"ready":true}`. Các dòng `wait` trước `ready` là **toàn bộ** job đang chờ: plugin bỏ mọi job chờ nó còn nhớ mà không có trong đó. Nhờ vậy job bị hủy lúc tiến trình không chạy không bị treo bên plugin.
+44. Làm rõ điều 14: `done` chỉ gửi cho job tạo từ dòng `job`. `done` được gửi ít nhất một lần; plugin phải chịu được việc nhận hai lần.
+45. Làm rõ điều 17: `resume` có cổng ra không khai báo thì job lỗi tại module chờ.
+46. Làm rõ điều 18: mã thoát 75 chỉ có nghĩa với module của plugin có `[listen]` và stdout đúng dạng; mọi trường hợp khác là lỗi thường. Module chạy lại mà lại thoát 75 thì job đỗ lại; không giới hạn số lần.
+47. Làm rõ điều 23 và 25: `max_in_flight` và trần là số nguyên từ 1; giá trị khác được coi là 1. Đổi giá trị có hiệu lực từ lần lấy job kế tiếp. Một job cùng các job con của nó tính là một.
+48. Khi trần chung đã đầy, thứ tự giữa các module nguồn khác nhau của cùng plugin không được bảo đảm; trong một module thì vẫn theo thứ tự tới.
+49. Hàng đợi của một module nguồn chứa tối đa 10 000 job chờ. Quá số đó, dòng `job` nhận `nack` với lý do "hàng đợi đầy".
+50. Tắt plugin khi đang có job chờ nó: job vẫn chờ. Bật lại và engine chạy thì `wait` được gửi lại (điều 43).
+51. `ahw run` khởi chạy tiến trình nghe như ứng dụng. `ahw step` thì không; job tới module chờ vẫn đỗ.
+52. Thêm vào N2: không mất `done` khi tiến trình nghe không chạy lúc job kết thúc.
+
 ## Giao thức
 
 | Chiều | Dòng | Nghĩa |
@@ -91,6 +111,7 @@ Spec này **đảo một quyết định cũ**: G5 `spec.md` mục 11 và câu Q
 | engine → plugin | `{"wait":{"key","block","job","inputs"}}` | Một job vừa đứng chờ (điều 16, 18, 19) |
 | plugin → engine | `{"resume":{"key","outputs"}}` hoặc `{"resume":{"key","error"}}` | Cho job chạy tiếp (điều 17, 18) |
 | engine → plugin | `{"cancel":"<key>"}` | Job đang chờ bị hủy (điều 20) |
+| engine → plugin | `{"ready":true}` | Hết phần gửi lại lúc khởi chạy (điều 43) |
 
 Với module chờ, `key` là mã job. Với module thường xin đứng chờ, `key` là khóa plugin đưa ra và có thể chung cho nhiều job.
 
