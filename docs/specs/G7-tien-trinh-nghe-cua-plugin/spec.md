@@ -1,6 +1,6 @@
 # G7: Tiến trình nghe của plugin (bước 1 và 2)
 
-Trạng thái: **bước 4 xong (2026-12-15).** Plan ở `plan.md`, kết quả soát ở `checklist.md`. Các điều 36 đến 52 thêm từ bước soát.
+Trạng thái: **bước 7, chờ PO duyệt bộ test (2026-12-15).** Plan ở `plan.md`, kết quả soát ở `checklist.md`, việc ở `tasks.md`, test ở `tests.md`. Các điều 36 đến 52 thêm từ bước soát.
 
 Nguồn: PO yêu cầu trong chat ngày 15/12/2026 khi làm plugin Teams: đơn mới trên Teams tự chạy workflow; workflow dừng chờ người check trả lời rồi chạy tiếp; job tự chạy tiếp sau khi đăng nhập lại; giới hạn số job chạy cùng lúc. Spec của plugin ở repo `hungna51/ahw-plugin-teams`, tệp `specs/plugin-teams.md`, các mục KH4, KH5, KH8.
 
@@ -82,7 +82,7 @@ Spec này **đảo một quyết định cũ**: G5 `spec.md` mục 11 và câu Q
 ### F. Bổ sung từ checklist (2026-12-15)
 
 36. `[[block]]` có thêm `config`: bảng khóa → giá trị mặc định (chữ, số, hoặc bật/tắt). Mỗi khóa thành một ô trong bảng thuộc tính của module. Áp cho **mọi** module của plugin (PO chốt 15/12/2026). Khóa trùng tên dành riêng (`command`, `timeout_s`, `env`, `retry`, `concurrency`, `max_in_flight`) làm plugin không nạp được, kèm lý do.
-37. Lệnh của module thường nhận cấu hình đó trong stdin, ở khóa `config` cạnh `job` và `inputs`. Module nguồn và module chờ nhận qua dòng `blocks`. Chỉ gửi các khóa plugin đã khai.
+37. Lệnh của module thường nhận cấu hình đó trong stdin, ở khóa `config` cạnh `job` và `inputs`. Module nguồn và module chờ nhận qua dòng `blocks`. Chỉ gửi các khóa plugin đã khai. Plugin không khai `config` thì stdin của module y như trước, không có khóa `config`.
 38. Làm rõ điều 2: module đầu tiên của plugin được thêm lúc engine đang chạy thì tiến trình nghe khởi chạy; module cuối cùng bị xóa thì nó dừng.
 39. Làm rõ điều 5: nhật ký là `runs/listen/<plugin>.log` trong thư mục workflow, giữ 1 MB cuối.
 40. Làm rõ điều 9: khởi chạy lại thành công, hoặc engine chạy lần kế tiếp, thì mọi module đang tạm dừng **vì tiến trình nghe thoát** tự trở lại chạy. Không khởi chạy được (không thấy chương trình) được coi như tự thoát.
