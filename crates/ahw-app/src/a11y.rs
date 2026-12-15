@@ -542,8 +542,13 @@ mod tests {
     #[test]
     fn a26_03_the_model_and_api_page_is_named_and_in_order() {
         let mut m = ahw_core::ai::models::blank();
-        (m.id, m.name) = ("m1".into(), "Model Một".into());
+        (m.id, m.name, m.endpoint) = (
+            "m1".into(),
+            "Model Một".into(),
+            "https://api.openai.com/v1".into(),
+        );
         let view = crate::models_page::ModelsView {
+            saved_models: vec![m.clone()],
             models: vec![m],
             editing: Some("m1".into()),
             ..Default::default()
@@ -557,10 +562,16 @@ mod tests {
             &[
                 "settings-nav",
                 "settings-close",
-                "model-new",
+                "provider-select",
+                "provider-key-input",
+                "fetch-models",
                 "model-test",
                 "model-edit",
                 "model-remove",
+                "model-new",
+                "advanced-toggle",
+                "models-cancel",
+                "models-apply",
             ],
         );
     }
@@ -769,7 +780,11 @@ mod tests {
         use ahw_core::command::{KeySource, KeyStatus};
 
         let mut m = ahw_core::ai::models::blank();
-        (m.id, m.name) = ("m1".into(), "Model Một".into());
+        (m.id, m.name, m.endpoint) = (
+            "m1".into(),
+            "Model Một".into(),
+            "https://api.openai.com/v1".into(),
+        );
         let view = crate::models_page::ModelsView {
             keys: vec![(
                 "m1".into(),
@@ -784,9 +799,9 @@ mod tests {
                 affected: vec![],
                 has_key: true,
             }),
-            key_box: Some("m1".into()),
             ask_reveal: Some("m1".into()),
             ask_delete_key: Some("m1".into()),
+            saved_models: vec![m.clone()],
             models: vec![m],
             ..Default::default()
         };
@@ -796,27 +811,30 @@ mod tests {
             &[
                 "settings-nav",
                 "settings-close",
-                "model-new",
+                "provider-select",
+                "key-help",
+                "provider-key-input",
+                "key-reveal",
+                "key-delete",
+                "key-reveal-ok",
+                "key-reveal-cancel",
+                "key-delete-ok",
+                "key-delete-cancel",
+                "fetch-models",
                 "model-confirm-ok",
                 "model-confirm-cancel",
                 "model-test",
                 "model-edit",
                 "model-remove",
-                "key-set",
-                "key-reveal",
-                "key-delete",
-                "key-input",
-                "key-save",
-                "key-cancel",
-                "key-reveal-ok",
-                "key-reveal-cancel",
-                "key-delete-ok",
-                "key-delete-cancel",
+                "model-new",
+                "advanced-toggle",
+                "models-cancel",
+                "models-apply",
             ],
         );
         assert_dialogs_named(&h);
         // The box a key is typed in always covers the text, and the browser keeps it to itself.
-        let (at, tag) = element(&h, "key-input");
+        let (at, tag) = element(&h, "provider-key-input");
         assert_eq!(tag, "input");
         let open = h[..at].rfind('<').unwrap();
         let input = &h[open..tag_end(&h, open)];

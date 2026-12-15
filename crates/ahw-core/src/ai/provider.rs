@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::ai::models::ModelDef;
+use crate::ai::models::{ModelDef, ModelKind};
 use crate::secrets::{Secret, resolve_key};
 
 /// Longest single wait on a `Retry-After` (plan.md §9).
@@ -556,9 +556,110 @@ fn parse_anthropic(text: &str) -> Result<Response, ProviderError> {
     Ok(r)
 }
 
+/// Lists available model ids from an OpenAI-compatible (`/models`) or Anthropic (`/v1/models`)
+/// endpoint. Any occurrence of `key` in an error message is redacted.
+pub fn fetch_models(
+    kind: ModelKind,
+    endpoint: &str,
+    key: Option<&str>,
+    timeout: Duration,
+) -> Result<Vec<String>, ProviderError> {
+    let base = endpoint.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err(ProviderError::Invalid("chưa có địa chỉ kết nối".into()));
+    }
+    let key = key.map(str::trim).filter(|k| !k.is_empty());
+    let (url, auth_headers): (String, Vec<(&str, String)>) = match kind {
+        ModelKind::Cli => {
+            return Err(ProviderError::Invalid(
+                "loại CLI không hỗ trợ lấy danh sách model".into(),
+            ));
+        }
+        ModelKind::OpenAi => {
+            let root = base.strip_suffix("/chat/completions").unwrap_or(base);
+            let url = endpoint_url(root, "/models");
+            let headers = key
+                .map(|k| vec![("authorization", format!("Bearer {k}"))])
+                .unwrap_or_default();
+            (url, headers)
+        }
+        ModelKind::Anthropic => {
+            let Some(k) = key else {
+                return Err(ProviderError::MissingKey("ANTHROPIC_API_KEY".into()));
+            };
+            let root = base.strip_suffix("/v1/messages").unwrap_or(base);
+            let url = endpoint_url(root, "/v1/models");
+            let headers = vec![
+                ("x-api-key", k.to_owned()),
+                ("anthropic-version", ANTHROPIC_VERSION.to_owned()),
+            ];
+            (url, headers)
+        }
+    };
+    let secret = key.unwrap_or_default();
+    let header_refs: Vec<(&str, &str)> =
+        auth_headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    get(&url, &header_refs, timeout)
+        .and_then(|text| parse_models_list(&text))
+        .map_err(|e| e.redact(secret))
+}
+
+fn get(url: &str, headers: &[(&str, &str)], timeout: Duration) -> Result<String, ProviderError> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(timeout))
+        .build()
+        .into();
+    let mut call = agent.get(url);
+    for (k, v) in headers {
+        call = call.header(*k, *v);
+    }
+    let mut resp = call.call().map_err(net_error)?;
+    let status = resp.status().as_u16();
+    let text = resp.body_mut().read_to_string().map_err(net_error)?;
+    if (200..=299).contains(&status) {
+        Ok(text)
+    } else {
+        Err(status_error(status, &text))
+    }
+}
+
+/// Extracts unique, sorted model ids from an OpenAI/Anthropic `/models` JSON response.
+pub fn parse_models_list(text: &str) -> Result<Vec<String>, ProviderError> {
+    let v: Value = serde_json::from_str(text).map_err(|e| ProviderError::Invalid(e.to_string()))?;
+    let items = v["data"]
+        .as_array()
+        .or_else(|| v["models"].as_array())
+        .ok_or_else(|| ProviderError::Invalid("không có danh sách `data`".into()))?;
+    let mut ids: Vec<String> = items
+        .iter()
+        .filter_map(|item| {
+            item["id"]
+                .as_str()
+                .or_else(|| item["name"].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
+        .collect();
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::split_command;
+    use super::*;
+
+    #[test]
+    fn parse_models_list_extracts_sorted_unique_ids() {
+        let json = r#"{"data":[{"id":"gpt-4o-mini"},{"id":"gpt-4o"},{"id":"gpt-4o"}]}"#;
+        assert_eq!(
+            parse_models_list(json).unwrap(),
+            vec!["gpt-4o".to_owned(), "gpt-4o-mini".to_owned()]
+        );
+        assert!(parse_models_list("{}").is_err());
+    }
 
     #[test]
     fn split_command_keeps_quoted_spaces_and_runs_no_shell() {
