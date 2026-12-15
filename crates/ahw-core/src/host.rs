@@ -246,15 +246,21 @@ pub struct Shutdown {
     left: Arc<AtomicUsize>,
 }
 
+/// A host that runs or is stopping: quitting the app has to stop it.
+fn is_busy(host: &Host) -> bool {
+    matches!(host.status(), Status::Running | Status::Stopping)
+}
+
 impl Shutdown {
+    /// True when any host runs or is stopping, so quitting would stop work (asks first).
+    pub fn any_busy(hosts: &[Arc<Host>]) -> bool {
+        hosts.iter().any(|h| is_busy(h))
+    }
+
     /// Starts `stop` on every host that runs or is stopping; `None` when none
     /// does, so the app can exit now.
     pub fn begin(hosts: &[Arc<Host>]) -> Option<Self> {
-        let busy: Vec<_> = hosts
-            .iter()
-            .filter(|h| matches!(h.status(), Status::Running | Status::Stopping))
-            .cloned()
-            .collect();
+        let busy: Vec<_> = hosts.iter().filter(|h| is_busy(h)).cloned().collect();
         if busy.is_empty() {
             return None;
         }
