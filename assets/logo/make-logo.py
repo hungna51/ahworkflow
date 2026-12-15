@@ -23,7 +23,7 @@ def mark(color, size=1024, fill=0.74):
 mark((17,17,17), fill=0.9).save("logo-mark-dark.png")     # chữ đen, nền trong suốt (cho nền sáng)
 mark((245,245,245), fill=0.9).save("logo-mark-light.png") # chữ trắng, nền trong suốt (cho nền tối)
 
-def tile(bg, fg, size=1024, radius=0.225, fill=0.88):
+def tile(bg, fg, size=1024, radius=0.225, fill=0.75):
     S = size*4
     m = Image.new("L", (S, S), 0)
     ImageDraw.Draw(m).rounded_rectangle((0,0,S-1,S-1), radius=int(S*radius), fill=255)
