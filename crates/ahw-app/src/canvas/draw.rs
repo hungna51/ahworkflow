@@ -4218,13 +4218,13 @@ mod tests {
     #[test]
     fn p02_the_count_chip_shows_the_real_number_of_blocks_and_wires() {
         let wf = two_blocks();
-        assert_eq!(count_label(&wf), "2 khối · 1 dây nối");
+        assert_eq!(count_label(&wf), "2 module · 1 dây nối");
         let h = frame(&wf, None);
         let chip = tags(&h, "count");
         assert_eq!(chip.len(), 1);
         let at = h.find(chip[0]).unwrap() + chip[0].len() + 1;
         assert!(
-            h[at..].starts_with("2 khối · 1 dây nối"),
+            h[at..].starts_with("2 module · 1 dây nối"),
             "{}",
             &h[at..at + 40]
         );
@@ -4246,11 +4246,11 @@ mod tests {
         let wired = [("a.text".to_owned(), "b.in".to_owned())];
         assert_eq!(
             count_label(&workflow(&blocks, &wired)),
-            "3 khối · 1 dây nối"
+            "3 module · 1 dây nối"
         );
-        assert_eq!(count_label(&workflow(&blocks, &[])), "3 khối · 0 dây nối");
-        assert_eq!(count_label(&workflow(&[], &[])), "0 khối · 0 dây nối");
-        assert!(frame(&workflow(&blocks, &[]), None).contains("3 khối · 0 dây nối"));
+        assert_eq!(count_label(&workflow(&blocks, &[])), "3 module · 0 dây nối");
+        assert_eq!(count_label(&workflow(&[], &[])), "0 module · 0 dây nối");
+        assert!(frame(&workflow(&blocks, &[]), None).contains("3 module · 0 dây nối"));
     }
 
     #[test]
@@ -4268,7 +4268,7 @@ mod tests {
             ("zoom-in", "Phóng to sơ đồ"),
             ("fit", "Vừa khung"),
             ("toggle-inspector", "Ẩn hoạt động"),
-            ("add-block", "+ Thêm khối"),
+            ("add-block", "+ Thêm module"),
             ("tidy", "Xếp gọn"),
             ("undo", "Hoàn tác"),
             ("redo", "Làm lại"),
@@ -4378,7 +4378,7 @@ mod tests {
         let start = std::time::Instant::now();
         let h = frame(&big, None);
         let took = start.elapsed();
-        assert!(h.contains("100 khối · 294 dây nối"), "{}", &h[..300]);
+        assert!(h.contains("100 module · 294 dây nối"), "{}", &h[..300]);
         assert_eq!(tags(&h, "block").len(), 100);
         assert!(took.as_secs_f64() < 5.0, "{took:?}");
     }

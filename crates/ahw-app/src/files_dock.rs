@@ -1233,10 +1233,10 @@ mod tests {
         let d = fixture();
         let mut m = model(&d, &RealFs);
         m.reveal(Path::new("workspaces/ghost"), &RealFs);
-        assert_eq!(m.notice.as_deref(), Some("Khối này chưa có dữ liệu"));
+        assert_eq!(m.notice.as_deref(), Some("Module này chưa có dữ liệu"));
         let h = render(&m);
         assert!(
-            after(&h, "files-notice").contains("Khối này chưa có dữ liệu"),
+            after(&h, "files-notice").contains("Module này chưa có dữ liệu"),
             "{h}"
         );
         assert!(!h.contains("files-error"), "{h}");
