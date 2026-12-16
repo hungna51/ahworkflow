@@ -585,7 +585,7 @@ impl Cli {
         let family = known_cli_family(program);
         let mut args: Vec<String> = raw_args
             .iter()
-            .filter(|a| a.as_str() != "{prompt}")
+            .filter(|a| !a.contains("{prompt}"))
             .cloned()
             .collect();
 
@@ -626,9 +626,10 @@ impl Cli {
 fn uses_max_completion_tokens(model_id: &str) -> bool {
     let id = model_id.trim().to_ascii_lowercase();
     let tail = id.rsplit('/').next().unwrap_or(&id);
-    ["o1", "o3", "o4"]
-        .iter()
-        .any(|p| tail == *p || tail.starts_with(&format!("{p}-")))
+    tail.starts_with("gpt-5")
+        || ["o1", "o3", "o4"]
+            .iter()
+            .any(|p| tail == *p || tail.starts_with(&format!("{p}-")))
 }
 
 impl Provider for Cli {
@@ -1329,6 +1330,20 @@ mod tests {
             "prompt must never be placed on CLI args: {args:?}"
         );
         assert_eq!(stdin, big_prompt);
+
+        let eq_form = ModelDef {
+            endpoint: "agy --output-format json --prompt={prompt}".into(),
+            ..agy
+        };
+        let cli = Cli::from_def(&eq_form, Path::new(".")).unwrap();
+        let (args, stdin) = cli.build_invocation(big_prompt.clone());
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.contains("{prompt}") || a.contains("xxxx")),
+            "{args:?}"
+        );
+        assert_eq!(stdin, big_prompt);
     }
 
     #[test]
@@ -1371,6 +1386,19 @@ mod tests {
             .body(&req);
         assert_eq!(gpt_body["max_tokens"], json!(4096));
         assert!(gpt_body.get("max_completion_tokens").is_none());
+
+        let gpt5_def = ModelDef {
+            model_id: "gpt-5.4".into(),
+            ..gpt_def
+        };
+        let gpt5_body = OpenAi::with_key(&gpt5_def, None)
+            .with_options(ModelOptions {
+                max_output_tokens: Some(4096),
+                ..ModelOptions::default()
+            })
+            .body(&req);
+        assert_eq!(gpt5_body["max_completion_tokens"], json!(4096));
+        assert!(gpt5_body.get("max_tokens").is_none());
     }
 
     #[test]
