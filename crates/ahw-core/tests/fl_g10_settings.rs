@@ -4,6 +4,8 @@
 use std::fs;
 use std::process::Command;
 
+use ahw_core::assistant::tools::Tools;
+use ahw_core::context::Context;
 use ahw_core::settings::{FileOpenRule, Settings, SettingsStore, Theme, load_settings};
 
 #[test]
@@ -92,4 +94,36 @@ fn fl_g10_03_stderr_probe() {
     let (store, err) = SettingsStore::open(path);
     assert!(err.is_none());
     let _ = store.get();
+}
+
+#[test]
+fn fl_g10_30_assistant_tools_cannot_read_or_edit_file_open_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = std::sync::Arc::new(MockToolHost);
+    let tools = Tools::new(Context::default(), dir.path(), host);
+    for info in tools.specs() {
+        let name = info.spec.name.to_ascii_lowercase();
+        let desc = info.spec.description.to_ascii_lowercase();
+        let schema = info.spec.input_schema.to_string().to_ascii_lowercase();
+        assert!(
+            !name.contains("open_rule")
+                && !name.contains("file_open")
+                && !desc.contains("file_open_rules")
+                && !schema.contains("file_open_rules")
+                && !schema.contains("luật mở"),
+            "assistant tool must not expose file_open_rules: {:?}",
+            info.spec.name
+        );
+    }
+}
+
+struct MockToolHost;
+
+impl ahw_core::assistant::tools::Host for MockToolHost {
+    fn engine(&self, w: &str) -> Result<std::sync::Arc<ahw_core::host::Host>, String> {
+        Err(w.to_owned())
+    }
+    fn open_workflow(&self, w: &str) -> Result<(), String> {
+        Err(w.to_owned())
+    }
 }

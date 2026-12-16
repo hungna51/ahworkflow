@@ -6,6 +6,7 @@ use std::path::Path;
 
 pub const SHOW: &str = "show_in_folder";
 pub const COPY: &str = "copy_path";
+pub const OPEN_WITH: &str = "open_with";
 
 /// The lines an item is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +20,7 @@ pub enum Target {
 pub enum Icon {
     Folder,
     Copy,
+    OpenWith,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +53,12 @@ pub fn items() -> Vec<MenuItem> {
             label: "files.menu_copy",
             icon: Icon::Copy,
             on: Target::Both,
+        },
+        MenuItem {
+            id: OPEN_WITH,
+            label: "files.menu_open_with",
+            icon: Icon::OpenWith,
+            on: Target::File,
         },
     ]
 }
@@ -137,7 +145,7 @@ mod tests {
     #[test]
     fn g6c_c1_a_file_and_a_folder_both_get_show_and_copy_in_that_order() {
         let all = items();
-        assert_eq!(ids(&for_entry(&all, false)), [SHOW, COPY]);
+        assert_eq!(ids(&for_entry(&all, false)), [SHOW, COPY, OPEN_WITH]);
         assert_eq!(ids(&for_entry(&all, true)), [SHOW, COPY]);
         for item in &all {
             assert!(
@@ -165,7 +173,10 @@ mod tests {
             on: Target::File,
         });
         assert_eq!(ids(&for_entry(&all, true)), [SHOW, COPY, "plugin.x"]);
-        assert_eq!(ids(&for_entry(&all, false)), [SHOW, COPY, "plugin.y"]);
+        assert_eq!(
+            ids(&for_entry(&all, false)),
+            [SHOW, COPY, OPEN_WITH, "plugin.y"]
+        );
     }
 
     #[test]

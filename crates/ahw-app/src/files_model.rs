@@ -5,9 +5,10 @@
 use std::path::{Path, PathBuf};
 
 use ahw_core::files::{Kind, Preview};
-use ahw_core::settings::{FileRef, FilesDockState, RECENT_FILES};
+use ahw_core::settings::{FileOpenRule, FileRef, FilesDockState, RECENT_FILES};
 
 use crate::files_dock::{Fs, Model as Tree, plain};
+use crate::files_open::{ProgramRunner, find_rule, program_file_name};
 use crate::tabs::OpenFolder;
 
 /// The narrowest the dock gets when its edge is dragged.
@@ -70,10 +71,36 @@ pub struct DockModel {
     pub width: u32,
     /// The dock covers the page, up to the left bar.
     pub maxed: bool,
+    /// Error alert shown when opening a file via a rule fails (G10).
+    pub alert: Option<String>,
 }
 
 fn on_disk(file: &FileRef) -> bool {
     file.root.join(&file.rel).is_file()
+}
+
+fn run_rule_for_file(
+    path: &Path,
+    rel: &Path,
+    rule: &FileOpenRule,
+    runner: &dyn ProgramRunner,
+) -> Result<(), String> {
+    use crate::strings::t;
+    if !path.is_file() {
+        return Err(t("files.menu_gone").replace("{name}", &rel.display().to_string()));
+    }
+    let prog = Path::new(&rule.program);
+    let prog_name = program_file_name(&rule.program);
+    if !prog.is_file() {
+        return Err(t("files.rule_exe_missing")
+            .replace("{prog}", &prog_name)
+            .replace("{ext}", &rule.ext));
+    }
+    runner.run(prog, path).map_err(|e| {
+        t("files.rule_run_failed")
+            .replace("{prog}", &prog_name)
+            .replace("{reason}", &e.to_string())
+    })
 }
 
 impl DockModel {
@@ -119,6 +146,7 @@ impl DockModel {
             recent,
             width: state.width.max(MIN_WIDTH),
             maxed: state.max,
+            alert: None,
         }
     }
 
@@ -201,17 +229,81 @@ impl DockModel {
         }
     }
 
-    /// Does the item `id` of the menu for the line `rel` of the tree, and leaves what came of
-    /// it in the tree's notice.
-    pub fn run_menu(&mut self, id: &str, rel: &Path, shell: &dyn crate::files_menu::FileShell) {
-        use crate::files_menu::{COPY, SHOW};
+    pub fn open_external_with_rule(
+        &mut self,
+        index: usize,
+        rules: &[FileOpenRule],
+        runner: &dyn ProgramRunner,
+    ) {
+        let Some(tab) = self.tabs.get(index).cloned() else {
+            return;
+        };
+        if !plain(&tab.file.rel) {
+            return;
+        }
+        let Some(rule) = find_rule(rules, &tab.file.rel.to_string_lossy()) else {
+            return;
+        };
+        let path = tab
+            .file
+            .root
+            .join(tab.file.rel.components().collect::<PathBuf>());
+        self.alert = run_rule_for_file(&path, &tab.file.rel, rule, runner).err();
+    }
+
+    pub fn double_click_file(
+        &mut self,
+        rel: &Path,
+        rules: &[FileOpenRule],
+        runner: &dyn ProgramRunner,
+    ) {
+        if !plain(rel) {
+            return;
+        }
+        let path = self.root_path().join(rel.components().collect::<PathBuf>());
+        if path.is_dir() {
+            return;
+        }
+        let Some(rule) = find_rule(rules, &rel.to_string_lossy()) else {
+            return;
+        };
+        self.alert = run_rule_for_file(&path, rel, rule, runner).err();
+    }
+
+    pub fn run_menu_with(
+        &mut self,
+        id: &str,
+        rel: &Path,
+        shell: &dyn crate::files_menu::FileShell,
+        rules: &[FileOpenRule],
+        runner: &dyn ProgramRunner,
+        opener: &dyn OpenFolder,
+    ) {
+        use crate::files_menu::{COPY, OPEN_WITH, SHOW};
         use crate::strings::t;
-        if !crate::files_dock::plain(rel) || ![SHOW, COPY].contains(&id) {
+        if !crate::files_dock::plain(rel) || ![SHOW, COPY, OPEN_WITH].contains(&id) {
             return;
         }
         // By its parts, so the path has the separators of the system.
         let path = self.root_path().join(rel.components().collect::<PathBuf>());
         let name = rel.display().to_string();
+        if id == OPEN_WITH {
+            if path.is_dir() {
+                return;
+            }
+            if !path.is_file() {
+                self.alert = Some(t("files.menu_gone").replace("{name}", &name));
+                return;
+            }
+            if let Some(rule) = find_rule(rules, &name) {
+                self.alert = run_rule_for_file(&path, rel, rule, runner).err();
+            } else {
+                opener.open_file(&path);
+                self.alert = None;
+            }
+            return;
+        }
+        self.alert = None;
         if !path.exists() {
             self.tree.notice = Some(t("files.menu_gone").replace("{name}", &name));
         } else if id == COPY {
@@ -223,6 +315,20 @@ impl DockModel {
             // "Copied" was about the item before this one.
             self.tree.notice = None;
         }
+    }
+
+    /// Does the item `id` of the menu for the line `rel` of the tree, and leaves what came of
+    /// it in the tree's notice.
+    #[cfg(test)]
+    pub fn run_menu(&mut self, id: &str, rel: &Path, shell: &dyn crate::files_menu::FileShell) {
+        self.run_menu_with(
+            id,
+            rel,
+            shell,
+            &[],
+            &crate::files_open::SystemRunner,
+            &crate::tabs::SystemOpener,
+        );
     }
 
     fn show(&mut self, sort: RootSort, path: PathBuf, fs: &dyn Fs) {

@@ -14,7 +14,6 @@ use crate::strings::t;
 
 /// Returns the lowercased extension after the last dot of a file name, or `None` for dotfiles,
 /// names without a dot, or names ending with a dot.
-#[cfg_attr(not(test), allow(dead_code))] // Used by Files dock in G10 B2.
 pub fn ext_of_filename(name: &str) -> Option<String> {
     let file_name = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let (stem, ext) = file_name.rsplit_once('.')?;
@@ -54,12 +53,10 @@ pub fn check_program(path: &Path) -> Result<PathBuf, String> {
         .map_err(|_| t("files.prog_not_found").to_owned())
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Used by Files dock in G10 B2.
 pub trait ProgramRunner {
     fn run(&self, program: &Path, file: &Path) -> io::Result<()>;
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Used by Files dock in G10 B2.
 pub struct SystemRunner;
 
 impl ProgramRunner for SystemRunner {
@@ -88,6 +85,19 @@ pub fn program_file_name(program: &str) -> String {
         .and_then(|s| s.to_str())
         .unwrap_or(program)
         .to_owned()
+}
+
+pub fn program_app_name(program: &str) -> String {
+    Path::new(program)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(program)
+        .to_owned()
+}
+
+pub fn find_rule<'a>(rules: &'a [FileOpenRule], name: &str) -> Option<&'a FileOpenRule> {
+    let ext = ext_of_filename(name)?;
+    rules.iter().find(|r| r.ext == ext)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

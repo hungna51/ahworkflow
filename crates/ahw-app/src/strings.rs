@@ -704,6 +704,7 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("files.menu", "Thao tác với {name}"),
     ("files.menu_show", "Hiện trong thư mục"),
     ("files.menu_copy", "Chép đường dẫn"),
+    ("files.menu_open_with", "Mở bằng ứng dụng"),
     ("files.copied", "Đã chép đường dẫn"),
     ("files.menu_gone", "Không tìm thấy {name}"),
     (
@@ -731,6 +732,15 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("files.image_big", "Ảnh lớn quá để hiện ({size})."),
     ("files.no_preview", "File này không xem nhanh được."),
     ("files.open_ext", "Mở bằng ứng dụng mặc định"),
+    ("files.open_with_prog", "Mở bằng {app}"),
+    (
+        "files.rule_exe_missing",
+        "Không tìm thấy chương trình {prog} để mở tệp .{ext}.",
+    ),
+    (
+        "files.rule_run_failed",
+        "Không mở được tệp bằng {prog}: {reason}",
+    ),
     (
         "inspector.empty",
         "Chọn một module trên canvas để xem chi tiết",
