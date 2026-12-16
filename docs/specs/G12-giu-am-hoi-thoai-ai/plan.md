@@ -1,6 +1,6 @@
 # G12: Giữ hội thoại AI của một đơn và giữ ấm bộ nhớ đệm, plan (bước 3)
 
-Trạng thái: **chờ tech lead (PO) duyệt.** Làm theo `spec.md` (điều 1 đến 49, N1 đến N12, "Đã chốt" và "Chốt thêm"). Đọc mã tại `origin/staging` (c74350b) ngày 16/12/2026. Tài liệu nhà cung cấp đọc cùng ngày, liệt kê ở mục 7. Chưa chạy thử gì; nhận định về mã là từ đọc mã.
+Trạng thái: **PO duyệt ngày 16/12/2026, nhận Q1 đến Q3 theo đề xuất (mục 8); Q4 (ai chạy spike) chưa chốt.** Làm theo `spec.md` (điều 1 đến 49, N1 đến N12, "Đã chốt" và "Chốt thêm"). Đọc mã tại `origin/staging` (c74350b) ngày 16/12/2026. Tài liệu nhà cung cấp đọc cùng ngày, liệt kê ở mục 7. Chưa chạy thử gì; nhận định về mã là từ đọc mã.
 
 ## 0. Phát hiện cần PO biết trước khi duyệt
 
@@ -122,6 +122,8 @@ Mỗi PR dưới 1500 dòng, một nhánh riêng từ `staging`. PR 1 làm trư�
 - **Q2. Module "Kết thúc hội thoại" xóa hội thoại hay chỉ thôi ping?** Đề xuất: xóa, vì đơn đã xong thì không còn lượt sửa nào.
 - **Q3. Làm bằng module dựng sẵn mới** (K17) thay vì khai báo trong `plugin.toml`. Đề xuất: đồng ý.
 - **Q4. Chạy spike S1 đến S3 bằng khóa API của PO**, chi phí ước dưới 1 USD. Ai chạy: PO, hay AI chạy với khóa PO đặt sẵn trong máy.
+
+**PO trả lời ngày 16/12/2026:** Q1 đồng ý (trần hòa vốn tự tính, giữ 0,5 USD làm trần tuyệt đối); Q2 xóa hội thoại; Q3 đồng ý (module dựng sẵn "Kết thúc hội thoại"). Q4 chưa chốt.
 
 ## 9. Lệch với spec
 
