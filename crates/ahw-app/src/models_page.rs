@@ -1097,6 +1097,9 @@ impl ModelsController {
         };
         let mut opts = opts;
         cache_defaults(self.view.kind, model_id, price_in, &mut opts);
+        if self.view.kind == ModelKind::Cli {
+            cli_defaults(&self.view.endpoint, &mut opts);
+        }
         self.view.models.push(ModelDef {
             id: id.clone(),
             name,
@@ -2170,6 +2173,17 @@ fn CacheCell(
     }
 }
 
+/// How a new Claude Code model goes on in a session (G12 item 40): the arguments and the field of
+/// the session id. Another command is left empty: its way is not known.
+pub fn cli_defaults(endpoint: &str, opts: &mut ModelOptions) {
+    if cli_program_stem(endpoint) == "claude" {
+        opts.resume_args = ["--resume", "{session}", "--fork-session"]
+            .map(str::to_owned)
+            .to_vec();
+        opts.session_field = Some("session_id".to_owned());
+    }
+}
+
 /// What to fill in the cache boxes of a new model from the provider's own price list (G12 item
 /// 27, K10, K12): `anthropic` 0.1 / 1.25 / 2 times the input price, 0.05 read for the 5.5 models
 /// of Opus and Sonnet; `openai` GPT-5.6 and later keep a cache 30 minutes. Else nothing.
@@ -3136,5 +3150,22 @@ mod g12_tests {
         assert!(ctl.view.error.is_none(), "{:?}", ctl.view.error);
         let saved = ctl.models.load_options();
         assert_eq!(saved["claude-x"].price_cache_read, Some(0.2));
+    }
+
+    /// KH-68: a new Claude Code model knows how to go on in a session; another CLI does not.
+    #[test]
+    fn kh68_claude_code_has_the_resume_arguments_filled_in() {
+        let (_dir, mut ctl) = controller();
+        ctl.view.kind = ModelKind::Cli;
+        ctl.view.endpoint = "claude -p --output-format json".to_owned();
+        ctl.add_model_def("sonnet", None);
+        let o = ctl.view.options_of("sonnet");
+        assert_eq!(o.resume_args, ["--resume", "{session}", "--fork-session"]);
+        assert_eq!(o.session_field.as_deref(), Some("session_id"));
+
+        ctl.view.endpoint = "codex exec --json".to_owned();
+        ctl.add_model_def("gpt", None);
+        let o = ctl.view.options_of("gpt");
+        assert!(o.resume_args.is_empty() && o.session_field.is_none());
     }
 }

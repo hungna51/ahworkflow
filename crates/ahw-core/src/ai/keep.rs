@@ -158,6 +158,17 @@ impl SavedMessage {
     }
 }
 
+/// One turn of a `cli` model: the session the CLI answered in. Only this is kept for `cli`: the
+/// words are in the CLI's own store (G12 item 42).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CliTurn {
+    pub job: String,
+    pub session: String,
+    /// `total_cost_usd` the CLI reported at the end of this turn (the whole session so far).
+    #[serde(default)]
+    pub total_usd: f64,
+}
+
 /// `state/conversations/<module>/<hash>.json` (K1, K2).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Conversation {
@@ -177,6 +188,12 @@ pub struct Conversation {
     /// The warm-keeping of this conversation (G12 K2); set when a turn is saved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keepwarm: Option<crate::ai::keepwarm::Warm>,
+    /// The turns of a `cli` model (its `turns` stay empty).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<CliTurn>,
+    /// Why a `cli` conversation cannot be gone on in: `no_session`, `no_resume`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 impl Conversation {
@@ -191,6 +208,13 @@ impl Conversation {
 
     /// Drops the last turn: everything from the last prompt on (K3).
     pub fn drop_last_turn(&mut self) {
+        if self.turns.is_empty() {
+            let job = self.last_job.clone();
+            while self.sessions.last().is_some_and(|s| s.job == job) {
+                self.sessions.pop();
+            }
+            return;
+        }
         let last = self
             .turns
             .iter()
@@ -325,10 +349,15 @@ pub fn decide(
     if conv.tools_hash != tools_hash {
         return Start::Fresh("tools_changed");
     }
+    match conv.note.as_deref() {
+        Some("no_session") => return Start::Fresh("no_session"),
+        Some("no_resume") => return Start::Fresh("no_resume"),
+        _ => {}
+    }
     if conv.last_job == job {
         conv.drop_last_turn();
     }
-    if conv.turns.is_empty() {
+    if conv.turns.is_empty() && conv.sessions.is_empty() {
         return Start::Fresh("none");
     }
     Start::Resume(conv)
@@ -432,6 +461,9 @@ pub fn keep_text(action: &str, reason: &str, key: &str, turns: u64) -> String {
         ("fresh", "too_long") => "Bắt đầu mới: hội thoại quá dài, tóm tắt không được".to_owned(),
         ("off", "bad_key") => "Không giữ hội thoại: khóa rỗng hoặc dài quá 200 ký tự".to_owned(),
         ("off", "too_big") => "Không lưu hội thoại: quá 10 MB".to_owned(),
+        ("fresh", "no_session") => "Bắt đầu phiên mới: CLI không trả mã phiên".to_owned(),
+        ("fresh", "no_resume") => "Bắt đầu phiên mới: model không khai cách nối tiếp".to_owned(),
+        ("fresh", "session_missing") => "Bắt đầu phiên mới: CLI không còn phiên cũ".to_owned(),
         _ => format!("{action}: {reason}"),
     }
 }

@@ -111,6 +111,9 @@ pub enum ProviderError {
     Network(String),
     #[error("trả lời của model không đọc được: {0}")]
     Invalid(String),
+    /// The CLI could not go on in the session (G12 item 41): it failed and printed no answer.
+    #[error("CLI không còn phiên cũ: {0}")]
+    SessionGone(String),
     #[error("CLI model lỗi: {0}")]
     Cli(String),
     /// The key store could not be read (G5a plan.md §3); there is no fallback.
@@ -130,6 +133,7 @@ impl ProviderError {
             Network(m) => Network(redact(&m, key)),
             Invalid(m) => Invalid(redact(&m, key)),
             Cli(m) => Cli(redact(&m, key)),
+            SessionGone(m) => SessionGone(redact(&m, key)),
             e @ (MissingKey(_) | Timeout | Secrets(_)) => e,
         }
     }
@@ -151,6 +155,17 @@ pub fn redact(text: &str, key: &str) -> String {
 pub enum CacheTtl {
     Minutes5,
     Hour1,
+}
+
+/// What a CLI answered in a session.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CliAnswer {
+    pub reply: Response,
+    pub usage: CacheUsage,
+    /// The session id the CLI reported, if any.
+    pub session: Option<String>,
+    /// `total_cost_usd`: the money of the whole session so far.
+    pub total_usd: Option<f64>,
 }
 
 /// The input of one answer by how it is billed (G12 item 26); `input` is the ordinary part.
@@ -179,6 +194,17 @@ pub trait Provider: Send + Sync {
     /// Asks the provider to cache the start of the prompt up to `kept` messages (G12 item 24);
     /// `None` asks for nothing. A provider that caches by itself ignores it.
     fn cache(&self, _ttl: Option<CacheTtl>, _kept: usize) {}
+
+    /// A `cli` model run in a session (G12 items 40 to 43): `resume` is the session to go on in.
+    fn complete_session(
+        &self,
+        _req: &Request,
+        _resume: Option<&str>,
+    ) -> Result<CliAnswer, ProviderError> {
+        Err(ProviderError::Invalid(
+            "model này không chạy theo phiên".into(),
+        ))
+    }
 
     /// A call that only keeps the cache warm (G12 item 32): the request as it is, with the
     /// shortest answer the provider allows, and no thinking. `one_token` asks for one token where
@@ -659,6 +685,7 @@ pub struct Cli {
     command: Vec<String>,
     model_id: String,
     workspace: PathBuf,
+    options: ModelOptions,
 }
 
 impl Cli {
@@ -671,7 +698,73 @@ impl Cli {
             command,
             model_id: def.model_id.trim().to_owned(),
             workspace: workspace.to_owned(),
+            options: ModelOptions::default(),
         })
+    }
+
+    /// Applies the options of the model: how to go on in a session (G12 item 40).
+    #[must_use]
+    pub fn with_options(mut self, options: ModelOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Whether the model says how to go on in a session.
+    pub fn can_resume(&self) -> bool {
+        !self.options.resume_args.is_empty()
+    }
+
+    /// The command line that keeps the cache of session `session` warm (G12 item 44, K14): the
+    /// flags of the turn's own command line, the way to go on in a copy of the session that is
+    /// not saved, and the shortest prompt. Nothing of any job's prompt.
+    pub fn keepwarm_invocation(&self, session: &str) -> (Vec<String>, String) {
+        let (mut args, _) = self.build_invocation(String::new());
+        args.retain(|a| a != "-p" && a != "--print" && !a.contains("{prompt}"));
+        args.extend(self.resume_args(session));
+        args.extend(["--no-session-persistence", "-p", "."].map(str::to_owned));
+        (args, String::new())
+    }
+
+    fn resume_args(&self, session: &str) -> Vec<String> {
+        let args = self.options.resume_args.iter();
+        args.map(|a| a.replace("{session}", session)).collect()
+    }
+
+    /// Runs the CLI once. `resume`: the session to go on in, with only the new prompt.
+    fn exec(&self, req: &Request, resume: Option<&str>) -> Result<String, ProviderError> {
+        let mut prompt: Vec<&str> = vec![&req.system];
+        prompt.extend(req.messages.iter().map(|m| match m {
+            Message::User(text) | Message::Assistant { text, .. } => text.as_str(),
+            Message::Tool { content, .. } => content.as_str(),
+        }));
+        prompt.retain(|p| !p.is_empty());
+        let program = &self.command[0];
+        let (mut args, stdin) = self.build_invocation(prompt.join("\n\n"));
+        if let Some(session) = resume {
+            args.extend(self.resume_args(session));
+        }
+        let none: [(&str, &str); 0] = [];
+        let (status, stdout, stderr) =
+            crate::plugin::run_child(program, &args, none, &self.workspace, stdin, req.timeout)
+                .map_err(ProviderError::Cli)?;
+        let with_stderr = |msg: String| match stderr.trim() {
+            "" => ProviderError::Cli(msg),
+            err => ProviderError::Cli(format!("{msg}\n{err}")),
+        };
+        let silent_failure = matches!(&status, Ok(s) if !s.success()) && stdout.trim().is_empty();
+        if resume.is_some() && silent_failure {
+            return Err(with_stderr_gone(
+                format!("`{program}` thoát với lỗi"),
+                &stderr,
+            ));
+        }
+        match status {
+            Err(m) if m.starts_with("timed out") => return Err(ProviderError::Timeout),
+            Err(m) => return Err(with_stderr(m)),
+            Ok(s) if !s.success() => return Err(with_stderr(format!("`{program}` thoát với {s}"))),
+            Ok(_) => {}
+        }
+        Ok(stdout)
     }
 
     fn build_invocation(&self, prompt_text: String) -> (Vec<String>, String) {
@@ -735,29 +828,45 @@ impl Cli {
 impl Provider for Cli {
     /// `tools` are ignored: the CLI has its own (spec Q9).
     fn complete(&self, req: &Request) -> Result<Response, ProviderError> {
-        let mut prompt: Vec<&str> = vec![&req.system];
-        prompt.extend(req.messages.iter().map(|m| match m {
-            Message::User(text) | Message::Assistant { text, .. } => text.as_str(),
-            Message::Tool { content, .. } => content.as_str(),
-        }));
-        prompt.retain(|p| !p.is_empty());
-        let program = &self.command[0];
-        let (args, stdin) = self.build_invocation(prompt.join("\n\n"));
-        let none: [(&str, &str); 0] = [];
-        let (status, stdout, stderr) =
-            crate::plugin::run_child(program, &args, none, &self.workspace, stdin, req.timeout)
-                .map_err(ProviderError::Cli)?;
-        let with_stderr = |msg: String| match stderr.trim() {
-            "" => ProviderError::Cli(msg),
-            err => ProviderError::Cli(format!("{msg}\n{err}")),
-        };
-        match status {
-            Err(m) if m.starts_with("timed out") => return Err(ProviderError::Timeout),
-            Err(m) => return Err(with_stderr(m)),
-            Ok(s) if !s.success() => return Err(with_stderr(format!("`{program}` thoát với {s}"))),
-            Ok(_) => {}
-        }
-        parse_cli(&stdout)
+        parse_cli(&self.exec(req, None)?)
+    }
+
+    fn complete_session(
+        &self,
+        req: &Request,
+        resume: Option<&str>,
+    ) -> Result<CliAnswer, ProviderError> {
+        let stdout = self.exec(req, resume)?;
+        let reply = parse_cli(&stdout)?;
+        let v: Value = serde_json::from_str(&stdout).unwrap_or(Value::Null);
+        let n = |k: &str| v["usage"][k].as_u64().unwrap_or(0);
+        let field = self
+            .options
+            .session_field
+            .as_deref()
+            .unwrap_or("session_id");
+        Ok(CliAnswer {
+            usage: CacheUsage {
+                input: n("input_tokens"),
+                write: n("cache_creation_input_tokens"),
+                write_1h: 0,
+                read: n("cache_read_input_tokens"),
+            },
+            session: v[field]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            total_usd: v["total_cost_usd"].as_f64(),
+            reply,
+        })
+    }
+}
+
+/// The error of a CLI that could not go on in its session, with what it said on stderr.
+fn with_stderr_gone(msg: String, stderr: &str) -> ProviderError {
+    match stderr.trim() {
+        "" => ProviderError::SessionGone(msg),
+        err => ProviderError::SessionGone(format!("{msg}\n{err}")),
     }
 }
 

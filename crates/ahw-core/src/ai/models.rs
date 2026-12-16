@@ -77,6 +77,13 @@ pub struct ModelOptions {
     /// How long the provider keeps the cache, in minutes; empty is not known (plan K12).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl_min: Option<u64>,
+    /// How a `cli` model goes on in a session (G12 item 40): its arguments, with `{session}` for
+    /// the id (`["--resume", "{session}", "--fork-session"]`). Empty: no way to go on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resume_args: Vec<String>,
+    /// The field of the CLI's json answer that holds the session id; empty is `session_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_field: Option<String>,
 }
 
 impl Default for ModelOptions {
@@ -92,6 +99,8 @@ impl Default for ModelOptions {
             price_cache_write_5m: None,
             price_cache_write_1h: None,
             cache_ttl_min: None,
+            resume_args: Vec::new(),
+            session_field: None,
         }
     }
 }

@@ -78,6 +78,9 @@ pub enum EventKind {
         price_cache_write_5m: f64,
         price_cache_write_1h: f64,
     },
+    /// The money of a `cli` turn as the CLI reports it (the rise of `total_cost_usd`), written
+    /// after the `AiCache` of the call; the cost report takes it for the price of the call.
+    AiCliCost { usd: f64 },
     /// What a job did with a kept conversation (G12). `action`: `resume`, `fresh`, `off` or
     /// `end`; `reason` is a code, empty for `resume` (`ai::keep::keep_text` words it).
     AiKeep {

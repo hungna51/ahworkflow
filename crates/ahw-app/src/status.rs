@@ -195,6 +195,7 @@ fn event_text(kind: &EventKind) -> String {
             cache_write,
             ..
         } => format!("{}: {cache_read} / {cache_write}", t("status.ev_ai_cache")),
+        EventKind::AiCliCost { usd } => format!("{}: {usd:.4} USD", t("status.ev_ai_cli_cost")),
         EventKind::AiKeep {
             action,
             key,

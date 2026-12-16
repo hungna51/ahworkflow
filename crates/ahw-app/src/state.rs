@@ -175,6 +175,7 @@ impl UiState {
             | EventKind::AiFinal { .. }
             | EventKind::AiKeep { .. }
             | EventKind::AiCache { .. }
+            | EventKind::AiCliCost { .. }
             // Counted at `Started`, which comes before it at a wait block too.
             | EventKind::AwaitingPlugin { .. }
             | EventKind::Resumed { rerun: false }

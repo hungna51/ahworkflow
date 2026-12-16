@@ -108,6 +108,14 @@ pub fn cost_report(workflow_dir: &Path, since_ms: u64) -> io::Result<Report> {
                 0,
             ),
         };
+        // A CLI that reports the money of its session: that is the price of the call.
+        let reported = events[i + 1..].iter().take(2).find_map(|n| match &n.kind {
+            EventKind::AiCliCost { usd } if n.job == event.job && n.block == event.block => {
+                Some(*usd)
+            }
+            _ => None,
+        });
+        let usd = reported.unwrap_or(usd);
         for line in [
             report.by_model.entry(model.clone()).or_default(),
             report.by_block.entry(event.block.clone()).or_default(),

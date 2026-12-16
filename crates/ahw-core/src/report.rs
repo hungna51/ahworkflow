@@ -55,6 +55,7 @@ pub fn job(wf_dir: &Path, job: &str) -> io::Result<JobReport> {
             | EventKind::AiFinal { .. }
             | EventKind::AiKeep { .. }
             | EventKind::AiCache { .. }
+            | EventKind::AiCliCost { .. }
             | EventKind::Resumed { .. }
             | EventKind::ListenerExited { .. } => {}
         }

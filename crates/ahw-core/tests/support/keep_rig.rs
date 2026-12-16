@@ -524,3 +524,62 @@ impl Kr {
 pub fn keep_dir(kr: &Kr, block: &str) -> PathBuf {
     keep::module_dir(&kr.wf(), block)
 }
+
+// ---- G12 B4: a `cli` model that goes on in a session -------------------------------------
+
+impl Kr {
+    /// The folder of the fake CLI: its sessions, its `calls.jsonl` and `replies.jsonl`.
+    pub fn cli_dir(&self) -> PathBuf {
+        self.dir.path().join("cli")
+    }
+
+    /// Turns the model `m1` into `ahw-test-plugin cli <mode> <dir>` (a CLI of its own store), with
+    /// the way to go on in a session when `resume` is true, and the window `window`.
+    pub fn make_cli(&self, mode: &str, resume: bool, window: u64) {
+        use ahw_core::ai::models::ModelOptions;
+        use ahw_core::command::update_model;
+        fs::create_dir_all(self.cli_dir()).unwrap();
+        let models = Models::open(self.data().join("models.json"));
+        let mut def = models.list().unwrap().remove(0);
+        def.kind = ModelKind::Cli;
+        def.context_tokens = window;
+        let dir = self.cli_dir().to_string_lossy().replace('\\', "/");
+        def.endpoint = format!("\"{}\" cli {mode} \"{dir}\"", PLUGIN.replace('\\', "/"));
+        update_model(&models, def).unwrap();
+        let mut options = ModelOptions::default();
+        if resume {
+            options.resume_args = ["--resume", "{session}", "--fork-session"]
+                .map(str::to_owned)
+                .to_vec();
+            options.session_field = Some("session_id".to_owned());
+        }
+        let prices = [("m1".to_owned(), options)];
+        models
+            .save_options(&std::collections::BTreeMap::from(prices))
+            .unwrap();
+    }
+
+    /// What the fake CLI should answer on its 1st, 2nd... run, one json per run.
+    pub fn cli_replies(&self, replies: &[Value]) {
+        let text: Vec<String> = replies.iter().map(Value::to_string).collect();
+        fs::create_dir_all(self.cli_dir()).unwrap();
+        fs::write(self.cli_dir().join("replies.jsonl"), text.join("\n")).unwrap();
+    }
+
+    /// The runs of the fake CLI, in order: `args`, `stdin`, `resume`, `start_ms`, `end_ms`.
+    pub fn cli_calls(&self) -> Vec<Value> {
+        let text = fs::read_to_string(self.cli_dir().join("calls.jsonl")).unwrap_or_default();
+        text.lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    /// The arguments of run `n` after `cli <mode> <dir>`.
+    pub fn cli_args(&self, n: usize) -> Vec<String> {
+        let args = self.cli_calls()[n]["args"].as_array().unwrap().clone();
+        args.iter()
+            .skip(3)
+            .map(|a| a.as_str().unwrap().to_owned())
+            .collect()
+    }
+}

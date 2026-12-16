@@ -29,7 +29,7 @@ use crate::registry::{RunInput, Runner};
 use crate::secrets;
 use keep::{Conversation, SavedMessage, Start};
 use limits::Limits;
-use models::{CachePrices, ModelDef, ModelKind, Models};
+use models::{CachePrices, ModelDef, ModelKind, ModelOptions, Models};
 use provider::{Anthropic, CacheTtl, CacheUsage, Cli, Message, OpenAi, Provider, ProviderError};
 use provider::{Request, Response};
 use provider::{ToolCall, ToolSpec};
@@ -140,7 +140,7 @@ pub fn provider_for(
     Ok(match def.kind {
         ModelKind::OpenAi => Arc::new(OpenAi::with_key(def, key()?).with_options(options)),
         ModelKind::Anthropic => Arc::new(Anthropic::with_key(def, key()?)?.with_options(options)),
-        ModelKind::Cli => Arc::new(Cli::from_def(def, workspace)?),
+        ModelKind::Cli => Arc::new(Cli::from_def(def, workspace)?.with_options(options)),
     })
 }
 
@@ -168,6 +168,10 @@ pub fn provide_ping(ctx: &Context) -> crate::context::Registration {
 struct Keeping {
     key: String,
     base: Vec<SavedMessage>,
+    /// For a `cli` model: the turns before this job's (their sessions).
+    history: Vec<keep::CliTurn>,
+    /// For a `cli` model that goes on: how many turns the conversation had.
+    resumed: Option<u64>,
     _lock: keep::KeyLock,
 }
 
@@ -235,6 +239,11 @@ impl Agent<'_> {
             (Some(key), Some(lock)) => Some(self.begin(cfg, key, lock, &prompt, started)?),
             _ => None,
         };
+        if self.def.kind == ModelKind::Cli
+            && let Some(k) = keeping
+        {
+            return self.converse_cli(cfg, k, system, prompt, started);
+        }
         let kept = keeping.as_ref().map_or(0, |k| k.base.len());
         let mut messages: Vec<Message> = keeping
             .iter()
@@ -351,6 +360,9 @@ impl Agent<'_> {
             keep::write(&path, &bytes).map_err(|e| e.to_string())?;
         }
         let start = keep::decide(loaded, now, cfg.keep_hours, &self.def.id, &tools, job);
+        let cli = self.def.kind == ModelKind::Cli;
+        let mut history = vec![];
+        let mut resumed = None;
         let (base, action, reason, turns) = match start {
             Start::Fresh(reason) => {
                 if reason == "unreadable" {
@@ -359,14 +371,24 @@ impl Agent<'_> {
                 (vec![], "fresh", reason, 0)
             }
             Start::Resume(conv) => {
-                let turns = conv.turn_count();
-                match self.fit(cfg, conv.turns, prompt, started)? {
-                    Some(base) => (base, "resume", "", turns),
-                    None => (vec![], "fresh", "too_long", 0),
+                if cli {
+                    // The CLI keeps the words; what is kept here is the list of sessions.
+                    history = conv.sessions;
+                    resumed = Some(history.len() as u64);
+                    (vec![], "resume", "", resumed.unwrap_or(0))
+                } else {
+                    let turns = conv.turn_count();
+                    match self.fit(cfg, conv.turns, prompt, started)? {
+                        Some(base) => (base, "resume", "", turns),
+                        None => (vec![], "fresh", "too_long", 0),
+                    }
                 }
             }
         };
-        self.keep_event(action, &key, turns, reason)?;
+        // A `cli` model that goes on says so after the run: it may find the session gone.
+        if resumed.is_none() {
+            self.keep_event(action, &key, turns, reason)?;
+        }
         let ttl = if cfg.keepwarm {
             CacheTtl::Hour1
         } else {
@@ -376,6 +398,8 @@ impl Agent<'_> {
         Ok(Keeping {
             key,
             base,
+            history,
+            resumed,
             _lock: lock,
         })
     }
@@ -452,6 +476,8 @@ impl Agent<'_> {
             turns,
             cold_write_usd: cold,
             keepwarm: self.warm_after(cfg, usage),
+            sessions: vec![],
+            note: None,
         };
         let path = self.keep_path(&keeping.key);
         let mut bytes = self.encode(&conv)?;
@@ -575,9 +601,146 @@ impl Agent<'_> {
         Ok(answers)
     }
 
+    /// The turn of a `cli` model that keeps (G12 items 40 to 43): goes on in the session of the
+    /// last turn when it can, and keeps the list of sessions in place of the words.
+    fn converse_cli(
+        &self,
+        cfg: &Config,
+        k: Keeping,
+        system: String,
+        prompt: String,
+        started: Instant,
+    ) -> Result<String, String> {
+        let options = self.options();
+        let can_resume = !options.resume_args.is_empty();
+        let mut resume = k.history.last().map(|t| t.session.clone());
+        let mut prev_total = k.history.last().map_or(0.0, |t| t.total_usd);
+        let mut event = k.resumed.map(|n| ("resume", "", n));
+        let answer = loop {
+            let left = cfg.timeout.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                return Err(format!("hết giờ ({} giây)", cfg.timeout.as_secs()));
+            }
+            let request = Request {
+                // A session already has the system part; only the new prompt goes.
+                system: if resume.is_some() {
+                    String::new()
+                } else {
+                    system.clone()
+                },
+                messages: vec![Message::User(prompt.clone())],
+                tools: vec![],
+                timeout: left.min(CALL_TIMEOUT),
+            };
+            match self.ask_session(request, resume.clone(), prev_total) {
+                Ok(answer) => break answer,
+                // The CLI no longer has the session: run again as a new one (item 41).
+                Err(e) if resume.is_some() && e.contains("không còn phiên cũ") => {
+                    resume = None;
+                    prev_total = 0.0;
+                    event = Some(("fresh", "session_missing", 0));
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        if let Some((action, reason, turns)) = event {
+            self.keep_event(action, &k.key, turns, reason)?;
+        }
+        self.emit(EventKind::AiFinal { steps: 1 })?;
+        let history = if resume.is_some() { k.history } else { vec![] };
+        let mut sessions = history;
+        let note = match (&answer.session, can_resume) {
+            (_, false) => Some("no_resume".to_owned()),
+            (None, true) => Some("no_session".to_owned()),
+            _ => None,
+        };
+        if let Some(session) = answer.session.clone() {
+            sessions.push(keep::CliTurn {
+                job: self.input.job.to_owned(),
+                session,
+                total_usd: answer.total_usd.unwrap_or(prev_total),
+            });
+        }
+        let conv = Conversation {
+            key: k.key.clone(),
+            model: self.def.id.clone(),
+            tools_hash: keep::tools_hash(&cfg.tools),
+            keep_hours: cfg.keep_hours,
+            updated_ms: keep::clock(self.ctx).now_ms(),
+            last_job: self.input.job.to_owned(),
+            turns: vec![],
+            cold_write_usd: 0.0,
+            keepwarm: None,
+            sessions,
+            note,
+        };
+        let bytes = self.encode(&conv)?;
+        keep::write(&self.keep_path(&k.key), &bytes)
+            .map_err(|e| format!("không lưu được hội thoại: {e}"))?;
+        Ok(answer.reply.text)
+    }
+
+    /// The options of the model of this module.
+    fn options(&self) -> ModelOptions {
+        let models = self.ctx.service::<Models>("ai.models");
+        models
+            .and_then(|m| m.load_options().remove(&self.def.id))
+            .unwrap_or_default()
+    }
+
+    /// One run of a `cli` model in a session, logged as `AiCall`, `AiCache` and, when the CLI
+    /// reports the money of the session, `AiCliCost` with the rise since `prev_total`.
+    fn ask_session(
+        &self,
+        request: Request,
+        resume: Option<String>,
+        prev_total: f64,
+    ) -> Result<provider::CliAnswer, String> {
+        let at = Instant::now();
+        let answer = self.call(move |p| p.complete_session(&request, resume.as_deref()))?;
+        let reply = &answer.reply;
+        self.emit(EventKind::AiCall {
+            model: self.def.id.clone(),
+            tokens_in: reply.tokens_in,
+            tokens_out: reply.tokens_out,
+            price_in: self.def.price_in,
+            price_out: self.def.price_out,
+            duration_ms: at.elapsed().as_millis() as u64,
+        })?;
+        let mut usage = answer.usage;
+        if usage.input + usage.write + usage.read == 0 {
+            usage.input = reply.tokens_in;
+        }
+        let p = self.prices();
+        self.emit(EventKind::AiCache {
+            input: usage.input,
+            cache_write: usage.write,
+            cache_write_1h: usage.write_1h,
+            cache_read: usage.read,
+            output: reply.tokens_out,
+            price_cache_read: p.read,
+            price_cache_write_5m: p.write_5m,
+            price_cache_write_1h: p.write_1h,
+        })?;
+        if let Some(total) = answer.total_usd {
+            self.emit(EventKind::AiCliCost {
+                usd: (total - prev_total).max(0.0),
+            })?;
+        }
+        Ok(answer)
+    }
+
     /// One call, on its own thread (a call in flight cannot be aborted, plan.md §10): waits
     /// for a free slot of the model, then for the answer, and gives up at once on a cancel.
     fn complete(&self, request: Request) -> Result<(Response, CacheUsage), String> {
+        self.call(move |p| p.complete_detailed(&request))
+    }
+
+    /// [`Agent::complete`] for any call of the provider.
+    fn call<T: Send + 'static>(
+        &self,
+        call: impl FnOnce(Arc<dyn Provider>) -> Result<T, ProviderError> + Send + 'static,
+    ) -> Result<T, String> {
         let is_stopped = || self.live.killed();
         let _slot = match &self.limits {
             Some(l) => Some(
@@ -588,7 +751,7 @@ impl Agent<'_> {
         };
         let (tx, rx) = mpsc::channel();
         let provider = Arc::clone(&self.provider);
-        thread::spawn(move || drop(tx.send(provider.complete_detailed(&request))));
+        thread::spawn(move || drop(tx.send(call(provider))));
         loop {
             match rx.recv_timeout(POLL) {
                 Ok(answer) => return answer.map_err(|e| e.to_string()),
