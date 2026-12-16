@@ -1,6 +1,6 @@
 # Checklist G8 (bước 4)
 
-Soát `spec.md` và `plan.md` đủ và rõ chưa. Soát bởi AI ngày 2026-12-16. Mục ghi "thiếu, đã chốt" là chỗ soát ra và đã sửa: spec thêm mục H (điều 29 đến 43), plan thêm T16, T17.
+Soát `spec.md` và `plan.md` đủ và rõ chưa. Soát bởi AI ngày 2026-12-16; PO duyệt cùng ngày. Mục ghi "thiếu, đã chốt" là chỗ soát ra và đã sửa: spec thêm mục H (điều 29 đến 43), plan thêm T16, T17.
 
 - [x] Làm gì nói rõ được: lệnh tab nhận cài đặt; nút có ô nhập năm kiểu; bấm dòng của bảng; hai kiểu hiển thị mới `thread` và `sections`; thời hạn riêng của nút; lỗi của nút giữ màn hình.
 - [x] Bảy câu hỏi của spec đều đã chốt (PO, 16/12/2026) và có chỗ ở plan.
