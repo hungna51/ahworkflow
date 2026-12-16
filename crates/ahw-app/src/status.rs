@@ -200,6 +200,22 @@ fn event_text(kind: &EventKind) -> String {
             format!("{} {reason}", t("status.ev_awaiting_plugin"))
         }
         EventKind::Resumed { .. } => t("status.ev_resumed").to_owned(),
+        EventKind::CalledWorkflow {
+            target_workflow,
+            target_block,
+            ..
+        } => format!(
+            "{} {target_workflow}, module {target_block}",
+            t("status.ev_called_workflow")
+        ),
+        EventKind::CalledBy {
+            caller_workflow,
+            caller_block,
+            ..
+        } => format!(
+            "{} {caller_workflow}, module {caller_block}",
+            t("status.ev_called_by")
+        ),
         EventKind::ListenerExited { plugin, error } => {
             format!("{} {plugin}: {error}", t("status.ev_listener_exited"))
         }

@@ -68,6 +68,7 @@ impl Host {
         let ctx = Context::new();
         let mut regs = registry::register_builtins(&ctx).map_err(EngineError::from)?;
         regs.push(registry::register_approval(&ctx).map_err(EngineError::from)?);
+        regs.push(registry::register_run_workflow(&ctx).map_err(EngineError::from)?);
         Ok(Self {
             _regs: regs,
             ..Self::new(dir, ctx)
