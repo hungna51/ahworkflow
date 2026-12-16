@@ -81,11 +81,11 @@ Không bị ràng buộc: `ModelOptions` (mọi chỗ dựng có `..Default`), `
 
 | PR | Nội dung | Điều |
 |---|---|---|
-| 1 | Lõi giữ và nối tiếp hội thoại cho model API: K1 đến K6, K15, K16, K18 | 1 đến 23 |
+| 1 | Lõi giữ và nối tiếp hội thoại cho model API: K1 đến K6, K15, K16, K18 | 1 đến 23, 55, 56 |
 | 2 | Đệm và chi phí: K7 đến K10, trang Models | 24 đến 29 |
-| 3 | Giữ ấm cho model API: K11 đến K13, cài đặt "tối đa 3" | 30 đến 39 |
+| 3 | Giữ ấm cho model API: K11 đến K13, cài đặt "tối đa 3" | 30 đến 39, 50, 51, 57 |
 | 4 | Model `cli`: K14 (ping CLI chỉ sau S2) | 40 đến 44 |
-| 5 | Module "Kết thúc hội thoại", giao diện, lệnh `ahw`: K17, K19; bước 9 | 45 đến 49, "Chốt thêm" 1 |
+| 5 | Module "Kết thúc hội thoại", giao diện, lệnh `ahw`: K17, K19; bước 9 | 45 đến 49, 52 đến 54 |
 
 Mỗi PR dưới 1500 dòng, một nhánh riêng từ `staging`. PR 1 làm trước; PR 2 và PR 4 làm song song được sau PR 1; PR 3 sau PR 2; PR 5 sau PR 3.
 
