@@ -1,200 +1,195 @@
-# G12: Giữ hội thoại của module AI trong 8 giờ (bước 1)
+# G12: Giữ ấm bộ nhớ đệm lời nhắc của AI trong 8 giờ (bước 1)
 
-Trạng thái: **PO duyệt bước 1 (Specify) ngày 16/12/2026, qua việc gộp PR 434. Tiếp theo: bước 2 (Clarify), các câu hỏi mở ở cuối tài liệu chưa có câu trả lời.**
+Trạng thái: **bước 1 (Specify), nháp của AI viết lại ngày 16/12/2026 theo ý PO, chờ PO duyệt lại.**
 
-Nguồn: PO chốt lúc bàn plugin Teams rằng giữ ấm 8 giờ là một spec riêng của ahworkflow. Nguyên văn tìm được trong repo `hungna51/ahw-plugin-teams` (các câu trích giữ chữ "khối" của bản gốc):
+Nguồn:
 
-- `docs/decisions.md` dòng 62: "43. **Giữ ấm hội thoại AI 8 giờ.** Là tính năng của khối `ai` trong AHW; spec riêng ở ahworkflow, không thuộc plugin này."
-- `specs/plugin-teams.md` dòng 126, mục Ngoài phạm vi: "Giữ ấm hội thoại AI trong 8 giờ: spec riêng ở ahworkflow."
-- `specs/plugin-teams-checklist.md` dòng 29: "| 6 | Giữ ấm hội thoại AI 8 giờ | Tách spec riêng ở ahworkflow |"
-- `specs/plugin-teams-tasks.md` dòng 86: "Spec "giữ ấm hội thoại AI" (quyết định 43) chưa viết. Không việc nào ở đây phụ thuộc nó."
+- Tài liệu của plugin Teams (repo plugin Teams, `docs/decisions.md` quyết định 43, `specs/plugin-teams.md` mục Ngoài phạm vi): "Giữ ấm hội thoại AI 8 giờ" là tính năng của ahworkflow, spec riêng. Con số 8 giờ đến từ đây: người làm đơn nghỉ giữa các lượt sửa trong một ngày làm việc.
+- PO nói rõ trong chat ngày 16/12/2026: "giữ ấm" là **giữ ấm bộ nhớ đệm lời nhắc của nhà cung cấp**, giống một tiện ích giữ ấm cho CLI lập trình mà PO đang dùng. Tóm ý PO:
+  - Vấn đề: bộ nhớ đệm lời nhắc hết hạn sau 5 phút hoặc 1 giờ tùy kiểu thanh toán. Nghỉ lâu rồi gửi tiếp thì nhà cung cấp ghi lại toàn bộ ngữ cảnh, tốn tiền. Ví dụ của PO: một phiên 330 nghìn token tốn vài đô la chỉ cho một tin ngắn.
+  - Tiện ích làm ba việc: (1) cảnh báo trước khi gửi lúc đệm đã nguội, kèm ước tính chi phí ghi lại; (2) giữ ấm trong một khoảng thời gian: gửi ping định kỳ để đệm không hết hạn, có thời hạn, tắt được; (3) tự bật giữ ấm sau khi người dùng vừa trả một lần ghi đệm nguội.
+  - Lưu ý của PO: mỗi ping tốn token nên chỉ giữ ấm khi chắc sẽ quay lại; với khóa API thì đệm mặc định chỉ 5 phút, muốn 1 giờ phải đặt; chương trình phải đang chạy thì ping mới hoạt động.
+- PO cũng chốt: tính năng áp cho **cả model gọi qua API lẫn model kiểu `cli`** (nối tiếp phiên của CLI).
 
-Không tài liệu nào trong repo đó giải thích "giữ ấm" là gì, và không chỗ nào nhắc bộ nhớ đệm lời nhắc. Dòng duy nhất khác có "8 giờ" là test M-10 của `specs/plugin-teams-tests.md` (để workflow có job đứng chờ chạy 8 giờ), không liên quan.
+**Bản nháp trước hiểu sai và đã bị thay.** Nó hiểu "giữ ấm" là giữ hội thoại: job sau nối tiếp trí nhớ của job trước. Nội dung đó không còn trong spec này, xem mục Ngoài phạm vi.
 
-Hai cách hiểu:
+Từ dùng trong tài liệu:
 
-- **Cách hiểu 1, giữ hội thoại.** Module `ai` lưu lại hội thoại của một việc. Job sau về cùng việc đó, tới trong 8 giờ, nối tiếp hội thoại thay vì bắt đầu từ đầu.
-- **Cách hiểu 2, giữ bộ nhớ đệm lời nhắc của nhà cung cấp.** Ứng dụng làm cho phần đầu lời nhắc còn nằm trong bộ nhớ đệm phía nhà cung cấp suốt 8 giờ, để lần gọi sau rẻ và nhanh hơn. Model không nhớ thêm gì.
-
-Spec này viết theo **cách hiểu 1**. Căn cứ: cả bốn chỗ đều ghi "hội thoại AI", không ghi "bộ nhớ đệm". Nhu cầu đi kèm là vòng sửa của plugin Teams (CP8): AI làm một việc, người check trả lời, workflow gọi lại chính nó để AI sửa, và lần sau AI cần nhớ lần trước. Bộ nhớ đệm không cho AI nhớ gì. Cách hiểu 2 là câu hỏi mở số 1.
-
-Trong tài liệu này "module" là thứ đặt trên canvas (trong code là `block`), theo G6a. "Lượt" là một lần module `ai` chạy xong cho một job: lời nhắc của job, các lần gọi công cụ, và câu trả lời cuối. "Hội thoại được giữ" là các lượt đã lưu lại để job sau nối tiếp.
+- "Module" là thứ đặt trên canvas (trong code là `block`), theo G6a.
+- "Đệm" là bộ nhớ đệm lời nhắc phía nhà cung cấp. Nó lưu phần đầu của lời nhắc. Lần gọi sau có cùng phần đầu thì rẻ và nhanh hơn. Model không nhớ thêm gì.
+- "Đệm ấm" là đệm còn hạn. "Đệm nguội" là đệm đã hết hạn: lần gọi kế phải trả tiền ghi lại.
+- "Lần gọi thật" là lần gọi model do job hoặc do người dùng gây ra. "Ping" là lần gọi do ứng dụng tự gửi, chỉ để đệm không hết hạn.
+- "Đích" là thứ được giữ ấm: một chat của trợ lý nổi, hoặc một module `ai` của một workflow (câu hỏi mở 1).
 
 ## Mục tiêu
 
-Một module `ai` làm tiếp được việc nó đã làm cho một job trước:
+Người dùng nghỉ giữa chừng rồi quay lại mà không phải trả tiền ghi lại cả ngữ cảnh, và luôn biết mình đang trả bao nhiêu:
 
-- job sau mang **cùng một khóa** với job trước (ví dụ mã của một việc) thì model nhận lại toàn bộ hội thoại cũ rồi mới nhận lời nhắc mới;
-- hội thoại được giữ **8 giờ** kể từ lượt gần nhất, quá hạn thì bị xóa và job sau bắt đầu từ đầu;
-- module không bật tính năng này chạy **y như hôm nay**.
+- lần gọi model **dùng đệm** ở nơi nhà cung cấp hỗ trợ, và chi phí hiển thị tính **đúng phần đọc đệm, ghi đệm**;
+- người dùng **bật giữ ấm** cho một đích trong một khoảng có hạn, mặc định 8 giờ; ứng dụng gửi ping định kỳ; thấy được đang bật, còn bao lâu, đã tốn bao nhiêu; tắt được;
+- trước khi gửi tin lúc đệm đã nguội, người dùng được **cảnh báo kèm ước tính chi phí**;
+- giữ ấm **không bao giờ tiêu tiền vô hạn**: có hạn, có trần, tự tắt, ứng dụng thoát thì dừng.
 
-Spec này **đảo một quyết định cũ**: G4 `spec.md` Q13 ghi "Mỗi job một cuộc hội thoại mới. Không giữ trí nhớ giữa các job." Lý do đảo: vòng sửa gọi lại cùng một việc nhiều lần, bắt AI đọc lại và làm lại từ đầu mỗi lần thì tốn tiền, chậm, và AI không biết lần trước nó đã làm gì. Quyết định cũ vẫn là mặc định.
+Lõi không biết gì về Teams hay đơn hàng.
 
-Lõi không biết gì về Teams hay đơn hàng. Khóa hội thoại là một chuỗi do người dựng workflow chọn.
+## Hiện trạng (đọc từ code, nhánh `feat/g8-buoc-9-converge`, 41635b1)
 
-## Hiện trạng (đọc từ code, nhánh `feat/g8-b2-dong-thread-sections`, 007939b)
+- **Ứng dụng gọi model ở ba nơi**, đều qua `Provider::complete` (`ahw-core/src/ai/provider.rs`):
+  - module `ai` trên canvas: `converse` (`ahw-core/src/ai/mod.rs`);
+  - trợ lý nổi: vòng lặp của một lượt (`ahw-core/src/assistant/agent.rs`) và lần tóm tắt khi chat dài (`ahw-core/src/assistant/compact.rs`);
+  - nút "Thử kết nối": dịch vụ `ai.ping` gửi một tin `ping`, không công cụ (`ai/mod.rs`, `provide_ping`). Nó không liên quan tới giữ ấm.
+- **Mỗi lần gọi gửi lại cả hội thoại:** `Request` gồm lời nhắc hệ thống, mọi tin, danh sách công cụ (`ai/provider.rs`, `Request`).
+- **Module `ai`: mỗi job một hội thoại mới.** Tin đầu là lời nhắc của module đã thay `{{in.*}}`. Giữa hai job, phần giống nhau chỉ là danh sách công cụ và lời nhắc hệ thống (các skill ghép lại) (`ai/mod.rs`, `converse`, `system`).
+- **Trợ lý nổi: hội thoại nhiều lượt, lưu trên đĩa** (`assistant/session.rs`). Ngữ cảnh màn hình của mỗi lượt được chèn ngay trước tin của lượt đó và không vào lịch sử (`assistant/agent.rs`, dòng 262 đến 295). Suy ra: giữa hai lượt, phần đầu lời nhắc lệch nhau từ chỗ chèn này. Chưa đo ảnh hưởng tới đệm.
+- **Kiểu `anthropic`:** thân yêu cầu gồm `model`, `max_tokens`, `messages`, `system`, `tools`. **Không có trường đệm nào.** Tìm `cache_control` trong mọi tệp `.rs` của `crates/` không thấy (`ai/provider.rs`, `Anthropic::body`).
+- **Kiểu `openai`** (dùng cho cả các endpoint tương thích): thân yêu cầu gồm `model`, `messages`, `tools`. **Không có trường đệm nào** (`ai/provider.rs`, `OpenAi::body`).
+- **Số token đọc từ câu trả lời:**
+  - `anthropic`: `tokens_in` là **tổng** của `input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`. Ba số không được giữ riêng (`ai/provider.rs`, `parse_anthropic`).
+  - `openai`: chỉ đọc `usage.prompt_tokens` và `usage.completion_tokens`. Không đọc số token đệm (`ai/provider.rs`, `parse`).
+  - `cli`: cũng cộng ba số như `anthropic` (`ai/provider.rs`, `parse_cli`).
+- **Chi phí tính một giá cho mọi token nhập:** `tokens_in × price_in + tokens_out × price_out`. Ở module: sự kiện `AiCall` ghi `tokens_in`, `tokens_out`, `price_in`, `price_out`; báo cáo đọc lại từ `runs/*/events.jsonl` (`ahw-core/src/events.rs`, `ai/cost.rs`, `cost_report`). Ở trợ lý: `cost` trong `agent.rs` và `compact.rs`, ghi vào sự kiện `Assistant` và `Summary` của chat (`assistant/session.rs`). Hệ quả: khi đệm hoạt động, token đọc đệm bị tính đắt hơn thật, token ghi đệm bị tính rẻ hơn thật.
+- **Khai báo model không có giá đệm:** `ModelDef` chỉ có `price_in`, `price_out`, `context_tokens`, `max_parallel` (`ai/models.rs`).
+- **Kiểu `cli`:** mỗi lần gọi chạy một tiến trình mới trong thư mục làm việc. Lời nhắc hệ thống và mọi tin nối thành một đoạn chữ, đưa qua stdin. Công cụ của module bị bỏ qua. Chỉ đọc `result` và `usage` của JSON. **Không đọc mã phiên, không có cách nối tiếp phiên** (`ai/provider.rs`, `Cli`, `parse_cli`).
+- **Không có việc định kỳ theo phút hay giờ.** Chỉ có các vòng thăm dò ngắn (50 ms đến 1 giây) để theo dõi engine và trợ lý (`ahw-app/src/run.rs`, `ahw-core/src/engine.rs`, `ahw-core/src/engine/listening.rs`).
+- **Đóng cửa sổ chỉ ẩn xuống khay**, ứng dụng vẫn chạy. Thoát qua menu khay; đang có workflow chạy thì có hộp hỏi (`ahw-app/src/tray.rs`).
+- **Giới hạn gọi song song** tính theo model (`ai/limits.rs`).
+- **Che bí mật:** mọi lỗi của nhà cung cấp đi qua `redact`, khóa API thành `***` (`ai/provider.rs`). Trợ lý có `Redactor` che khóa trước khi ghi chat (`assistant/redact.rs`).
+- **Chưa kiểm:**
+  - trợ lý nổi có cho chọn model kiểu `cli` không (mã gọi `provider_for` cho mọi kiểu, giao diện chọn model chưa đọc);
+  - bảng thuộc tính của module `ai` và tab Chi phí trong `ahw-app` (chỉ đọc tên hàm của `model_cost.rs`);
+  - lịch kiểm bản cập nhật (`ahw-app/src/update.rs`) có phải việc định kỳ không;
+  - lệnh `ahw` chạy workflow không mở ứng dụng thì gọi model qua đường nào;
+  - `ai/limits.rs`, `assistant/pool.rs`, `assistant/hub.rs` chưa đọc thân hàm.
 
-- **Một job một hội thoại, chỉ nằm trong bộ nhớ:** `converse` bắt đầu bằng đúng một tin người dùng là lời nhắc của module đã thay `{{in.*}}`, rồi lặp: gọi model, chạy công cụ model xin, thêm câu trả lời và kết quả công cụ vào danh sách tin, gọi lại. Dừng khi model trả lời mà không xin công cụ, hoặc chạm `max_steps`. Danh sách tin mất khi hàm kết thúc (`ai/mod.rs`).
-- **Thử lại bắt đầu từ tin đầu tiên** (chú thích đầu `ai/mod.rs`).
-- **Mỗi lần gọi gửi cả hội thoại:** `Request` gồm lời nhắc hệ thống, mọi tin, danh sách công cụ. Tin có ba loại: người dùng, model (chữ và các lần xin công cụ), kết quả công cụ (`ai/provider.rs`, `Request`, `Message`). Kiểu tin này dùng chung cho mọi nhà cung cấp.
-- **Lời nhắc hệ thống** là các skill ghép lại, đọc mỗi lần chạy (`ai/mod.rs`, `system`).
-- **Nhật ký không đủ để dựng lại hội thoại:** sự kiện `AiCall` chỉ ghi model, số token, giá, thời gian. `AiToolCall` và `AiToolResult` ghi tham số và kết quả đã cắt còn 4096 byte. Câu trả lời cuối chỉ nằm ở cổng `out` (`ai/mod.rs`, `emit`, `cut`).
-- **Cửa sổ ngữ cảnh:** từ bước thứ hai, nếu số token nhập của lần gọi trước vượt 95% cửa sổ của model thì module lỗi "vượt cửa sổ ngữ cảnh". Module `ai` không nén hội thoại (`ai/mod.rs`, `check_window`).
-- **Trợ lý nổi thì khác:** nó lưu hội thoại vào `assistant/sessions/<id>/events.jsonl`, và tóm tắt phần cũ khi đầy 80% cửa sổ (`assistant/session.rs`, `assistant/compact.rs`). Module `ai` không dùng hai thứ này.
-- **Model kiểu `anthropic`:** thân yêu cầu gồm `model`, `max_tokens`, `messages`, `system`, `tools`. Không có trường nào về bộ nhớ đệm lời nhắc (`ai/provider.rs`, `Anthropic::body`). Tìm `cache_control` trong cả `ahw-core` không thấy.
-- **Model kiểu `cli`:** mỗi lần gọi chạy một tiến trình mới trong thư mục làm việc của job. Lời nhắc hệ thống và mọi tin được nối thành một đoạn chữ, không ghi ai nói, rồi đưa qua stdin. Công cụ của module bị bỏ qua vì CLI tự có công cụ. Kết quả là trường `result` của JSON, hoặc cả stdout. Không có mã phiên và không có cách nối tiếp phiên của CLI (`ai/provider.rs`, `Cli`, `parse_cli`). Vì CLI không trả lời xin công cụ, module chỉ gọi nó một lần mỗi job.
-- **Số token của `cli`** cộng cả token ghi và đọc bộ nhớ đệm do CLI báo (`ai/provider.rs`, `parse_cli`).
-- **Giới hạn gọi song song** tính theo model, chung cả ứng dụng (`ai/limits.rs`).
-- **Thư mục làm việc** là `workspaces/<module>/<job>/`. Job sau có thư mục riêng, không thấy tệp của job trước (`engine.rs`, `workspace`).
-- **Mỗi workflow một engine:** `EngineLock` không cho hai tiến trình cùng chạy một workflow (`store.rs`).
-- **Che bí mật:** khóa API bị thay bằng `***` trong lỗi của nhà cung cấp (`ai/provider.rs`, `redact`). Trợ lý có `Redactor` che mọi khóa đã biết trước khi ghi hội thoại (`assistant/redact.rs`).
-- **Dọn dữ liệu chạy:** job đã xong cũ hơn 7, 30 hoặc 90 ngày được chuyển vào thùng rác theo lựa chọn của người dùng (`retention.rs`). `catalog::import` không chép `state/`, `workspaces/`, `runs/` (`catalog.rs`).
-- **Chưa kiểm:** thân yêu cầu của model kiểu `openai`. `ai/cost.rs` và `ai/models.rs` ngoài danh sách trường của `ModelDef`. Giá trị trong `{{in.*}}` và trong kết quả công cụ có được che bí mật trước khi ghi sự kiện không. `claude -p` có trả mã phiên trong JSON và có cờ nối tiếp phiên không. Bảng thuộc tính của module `ai` trong `ahw-app`.
+### Tài liệu chính thức đã đọc ngày 16/12/2026
+
+Chỉ để định hướng. Bước Plan đọc lại và chốt chi tiết API.
+
+- Kiểu `anthropic` (https://platform.claude.com/docs/en/build-with-claude/prompt-caching):
+  - Phải tự xin đệm bằng `cache_control`, ở mức cả yêu cầu hoặc trên từng khối, tối đa 4 điểm.
+  - Đệm phủ phần đầu theo thứ tự `tools`, `system`, `messages`.
+  - Thời hạn mặc định 5 phút. Có lựa chọn 1 giờ. Mỗi lần đọc đệm thì thời hạn tính lại, không thêm phí ngoài giá đọc.
+  - Giá so với giá nhập thường: ghi đệm 5 phút 1,25 lần; ghi đệm 1 giờ 2 lần; đọc đệm 0,1 lần (có ngoại lệ theo model).
+  - `input_tokens` chỉ là phần sau điểm đệm cuối. Tổng nhập là tổng ba số. Lời nhắc ngắn hơn mức tối thiểu thì không được đệm và không báo lỗi.
+  - Có ví dụ "làm ấm trước" bằng yêu cầu `max_tokens: 0`, không tính token xuất.
+- Kiểu `openai` (https://developers.openai.com/api/docs/guides/prompt-caching):
+  - Phần đầu phải đủ dài (1.024 token với các model mới nhất).
+  - Model mới: ghi đệm 1,25 lần cho thời hạn mặc định 30 phút; đọc đệm 0,1 lần; mỗi lần đọc kéo hạn ít nhất 30 phút.
+  - Model cũ hơn: không tính phí ghi; thời hạn theo `prompt_cache_retention`, kiểu mặc định giữ khoảng 5 đến 10 phút không dùng, tối đa 1 giờ.
+  - Số token đệm báo trong `usage` (trang này dùng tên trường của API Responses).
+- CLI (https://code.claude.com/docs/en/headless):
+  - `claude -p` nối tiếp phiên bằng `--continue` hoặc `--resume <mã phiên>`.
+  - `--output-format json` trả mã phiên, `usage` và `total_cost_usd`. Số tiền là ước tính phía máy khách, và là tổng cả phiên khi nối tiếp.
+
+### Điều chưa biết, phải kiểm ở bước Plan bằng tài liệu chính thức
+
+- CLI dùng đệm 5 phút hay 1 giờ, và có khác nhau theo kiểu thanh toán không (ý PO nêu, trang đã đọc không nói).
+- Một lần chạy CLI nối tiếp phiên với lời nhắc ngắn có làm mới đệm của phiên không, và có thêm lượt vào phiên không.
+- Tên trường token đệm trong câu trả lời `chat/completions` (đường ứng dụng đang gọi). Trang đã đọc chỉ nêu tên của API Responses.
+- Các endpoint tương thích `openai` khác (ví dụ model chạy trên máy) có đệm không, báo số thế nào.
+- Mức tối thiểu để được đệm của từng model kiểu `anthropic`. Ngoại lệ giá đọc đệm theo model.
+- Yêu cầu `max_tokens: 0` có dùng được với phiên bản API ứng dụng đang gửi không (`anthropic-version` trong `ai/provider.rs`).
+- Đệm có dùng chung giữa các hội thoại khác nhau có cùng phần đầu không (cần cho module `ai`: công cụ và skill giống nhau giữa các job).
+- Đổi từ đệm 5 phút sang 1 giờ giữa chừng có phải trả một lần ghi mới không.
 
 ## Phạm vi
 
-### A. Bật và khóa hội thoại
+Các điều dưới viết theo đề xuất của AI cho câu hỏi mở 1: đích là một chat của trợ lý hoặc một module `ai`. PO chọn khác thì sửa nhóm B và F.
 
-1. Module `ai` có thêm cấu hình **khóa hội thoại**: một chuỗi, dùng được `{{in.*}}` như `prompt`. Mặc định rỗng.
-2. Khóa hội thoại rỗng: module chạy y như hôm nay. Không đọc, không lưu hội thoại nào.
-3. Module `ai` có thêm cấu hình **thời gian giữ**, tính bằng giờ, mặc định 8, nhận số nguyên từ 1 đến 72. Giá trị khác được coi là 8.
-4. Với mỗi job, khóa được tính bằng cách thay `{{in.*}}` bằng dữ liệu của job. Kết quả rỗng, hoặc dài quá 200 ký tự: job chạy như chưa bật (không đọc, không lưu), và nhật ký của job ghi lý do.
-5. Một hội thoại được giữ thuộc về đúng một bộ ba: workflow, module `ai`, khóa. Hai module `ai` khác nhau, hoặc hai workflow khác nhau, không bao giờ dùng chung hội thoại, kể cả khi trùng khóa.
+### A. Dùng đệm và tính chi phí đúng
 
-### B. Nối tiếp
+1. Model kiểu `anthropic`: mọi lần gọi của module `ai` và của trợ lý xin nhà cung cấp đệm phần đầu lời nhắc. Kiểm được: hai lần gọi liền nhau, cùng phần đầu, đủ dài, cách nhau dưới thời hạn đệm thì lần thứ hai báo số token đọc đệm lớn hơn 0.
+2. Lời nhắc quá ngắn để được đệm, hoặc nhà cung cấp không đệm: lần gọi chạy bình thường, không lỗi, không cảnh báo.
+3. Model kiểu `openai`: ứng dụng đọc số token đọc đệm và ghi đệm khi câu trả lời có báo. Không báo thì coi là 0.
+4. Mỗi lần gọi model được ghi riêng bốn số: token nhập thường, token ghi đệm, token đọc đệm, token xuất.
+5. Mỗi model có thêm hai giá, tính bằng USD mỗi triệu token: giá ghi đệm và giá đọc đệm. Để trống thì bằng giá nhập (câu hỏi mở 5).
+6. Chi phí của một lần gọi bằng tổng của bốn số token, mỗi số nhân giá của nó. Áp cho tab Chi phí của workflow và chi phí của từng chat trợ lý.
+7. Tab Chi phí và chi phí của chat hiện thêm số token đọc đệm và ghi đệm.
+8. Lần gọi đã ghi trước tính năng này (không có số đệm) vẫn đọc được và cho ra đúng số tiền như hôm nay.
 
-6. Job tới module có khóa, và có hội thoại được giữ còn hạn cho khóa đó: yêu cầu gửi model gồm mọi tin của các lượt cũ theo đúng thứ tự, rồi tới lời nhắc của job này như một tin người dùng mới.
-7. Không có hội thoại được giữ, hoặc nó đã hết hạn: job bắt đầu từ đầu như hôm nay.
-8. Lời nhắc hệ thống (skill) và danh sách công cụ luôn lấy theo cấu hình hiện tại của module, không lấy từ lượt cũ.
-9. Job xong tại module (model trả lời cuối): hội thoại được lưu, gồm các lượt cũ cộng trọn lượt mới (lời nhắc, mọi lần xin công cụ, mọi kết quả công cụ với nội dung đầy đủ, câu trả lời cuối). Hạn giữ tính lại từ lúc này.
-10. Job không xong tại module (lỗi, hết giờ, quá số bước, bị hủy, engine dừng giữa chừng): hội thoại được giữ **không đổi**, và hạn giữ không tính lại. Lượt dở không được lưu.
-11. Module thử lại (`retry`), hoặc chạy lại sau khi engine dừng: bắt đầu lại từ hội thoại được giữ cộng lời nhắc của job, không từ lượt dở.
-12. Hai job cùng khóa tới cùng một module: không bao giờ chạy cùng lúc. Job tới sau chờ job trước xong tại module rồi mới bắt đầu, và nối tiếp hội thoại đã gồm lượt của job trước. Thời gian chờ không tính vào `timeout_s`. Hủy job đang chờ thì nó dừng trong 2 giây.
-13. Job khác khóa không chờ nhau.
-14. Nhật ký của job có một dòng cho biết lượt này **nối tiếp** (kèm khóa và số lượt cũ) hay **bắt đầu mới** (kèm lý do: chưa có, hết hạn, đổi model, đổi công cụ, không đọc được, khóa không hợp lệ).
+### B. Bật và tắt giữ ấm
 
-### C. Hết hạn và xóa
+9. Giữ ấm bật cho từng đích. Mặc định tắt ở mọi nơi. Chỉ người dùng bật, bằng một thao tác rõ ràng: nút trong cửa sổ chat của trợ lý; nút trên module `ai` của workflow đang mở.
+10. Lúc bật, người dùng chọn thời hạn từ 30 phút đến 8 giờ. Mặc định 8 giờ (nguồn: tài liệu plugin Teams). Giới hạn 30 phút và 8 giờ: AI đề xuất, chưa có nguồn.
+11. Trước khi bật, ứng dụng hiện ước tính: số ping tối đa, chi phí mỗi ping, tổng chi phí tối đa của cả thời hạn, và chi phí của một lần ghi lại đệm nguội để so sánh. Người dùng xác nhận thì mới bật.
+12. Chỉ bật được khi đủ hai điều: model của đích có báo số token đệm; lần gọi thật gần nhất của đích có token đọc đệm hoặc ghi đệm lớn hơn 0. Thiếu thì nút mờ và nói lý do.
+13. Đang bật thì người dùng thấy ngay tại đích: đang giữ ấm, còn bao lâu, đã gửi mấy ping, đã tốn bao nhiêu tiền.
+14. Có một chỗ liệt kê mọi đích đang giữ ấm của cả ứng dụng, mỗi dòng có nút tắt.
+15. Người dùng tắt được bất kỳ lúc nào. Sau khi tắt không còn ping nào được gửi.
+16. Hết thời hạn thì giữ ấm tự tắt. Không tự gia hạn. Muốn tiếp phải bật lại bằng tay.
 
-15. Hạn giữ tính theo giờ đồng hồ kể từ lần lưu gần nhất, kể cả lúc ứng dụng đóng và lúc workflow dừng.
-16. Hội thoại hết hạn không bao giờ được gửi cho model.
-17. Hội thoại hết hạn bị xóa khỏi đĩa trong vòng 1 giờ nếu ứng dụng đang mở hoặc `ahw run` đang chạy workflow đó. Nếu không thì bị xóa ngay lần kế tiếp ứng dụng mở hoặc workflow được chạy.
-18. Đổi thời gian giữ có hiệu lực với cả hội thoại đang giữ: hạn luôn là lần lưu gần nhất cộng thời gian giữ hiện tại của module.
-19. Xóa module `ai` khỏi workflow: mọi hội thoại được giữ của nó bị xóa trong vòng 1 giờ như điều 17. Xóa workflow thì hội thoại đi theo thư mục workflow.
-20. Hội thoại được giữ không đi theo khi nhập hoặc sao chép workflow sang thư mục khác.
-21. Dọn dữ liệu chạy (7, 30, 90 ngày) xóa job cũ không làm mất hội thoại còn hạn. Hội thoại không phụ thuộc vào việc job trước còn hay không.
+### C. Ping
 
-### D. Hội thoại dài, đổi model, đổi công cụ
+17. Ping gửi lại đúng phần đầu lời nhắc của lần gọi thật gần nhất của đích, và xin câu trả lời ngắn nhất mà nhà cung cấp cho phép.
+18. Ping không đổi gì ở đích: không thêm tin vào chat, không tạo job, không ghi ra cổng nào, không chạy công cụ nào. Câu trả lời của ping bị bỏ.
+19. Khoảng cách giữa lần gọi gần nhất (thật hoặc ping) và ping kế luôn ngắn hơn thời hạn đệm của model. Con số chốt ở Plan. Gợi ý: 4 phút cho đệm 5 phút, 50 phút cho đệm 1 giờ (AI đề xuất, chưa có nguồn).
+20. Mỗi lần gọi thật của đích làm đồng hồ ping tính lại từ đầu. Đang có lần gọi thật của đích thì không gửi ping.
+21. Ping tuân giới hạn gọi song song của model như mọi lần gọi khác.
+22. Sau một lần gọi thật mới (tin mới, chat vừa được tóm tắt, skill hoặc công cụ đổi), ping kế dùng phần đầu của lần gọi thật mới nhất. Đích đổi sang model khác thì giữ ấm tắt.
+23. Cửa sổ ẩn xuống khay: ping vẫn chạy. Ứng dụng thoát: không ping nào được gửi. Mở lại ứng dụng: mọi giữ ấm đều ở trạng thái tắt, không tự bật lại.
+24. Thoát ứng dụng lúc có đích đang giữ ấm: hộp hỏi khi thoát nói rõ giữ ấm sẽ dừng.
+25. Tới giờ ping mà đã quá thời hạn đệm kể từ lần gọi gần nhất (máy ngủ, mất mạng lâu): không gửi ping, giữ ấm tắt, lý do "đệm đã nguội".
 
-22. Module không lỗi "vượt cửa sổ ngữ cảnh" chỉ vì các lượt cũ dài. Trước khi gọi model, nếu các lượt cũ cộng lời nhắc mới ước tính vượt 80% cửa sổ của model thì phần cũ được **tóm tắt** bởi chính model đó, phần gần nhất giữ nguyên, và không bao giờ tách một lần xin công cụ khỏi kết quả của nó. Lần gọi tóm tắt được ghi thành một `AiCall` và tính chi phí.
-23. Tóm tắt lỗi, hoặc sau khi tóm tắt vẫn vượt: job bắt đầu mới với riêng lời nhắc của nó, và nhật ký ghi lý do. Job không lỗi vì việc này.
-24. Trong một lượt, luật 95% cửa sổ của G4 vẫn áp như hôm nay.
-25. Model của module lúc job tới khác model của lượt được lưu gần nhất (khác mã model trong danh sách model): bắt đầu mới. Hội thoại cũ bị thay bằng hội thoại mới khi job xong.
-26. Danh sách công cụ của module lúc job tới khác lúc lưu: bắt đầu mới, như điều 25.
-27. Đổi `prompt`, `skills`, `max_steps`, `timeout_s`, `retry` không làm mất hội thoại.
-28. Một hội thoại được giữ không quá 10 MB trên đĩa. Lượt mới làm nó vượt mức thì phần cũ được tóm tắt như điều 22 trước khi lưu. Vẫn vượt thì không lưu, hội thoại cũ bị xóa, job vẫn xong, nhật ký ghi lý do.
-29. Tệp hội thoại hỏng hoặc thuộc phiên bản định dạng không đọc được: bắt đầu mới, tệp đó bị xóa, job không lỗi.
+### D. An toàn chi phí
 
-### E. Model kiểu `cli`
+26. Mỗi lần bật có một trần chi phí. Mặc định 2 USD (AI đề xuất, chưa có nguồn), sửa được lúc bật. Ping kế sẽ làm tổng vượt trần thì không gửi, giữ ấm tắt.
+27. Mỗi lần bật có một trần số ping, bằng số ping tối đa đã hiện ở điều 11. Không bao giờ gửi quá số đó.
+28. Ping báo token đọc đệm bằng 0 (trượt đệm, tức vừa trả một lần ghi): giữ ấm tắt ngay, không gửi ping nào nữa.
+29. Ping lỗi (mạng, bị giới hạn, hết giờ): không gửi lại ngay. Hai ping liền nhau lỗi thì giữ ấm tắt (AI đề xuất, chưa có nguồn).
+30. Cả ứng dụng giữ ấm tối đa 3 đích cùng lúc (AI đề xuất, chưa có nguồn). Bật đích thứ tư bị từ chối kèm lý do.
+31. Mọi ping được tính vào chi phí, ở cùng nơi với lần gọi thật của đích (chi phí của chat; tab Chi phí của workflow), trên một dòng riêng "giữ ấm" để không lẫn với lần gọi thật.
+32. Mỗi lần giữ ấm tự tắt (hết hạn, chạm trần, trượt đệm, lỗi, đệm nguội, đổi model) để lại một thông báo người dùng thấy được: lý do, số ping đã gửi, tổng tiền đã tốn.
 
-30. Với model kiểu `cli`, G12 **không giữ** hội thoại: module chạy như chưa bật, kể cả khi khóa hội thoại có giá trị. Nhật ký của job ghi lý do. (Xem câu hỏi mở số 2.)
-31. Bảng thuộc tính ghi rõ điều 30 cạnh ô khóa hội thoại khi module đang dùng model kiểu `cli`.
+### E. Cảnh báo đệm nguội
 
-### F. Bí mật và dữ liệu trên đĩa
+33. Trợ lý: người dùng gửi tin lúc đệm của chat đã nguội, và ước tính chi phí ghi lại từ 0,10 USD trở lên (AI đề xuất, chưa có nguồn): ứng dụng hỏi trước khi gửi, kèm số tiền ước tính. Người dùng chọn gửi hoặc hủy. Hủy thì tin còn nguyên trong ô soạn.
+34. Ước tính bằng tổng token nhập của lần gọi thật gần nhất nhân giá ghi đệm của model. Giao diện ghi rõ đây là ước tính.
+35. Không cảnh báo khi: chat chưa có lần gọi nào, model không báo số đệm, hoặc ước tính dưới ngưỡng.
+36. Module `ai`: không bao giờ chặn hay hỏi trước một job. Nhật ký của job ghi lần gọi đầu đọc đệm hay ghi đệm, và bao nhiêu token.
 
-32. Hội thoại được giữ nằm trong thư mục của workflow, không nằm ở nơi nào khác trên máy và không gửi đi đâu ngoài nhà cung cấp của model đang dùng.
-33. Trước khi ghi ra đĩa, mọi giá trị bí mật ứng dụng biết (khóa API của các model, cài đặt kiểu bí mật của các plugin) bị thay bằng `***` ở mọi chỗ trong hội thoại.
-34. Quét mọi tệp trong thư mục dữ liệu sau một lần chạy có giữ hội thoại: không thấy khóa API hay bí mật của plugin nào.
-35. Bảng thuộc tính của module `ai` hiện số hội thoại đang giữ và có nút "Xóa hội thoại đang giữ". Bấm thì hỏi xác nhận rồi xóa hết hội thoại của module đó. Job đang chạy không bị ảnh hưởng, lượt của nó vẫn được lưu khi xong.
-36. Việc ở điều 35 làm được qua lớp lệnh chung, nên dòng lệnh `ahw` làm được như giao diện.
+### F. Model kiểu `cli`
 
-### G. Chi phí và giao diện
+37. Với model `cli`, ứng dụng không tự xin đệm: CLI tự lo. Số token đọc đệm, ghi đệm và chi phí lấy từ số CLI báo, ghi riêng như điều 4 khi CLI có báo.
+38. Giữ ấm cho model `cli` chỉ bật được khi đủ ba điều: CLI trả mã phiên; khai báo model có cách nối tiếp phiên; CLI báo số token đệm. Thiếu thì nút mờ và nói lý do.
+39. Giữ ấm cho model `cli` chỉ áp cho chat của trợ lý. Module `ai` chạy model `cli` không bật được, vì mỗi job là một phiên CLI mới (câu hỏi mở 7).
+40. Ping của model `cli` là một lần chạy CLI nối tiếp đúng phiên của chat, không chạy trong thư mục làm việc của job nào. Mọi điều ở nhóm C, D và G áp như với model gọi qua API. Nếu ping để lại dấu vết trong phiên của CLI thì hộp xác nhận ở điều 11 phải nói rõ.
 
-37. Mỗi lần gọi model vẫn ghi `AiCall` như hôm nay. Token nhập của lượt nối tiếp gồm cả các lượt cũ, nên chi phí thật phản ánh đúng việc giữ hội thoại.
-38. Bảng thuộc tính của module `ai` có ô "Khóa hội thoại" và ô "Giữ trong (giờ)". Ô khóa có dòng giải thích ngắn: job cùng khóa sẽ nối tiếp hội thoại, để trống thì mỗi job bắt đầu từ đầu.
-39. Chữ mới trên giao diện dùng "module", không dùng "khối". Điều khiển mới dùng được bằng bàn phím và có tên truy cập. Hiển thị đúng ở theme sáng, theme tối và cửa sổ rộng 375 px.
-40. Mẫu `examples/7-ai`, hoặc một mẫu mới, có một module `ai` bật khóa hội thoại và chạy được với model giả.
+### G. Nhật ký và bí mật
+
+41. Mỗi ping có một dòng nhật ký: giờ, đích, model, bốn số token, số tiền, kết quả (trúng đệm, trượt đệm, lỗi). Mỗi lần bật và tắt cũng có một dòng, kèm lý do tắt.
+42. Khóa API không xuất hiện trong nhật ký, thông báo hay lỗi của ping. Lỗi của ping được che như lỗi của nhà cung cấp hôm nay. Nhật ký ping không chứa nội dung lời nhắc.
+
+## Không được phá
+
+- **N1.** Đích không bật giữ ấm thì ứng dụng không gửi thêm lần gọi nào so với hôm nay.
+- **N2.** Mỗi job của module `ai` vẫn là một hội thoại mới (G4 `spec.md` Q13). Giữ ấm không cho model nhớ thêm gì.
+- **N3.** Kiểm cửa sổ ngữ cảnh (95% ở module, nén ở 80% của trợ lý) vẫn dùng tổng token nhập như hôm nay.
+- **N4.** Báo cáo chi phí của các run và chat đã có không đổi số tiền.
+- **N5.** Nút "Thử kết nối" (`ai.ping`) chạy như hôm nay và không bị tính là ping giữ ấm.
+- **N6.** Hủy job, `timeout_s`, `retry`, `max_steps`, `max_parallel` chạy như hôm nay. Ping không làm job lỗi và không làm job bị tính là quá giờ.
+- **N7.** Câu trả lời của model cho cùng một lời nhắc không đổi vì có đệm: ứng dụng không sửa nội dung lời nhắc, chỉ thêm dấu xin đệm.
+- **N8.** Mọi chỗ đang che bí mật vẫn che. Khóa API vẫn không nằm trong sự kiện, `run.log`, chat.
+- **N9.** Lõi và giao diện không có chữ nào riêng của Teams hay đơn hàng.
 
 ## Ngoài phạm vi
 
-- Giữ bộ nhớ đệm lời nhắc của nhà cung cấp, gửi yêu cầu định kỳ để giữ nó còn sống (cách hiểu 2, câu hỏi mở số 1).
-- Nối tiếp phiên riêng của CLI agent (câu hỏi mở số 2).
-- Mang tệp trong thư mục làm việc của job trước sang job sau. Tệp đi theo dữ liệu của job (ví dụ qua module gọi workflow khác, G11). AI nhớ nội dung tệp đã đọc vì kết quả công cụ nằm trong hội thoại.
-- Chia sẻ hội thoại giữa hai module `ai`, giữa hai workflow, hoặc giữa module `ai` và trợ lý nổi.
-- Trí nhớ dài hạn, tìm lại hội thoại đã hết hạn, giữ không thời hạn.
-- Xem, sửa, xuất nội dung hội thoại đang giữ trên giao diện. Xóa riêng một khóa.
-- Lời nhắc riêng cho lượt nối tiếp khác lời nhắc lượt đầu. Người dựng workflow tự viết `prompt` theo dữ liệu của job.
-- Mã hóa hội thoại trên đĩa.
-- Giới hạn tổng dung lượng mọi hội thoại của một workflow, hoặc giới hạn số lượt.
-- Giữ lượt dở của job lỗi để chạy tiếp từ giữa.
-- Đổi cách tính chi phí ước tính của G4.
-- Module của plugin giữ hội thoại. Chỉ module `ai` dựng sẵn.
-
-## Yêu cầu không chức năng
-
-- N1. Mọi test đã khóa trước G12 vẫn qua mà không sửa.
-- N2. Module `ai` có khóa hội thoại rỗng gửi model đúng những yêu cầu như trước G12, từng byte của phần tin.
-- N3. Không mất và không hỏng hội thoại được giữ khi engine hoặc cả tiến trình bị dừng ở bất kỳ điểm nào: sau đó hội thoại hoặc là bản trước lượt đang chạy, hoặc là bản đã gồm trọn lượt đó, không bao giờ là bản dở.
-- N4. Khóa API và bí mật của plugin không xuất hiện trong hội thoại trên đĩa, trong nhật ký và trong thông báo lỗi.
-- N5. Không test nào gọi API thật. Dùng model giả của G4. Thời gian 8 giờ được kiểm bằng đồng hồ giả, không chờ thật.
-- N6. Đọc và lưu một hội thoại 10 MB thêm không quá 1 giây vào thời gian chạy của module.
-- N7. Lõi không có chữ nào riêng của Teams hay đơn hàng.
+- **Nối tiếp trí nhớ giữa các job** (job sau nhận lại hội thoại của job trước, khóa hội thoại, hạn giữ hội thoại): nội dung của bản nháp trước. Spec riêng nếu PO cần.
+- Tự bật giữ ấm mà không có người bấm, kể cả sau một lần ghi đệm nguội (câu hỏi mở 4).
+- Giữ ấm khi ứng dụng đã thoát: dịch vụ nền, tác vụ hẹn giờ của hệ điều hành.
+- Ping khi workflow chạy bằng lệnh `ahw` mà không mở ứng dụng (câu hỏi mở 9).
+- Sắp lại lời nhắc để tăng tỉ lệ trúng đệm (ví dụ chỗ chèn ngữ cảnh màn hình của trợ lý). Plan chỉ làm phần cần để ping trúng đệm.
+- Đổi cách tính ước tính chi phí theo tháng của tab Chi phí.
+- Xóa đệm theo yêu cầu, gọi theo lô, và các nền tảng đám mây khác của cùng nhà cung cấp.
+- Đệm cho lần tóm tắt chat của trợ lý (`assistant/compact.rs`): chỉ cần tính chi phí đúng theo nhóm A.
 
 ## Câu hỏi mở (bước 2), kèm đề xuất của AI
 
-1. **"Giữ ấm" là giữ hội thoại hay giữ bộ nhớ đệm lời nhắc của nhà cung cấp?**
-   - (a) Giữ hội thoại: job sau cùng khóa nối tiếp, AI nhớ lượt trước (spec này).
-   - (b) Giữ bộ nhớ đệm lời nhắc: ứng dụng đánh dấu phần đầu lời nhắc để nhà cung cấp lưu đệm và giữ cho nó còn sống 8 giờ. AI không nhớ gì thêm, chỉ rẻ và nhanh hơn.
-   - (c) Cả hai.
-   - Đề xuất: (a). Lý do: bốn chỗ trong tài liệu đều ghi "hội thoại". Nhu cầu vòng sửa cần AI nhớ. Hôm nay mã không gửi trường bộ nhớ đệm nào, và giữ bộ nhớ đệm sống 8 giờ nghĩa là phải gửi yêu cầu trả tiền định kỳ cả khi không có việc. Nếu PO muốn (b) thì spec này phải viết lại gần hết.
-
-2. **Module "AI làm đơn" của PO dùng model kiểu API hay kiểu `cli`?** Câu này đổi phạm vi nhiều nhất.
-   - (a) G12 chỉ giữ hội thoại cho model kiểu `openai` và `anthropic`. Kiểu `cli` chạy như chưa bật (điều 30).
-   - (b) Với `cli`, ứng dụng gửi lại chữ của các lượt cũ (lời nhắc và câu trả lời cuối) trong lời nhắc mới. CLI không nhớ tệp đã đọc và công cụ đã chạy, vì những thứ đó nằm trong phiên riêng của CLI mà ứng dụng không thấy.
-   - (c) Với `cli`, ứng dụng nối tiếp phiên riêng của CLI: model khai thêm cách nối tiếp, ứng dụng nhớ mã phiên theo khóa trong thời gian giữ. CLI nhớ đủ. Phụ thuộc từng CLI.
-   - Đề xuất: (a) nếu module của PO dùng API. Nếu nó dùng `cli` (ví dụ `claude -p`) thì chọn (c) và thêm một nhóm điều cho nó, vì (b) không đạt mục tiêu "nhớ tệp đã đọc". Lý do: hôm nay mã nối mọi tin thành một đoạn chữ cho CLI và không có mã phiên. Chưa kiểm CLI nào trả mã phiên, bước Plan phải đọc tài liệu chính thức.
-
-3. **8 giờ tính từ đâu?**
-   - (a) Từ lượt xong gần nhất, mỗi lượt mới tính lại (điều 9, 15).
-   - (b) Từ lượt đầu tiên, không tính lại.
-   - Đề xuất: (a). Lý do: vòng sửa có thể nhiều lượt trong một ngày làm việc. (b) làm lượt thứ ba mất trí nhớ dù vừa làm xong lượt hai.
-
-4. **Thời gian giữ cố định 8 giờ hay chỉnh được?**
-   - (a) Chỉnh được ở từng module, mặc định 8, từ 1 đến 72 giờ (điều 3).
-   - (b) Cố định 8 giờ, không có ô nào.
-   - Đề xuất: (a). Lý do: người check có thể trả lời sáng hôm sau, lúc đó 8 giờ đã hết. Một ô số không tốn bao nhiêu. Trần 72 do AI đặt, chưa có nguồn.
-
-5. **Hội thoại giữ quá dài so với cửa sổ ngữ cảnh thì làm gì?**
-   - (a) Tóm tắt phần cũ bằng chính model đó, như trợ lý nổi đang làm (điều 22).
-   - (b) Bỏ nguyên các lượt cũ nhất cho tới khi vừa. Không tốn lần gọi nào.
-   - (c) Bắt đầu mới, bỏ hết.
-   - (d) Lỗi như hôm nay.
-   - Đề xuất: (a). Lý do: lượt đầu thường chứa phần việc chính, bỏ nó thì AI mất thứ cần nhớ nhất. `docs/decisions.md` đã chốt cùng cách cho trợ lý nổi (80% cửa sổ). Tốn thêm một lần gọi, được ghi vào chi phí. Chưa kiểm phần nén của trợ lý dùng lại được tới đâu, đó là việc của bước Plan.
-
-6. **Đổi model hoặc đổi danh sách công cụ giữa hai lượt thì nối tiếp hay bắt đầu mới?**
-   - (a) Bắt đầu mới (điều 25, 26).
-   - (b) Vẫn nối tiếp.
-   - (c) Đổi model thì nối tiếp, đổi công cụ thì bắt đầu mới.
-   - Đề xuất: (a). Lý do: hội thoại cũ chứa các lần xin công cụ theo định dạng và mã của nhà cung cấp cũ, và có thể nhắc tới công cụ module không còn được dùng. Nhà cung cấp có thể từ chối yêu cầu như vậy. Bắt đầu mới thì chắc chắn chạy được.
-
-7. **Hai job cùng khóa tới cùng lúc: chờ nhau hay job sau bắt đầu mới?**
-   - (a) Chờ nhau, chạy lần lượt (điều 12).
-   - (b) Job sau không nối tiếp, chạy song song như chưa bật, không lưu.
-   - Đề xuất: (a). Lý do: (b) cho kết quả khác nhau tùy thời điểm, khó kiểm. Job chờ có chiếm một chỗ chạy của module, chấp nhận được vì cùng khóa nghĩa là cùng một việc.
-
-8. **Có cần nút "Xóa hội thoại đang giữ" (điều 35, 36) không?**
-   - (a) Có, một nút cho cả module.
-   - (b) Không. Muốn xóa thì đổi khóa hoặc chờ hết hạn.
-   - Đề xuất: (a). Lý do: hội thoại có thể chứa dữ liệu người dùng không muốn để lại trên đĩa, và khi AI bị kẹt trong một ngữ cảnh sai thì cần cách bắt đầu lại ngay. Không ai yêu cầu nút này, PO bỏ được.
-
-9. **Hội thoại trên đĩa có cần mã hóa không?**
-   - (a) Không. Che khóa API và bí mật của plugin (điều 33), phần còn lại lưu như chữ thường trong thư mục workflow.
-   - (b) Mã hóa bằng khóa của hệ điều hành.
-   - Đề xuất: (a). Lý do: dữ liệu vào và ra của job đã nằm trong `workspaces/` dưới dạng chữ thường, hội thoại không lộ thêm loại dữ liệu mới. Lưu ý: bí mật ứng dụng không biết (ví dụ mật khẩu nằm trong một tệp AI đọc) không che được.
-
-10. **Khóa hội thoại rỗng sau khi thay `{{in.*}}` (điều 4): chạy như chưa bật hay lỗi?**
-    - (a) Chạy như chưa bật, ghi nhật ký.
-    - (b) Module lỗi.
-    - Đề xuất: (a). Lý do: việc vẫn làm được, chỉ là không nhớ. Lỗi sẽ làm dừng cả module vì một job thiếu trường.
-
-11. **Tên thư mục giai đoạn là G12?**
-    - Đề xuất: `docs/specs/G12-giu-am-hoi-thoai-ai/`. Lý do: theo số PO giao. G12 không phụ thuộc G11: hai job cùng khóa tới cùng module bằng cách nào cũng nối tiếp được.
+1. **Giữ ấm áp cho cái gì?** Ba ứng viên: (a) một chat của trợ lý nổi; (b) phần đầu cố định (công cụ và skill) của một module `ai`, dùng lại giữa các job; (c) một phiên CLI. *Đề xuất: (a) và (b), bật riêng từng đích; (c) chỉ đi kèm chat của trợ lý.* Lý do: (a) giống hệt tình huống PO mô tả, hội thoại dài và người dùng hay nghỉ. (b) là nơi con số 8 giờ sinh ra (vòng sửa đơn của plugin Teams), nhưng chỉ có lợi khi công cụ và skill của module đủ dài để được đệm, và còn phụ thuộc một điều chưa biết (đệm có dùng chung giữa các hội thoại không). Nếu PO chỉ cần một, AI nghiêng về (b) vì nguồn 8 giờ.
+2. **Đệm 5 phút hay 1 giờ cho model kiểu `anthropic`?** Đệm 1 giờ ghi đắt hơn nhưng cần ít ping hơn khoảng 12 lần. *Đề xuất: đích đang giữ ấm dùng 1 giờ, còn lại dùng 5 phút. Chốt sau khi Plan tính bằng giá thật.*
+3. **Mặc định 8 giờ, trần 2 USD, tối đa 3 đích có hợp không?** *Đề xuất: giữ 8 giờ theo tài liệu plugin Teams; hai số còn lại PO cho con số.*
+4. **Có tự bật giữ ấm sau một lần ghi đệm nguội không** (việc thứ ba PO mô tả)? *Đề xuất: không tự bật. Sau lần ghi nguội, hiện một gợi ý có nút "Giữ ấm"; người dùng bấm thì đi qua hộp xác nhận ở điều 11.* Lý do: tự bật là tự tiêu tiền.
+5. **Giá đọc đệm và ghi đệm lấy từ đâu?** *Đề xuất: người dùng nhập như giá nhập, giá xuất; ứng dụng điền sẵn theo hệ số trong tài liệu của nhà cung cấp, sửa được.*
+6. **Module `ai`: bật bằng tay mỗi lần, hay cấu hình để tự bật khi job đầu tiên trong ngày chạy?** *Đề xuất: bằng tay ở bản đầu.* Lý do: giữ ấm tự bật theo job khó có trần rõ ràng.
+7. **Model `cli`: chấp nhận giới hạn chỉ giữ ấm chat của trợ lý không?** Muốn giữ ấm module `ai` chạy `cli` thì job sau phải nối tiếp phiên của job trước, tức là nội dung của bản nháp cũ. Cũng cần PO cho biết: ping được phép thêm lượt vào phiên CLI không. *Đề xuất: chấp nhận giới hạn ở bản đầu; ping được thêm lượt nếu CLI không có cách khác, và phải báo người dùng.*
+8. **Cảnh báo đệm nguội: ngưỡng 0,10 USD có hợp không, có cần lựa chọn "đừng hỏi lại" không?** *Đề xuất: giữ ngưỡng, có lựa chọn tắt cảnh báo trong cài đặt của trợ lý.*
+9. **Workflow chạy bằng lệnh `ahw`, không mở ứng dụng, có ping không?** *Đề xuất: không. Chỉ ứng dụng desktop gửi ping.*
