@@ -287,6 +287,27 @@ impl DockModel {
         true
     }
 
+    /// Opens the file at the full path `path` in a tab and shows the dock (G8 item 17). A file
+    /// under no root gets its folder added as one, as "Thêm thư mục…" does. False when there
+    /// is no such file.
+    pub fn open_path(&mut self, path: &Path, fs: &dyn Fs) -> bool {
+        let (true, Some(dir), Some(name)) = (path.is_file(), path.parent(), path.file_name())
+        else {
+            return false;
+        };
+        // The deepest root that holds it, so the tab shows the shortest path.
+        let held = (self.roots().into_iter())
+            .filter_map(|r| Some((path.strip_prefix(&r.path).ok()?.to_owned(), r.path)))
+            .min_by_key(|(rel, _)| rel.as_os_str().len());
+        let (rel, root) = held.unwrap_or_else(|| {
+            self.add_root(Some(dir.to_owned()), fs);
+            (name.into(), dir.to_owned())
+        });
+        self.shown = true;
+        self.open_ref(FileRef { root, rel }, fs);
+        true
+    }
+
     /// Opens the file `rel` of the chosen root in a tab.
     pub fn open_file(&mut self, rel: &Path, fs: &dyn Fs) {
         self.open_ref(
@@ -1068,5 +1089,33 @@ mod tests {
         m.tree.refresh(&RealFs);
         assert!(m.tree.open.contains(Path::new("sub")));
         assert_eq!(m.to_state(), before);
+    }
+
+    /// G8 B4, TB-37 (docs/specs/G8-tab-plugin-nhap-va-hien-thi/tests.md).
+    #[test]
+    fn tb_37_a_full_path_opens_a_tab_and_adds_its_folder_as_a_root_when_outside_all() {
+        let (d, mut m) = fresh();
+        let inside = d.path().join("data").join("a.txt");
+        let other = d.path().join("khac");
+        fs::create_dir_all(&other).unwrap();
+        let outside = other.join("b.txt");
+        fs::write(&inside, "a").unwrap();
+        fs::write(&outside, "b").unwrap();
+        // Under a root that is there: a tab, no new root.
+        assert!(m.open_path(&inside, &RealFs));
+        assert!(m.shown, "the dock opens");
+        assert_eq!((m.tabs.len(), m.roots().len()), (1, 1));
+        assert_eq!(m.tabs[0].file.rel, PathBuf::from("a.txt"));
+        // Outside every root: its folder becomes a root and is chosen.
+        assert!(m.open_path(&outside, &RealFs));
+        assert_eq!((m.tabs.len(), m.roots().len()), (2, 2));
+        assert_eq!(m.root_path(), other);
+        assert_eq!(m.active, Some(1));
+        assert_eq!(text(&m.tabs[1]), "b");
+        // Again: neither a second root nor a second tab.
+        assert!(m.open_path(&outside, &RealFs));
+        assert_eq!((m.tabs.len(), m.roots().len()), (2, 2));
+        assert!(!m.open_path(&other.join("khong-co.txt"), &RealFs));
+        assert_eq!(m.tabs.len(), 2);
     }
 }

@@ -1,0 +1,13 @@
+# Plugin mẫu "Tab mẫu" (G8): một tab dùng đủ phần mới của tab plugin: ô nhập cạnh nút, dòng bấm
+# được, màn hình nhiều phần có luồng tin nhắn, ảnh và tệp kèm. Dữ liệu giả, không gọi mạng.
+# Cần Node.js trên PATH (`node`). Cài từ trang Plugin của Cài đặt, hoặc: ahw plugin install plugins-mau/tab-mau
+
+[plugin]
+title = "Tab mẫu"
+version = "0.1.0"
+description = "Một tab mẫu: ô nhập, bấm dòng, nhiều phần, luồng tin nhắn"
+
+[[tab]]
+name = "don"
+title = "Đơn (mẫu)"
+command = ["node", "tab_mau.mjs", "tab"]

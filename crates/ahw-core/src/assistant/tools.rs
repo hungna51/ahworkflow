@@ -17,6 +17,7 @@ use crate::ai::models::{ModelDef, Models};
 use crate::ai::provider::ToolSpec;
 use crate::ai::tool::{self, ToolLevel};
 use crate::change::Change;
+use crate::command::replace_plugin_as;
 use crate::command::{self, Command, Editor, KeySource};
 use crate::context::Context;
 use crate::engine::Engine;
@@ -228,9 +229,9 @@ const TABLE: &[Row] = &[
     ),
     (
         "install_plugin",
-        "Cài plugin từ một thư mục hoặc file zip.",
+        "Cài plugin từ một thư mục hoặc file zip (truyền replace=true để cài đè bản đã có, giữ cài đặt).",
         Level::Ask,
-        &["path:string"],
+        &["path:string", "replace:boolean?"],
     ),
     (
         "remove_plugin",
@@ -369,7 +370,12 @@ impl Tools {
                 arg("model")
             ),
             "delete_key" => format!("Xóa khóa API đã lưu của model `{}`", arg("model")),
-            "install_plugin" => self.describe_install(&arg("path")),
+            "install_plugin" => self.describe_install(
+                &arg("path"),
+                args.get("replace")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            ),
             "remove_plugin" => {
                 let id = arg("plugin");
                 let used = self
@@ -392,31 +398,61 @@ impl Tools {
         }
     }
 
-    /// The card of an install: the plugin and every program it can run.
-    fn describe_install(&self, path: &str) -> String {
+    /// The card of an install or replace: the plugin and every program it can run.
+    fn describe_install(&self, path: &str, replace: bool) -> String {
         let Some(m) = &self.plugins else {
             return format!("Cài plugin từ `{path}`");
         };
         let p = Path::new(path);
         let zip = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+        if replace {
+            return match if zip {
+                m.preview_replace_zip(p)
+            } else {
+                m.preview_replace_dir(p)
+            } {
+                Ok(prev) if !prev.already_installed => {
+                    format_install_card(&prev.info, path, "Cài plugin")
+                }
+                Ok(prev) => {
+                    let old_v = prev.old_version.as_deref().unwrap_or("đang lỗi");
+                    let head = format!(
+                        "Cài đè plugin `{}` ({old_v} → {}) từ `{path}` (giữ cài đặt và khóa bí mật). Nó sẽ chạy:",
+                        prev.info.id, prev.info.version
+                    );
+                    let mut out = append_commands(head, &prev.info);
+                    if prev.removed_usage.blocks > 0 {
+                        out.push_str(&format!(
+                            "\nCảnh báo: bỏ loại module [{}] đang được {} module trong {} workflow dùng ({}).",
+                            prev.removed_blocks.join(", "),
+                            prev.removed_usage.blocks,
+                            prev.removed_usage.workflows.len(),
+                            prev.removed_usage.workflows.join(", "),
+                        ));
+                    }
+                    if !prev.settings.reset_settings.is_empty() {
+                        out.push_str(&format!(
+                            "\nCài đặt đặt lại về mặc định: {}.",
+                            prev.settings.reset_settings.join(", ")
+                        ));
+                    }
+                    if !prev.settings.removed_secrets.is_empty() {
+                        out.push_str(&format!(
+                            "\nKhóa bí mật sẽ xóa: {}.",
+                            prev.settings.removed_secrets.join(", ")
+                        ));
+                    }
+                    out
+                }
+                Err(e) => format!("Cài đè plugin từ `{path}` (không dùng được: {e})"),
+            };
+        }
         match if zip {
             m.preview_zip(p)
         } else {
             m.preview_dir(p)
         } {
-            Ok(info) => {
-                let mut out = format!(
-                    "Cài plugin `{}` ({}) từ `{path}`. Nó sẽ chạy:",
-                    info.id, info.title
-                );
-                for c in &info.commands {
-                    out.push_str(&format!("\n- {} `{}`: {}", c.of, c.name, c.line));
-                }
-                if info.commands.is_empty() {
-                    out.push_str(" (không có lệnh nào)");
-                }
-                out
-            }
+            Ok(info) => format_install_card(&info, path, "Cài plugin"),
             Err(e) => format!("Cài plugin từ `{path}` (không dùng được: {e})"),
         }
     }
@@ -645,7 +681,32 @@ impl Tools {
             }
             "install_plugin" => {
                 let path = Path::new(text("path")?);
+                let replace = args
+                    .get("replace")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 let m = self.plugin_manager()?;
+                if replace {
+                    let remover = self
+                        .remover
+                        .as_deref()
+                        .ok_or("chưa có bộ xóa (Thùng rác)")?;
+                    let keys = StoreKeys(self.secret_store()?);
+                    let rep =
+                        replace_plugin_as(&self.ctx, Actor::Assistant, m, remover, &keys, path)
+                            .map_err(|e| e.to_string())?;
+                    return Ok(json!({
+                        "installed": rep.info.id,
+                        "plugin": rep.info.id,
+                        "version": rep.info.version,
+                        "replaced": rep.replaced,
+                        "old_version": rep.old_version,
+                        "removed_blocks": rep.removed_blocks,
+                        "removed_tools": rep.removed_tools,
+                        "reset_settings": rep.settings.reset_settings,
+                        "removed_secrets": rep.settings.removed_secrets,
+                    }));
+                }
                 let zip = path
                     .extension()
                     .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
@@ -1061,6 +1122,24 @@ fn with_merged(mut out: Value, merged: Option<Merged>) -> Value {
             .map(|(old, new)| format!("{old} -> {new}"))
             .collect();
         out["merged"] = json!({ "changes": m.n_changes, "renamed": renamed });
+    }
+    out
+}
+
+fn format_install_card(info: &crate::plugin::PluginInfo, path: &str, verb: &str) -> String {
+    let head = format!(
+        "{verb} `{}` ({}) từ `{path}`. Nó sẽ chạy:",
+        info.id, info.title
+    );
+    append_commands(head, info)
+}
+
+fn append_commands(mut out: String, info: &crate::plugin::PluginInfo) -> String {
+    for c in &info.commands {
+        out.push_str(&format!("\n- {} `{}`: {}", c.of, c.name, c.line));
+    }
+    if info.commands.is_empty() {
+        out.push_str(" (không có lệnh nào)");
     }
     out
 }

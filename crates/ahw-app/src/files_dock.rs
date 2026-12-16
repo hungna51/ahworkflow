@@ -38,6 +38,11 @@ impl Fs for RealFs {
 #[derive(Clone, Copy)]
 pub struct FilesRequest(pub Signal<Option<PathBuf>>);
 
+/// A request to open one file, by its full path, in a tab of the dock (G8 item 17). The app
+/// provides it; an attached file of a plugin tab sets it.
+#[derive(Clone, Copy)]
+pub struct FilesOpen(pub Signal<Option<PathBuf>>);
+
 /// The tree of one root: the folders opened so far, each read when it is first opened.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Model {

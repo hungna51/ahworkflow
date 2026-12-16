@@ -571,6 +571,15 @@ fn app() -> Element {
             files_dock::answer(&mut request, &mut files.write(), &files_dock::RealFs);
         }
     });
+    // An attached file of a plugin tab: the dock opens it in a tab.
+    let mut files_open = use_context_provider(|| files_dock::FilesOpen(Signal::new(None))).0;
+    use_effect(move || {
+        if files_open.read().is_some()
+            && let Some(path) = files_open.take()
+        {
+            files.write().open_path(&path, &files_dock::RealFs);
+        }
+    });
     let escapes = use_context_provider(|| EscapePress(Signal::new(0)));
     let modals = use_context_provider(OpenModals::default);
     let modal_escapes = use_context_provider(|| ModalEscape(Signal::new(0)));

@@ -5,6 +5,11 @@ Usage: python nghe_mau.py listen
 Watches the directory configured in AHW_SETTING_THU_MUC every 2 seconds:
 - Emits a `job` for each new file matching `duoi` on `nghe_mau_tep_moi`.
 - Resumes waiting jobs on `nghe_mau_cho_duyet` when `<key>.ok` or `<key>.loi` appears.
+
+Known limitations of this sample:
+- If two source modules watch the same folder, only the first emits a job per file (`in_flight` tracks file names globally).
+- Files created while the listener is stopped are ignored on restart (`seen_files` is seeded on the first scan).
+- A file still being written when scanned may be picked up immediately as a job.
 """
 
 import json

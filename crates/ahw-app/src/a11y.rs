@@ -995,6 +995,38 @@ mod tests {
         );
     }
 
+    #[test]
+    fn pl28_35_replace_card_is_named_and_keyboard_reachable() {
+        use crate::plugins_page::Step;
+        let (_data, m) = plugin_p();
+        let rows = plugin_rows();
+        let info = m.info("p").unwrap();
+        let preview = ahw_core::plugins::ReplacePreview {
+            info,
+            already_installed: true,
+            old_version: Some("1.0.0".into()),
+            removed_blocks: vec!["kp_old".into()],
+            removed_tools: vec!["t_old".into()],
+            removed_usage: Default::default(),
+            settings: Default::default(),
+        };
+        let step = Step::Replace {
+            from: "p".into(),
+            preview,
+        };
+        let h = render(PluginsFrame, PluginsFrameProps { rows, step });
+        assert_keyboard_reachable(
+            &h,
+            &[
+                "plugin-switch",
+                "plugin-path",
+                "plugin-install",
+                "plugin-replace-cancel",
+                "plugin-replace-ok",
+            ],
+        );
+    }
+
     #[component]
     fn SettingsFrame(decls: Vec<ahw_core::plugin::SettingDecl>) -> Element {
         rsx! {
@@ -1359,5 +1391,191 @@ mod g7_tests {
         // Named by the label around it.
         let label = &h[h[..at].rfind("<label").unwrap()..at];
         assert!(label.contains("Số job chạy cùng lúc tối đa"), "{label}");
+    }
+}
+
+/// G8 B3, TB-30 (docs/specs/G8-tab-plugin-nhap-va-hien-thi/tests.md).
+#[cfg(test)]
+mod g8_tests {
+    use super::unnamed_controls;
+    use crate::plugin_tab::{State, TabArea};
+    use crate::strings::t;
+    use ahw_core::plugin_tab::{Action, Choice, InputDecl, InputKind, More, TabBody, TabView};
+    use dioxus::prelude::*;
+
+    #[allow(non_snake_case)]
+    fn Frame() -> Element {
+        let decl = |name: &str, kind: InputKind| InputDecl {
+            name: name.into(),
+            label: format!("Ô {name}"),
+            kind,
+            default: String::new(),
+            required: false,
+        };
+        let one = Choice {
+            value: "a".into(),
+            label: "A".into(),
+        };
+        let view = TabView {
+            body: TabBody::Text("x".into()),
+            actions: vec![Action {
+                label: "Gửi".into(),
+                command: vec!["p".into()],
+            }],
+            truncated: false,
+        };
+        let more = More {
+            inputs: vec![vec![
+                decl("chu", InputKind::Text),
+                decl("dai", InputKind::Multiline),
+                decl("chon", InputKind::Choice(vec![one])),
+                decl("ngay", InputKind::Date),
+                decl("tep", InputKind::File),
+            ]],
+            timeouts: vec![None],
+            ..More::default()
+        };
+        rsx! {
+            TabArea {
+                title: "Tab P",
+                state: State::Ready(view),
+                more,
+                on_retry: |()| {},
+                on_action: |_| {},
+                on_run: |_| {},
+            }
+        }
+    }
+
+    #[test]
+    fn tb_30_inputs_are_named_and_tab_walks_the_inputs_then_the_button() {
+        let mut dom = VirtualDom::new(Frame);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert_eq!(unnamed_controls(&h), Vec::<String>::new(), "{h}");
+        assert!(
+            !h.contains("tabindex=\"1") && !h.contains("tabindex=\"-1"),
+            "{h}"
+        );
+        let at = |what: &str| h.find(what).unwrap_or_else(|| panic!("no {what} in {h}"));
+        let order = [
+            at("name=\"chu\""),
+            at("name=\"dai\""),
+            at("name=\"chon\""),
+            at("name=\"ngay\""),
+            at("data-role=\"plugin-tab-pick\""),
+            at("type=\"submit\""),
+        ];
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+        // The pick button says which input it is for.
+        let pick = &h[h[..order[4]].rfind('<').unwrap()..];
+        assert!(pick[..pick.find('>').unwrap()].contains("Ô tep"), "{pick}");
+        for key in [
+            "plugintab.running",
+            "plugintab.none",
+            "plugintab.nochoice",
+            "plugintab.pick",
+            "plugintab.clear",
+            "plugintab.nofile",
+            "plugintab.err.required",
+            "plugintab.err.date",
+            "plugintab.err.choice",
+        ] {
+            assert!(!t(key).is_empty() && t(key) != key, "{key}");
+            assert!(!t(key).to_lowercase().contains("khối"), "{key}");
+        }
+    }
+
+    /// TB-40: a `sections` screen with the four kinds, a row to press, an attached file and inputs.
+    #[allow(non_snake_case)]
+    fn Sections() -> Element {
+        use ahw_core::plugin_tab::{Attachment, ListItem, Message, Section};
+        let section = |title: &str, body: TabBody, more: More| Section {
+            title: title.into(),
+            body,
+            actions: vec![],
+            more,
+        };
+        let table = TabBody::Table {
+            columns: vec!["Mã".into()],
+            rows: vec![vec!["AB-7".into()], vec![String::new()]],
+        };
+        let rows = More {
+            row_ids: vec!["7".into(), "8".into()],
+            row_action: Some(vec!["p".into()]),
+            ..More::default()
+        };
+        let thread = TabBody::Thread(vec![Message {
+            text: "đã nhận".into(),
+            files: vec![Attachment {
+                name: "bv.dxf".into(),
+                path: Some("C:/don/bv.dxf".into()),
+            }],
+            ..Message::default()
+        }]);
+        let mut talk = section("Trao đổi", thread, More::default());
+        talk.actions = vec![Action {
+            label: "Gửi".into(),
+            command: vec!["p".into()],
+        }];
+        talk.more.inputs = vec![vec![InputDecl {
+            name: "noi_dung".into(),
+            label: "Nội dung".into(),
+            kind: InputKind::Multiline,
+            default: String::new(),
+            required: true,
+        }]];
+        talk.more.timeouts = vec![None];
+        let item = ListItem {
+            title: "một".into(),
+            subtitle: String::new(),
+        };
+        let view = TabView {
+            body: TabBody::Sections(vec![
+                section("Đơn", table, rows),
+                section("Việc", TabBody::List(vec![item]), More::default()),
+                section("Ghi chú", TabBody::Text("x".into()), More::default()),
+                talk,
+            ]),
+            actions: vec![],
+            truncated: false,
+        };
+        rsx! {
+            TabArea {
+                title: "Tab P",
+                state: State::Ready(view),
+                on_retry: |()| {},
+                on_action: |_| {},
+                on_run: |_| {},
+                on_open: |_| {},
+            }
+        }
+    }
+
+    #[test]
+    fn tb_40_every_control_of_a_sections_screen_is_named_and_in_reading_order() {
+        let mut dom = VirtualDom::new(Sections);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert_eq!(unnamed_controls(&h), Vec::<String>::new(), "{h}");
+        assert!(
+            !h.contains("tabindex=\"1") && !h.contains("tabindex=\"-1"),
+            "{h}"
+        );
+        let at = |what: &str| h.find(what).unwrap_or_else(|| panic!("no {what} in {h}"));
+        let order = [
+            at("data-row=\"7\""),
+            at("data-row=\"8\""),
+            at("data-role=\"plugin-tab-file-open\""),
+            at("name=\"noi_dung\""),
+            at("type=\"submit\""),
+        ];
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+        // A row whose first cell is empty still has a button with a name.
+        let second = &h[order[1]..];
+        assert!(
+            second[..second.find("</button>").unwrap()].ends_with(">8"),
+            "{h}"
+        );
     }
 }
