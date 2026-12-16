@@ -995,6 +995,38 @@ mod tests {
         );
     }
 
+    #[test]
+    fn pl28_35_replace_card_is_named_and_keyboard_reachable() {
+        use crate::plugins_page::Step;
+        let (_data, m) = plugin_p();
+        let rows = plugin_rows();
+        let info = m.info("p").unwrap();
+        let preview = ahw_core::plugins::ReplacePreview {
+            info,
+            already_installed: true,
+            old_version: Some("1.0.0".into()),
+            removed_blocks: vec!["kp_old".into()],
+            removed_tools: vec!["t_old".into()],
+            removed_usage: Default::default(),
+            settings: Default::default(),
+        };
+        let step = Step::Replace {
+            from: "p".into(),
+            preview,
+        };
+        let h = render(PluginsFrame, PluginsFrameProps { rows, step });
+        assert_keyboard_reachable(
+            &h,
+            &[
+                "plugin-switch",
+                "plugin-path",
+                "plugin-install",
+                "plugin-replace-cancel",
+                "plugin-replace-ok",
+            ],
+        );
+    }
+
     #[component]
     fn SettingsFrame(decls: Vec<ahw_core::plugin::SettingDecl>) -> Element {
         rsx! {
