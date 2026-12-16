@@ -5,9 +5,10 @@
 use std::path::{Path, PathBuf};
 
 use ahw_core::files::{Kind, Preview};
-use ahw_core::settings::{FileRef, FilesDockState, RECENT_FILES};
+use ahw_core::settings::{FileOpenRule, FileRef, FilesDockState, RECENT_FILES};
 
 use crate::files_dock::{Fs, Model as Tree, plain};
+use crate::files_open::{ProgramRunner, check_program, ext_of_filename, program_file_name};
 use crate::tabs::OpenFolder;
 
 /// The narrowest the dock gets when its edge is dragged.
@@ -70,6 +71,22 @@ pub struct DockModel {
     pub width: u32,
     /// The dock covers the page, up to the left bar.
     pub maxed: bool,
+    /// Why the last open with a rule's program failed; an alert until the next action.
+    pub open_error: Option<String>,
+}
+
+/// The rule for a file name: its last extension, without case (G10).
+pub fn open_with_rule<'a>(rules: &'a [FileOpenRule], name: &str) -> Option<&'a FileOpenRule> {
+    let ext = ext_of_filename(name)?;
+    rules.iter().find(|r| r.ext == ext)
+}
+
+/// `path` is a real place under `root`: a link that leads out of it is not.
+fn inside(root: &Path, path: &Path) -> bool {
+    match (root.canonicalize(), path.canonicalize()) {
+        (Ok(root), Ok(path)) => path.starts_with(root),
+        _ => false,
+    }
 }
 
 fn on_disk(file: &FileRef) -> bool {
@@ -119,6 +136,7 @@ impl DockModel {
             recent,
             width: state.width.max(MIN_WIDTH),
             maxed: state.max,
+            open_error: None,
         }
     }
 
@@ -222,6 +240,98 @@ impl DockModel {
         } else if self.tree.notice.as_deref() == Some(t("files.copied")) {
             // "Copied" was about the item before this one.
             self.tree.notice = None;
+        }
+    }
+
+    /// Runs the program of `rule` on `file` with its full path as the one argument, and leaves the
+    /// reason in `open_error` when it cannot. The app does not wait for the program.
+    fn run_rule(&mut self, file: &FileRef, rule: &FileOpenRule, runner: &dyn ProgramRunner) {
+        use crate::strings::t;
+        let path = file.root.join(file.rel.components().collect::<PathBuf>());
+        if !plain(&file.rel) || (path.exists() && !inside(&file.root, &path)) {
+            return;
+        }
+        let name = file.rel.display().to_string();
+        let program = program_file_name(&rule.program);
+        self.open_error = match check_program(Path::new(&rule.program)) {
+            Err(_) => Some(
+                t("files.open_rule_missing")
+                    .replace("{program}", &program)
+                    .replace("{ext}", &rule.ext),
+            ),
+            Ok(_) if !path.is_file() => Some(t("files.open_file_gone").replace("{name}", &name)),
+            Ok(exe) => runner.run(&exe, &path).err().map(|e| {
+                t("files.open_rule_failed")
+                    .replace("{name}", &name)
+                    .replace("{program}", &program)
+                    .replace("{why}", &e.to_string())
+            }),
+        };
+    }
+
+    /// The button on the tab `index`: runs the rule of its file, if it has one.
+    pub fn run_tab_rule(
+        &mut self,
+        index: usize,
+        rules: &[FileOpenRule],
+        runner: &dyn ProgramRunner,
+    ) {
+        self.open_error = None;
+        let Some(file) = self.tabs.get(index).map(|t| t.file.clone()) else {
+            return;
+        };
+        if let Some(rule) = open_with_rule(rules, &file.rel.to_string_lossy()) {
+            self.run_rule(&file, rule, runner);
+        }
+    }
+
+    /// The menu item "Mở bằng ứng dụng" on the file `rel` of the chosen root: the rule's
+    /// program, else the system's own one (which fails without a word). Never opens a tab.
+    pub fn run_open_with(
+        &mut self,
+        rel: &Path,
+        rules: &[FileOpenRule],
+        runner: &dyn ProgramRunner,
+        opener: &dyn OpenFolder,
+    ) {
+        use crate::strings::t;
+        self.open_error = None;
+        let path = self.root_path().join(rel.components().collect::<PathBuf>());
+        if !plain(rel) || path.is_dir() {
+            return;
+        }
+        if !path.is_file() {
+            self.open_error =
+                Some(t("files.open_file_gone").replace("{name}", &rel.display().to_string()));
+            return;
+        }
+        let file = FileRef {
+            root: self.root_path().to_owned(),
+            rel: rel.to_owned(),
+        };
+        match open_with_rule(rules, &rel.to_string_lossy()) {
+            Some(rule) => self.run_rule(&file, rule, runner),
+            None if inside(&file.root, &path) => opener.open_file(&path),
+            None => {}
+        }
+    }
+
+    /// A double click or Ctrl+Enter on a file line: its quick-look tab (one only), then the
+    /// program of its rule when its extension has one.
+    pub fn open_and_run(
+        &mut self,
+        rel: &Path,
+        rules: &[FileOpenRule],
+        runner: &dyn ProgramRunner,
+        fs: &dyn Fs,
+    ) {
+        self.open_file(rel, fs);
+        let file = FileRef {
+            root: self.root_path().to_owned(),
+            rel: rel.to_owned(),
+        };
+        if let Some(rule) = open_with_rule(rules, &rel.to_string_lossy()) {
+            self.run_rule(&file, rule, runner);
         }
     }
 
@@ -355,6 +465,7 @@ impl DockModel {
     }
 
     pub fn pick_tab(&mut self, tab: Option<usize>) {
+        self.open_error = None;
         self.active = tab.filter(|i| *i < self.tabs.len());
         if let Some(i) = self.active {
             self.last_file = Some(self.tabs[i].file.clone());
@@ -1117,5 +1228,255 @@ mod tests {
         assert_eq!((m.tabs.len(), m.roots().len()), (2, 2));
         assert!(!m.open_path(&other.join("khong-co.txt"), &RealFs));
         assert_eq!(m.tabs.len(), 2);
+    }
+
+    // ---- G10 B2: open rules (FL-G10-18, 20 to 29, 31) ----
+
+    use std::cell::RefCell;
+
+    use ahw_core::settings::FileOpenRule;
+
+    use crate::files_open::ProgramRunner;
+
+    /// A runner that writes down `(program, file)`; `fail` makes `run` an error with that text.
+    #[derive(Default)]
+    struct Runs {
+        calls: RefCell<Vec<(PathBuf, PathBuf)>>,
+        fail: Option<&'static str>,
+    }
+
+    impl ProgramRunner for Runs {
+        fn run(&self, program: &Path, file: &Path) -> std::io::Result<()> {
+            if let Some(why) = self.fail {
+                return Err(std::io::Error::other(why));
+            }
+            self.calls
+                .borrow_mut()
+                .push((program.to_owned(), file.to_owned()));
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct Opens(RefCell<Vec<PathBuf>>);
+
+    impl OpenFolder for Opens {
+        fn open_folder(&self, dir: &Path) {
+            self.0.borrow_mut().push(dir.to_owned());
+        }
+        fn open_file(&self, path: &Path) {
+            self.0.borrow_mut().push(path.to_owned());
+        }
+    }
+
+    /// A model over `note.txt`, `BANVE.DXF`, `t.csv`, and a fake `cad.exe` with the rules
+    /// `txt -> cad.exe`, `dxf -> cad.exe`.
+    fn with_rules() -> (tempfile::TempDir, DockModel, Vec<FileOpenRule>, PathBuf) {
+        let (d, mut m) = fresh();
+        for name in ["note.txt", "BANVE.DXF", "t.csv"] {
+            write(&m.root_path().join(name), "x");
+        }
+        let exe = d.path().join("cad.exe");
+        fs::write(&exe, "MZ").unwrap();
+        let program = crate::files_open::check_program(&exe).unwrap();
+        let rules = ["txt", "dxf"]
+            .map(|ext| FileOpenRule {
+                ext: ext.into(),
+                program: program.display().to_string(),
+            })
+            .to_vec();
+        m.tree.refresh(&RealFs);
+        (d, m, rules, program)
+    }
+
+    #[test]
+    fn fl_g10_18_the_tab_button_runs_the_rule_once_case_insensitively_and_not_the_default() {
+        let (_d, mut m, rules, program) = with_rules();
+        let (runs, opens) = (Runs::default(), Opens::default());
+        m.open_file(Path::new("BANVE.DXF"), &RealFs);
+        m.run_tab_rule(0, &rules, &runs);
+        assert_eq!(
+            *runs.calls.borrow(),
+            [(program, m.root_path().join("BANVE.DXF"))]
+        );
+        assert!(opens.0.borrow().is_empty() && m.open_error.is_none());
+    }
+
+    #[test]
+    fn fl_g10_20_open_with_runs_the_rule_or_the_default_and_never_opens_a_tab_or_a_folder() {
+        use crate::files_menu::OPEN_WITH;
+        let _ = OPEN_WITH;
+        let (_d, mut m, rules, program) = with_rules();
+        write(&m.root_path().join("dir/x.txt"), "x");
+        let (runs, opens) = (Runs::default(), Opens::default());
+        m.run_open_with(Path::new("note.txt"), &rules, &runs, &opens);
+        assert_eq!(
+            *runs.calls.borrow(),
+            [(program, m.root_path().join("note.txt"))]
+        );
+        assert!(opens.0.borrow().is_empty());
+        // No rule: the system's program, still no tab.
+        m.run_open_with(Path::new("t.csv"), &rules, &runs, &opens);
+        assert_eq!(*opens.0.borrow(), [m.root_path().join("t.csv")]);
+        assert_eq!(runs.calls.borrow().len(), 1);
+        // A folder: nothing.
+        m.run_open_with(Path::new("dir"), &rules, &runs, &opens);
+        assert_eq!((runs.calls.borrow().len(), opens.0.borrow().len()), (1, 1));
+        assert!(m.tabs.is_empty() && m.open_error.is_none());
+    }
+
+    #[test]
+    fn fl_g10_21_a_file_opened_from_a_module_button_or_quick_open_is_only_a_preview_tab() {
+        let (d, mut m, rules, _) = with_rules();
+        let runs = Runs::default();
+        // `files_open_at` of a module and of a plugin tab goes through `open_path`; quick open
+        // through `open_ref`.
+        assert!(m.open_path(&m.root_path().join("note.txt"), &RealFs));
+        m.open_ref(
+            FileRef {
+                root: m.root_path().to_owned(),
+                rel: "BANVE.DXF".into(),
+            },
+            &RealFs,
+        );
+        assert_eq!(names(&m), ["note.txt", "BANVE.DXF"]);
+        for tab in &m.tabs {
+            let name = tab.file.rel.to_string_lossy().into_owned();
+            assert!(open_with_rule(&rules, &name).is_some(), "{name}");
+        }
+        assert!(runs.calls.borrow().is_empty());
+        drop(d);
+    }
+
+    #[test]
+    fn fl_g10_22_double_click_runs_once_on_one_tab_and_a_single_click_never_runs() {
+        let (_d, mut m, rules, program) = with_rules();
+        let runs = Runs::default();
+        m.open_file(Path::new("note.txt"), &RealFs);
+        assert!(runs.calls.borrow().is_empty(), "one click");
+        m.open_and_run(Path::new("note.txt"), &rules, &runs, &RealFs);
+        assert_eq!((m.tabs.len(), m.active), (1, Some(0)));
+        assert_eq!(
+            *runs.calls.borrow(),
+            [(program.clone(), m.root_path().join("note.txt"))]
+        );
+        m.open_and_run(Path::new("note.txt"), &rules, &runs, &RealFs);
+        assert_eq!(m.tabs.len(), 1, "no second tab");
+        assert_eq!(runs.calls.borrow().len(), 2);
+    }
+
+    #[test]
+    fn fl_g10_23_double_click_on_a_file_without_a_rule_only_shows_the_preview() {
+        let (_d, mut m, rules, _) = with_rules();
+        let runs = Runs::default();
+        m.open_and_run(Path::new("t.csv"), &rules, &runs, &RealFs);
+        assert_eq!((m.tabs.len(), m.active), (1, Some(0)));
+        assert!(runs.calls.borrow().is_empty() && m.open_error.is_none());
+    }
+
+    #[test]
+    fn fl_g10_26_a_missing_program_runs_nothing_names_itself_and_keeps_the_tab() {
+        let (d, mut m, rules, _) = with_rules();
+        fs::remove_file(d.path().join("cad.exe")).unwrap();
+        let (runs, opens) = (Runs::default(), Opens::default());
+        m.open_file(Path::new("BANVE.DXF"), &RealFs);
+        let said = |m: &DockModel| {
+            let e = m.open_error.clone().expect("an error");
+            assert!(e.contains("cad.exe") && e.contains(".dxf"), "{e}");
+        };
+        m.run_tab_rule(0, &rules, &runs);
+        said(&m);
+        m.open_error = None;
+        m.run_open_with(Path::new("BANVE.DXF"), &rules, &runs, &opens);
+        said(&m);
+        m.open_error = None;
+        m.open_and_run(Path::new("BANVE.DXF"), &rules, &runs, &RealFs);
+        said(&m);
+        assert!(runs.calls.borrow().is_empty() && opens.0.borrow().is_empty());
+        assert_eq!(names(&m), ["BANVE.DXF"], "the preview tab stays");
+    }
+
+    #[test]
+    fn fl_g10_27_a_runner_error_is_shown_with_the_system_reason_and_nothing_crashes() {
+        let (_d, mut m, rules, _) = with_rules();
+        let runs = Runs {
+            fail: Some("Access is denied. (os error 5)"),
+            ..Runs::default()
+        };
+        m.open_and_run(Path::new("note.txt"), &rules, &runs, &RealFs);
+        let e = m.open_error.clone().expect("an error");
+        assert!(e.contains("Access is denied. (os error 5)"), "{e}");
+        assert_eq!(m.tabs.len(), 1);
+    }
+
+    #[test]
+    fn fl_g10_28_a_file_gone_from_disk_is_an_error_and_the_runner_is_not_called() {
+        let (_d, mut m, rules, _) = with_rules();
+        let (runs, opens) = (Runs::default(), Opens::default());
+        m.open_file(Path::new("note.txt"), &RealFs);
+        fs::remove_file(m.root_path().join("note.txt")).unwrap();
+        m.run_tab_rule(0, &rules, &runs);
+        assert!(m.open_error.is_some());
+        m.open_error = None;
+        m.run_open_with(Path::new("note.txt"), &rules, &runs, &opens);
+        assert!(m.open_error.is_some());
+        assert!(runs.calls.borrow().is_empty() && opens.0.borrow().is_empty());
+        // The default program on a file that is there says nothing new.
+        m.run_open_with(Path::new("t.csv"), &rules, &runs, &opens);
+        assert!(m.open_error.is_none() && m.tree.notice.is_none());
+        assert_eq!(opens.0.borrow().len(), 1);
+    }
+
+    #[test]
+    fn fl_g10_29_no_path_out_of_the_root_runs_and_nothing_is_written_to_the_root() {
+        let (d, mut m, rules, _) = with_rules();
+        write(&d.path().join("data").join("..").join("out.txt"), "x");
+        let listing = |m: &DockModel| {
+            let mut v: Vec<_> = fs::read_dir(m.root_path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            v.sort();
+            v
+        };
+        let before = listing(&m);
+        let (runs, opens) = (Runs::default(), Opens::default());
+        let out = Path::new("..").join("out.txt");
+        m.run_open_with(&out, &rules, &runs, &opens);
+        m.open_and_run(&out, &rules, &runs, &RealFs);
+        assert!(m.tabs.is_empty());
+        // A link that points outside the root.
+        let link = m.root_path().join("link.txt");
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(d.path().join("out.txt"), &link);
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(d.path().join("out.txt"), &link);
+        if made.is_ok() {
+            let before = listing(&m);
+            m.run_open_with(Path::new("link.txt"), &rules, &runs, &opens);
+            m.open_and_run(Path::new("link.txt"), &rules, &runs, &RealFs);
+            assert_eq!(listing(&m), before);
+        }
+        assert!(runs.calls.borrow().is_empty() && opens.0.borrow().is_empty());
+        let after: Vec<_> = listing(&m)
+            .into_iter()
+            .filter(|n| n != "link.txt")
+            .collect();
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn fl_g10_31_with_no_rules_nothing_the_model_does_on_its_own_runs_a_program() {
+        // The runner is only reachable through the explicit calls, so a bare model with no
+        // rules has none to run: `open_with_rule` finds nothing for any name.
+        let (_d, mut m, _rules, _) = with_rules();
+        let none: Vec<FileOpenRule> = Vec::new();
+        for name in ["note.txt", "BANVE.DXF", "t.csv", ".gitignore", "x."] {
+            assert!(open_with_rule(&none, name).is_none(), "{name}");
+        }
+        let runs = Runs::default();
+        m.open_and_run(Path::new("note.txt"), &none, &runs, &RealFs);
+        m.run_tab_rule(0, &none, &runs);
+        assert!(runs.calls.borrow().is_empty());
     }
 }

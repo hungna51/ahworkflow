@@ -97,6 +97,18 @@ pub enum EventKind {
     /// The plugin's listener resumed the job. `rerun`: the block runs it again from the
     /// start (it had asked to wait with exit code 75); else it goes on from a wait block.
     Resumed { rerun: bool },
+    /// A `run_workflow` module made a job in another workflow (G11); logged at the caller.
+    CalledWorkflow {
+        target_workflow: String,
+        target_block: String,
+        target_job: String,
+    },
+    /// The job was made by a `run_workflow` module of another workflow; logged at the target.
+    CalledBy {
+        caller_workflow: String,
+        caller_block: String,
+        caller_job: String,
+    },
 }
 
 /// One line of `events.jsonl`.

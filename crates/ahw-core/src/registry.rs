@@ -108,6 +108,36 @@ pub fn register_approval(ctx: &Context) -> Result<Registration, DuplicateKind> {
     )
 }
 
+/// Registers the `run_workflow` block type (G11): a job at it makes a job at a module of another
+/// workflow and goes on. Apart from `register_builtins` for the same reason as `approval`.
+pub fn register_run_workflow(ctx: &Context) -> Result<Registration, DuplicateKind> {
+    let weak = ctx.downgrade();
+    register(
+        ctx,
+        BlockType {
+            kind: "run_workflow".to_owned(),
+            inputs: vec![Port::new("data", "json"), Port::new("files", "file")],
+            outputs: vec![Port::new("out", "json")],
+            config: json!({
+                "workflow": "",
+                "block": "",
+                "data_port": "",
+                "files_port": "",
+                "max_depth": crate::engine::calling::MAX_DEPTH,
+            })
+            .as_object()
+            .cloned()
+            .unwrap_or_default(),
+            run: Arc::new(move |input| {
+                let ctx = weak
+                    .upgrade()
+                    .ok_or_else(|| "the host is gone".to_owned())?;
+                crate::engine::calling::run(&ctx, input)
+            }),
+        },
+    )
+}
+
 /// Registers the `ai` block type (G4 T8): one `in`, one `out`, run by the agent loop of `ai`.
 pub fn register_ai(ctx: &Context) -> Result<Registration, DuplicateKind> {
     register(

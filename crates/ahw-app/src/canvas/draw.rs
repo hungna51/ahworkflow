@@ -863,6 +863,9 @@ fn block_note(b: &Block, kind: &str) -> String {
     if b.kind == "ai" {
         return model_note(b);
     }
+    if b.kind == "run_workflow" {
+        return crate::call_panel::note_of(&b.config);
+    }
     if !b.title.is_empty() {
         return kind.to_owned();
     }

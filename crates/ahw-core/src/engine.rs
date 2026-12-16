@@ -24,6 +24,7 @@ use crate::store::{EngineLock, Queue, StoreError, copy_into, write_atomic};
 use crate::types::PortTypes;
 use tokio::task::JoinSet;
 
+pub mod calling;
 mod listening;
 mod parking;
 mod sourcing;
@@ -140,6 +141,7 @@ impl Engine {
         let ctx = Context::new();
         let mut regs = registry::register_builtins(&ctx)?;
         regs.push(registry::register_approval(&ctx)?);
+        regs.push(registry::register_run_workflow(&ctx)?);
         Ok(Self {
             _regs: regs,
             ..Self::new(dir, ctx)?
@@ -891,7 +893,11 @@ impl Engine {
         }
         // Empty as `ConfigField::validate` counts it: `null` or `""`.
         // `keep_key` of an `ai` block may be empty: that module does not keep (G12 item 2).
-        let may_be_empty = |key: &str| b.kind == "ai" && key == "keep_key";
+        // A `run_workflow` port left empty is a port nothing goes to.
+        let may_be_empty = |key: &str| {
+            (b.kind == "ai" && key == "keep_key")
+                || (b.kind == "run_workflow" && matches!(key, "data_port" | "files_port"))
+        };
         let empty = |(k, v): &(&String, &Value)| {
             (v.is_null() || v.as_str() == Some("")) && !may_be_empty(k)
         };
@@ -964,6 +970,7 @@ impl Engine {
             let child = format!("{job}.{n}");
             if !wires.is_empty() {
                 self.pin_revision(&child, revision)?;
+                calling::inherit_depth(&self.dir, job, &child)?;
             }
             let src = items.join(n.to_string());
             let mut reached = BTreeSet::new();
