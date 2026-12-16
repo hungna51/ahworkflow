@@ -64,6 +64,14 @@ pub enum EventKind {
     },
     /// The model answered without asking for a tool, after `steps` calls.
     AiFinal { steps: u64 },
+    /// What a job did with a kept conversation (G12). `action`: `resume`, `fresh`, `off` or
+    /// `end`; `reason` is a code, empty for `resume` (`ai::keep::keep_text` words it).
+    AiKeep {
+        action: String,
+        key: String,
+        turns: u64,
+        reason: String,
+    },
     /// The listener of `plugin` ended while the engine ran (or could not start); the
     /// plugin's blocks paused with `error`. `job` and `block` are empty (G7).
     ListenerExited { plugin: String, error: String },

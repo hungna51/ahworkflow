@@ -173,6 +173,7 @@ impl UiState {
             | EventKind::AiToolCall { .. }
             | EventKind::AiToolResult { .. }
             | EventKind::AiFinal { .. }
+            | EventKind::AiKeep { .. }
             // Counted at `Started`, which comes before it at a wait block too.
             | EventKind::AwaitingPlugin { .. }
             | EventKind::Resumed { rerun: false }

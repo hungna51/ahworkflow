@@ -157,6 +157,8 @@ impl Engine {
     pub fn new(dir: &Path, ctx: Context) -> Result<Self, EngineError> {
         let wf = Workflow::load(dir)?;
         wf.validate(&PortTypes::default())?;
+        // Conversations that ran out while no engine was open go now (G12 item 12).
+        crate::ai::keep::sweep(dir, crate::ai::keep::clock(&ctx).now_ms());
         Ok(Self {
             dir: dir.to_owned(),
             wf: RwLock::new(Arc::new(wf)),
@@ -299,10 +301,18 @@ impl Engine {
     ) -> Result<(), EngineError> {
         self.recover()?;
         self.clear_halts();
+        let clock = crate::ai::keep::clock(&self.ctx);
+        let mut swept = clock.now_ms();
         let mut loops = JoinSet::new();
         let mut spawned = HashSet::new();
         loop {
             let stopping = stop.load(Ordering::Relaxed);
+            // Once an hour the conversations that ran out are removed (G12 item 12).
+            let now = clock.now_ms();
+            if now.saturating_sub(swept) >= crate::ai::keep::HOUR_MS {
+                crate::ai::keep::sweep(&self.dir, now);
+                swept = now;
+            }
             if !stopping {
                 self.spawn_new(&mut loops, &mut spawned, &stop);
             }
@@ -880,8 +890,12 @@ impl Engine {
             config.extend(m.clone());
         }
         // Empty as `ConfigField::validate` counts it: `null` or `""`.
-        if let Some((key, _)) = (config.iter()).find(|(_, v)| v.is_null() || v.as_str() == Some(""))
-        {
+        // `keep_key` of an `ai` block may be empty: that module does not keep (G12 item 2).
+        let may_be_empty = |key: &str| b.kind == "ai" && key == "keep_key";
+        let empty = |(k, v): &(&String, &Value)| {
+            (v.is_null() || v.as_str() == Some("")) && !may_be_empty(k)
+        };
+        if let Some((key, _)) = config.iter().find(empty) {
             return Err(fail(format!("config `{key}` is required")));
         }
         Ok(config)

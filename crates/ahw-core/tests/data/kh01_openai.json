@@ -1,0 +1,124 @@
+[
+  {
+    "messages": [
+      {
+        "content": "hỏi: một",
+        "role": "user"
+      }
+    ],
+    "model": "model-test",
+    "tools": [
+      {
+        "function": {
+          "description": "echoes",
+          "name": "read",
+          "parameters": {
+            "type": "object"
+          }
+        },
+        "type": "function"
+      }
+    ]
+  },
+  {
+    "messages": [
+      {
+        "content": "hỏi: một",
+        "role": "user"
+      },
+      {
+        "content": "",
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{\"x\":1}",
+              "name": "read"
+            },
+            "id": "call_1",
+            "type": "function"
+          }
+        ]
+      },
+      {
+        "content": "{\"x\":1}",
+        "role": "tool",
+        "tool_call_id": "call_1"
+      }
+    ],
+    "model": "model-test",
+    "tools": [
+      {
+        "function": {
+          "description": "echoes",
+          "name": "read",
+          "parameters": {
+            "type": "object"
+          }
+        },
+        "type": "function"
+      }
+    ]
+  },
+  {
+    "messages": [
+      {
+        "content": "hỏi: hai",
+        "role": "user"
+      }
+    ],
+    "model": "model-test",
+    "tools": [
+      {
+        "function": {
+          "description": "echoes",
+          "name": "read",
+          "parameters": {
+            "type": "object"
+          }
+        },
+        "type": "function"
+      }
+    ]
+  },
+  {
+    "messages": [
+      {
+        "content": "hỏi: hai",
+        "role": "user"
+      },
+      {
+        "content": "",
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{\"x\":1}",
+              "name": "read"
+            },
+            "id": "call_3",
+            "type": "function"
+          }
+        ]
+      },
+      {
+        "content": "{\"x\":1}",
+        "role": "tool",
+        "tool_call_id": "call_3"
+      }
+    ],
+    "model": "model-test",
+    "tools": [
+      {
+        "function": {
+          "description": "echoes",
+          "name": "read",
+          "parameters": {
+            "type": "object"
+          }
+        },
+        "type": "function"
+      }
+    ]
+  }
+]

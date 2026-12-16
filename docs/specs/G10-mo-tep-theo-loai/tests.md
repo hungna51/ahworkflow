@@ -1,6 +1,6 @@
 # Tests G10, Mở tệp theo loại bằng ứng dụng đã chọn (bước 7)
 
-Trạng thái: **chờ QA/PO duyệt và khóa (bước 7).** Sau khi khóa: viết test từ bảng này trước, thấy đỏ, rồi mới viết code; **không sửa bảng này và không sửa test để cho code qua**. Chỉ sửa phần đếm/so mục menu của tệp (từ 2 thành 3 mục) trong ba test khóa `g6c_c1`, `g6c_c2`, `g6c_c8` theo ngoại lệ PO đã cho; mọi test đã khóa khác (`FL-15`, `FL-19`, `FL-20`, `G6b`, `G6c`, `e05`, `u17`, `as29`, `v34_05`, `pl26`) giữ nguyên (N1).
+Trạng thái: **đã duyệt và khóa (PO, 16/12/2026).** Sau khi khóa: viết test từ bảng này trước, thấy đỏ, rồi mới viết code; **không sửa bảng này và không sửa test để cho code qua**. Chỉ sửa phần đếm/so mục menu của tệp (từ 2 thành 3 mục) trong ba test khóa `g6c_c1`, `g6c_c2`, `g6c_c8` theo ngoại lệ PO đã cho; mọi test đã khóa khác (`FL-15`, `FL-19`, `FL-20`, `G6b`, `G6c`, `e05`, `u17`, `as29`, `v34_05`, `pl26`) giữ nguyên (N1).
 
 Quy ước chung:
 

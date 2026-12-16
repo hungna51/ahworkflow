@@ -394,7 +394,7 @@ pub const PROVIDERS: &[ProviderPreset] = &[
         id: "agy-cli",
         label: "Antigravity (CLI)",
         kind: ModelKind::Cli,
-        default_endpoint: "agy --output-format json -p {prompt}",
+        default_endpoint: "agy -p --output-format json",
         default_key_env: "",
         catalog: &[
             CatalogModel {
@@ -522,14 +522,16 @@ pub fn provider_of(def: &ModelDef) -> &'static str {
             _ => {}
         }
     }
-    match def.key_env.trim() {
-        "OPENAI_API_KEY" => return "openai",
-        "ANTHROPIC_API_KEY" => return "anthropic",
-        "DEEPSEEK_API_KEY" => return "deepseek",
-        "GEMINI_API_KEY" => return "gemini",
-        "MOONSHOT_API_KEY" => return "kimi",
-        "OPENROUTER_API_KEY" => return "openrouter",
-        _ => {}
+    if ep.is_empty() {
+        match def.key_env.trim() {
+            "OPENAI_API_KEY" => return "openai",
+            "ANTHROPIC_API_KEY" => return "anthropic",
+            "DEEPSEEK_API_KEY" => return "deepseek",
+            "GEMINI_API_KEY" => return "gemini",
+            "MOONSHOT_API_KEY" => return "kimi",
+            "OPENROUTER_API_KEY" => return "openrouter",
+            _ => {}
+        }
     }
     match def.kind {
         ModelKind::OpenAi => "custom-openai",
@@ -945,8 +947,12 @@ impl ModelsController {
                 (m.id.clone(), status)
             })
             .collect();
-        self.scan_clis();
         self.sync_env_status();
+    }
+
+    /// Replaces the scanned local AI CLI list after an off-thread scan finishes.
+    pub fn finish_cli_scan(&mut self, clis: Vec<LocalCliInfo>) {
+        self.view.local_clis = clis;
     }
 
     fn scan_clis(&mut self) {
@@ -1010,15 +1016,24 @@ impl ModelsController {
     }
 
     /// Syncs provider-level endpoint / key_env / kind / retry_policy onto working models of this provider.
+    /// For `custom-*` providers, only the currently expanded model (if any) is updated so unrelated
+    /// custom endpoints never bleed into one another.
     fn sync_provider_models(&mut self) {
         let provider_id = self.view.provider.clone();
         let kind = self.view.kind;
         let endpoint = self.view.endpoint.clone();
         let key_env = self.view.key_env.clone();
         let policy = self.view.retry_policy;
+        let is_custom = provider_id.starts_with("custom-");
+        let editing_id = self.view.editing.clone();
         let mut updated_ids = Vec::new();
         for m in &mut self.view.models {
-            if provider_of(m) == provider_id {
+            let matches = if is_custom {
+                editing_id.as_deref() == Some(m.id.as_str())
+            } else {
+                provider_of(m) == provider_id
+            };
+            if matches {
                 m.kind = kind;
                 m.endpoint.clone_from(&endpoint);
                 m.key_env.clone_from(&key_env);
@@ -1030,14 +1045,15 @@ impl ModelsController {
             opts.retry_policy = policy;
             self.view.options.insert(id, opts);
         }
-        if let Some(first) = self
-            .view
-            .models
-            .iter()
-            .find(|m| m.endpoint == endpoint && m.key_env == key_env)
+        if !is_custom
+            && let Some(first) = self
+                .view
+                .models
+                .iter()
+                .find(|m| m.endpoint == endpoint && m.key_env == key_env)
         {
             let next_p = provider_of(first);
-            if next_p != self.view.provider && provider_id.starts_with("custom-") {
+            if next_p != self.view.provider {
                 self.view.provider = next_p.to_owned();
             }
         }
@@ -1069,6 +1085,13 @@ impl ModelsController {
             return;
         }
         let id = unique_model_id(model_id, &self.view.models);
+        let cli_pass_model = self.view.kind == ModelKind::Cli
+            && matches!(
+                self.view.provider.as_str(),
+                "claude-cli" | "codex-cli" | "agy-cli"
+            )
+            && model_id != "default"
+            && !model_id.chars().any(char::is_whitespace);
         let (name, price_in, price_out, context_tokens, opts) = match preset_model {
             Some(cm) => (
                 cm.display_name.to_owned(),
@@ -1080,6 +1103,7 @@ impl ModelsController {
                     input_text: true,
                     input_image: cm.input_image,
                     reasoning_enabled: cm.reasoning_enabled,
+                    cli_pass_model,
                     retry_policy: self.view.retry_policy,
                     ..ModelOptions::default()
                 },
@@ -1090,6 +1114,7 @@ impl ModelsController {
                 0.0,
                 self.view.default_context.max(1),
                 ModelOptions {
+                    cli_pass_model,
                     retry_policy: self.view.retry_policy,
                     ..ModelOptions::default()
                 },
@@ -1144,19 +1169,13 @@ impl ModelsController {
             self.view.options = to_save;
         }
 
-        if let Some(secret) = self
-            .pending_key
-            .as_ref()
-            .filter(|k| !k.expose().trim().is_empty())
-            .cloned()
-        {
+        if let Some(secret) = self.pending_key.clone() {
+            if secret.expose().trim().is_empty() {
+                return Err(t("models.key_empty").to_owned());
+            }
             let store = self.store()?;
             let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", t("models.key_error"));
-            let targets: Vec<String> = current
-                .iter()
-                .filter(|m| provider_of(m) == self.view.provider)
-                .map(|m| m.id.clone())
-                .collect();
+            let targets = self.key_save_targets(&current, &saved);
             if targets.is_empty() {
                 return Err(t("models.empty_provider").to_owned());
             }
@@ -1177,6 +1196,57 @@ impl ModelsController {
         self.refresh();
         self.view.notice = Some(t("models.applied").to_owned());
         Ok(())
+    }
+
+    fn key_save_targets(&self, current: &[ModelDef], saved: &[ModelDef]) -> Vec<String> {
+        if !self.view.provider.starts_with("custom-") {
+            return current
+                .iter()
+                .filter(|m| provider_of(m) == self.view.provider)
+                .map(|m| m.id.clone())
+                .collect();
+        }
+        let added: Vec<String> = current
+            .iter()
+            .filter(|m| provider_of(m) == self.view.provider && !saved.iter().any(|s| s.id == m.id))
+            .map(|m| m.id.clone())
+            .collect();
+        if !added.is_empty() {
+            return added;
+        }
+        if let Some(edit_id) = self.view.editing.as_deref()
+            && current
+                .iter()
+                .any(|m| m.id == edit_id && provider_of(m) == self.view.provider)
+        {
+            return vec![edit_id.to_owned()];
+        }
+        let has_conn =
+            !self.view.endpoint.trim().is_empty() || !self.view.key_env.trim().is_empty();
+        if has_conn {
+            let matching: Vec<String> = current
+                .iter()
+                .filter(|m| {
+                    provider_of(m) == self.view.provider
+                        && m.kind == self.view.kind
+                        && m.endpoint == self.view.endpoint
+                        && m.key_env == self.view.key_env
+                })
+                .map(|m| m.id.clone())
+                .collect();
+            if !matching.is_empty() {
+                return matching;
+            }
+        }
+        let custom_models: Vec<String> = current
+            .iter()
+            .filter(|m| provider_of(m) == self.view.provider)
+            .map(|m| m.id.clone())
+            .collect();
+        if custom_models.len() == 1 {
+            return custom_models;
+        }
+        Vec::new()
     }
 
     fn cancel(&mut self) {
@@ -1215,13 +1285,16 @@ impl ModelsController {
                     return Ok(());
                 };
                 let store = self.store()?;
-                let ids: Vec<String> = self
-                    .view
-                    .saved_models
-                    .iter()
-                    .filter(|m| m.id == id || provider_of(m) == self.view.provider)
-                    .map(|m| m.id.clone())
-                    .collect();
+                let ids: Vec<String> = if self.view.provider.starts_with("custom-") {
+                    vec![id]
+                } else {
+                    self.view
+                        .saved_models
+                        .iter()
+                        .filter(|m| m.id == id || provider_of(m) == self.view.provider)
+                        .map(|m| m.id.clone())
+                        .collect()
+                };
                 for target in ids {
                     delete_key_as(&self.ctx, Actor::User, store.as_ref(), &target)
                         .map_err(|e| fail(&e))?;
@@ -1331,7 +1404,7 @@ impl ModelsController {
                 self.view.show_reasoning_tip = !self.view.show_reasoning_tip
             }
             ModelAction::SetProviderKey(secret) => {
-                self.view.has_pending_key = !secret.expose().trim().is_empty();
+                self.view.has_pending_key = !secret.expose().is_empty();
                 self.pending_key = self.view.has_pending_key.then_some(secret);
             }
             ModelAction::SetKind(k) => {
@@ -2160,6 +2233,13 @@ fn ModelRow(
     let name = model.name.clone();
     let key_label = match key_status.as_ref() {
         Some(Ok(s)) => match &s.source {
+            KeySource::Env(var) if s.stored => {
+                format!(
+                    "{} {var} ({})",
+                    t("models.key_env"),
+                    t("models.key_also_stored")
+                )
+            }
             KeySource::Env(var) => format!("{} {var}", t("models.key_env")),
             KeySource::Stored => t("models.key_stored").to_owned(),
             KeySource::Missing if model.key_env.is_empty() => t("models.key_none").to_owned(),
@@ -2383,6 +2463,40 @@ fn ModelRow(
                         }
                         if options.reasoning_enabled {
                             div { class: "flex flex-col gap-2", "data-role": "reasoning-table",
+                                label { class: "flex items-center justify-between gap-2 text-xs",
+                                    span { class: "text-[var(--text-muted)]", {t("models.reasoning_active")} }
+                                    select {
+                                        class: "rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-1 text-xs text-[var(--text)]",
+                                        "data-role": "reasoning-default",
+                                        onchange: {
+                                            let id = model.id.clone();
+                                            let opts = options.clone();
+                                            move |e| {
+                                                let mut next = opts.clone();
+                                                let v = e.value();
+                                                next.reasoning_level = (!v.is_empty()).then_some(v);
+                                                update_opts(on_action, &id, next);
+                                            }
+                                        },
+                                        {
+                                            let active_level = options
+                                                .reasoning_level
+                                                .as_deref()
+                                                .or_else(|| options.reasoning_levels.first().map(|r| r.level.as_str()))
+                                                .unwrap_or("");
+                                            rsx! {
+                                                for row in options.reasoning_levels.iter() {
+                                                    option {
+                                                        key: "{row.level}",
+                                                        value: "{row.level}",
+                                                        selected: active_level == row.level,
+                                                        "{row.level}"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 div { class: "grid grid-cols-2 gap-2 text-xs text-[var(--text-muted)]",
                                     span { {t("models.reasoning_level")} }
                                     span { {t("models.reasoning_api_value")} }
@@ -2741,6 +2855,7 @@ mod tests {
         opts.max_output_tokens = Some(64_000);
         opts.input_image = true;
         opts.reasoning_enabled = true;
+        opts.reasoning_level = Some("high".into());
         f.ctl
             .act(ModelAction::SetModelOptions("m1".to_owned(), opts));
         f.ctl
@@ -2756,6 +2871,7 @@ mod tests {
             "model-input-image",
             "reasoning-toggle",
             "reasoning-table",
+            "reasoning-default",
             "reasoning-add",
         ] {
             assert!(h.contains(&format!("data-role=\"{role}\"")), "{role}");
@@ -2767,6 +2883,7 @@ mod tests {
         assert_eq!(m1.max_output_tokens, Some(64_000));
         assert!(m1.input_image);
         assert!(m1.reasoning_enabled);
+        assert_eq!(m1.reasoning_level.as_deref(), Some("high"));
         assert_eq!(m1.retry_policy, RetryPolicy::AllErrors);
     }
 
@@ -2848,6 +2965,307 @@ mod tests {
         assert!(card(&h, "m1").contains(t("models.key_missing")));
         assert!(card(&h, "m2").contains(&format!("{} E27_SET", t("models.key_env"))));
         assert!(card(&h, "m3").contains(t("models.key_stored")));
+
+        // A saved key under a set variable: the variable wins, and the card says both.
+        f.store.set(&key_name("m2"), KEY).unwrap();
+        f.ctl.refresh();
+        assert!(card(&html(&f.ctl.view), "m2").contains(t("models.key_also_stored")));
+    }
+
+    #[test]
+    fn e27_02_a_key_is_typed_in_a_box_that_hides_it_and_is_saved_in_the_store() {
+        let mut f = fixture();
+        let h = html(&f.ctl.view);
+        let open = &h[h.find("data-role=\"provider-key-input\"").unwrap()..];
+        let input = &h[h[..h.len() - open.len()].rfind("<input").unwrap()..];
+        let input = &input[..input.find('>').unwrap()];
+        assert!(input.contains("type=\"password\""), "{input}");
+        crate::a11y::assert_controls_named(&h);
+
+        f.ctl.act(ModelAction::SetProviderKey(Secret::new(format!(
+            " {KEY}\n"
+        ))));
+        f.ctl.act(ModelAction::Apply);
+        assert!(f.ctl.view.error.is_none(), "{:?}", f.ctl.view.error);
+        assert!(!f.ctl.view.has_pending_key);
+        assert_eq!(f.store.get(&key_name("m1")).unwrap().as_deref(), Some(KEY));
+        let h = html(&f.ctl.view);
+        assert!(card(&h, "m1").contains(t("models.key_stored")));
+        assert!(!h.contains(KEY), "a saved key is not on the page");
+        assert!(!format!("{:?}", f.ctl.view).contains(KEY));
+        assert!(
+            !format!("{:?}", ModelAction::SetProviderKey(Secret::new(KEY.into()))).contains(KEY)
+        );
+    }
+
+    #[test]
+    fn e27_03_an_empty_key_or_a_failing_store_shows_the_reason_and_saves_nothing() {
+        let mut f = fixture();
+        f.ctl
+            .act(ModelAction::SetProviderKey(Secret::new("   ".into())));
+        f.ctl.act(ModelAction::Apply);
+        assert!(
+            f.ctl
+                .view
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("trống")),
+            "{:?}",
+            f.ctl.view.error
+        );
+        assert_eq!(f.store.get(&key_name("m1")).unwrap(), None);
+
+        let mut f = fixture_with(Arc::new(Refusing));
+        f.ctl
+            .act(ModelAction::SetProviderKey(Secret::new(KEY.into())));
+        f.ctl.act(ModelAction::Apply);
+        let why = f.ctl.view.error.clone().unwrap();
+        assert!(
+            why.contains("bị chính sách chặn") && !why.contains(KEY),
+            "{why}"
+        );
+        assert!(
+            f.ctl.view.has_pending_key,
+            "the typed key stays pending to try again"
+        );
+    }
+
+    #[test]
+    fn e27_04_show_asks_first_then_shows_for_five_seconds_and_covers_again() {
+        let mut f = fixture();
+        f.store.set(&key_name("m1"), KEY).unwrap();
+        f.ctl.refresh();
+
+        f.ctl.act(ModelAction::AskReveal("m1".to_owned()));
+        let h = html(&f.ctl.view);
+        assert!(h.contains("data-role=\"key-reveal-confirm\"") && !h.contains(KEY));
+        assert!(f.ctl.view.revealed.is_none());
+        crate::a11y::assert_controls_named(&h);
+
+        f.ctl.act(ModelAction::CancelReveal);
+        assert!(f.ctl.view.ask_reveal.is_none() && f.ctl.view.revealed.is_none());
+
+        f.ctl.act(ModelAction::AskReveal("m1".to_owned()));
+        f.ctl.act(ModelAction::ConfirmReveal);
+        let h = html(&f.ctl.view);
+        assert!(h.contains(KEY) && h.contains(t("models.key_hides")));
+        assert!(!card(&h, "m3").contains(KEY));
+        assert!(
+            !format!("{:?}", f.ctl.view).contains(KEY),
+            "Debug never prints a key"
+        );
+
+        f.ctl.tick(Instant::now());
+        assert!(
+            f.ctl.view.revealed.is_some(),
+            "not covered before 5 seconds"
+        );
+        f.ctl.tick(Instant::now() + REVEAL);
+        assert!(f.ctl.view.revealed.is_none());
+        assert!(!html(&f.ctl.view).contains(KEY));
+        assert_eq!(REVEAL, Duration::from_secs(5));
+    }
+
+    #[test]
+    fn e27_05_a_shown_key_is_covered_at_once_by_hide_and_by_deleting_it() {
+        let mut f = fixture();
+        f.store.set(&key_name("m1"), KEY).unwrap();
+        f.ctl.refresh();
+        for cover in [
+            ModelAction::HideKey,
+            ModelAction::AskDeleteKey("m1".to_owned()),
+        ] {
+            f.ctl.act(ModelAction::AskReveal("m1".to_owned()));
+            f.ctl.act(ModelAction::ConfirmReveal);
+            assert!(f.ctl.view.revealed.is_some());
+            f.ctl.act(cover);
+            if f.ctl.view.ask_delete_key.is_some() {
+                f.ctl.act(ModelAction::ConfirmDeleteKey);
+            }
+            assert!(f.ctl.view.revealed.is_none());
+        }
+        assert_eq!(f.store.get(&key_name("m1")).unwrap(), None);
+    }
+
+    #[test]
+    fn e27_06_delete_key_asks_first_and_cancel_keeps_the_key() {
+        let mut f = fixture();
+        f.store.set(&key_name("m1"), KEY).unwrap();
+        f.ctl.refresh();
+        f.ctl.act(ModelAction::AskDeleteKey("m1".to_owned()));
+        let h = html(&f.ctl.view);
+        assert!(h.contains("data-role=\"key-delete-confirm\""));
+        crate::a11y::assert_controls_named(&h);
+        assert!(
+            f.store.get(&key_name("m1")).unwrap().is_some(),
+            "nothing deleted yet"
+        );
+
+        f.ctl.act(ModelAction::CancelDeleteKey);
+        assert!(f.store.get(&key_name("m1")).unwrap().is_some());
+
+        f.ctl.act(ModelAction::AskDeleteKey("m1".to_owned()));
+        f.ctl.act(ModelAction::ConfirmDeleteKey);
+        assert_eq!(f.store.get(&key_name("m1")).unwrap(), None);
+        assert!(card(&html(&f.ctl.view), "m1").contains(t("models.key_missing")));
+    }
+
+    #[test]
+    fn e27_07_removing_a_model_says_its_saved_key_goes_too_and_deletes_it() {
+        let mut f = fixture();
+        f.store.set(&key_name("m1"), KEY).unwrap();
+        f.store.set(&key_name("m3"), "other-key").unwrap();
+        f.ctl.refresh();
+
+        f.ctl.act(ModelAction::AskRemove("m1".to_owned()));
+        assert!(html(&f.ctl.view).contains(t("models.confirm_key")));
+        f.ctl.act(ModelAction::CancelRemove);
+        assert!(
+            f.store.get(&key_name("m1")).unwrap().is_some(),
+            "asking deletes nothing"
+        );
+
+        // A model with no saved key does not claim one is deleted.
+        f.ctl.act(ModelAction::AskRemove("m2".to_owned()));
+        assert!(!html(&f.ctl.view).contains(t("models.confirm_key")));
+        f.ctl.act(ModelAction::CancelRemove);
+
+        f.ctl.act(ModelAction::AskRemove("m1".to_owned()));
+        f.ctl.act(ModelAction::ConfirmRemove);
+        assert_eq!(f.store.get(&key_name("m1")).unwrap(), None);
+        assert!(f.store.get(&key_name("m3")).unwrap().is_some());
+        assert_eq!(f.ctl.view.models.len(), 2);
+
+        // Undo brings the model back and says it has no key.
+        f.ctl.undo();
+        assert_eq!(f.ctl.view.models.len(), 3);
+        assert!(card(&html(&f.ctl.view), "m1").contains(t("models.key_missing")));
+    }
+
+    #[test]
+    fn e27_08_every_key_control_has_a_name() {
+        let mut f = fixture();
+        f.store.set(&key_name("m1"), KEY).unwrap();
+        f.ctl.refresh();
+        f.ctl.act(ModelAction::AskReveal("m1".to_owned()));
+        f.ctl.act(ModelAction::AskDeleteKey("m1".to_owned()));
+        let h = html(&f.ctl.view);
+        crate::a11y::assert_controls_named(&h);
+        let at = |role: &str| h.find(&format!("data-role=\"{role}\"")).unwrap();
+        assert!(at("provider-key-input") < at("key-reveal"));
+        assert!(at("key-reveal") < at("key-delete"));
+        assert!(at("key-delete") < at("key-reveal-confirm"));
+        assert!(at("key-reveal-confirm") < at("key-delete-confirm"));
+        assert!(at("key-delete-confirm") < at("model-remove"));
+    }
+
+    #[test]
+    fn custom_models_do_not_bleed_endpoint_key_env_or_stored_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let models = Models::open(dir.path().join("models.json"));
+        let mut c1 = def("c1", "KEY_A");
+        c1.endpoint = "https://server-a.example/v1".into();
+        let mut c2 = def("c2", "KEY_B");
+        c2.endpoint = "https://server-b.example/v1".into();
+        let mut c3 = def("c3", "");
+        c3.endpoint = String::new();
+        for m in [c1, c2, c3] {
+            add_model(&models, m).unwrap();
+        }
+        let ctx = Context::new();
+        let store = Arc::new(MemStore::default());
+        let _reg = secrets::provide(&ctx, store.clone());
+        store.set(&key_name("c1"), "secret-a").unwrap();
+        store.set(&key_name("c2"), "secret-b").unwrap();
+        store.set(&key_name("c3"), "secret-c").unwrap();
+
+        let mut ctl = ModelsController::new(models, dir.path().join("workflows"), ctx);
+        ctl.act(ModelAction::SelectProvider("custom-openai".into()));
+
+        // Changing endpoint/key_env in Advanced for custom-openai must NOT overwrite other custom models.
+        ctl.act(ModelAction::SetEndpoint(
+            "https://server-new.example/v1".into(),
+        ));
+        ctl.act(ModelAction::SetKeyEnv("KEY_NEW".into()));
+        ctl.act(ModelAction::AddCustomModel("m-new".into()));
+        ctl.act(ModelAction::SetProviderKey(Secret::new(
+            "secret-new".into(),
+        )));
+        ctl.act(ModelAction::Apply);
+        assert!(ctl.view.error.is_none(), "{:?}", ctl.view.error);
+
+        let saved = ctl.models.list().unwrap();
+        let by_id = |id: &str| saved.iter().find(|m| m.id == id).unwrap().clone();
+        assert_eq!(by_id("c1").endpoint, "https://server-a.example/v1");
+        assert_eq!(by_id("c1").key_env, "KEY_A");
+        assert_eq!(by_id("c2").endpoint, "https://server-b.example/v1");
+        assert_eq!(by_id("c2").key_env, "KEY_B");
+        assert_eq!(by_id("c3").endpoint, "");
+        assert_eq!(by_id("c3").key_env, "");
+
+        // Saving key for the new model must NOT overwrite c1/c2/c3 keys.
+        assert_eq!(
+            store.get(&key_name("c1")).unwrap().as_deref(),
+            Some("secret-a")
+        );
+        assert_eq!(
+            store.get(&key_name("c2")).unwrap().as_deref(),
+            Some("secret-b")
+        );
+        assert_eq!(
+            store.get(&key_name("c3")).unwrap().as_deref(),
+            Some("secret-c")
+        );
+        assert_eq!(
+            store.get(&key_name("m-new")).unwrap().as_deref(),
+            Some("secret-new")
+        );
+
+        // Deleting key for one custom model must NOT delete keys of other custom models.
+        ctl.act(ModelAction::AskDeleteKey("c1".into()));
+        ctl.act(ModelAction::ConfirmDeleteKey);
+        assert_eq!(store.get(&key_name("c1")).unwrap(), None);
+        assert_eq!(
+            store.get(&key_name("c2")).unwrap().as_deref(),
+            Some("secret-b")
+        );
+        assert_eq!(
+            store.get(&key_name("c3")).unwrap().as_deref(),
+            Some("secret-c")
+        );
+        assert_eq!(
+            store.get(&key_name("m-new")).unwrap().as_deref(),
+            Some("secret-new")
+        );
+    }
+
+    #[test]
+    fn custom_proxy_with_standard_key_env_stays_custom_not_openai() {
+        let mut m = def("proxy", "OPENAI_API_KEY");
+        m.endpoint = "https://my-proxy.example/v1".into();
+        assert_eq!(provider_of(&m), "custom-openai");
+    }
+
+    #[test]
+    fn refresh_does_not_run_cli_scanner_on_ui_thread() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_c = calls.clone();
+        let dir = tempfile::tempdir().unwrap();
+        let models = Models::open(dir.path().join("models.json"));
+        let ctx = Context::new();
+        let mut ctl = ModelsController::new(models, dir.path().join("workflows"), ctx)
+            .with_cli_scanner(move || {
+                calls_c.fetch_add(1, Ordering::SeqCst);
+                default_cli_slots()
+            });
+        let after_hook = calls.load(Ordering::SeqCst);
+        ctl.refresh();
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            after_hook,
+            "refresh() must not invoke CLI filesystem scan synchronously on the UI thread"
+        );
     }
 
     #[test]
@@ -2907,7 +3325,7 @@ mod tests {
         assert_eq!(ctl.view.kind, ModelKind::Cli);
         assert_eq!(
             ctl.view.endpoint,
-            r#""C:\Program Files\Antigravity\agy.exe" --output-format json -p {prompt}"#
+            r#""C:\Program Files\Antigravity\agy.exe" -p --output-format json"#
         );
         assert!(ctl.view.add_open);
         assert!(html(&ctl.view).contains("data-role=\"fetch-models\""));

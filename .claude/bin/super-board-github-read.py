@@ -284,8 +284,16 @@ def read(args, kind='json', meta=None, recovering=False):
         try:
             result = subprocess.run(['gh', *args], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
             # `gh pr checks` exits 8 while CI is still running: pending, not failed. Keep the list it printed.
-            if result.returncode == 8 and args[:2] == ['pr', 'checks']:
-                return result.stdout, None
+            # It exits 1 with "no [required ]checks reported" when the PR has no CI checks at all.
+            if args[:2] == ['pr', 'checks']:
+                if result.returncode == 8:
+                    return result.stdout, None
+                if result.returncode == 1 and re.search(r'no (?:required )?checks reported', result.stderr, re.I):
+                    if result.stdout:
+                        return result.stdout, None
+                    if any(a == '--json' or a.startswith('--json=') for a in args):
+                        return '[]\n', []
+                    return result.stderr, None
             diagnostic = result.stderr
             if result.returncode:
                 diagnostic += result.stdout

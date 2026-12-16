@@ -72,6 +72,15 @@ pub(crate) fn provide_env(ctx: &Context, name: &str, env: Arc<PluginEnv>) -> Reg
     ctx.provide(&format!("{ENV_PREFIX}{name}"), env)
 }
 
+/// The values of the secret settings of every plugin that has a tool, to be hidden (G12 item 22).
+pub(crate) fn plugin_secrets(ctx: &Context) -> Vec<String> {
+    let envs = ctx.service_keys(ENV_PREFIX).into_iter();
+    let envs = envs.filter_map(|k| ctx.service::<Arc<PluginEnv>>(&k));
+    envs.filter_map(|env| env.resolve().ok())
+        .flat_map(|e| e.secrets)
+        .collect()
+}
+
 pub fn get(ctx: &Context, name: &str) -> Option<Arc<ToolDef>> {
     ctx.service(&format!("{KEY_PREFIX}{name}"))
 }

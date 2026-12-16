@@ -229,6 +229,8 @@ pub enum Page {
     Update,
     /// Follows `ALL` in the page bar, with a page per plugin that has settings.
     Plugins,
+    /// Follows `ALL` outside `Page::ALL`: per-extension external open rules (G10).
+    Files,
 }
 
 impl Page {
@@ -252,6 +254,7 @@ impl Page {
             Page::Assistant => "assistant",
             Page::Update => "update",
             Page::Plugins => "plugins",
+            Page::Files => "files",
         }
     }
 
@@ -265,6 +268,7 @@ impl Page {
             Page::Assistant => t("settings.assistant"),
             Page::Update => t("settings.update"),
             Page::Plugins => t("settings.plugins"),
+            Page::Files => t("settings.files"),
         }
     }
 }
@@ -304,6 +308,20 @@ pub fn SettingsView(
             ctx,
         )
     });
+    let mut cli_scanned = use_signal(|| false);
+    use_effect(move || {
+        if page() == Page::Models && !*cli_scanned.peek() {
+            cli_scanned.set(true);
+            spawn(async move {
+                let clis = tokio::task::spawn_blocking(ahw_core::ai::provider::scan_local_clis)
+                    .await
+                    .ok();
+                if let Some(clis) = clis {
+                    models.write().finish_cli_scan(clis);
+                }
+            });
+        }
+    });
     let changer = store.clone();
     rsx! {
         SettingsFrame {
@@ -323,12 +341,15 @@ pub fn SettingsView(
                 ModelAction::Test(id) => {
                     let job = models.read().test_job(&id);
                     if let Some(job) = job {
+                        let job_id = job.id.clone();
                         models.write().view.testing = Some(id);
                         spawn(async move {
-                            let done = tokio::task::spawn_blocking(move || (job.id.clone(), job.run())).await;
-                            if let Ok((id, result)) = done {
-                                models.write().finish_test(&id, result);
-                            }
+                            let done = tokio::task::spawn_blocking(move || job.run()).await;
+                            let result = match done {
+                                Ok(r) => r,
+                                Err(e) => ahw_core::ai::models::ConnectResult::Failed(e.to_string()),
+                            };
+                            models.write().finish_test(&job_id, result);
                         });
                     }
                 }
@@ -339,11 +360,19 @@ pub fn SettingsView(
                         models.write().view.error = None;
                         spawn(async move {
                             let done = tokio::task::spawn_blocking(move || job.run()).await;
-                            if let Ok(result) = done {
-                                models.write().finish_fetch(result);
-                            }
+                            finish_fetch_join(&mut models.write(), done.map_err(|e| e.to_string()));
                         });
                     }
+                }
+                ModelAction::ScanLocalClis => {
+                    spawn(async move {
+                        if let Ok(clis) =
+                            tokio::task::spawn_blocking(ahw_core::ai::provider::scan_local_clis)
+                                .await
+                        {
+                            models.write().finish_cli_scan(clis);
+                        }
+                    });
                 }
                 // A shown key covers itself again; `tick` ignores a timer a newer reveal outlived.
                 ModelAction::ConfirmReveal => {
@@ -372,6 +401,18 @@ pub fn SettingsView(
             on_close,
         }
     }
+}
+
+/// Finishes a background `FetchJob`, clearing `fetching` even when the worker task panicked.
+fn finish_fetch_join(
+    ctl: &mut ModelsController,
+    done: Result<Result<Vec<String>, String>, String>,
+) {
+    let result = match done {
+        Ok(r) => r,
+        Err(err) => Err(format!("{}: {err}", t("models.fetch_panicked"))),
+    };
+    ctl.finish_fetch(result);
 }
 
 /// Thin 16x16 line icon matching the main shell navigation (`currentColor` follows the theme).
@@ -432,6 +473,10 @@ fn page_icon(page: Page) -> Element {
         Page::Update => nav_icon(rsx! {
             path { d: "M21 12a9 9 0 1 1-3-6.7L21 8" }
             path { d: "M21 3v5h-5" }
+        }),
+        Page::Files => nav_icon(rsx! {
+            path { d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" }
+            path { d: "M14 2v6h6" }
         }),
     }
 }
@@ -504,6 +549,19 @@ pub fn SettingsFrame(
                             span { class: "truncate", {Page::Plugins.label()} }
                         }
                     }
+                    li {
+                        button {
+                            class: if page == Page::Files && plugin.is_none() { current } else { item },
+                            r#type: "button",
+                            "aria-current": (page == Page::Files && plugin.is_none()).then_some("page"),
+                            "data-role": "settings-nav-files",
+                            onclick: move |_| {
+                                on_select.call(Page::Files);
+                            },
+                            {page_icon(Page::Files)}
+                            span { class: "truncate", {Page::Files.label()} }
+                        }
+                    }
                     for (id, title) in plugin_pages.clone() {
                         li { key: "{id}",
                             button {
@@ -547,6 +605,7 @@ pub fn SettingsFrame(
                         Some(id) => rsx! { PluginSettingsPage { key: "{id}", id: id.clone() } },
                         None => rsx! { PluginsPage {} },
                     },
+                    Page::Files => rsx! { crate::files_open::FilesSettingsPage { settings } },
                 }
             }
         }
@@ -1374,6 +1433,7 @@ mod tests {
         let mut f = fixture();
         f.ctl.act(ModelAction::ToggleAdd);
         f.ctl.act(ModelAction::ToggleAdvanced);
+        f.ctl.act(ModelAction::Edit("m1".to_owned()));
         let h = models_html(f.ctl.view.clone());
         assert!(h.contains("data-role=\"settings-page-models\""));
         assert_eq!(h.matches("data-role=\"model-card\"").count(), 3);
@@ -1388,6 +1448,14 @@ mod tests {
             "model-picker",
             "catalog-pick",
             "custom-model-input",
+            "model-edit-form",
+            "model-id-input",
+            "model-name-input",
+            "model-context",
+            "model-max-output",
+            "model-price-in",
+            "model-price-out",
+            "model-parallel",
             "advanced-panel",
             "adv-endpoint",
             "adv-key-env",
@@ -1398,8 +1466,20 @@ mod tests {
         ] {
             assert!(h.contains(&format!("data-role=\"{role}\"")), "{role}");
         }
+        let edit_from = &h[h.find("data-role=\"model-edit-form\"").unwrap()..];
+        let edit_form = &edit_from[..edit_from.find("</li>").unwrap()];
+        assert_eq!(edit_form.matches("type=\"number\"").count(), 3);
         // Only the name of the key variable is on the page, never a key.
         assert!(h.contains("AHW_KEY") && !h.contains("sk-secret"));
+    }
+
+    #[test]
+    fn fetch_models_clears_fetching_when_worker_panics() {
+        let mut f = fixture();
+        f.ctl.view.fetching = true;
+        finish_fetch_join(&mut f.ctl, Err("task panicked".into()));
+        assert!(!f.ctl.view.fetching);
+        assert!(f.ctl.view.error.is_some());
     }
 
     #[test]
@@ -1438,14 +1518,26 @@ mod tests {
     fn a20_03_add_edit_and_undo_go_through_the_command_layer() {
         let mut f = fixture();
         let file = f.dir.path().join("models.json");
+        let before = std::fs::read(&file).unwrap();
         let count = |f: &Fixture| f.ctl.view.models.len();
         // An empty custom id is refused and nothing is written.
+        f.ctl.act(ModelAction::ToggleAdd);
         f.ctl.act(ModelAction::AddCustomModel("   ".into()));
-        assert!(f.ctl.view.error.is_some() && count(&f) == 3);
+        assert!(f.ctl.view.error.is_some() && count(&f) == 3 && f.ctl.view.add_open);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+
+        // An edited model missing its display name is refused on Apply and nothing is written.
+        let mut incomplete = f.ctl.view.models[0].clone();
+        incomplete.name = "   ".into();
+        f.ctl.act(ModelAction::Update(to_value(&incomplete)));
+        f.ctl.act(ModelAction::Apply);
+        assert!(f.ctl.view.error.is_some());
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        f.ctl.act(ModelAction::Cancel);
 
         f.ctl.act(ModelAction::AddCustomModel("gpt-x".into()));
         f.ctl.act(ModelAction::Apply);
-        assert!(f.ctl.view.error.is_none() && count(&f) == 4);
+        assert!(f.ctl.view.error.is_none() && !f.ctl.view.add_open && count(&f) == 4);
 
         let mut cheaper = f.ctl.view.models[3].clone();
         cheaper.price_in = 0.5;

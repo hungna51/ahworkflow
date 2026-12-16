@@ -13,3 +13,8 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# Không sinh debug info cho build dev/test: mỗi binary test từng kèm .pdb 100–170 MB.
+# Cần debugger thì tạm đổi thành debug = true.
+[profile.dev]
+debug = false
