@@ -1,6 +1,6 @@
 # G10: Mở tệp theo loại bằng ứng dụng đã chọn, cho khung Files (bước 1)
 
-Trạng thái: **PO duyệt bước 1 (Specify) ngày 16/12/2026. Bước 2 (Clarify) đã có câu trả lời của PO ngày 16/12/2026, chờ PO duyệt bản ghi này.**
+Trạng thái: **PO duyệt bước 1 (Specify) ngày 16/12/2026. Bước 2 (Clarify): PO đã trả lời các câu hỏi và xác nhận các điểm chính ngày 16/12/2026. Tiếp theo: bước 3 (Plan).**
 
 Nguồn: PO yêu cầu trong chat ngày 16/12/2026, nguyên văn: "mở bằng file của ahw. có cài đặt cho từng loại tệp ưu tiên mở bằng ứng dụng nào". G8 `spec.md` mục "Ngoài phạm vi" ghi việc này là tính năng của khung Files, spec riêng, và "Khi có, tệp mở từ tab plugin được hưởng theo".
 
@@ -133,6 +133,8 @@ Khung Files vẫn là nơi mở tệp trước tiên: bấm một lần vào m�
 - **Q7. Có cho đặt luật với đuôi `exe`, `bat`, `cmd` không?** PO chọn **a**: cho. Ghi ở điều 41.
 
 ## Điểm AI tự điền, cần PO xác nhận ở bước 3
+
+**PO xác nhận ngày 16/12/2026:** nhận P1, P2, P3. Về P5: PO cho phép sửa cả ba test đã khóa `g6c_c1`, `g6c_c2`, `g6c_c8` ở bước 7 của G10, chỉ phần đếm và so các mục menu của tệp (từ hai thành ba mục); không đổi gì khác của ba test đó. P4 và P6 chưa hỏi PO, để bước 3.
 
 PO chưa nói tới các điểm dưới đây. AI điền để spec kiểm được. Điểm nào PO không đồng ý thì sửa điều tương ứng trước khi sang bước 4.
 
