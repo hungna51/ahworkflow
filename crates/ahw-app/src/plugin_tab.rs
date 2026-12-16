@@ -264,6 +264,9 @@ fn Body(view: TabView, on_action: EventHandler<usize>) -> Element {
                     p { class: "text-[var(--text-muted)]", {t("plugintab.empty")} }
                 }
             },
+            // shortcut: the two G8 views only say their name until task B4 draws them.
+            TabBody::Thread(_) => rsx! { p { class: "text-[var(--text-muted)]", "thread" } },
+            TabBody::Sections(_) => rsx! { p { class: "text-[var(--text-muted)]", "sections" } },
             TabBody::Text(text) => rsx! {
                 pre { class: "whitespace-pre-wrap break-words rounded-lg border border-[var(--border-c)] bg-[var(--surface)] p-3 text-sm", "data-role": "plugin-tab-text",
                     {text.as_str()}
