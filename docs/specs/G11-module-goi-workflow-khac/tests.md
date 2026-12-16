@@ -1,6 +1,6 @@
 # Tests G11, Module gọi workflow khác (bước 7)
 
-Trạng thái: **chờ QA/PO duyệt và khóa (bước 7).** Sau khi khóa: viết test từ bảng này trước, thấy đỏ, rồi mới viết code; **không sửa bảng này và không sửa test đã khóa để cho code qua**. Mọi test đã khóa trước G11 (gồm bộ đếm `register_builtins` của G1, bộ V8 `revision`, và bộ G7 `ln11`–`ln39` về `ahw trigger` từ chối module nguồn) giữ nguyên (N1).
+Trạng thái: **đã duyệt và khóa (PO, 16/12/2026).** Sau khi khóa: viết test từ bảng này trước, thấy đỏ, rồi mới viết code; **không sửa bảng này và không sửa test đã khóa để cho code qua**. Mọi test đã khóa trước G11 (gồm bộ đếm `register_builtins` của G1, bộ V8 `revision`, và bộ G7 `ln11`–`ln39` về `ahw trigger` từ chối module nguồn) giữ nguyên (N1).
 
 Quy ước chung:
 
