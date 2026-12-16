@@ -1471,6 +1471,16 @@ mod tests {
         assert_eq!(edit_form.matches("type=\"number\"").count(), 3);
         // Only the name of the key variable is on the page, never a key.
         assert!(h.contains("AHW_KEY") && !h.contains("sk-secret"));
+        assert!(h.contains("<select") && h.contains("value=\"anthropic\""));
+        // A custom provider also offers the kind selector.
+        f.ctl
+            .act(ModelAction::SelectProvider("custom-openai".into()));
+        if !f.ctl.view.advanced_open {
+            f.ctl.act(ModelAction::ToggleAdvanced);
+        }
+        let h_custom = models_html(f.ctl.view.clone());
+        assert!(h_custom.contains("data-role=\"adv-kind\""));
+        assert!(h_custom.contains("value=\"openai\"") && h_custom.contains("value=\"cli\""));
     }
 
     #[test]

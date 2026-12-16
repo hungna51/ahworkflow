@@ -490,6 +490,15 @@ fn cli_supports_fetch(endpoint: &str) -> bool {
     cli_program_stem(endpoint) == "agy"
 }
 
+/// Groups custom models only when they share a non-empty endpoint, kind, and key env var.
+fn same_custom_group(m: &ModelDef, kind: ModelKind, ep: &str, key_env: &str) -> bool {
+    let ep = ep.trim();
+    !ep.is_empty()
+        && m.kind == kind
+        && m.endpoint.trim() == ep
+        && m.key_env.trim() == key_env.trim()
+}
+
 /// Maps an existing `ModelDef` to its matching provider preset id.
 pub fn provider_of(def: &ModelDef) -> &'static str {
     let ep = def.endpoint.trim().to_ascii_lowercase();
@@ -740,9 +749,13 @@ impl ModelsView {
     }
 
     /// First saved model id in the current provider that has a stored key.
+    /// A `custom-*` provider holds unrelated servers, so only models of the same group
+    /// (kind, endpoint, key env as shown now) count: never another model's key.
     pub fn first_stored_key_model(&self) -> Option<String> {
+        let custom = self.provider.starts_with("custom-");
         self.provider_models()
             .into_iter()
+            .filter(|m| !custom || same_custom_group(m, self.kind, &self.endpoint, &self.key_env))
             .find(|m| {
                 self.keys
                     .iter()
@@ -1141,6 +1154,15 @@ impl ModelsController {
         let current = self.view.models.clone();
         let saved = self.view.saved_models.clone();
 
+        // Checked first: a blank key must not leave `models.json` half written.
+        if self
+            .pending_key
+            .as_ref()
+            .is_some_and(|k| k.expose().trim().is_empty())
+        {
+            return Err(t("models.key_empty").to_owned());
+        }
+
         for def in &current {
             if let Some(prev) = saved.iter().find(|s| s.id == def.id) {
                 if prev != def {
@@ -1170,9 +1192,6 @@ impl ModelsController {
         }
 
         if let Some(secret) = self.pending_key.clone() {
-            if secret.expose().trim().is_empty() {
-                return Err(t("models.key_empty").to_owned());
-            }
             let store = self.store()?;
             let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", t("models.key_error"));
             let targets = self.key_save_targets(&current, &saved);
@@ -1443,6 +1462,20 @@ impl ModelsController {
             }
             ModelAction::Edit(id) => {
                 self.view.editing = (self.view.editing.as_deref() != Some(&id)).then_some(id);
+                // A custom model keeps its own endpoint, key env and kind: show and sync those,
+                // not the ones of the first custom model that `SelectProvider` loaded.
+                if let Some(ed) = self.view.editing.clone()
+                    && self.view.provider.starts_with("custom-")
+                    && let Some(m) = self.view.models.iter().find(|m| m.id == ed).cloned()
+                {
+                    self.view.kind = m.kind;
+                    self.view.endpoint = m.endpoint;
+                    self.view.key_env = m.key_env;
+                    self.view.default_context = m.context_tokens;
+                    self.view.default_parallel = m.max_parallel;
+                    self.view.retry_policy = self.view.options_of(&ed).retry_policy;
+                    self.sync_env_status();
+                }
             }
             ModelAction::Update(v) => match from_value(&v) {
                 Ok(def) => {
@@ -2959,6 +2992,10 @@ mod tests {
     #[test]
     fn e27_01_the_card_says_where_the_key_comes_from() {
         let mut f = fixture();
+        // No saved key: nothing to show or delete (the buttons are in the shared API-key area).
+        let h = html(&f.ctl.view);
+        assert!(!h.contains("data-role=\"key-reveal\"") && !h.contains("data-role=\"key-delete\""));
+
         f.store.set(&key_name("m3"), KEY).unwrap();
         f.ctl.refresh();
         let h = html(&f.ctl.view);
@@ -3237,6 +3274,44 @@ mod tests {
             store.get(&key_name("m-new")).unwrap().as_deref(),
             Some("secret-new")
         );
+    }
+
+    #[test]
+    fn custom_edit_loads_that_models_settings_and_apply_changes_only_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let models = Models::open(dir.path().join("models.json"));
+        let mut c1 = def("c1", "KEY_A");
+        c1.endpoint = "https://server-a.example/v1".into();
+        let mut c2 = def("c2", "KEY_B");
+        c2.endpoint = "https://server-b.example/v1".into();
+        for m in [c1, c2] {
+            add_model(&models, m).unwrap();
+        }
+        let ctx = Context::new();
+        let store = Arc::new(MemStore::default());
+        let _reg = secrets::provide(&ctx, store.clone());
+        store.set(&key_name("c1"), "secret-a").unwrap();
+        let mut ctl = ModelsController::new(models, dir.path().join("workflows"), ctx);
+        ctl.act(ModelAction::SelectProvider("custom-openai".into()));
+
+        // Edit c2: the form shows c2's own settings, and c1's key is not offered for it.
+        ctl.act(ModelAction::Edit("c2".into()));
+        assert_eq!(ctl.view.endpoint, "https://server-b.example/v1");
+        assert_eq!(ctl.view.key_env, "KEY_B");
+        assert_eq!(ctl.view.first_stored_key_model(), None);
+        assert!(ctl.fetch_job().unwrap().key.is_none());
+
+        ctl.act(ModelAction::SetRetryPolicy(RetryPolicy::Default));
+        ctl.act(ModelAction::SetKeyEnv("KEY_B2".into()));
+        ctl.act(ModelAction::Apply);
+        assert!(ctl.view.error.is_none(), "{:?}", ctl.view.error);
+
+        let saved = ctl.models.list().unwrap();
+        let by_id = |id: &str| saved.iter().find(|m| m.id == id).unwrap().clone();
+        assert_eq!(by_id("c2").endpoint, "https://server-b.example/v1");
+        assert_eq!(by_id("c2").key_env, "KEY_B2");
+        assert_eq!(by_id("c1").endpoint, "https://server-a.example/v1");
+        assert_eq!(by_id("c1").key_env, "KEY_A");
     }
 
     #[test]
