@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "name": "Gọi workflow mẫu (G11)",
+  "blocks": [
+    {
+      "id": "src",
+      "kind": "manual_input",
+      "title": "Bắt đầu",
+      "position": { "x": 40, "y": 120 },
+      "inputs": [],
+      "outputs": [{ "name": "text", "type": "json" }]
+    },
+    {
+      "id": "cond",
+      "kind": "if",
+      "title": "Kiểm tra điều kiện dừng",
+      "position": { "x": 300, "y": 120 },
+      "inputs": [{ "name": "in", "type": "json" }],
+      "outputs": [
+        { "name": "true", "type": "json" },
+        { "name": "false", "type": "json" }
+      ],
+      "config": { "expr": "data == 'go'" }
+    },
+    {
+      "id": "call_helper",
+      "kind": "run_workflow",
+      "title": "Gọi helper",
+      "position": { "x": 580, "y": 40 },
+      "inputs": [
+        { "name": "data", "type": "json" },
+        { "name": "files", "type": "file" }
+      ],
+      "outputs": [{ "name": "out", "type": "json" }],
+      "config": {
+        "workflow": "helper",
+        "block": "step",
+        "data_port": "in",
+        "files_port": "",
+        "max_depth": 20
+      }
+    },
+    {
+      "id": "call_self",
+      "kind": "run_workflow",
+      "title": "Tự gọi chính mình",
+      "position": { "x": 860, "y": 40 },
+      "inputs": [
+        { "name": "data", "type": "json" },
+        { "name": "files", "type": "file" }
+      ],
+      "outputs": [{ "name": "out", "type": "json" }],
+      "config": {
+        "workflow": "__self__",
+        "block": "cond",
+        "data_port": "in",
+        "files_port": "",
+        "max_depth": 20
+      }
+    },
+    {
+      "id": "done",
+      "kind": "if",
+      "title": "Dừng gọn",
+      "position": { "x": 580, "y": 220 },
+      "inputs": [{ "name": "in", "type": "json" }],
+      "outputs": [
+        { "name": "true", "type": "json" },
+        { "name": "false", "type": "json" }
+      ],
+      "config": { "expr": "true" }
+    }
+  ],
+  "wires": [
+    { "from": "src.text", "to": "cond.in" },
+    { "from": "cond.true", "to": "call_helper.data" },
+    { "from": "call_helper.out", "to": "call_self.data" },
+    { "from": "cond.false", "to": "done.in" }
+  ]
+}

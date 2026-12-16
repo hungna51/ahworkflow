@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "name": "Workflow đích mẫu (helper)",
+  "blocks": [
+    {
+      "id": "step",
+      "kind": "if",
+      "title": "Xử lý nhận từ workflow khác",
+      "position": { "x": 80, "y": 80 },
+      "inputs": [{ "name": "in", "type": "json" }],
+      "outputs": [
+        { "name": "true", "type": "json" },
+        { "name": "false", "type": "json" }
+      ],
+      "config": { "expr": "true" }
+    }
+  ],
+  "wires": []
+}
