@@ -1,40 +1,19 @@
 name: CI
 
+# Chỉ chạy khi push lên main (PR tự kiểm tra ở máy trước khi mở và qua cổng gộp của super-board).
+# Đổi chỉ trong docs/ thì bỏ qua CI; riêng docs/prototype/ vẫn chạy đủ vì app.css sinh từ CSS tay trong bản mẫu (test v15_02).
+# Dùng `paths` thay `paths-ignore` vì GitHub Actions không cho phép phủ định (`!docs/prototype/**`) trong `paths-ignore`.
 on:
-  pull_request:
   push:
     branches: [main]
+    paths:
+      - '**'
+      - '!docs/**'
+      - 'docs/prototype/**'
 
 jobs:
-  # PR chỉ đổi docs/ thì bỏ hai job nặng bên dưới (cổng gộp của super-board tự chạy lệnh kiểm tra ở máy, không đọc tên job).
-  # docs/prototype/ vẫn chạy đủ: app.css được sinh từ CSS tay trong bản mẫu (test v15_02).
-  scope:
-    runs-on: ubuntu-latest
-    outputs:
-      heavy: ${{ steps.scope.outputs.heavy }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - id: scope
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          heavy=true
-          if [ "$EVENT" = pull_request ]; then
-            files=$(git diff --name-only "$BASE" HEAD)
-            other=$(echo "$files" | grep -vE '^docs/' || true)
-            proto=$(echo "$files" | grep -E '^docs/prototype/' || true)
-            if [ -n "$files" ] && [ -z "$other" ] && [ -z "$proto" ]; then heavy=false; fi
-          fi
-          echo "heavy=$heavy" >> "$GITHUB_OUTPUT"
-          echo "chạy đủ kiểm tra: $heavy"
-
   # Hai job chạy song song trên hai máy: mỗi job tự biên dịch, nhưng tổng thời gian chờ chỉ bằng job lâu hơn.
   check:
-    needs: scope
-    if: needs.scope.outputs.heavy == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,8 +22,6 @@ jobs:
       - run: cargo test --workspace
 
   lint:
-    needs: scope
-    if: needs.scope.outputs.heavy == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
