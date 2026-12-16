@@ -705,6 +705,17 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("files.menu_show", "Hiện trong thư mục"),
     ("files.menu_copy", "Chép đường dẫn"),
     ("files.copied", "Đã chép đường dẫn"),
+    ("files.menu_open_with", "Mở bằng ứng dụng"),
+    ("files.open_rule", "Mở bằng {program}"),
+    (
+        "files.open_rule_missing",
+        "Không tìm thấy chương trình {program} cho tệp .{ext}. Vào Cài đặt, mục Files, để đổi hoặc xóa luật.",
+    ),
+    (
+        "files.open_rule_failed",
+        "Không mở được {name} bằng {program}: {why}",
+    ),
+    ("files.open_file_gone", "Không tìm thấy tệp {name} trên đĩa"),
     ("files.menu_gone", "Không tìm thấy {name}"),
     (
         "files.reveal_failed",
