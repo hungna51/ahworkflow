@@ -1,6 +1,6 @@
 # G10: Mở tệp theo loại bằng ứng dụng đã chọn, cho khung Files (bước 1)
 
-Trạng thái: **bước 1 (Specify), nháp của AI, chờ PO duyệt.**
+Trạng thái: **PO duyệt bước 1 (Specify) ngày 16/12/2026, qua việc gộp PR 434. Tiếp theo: bước 2 (Clarify), các câu hỏi mở ở cuối tài liệu chưa có câu trả lời.**
 
 Nguồn: PO yêu cầu trong chat ngày 16/12/2026, nguyên văn: "mở bằng file của ahw. có cài đặt cho từng loại tệp ưu tiên mở bằng ứng dụng nào". G8 `spec.md` mục "Ngoài phạm vi" ghi việc này là tính năng của khung Files, spec riêng, và "Khi có, tệp mở từ tab plugin được hưởng theo".
 
