@@ -9,7 +9,7 @@ use crate::plugin_settings;
 /// Longest `key` of a `job` line, in characters (spec item 41).
 const KEY_MAX: usize = 200;
 /// Most jobs that wait in the queue of one source block (spec item 49).
-const QUEUE_MAX: usize = 10_000;
+pub(super) const QUEUE_MAX: usize = 10_000;
 
 /// `state/sources/<block>/<hash of key>.json`: the job made for `key`. It is there from
 /// before the job exists until the listener was told `done`, so a `job` line sent again

@@ -84,6 +84,11 @@ impl Wire {
     }
 }
 
+/// [`Workflow::between_split_and_gather`] as a function (G11 item 43).
+pub fn between_split_and_gather(wf: &Workflow, block_id: &str) -> Option<(String, String)> {
+    wf.between_split_and_gather(block_id)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {
     #[error("cannot read {0}: {1}")]
@@ -227,6 +232,42 @@ impl Workflow {
             }
         }
         None
+    }
+
+    /// Why a job cannot be made at `block` from outside (G11 item 43): the module is a gather
+    /// merge, or lies between a `split` and the gather of it, so the job would wait for its
+    /// brothers for ever. The split and the gather (the split empty when there is none).
+    pub fn between_split_and_gather(&self, block: &str) -> Option<(String, String)> {
+        let target = self.blocks.iter().find(|b| b.id == block)?;
+        let mut splits = self.blocks.iter().filter(|b| b.kind == "split");
+        if target.is_gather_merge() {
+            let of = splits.find(|s| self.gather_for(&s.id).is_some_and(|g| g.id == block));
+            return Some((of.map_or(String::new(), |s| s.id.clone()), block.to_owned()));
+        }
+        splits.find_map(|s| {
+            let gather = self.gather_for(&s.id)?;
+            (self.reaches(&s.id, block) && self.reaches(block, &gather.id))
+                .then(|| (s.id.clone(), gather.id.clone()))
+        })
+    }
+
+    /// Whether the wires lead from block `from` on to block `to`.
+    fn reaches(&self, from: &str, to: &str) -> bool {
+        let mut todo = vec![from];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(id) = todo.pop() {
+            let prefix = format!("{id}.");
+            for w in self.wires.iter().filter(|w| w.from.starts_with(&prefix)) {
+                let next = w.to.split_once('.').map_or(w.to.as_str(), |(b, _)| b);
+                if next == to {
+                    return true;
+                }
+                if seen.insert(next) {
+                    todo.push(next);
+                }
+            }
+        }
+        false
     }
 
     /// Things worth telling the user that do not stop the workflow running.

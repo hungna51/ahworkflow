@@ -175,6 +175,7 @@ fn main() {
     // Kept alive for the whole run: dropping a registration unregisters its block type.
     let _builtins = registry::register_builtins(&ctx).expect("built-in kinds are unique");
     let _approval = registry::register_approval(&ctx).expect("built-in kinds are unique");
+    let _run_workflow = registry::register_run_workflow(&ctx).expect("built-in kinds are unique");
     // The `ai` block (G4) with the models, skills and limits it reads from the data folder.
     let _ai = registry::register_ai(&ctx).expect("built-in kinds are unique");
     let _ping = ahw_core::ai::provide_ping(&ctx);
