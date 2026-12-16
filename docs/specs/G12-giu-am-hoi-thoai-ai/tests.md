@@ -1,6 +1,6 @@
 # Tests G12, Giữ hội thoại AI và giữ ấm bộ nhớ đệm (bước 7)
 
-Trạng thái: **chờ QA/PO duyệt và khóa (bước 7).** Sau khi khóa: viết test từ bảng này trước, thấy đỏ, rồi mới viết code; **không sửa bảng này và không sửa test để cho code qua**. Mọi test đã khóa trước G12 giữ nguyên (N1). Ngoại lệ duy nhất xin PO cho phép khi khóa: thêm trường đệm, mặc định 0, vào `Step` của `crates/ahw-core/tests/support/fake_model.rs` (xem Quy ước chung; `tasks.md` Analyze mục 5).
+Trạng thái: **chờ PO khóa (bước 7); ba câu PO đã chốt ngày 16/12/2026 đã ghi vào bảng.** Sau khi khóa: viết test từ bảng này trước, thấy đỏ, rồi mới viết code; **không sửa bảng này và không sửa test để cho code qua**. Mọi test đã khóa trước G12 giữ nguyên (N1). Ngoại lệ duy nhất, PO cho phép ngày 16/12/2026: thêm trường đệm, mặc định 0, vào `Step` của `crates/ahw-core/tests/support/fake_model.rs`, không đổi gì khác của tệp đó (xem Quy ước chung; `tasks.md` Analyze mục 5).
 
 ## Quy ước chung
 
@@ -74,7 +74,7 @@ Trong bảng này, "giữ ấm sẵn" nghĩa là: `keep` bật, `keepwarm` bật
 | KH-44 | 33, 31 | `kh42_keepwarm_ping.rs` | Model `openai` có `cache_ttl_min` 30, lần gọi cuối báo `cached_tokens` > 0: ping lúc T+25 phút; thân ping có `max_completion_tokens` 1 và `messages`, `tools` bằng phần đầu của lượt nối tiếp. Model `openai` không có `cache_ttl_min`: không ping, `keepwarm.reason` `unknown_ttl`. |
 | KH-45 | 33, N6 | `kh42_keepwarm_ping.rs` | Model `max_parallel` 1, job khóa khác đang gọi (`delay_ms` 3000) đúng lúc tới giờ ping: `tick` đó không gửi ping và không chờ; `tick` kế sau khi chỗ trống thì gửi; `peak_in_flight` là 1; job khác xong trong `timeout_s` như khi không có giữ ấm (AI đề xuất, `tasks.md` Analyze mục 18). |
 | KH-46 | 34 | `kh46_keepwarm_stop.rs` | Lý do `expired`: giữ ấm sẵn, `keep_hours` 2. Ping lúc T+50 và T+100 phút; `tick` lúc T+2 giờ+1 phút ghi dòng `stop` `expired`; không ping nào tới T+8 giờ. |
-| KH-47 | 34, 50 | `kh46_keepwarm_stop.rs` | Lý do `breakeven`: giữ ấm sẵn. Trần hòa vốn = 100 000 × 3,75 / 1 000 000 − 100 000 × (6 − 3,75) / 1 000 000 = 0,375 − 0,225 = 0,15 USD. Có đúng 5 ping (tổng 0,15); trước ping 6 ghi `stop` `breakeven`. So tiền có sai số 1e-9. **PO chọn khi khóa:** nếu trừ thêm lần đọc 0,03 USD của lượt sửa (bảng plan mục 0) thì trần 0,12 và 4 ping (`tasks.md` Analyze mục 11). |
+| KH-47 | 34, 50 | `kh46_keepwarm_stop.rs` | Lý do `breakeven`: giữ ấm sẵn. Trần hòa vốn = 100 000 × 3,75 / 1 000 000 − 100 000 × (6 − 3,75) / 1 000 000 − 100 000 × 0,30 / 1 000 000 (lần đọc đệm ở lượt sửa) = 0,375 − 0,225 − 0,03 = 0,12 USD. Có đúng 4 ping (tổng 0,12); trước ping 5 ghi `stop` `breakeven`. So tiền có sai số 1e-9. (PO chốt ở bước 7: trừ lần đọc của lượt sửa.) |
 | KH-48 | 34, 50 | `kh46_keepwarm_stop.rs` | Lý do `cap`: giữ ấm sẵn, tắt `keepwarm_breakeven`, `keepwarm_cap_usd` 0,1: đúng 3 ping (0,09), trước ping 4 ghi `stop` `cap`. Bật lại trần hòa vốn (0,15) với trần tuyệt đối 0,1: vẫn dừng `cap` sau 3 ping. |
 | KH-49 | 34, 36 | `kh46_keepwarm_stop.rs` | Lý do `app_exit`: giữ ấm sẵn, `keepwarm::spawn` đang chạy; báo `Shutdown`: luồng dừng trong 2 giây, `keepwarm.jsonl` có `stop` `app_exit`, model giả không nhận ping nào sau đó. |
 | KH-50 | 34, 46 | `kh46_keepwarm_stop.rs` | Ba ca, mỗi ca giữ ấm sẵn, đổi lúc T+60 phút, rồi `tick` tới T+8 giờ: tắt `keepwarm` thì `stop` `keepwarm_off`; tắt `keep` thì `stop` `keep_off`; `keep::delete` thì `stop` `deleted`. Không ping nào sau dòng `stop`. |
@@ -136,11 +136,11 @@ Trong bảng này, "giữ ấm sẵn" nghĩa là: `keep` bật, `keepwarm` bật
 |---|---|---|---|
 | KH-M1 | 45, 46, 47, 49 | Mở bảng thuộc tính module `ai` có hai hội thoại đang giữ và một dòng gợi ý, ở theme sáng, theme tối, cửa sổ 375 px | Đọc rõ chữ, không cuộn ngang, nút Xóa không tràn, focus ring thấy được |
 | KH-M2 | 49 | Chỉ dùng bàn phím: Tab qua sáu ô, Space bật tắt, nhập số, Enter trên Xóa, Esc trong hộp xác nhận | Tới được mọi điều khiển; Esc hủy, không xóa |
-| KH-M3 | 36 | Model thật, bật Giữ ấm, chạy một job; ẩn cửa sổ xuống khay 55 phút; thoát qua menu khay; mở lại trong 1 giờ. Tốn tiền thật nhỏ: PO quyết có chạy không (AI đề xuất) | Lúc ẩn: `keepwarm.jsonl` có dòng ping. Sau thoát: không dòng mới. Mở lại: ping chạy tiếp |
+| KH-M3 | 36 | **Bỏ (PO, 16/12/2026):** không chạy test tốn tiền thật. Điều 36 dựa vào KH-49, KH-55, KH-57. | |
 | KH-M4 | 28, 38 | Tab Chi phí của workflow có ping và lượt đọc đệm, hai theme, 375 px | Cột "Đọc đệm", "Ghi đệm" và dòng "Giữ ấm" đọc được, số khớp `keepwarm.jsonl` |
 | KH-M5 | 48 | `ahw conversations` trên dữ liệu thử `D:\dev\ahw-test` | `list` khớp bảng thuộc tính; `delete` làm dòng biến mất ở giao diện |
 | KH-M6 | 52, 53, 54 | Kéo module "Kết thúc hội thoại" lên canvas, chọn module đích, nối sau một module của plugin, chạy một job; rồi xóa module đích | Hội thoại biến mất khỏi danh sách; khi đích bị xóa, bảng thuộc tính báo lỗi |
-| KH-M7 | 40, 41 | Claude Code CLI thật: hai job cùng khóa (mỗi job một thư mục làm việc). Tốn hạn mức: PO quyết có chạy không | J2 nối được phiên của J1; nếu không, nhật ký ghi `session_missing` và J2 vẫn xong (checklist mục chưa kiểm được) |
+| KH-M7 | 40, 41 | **Bỏ (PO, 16/12/2026):** không chạy test tốn hạn mức thật. Điều 40, 41 dựa vào KH-67 đến KH-69. | |
 
 ## Câu chữ (AI đề xuất, PO khóa nguyên văn)
 
@@ -171,7 +171,7 @@ Checklist để lại câu chữ các nhãn mới cho bước 7. Khóa nguyên v
 
 - **Điều 36, phần "cửa sổ ẩn xuống khay thì ping vẫn chạy":** test lõi không dựng được khay. KH-49 kiểm luồng chỉ dừng khi có `Shutdown`; ẩn cửa sổ thử tay ở KH-M3.
 - **Điều 49, phần hiển thị đúng ở hai theme và 375 px:** test dựng HTML không vẽ. KH-88 kiểm biến màu và chiều rộng; nhìn thật ở KH-M1, KH-M4.
-- **Hành vi thật của nhà cung cấp** (đệm có trúng thật không, `max_tokens: 0` có được nhận không, `--resume` ở thư mục khác): N11 cấm gọi API thật trong test. Lưới an toàn có test: KH-53 (trượt đệm thì dừng), KH-63 (bị từ chối thì lùi), KH-69 (không nối được thì phiên mới). Thử thật ở KH-M3, KH-M7 nếu PO chọn chạy.
+- **Hành vi thật của nhà cung cấp** (đệm có trúng thật không, `max_tokens: 0` có được nhận không, `--resume` ở thư mục khác): N11 cấm gọi API thật trong test. Lưới an toàn có test: KH-53 (trượt đệm thì dừng), KH-63 (bị từ chối thì lùi), KH-69 (không nối được thì phiên mới). PO bỏ thử thật (KH-M3, KH-M7) ngày 16/12/2026.
 
 ## Điều → mã test
 
