@@ -425,8 +425,9 @@ fn parse_csv(text: &str) -> (Vec<Vec<String>>, usize) {
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-// shortcut: hand-written base64 (about 15 lines) instead of a crate; only the preview uses it, and only up to 1 MB.
-fn base64(bytes: &[u8]) -> String {
+// shortcut: hand-written base64 (about 15 lines) instead of a crate; the preview uses it up to
+// 1 MB and a plugin tab for the images of one screen, up to 30 MB.
+pub fn base64(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let n = chunk

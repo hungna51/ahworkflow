@@ -24,6 +24,12 @@ use crate::store::{EngineLock, Queue, StoreError, copy_into, write_atomic};
 use crate::types::PortTypes;
 use tokio::task::JoinSet;
 
+mod listening;
+mod parking;
+mod sourcing;
+
+pub use parking::{ParkedJob, parked_in};
+
 /// Text and json ports hold a value in `<port>/value.json`; every other port
 /// holds files, and a block sees the port directory as the path.
 pub(crate) const VALUE: &str = "value.json";
@@ -84,6 +90,8 @@ pub struct Engine {
     delivery: Mutex<()>,
     /// Set by `abort`: jobs cut short stay inflight and no block pauses.
     aborted: AtomicBool,
+    /// The plugin ceilings when the context has no app-wide `plugin.limits`.
+    own_limits: Arc<crate::plugin_limits::PluginLimits>,
 }
 
 /// A job waiting at an `approval` block (`state/waiting/<block>/<job>.json`).
@@ -157,6 +165,7 @@ impl Engine {
             _regs: Vec::new(),
             delivery: Mutex::new(()),
             aborted: AtomicBool::new(false),
+            own_limits: Arc::default(),
         })
     }
 
@@ -168,9 +177,10 @@ impl Engine {
         text: Option<&str>,
         file: Option<&Path>,
     ) -> Result<String, EngineError> {
-        if !self.current().blocks.iter().any(|b| b.id == block) {
-            return Err(EngineError::UnknownBlock(block.to_owned()));
-        }
+        let wf = self.current();
+        let b = (wf.blocks.iter().find(|b| b.id == block))
+            .ok_or_else(|| EngineError::UnknownBlock(block.to_owned()))?;
+        self.refuse_source(b)?;
         self.new_job(block, text, file.as_slice())
     }
 
@@ -186,6 +196,7 @@ impl Engine {
         let b = (self.current().blocks.iter().find(|b| b.id == block))
             .cloned()
             .ok_or_else(|| EngineError::UnknownBlock(block.to_owned()))?;
+        self.refuse_source(&b)?;
         let all = self
             .config(&b)?
             .get("files_per_job")
@@ -287,6 +298,7 @@ impl Engine {
         _lock: EngineLock,
     ) -> Result<(), EngineError> {
         self.recover()?;
+        self.clear_halts();
         let mut loops = JoinSet::new();
         let mut spawned = HashSet::new();
         loop {
@@ -308,7 +320,8 @@ impl Engine {
         }
     }
 
-    /// Starts the loop (and folder watch) of every block that has none yet.
+    /// Starts the loop (and folder watch) of every block that has none yet, and the
+    /// listener task of every plugin that has none yet.
     fn spawn_new(
         self: &Arc<Self>,
         loops: &mut JoinSet<Result<(), EngineError>>,
@@ -316,6 +329,14 @@ impl Engine {
         stop: &Arc<AtomicBool>,
     ) {
         for b in &self.current().blocks {
+            // One listener task per plugin, however many of its blocks there are (G7 item 2).
+            // The NUL keeps its key apart from every block id.
+            if let Some(meta) = crate::plugin::block_meta(&self.ctx, &b.kind)
+                && spawned.insert(format!("\0listen:{}", meta.plugin))
+            {
+                let plugin = meta.plugin.clone();
+                loops.spawn(Arc::clone(self).listen_loop(plugin, Arc::clone(stop)));
+            }
             if !spawned.insert(b.id.clone()) {
                 continue;
             }
@@ -368,7 +389,7 @@ impl Engine {
             let q = self.queue(&b.id)?;
             for job in q.inflight()? {
                 // Waiting for a person is not a crash: it stays where it is.
-                if self.waiting_path(&b.id, &job).exists() {
+                if self.waiting_path(&b.id, &job).exists() || self.is_parked(&b.id, &job) {
                     continue;
                 }
                 if self.workspace(&b.id, &job).join("done.json").exists() {
@@ -403,11 +424,22 @@ impl Engine {
             // new takes; jobs already running finish.
             let open =
                 !stop.load(Ordering::Relaxed) && self.block_state(&b.id)? == BlockState::Running;
-            while open && running.len() < limit {
-                let Some((job, _)) = q.take()? else { break };
+            // A source block is held back by the jobs it already let out, not by `concurrency`.
+            let source = self.source_of(now);
+            while open && (source.is_some() || running.len() < limit) {
+                let taken = match &source {
+                    Some(plugin) => self.take_at_source(now, plugin, &q)?,
+                    None => q.take()?.map(|(job, _)| job),
+                };
+                let Some(job) = taken else { break };
                 // A person decides it; parking takes no worker slot.
                 if b.kind == "approval" {
                     self.park(&b, &job)?;
+                    continue;
+                }
+                // So does waiting for the plugin.
+                if self.is_wait_block(&b) {
+                    self.park_at_wait(&b, &job)?;
                     continue;
                 }
                 let (this, block, queue) = (Arc::clone(&self), b.clone(), q.clone());
@@ -500,6 +532,9 @@ impl Engine {
         if b.kind == "approval" {
             return self.park(b, &job);
         }
+        if self.is_wait_block(b) {
+            return self.park_at_wait(b, &job);
+        }
         self.run_taken(&b.id, &q, &job)
     }
 
@@ -518,6 +553,8 @@ impl Engine {
                 Err(e) if self.aborted() => Err(e),
                 // `cancel` already took the job off the queue.
                 Err(_) if self.is_cancelled(job) => Ok(()),
+                // The block asked to wait for its plugin: the job stays inflight, parked.
+                Err(_) if self.is_parked(block, job) => Ok(()),
                 Err(e) => {
                     q.return_front(job)?;
                     Err(e)
@@ -547,7 +584,13 @@ impl Engine {
                 });
             }
             match self.execute(b, job) {
-                Err(_) if (tries as u64) < retry && !self.aborted() && !self.is_cancelled(job) => {
+                // A block that asked to wait did not fail: no retry (G7 item 18).
+                Err(_)
+                    if (tries as u64) < retry
+                        && !self.aborted()
+                        && !self.is_cancelled(job)
+                        && !self.is_parked(&b.id, job) =>
+                {
                     std::thread::sleep(backoff(tries));
                     tries += 1;
                 }
@@ -712,6 +755,8 @@ impl Engine {
             stdout: String,
             stderr: String,
             truncated: bool,
+            #[serde(default)]
+            wait: Option<Value>,
         }
         let path = ws.join(crate::plugin::REPORT_FILE);
         let Ok(bytes) = fs::read(&path) else {
@@ -719,6 +764,11 @@ impl Engine {
         };
         let r: Report = serde_json::from_slice(&bytes)?;
         let _ = fs::remove_file(path);
+        if let Some(ask) = &r.wait {
+            let key = ask["wait"].as_str().unwrap_or_default();
+            let reason = ask["reason"].as_str().unwrap_or_default();
+            self.park_plugin(block, job, key, reason)?;
+        }
         self.emit(
             job,
             block,
@@ -779,6 +829,7 @@ impl Engine {
                 let mark = self.waiting_path(block, id);
                 let _ = fs::remove_file(&mark);
                 let _ = fs::remove_file(mark.with_extension("deciding"));
+                let _ = fs::remove_file(self.parked_path(block, id));
             } else {
                 q.remove(id)?;
             }

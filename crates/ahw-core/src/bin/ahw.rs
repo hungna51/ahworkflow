@@ -10,7 +10,8 @@ use ahw_core::ai::models::{self, ModelDef, ModelKind, Models};
 use ahw_core::ai::{limits, skill};
 use ahw_core::command::{
     Editor, KeySource, add_model_as, delete_key_as, install_plugin_as, key_status, list_models,
-    purge_as, remove_model_and_key_as, remove_plugin_as, set_key_as, set_plugin_enabled_as,
+    purge_as, remove_model_and_key_as, remove_plugin_as, replace_plugin_as, set_key_as,
+    set_plugin_enabled_as,
 };
 use ahw_core::context::{Context, Registration};
 use ahw_core::engine::{Actor, Engine, EngineError};
@@ -28,6 +29,7 @@ const USAGE: &str = "usage:
   ahw resume <workflow> <block>
   ahw job <workflow> <job>
   ahw pending <workflow>
+  ahw status <workflow>            (jobs waiting for a plugin: block, job, reason)
   ahw approve <workflow> <block> <job>
   ahw reject <workflow> <block> <job> [--reason <text>]
   ahw cancel <workflow> <job>
@@ -46,7 +48,7 @@ const USAGE: &str = "usage:
   ahw assistant chats [--all]      (newest first, 50 unless --all)
   ahw assistant draft <chat> --merge|--discard
   ahw plugin list
-  ahw plugin install <folder|file.zip>     (lists the programs the plugin will run)
+  ahw plugin install <folder|file.zip> [--replace] [--yes]   (lists the programs the plugin will run)
   ahw plugin remove <id> [--yes]           (without --yes it only says what is used)
   ahw plugin enable <id>
   ahw plugin disable <id>
@@ -92,6 +94,14 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
             .and_then(|e| e.resume(block))
             .map(|()| println!("resumed: {block}"))
             .map_err(|e| e.to_string()),
+        [cmd, wf] if cmd == "status" => {
+            let wf = Path::new(wf);
+            Workflow::load(wf).map_err(|e| e.to_string()).map(|_| {
+                for p in ahw_core::engine::parked_in(wf) {
+                    println!("waiting\t{}\t{}\t{}", p.block, p.job, p.reason);
+                }
+            })
+        }
         [cmd, wf] if cmd == "pending" => open_engine(Path::new(wf))
             .and_then(|e| e.pending())
             .map(|list| {
@@ -231,14 +241,75 @@ fn plugin(sub: &str, rest: &[String]) -> Option<Result<(), String>> {
             }
             Ok(())
         }
-        ("install", [src]) => install_plugin_as(&ctx, Actor::User, &manager, Path::new(src))
-            .map(|id| {
-                println!("installed {id}");
-                for c in manager.info(&id).map(|i| i.commands).unwrap_or_default() {
-                    println!("runs\t{}\t{}\t{}", c.of, c.name, c.line);
-                }
-            })
-            .map_err(|e| e.to_string()),
+        ("install", rest) => {
+            let (src, replace, yes) = parse_install_args(rest)?;
+            let src_path = Path::new(src);
+            if !replace {
+                return Some(
+                    install_plugin_as(&ctx, Actor::User, &manager, src_path)
+                        .map(|id| {
+                            println!("installed {id}");
+                            print_plugin_commands(&manager, &id);
+                        })
+                        .map_err(|e| e.to_string()),
+                );
+            }
+            let zip = src_path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+            let preview = if zip {
+                manager.preview_replace_zip(src_path)
+            } else {
+                manager.preview_replace_dir(src_path)
+            };
+            let preview = match preview {
+                Ok(p) => p,
+                Err(e) => return Some(Err(e.to_string())),
+            };
+            if preview.already_installed && preview.removed_usage.blocks > 0 && !yes {
+                println!(
+                    "replacing {} drops block(s) [{}] used by {} blocks in {} workflows: {}",
+                    preview.info.id,
+                    preview.removed_blocks.join(", "),
+                    preview.removed_usage.blocks,
+                    preview.removed_usage.workflows.len(),
+                    preview.removed_usage.workflows.join(", "),
+                );
+                println!("nothing was replaced; add --yes to continue");
+                return Some(Ok(()));
+            }
+            let remover = cli_remover();
+            let keys = StoreKeys(ahw_core::secrets::store(&ctx));
+            replace_plugin_as(&ctx, Actor::User, &manager, &*remover, &keys, src_path)
+                .map(|rep| {
+                    if rep.replaced {
+                        let old_v = rep.old_version.as_deref().unwrap_or("error");
+                        println!(
+                            "replaced {}\t{} -> {}",
+                            rep.info.id, old_v, rep.info.version
+                        );
+                    } else {
+                        println!("installed {}", rep.info.id);
+                    }
+                    print_plugin_commands(&manager, &rep.info.id);
+                    if !rep.removed_blocks.is_empty() {
+                        println!("removed blocks\t{}", rep.removed_blocks.join(", "));
+                    }
+                    if !rep.removed_tools.is_empty() {
+                        println!("removed tools\t{}", rep.removed_tools.join(", "));
+                    }
+                    if !rep.settings.reset_settings.is_empty() {
+                        println!("reset settings\t{}", rep.settings.reset_settings.join(", "));
+                    }
+                    if !rep.settings.removed_secrets.is_empty() {
+                        println!(
+                            "removed secrets\t{}",
+                            rep.settings.removed_secrets.join(", ")
+                        );
+                    }
+                })
+                .map_err(|e| e.to_string())
+        }
         ("remove", [id, flag @ ..]) if flag.iter().all(|a| a == "--yes") && flag.len() <= 1 => {
             let usage = manager.usage(id);
             println!(
@@ -269,6 +340,64 @@ fn plugin(sub: &str, rest: &[String]) -> Option<Result<(), String>> {
         }
         _ => return None,
     })
+}
+
+fn parse_install_args(rest: &[String]) -> Option<(&str, bool, bool)> {
+    let (mut src, mut replace, mut yes) = (None, false, false);
+    for a in rest {
+        match a.as_str() {
+            "--replace" if !replace => replace = true,
+            "--yes" if !yes => yes = true,
+            s if s.starts_with('-') => return None,
+            s if src.is_none() => src = Some(s),
+            _ => return None,
+        }
+    }
+    let src = src?;
+    if yes && !replace {
+        return None;
+    }
+    Some((src, replace, yes))
+}
+
+fn print_plugin_commands(manager: &PluginManager, id: &str) {
+    for c in manager.info(id).map(|i| i.commands).unwrap_or_default() {
+        // The listener is not run once per job like the rest (G7 item 33).
+        let note = if c.of == "listen" {
+            "\t(kept running while a workflow that uses the plugin runs)"
+        } else {
+            ""
+        };
+        println!("runs\t{}\t{}\t{}{note}", c.of, c.name, c.line);
+    }
+}
+
+fn cli_remover() -> Box<dyn ahw_core::retention::Remover> {
+    if let Some(dir) = std::env::var_os("AHW_TRASH_DIR").filter(|v| !v.is_empty()) {
+        struct DirRemover(PathBuf);
+        impl ahw_core::retention::Remover for DirRemover {
+            fn remove(&self, path: &Path) -> std::io::Result<()> {
+                std::fs::create_dir_all(&self.0)?;
+                let name = path.file_name().unwrap_or_default();
+                let mut dest = self.0.join(name);
+                if dest.exists() {
+                    let _ = std::fs::remove_dir_all(&dest);
+                }
+                if std::fs::rename(path, &dest).is_err() {
+                    // Fallback across volumes.
+                    dest =
+                        self.0
+                            .join(format!("{}_{}", name.to_string_lossy(), std::process::id()));
+                    std::fs::create_dir_all(&dest)?;
+                    std::fs::remove_dir_all(path)?;
+                }
+                Ok(())
+            }
+        }
+        Box::new(DirRemover(PathBuf::from(dir)))
+    } else {
+        Box::new(ahw_core::retention::TrashRemover)
+    }
 }
 
 /// The tools of a chat without a window: no workflow tab to open, an `Editor` per workflow.
@@ -553,6 +682,7 @@ fn open_engine(wf: &Path) -> Result<Engine, EngineError> {
     regs.push(registry::register_ai(&ctx)?);
     regs.push(ahw_core::ai::provide_ping(&ctx));
     regs.push(limits::provide(&ctx));
+    regs.push(ahw_core::plugin_limits::provide(&ctx));
     regs.push(skill::provide(&ctx, &data.join("skills")));
     regs.push(models::provide(&ctx, &data.join("models.json")));
     regs.push(ahw_core::secrets::provide(

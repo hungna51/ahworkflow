@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use ahw_core::catalog;
 use ahw_core::command::{Command, CommandError, Editor};
 use ahw_core::context::Context;
-use ahw_core::engine::BlockState;
+use ahw_core::engine::{BlockState, ParkedJob, parked_in};
 use ahw_core::model::{Block, ModelError, Port, Position, Wire, Workflow};
 use ahw_core::settings::{self, SettingsStore, View as SavedView};
 use ahw_core::snapshot::{self, BlockStatus};
@@ -27,7 +27,7 @@ use super::geometry::{
 use crate::bell::{Focus, focus_for};
 use crate::inspector::{Inspector, Selected, save_width};
 use crate::palette::{AddDrawer, Dragging, Group, drop_command};
-use crate::run::{Chip, PaneHost, block_chip, switch_block};
+use crate::run::{Chip, PaneHost, block_chip, switch_block, waiting_text};
 use crate::state::{UiState, close_on_escape};
 use crate::strings::{kind_label, t, type_label};
 
@@ -765,6 +765,10 @@ impl BlockStates {
     }
 }
 
+/// The jobs of the open workflow that wait for a plugin, read with the block states.
+#[derive(Clone, Copy)]
+pub struct ParkedJobs(pub Signal<Vec<ParkedJob>>);
+
 /// Flips the switch of a block, by id (V31-01).
 #[derive(Clone, Copy)]
 struct Switch(Callback<String>);
@@ -823,6 +827,23 @@ fn chip_mark(chip: Chip) -> Element {
     }
 }
 
+/// The chip of a block whose jobs wait for its plugin: "Đang chờ:" with the reason of the
+/// oldest one, and how many more wait (G7 item 30). Not an error, so it has the approval colour.
+fn waiting_mark(text: &str, more: usize) -> Element {
+    let mut text: String = text.chars().take(36).collect();
+    if more > 0 {
+        text.push_str(&format!(" (+{more})"));
+    }
+    let width = 16.0 + 7.0 * text.chars().count() as f64;
+    let color = Group::Approval.color();
+    rsx! {
+        g { "data-role": "block-chip", "data-chip": "waiting",
+            rect { x: "0", y: "-24", width: "{width}", height: "20", rx: "10", style: "fill:{color}" }
+            text { x: "8", y: "-10", font_size: "12", font_weight: "600", style: "fill:var(--accent-fg)", {text} }
+        }
+    }
+}
+
 /// The name of the model an `ai` block uses, "Chưa chọn model" when it has none, and the stored
 /// id when the list no longer holds it.
 fn model_note(b: &Block) -> String {
@@ -875,6 +896,9 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
         });
     let chip = block_chip(&b.kind, &state, queued, inflight);
     let failed = matches!(chip, Some(Chip::Error(_)));
+    let parked: Vec<ParkedJob> = try_consume_context::<ParkedJobs>()
+        .map(|p| (p.0.read().iter().filter(|j| j.block == b.id).cloned()).collect())
+        .unwrap_or_default();
     let flip = try_consume_context::<Switch>()
         .filter(|_| movable)
         .map(|s| s.0);
@@ -886,7 +910,7 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
         format!("{name} ({kind})")
     };
     let running = state == BlockState::Running;
-    let group = Group::of(&b.kind);
+    let group = Group::shown(&b.kind);
     let group_label = group.label().to_uppercase();
     let pill_w = 10.0 + 6.5 * group_label.chars().count() as f64;
     let kind_x = 12.0 + pill_w + 6.0;
@@ -977,6 +1001,8 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
             {switch_mark(&b.id, w, running, flip)}
             if let Some(c) = chip {
                 {chip_mark(c)}
+            } else if let Some(first) = parked.first() {
+                {waiting_mark(&waiting_text(&first.reason, &name), parked.len() - 1)}
             }
             text {
                 x: "12",
@@ -1352,8 +1378,6 @@ pub fn WorkflowCanvas(
 ) -> Element {
     let path = use_signal(|| dir.clone());
     // The Files pane in the right column reads this workflow's folder.
-    use_context_provider(|| crate::files_dock::WorkflowDir(path));
-    let files_request = use_context_provider(|| crate::files_dock::FilesRequest(Signal::new(None)));
     let mut loaded = use_signal(|| catalog::open(&dir).map_err(|e| e.to_string()));
     let ctx = try_use_context::<Context>();
     let dragging = try_use_context::<Dragging>().map(|d| d.0);
@@ -1419,13 +1443,15 @@ pub fn WorkflowCanvas(
     let mut states = use_context_provider(|| {
         BlockStates(Signal::new(snapshot::blocks(&dir).unwrap_or_default()))
     });
+    let mut parked = use_context_provider(|| ParkedJobs(Signal::new(parked_in(&dir))));
     let ui = try_use_context::<Signal<UiState>>();
-    // Any engine event can move a queue or pause a block.
+    // Any engine event can move a queue, pause a block, or park a job.
     use_effect(move || {
         if let Some(ui) = ui {
             ui.read();
         }
         states.reload(&path.peek());
+        parked.0.set(parked_in(&path.peek()));
     });
     let pane_host = try_use_context::<PaneHost>();
     let flip = use_callback(move |id: String| {
@@ -1579,18 +1605,9 @@ pub fn WorkflowCanvas(
             eprintln!("panels.json: {e}");
         }
     };
-    let mut dock = use_signal(|| crate::dock::saved_dock(&dir));
-    let pick_dock = move |d| {
-        dock.set(d);
-        crate::dock::save_dock(&path.read(), d);
-    };
-    // "Xem trong khung Files" in the status tab: show the Files tab (the pane takes the request).
-    use_effect(move || {
-        if files_request.0.read().is_some() && *dock.peek() != settings::Dock::Files {
-            dock.set(settings::Dock::Files);
-            crate::dock::save_dock(&path.peek(), settings::Dock::Files);
-        }
-    });
+    // Between 640 and 1279 px an open Files dock takes the place of this column (G6b Q1).
+    let files_open =
+        try_use_context::<crate::files_dock::DockCtx>().is_some_and(|c| c.0.read().shown);
     let history_ctx = ctx.clone();
     let step = use_callback(move |redo: bool| {
         let Some(ctx) = history_ctx.clone() else {
@@ -1950,6 +1967,7 @@ pub fn WorkflowCanvas(
         }
         }
         if !inspector_hidden() {
+            div { class: if files_open { "hidden xl:contents" } else { "contents" }, "data-role": "inspector-slot",
             Inspector {
                 dir: path(),
                 block: chosen,
@@ -1960,8 +1978,7 @@ pub fn WorkflowCanvas(
                 on_delete: remove,
                 locked: !editable,
                 workflow: workflow_name,
-                tabs: rsx! { crate::dock::DockTabs { current: dock(), on_pick: pick_dock } },
-                other: crate::dock::pane(dock()),
+            }
             }
         }
     }
@@ -2677,6 +2694,120 @@ mod tests {
         assert_eq!((read.pan_x, read.pan_y, read.zoom), (4.0, -6.0, 1.5));
         assert_eq!(read.dock, settings::Dock::Files);
         assert!(read.files_split);
+    }
+
+    // G6b U3, U12, U15 (docs/specs/G6b-khung-files-toan-app/tests.md).
+
+    #[component]
+    fn WithDock(dir: PathBuf, shown: bool) -> Element {
+        use_context_provider(|| {
+            let data = dir.join("data");
+            let mut m = crate::files_model::DockModel::new(
+                data,
+                Default::default(),
+                &crate::files_dock::RealFs,
+            );
+            m.shown = shown;
+            crate::files_dock::DockCtx(Signal::new(m))
+        });
+        rsx! { WorkflowCanvas { dir, grid: false, editable: true } }
+    }
+
+    fn canvas_dir() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("workflow.json"),
+            serde_json_string(&two_blocks()),
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn g6b_u3_the_canvas_column_has_no_tab_row_and_no_files_pane() {
+        let dir = canvas_dir();
+        for shown in [false, true] {
+            let h = render(
+                WithDock,
+                WithDockProps {
+                    dir: dir.path().to_path_buf(),
+                    shown,
+                },
+            );
+            assert_eq!(tags(&h, "inspector").len(), 1);
+            assert_eq!(tags(&h, "inspector-head").len(), 1);
+            assert!(h.contains(t("inspector.activity")));
+            assert!(
+                !h.contains("dock-tabs") && !h.contains("dock-tab-files"),
+                "no tab row"
+            );
+            assert!(
+                !h.contains("data-role=\"files-dock\""),
+                "the dock is not in the canvas"
+            );
+            assert!(!h.contains("role=\"tablist\"") || !h.contains("files-tabs"));
+        }
+    }
+
+    #[test]
+    fn g6b_u12_an_open_dock_takes_the_inspectors_place_under_1280() {
+        let dir = canvas_dir();
+        let slot = |shown: bool| {
+            let h = render(
+                WithDock,
+                WithDockProps {
+                    dir: dir.path().to_path_buf(),
+                    shown,
+                },
+            );
+            attr(tags(&h, "inspector-slot")[0], "class").to_owned()
+        };
+        assert_eq!(slot(true), "hidden xl:contents");
+        assert_eq!(slot(false), "contents");
+        // Without a dock around (a bare canvas) the column is as it was.
+        let bare = render(
+            Open,
+            OpenProps {
+                dir: dir.path().to_path_buf(),
+                grid: false,
+                editable: true,
+            },
+        );
+        assert_eq!(attr(tags(&bare, "inspector-slot")[0], "class"), "contents");
+    }
+
+    #[test]
+    fn g6b_u15_an_old_view_json_that_says_files_still_opens_the_canvas() {
+        let dir = canvas_dir();
+        std::fs::create_dir_all(dir.path().join("state")).unwrap();
+        std::fs::write(
+            dir.path().join("state").join("view.json"),
+            br#"{"pan_x":7.0,"pan_y":9.0,"zoom":2.0,"dock":"files","files_split":true}"#,
+        )
+        .unwrap();
+        let h = render(
+            Open,
+            OpenProps {
+                dir: dir.path().to_path_buf(),
+                grid: false,
+                editable: true,
+            },
+        );
+        assert_eq!(tags(&h, "block").len(), 2);
+        assert_eq!(
+            attr(tags(&h, "block")[0], "transform"),
+            "translate(67.00 109.00) scale(2.000)"
+        );
+        assert_eq!(
+            tags(&h, "inspector-head").len(),
+            1,
+            "the Inspector shows, not Files"
+        );
+        assert!(!h.contains("dock-tabs") && !h.contains("data-role=\"files-dock\""));
+        // Moving the canvas still saves pan and zoom.
+        save_view(dir.path(), View::new(Point::new(4.0, -6.0), 1.5));
+        let read = settings::load_view(dir.path()).unwrap();
+        assert_eq!((read.pan_x, read.pan_y, read.zoom), (4.0, -6.0, 1.5));
     }
 
     #[component]
@@ -4577,5 +4708,24 @@ mod tests {
             crate::strings::t("config.no_model")
         );
         assert_eq!(text_of(card(&h, "c"), "block-note"), "gone");
+    }
+}
+
+/// G7 L5, LN-34: the chip of a block card whose jobs wait for the plugin.
+#[cfg(test)]
+mod g7_tests {
+    use super::*;
+
+    #[test]
+    fn ln_34_the_card_chip_says_waiting_with_the_reason() {
+        #[allow(non_snake_case)]
+        fn Mark() -> Element {
+            rsx! { svg { {waiting_mark(&waiting_text("chờ check trả lời", "m"), 2)} } }
+        }
+        let mut dom = VirtualDom::new(Mark);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert!(h.contains("data-chip=\"waiting\""), "{h}");
+        assert!(h.contains("Đang chờ: chờ check trả lời (+2)"), "{h}");
     }
 }

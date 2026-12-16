@@ -13,8 +13,8 @@ mod canvas;
 mod config_form;
 mod dialogs;
 mod display;
-mod dock;
 mod files_dock;
+mod files_menu;
 mod files_model;
 mod inspector;
 mod instance;
@@ -34,6 +34,7 @@ mod storage_page;
 mod strings;
 mod tabs;
 mod tray;
+mod update;
 mod window;
 
 use std::path::PathBuf;
@@ -177,6 +178,8 @@ fn main() {
     let _ai = registry::register_ai(&ctx).expect("built-in kinds are unique");
     let _ping = ahw_core::ai::provide_ping(&ctx);
     let _limits = ahw_core::ai::limits::provide(&ctx);
+    // One ceiling per listening plugin for every workflow the app runs (G7).
+    let _plugin_limits = ahw_core::plugin_limits::provide(&ctx);
     let _skills = ahw_core::ai::skill::provide(&ctx, &data_dir().join("skills"));
     let _models = ahw_core::ai::models::provide(&ctx, &data_dir().join("models.json"));
     let _secrets = ahw_core::secrets::provide(&ctx, ahw_core::secrets::default_store());
@@ -352,6 +355,98 @@ fn app() -> Element {
         b.remind_waiting(&waiting);
         b
     });
+    // Updates (G6): look once when the app opens; the page's buttons drive the rest.
+    let updater = use_hook(|| {
+        Arc::new(std::sync::Mutex::new(update::Updater::new(
+            update::Config::from_build(),
+        )))
+    });
+    let mut update_view =
+        use_context_provider(|| update::UpdateCtx(Signal::new(update::UpdateView::default()))).0;
+    let mut update_ask = use_context_provider(|| update::UpdateAsk(Signal::new(false))).0;
+    let mut run_update = {
+        let (updater, store) = (updater.clone(), settings.clone());
+        move |op: update::Op| {
+            let (updater, store) = (updater.clone(), store.clone());
+            if op == update::Op::Download {
+                let mut v = update_view();
+                v.downloading = true;
+                update_view.set(v);
+            }
+            spawn(async move {
+                let done = tokio::task::spawn_blocking(move || {
+                    let mut s = store.get();
+                    let mut u = updater
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    match op {
+                        update::Op::Start => u.on_start(&mut s),
+                        update::Op::Check => u.check_now(&mut s),
+                        update::Op::Download => u.download_blocking(),
+                    }
+                    let ready = matches!(u.state(), update::State::Ready(_));
+                    let out = (u.view(), u.take_notices(), ready, s);
+                    drop(u);
+                    if let Err(e) = store.save(out.3.clone()) {
+                        eprintln!("settings: {e}");
+                    }
+                    out
+                })
+                .await;
+                let Ok((view, notices, ready, _)) = done else {
+                    return;
+                };
+                update_view.set(view);
+                if op == update::Op::Download && ready {
+                    update_ask.set(true);
+                }
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+                for n in notices {
+                    let text = match n {
+                        update::Notice::NewVersion(v) => {
+                            strings::t("update.available").replace("{version}", &v)
+                        }
+                        update::Notice::Updated(v) => {
+                            strings::t("update.updated").replace("{version}", &v)
+                        }
+                    };
+                    bell.write().push(Row::info(text, now));
+                }
+            });
+        }
+    };
+    {
+        let cancel_updater = updater.clone();
+        let (updater, hosts, quit_now) = (updater.clone(), hosts.clone(), quit_now.clone());
+        let confirm = move |()| {
+            let outcome = updater
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .install(&update::AppHost(hosts.clone()), &update::SpawnRunner, false);
+            match outcome {
+                // A workflow is running: the window's own "Dừng và thoát" question comes first.
+                update::Install::NeedsStop => quit_ask.set(true),
+                update::Install::Launched => quit_now(),
+                update::Install::NothingReady => update_ask.set(false),
+            }
+        };
+        let (mut run_check, mut run_download) = (run_update.clone(), run_update.clone());
+        use_context_provider(|| update::UpdateActions {
+            check: Callback::new(move |()| run_check(update::Op::Check)),
+            install: Callback::new(move |()| run_download(update::Op::Download)),
+            confirm: Callback::new(confirm),
+            cancel: Callback::new(move |()| {
+                cancel_updater
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .cancel_install();
+                update_ask.set(false);
+            }),
+        });
+    }
+    use_hook(move || run_update(update::Op::Start));
     let mut focus = use_context_provider(|| Focus(Signal::new(None))).0;
     // The canvases' editors, so the action log page can undo in their history (G5a T6).
     use_context_provider(actions_page::EditorSlots::default);
@@ -391,6 +486,36 @@ fn app() -> Element {
         }
     });
     let mut view = use_signal(View::default);
+    // The Files dock of the app (G6b): one for every page, kept in `files-dock.json`.
+    let files_path = data_dir().join("files-dock.json");
+    let mut files = use_context_provider({
+        let files_path = files_path.clone();
+        move || {
+            let (state, err) = ahw_core::settings::load_files_dock_or_default(&files_path);
+            if let Some(e) = err {
+                // shortcut: printed only, until the notification bell (V33) can show it.
+                eprintln!("files-dock.json: {e}");
+            }
+            files_dock::DockCtx(Signal::new(files_model::DockModel::new(
+                data_dir(),
+                state,
+                &files_dock::RealFs,
+            )))
+        }
+    })
+    .0;
+    let mut files_request = use_context_provider(|| files_dock::FilesRequest(Signal::new(None))).0;
+    let mut files_saved = use_signal(|| files.peek().to_state());
+    use_effect(move || {
+        let state = files.read().to_state();
+        if state != *files_saved.peek() {
+            if let Err(e) = ahw_core::settings::save_files_dock(&files_path, &state) {
+                // shortcut: printed only, until the notification bell (V33) can show it.
+                eprintln!("files-dock.json: {e}");
+            }
+            files_saved.set(state);
+        }
+    });
     let mut settings_open = use_signal(|| false);
     let settings_page = use_signal(|| settings::Page::Appearance);
     let settings_plugin = use_signal(|| None::<String>);
@@ -408,6 +533,53 @@ fn app() -> Element {
     } else {
         view()
     };
+    // The workflow and plugin roots of the Files dock follow the page on screen.
+    {
+        let plugins = use_context::<Arc<PluginManager>>();
+        let plugin_on_screen = (shown_view == View::Plugin)
+            .then(|| plugin_now.clone())
+            .flatten()
+            .map(|(id, _)| (id.clone(), plugins.plugin_dir(&id)));
+        let workflow_on_screen = (shown_view == View::Workflow)
+            .then(|| {
+                tabs.read()
+                    .list(&entries.read())
+                    .into_iter()
+                    .find(|t| t.selected)
+                    .map(|t| (t.entry.name, t.entry.dir))
+            })
+            .flatten();
+        use_effect(use_reactive(
+            (&workflow_on_screen, &plugin_on_screen),
+            move |(workflow, plugin)| {
+                let same = {
+                    let m = files.peek();
+                    m.context() == (&workflow, &plugin)
+                };
+                if !same {
+                    files
+                        .write()
+                        .set_context(workflow, plugin, &files_dock::RealFs);
+                }
+            },
+        ));
+    }
+    // "Xem trong khung Files" of a module's status tab: the dock opens on that file or folder.
+    use_effect(move || {
+        if files_request.read().is_some() {
+            let mut request = files_request.take();
+            files_dock::answer(&mut request, &mut files.write(), &files_dock::RealFs);
+        }
+    });
+    // An attached file of a plugin tab: the dock opens it in a tab.
+    let mut files_open = use_context_provider(|| files_dock::FilesOpen(Signal::new(None))).0;
+    use_effect(move || {
+        if files_open.read().is_some()
+            && let Some(path) = files_open.take()
+        {
+            files.write().open_path(&path, &files_dock::RealFs);
+        }
+    });
     let escapes = use_context_provider(|| EscapePress(Signal::new(0)));
     let modals = use_context_provider(OpenModals::default);
     let modal_escapes = use_context_provider(|| ModalEscape(Signal::new(0)));
@@ -558,6 +730,15 @@ fn app() -> Element {
                     on_close: move |()| settings_open.set(false),
                 }
             },
+            files_open: files.read().shown,
+            on_files: move |()| {
+                let shown = files.peek().shown;
+                files.write().shown = !shown;
+            },
+            files_width: files.read().width,
+            files_max: files.read().maxed,
+            on_files_width: move |px: u32| files.write().set_width(px),
+            files: rsx! { files_dock::FilesDock {} },
             overlay: rsx! {
                 if closing() {
                     run::ClosingNotice {}

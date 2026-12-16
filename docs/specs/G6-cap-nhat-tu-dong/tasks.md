@@ -16,7 +16,7 @@ Mỗi việc một nhánh, một PR; mỗi việc thành một GitHub issue theo
 
 ## Phát hành
 - **T6.** (A7, A10) `tools/release/check-tag.mjs` (tag khớp `version`, tag thuộc `main`), `tools/release/make-latest-json.mjs` (băm, chữ ký, ghi chú từ tiêu đề PR), `crates/ahw-app/Dioxus.toml`. Có test Node cho hai script. Độc lập với T2 đến T5.
-- **T7.** `.github/workflows/release.yml`: job `build` (tạo bản nháp) và job `publish` (`environment: release`, chờ duyệt). Sau T6, T0 (S1, S3) và "Việc của PO" mục a, b.
+- **T7.** `.github/workflows/release.yml`: job `build` (`environment: release-sign`, tạo bản nháp) và job `publish` (`environment: release`, chờ duyệt). Sau T6, T0 (S1, S3) và "Việc của PO" mục a, b.
 
 ## Hoàn thiện
 - **T8.** (A9) CSS (`node tools/app-css/build.mjs`), tên truy cập và thứ tự Tab cho mục "Cập nhật", hai theme, 1000 x 640 và 375 x 700, ảnh chụp app thật vào `converge.md`. `cargo fmt`, `clippy`, `test` xanh. Sau T5.
@@ -32,7 +32,7 @@ PR của T1 đến T8 đi vào nhánh tích hợp `test/g6-red-tests`, không v�
 
 ## Việc của PO (người làm, AI không làm thay)
 - a. Sinh cặp khóa minisign theo hướng dẫn trong `spikes.md`; cất bản sao lưu khóa riêng ngoài GitHub (Q4).
-- b. Tạo GitHub Environment `release`, thêm người duyệt, lưu khóa riêng thành secret `UPDATE_SIGNING_KEY` của Environment đó. Không gửi khóa qua chat hay file trong repo.
+- b. Tạo hai GitHub Environment: `release-sign` (không người duyệt) với secret `UPDATE_SIGNING_KEY` là khóa riêng; `release` chỉ thêm người duyệt, không để secret. Không gửi khóa qua chat hay file trong repo.
 - c. Bấm Approve ở job `publish` cho `v0.1.0` và `v0.1.1`.
 
 ## Thứ tự và chia việc

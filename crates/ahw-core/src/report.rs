@@ -37,6 +37,7 @@ pub fn job(wf_dir: &Path, job: &str) -> io::Result<JobReport> {
             EventKind::Queued
             | EventKind::Started
             | EventKind::AwaitingApproval { .. }
+            | EventKind::AwaitingPlugin { .. }
             | EventKind::BlockPaused { .. } => {
                 if !waiting.contains(&e.block) {
                     waiting.push(e.block);
@@ -51,7 +52,9 @@ pub fn job(wf_dir: &Path, job: &str) -> io::Result<JobReport> {
             | EventKind::AiCall { .. }
             | EventKind::AiToolCall { .. }
             | EventKind::AiToolResult { .. }
-            | EventKind::AiFinal { .. } => {}
+            | EventKind::AiFinal { .. }
+            | EventKind::Resumed { .. }
+            | EventKind::ListenerExited { .. } => {}
         }
     }
     let waiting = waiting

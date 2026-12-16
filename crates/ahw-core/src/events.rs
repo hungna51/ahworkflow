@@ -64,6 +64,14 @@ pub enum EventKind {
     },
     /// The model answered without asking for a tool, after `steps` calls.
     AiFinal { steps: u64 },
+    /// The listener of `plugin` ended while the engine ran (or could not start); the
+    /// plugin's blocks paused with `error`. `job` and `block` are empty (G7).
+    ListenerExited { plugin: String, error: String },
+    /// The job waits at this block until its plugin's listener resumes it (G7).
+    AwaitingPlugin { reason: String },
+    /// The plugin's listener resumed the job. `rerun`: the block runs it again from the
+    /// start (it had asked to wait with exit code 75); else it goes on from a wait block.
+    Resumed { rerun: bool },
 }
 
 /// One line of `events.jsonl`.

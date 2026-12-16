@@ -37,6 +37,21 @@ Học theo "Everything is a Plugin" của DeepSeek Harness (Cordis):
 - Mọi loại khối, kể cả khối có sẵn (If, Merge, Ghi file), đăng ký qua cùng một bộ đăng ký. Lõi không phân biệt khối có sẵn với khối plugin.
 - Plugin cài thêm sau: thư mục có `plugin.toml`, chạy thành **tiến trình riêng** (exe, PowerShell, Python, `claude -p`), trao đổi JSON qua stdin/stdout, mã thoát khác 0 là lỗi. WebAssembly để sau.
 
+## Plugin: tiến trình nghe (G7, chốt 2026-12-15)
+
+**Đảo một quyết định của G5.** G5 `spec.md` mục 11 và câu Q5 ghi "không làm hook chạy ngầm". G7 cho plugin một tiến trình chạy lâu, vì không có nó thì plugin không biết khi nào có việc mới ở bên ngoài (đơn mới trên Teams, người check trả lời). Phạm vi đảo có giới hạn:
+
+- Tiến trình nghe **chỉ sống khi một workflow dùng module của plugin đang chạy**. Mở ứng dụng không tự chạy gì; người dùng vẫn phải bấm Chạy.
+- Mỗi plugin mỗi workflow có một tiến trình nghe. Nó tự thoát thì **không tự khởi chạy lại**: các module của plugin tạm dừng vì lỗi, người dùng bấm tiếp tục.
+- Lõi không biết gì về Teams hay đơn hàng. Nó chỉ chạy một tiến trình và trao đổi dòng JSON qua stdin và stdout.
+- Hook theo sự kiện toàn phần mềm (trước hoặc sau Phòng AI, khi lỗi) vẫn **không làm**.
+
+Plugin làm được ba việc mới: tự tạo job tại **module nguồn**, giữ job đứng chờ tại **module chờ** (hoặc bằng mã thoát 75 ở module thường), và giới hạn số job chạy cùng lúc (`max_in_flight` của module nguồn, trần chung của plugin mặc định 3).
+
+Giao thức có chín loại dòng: engine gửi `blocks`, `ack`, `nack`, `done`, `wait`, `cancel`, `ready`; plugin gửi `job`, `resume`. Bảng đầy đủ ở `docs/specs/G7-tien-trinh-nghe-cua-plugin/spec.md`; cách viết ở `plugins-mau/README.md`.
+
+Trạng thái sống qua khởi động lại đều nằm trên đĩa dưới `state/` của workflow: `sources/` (chống tạo job trùng), `parked/` (job chờ plugin), `listen/` (module bị dừng vì tiến trình nghe thoát). Nhật ký của tiến trình nghe ở `runs/listen/<plugin>.log`.
+
 ## Dữ liệu (Q15, Q20, Q21, Q34, Q37, Q38, Q39)
 
 - Thư mục dữ liệu mặc định `%USERPROFILE%\AHWorkflow\` (đổi được trong Cài đặt), chứa `workflows\`, `plugins\`, `settings.json`.

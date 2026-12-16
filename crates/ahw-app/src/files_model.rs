@@ -1,8 +1,6 @@
 //! The app-wide Files dock as data (G6b, `docs/specs/G6b-khung-files-toan-app/plan.md` part 2):
 //! the roots, the tree of the chosen root, one tab per open file, the files opened lately. It
 //! only reads; nothing here edits, renames or deletes.
-// shortcut: nothing draws this yet, PR 2 of G6b puts it in the shell and drops this allow.
-#![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 
@@ -10,6 +8,10 @@ use ahw_core::files::{Kind, Preview};
 use ahw_core::settings::{FileRef, FilesDockState, RECENT_FILES};
 
 use crate::files_dock::{Fs, Model as Tree, plain};
+use crate::tabs::OpenFolder;
+
+/// The narrowest the dock gets when its edge is dragged.
+pub const MIN_WIDTH: u32 = 280;
 
 /// Lines of the quick-open list behind `+`.
 pub const QUICK_OPEN: usize = 8;
@@ -35,6 +37,9 @@ pub struct Root {
     pub path: PathBuf,
 }
 
+/// A workflow or plugin on screen: its name and its folder.
+pub type Place = Option<(String, PathBuf)>;
+
 /// One open file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tab {
@@ -44,10 +49,11 @@ pub struct Tab {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DockModel {
-    pub open: bool,
+    /// The dock is on screen.
+    pub shown: bool,
     data: PathBuf,
-    workflow: Option<(String, PathBuf)>,
-    plugin: Option<(String, PathBuf)>,
+    workflow: Place,
+    plugin: Place,
     users: Vec<PathBuf>,
     chosen: RootSort,
     /// The tree of the chosen root.
@@ -60,6 +66,10 @@ pub struct DockModel {
     pub split: bool,
     /// Newest first, at most [`RECENT_FILES`].
     pub recent: Vec<FileRef>,
+    /// Width in px while not maximised, never under [`MIN_WIDTH`].
+    pub width: u32,
+    /// The dock covers the page, up to the left bar.
+    pub maxed: bool,
 }
 
 fn on_disk(file: &FileRef) -> bool {
@@ -95,8 +105,8 @@ impl DockModel {
         let mut recent = state.recent;
         recent.truncate(RECENT_FILES);
         Self {
-            open: state.open,
-            tree: Tree::new(root, data.clone(), false, fs),
+            shown: state.open,
+            tree: Tree::new(root, fs),
             data,
             workflow: None,
             plugin: None,
@@ -107,19 +117,23 @@ impl DockModel {
             active,
             split: state.split,
             recent,
+            width: state.width.max(MIN_WIDTH),
+            maxed: state.max,
         }
     }
 
     /// What to write to `files-dock.json`. The tree (open folders, focus) is not part of it.
     pub fn to_state(&self) -> FilesDockState {
         FilesDockState {
-            open: self.open,
+            open: self.shown,
             tabs: self.tabs.iter().map(|t| t.file.clone()).collect(),
             active: self.active,
             split: self.split,
             roots: self.users.clone(),
             root: (self.chosen == RootSort::User).then(|| self.root_path().to_owned()),
             recent: self.recent.clone(),
+            width: self.width,
+            max: self.maxed,
         }
     }
 
@@ -158,13 +172,62 @@ impl DockModel {
         self.tree.root_path()
     }
 
+    /// The width after a drag of the edge.
+    pub fn set_width(&mut self, px: u32) {
+        self.width = px.max(MIN_WIDTH);
+    }
+
     pub fn chosen(&self) -> RootSort {
         self.chosen
     }
 
+    /// Where the chosen root is in [`Self::roots`].
+    pub fn root_index(&self) -> usize {
+        self.roots()
+            .iter()
+            .position(|r| r.sort == self.chosen && r.path == self.root_path())
+            .unwrap_or(0)
+    }
+
+    /// The workflow and the plugin on screen, as [`Self::set_context`] last got them.
+    pub fn context(&self) -> (&Place, &Place) {
+        (&self.workflow, &self.plugin)
+    }
+
+    /// Opens the file of a tab with the program the system has for it.
+    pub fn open_external(&self, index: usize, opener: &dyn OpenFolder) {
+        if let Some(tab) = self.tabs.get(index) {
+            opener.open_file(&tab.file.root.join(&tab.file.rel));
+        }
+    }
+
+    /// Does the item `id` of the menu for the line `rel` of the tree, and leaves what came of
+    /// it in the tree's notice.
+    pub fn run_menu(&mut self, id: &str, rel: &Path, shell: &dyn crate::files_menu::FileShell) {
+        use crate::files_menu::{COPY, SHOW};
+        use crate::strings::t;
+        if !crate::files_dock::plain(rel) || ![SHOW, COPY].contains(&id) {
+            return;
+        }
+        // By its parts, so the path has the separators of the system.
+        let path = self.root_path().join(rel.components().collect::<PathBuf>());
+        let name = rel.display().to_string();
+        if !path.exists() {
+            self.tree.notice = Some(t("files.menu_gone").replace("{name}", &name));
+        } else if id == COPY {
+            shell.copy(&path.display().to_string());
+            self.tree.notice = Some(t("files.copied").to_owned());
+        } else if shell.reveal(&path).is_err() {
+            self.tree.notice = Some(t("files.reveal_failed").replace("{name}", &name));
+        } else if self.tree.notice.as_deref() == Some(t("files.copied")) {
+            // "Copied" was about the item before this one.
+            self.tree.notice = None;
+        }
+    }
+
     fn show(&mut self, sort: RootSort, path: PathBuf, fs: &dyn Fs) {
         if self.chosen != sort || self.root_path() != path {
-            self.tree = Tree::new(path, self.data.clone(), false, fs);
+            self.tree = Tree::new(path, fs);
         }
         self.chosen = sort;
     }
@@ -172,18 +235,14 @@ impl DockModel {
     /// Chooses the root at `index` of [`Self::roots`].
     pub fn pick_root(&mut self, index: usize, fs: &dyn Fs) {
         if let Some(root) = self.roots().into_iter().nth(index) {
-            self.show(root.sort, root.path, fs);
+            self.tree = Tree::new(root.path, fs);
+            self.chosen = root.sort;
         }
     }
 
     /// The page on screen changed. The workflow and plugin roots follow it: a chosen one moves to
     /// the new workflow or plugin, or to the data folder when there is none. File tabs stay.
-    pub fn set_context(
-        &mut self,
-        workflow: Option<(String, PathBuf)>,
-        plugin: Option<(String, PathBuf)>,
-        fs: &dyn Fs,
-    ) {
+    pub fn set_context(&mut self, workflow: Place, plugin: Place, fs: &dyn Fs) {
         self.workflow = workflow;
         self.plugin = plugin;
         let now = match self.chosen {
@@ -228,6 +287,27 @@ impl DockModel {
         true
     }
 
+    /// Opens the file at the full path `path` in a tab and shows the dock (G8 item 17). A file
+    /// under no root gets its folder added as one, as "Thêm thư mục…" does. False when there
+    /// is no such file.
+    pub fn open_path(&mut self, path: &Path, fs: &dyn Fs) -> bool {
+        let (true, Some(dir), Some(name)) = (path.is_file(), path.parent(), path.file_name())
+        else {
+            return false;
+        };
+        // The deepest root that holds it, so the tab shows the shortest path.
+        let held = (self.roots().into_iter())
+            .filter_map(|r| Some((path.strip_prefix(&r.path).ok()?.to_owned(), r.path)))
+            .min_by_key(|(rel, _)| rel.as_os_str().len());
+        let (rel, root) = held.unwrap_or_else(|| {
+            self.add_root(Some(dir.to_owned()), fs);
+            (name.into(), dir.to_owned())
+        });
+        self.shown = true;
+        self.open_ref(FileRef { root, rel }, fs);
+        true
+    }
+
     /// Opens the file `rel` of the chosen root in a tab.
     pub fn open_file(&mut self, rel: &Path, fs: &dyn Fs) {
         self.open_ref(
@@ -255,6 +335,9 @@ impl DockModel {
                 self.tabs.len() - 1
             }
         };
+        if file.root == self.root_path() {
+            self.tree.focus = Some(file.rel.clone());
+        }
         self.recent.retain(|f| *f != file);
         self.recent.insert(0, file);
         self.recent.truncate(RECENT_FILES);
@@ -262,6 +345,15 @@ impl DockModel {
     }
 
     /// Chooses a file tab, or the Files tab with `None`.
+    /// Turns split on or off. Off closes the preview: back to the tree alone, the file tabs
+    /// stay in the row.
+    pub fn set_split(&mut self, on: bool) {
+        self.split = on;
+        if !on {
+            self.active = None;
+        }
+    }
+
     pub fn pick_tab(&mut self, tab: Option<usize>) {
         self.active = tab.filter(|i| *i < self.tabs.len());
         if let Some(i) = self.active {
@@ -309,14 +401,18 @@ impl DockModel {
 
     /// What shows beside the tree when the dock is split: the chosen file tab, else the file tab
     /// used last, else the first one.
+    pub fn split_index(&self) -> Option<usize> {
+        self.active.or_else(|| {
+            self.last_file
+                .as_ref()
+                .and_then(|f| self.tabs.iter().position(|t| t.file == *f))
+                .or(if self.tabs.is_empty() { None } else { Some(0) })
+        })
+    }
+
+    #[cfg(test)]
     pub fn split_content(&self) -> Option<&Tab> {
-        if let Some(i) = self.active {
-            return self.tabs.get(i);
-        }
-        self.last_file
-            .as_ref()
-            .and_then(|f| self.tabs.iter().find(|t| t.file == *f))
-            .or_else(|| self.tabs.first())
+        self.split_index().and_then(|i| self.tabs.get(i))
     }
 
     /// The list behind `+`: files opened lately that have no tab and are still on disk, newest
@@ -358,7 +454,7 @@ impl DockModel {
         if !plain(rel) {
             return;
         }
-        self.open = true;
+        self.shown = true;
         self.show(RootSort::Workflow, dir.clone(), fs);
         if dir.join(rel).is_file() {
             self.open_file(rel, fs);
@@ -719,13 +815,13 @@ mod tests {
             m.open_file(Path::new(n), &RealFs);
         }
         m.split = true;
-        m.open = true;
+        m.shown = true;
         let saved = m.to_state();
         assert_eq!(saved.active, Some(2));
 
         let again = DockModel::new(data.clone(), saved.clone(), &RealFs);
         assert_eq!((names(&again), again.active), (names(&m), Some(2)));
-        assert!(again.open && again.split);
+        assert!(again.shown && again.split);
 
         fs::remove_file(data.join("a.txt")).unwrap();
         let moved = DockModel::new(data.clone(), saved.clone(), &RealFs);
@@ -752,7 +848,7 @@ mod tests {
         write(&wf.join("workspaces").join("b1").join("out.txt"), "kết quả");
         m.set_context(Some(("wf".into(), wf.clone())), None, &RealFs);
         m.reveal(Path::new("workspaces/b1/out.txt"), &RealFs);
-        assert!(m.open);
+        assert!(m.shown);
         assert_eq!((m.chosen(), m.active), (RootSort::Workflow, Some(0)));
         assert_eq!(text(&m.tabs[0]), "kết quả");
 
@@ -845,6 +941,144 @@ mod tests {
         assert_eq!(listed(&data), want, "the one new file is files-dock.json");
     }
 
+    /// A shell that only writes down what it was asked; `fail` makes `reveal` an error.
+    #[derive(Default)]
+    struct Shell {
+        revealed: std::cell::RefCell<Vec<PathBuf>>,
+        copied: std::cell::RefCell<Vec<String>>,
+        fail: bool,
+    }
+
+    impl crate::files_menu::FileShell for Shell {
+        fn reveal(&self, path: &Path) -> std::io::Result<()> {
+            if self.fail {
+                return Err(std::io::Error::other("explorer"));
+            }
+            self.revealed.borrow_mut().push(path.to_owned());
+            Ok(())
+        }
+        fn copy(&self, text: &str) {
+            self.copied.borrow_mut().push(text.to_owned());
+        }
+    }
+
+    /// A model over a data folder with `note.txt` and `runs/a,b/out.txt`.
+    fn with_files() -> (tempfile::TempDir, DockModel) {
+        let (d, mut m) = fresh();
+        write(&m.root_path().join("note.txt"), "x");
+        write(&m.root_path().join("runs/a,b/out.txt"), "y");
+        m.tree.refresh(&RealFs);
+        (d, m)
+    }
+
+    #[test]
+    fn g6c_c3_show_in_folder_reveals_the_full_path_of_a_file_or_a_folder() {
+        use crate::files_menu::SHOW;
+        let (_d, mut m) = with_files();
+        let root = m.root_path().to_owned();
+        let shell = Shell::default();
+        m.run_menu(SHOW, Path::new("note.txt"), &shell);
+        m.run_menu(SHOW, Path::new("runs/a,b"), &shell);
+        assert_eq!(
+            *shell.revealed.borrow(),
+            [root.join("note.txt"), root.join("runs").join("a,b")]
+        );
+        assert!(shell.copied.borrow().is_empty());
+        assert!(m.tree.notice.is_none(), "nothing to say when it worked");
+    }
+
+    #[test]
+    fn g6c_c4_copy_path_copies_the_full_path_of_the_entry_itself_and_says_so() {
+        use crate::files_menu::COPY;
+        let (_d, mut m) = with_files();
+        let root = m.root_path().to_owned();
+        let shell = Shell::default();
+        m.run_menu(COPY, Path::new("runs/a,b/out.txt"), &shell);
+        m.run_menu(COPY, Path::new("runs"), &shell);
+        let file = root.join("runs").join("a,b").join("out.txt");
+        assert_eq!(
+            *shell.copied.borrow(),
+            [
+                file.display().to_string(),
+                root.join("runs").display().to_string()
+            ]
+        );
+        assert!(shell.revealed.borrow().is_empty());
+        assert_eq!(m.tree.notice.as_deref(), Some("Đã chép đường dẫn"));
+    }
+
+    #[test]
+    fn g6c_c5_a_file_that_is_gone_or_an_explorer_that_fails_leaves_an_error_line() {
+        use crate::files_menu::SHOW;
+        let (_d, mut m) = with_files();
+        fs::remove_file(m.root_path().join("note.txt")).unwrap();
+        let shell = Shell::default();
+        m.run_menu(SHOW, Path::new("note.txt"), &shell);
+        assert!(shell.revealed.borrow().is_empty(), "nothing to show");
+        assert!(
+            m.tree
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("note.txt"))
+        );
+
+        let (_d, mut m) = with_files();
+        let broken = Shell {
+            fail: true,
+            ..Shell::default()
+        };
+        m.run_menu(SHOW, Path::new("note.txt"), &broken);
+        assert!(
+            m.tree
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("note.txt"))
+        );
+    }
+
+    #[test]
+    fn g6c_c6_a_path_outside_the_root_does_nothing() {
+        use crate::files_menu::{COPY, SHOW};
+        let (_d, mut m) = with_files();
+        let shell = Shell::default();
+        m.run_menu(SHOW, Path::new("../data/note.txt"), &shell);
+        m.run_menu(COPY, Path::new("../data/note.txt"), &shell);
+        m.run_menu("no_such_item", Path::new("note.txt"), &shell);
+        assert!(shell.revealed.borrow().is_empty() && shell.copied.borrow().is_empty());
+        assert_ne!(m.tree.notice.as_deref(), Some("Đã chép đường dẫn"));
+    }
+
+    #[test]
+    fn turning_split_off_closes_the_preview_and_keeps_the_tabs() {
+        let (_d, mut m) = fresh();
+        m.open_file(Path::new("plan.dxf"), &RealFs);
+        m.set_split(true);
+        assert_eq!(m.active, Some(0), "on: the file stays chosen");
+        m.set_split(false);
+        assert_eq!((m.split, m.active, m.tabs.len()), (false, None, 1));
+    }
+
+    #[test]
+    fn g6b_m20_width_is_kept_at_280_or_more_and_saved_with_max() {
+        let (_d, mut m) = fresh();
+        assert_eq!((m.width, m.maxed), (360, false), "as a first run has it");
+        m.set_width(100);
+        assert_eq!(m.width, MIN_WIDTH);
+        m.set_width(900);
+        m.maxed = true;
+        let saved = m.to_state();
+        assert_eq!((saved.width, saved.max), (900, true));
+        let again = DockModel::new(m.root_path().to_owned(), saved, &RealFs);
+        assert_eq!((again.width, again.maxed), (900, true));
+        // A file written by hand with a width that is too small.
+        let small = FilesDockState {
+            width: 10,
+            ..FilesDockState::default()
+        };
+        let m = DockModel::new(m.root_path().to_owned(), small, &RealFs);
+        assert_eq!(m.width, MIN_WIDTH);
+    }
+
     #[test]
     fn g6b_m19_the_state_to_save_is_equal_when_nothing_saved_changed() {
         let (_d, mut m) = fresh();
@@ -855,5 +1089,33 @@ mod tests {
         m.tree.refresh(&RealFs);
         assert!(m.tree.open.contains(Path::new("sub")));
         assert_eq!(m.to_state(), before);
+    }
+
+    /// G8 B4, TB-37 (docs/specs/G8-tab-plugin-nhap-va-hien-thi/tests.md).
+    #[test]
+    fn tb_37_a_full_path_opens_a_tab_and_adds_its_folder_as_a_root_when_outside_all() {
+        let (d, mut m) = fresh();
+        let inside = d.path().join("data").join("a.txt");
+        let other = d.path().join("khac");
+        fs::create_dir_all(&other).unwrap();
+        let outside = other.join("b.txt");
+        fs::write(&inside, "a").unwrap();
+        fs::write(&outside, "b").unwrap();
+        // Under a root that is there: a tab, no new root.
+        assert!(m.open_path(&inside, &RealFs));
+        assert!(m.shown, "the dock opens");
+        assert_eq!((m.tabs.len(), m.roots().len()), (1, 1));
+        assert_eq!(m.tabs[0].file.rel, PathBuf::from("a.txt"));
+        // Outside every root: its folder becomes a root and is chosen.
+        assert!(m.open_path(&outside, &RealFs));
+        assert_eq!((m.tabs.len(), m.roots().len()), (2, 2));
+        assert_eq!(m.root_path(), other);
+        assert_eq!(m.active, Some(1));
+        assert_eq!(text(&m.tabs[1]), "b");
+        // Again: neither a second root nor a second tab.
+        assert!(m.open_path(&outside, &RealFs));
+        assert_eq!((m.tabs.len(), m.roots().len()), (2, 2));
+        assert!(!m.open_path(&other.join("khong-co.txt"), &RealFs));
+        assert_eq!(m.tabs.len(), 2);
     }
 }

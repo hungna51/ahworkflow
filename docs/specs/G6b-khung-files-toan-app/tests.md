@@ -114,3 +114,17 @@ N1 đến N12 trên app thật, theme tối và sáng, ba cỡ cửa sổ 1400 x
 ## Đếm
 
 Giữ nguyên 22. Chuyển API 11. Gỡ 11, thay bằng test mới. Test mới 37 (S 3, M 19, U 15).
+
+## Bổ sung ngày 15/12/2026 (điều 39 đến 41 của spec)
+
+| # | Test | File | Đòi |
+|---|------|------|-----|
+| M20 | `g6b_m20_width_is_kept_at_280_or_more_and_saved_with_max` | `files_model.rs` | độ rộng mặc định 360; đặt nhỏ hơn 280 thì thành 280; độ rộng và phóng to đi vào trạng thái lưu và đọc lại đúng (40, 41) |
+| U16 | `g6b_u16_the_max_button_is_beside_plus_and_says_its_state` | `files_dock.rs` | là `button` có tên, đứng ngay sau `+`, `aria-pressed` theo trạng thái; tên đổi giữa Phóng to và Thu nhỏ (39) |
+| U17 | `g6b_u17_max_gives_the_dock_the_whole_page_and_the_edge_resizes` | `shell.rs` | phóng to: vùng nội dung ẩn ở mọi cỡ, khung không còn độ rộng cố định, không có thanh kéo; không phóng to: có thanh kéo là `separator` có tên, tới được bằng Tab, mang giá trị độ rộng (39, 40) |
+
+Sửa test đã có vì thêm trường và control mới:
+- **S2**: thêm `width` và `max` vào trạng thái mẫu (hai trường mới phải đi vòng ghi rồi đọc).
+- **U10**: thêm `files-max` vào danh sách control được phép.
+- **U12** (`shell.rs`): độ rộng khung lấy từ biến `--files-w` thay cho lớp cố định 360 px.
+- **U8** vẫn đúng: chia đôi hiện cả cây và file; cách xếp là dọc.

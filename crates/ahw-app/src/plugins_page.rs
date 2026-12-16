@@ -9,13 +9,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ahw_core::command::{
-    install_plugin_as, remove_plugin_as, set_plugin_enabled_as, set_plugin_setting_as,
+    install_plugin_as, remove_plugin_as, replace_plugin_as, set_plugin_enabled_as,
+    set_plugin_setting_as,
 };
 use ahw_core::context::Context;
 use ahw_core::engine::Actor;
-use ahw_core::plugin::{PluginInfo, SettingDecl, SettingKind};
+use ahw_core::plugin::{PluginCommand, PluginInfo, SettingDecl, SettingKind};
+use ahw_core::plugin_limits::PluginLimits;
 use ahw_core::plugin_settings;
-use ahw_core::plugins::{PluginManager, Row, Status, StoreKeys, Usage};
+use ahw_core::plugins::{
+    InstallError, PluginManager, ReplacePreview, Row, Status, StoreKeys, Usage,
+};
 use ahw_core::retention::Remover;
 use ahw_core::secrets::{self, SecretStore};
 use dioxus::prelude::*;
@@ -42,6 +46,11 @@ pub enum Step {
     Idle,
     /// The plugin an install would add, waiting for the user to confirm or cancel.
     Install { from: PathBuf, info: PluginInfo },
+    /// The preview of replacing an already-installed plugin, waiting for confirmation.
+    Replace {
+        from: PathBuf,
+        preview: ReplacePreview,
+    },
     /// The plugin a removal would take away and what the workflows use of it.
     Remove {
         id: String,
@@ -115,6 +124,17 @@ impl Plugins {
         };
         match preview {
             Ok(info) => self.step = Step::Install { from, info },
+            Err(InstallError::Exists(_)) => {
+                let replace = if is_zip(&from) {
+                    m.preview_replace_zip(&from)
+                } else {
+                    m.preview_replace_dir(&from)
+                };
+                match replace {
+                    Ok(preview) => self.step = Step::Replace { from, preview },
+                    Err(e) => self.fail(format!("{} {e}", t("plugins.cannot_replace"))),
+                }
+            }
             Err(e) => self.fail(format!("{} {e}", t("plugins.cannot_install"))),
         }
     }
@@ -155,6 +175,24 @@ impl Plugins {
                     }
                     Err(e) => {
                         self.fail(format!("{} {e}", t("plugins.cannot_install")));
+                        false
+                    }
+                }
+            }
+            Step::Replace { from, .. } => {
+                let Some(remover) = self.remover.clone() else {
+                    self.fail(t("storage.no_bin"));
+                    return false;
+                };
+                let keys = StoreKeys(self.store.clone());
+                match replace_plugin_as(&self.ctx, Actor::User, &m, &*remover, &keys, &from) {
+                    Ok(report) => {
+                        self.path.clear();
+                        self.notice = Some(format!("{} {}", t("plugins.replaced"), report.info.id));
+                        true
+                    }
+                    Err(e) => {
+                        self.fail(format!("{} {e}", t("plugins.cannot_replace")));
                         false
                     }
                 }
@@ -289,6 +327,9 @@ pub fn PluginsView(
             match &step {
                 Step::Idle => rsx! {},
                 Step::Install { info, .. } => rsx! { InstallCard { info: info.clone(), on_answer } },
+                Step::Replace { preview, .. } => {
+                    rsx! { ReplaceCard { preview: preview.clone(), on_answer } }
+                }
                 Step::Remove { title, usage, .. } => rsx! { RemoveCard { title: title.clone(), usage: usage.clone(), on_answer } },
             }
         }
@@ -363,13 +404,51 @@ fn PluginRow(
     }
 }
 
-#[component]
-fn InstallCard(info: PluginInfo, on_answer: EventHandler<bool>) -> Element {
-    let kind = |of: &str| match of {
+fn command_kind_label(of: &str) -> &'static str {
+    match of {
         "block" => t("plugins.blocks"),
         "tool" => t("plugins.tools"),
+        "listen" => t("plugins.listen"),
         _ => t("plugins.tabs"),
-    };
+    }
+}
+
+fn version_badge(version: &str) -> String {
+    if version.is_empty() {
+        t("plugins.replace_old_empty").to_owned()
+    } else {
+        format!("v{version}")
+    }
+}
+
+#[component]
+fn CommandList(
+    commands: Vec<PluginCommand>,
+    role: &'static str,
+    listen_role: &'static str,
+) -> Element {
+    rsx! {
+        p { class: "mt-2", {t("plugins.commands")} }
+        if commands.is_empty() {
+            p { class: "text-[var(--text-muted)]", "data-role": "{role}", {t("plugins.no_commands")} }
+        } else {
+            ul { class: "mt-1 space-y-1", "data-role": "{role}",
+                for (i, c) in commands.iter().enumerate() {
+                    li { key: "{i}", class: "break-all",
+                        span { class: "text-[var(--text-muted)]", "{command_kind_label(c.of)} {c.name}: " }
+                        code { class: "font-mono", {c.line.as_str()} }
+                        if c.of == "listen" {
+                            span { class: "text-[var(--text-muted)]", "data-role": "{listen_role}", " {t(\"plugins.listen_note\")}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn InstallCard(info: PluginInfo, on_answer: EventHandler<bool>) -> Element {
     rsx! {
         ConfirmCard { prefix: "plugin-install", title: t("plugins.install_title").to_owned(), ok: t("plugins.install"), on_answer,
             p { class: "break-words", "data-role": "plugin-install-name",
@@ -381,15 +460,68 @@ fn InstallCard(info: PluginInfo, on_answer: EventHandler<bool>) -> Element {
             p { class: "mt-1 text-[var(--text-muted)]", "data-role": "plugin-install-counts",
                 "{t(\"plugins.will_add\")} {info.blocks.len()} {t(\"plugins.blocks\")} · {info.tools.len()} {t(\"plugins.tools\")} · {info.tabs.len()} {t(\"plugins.tabs\")}"
             }
-            p { class: "mt-2", {t("plugins.commands")} }
-            if info.commands.is_empty() {
-                p { class: "text-[var(--text-muted)]", "data-role": "plugin-install-commands", {t("plugins.no_commands")} }
-            } else {
-                ul { class: "mt-1 space-y-1", "data-role": "plugin-install-commands",
-                    for (i, c) in info.commands.iter().enumerate() {
-                        li { key: "{i}", class: "break-all",
-                            span { class: "text-[var(--text-muted)]", "{kind(c.of)} {c.name}: " }
-                            code { class: "font-mono", {c.line.as_str()} }
+            CommandList {
+                commands: info.commands.clone(),
+                role: "plugin-install-commands",
+                listen_role: "plugin-install-listen",
+            }
+            p { class: "mt-2 text-[var(--text-muted)]", {t("plugins.trust")} }
+        }
+    }
+}
+
+#[component]
+fn ReplaceCard(preview: ReplacePreview, on_answer: EventHandler<bool>) -> Element {
+    let info = &preview.info;
+    let old_label = preview.old_version.as_deref().map_or_else(
+        || t("plugins.replace_old_unknown").to_owned(),
+        version_badge,
+    );
+    let new_label = version_badge(&info.version);
+    let has_warnings = !preview.removed_blocks.is_empty()
+        || !preview.removed_tools.is_empty()
+        || preview.removed_usage.blocks > 0
+        || !preview.settings.reset_settings.is_empty()
+        || !preview.settings.removed_secrets.is_empty();
+    rsx! {
+        ConfirmCard { prefix: "plugin-replace", title: t("plugins.replace_title").to_owned(), ok: t("plugins.replace"), on_answer,
+            p { class: "break-words", "data-role": "plugin-replace-name",
+                "{info.title} · {t(\"plugins.replace_version\")}: {old_label} → {new_label}"
+            }
+            p { class: "mt-1 text-[var(--text-muted)]", "data-role": "plugin-replace-counts",
+                "{t(\"plugins.replace_counts\")} {info.blocks.len()} {t(\"plugins.blocks\")} · {info.tools.len()} {t(\"plugins.tools\")} · {info.tabs.len()} {t(\"plugins.tabs\")}"
+            }
+            CommandList {
+                commands: info.commands.clone(),
+                role: "plugin-replace-commands",
+                listen_role: "plugin-replace-listen",
+            }
+            p { class: "mt-2 text-[var(--text-muted)]", "data-role": "plugin-replace-keep", {t("plugins.replace_keep")} }
+            if has_warnings {
+                div { class: "mt-2 space-y-1 rounded border border-[var(--border-c)] p-2", "data-role": "plugin-replace-warn",
+                    if !preview.removed_blocks.is_empty() {
+                        p { class: "break-words", "data-role": "plugin-replace-removed-blocks",
+                            "{t(\"plugins.replace_removed_blocks\")} {preview.removed_blocks.join(\", \")}"
+                        }
+                    }
+                    if preview.removed_usage.blocks > 0 {
+                        p { class: "break-words", "data-role": "plugin-replace-used",
+                            "{preview.removed_usage.blocks} {t(\"plugins.used_blocks\")} {preview.removed_usage.workflows.len()} workflow: {preview.removed_usage.workflows.join(\", \")}"
+                        }
+                    }
+                    if !preview.removed_tools.is_empty() {
+                        p { class: "break-words", "data-role": "plugin-replace-removed-tools",
+                            "{t(\"plugins.replace_removed_tools\")} {preview.removed_tools.join(\", \")}"
+                        }
+                    }
+                    if !preview.settings.reset_settings.is_empty() {
+                        p { class: "break-words text-[var(--text-muted)]", "data-role": "plugin-replace-reset-settings",
+                            "{t(\"plugins.replace_reset_settings\")} {preview.settings.reset_settings.join(\", \")}"
+                        }
+                    }
+                    if !preview.settings.removed_secrets.is_empty() {
+                        p { class: "break-words text-[var(--text-muted)]", "data-role": "plugin-replace-removed-secrets",
+                            "{t(\"plugins.replace_removed_secrets\")} {preview.settings.removed_secrets.join(\", \")}"
                         }
                     }
                 }
@@ -536,7 +668,8 @@ pub fn settings_pages(manager: &PluginManager) -> Vec<(String, String)> {
     let with = manager
         .infos()
         .into_iter()
-        .filter(|i| !i.settings.is_empty());
+        // A listening plugin has a page even with no setting of its own: its ceiling (G7).
+        .filter(|i| !i.settings.is_empty() || i.listen.is_some());
     with.map(|i| (i.id, i.title)).collect()
 }
 
@@ -568,7 +701,35 @@ pub fn PluginSettingsPage(id: String) -> Element {
         })
         .map(|d| d.key.clone())
         .collect();
+    let dir = m.plugin_dir(&id);
+    let running: Vec<String> = (ctx.service::<PluginLimits>("plugin.limits").into_iter())
+        .flat_map(|l| l.listening(&id))
+        .map(|wf| {
+            wf.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    let ceiling = plugin_settings::ceiling(&dir);
+    let listens = info.listen.is_some();
     rsx! {
+        if listens {
+            PluginListenView {
+                running,
+                ceiling,
+                on_ceiling: move |text: String| {
+                    let saved = match text.trim().parse::<usize>() {
+                        Ok(n) if n >= 1 => plugin_settings::set_ceiling(&dir, n),
+                        _ => Err(t("plugins.ceiling_bad").to_owned()),
+                    };
+                    error.set(saved.err());
+                    if let Some(r) = rev {
+                        r.bump();
+                    }
+                },
+            }
+        }
         PluginSettingsView {
             decls: info.settings.clone(),
             values,
@@ -589,6 +750,42 @@ pub fn PluginSettingsPage(id: String) -> Element {
                     r.bump();
                 }
             },
+        }
+    }
+}
+
+/// What the page of a listening plugin says about its listener (G7 items 25, 32): whether it
+/// runs and for which workflows, and the box of the plugin's ceiling.
+#[component]
+pub fn PluginListenView(
+    /// The workflows whose engine runs the listener now.
+    running: Vec<String>,
+    ceiling: usize,
+    on_ceiling: EventHandler<String>,
+) -> Element {
+    rsx! {
+        section { class: "mb-5 space-y-2", "data-role": "plugin-listen",
+            p { "data-role": "plugin-listen-state",
+                "{t(\"plugins.listen_line\")} "
+                if running.is_empty() {
+                    {t("plugins.listen_idle")}
+                } else {
+                    "{t(\"plugins.listen_running\")} {running.join(\", \")}"
+                }
+            }
+            label { class: "block",
+                {t("plugins.ceiling")}
+                input {
+                    class: "mt-1 block w-32 rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1.5",
+                    r#type: "number",
+                    min: "1",
+                    step: "1",
+                    value: "{ceiling}",
+                    "data-role": "plugin-ceiling",
+                    onchange: move |e| on_ceiling.call(e.value()),
+                }
+            }
+            p { class: "text-[var(--text-muted)]", {t("plugins.ceiling_help")} }
         }
     }
 }
@@ -1153,8 +1350,8 @@ command = ["python", "run.py", "--tab"]
             })
         };
         let h = render(None);
-        // The six fixed pages keep their data-role; the plugin pages follow them.
-        assert_eq!(h.matches("data-role=\"settings-nav\"").count(), 6);
+        // The seven fixed pages keep their data-role; the plugin pages follow them.
+        assert_eq!(h.matches("data-role=\"settings-nav\"").count(), 7);
         assert!(h.find("settings-nav-plugins").unwrap() < h.find("settings-nav-plugin\"").unwrap());
         assert!(h.contains(">Plugin: Alpha</span>"), "{h}");
         let h = render(Some("alpha".into()));
@@ -1233,5 +1430,663 @@ command = ["python", "run.py", "--tab"]
                 dom.in_scope(ScopeId::APP, || consume_context::<OpenModals>().is_open());
             assert!(!still_open, "{name}: OpenModals cleared after close");
         }
+    }
+}
+
+/// G7 L5, LN-36 and LN-37 (docs/specs/G7-tien-trinh-nghe-cua-plugin/tests.md).
+#[cfg(test)]
+mod g7_tests {
+    use super::*;
+    use ahw_core::plugin_limits;
+    use std::fs;
+
+    const G7_PLUGIN: &str = r#"
+    [listen]
+    command = ["nghe.exe", "listen"]
+    
+    [[block]]
+    kind = "ln-nguon"
+    source = true
+    outputs = [{ name = "don", type = "json" }]
+    config = { nguon = "N1", so = 5, bat = true }
+    
+    [[block]]
+    kind = "ln-cho"
+    wait = true
+    inputs = [{ name = "in", type = "json" }]
+    outputs = [{ name = "out", type = "json" }]
+    
+    [[block]]
+    kind = "ln-thuong"
+    command = ["x"]
+    inputs = [{ name = "in", type = "json" }]
+    "#;
+    const PLAIN: &str = "[[block]]\nkind = \"k_plain\"\ncommand = [\"x\"]\n";
+
+    /// Renders what `app` builds, inside a runtime.
+    fn ssr(app: impl Fn() -> Element + 'static) -> String {
+        #[derive(Clone)]
+        struct App(std::rc::Rc<dyn Fn() -> Element>);
+        impl PartialEq for App {
+            fn eq(&self, other: &Self) -> bool {
+                std::rc::Rc::ptr_eq(&self.0, &other.0)
+            }
+        }
+        #[allow(non_snake_case)]
+        fn Root(app: App) -> Element {
+            (app.0)()
+        }
+        let mut dom = VirtualDom::new_with_props(Root, App(std::rc::Rc::new(app)));
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    /// A data folder with the listening plugin `nghe` and the plain plugin `thuong` installed.
+    fn installed() -> (tempfile::TempDir, Context, Arc<PluginManager>) {
+        let data = tempfile::tempdir().unwrap();
+        let src = data.path().join("nguon");
+        for (name, toml) in [("nghe", G7_PLUGIN), ("thuong", PLAIN)] {
+            fs::create_dir_all(src.join(name)).unwrap();
+            fs::write(src.join(name).join("plugin.toml"), toml).unwrap();
+        }
+        let ctx = Context::new();
+        let manager = Arc::new(PluginManager::new(ctx.clone(), data.path()));
+        manager.install_dir(&src.join("nghe")).unwrap();
+        manager.install_dir(&src.join("thuong")).unwrap();
+        (data, ctx, manager)
+    }
+
+    fn page(ctx: &Context, manager: &Arc<PluginManager>, id: &'static str) -> String {
+        let (ctx, manager) = (ctx.clone(), manager.clone());
+        ssr(move || {
+            use_context_provider(|| ctx.clone());
+            use_context_provider(|| manager.clone());
+            rsx! { PluginSettingsPage { id } }
+        })
+    }
+
+    #[test]
+    fn ln_36_the_page_of_a_listening_plugin_has_the_listener_line_and_the_ceiling_box() {
+        let (_data, ctx, manager) = installed();
+        let limits = plugin_limits::provide(&ctx);
+        let h = page(&ctx, &manager, "nghe");
+        let state = &h[h
+            .find("data-role=\"plugin-listen-state\"")
+            .expect("the listener line")..];
+        assert!(
+            state.contains(t("plugins.listen_line")) && state.contains(t("plugins.listen_idle")),
+            "{state}"
+        );
+        let at = h
+            .find("data-role=\"plugin-ceiling\"")
+            .expect("the ceiling box");
+        let input = &h[h[..at].rfind("<input").unwrap()..];
+        let input = &input[..input.find('>').unwrap()];
+        assert!(
+            input.contains("type=\"number\"") && input.contains("value=\"3\""),
+            "{input}"
+        );
+        assert!(h.contains("Số job chạy cùng lúc tối đa"));
+
+        // Saved under the reserved key, and shown again.
+        let dir = manager.plugin_dir("nghe");
+        plugin_settings::set_ceiling(&dir, 5).unwrap();
+        let saved: Value =
+            serde_json::from_str(&fs::read_to_string(dir.join(plugin_settings::FILE)).unwrap())
+                .unwrap();
+        assert_eq!(saved["ahw.max_in_flight"], 5);
+        assert!(page(&ctx, &manager, "nghe").contains("value=\"5\""));
+
+        // The workflows whose engine runs the listener now.
+        let service = ctx
+            .service::<plugin_limits::PluginLimits>("plugin.limits")
+            .unwrap();
+        service.set_listening(
+            std::path::Path::new("C:/du-lieu/workflows/don-hang"),
+            "nghe",
+            true,
+        );
+        let h = page(&ctx, &manager, "nghe");
+        assert!(
+            h.contains(t("plugins.listen_running")) && h.contains("don-hang"),
+            "{h}"
+        );
+        assert!(!h.contains(t("plugins.listen_idle")));
+        drop(limits);
+    }
+
+    #[test]
+    fn ln_36_a_plugin_without_listen_has_neither() {
+        let (_data, ctx, manager) = installed();
+        let h = page(&ctx, &manager, "thuong");
+        assert!(
+            !h.contains("plugin-listen") && !h.contains("plugin-ceiling"),
+            "{h}"
+        );
+        let pages: Vec<String> = settings_pages(&manager).into_iter().map(|p| p.0).collect();
+        assert_eq!(
+            pages,
+            ["nghe"],
+            "a listening plugin has a page even with no setting"
+        );
+    }
+
+    #[test]
+    fn ln_37_the_install_card_names_the_listen_command_as_kept_running() {
+        let (_data, _ctx, manager) = installed();
+        let info = manager.info("nghe").unwrap();
+        let h = ssr(move || rsx! { InstallCard { info: info.clone(), on_answer: |_| {} } });
+        let list = &h[h.find("data-role=\"plugin-install-commands\"").unwrap()..];
+        let at = list.find("nghe.exe listen").expect("the listen command");
+        let item = &list[list[..at].rfind("<li").unwrap()..];
+        let item = &item[..item.find("</li>").unwrap()];
+        assert!(
+            item.contains(t("plugins.listen")) && item.contains(t("plugins.listen_note")),
+            "{item}"
+        );
+        assert_eq!(
+            h.matches(t("plugins.listen_note")).count(),
+            1,
+            "only the listener is kept running"
+        );
+    }
+}
+
+#[cfg(test)]
+mod g9_tests {
+    use super::*;
+
+    use std::fs;
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    use ahw_core::plugin_limits;
+    use ahw_core::registry;
+    use ahw_core::secrets::MemStore;
+    use ahw_core::store::EngineLock;
+
+    const V1: &str = r#"
+[plugin]
+title = "Alpha"
+version = "1.2.3"
+description = "Plugin cũ"
+
+[[block]]
+kind = "k_alpha"
+command = ["python", "run.py", "--v1"]
+
+[[tool]]
+name = "t_alpha"
+description = "d"
+command = ["python", "run.py", "--tool"]
+
+[[tab]]
+name = "tab_alpha"
+title = "Tab"
+command = ["python", "run.py", "--tab"]
+
+[[setting]]
+key = "ten"
+label = "Tên"
+kind = "text"
+default = "mac-dinh"
+
+[[setting]]
+key = "so_dong"
+label = "Số dòng"
+kind = "number"
+default = 10
+
+[[setting]]
+key = "khoa"
+label = "Khóa bí mật"
+kind = "secret"
+"#;
+
+    const V2: &str = r#"
+[plugin]
+title = "Alpha"
+version = "2.0.0"
+description = "Plugin mới"
+
+[[block]]
+kind = "k_alpha"
+command = ["python", "run.py", "--v2"]
+
+[[block]]
+kind = "k_alpha_2"
+command = ["python", "run.py", "--v2-extra"]
+
+[[tool]]
+name = "t_alpha"
+description = "d2"
+command = ["python", "run.py", "--tool-v2"]
+
+[[tab]]
+name = "tab_alpha"
+title = "Tab Mới"
+command = ["python", "run.py", "--tab-v2"]
+
+[[setting]]
+key = "ten"
+label = "Tên mới"
+kind = "text"
+default = "mac-dinh"
+
+[[setting]]
+key = "che_do_moi"
+label = "Chế độ mới"
+kind = "text"
+default = "tu-dong"
+
+[[setting]]
+key = "khoa"
+label = "Khóa bí mật"
+kind = "secret"
+"#;
+
+    #[derive(Default)]
+    struct Bin(Mutex<Vec<PathBuf>>);
+
+    impl Remover for Bin {
+        fn remove(&self, path: &Path) -> io::Result<()> {
+            self.0.lock().unwrap().push(path.to_owned());
+            fs::remove_dir_all(path)
+        }
+    }
+
+    struct FailingBin;
+
+    impl Remover for FailingBin {
+        fn remove(&self, _path: &Path) -> io::Result<()> {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "thu muc dang bi khoa",
+            ))
+        }
+    }
+
+    struct Rig {
+        data: tempfile::TempDir,
+        src: tempfile::TempDir,
+        ctx: Context,
+        manager: Arc<PluginManager>,
+        bin: Arc<Bin>,
+        store: Arc<MemStore>,
+    }
+
+    fn rig() -> Rig {
+        let data = tempfile::tempdir().unwrap();
+        let ctx = Context::new();
+        let manager = Arc::new(PluginManager::new(ctx.clone(), data.path()));
+        Rig {
+            data,
+            src: tempfile::tempdir().unwrap(),
+            ctx,
+            manager,
+            bin: Arc::default(),
+            store: Arc::default(),
+        }
+    }
+
+    impl Rig {
+        fn page(&self) -> Plugins {
+            Plugins::new(
+                Some(self.manager.clone()),
+                Some(self.bin.clone() as Arc<dyn Remover + Send + Sync>),
+                Some(self.store.clone() as Arc<dyn SecretStore>),
+            )
+            .audited(self.ctx.clone())
+        }
+
+        fn source(&self, name: &str, toml: &str) -> PathBuf {
+            let d = self.src.path().join(name);
+            let _ = fs::remove_dir_all(&d);
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("plugin.toml"), toml).unwrap();
+            d
+        }
+
+        fn install(&self, name: &str, toml: &str) {
+            self.manager.install_dir(&self.source(name, toml)).unwrap();
+        }
+    }
+
+    fn ssr(app: impl Fn() -> Element + 'static) -> String {
+        #[derive(Clone)]
+        struct App(std::rc::Rc<dyn Fn() -> Element>);
+        impl PartialEq for App {
+            fn eq(&self, other: &Self) -> bool {
+                std::rc::Rc::ptr_eq(&self.0, &other.0)
+            }
+        }
+        #[allow(non_snake_case)]
+        fn Root(app: App) -> Element {
+            (app.0)()
+        }
+        let mut dom = VirtualDom::new_with_props(Root, App(std::rc::Rc::new(app)));
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    fn view(p: &Plugins) -> String {
+        let (rows, step, notice, error) =
+            (p.rows(), p.step.clone(), p.notice.clone(), p.error.clone());
+        ssr(move || {
+            rsx! {
+                PluginsView {
+                    rows: rows.clone(),
+                    path: String::new(),
+                    step: step.clone(),
+                    notice: notice.clone(),
+                    error: error.clone(),
+                    on_path: |_| {},
+                    on_install: |_| {},
+                    on_toggle: |_| {},
+                    on_remove: |_| {},
+                    on_answer: |_| {},
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn pl28_29_same_name_source_opens_replace_card_before_touching_disk() {
+        let r = rig();
+        r.install("alpha", V1);
+        let new_src = r.source("alpha", V2);
+        let mut page = r.page();
+        page.path = new_src.display().to_string();
+        page.begin_install();
+
+        assert!(page.error.is_none(), "{:?}", page.error);
+        assert!(matches!(page.step, Step::Replace { .. }), "{:?}", page.step);
+        let h = view(&page);
+        assert!(h.contains("data-role=\"plugin-replace-confirm\""), "{h}");
+        for want in [
+            "Alpha",
+            "1.2.3",
+            "2.0.0",
+            "→",
+            "2 module · 1 công cụ · 1 tab",
+            "python run.py --v2",
+            "giữ",
+        ] {
+            assert!(h.contains(want), "{want} missing in {h}");
+        }
+        crate::a11y::assert_controls_named(&h);
+        assert_eq!(r.manager.info("alpha").unwrap().version, "1.2.3");
+        assert!(r.bin.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn pl28_30_replace_card_shows_removed_usage_reset_settings_and_removed_secret_names_without_values()
+     {
+        let r = rig();
+        r.install("alpha", V1);
+        save(
+            &r.manager,
+            Some(&*r.store),
+            "alpha",
+            "so_dong",
+            Raw::Text("50".into()),
+        )
+        .unwrap();
+        r.store
+            .set(
+                &plugin_settings::secret_name("alpha", "khoa"),
+                "TOP_SECRET_VALUE_999",
+            )
+            .unwrap();
+        let wf = r.data.path().join("workflows/wf_su_dung");
+        fs::create_dir_all(&wf).unwrap();
+        fs::write(
+            wf.join("workflow.json"),
+            r#"{"blocks":[{"kind":"k_alpha"},{"kind":"k_alpha"}]}"#,
+        )
+        .unwrap();
+
+        let new_src = r.source(
+            "alpha",
+            r#"
+[plugin]
+title = "Alpha"
+version = "2.0.0"
+
+[[block]]
+kind = "k_alpha_moi"
+command = ["python", "run.py"]
+
+[[setting]]
+key = "so_dong"
+label = "Số dòng"
+kind = "choice"
+choices = ["low", "high"]
+default = "low"
+"#,
+        );
+        let mut page = r.page();
+        page.path = new_src.display().to_string();
+        page.begin_install();
+        let h = view(&page);
+
+        for want in [
+            "k_alpha",
+            "2 module đang dùng trong 1 workflow: wf_su_dung",
+            "t_alpha",
+            "so_dong",
+            "khoa",
+        ] {
+            assert!(h.contains(want), "{want} missing in {h}");
+        }
+        assert!(!h.contains("TOP_SECRET_VALUE_999"), "secret leaked: {h}");
+        assert!(!h.to_lowercase().contains("khối"), "{h}");
+        crate::a11y::assert_controls_named(&h);
+    }
+
+    #[test]
+    fn pl28_31_cancel_on_replace_card_leaves_old_plugin_untouched() {
+        let r = rig();
+        r.install("alpha", V1);
+        let new_src = r.source("alpha", V2);
+        let mut page = r.page();
+        page.path = new_src.display().to_string();
+        page.begin_install();
+        assert!(matches!(page.step, Step::Replace { .. }));
+
+        assert!(!page.answer(false));
+        assert_eq!(page.step, Step::Idle);
+        assert_eq!(r.manager.info("alpha").unwrap().version, "1.2.3");
+        assert!(r.bin.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn pl28_32_running_workflow_or_listener_shows_error_and_stays_idle() {
+        let r = rig();
+        r.install("alpha", V1);
+        let wf = r.data.path().join("workflows/wf_dang_chay");
+        fs::create_dir_all(&wf).unwrap();
+        fs::write(
+            wf.join("workflow.json"),
+            r#"{"blocks":[{"kind":"k_alpha"}]}"#,
+        )
+        .unwrap();
+        let _lock = EngineLock::acquire(&wf).unwrap();
+
+        let new_src = r.source("alpha", V2);
+        let mut page = r.page();
+        page.path = new_src.display().to_string();
+        page.begin_install();
+
+        assert_eq!(page.step, Step::Idle);
+        let err = page.error.clone().expect("busy error");
+        assert!(err.contains("wf_dang_chay"), "{err}");
+        let h = view(&page);
+        assert!(
+            h.contains("data-role=\"plugins-error\"") && h.contains("wf_dang_chay"),
+            "{h}"
+        );
+        assert!(!h.contains("data-role=\"plugin-replace-confirm\""), "{h}");
+
+        let _limits = plugin_limits::provide(&r.ctx);
+        r.install(
+            "nghe",
+            "[plugin]\nversion = \"1.0\"\n[listen]\ncommand = [\"x\"]\n",
+        );
+        r.ctx
+            .service::<plugin_limits::PluginLimits>("plugin.limits")
+            .unwrap()
+            .set_listening(
+                std::path::Path::new("C:/du-lieu/workflows/wf_nghe"),
+                "nghe",
+                true,
+            );
+        let new_nghe = r.source(
+            "nghe",
+            "[plugin]\nversion = \"2.0\"\n[listen]\ncommand = [\"x\"]\n",
+        );
+        page.path = new_nghe.display().to_string();
+        page.begin_install();
+        assert_eq!(page.step, Step::Idle);
+        assert!(page.error.as_deref().unwrap_or("").contains("wf_nghe"));
+    }
+
+    #[test]
+    fn pl28_33_confirm_replace_updates_list_bumps_rev_and_preserves_settings() {
+        let r = rig();
+        r.install("alpha", V1);
+        save(
+            &r.manager,
+            Some(&*r.store),
+            "alpha",
+            "ten",
+            Raw::Text("cu".into()),
+        )
+        .unwrap();
+        r.store
+            .set(&plugin_settings::secret_name("alpha", "khoa"), "sec-1")
+            .unwrap();
+        let (ctx_b, man_b) = (r.ctx.clone(), r.manager.clone());
+        let before_settings = ssr(move || {
+            use_context_provider(|| ctx_b.clone());
+            use_context_provider(|| man_b.clone());
+            rsx! { PluginSettingsPage { id: "alpha".to_owned() } }
+        });
+        assert!(
+            before_settings.contains("data-key=\"so_dong\""),
+            "{before_settings}"
+        );
+        let new_src = r.source("alpha", V2);
+
+        let mut page = r.page();
+        page.path = new_src.display().to_string();
+        page.begin_install();
+        assert!(page.answer(true));
+        assert!(page.path.is_empty());
+        assert!(page.error.is_none(), "{:?}", page.error);
+        let notice = page.notice.clone().expect("replace notice");
+        assert!(
+            notice.contains("alpha") && notice.contains(t("plugins.replaced")),
+            "{notice}"
+        );
+
+        let h = view(&page);
+        assert!(
+            h.contains("v2.0.0") && h.contains("2 module · 1 công cụ · 1 tab"),
+            "{h}"
+        );
+        assert!(registry::kinds(&r.ctx).contains(&"k_alpha_2".to_owned()));
+        let vals = plugin_settings::load_values(
+            &r.manager.plugin_dir("alpha"),
+            &r.manager.info("alpha").unwrap().settings,
+        );
+        assert_eq!(vals.get("ten"), Some(&Value::from("cu")));
+        assert_eq!(
+            r.store
+                .get(&plugin_settings::secret_name("alpha", "khoa"))
+                .unwrap()
+                .as_deref(),
+            Some("sec-1")
+        );
+
+        let (ctx_a, man_a) = (r.ctx.clone(), r.manager.clone());
+        let after_settings = ssr(move || {
+            use_context_provider(|| ctx_a.clone());
+            use_context_provider(|| man_a.clone());
+            rsx! { PluginSettingsPage { id: "alpha".to_owned() } }
+        });
+        assert!(
+            after_settings.contains("data-key=\"che_do_moi\"")
+                && after_settings.contains("value=\"cu\""),
+            "{after_settings}"
+        );
+        assert!(
+            !after_settings.contains("data-key=\"so_dong\""),
+            "{after_settings}"
+        );
+    }
+
+    #[test]
+    fn pl28_34_preview_or_remover_failure_shows_error_and_keeps_old_plugin() {
+        let r = rig();
+        r.install("alpha", V1);
+
+        // Broken replacement fails during preview.
+        let bad_src = r.source("alpha", "[[block]\nbad\n");
+        let mut page = r.page();
+        page.path = bad_src.display().to_string();
+        page.begin_install();
+        assert_eq!(page.step, Step::Idle);
+        assert!(page.error.is_some());
+        assert!(view(&page).contains("data-role=\"plugins-error\""));
+        assert_eq!(r.manager.info("alpha").unwrap().version, "1.2.3");
+
+        // Remover error during confirm rolls back cleanly.
+        let good_src = r.source("alpha", V2);
+        let mut page2 = Plugins::new(
+            Some(r.manager.clone()),
+            Some(Arc::new(FailingBin)),
+            Some(r.store.clone()),
+        )
+        .audited(r.ctx.clone());
+        page2.path = good_src.display().to_string();
+        page2.begin_install();
+        assert!(matches!(page2.step, Step::Replace { .. }));
+        assert!(!page2.answer(true));
+        assert_eq!(page2.step, Step::Idle);
+        assert!(page2.error.is_some());
+        assert_eq!(r.manager.info("alpha").unwrap().version, "1.2.3");
+        assert!(view(&page2).contains("v1.2.3"));
+    }
+
+    #[test]
+    fn pl28_36_replacing_broken_plugin_via_ui_recovers_without_old_version() {
+        let r = rig();
+        let dir = r.data.path().join("plugins/alpha");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("plugin.toml"), "[[block]\nbroken\n").unwrap();
+        fs::write(dir.join(plugin_settings::FILE), r#"{"ten":"giu-lai"}"#).unwrap();
+        r.manager.reload();
+        assert!(matches!(
+            r.manager.list()[0].status,
+            ahw_core::plugins::Status::Error(_)
+        ));
+
+        let new_src = r.source("alpha", V2);
+        let mut page = r.page();
+        page.path = new_src.display().to_string();
+        page.begin_install();
+        assert!(matches!(page.step, Step::Replace { .. }));
+        let h = view(&page);
+        assert!(
+            h.contains("data-role=\"plugin-replace-confirm\"") && h.contains("không đọc được"),
+            "{h}"
+        );
+        assert!(page.answer(true));
+        let rows = r.manager.list();
+        assert_eq!(rows[0].status, ahw_core::plugins::Status::Enabled);
+        assert_eq!(rows[0].version, "2.0.0");
+        let vals = plugin_settings::load_values(&dir, &r.manager.info("alpha").unwrap().settings);
+        assert_eq!(vals.get("ten"), Some(&Value::from("giu-lai")));
     }
 }

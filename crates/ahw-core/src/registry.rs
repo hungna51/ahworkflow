@@ -435,7 +435,7 @@ impl BlockType {
         self.config
             .iter()
             .map(|(key, default)| {
-                let (label, help, kind) = describe(&self.kind, key);
+                let (label, help, kind) = describe(&self.kind, key, default);
                 ConfigField {
                     key: key.clone(),
                     label: label.to_owned(),
@@ -451,7 +451,7 @@ impl BlockType {
 
 // shortcut: described by key, so every type (plugins too) shares one meaning
 // per key; store fields per type once a plugin declares its own.
-fn describe<'a>(block: &str, key: &'a str) -> (&'a str, &'a str, FieldKind) {
+fn describe<'a>(block: &str, key: &'a str, default: &Value) -> (&'a str, &'a str, FieldKind) {
     if block == "ai" {
         // Keys the `ai` block means differently from the others, or only it has.
         match key {
@@ -536,6 +536,11 @@ fn describe<'a>(block: &str, key: &'a str) -> (&'a str, &'a str, FieldKind) {
             "Thử chạy lại khối chừng này lần nếu gặp lỗi",
             FieldKind::Number,
         ),
+        "max_in_flight" => (
+            "Số job chạy cùng lúc tối đa",
+            "Job tạo tại module này chờ trong hàng đợi khi đã có chừng này job đang chạy",
+            FieldKind::Number,
+        ),
         "expr" => (
             "Biểu thức điều kiện",
             "Biểu thức CEL trên `data` và `files`; đúng thì ra cổng true",
@@ -551,14 +556,22 @@ fn describe<'a>(block: &str, key: &'a str) -> (&'a str, &'a str, FieldKind) {
             "File vào khối được chép vào thư mục này",
             FieldKind::Path(PathKind::Dir),
         ),
-        _ => (key, "", FieldKind::Text),
+        // A key only a plugin declares: its default says what it holds (G7 item 36).
+        _ => {
+            let kind = match default {
+                Value::Number(_) => FieldKind::Number,
+                Value::Bool(_) => FieldKind::Bool,
+                _ => FieldKind::Text,
+            };
+            (key, "", kind)
+        }
     }
 }
 
 /// The optional engine-level `retry` field, kept outside built-in `BlockType::config` defaults
 /// where locked tests fix the exact keys of `process`.
 pub fn retry_field() -> ConfigField {
-    let (label, help, kind) = describe("", "retry");
+    let (label, help, kind) = describe("", "retry", &Value::Null);
     ConfigField {
         key: "retry".to_owned(),
         label: label.to_owned(),

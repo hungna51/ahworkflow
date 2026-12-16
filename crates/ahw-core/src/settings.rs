@@ -73,6 +73,12 @@ pub struct Settings {
     pub length_unit: LengthUnit,
     /// Finished jobs older than this many days may be cleaned; `None` keeps them forever.
     pub retention_days: Option<u32>,
+    /// Look for a new version when the app starts (G6).
+    pub auto_check_updates: bool,
+    /// Latest version already announced in the bell; it is not announced again.
+    pub last_notified_version: Option<String>,
+    /// Version that ran last time, to say "updated to X" once.
+    pub last_run_version: Option<String>,
 }
 
 pub const DEFAULT_ACCENT: &str = "blue";
@@ -91,6 +97,9 @@ impl Default for Settings {
             date_format: DateFormat::Dmy,
             length_unit: LengthUnit::Mm,
             retention_days: None,
+            auto_check_updates: true,
+            last_notified_version: None,
+            last_run_version: None,
         }
     }
 }
@@ -218,7 +227,7 @@ pub const RECENT_FILES: usize = 20;
 
 /// What the app-wide Files dock remembers (G6b), in `files-dock.json` of the data folder. Its own
 /// file, so a broken one never takes `settings.json` with it.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FilesDockState {
     pub open: bool,
@@ -234,6 +243,28 @@ pub struct FilesDockState {
     pub root: Option<PathBuf>,
     /// Files opened lately, newest first, at most [`RECENT_FILES`].
     pub recent: Vec<FileRef>,
+    /// Width in px while the dock is not maximised; the app keeps it within its own limits.
+    pub width: u32,
+    /// The dock covers the page, up to the left bar.
+    pub max: bool,
+}
+
+pub const DEFAULT_FILES_WIDTH: u32 = 360;
+
+impl Default for FilesDockState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            tabs: Vec::new(),
+            active: None,
+            split: false,
+            roots: Vec::new(),
+            root: None,
+            recent: Vec::new(),
+            width: DEFAULT_FILES_WIDTH,
+            max: false,
+        }
+    }
 }
 
 /// Reads `path`; a missing file gives a closed dock with nothing in it.
