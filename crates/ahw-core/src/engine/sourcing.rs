@@ -3,6 +3,8 @@
 use super::*;
 use crate::listen::Listener;
 use crate::plugin;
+use crate::plugin_limits::PluginLimits;
+use crate::plugin_settings;
 
 /// Longest `key` of a `job` line, in characters (spec item 41).
 const KEY_MAX: usize = 200;
@@ -62,6 +64,132 @@ impl Engine {
             live.extend(jobs.map(|j| j.split('.').next().unwrap_or_default().to_owned()));
         }
         live
+    }
+
+    /// The plugin of `b` if `b` is a source block.
+    pub(super) fn source_of(&self, b: &Block) -> Option<String> {
+        let meta = plugin::block_meta(&self.ctx, &b.kind).filter(|m| m.source)?;
+        Some(meta.plugin.clone())
+    }
+
+    /// The source block each running job came from (plan K7). A job runs from the moment
+    /// it is taken at its source block until it has finished; with its child jobs it is
+    /// one. A job that only waits, for a person or for the plugin, does not run (spec
+    /// item 24); one held at a paused block does.
+    pub(super) fn running(&self) -> HashMap<String, HashSet<String>> {
+        let wf = self.current();
+        let is_source = |block: &str| {
+            (wf.blocks.iter().find(|b| b.id == block)).is_some_and(|b| self.source_of(b).is_some())
+        };
+        let mut active = HashSet::new();
+        // No job is handed from one block to the next while the queues are read, so a job
+        // on its way is seen at the block it leaves or at the one it reaches.
+        let _one = self.delivery.lock().unwrap_or_else(PoisonError::into_inner);
+        let blocks = fs::read_dir(self.dir.join("state/queues"));
+        for block in blocks.into_iter().flatten().flatten() {
+            let block = block.file_name().to_string_lossy().into_owned();
+            let Ok(q) = self.queue(&block) else { continue };
+            let root = |job: &str| job.split('.').next().unwrap_or_default().to_owned();
+            let queued = || q.jobs().into_iter().flatten().map(|j| root(&j));
+            // A source block's queue holds the jobs that have not left yet, maybe thousands.
+            let counts_queue = !is_source(&block);
+            if counts_queue {
+                active.extend(queued());
+            }
+            let taken = q.inflight().into_iter().flatten();
+            let waits =
+                |j: &String| self.waiting_path(&block, j).exists() || self.is_parked(&block, j);
+            active.extend(taken.filter(|j| !waits(j)).map(|j| root(&j)));
+            // Again: a job moves between queue and inflight within its block at any time,
+            // either way, and must not slip between the two reads.
+            if counts_queue {
+                active.extend(queued());
+            }
+        }
+        drop(_one);
+        let mut by_source: HashMap<String, HashSet<String>> = HashMap::new();
+        for job in active {
+            // Only a job from a `job` line has an origin.
+            let origin = fs::read(self.dir.join("runs").join(&job).join("origin.json")).ok();
+            let origin: Option<Value> = origin.and_then(|b| serde_json::from_slice(&b).ok());
+            if let Some(block) = origin.as_ref().and_then(|o| o["block"].as_str()) {
+                by_source.entry(block.to_owned()).or_default().insert(job);
+            }
+        }
+        by_source
+    }
+
+    /// How many jobs of `plugin`'s source blocks this engine has running.
+    pub(super) fn running_of(
+        &self,
+        plugin: &str,
+        running: &HashMap<String, HashSet<String>>,
+    ) -> usize {
+        let wf = self.current();
+        let ours = wf
+            .blocks
+            .iter()
+            .filter(|b| self.source_of(b).as_deref() == Some(plugin));
+        ours.filter_map(|b| running.get(&b.id))
+            .map(HashSet::len)
+            .sum()
+    }
+
+    /// The app-wide ceilings, or this engine's own where the context has none (a bare engine).
+    fn limits(&self) -> Arc<PluginLimits> {
+        (self.ctx.service::<PluginLimits>("plugin.limits"))
+            .unwrap_or_else(|| Arc::clone(&self.own_limits))
+    }
+
+    /// Takes the next job of source block `b` of `plugin` if it may leave: fewer than the
+    /// block's `max_in_flight` of its own jobs run, and the plugin is under its ceiling over
+    /// every engine of the app (spec items 23, 25). Both limits are read now, so a change
+    /// counts from the next job (item 47). Counting and taking happen under one gate, so
+    /// two source blocks, or two engines, cannot both take the last place.
+    // shortcut: reads the queues of the whole workflow before each job a source block lets
+    // out; keep the counts in memory if a workflow with thousands of running jobs shows it.
+    pub(super) fn take_at_source(
+        &self,
+        b: &Block,
+        plugin: &str,
+        q: &Queue,
+    ) -> Result<Option<String>, EngineError> {
+        if q.jobs()?.is_empty() {
+            return Ok(None);
+        }
+        let limits = self.limits();
+        let mut gate = limits.gate();
+        let running = self.running();
+        let max = (b.config.get("max_in_flight")).map_or(1, plugin_settings::limit_of);
+        if running.get(&b.id).map_or(0, HashSet::len) >= max {
+            return Ok(None);
+        }
+        let ceiling = plugin::listen_of(&self.ctx, plugin)
+            .map_or(plugin_settings::DEFAULT_CEILING, |l| {
+                plugin_settings::ceiling(&l.dir)
+            });
+        if !gate.admit(
+            &self.dir,
+            plugin,
+            self.running_of(plugin, &running),
+            ceiling,
+        ) {
+            return Ok(None);
+        }
+        Ok(q.take()?.map(|(job, _)| job))
+    }
+
+    /// Tells the app-wide ceiling how many jobs of `plugin` run here; `stopped` clears it.
+    pub(super) fn report_running(&self, plugin: &str, stopped: bool) {
+        let limits = self.limits();
+        // Counted under the gate: a count from before it would wipe out a job taken meanwhile.
+        let mut gate = limits.gate();
+        let n = if stopped {
+            0
+        } else {
+            self.running_of(plugin, &self.running())
+        };
+        gate.set(&self.dir, plugin, n);
     }
 
     /// A `job` line: makes the job and answers `ack`, or answers `nack` with the reason

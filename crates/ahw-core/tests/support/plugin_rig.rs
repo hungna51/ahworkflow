@@ -121,6 +121,11 @@ pub fn alive(pid: u64) -> bool {
     String::from_utf8_lossy(&out.stdout).contains(&pid.to_string())
 }
 
+/// How many entries the folder `dir` holds; 0 when it is not there.
+pub fn files_in(dir: &Path) -> usize {
+    fs::read_dir(dir).map_or(0, Iterator::count)
+}
+
 fn json_lines(path: &Path) -> Vec<Value> {
     let text = fs::read_to_string(path).unwrap_or_default();
     text.lines()
@@ -149,11 +154,16 @@ impl ListenRig {
     /// [`ListenRig::new`] with the listening test plugin and a source block `n1` whose two
     /// outputs go to `x`, a `process` block that runs `ahw-test-plugin <x_mode>`.
     pub fn sourced(script: &[Value], x_mode: &[&str]) -> Self {
+        Self::limited(script, x_mode, json!({}))
+    }
+
+    /// [`ListenRig::sourced`] with `config` on the source block `n1`.
+    pub fn limited(script: &[Value], x_mode: &[&str], config: Value) -> Self {
         let mut command = vec![TEST_PLUGIN];
         command.extend(x_mode);
         let ports = json!([{ "name": "don", "type": "json" }, { "name": "tep", "type": "file" }]);
         let blocks = json!([
-            { "id": "n1", "kind": "ln-nguon", "outputs": ports },
+            { "id": "n1", "kind": "ln-nguon", "outputs": ports, "config": config },
             { "id": "x", "kind": "process", "config": { "command": command },
               "inputs": ports, "outputs": ports },
         ]);
@@ -258,6 +268,11 @@ impl ListenRig {
         rig
     }
 
+    /// Keeps `reg` registered for as long as the rig lives.
+    pub fn keep(&mut self, reg: Registration) {
+        self._regs.push(reg);
+    }
+
     pub fn wf(&self) -> PathBuf {
         self.tmp.path().join("wf")
     }
@@ -312,6 +327,38 @@ impl ListenRig {
     /// Waits until the listener got `n` lines of type `kind`.
     pub fn wait_count(&self, kind: &str, n: usize) {
         wait_until(&format!("{n} `{kind}` lines"), || self.count(kind) >= n);
+    }
+
+    /// How many jobs are queued or taken at `block` now.
+    pub fn at(&self, block: &str) -> usize {
+        files_in(&self.wf().join("state/queues").join(block))
+            + files_in(&self.wf().join("state/inflight").join(block))
+    }
+
+    /// How many jobs wait in the queue of `block`.
+    pub fn queued(&self, block: &str) -> usize {
+        files_in(&self.wf().join("state/queues").join(block))
+    }
+
+    /// The job made for `key` by a `job` line.
+    pub fn job_of(&self, key: &str) -> Option<String> {
+        let runs = fs::read_dir(self.wf().join("runs")).ok()?;
+        runs.flatten().find_map(|e| {
+            let origin = fs::read(e.path().join("origin.json")).ok()?;
+            let origin: Value = serde_json::from_slice(&origin).ok()?;
+            (origin["key"] == key).then(|| e.file_name().to_string_lossy().into_owned())
+        })
+    }
+
+    /// When `block` started and finished `job`, in milliseconds.
+    pub fn ran(&self, block: &str, job: &str) -> (u64, u64) {
+        use ahw_core::events::EventKind;
+        let events = ahw_core::events::read(&self.wf(), job).unwrap_or_default();
+        let at = |kind: EventKind| {
+            let hit = events.iter().find(|e| e.block == block && e.kind == kind);
+            hit.map_or(0, |e| e.time_ms)
+        };
+        (at(EventKind::Started), at(EventKind::Finished))
     }
 
     /// The jobs that have a workspace at `block`, oldest first.

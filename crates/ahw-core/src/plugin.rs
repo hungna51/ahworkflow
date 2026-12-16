@@ -819,6 +819,10 @@ pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError
                     config.insert("env".to_owned(), Value::Object(b.env));
                 }
             }
+            if b.source {
+                // How many of its jobs run at once (G7 item 23); the engine reads it.
+                config.insert("max_in_flight".to_owned(), json!(1));
+            }
             let mut keys: Vec<String> = b.config.keys().cloned().collect();
             keys.sort_unstable();
             config.extend(b.config);

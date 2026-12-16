@@ -553,6 +553,7 @@ fn open_engine(wf: &Path) -> Result<Engine, EngineError> {
     regs.push(registry::register_ai(&ctx)?);
     regs.push(ahw_core::ai::provide_ping(&ctx));
     regs.push(limits::provide(&ctx));
+    regs.push(ahw_core::plugin_limits::provide(&ctx));
     regs.push(skill::provide(&ctx, &data.join("skills")));
     regs.push(models::provide(&ctx, &data.join("models.json")));
     regs.push(ahw_core::secrets::provide(

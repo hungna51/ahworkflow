@@ -27,6 +27,34 @@ pub fn env_name(key: &str) -> String {
     format!("AHW_SETTING_{}", key.to_uppercase())
 }
 
+/// The reserved key of a listening plugin's ceiling in `settings.json` (G7 plan K15). The
+/// dot keeps it apart from every declared key, and it never becomes an `AHW_SETTING_*`.
+pub const CEILING_KEY: &str = "ahw.max_in_flight";
+/// The ceiling of a plugin that has none saved (G7 spec item 25).
+pub const DEFAULT_CEILING: usize = 3;
+
+/// A limit as the user set it: a whole number from 1; anything else counts as 1 (G7
+/// spec item 47).
+pub fn limit_of(value: &Value) -> usize {
+    value.as_u64().map_or(1, |n| n.max(1) as usize)
+}
+
+/// How many jobs from the plugin's source blocks may run at once, over every workflow.
+pub fn ceiling(plugin_dir: &Path) -> usize {
+    saved(plugin_dir)
+        .get(CEILING_KEY)
+        .map_or(DEFAULT_CEILING, limit_of)
+}
+
+/// Saves the plugin's ceiling.
+pub fn set_ceiling(plugin_dir: &Path, ceiling: usize) -> Result<(), String> {
+    let mut all = saved(plugin_dir);
+    all.insert(CEILING_KEY.to_owned(), ceiling.max(1).into());
+    let text = serde_json::to_string_pretty(&all).expect("a json map serializes");
+    write_atomic(&plugin_dir.join(FILE), text.as_bytes())
+        .map_err(|e| format!("không ghi được {FILE}: {e}"))
+}
+
 fn plugin_id(plugin_dir: &Path) -> String {
     plugin_dir
         .file_name()
