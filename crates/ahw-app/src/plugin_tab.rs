@@ -4,10 +4,16 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
-use ahw_core::plugin_tab::{self, Action, TabBody, TabError, TabView};
+use ahw_core::plugin_settings::ProcessEnv;
+use ahw_core::plugin_tab::{
+    self, Action, InputDecl, InputError, InputKind, More, Screen, TabBody, TabView,
+};
 use ahw_core::plugins::{PluginManager, Status};
+use ahw_core::registry::PathKind;
 use dioxus::prelude::*;
+use serde_json::{Value, json};
 
 use crate::plugins_page::Rev;
 use crate::shell::PluginNav;
@@ -57,9 +63,13 @@ pub enum State {
     Failed(String),
 }
 
+#[cfg(test)]
+use ahw_core::plugin_tab::TabError;
+#[cfg(test)]
 type Runner = dyn Fn(&Path, &[String]) -> Result<TabView, TabError>;
 
 /// Runs `command` through `run` and turns the outcome into a [`State`].
+#[cfg(test)]
 fn exec(run: &Runner, dir: &Path, command: &[String]) -> State {
     match run(dir, command) {
         Ok(v) => State::Ready(v),
@@ -67,13 +77,39 @@ fn exec(run: &Runner, dir: &Path, command: &[String]) -> State {
     }
 }
 
-/// Runs a tab command for real, with the time limit of the plan.
-pub fn run_real(dir: &Path, command: &[String]) -> State {
-    exec(
-        &|d, c| plugin_tab::run_tab(d, c, plugin_tab::TIMEOUT),
-        dir,
-        command,
-    )
+/// What a click runs: a button (task B4 adds the rows of a table).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Target {
+    Action(usize),
+}
+
+/// One click: where it was (`section` is `None` for the screen's own buttons and rows) and what
+/// the user typed in the inputs of that button, in the order they are declared.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Run {
+    pub section: Option<usize>,
+    pub target: Target,
+    pub values: Vec<(String, String)>,
+}
+
+/// One command to run. `at` tells a run from the newer ones that began after it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Job {
+    pub dir: PathBuf,
+    pub command: Vec<String>,
+    pub stdin: Value,
+    pub timeout: Duration,
+    pub at: u32,
+}
+
+/// Runs `job` for real, with the settings of `plugin` as they are saved now (G8 item 1).
+pub fn run_job(manager: Option<&PluginManager>, plugin: &str, job: &Job) -> Result<Screen, String> {
+    let env = match manager {
+        Some(m) => m.process_env(plugin)?,
+        None => ProcessEnv::default(),
+    };
+    plugin_tab::run_screen(&job.dir, &job.command, &job.stdin, &env, job.timeout)
+        .map_err(|e| e.to_string())
 }
 
 /// One tab's area: which command it runs now (the tab's own at first, then a button's) and what it shows.
@@ -82,6 +118,15 @@ pub struct Panel {
     dir: PathBuf,
     now: Vec<String>,
     pub state: State,
+    /// What G8 adds to the screen in `state`.
+    pub more: More,
+    /// The click whose command runs now; the screen stays while it does (G8 item 10).
+    pub busy: Option<Run>,
+    /// Why the last click failed; the screen stays then too (G8 item 11).
+    pub notice: Option<String>,
+    /// Goes up with every new screen, so the inputs start again from its defaults.
+    pub shown: u32,
+    seq: u32,
 }
 
 impl Panel {
@@ -90,10 +135,87 @@ impl Panel {
             dir,
             now: own,
             state: State::Loading,
+            more: More::default(),
+            busy: None,
+            notice: None,
+            shown: 0,
+            seq: 0,
+        }
+    }
+
+    fn job_of(&mut self, command: Vec<String>, stdin: Value, timeout: Duration) -> Job {
+        self.seq += 1;
+        Job {
+            dir: self.dir.clone(),
+            command,
+            stdin,
+            timeout,
+            at: self.seq,
+        }
+    }
+
+    /// The run of the tab's command (at first, and on "Thử lại").
+    pub fn load(&mut self) -> Job {
+        self.busy = None;
+        self.job_of(self.now.clone(), json!({}), plugin_tab::TIMEOUT)
+    }
+
+    /// The buttons and extras of the screen itself, or of one of its sections.
+    fn part(&self, section: Option<usize>) -> Option<(&[Action], &More)> {
+        let State::Ready(view) = &self.state else {
+            return None;
+        };
+        match (section, &view.body) {
+            (None, _) => Some((&view.actions, &self.more)),
+            (Some(k), TabBody::Sections(all)) => all.get(k).map(|s| (&s.actions[..], &s.more)),
+            _ => None,
+        }
+    }
+
+    /// A click: the job to run, unless a command already runs or there is no such button or row.
+    /// What the user typed goes on stdin only (G8 N4).
+    pub fn start(&mut self, run: Run) -> Option<Job> {
+        if self.busy.is_some() {
+            return None;
+        }
+        let (actions, more) = self.part(run.section)?;
+        let (command, stdin, timeout) = match &run.target {
+            Target::Action(i) => {
+                let stdin = if run.values.is_empty() {
+                    json!({})
+                } else {
+                    let inputs: serde_json::Map<String, Value> =
+                        (run.values.iter().cloned().map(|(k, v)| (k, v.into()))).collect();
+                    json!({ "inputs": inputs })
+                };
+                let limit = more.timeouts.get(*i).copied().flatten();
+                (actions.get(*i)?.command.clone(), stdin, limit)
+            }
+        };
+        let job = self.job_of(command, stdin, timeout.unwrap_or(plugin_tab::TIMEOUT));
+        self.busy = Some(run);
+        Some(job)
+    }
+
+    /// The run `at` ended. One that a newer run has overtaken changes nothing (G8 item 42).
+    pub fn finish(&mut self, at: u32, done: Result<Screen, String>) {
+        if at != self.seq {
+            return;
+        }
+        match (done, self.busy.take()) {
+            (Ok(screen), _) => {
+                self.state = State::Ready(screen.view);
+                self.more = screen.more;
+                self.notice = None;
+                self.shown += 1;
+            }
+            (Err(why), Some(_)) => self.notice = Some(why),
+            (Err(why), None) => self.state = State::Failed(why),
         }
     }
 
     /// The folder and command the next run uses.
+    #[cfg(test)]
     pub fn job(&self) -> (PathBuf, Vec<String>) {
         (self.dir.clone(), self.now.clone())
     }
@@ -131,42 +253,266 @@ pub fn PluginTab(plugin: String, tab: String) -> Element {
         .and_then(|i| i.tabs.into_iter().find(|d| d.name == tab))
         .map_or_else(|| tab.clone(), |d| d.title);
     match found {
-        Some((dir, command)) => rsx! { Loaded { key: "{plugin}/{tab}", title, dir, command } },
+        Some((dir, command)) => {
+            rsx! { Loaded { key: "{plugin}/{tab}", title, plugin, dir, command } }
+        }
         None => rsx! {
             TabArea { title, state: State::Failed(t("plugintab.gone").to_owned()), on_retry: |()| {}, on_action: |_| {} }
         },
     }
 }
 
+/// Runs `job` off the UI thread and hands the outcome to the panel.
+async fn execute(
+    manager: Option<Arc<PluginManager>>,
+    plugin: String,
+    job: Job,
+    mut panel: Signal<Panel>,
+) {
+    let at = job.at;
+    let done =
+        tokio::task::spawn_blocking(move || run_job(manager.as_deref(), &plugin, &job)).await;
+    panel
+        .write()
+        .finish(at, done.unwrap_or_else(|e| Err(e.to_string())));
+}
+
 /// A tab whose plugin is on: runs its command and keeps the state.
 #[component]
-fn Loaded(title: String, dir: PathBuf, command: Vec<String>) -> Element {
+fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> Element {
+    let manager = try_use_context::<Arc<PluginManager>>();
     let mut panel = use_signal(|| Panel::new(dir, command));
     let mut run = use_signal(|| 0u32);
     // Every `run` bump runs the panel's current command off the UI thread.
-    let _load = use_resource(move || async move {
-        let at = run();
-        let (dir, command) = panel.peek().job();
-        let done = tokio::task::spawn_blocking(move || run_real(&dir, &command))
-            .await
-            .unwrap_or_else(|e| State::Failed(e.to_string()));
-        // A newer run has begun: this one is stale.
-        if *run.peek() == at {
-            panel.write().state = done;
+    let (m, p) = (manager.clone(), plugin.clone());
+    let _load = use_resource(move || {
+        let (m, p) = (m.clone(), p.clone());
+        async move {
+            run();
+            let job = panel.write().load();
+            execute(m, p, job, panel).await;
         }
     });
-    let state = panel.read().state.clone();
+    let now = panel.read().clone();
     rsx! {
-        TabArea {
-            title,
-            state,
-            on_retry: move |()| {
-                panel.write().retry();
-                *run.write() += 1;
-            },
-            on_action: move |i: usize| {
-                if panel.write().act(i) {
+        // A new screen is a new key, so its inputs are built again from its defaults (G8 Q5).
+        for shown in [now.shown] {
+            TabArea {
+                key: "{shown}",
+                title: title.clone(),
+                state: now.state.clone(),
+                more: now.more.clone(),
+                busy: now.busy.clone(),
+                notice: now.notice.clone(),
+                on_retry: move |()| {
+                    panel.write().retry();
                     *run.write() += 1;
+                },
+                on_action: move |i: usize| {
+                    if panel.write().act(i) {
+                        *run.write() += 1;
+                    }
+                },
+                on_run: {
+                    let (m, p) = (manager.clone(), plugin.clone());
+                    move |click: Run| {
+                        let job = panel.write().start(click);
+                        if let Some(job) = job {
+                            spawn(execute(m.clone(), p.clone(), job, panel));
+                        }
+                    }
+                },
+            }
+        }
+    }
+}
+
+const INPUT: &str =
+    "rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1.5 disabled:opacity-50";
+
+/// What the user has typed in the inputs of one button, and what is wrong with each.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Fields {
+    pub values: Vec<String>,
+    pub errors: Vec<Option<InputError>>,
+}
+
+impl Fields {
+    pub fn new(decls: &[InputDecl]) -> Self {
+        Self {
+            values: decls.iter().map(|d| d.default.clone()).collect(),
+            errors: vec![None; decls.len()],
+        }
+    }
+
+    /// The user changed input `i`. Text past the limit is cut (G8 item 33).
+    pub fn set(&mut self, i: usize, value: &str) {
+        if let Some(v) = self.values.get_mut(i) {
+            *v = plugin_tab::clip(value).to_owned();
+            self.errors[i] = None;
+        }
+    }
+
+    /// The button was pressed: the values to send, or `None` with each bad input marked.
+    pub fn submit(&mut self, decls: &[InputDecl]) -> Option<Vec<(String, String)>> {
+        let pairs = || decls.iter().zip(&self.values);
+        self.errors = pairs().map(|(d, v)| d.check(v).err()).collect();
+        (self.errors.iter().all(Option::is_none))
+            .then(|| pairs().map(|(d, v)| (d.name.clone(), v.clone())).collect())
+    }
+}
+
+fn error_text(e: InputError) -> &'static str {
+    t(match e {
+        InputError::Required => "plugintab.err.required",
+        InputError::BadDate => "plugintab.err.date",
+        InputError::NotAChoice => "plugintab.err.choice",
+    })
+}
+
+/// The inputs of one button with the button itself, drawn from `fields`. A `<form>`, so Enter
+/// in a one-line box or a date sends it and Enter in a text area is a new line (G8 item 34).
+#[component]
+fn FormView(
+    id: String,
+    label: String,
+    decls: Vec<InputDecl>,
+    fields: Fields,
+    disabled: bool,
+    running: bool,
+    on_edit: EventHandler<(usize, String)>,
+    on_pick: EventHandler<usize>,
+    on_submit: EventHandler<()>,
+) -> Element {
+    rsx! {
+        form {
+            class: "flex flex-col items-start gap-2 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] p-3",
+            "aria-label": label.clone(),
+            "data-role": "plugin-tab-form",
+            onsubmit: move |e| {
+                e.prevent_default();
+                on_submit.call(());
+            },
+            for (i, d) in decls.iter().enumerate() {
+                {
+                    let value = fields.values.get(i).cloned().unwrap_or_default();
+                    let error = fields.errors.get(i).copied().flatten();
+                    let bad = error.map(|_| "true");
+                    let box_id = format!("{id}-{i}");
+                    let name = if d.required { format!("{} *", d.label) } else { d.label.clone() };
+                    rsx! {
+                        div { key: "{i}", class: "flex w-full max-w-xl flex-col gap-1",
+                            label { class: "text-sm", r#for: box_id.clone(), {name} }
+                            match &d.kind {
+                                InputKind::Text => rsx! {
+                                    input { id: box_id.clone(), name: d.name.clone(), class: INPUT, r#type: "text", value, disabled,
+                                        "aria-invalid": bad,
+                                        oninput: move |e| on_edit.call((i, e.value())) }
+                                },
+                                InputKind::Date => rsx! {
+                                    input { id: box_id.clone(), name: d.name.clone(), class: INPUT, r#type: "date", value, disabled,
+                                        "aria-invalid": bad,
+                                        oninput: move |e| on_edit.call((i, e.value())) }
+                                },
+                                InputKind::Multiline => rsx! {
+                                    textarea { id: box_id.clone(), name: d.name.clone(), class: INPUT, rows: "3", value, disabled,
+                                        "aria-invalid": bad,
+                                        oninput: move |e| on_edit.call((i, e.value())) }
+                                },
+                                InputKind::Choice(all) => rsx! {
+                                    select { id: box_id.clone(), name: d.name.clone(), class: INPUT, disabled, "aria-invalid": bad,
+                                        onchange: move |e| on_edit.call((i, e.value())),
+                                        if all.is_empty() {
+                                            option { value: "", {t("plugintab.nochoice")} }
+                                        } else if d.default.is_empty() {
+                                            option { value: "", selected: value.is_empty(), {t("plugintab.none")} }
+                                        }
+                                        for c in all.iter() {
+                                            option { value: c.value.clone(), selected: c.value == value, {c.label.as_str()} }
+                                        }
+                                    }
+                                },
+                                InputKind::File => rsx! {
+                                    div { class: "flex flex-wrap items-center gap-2",
+                                        button { id: box_id.clone(), name: d.name.clone(), class: BTN, r#type: "button", disabled,
+                                            "aria-label": format!("{}: {}", t("plugintab.pick"), d.label),
+                                            "aria-invalid": bad,
+                                            "data-role": "plugin-tab-pick",
+                                            onclick: move |_| on_pick.call(i),
+                                            {t("plugintab.pick")}
+                                        }
+                                        span { class: "break-all text-sm text-[var(--text-muted)]", "data-role": "plugin-tab-file",
+                                            if value.is_empty() {
+                                                {t("plugintab.nofile")}
+                                            } else {
+                                                {Path::new(&value).file_name().map_or(value.clone(), |n| n.to_string_lossy().into_owned())}
+                                            }
+                                        }
+                                        if !value.is_empty() {
+                                            button { class: BTN, r#type: "button", disabled,
+                                                "aria-label": format!("{}: {}", t("plugintab.clear"), d.label),
+                                                "data-role": "plugin-tab-clear",
+                                                onclick: move |_| on_edit.call((i, String::new())),
+                                                {t("plugintab.clear")}
+                                            }
+                                        }
+                                    }
+                                },
+                            }
+                            if let Some(e) = error {
+                                p { class: "text-xs text-[var(--err)]", role: "alert", "data-role": "plugin-tab-input-error",
+                                    {error_text(e)}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            button { class: BTN, r#type: "submit", disabled, "aria-busy": running.then_some("true"), "data-role": "plugin-tab-action",
+                {label.as_str()}
+                if running {
+                    " (" {t("plugintab.running")} ")"
+                }
+            }
+        }
+    }
+}
+
+/// One button with inputs: keeps what is typed until a new screen replaces this one.
+#[component]
+fn Form(
+    section: Option<usize>,
+    index: usize,
+    label: String,
+    decls: Vec<InputDecl>,
+    disabled: bool,
+    running: bool,
+    on_run: EventHandler<Run>,
+) -> Element {
+    let mut fields = use_signal(|| Fields::new(&decls));
+    let id = format!(
+        "pt{}-{index}",
+        section.map_or(String::new(), |s| format!("-{s}"))
+    );
+    let sent = decls.clone();
+    rsx! {
+        FormView {
+            id,
+            label,
+            decls,
+            fields: fields(),
+            disabled,
+            running,
+            on_edit: move |(i, v): (usize, String)| fields.write().set(i, &v),
+            on_pick: move |i: usize| {
+                if let Some(path) = crate::dialogs::pick_path(PathKind::File) {
+                    fields.write().set(i, &path.to_string_lossy());
+                }
+            },
+            on_submit: move |()| {
+                let values = fields.write().submit(&sent);
+                if let Some(values) = values {
+                    on_run.call(Run { section, target: Target::Action(index), values });
                 }
             },
         }
@@ -182,6 +528,13 @@ pub fn TabArea(
     state: State,
     on_retry: EventHandler<()>,
     on_action: EventHandler<usize>,
+    /// What G8 adds to the screen in `state`.
+    #[props(default)]
+    more: More,
+    #[props(default)] busy: Option<Run>,
+    #[props(default)] notice: Option<String>,
+    /// With it, a button sends its inputs here; without it, a button calls `on_action`.
+    on_run: Option<EventHandler<Run>>,
 ) -> Element {
     rsx! {
         section {
@@ -210,14 +563,38 @@ pub fn TabArea(
                         }
                     }
                 },
-                State::Ready(view) => rsx! { Body { view, on_action } },
+                State::Ready(view) => rsx! {
+                    if let Some(why) = notice {
+                        p {
+                            class: "break-words rounded-lg border border-[var(--err)] bg-[var(--surface)] p-3",
+                            role: "alert",
+                            "data-role": "plugin-tab-notice",
+                            {t("plugintab.error")} " " {why}
+                        }
+                    }
+                    Body { view, on_action, more, busy, on_run }
+                },
             }
         }
     }
 }
 
 #[component]
-fn Body(view: TabView, on_action: EventHandler<usize>) -> Element {
+fn Body(
+    view: TabView,
+    on_action: EventHandler<usize>,
+    more: More,
+    busy: Option<Run>,
+    on_run: Option<EventHandler<Run>>,
+) -> Element {
+    let inputs = |i: usize| more.inputs.get(i).map_or(&[][..], Vec::as_slice);
+    // The buttons without inputs share one row; each button with inputs is a group of its own.
+    let plain = (0..view.actions.len()).filter(|i| on_run.is_none() || inputs(*i).is_empty());
+    let plain: Vec<usize> = plain.collect();
+    let disabled = busy.is_some();
+    let running = |i: usize| {
+        (busy.as_ref()).is_some_and(|b| b.section.is_none() && b.target == Target::Action(i))
+    };
     rsx! {
         match &view.body {
             TabBody::Table { columns, rows } => rsx! {
@@ -278,20 +655,42 @@ fn Body(view: TabView, on_action: EventHandler<usize>) -> Element {
                 {t("plugintab.truncated")}
             }
         }
-        if !view.actions.is_empty() {
+        if let Some(on_run) = on_run {
+            for (i, a) in view.actions.iter().enumerate().filter(|(i, _)| !plain.contains(i)) {
+                Form {
+                    key: "{i}",
+                    section: None,
+                    index: i,
+                    label: a.label.clone(),
+                    decls: inputs(i).to_vec(),
+                    disabled,
+                    running: running(i),
+                    on_run,
+                }
+            }
+        }
+        if !plain.is_empty() {
             div {
                 class: "flex flex-wrap gap-2",
                 role: "group",
                 "aria-label": t("plugintab.actions"),
                 "data-role": "plugin-tab-actions",
-                for (i, a) in view.actions.iter().enumerate() {
+                for i in plain.iter().copied() {
                     button {
                         key: "{i}",
                         class: BTN,
                         r#type: "button",
+                        disabled,
+                        "aria-busy": running(i).then_some("true"),
                         "data-role": "plugin-tab-action",
-                        onclick: move |_| on_action.call(i),
-                        {a.label.as_str()}
+                        onclick: move |_| match on_run {
+                            Some(run) => run.call(Run { section: None, target: Target::Action(i), values: vec![] }),
+                            None => on_action.call(i),
+                        },
+                        {view.actions[i].label.as_str()}
+                        if running(i) {
+                            " (" {t("plugintab.running")} ")"
+                        }
                     }
                 }
             }
@@ -522,5 +921,400 @@ mod tests {
         assert_eq!(nav_items(&m).len(), 1);
         assert!(target(&m, "b-plugin", "don").is_none());
         assert_eq!(target(&m, "a-plugin", "a").unwrap().1, cmd(&["p"]));
+    }
+}
+
+/// G8 B3, TB-23 to TB-29 and TB-31 (docs/specs/G8-tab-plugin-nhap-va-hien-thi/tests.md).
+#[cfg(test)]
+mod g8_tests {
+    use super::*;
+    use ahw_core::plugin_tab::{Choice, InputDecl, InputError, InputKind, More, Screen};
+    use serde_json::json;
+    use std::time::Duration;
+
+    fn cmd(args: &[&str]) -> Vec<String> {
+        args.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    fn decl(name: &str, kind: InputKind, default: &str, required: bool) -> InputDecl {
+        InputDecl {
+            name: name.into(),
+            label: format!("Ô {name}"),
+            kind,
+            default: default.into(),
+            required,
+        }
+    }
+
+    fn choice(values: &[&str]) -> InputKind {
+        InputKind::Choice(
+            values
+                .iter()
+                .map(|v| Choice {
+                    value: (*v).into(),
+                    label: format!("Chọn {v}"),
+                })
+                .collect(),
+        )
+    }
+
+    fn action(label: &str, arg: &str) -> Action {
+        Action {
+            label: label.into(),
+            command: cmd(&["p", arg]),
+        }
+    }
+
+    /// Two buttons with two inputs each, and one button with none.
+    fn screen(text: &str, default: &str) -> Screen {
+        Screen {
+            view: TabView {
+                body: TabBody::Text(text.into()),
+                actions: vec![
+                    action("Gửi", "gui"),
+                    action("Tìm", "tim"),
+                    action("Làm mới", "moi"),
+                ],
+                truncated: false,
+            },
+            more: More {
+                inputs: vec![
+                    vec![
+                        decl("noi_dung", InputKind::Multiline, default, true),
+                        decl("tag", choice(&["u1", "u2"]), "", false),
+                    ],
+                    vec![
+                        decl("tu", InputKind::Text, "", false),
+                        decl("ngay", InputKind::Date, "", false),
+                    ],
+                    vec![],
+                ],
+                timeouts: vec![Some(Duration::from_secs(120)), None, None],
+                ..More::default()
+            },
+        }
+    }
+
+    #[derive(Props, Clone, PartialEq)]
+    struct RootProps {
+        state: State,
+        more: More,
+        busy: Option<Run>,
+        notice: Option<String>,
+    }
+
+    #[allow(non_snake_case)]
+    fn Root(p: RootProps) -> Element {
+        rsx! {
+            TabArea {
+                title: "Đơn hàng",
+                state: p.state,
+                more: p.more,
+                busy: p.busy,
+                notice: p.notice,
+                on_retry: |()| {},
+                on_action: |_| {},
+                on_run: |_| {},
+            }
+        }
+    }
+
+    fn html_of(panel: &Panel) -> String {
+        let mut dom = VirtualDom::new_with_props(
+            Root,
+            RootProps {
+                state: panel.state.clone(),
+                more: panel.more.clone(),
+                busy: panel.busy.clone(),
+                notice: panel.notice.clone(),
+            },
+        );
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    /// A panel whose own command has printed `screen`.
+    fn ready(screen: Screen) -> Panel {
+        let mut panel = Panel::new(PathBuf::from("dir"), cmd(&["p"]));
+        let job = panel.load();
+        panel.finish(job.at, Ok(screen));
+        panel
+    }
+
+    fn forms(html: &str) -> Vec<&str> {
+        html.split("<form")
+            .skip(1)
+            .map(|s| &s[..s.find("</form>").expect("a form is closed")])
+            .collect()
+    }
+
+    #[derive(Props, Clone, PartialEq)]
+    struct FormProps {
+        decls: Vec<InputDecl>,
+        fields: Fields,
+    }
+
+    #[allow(non_snake_case)]
+    fn FormRoot(p: FormProps) -> Element {
+        rsx! {
+            FormView {
+                id: "f",
+                label: "Gửi",
+                decls: p.decls,
+                fields: p.fields,
+                disabled: false,
+                running: false,
+                on_edit: |_| {},
+                on_pick: |_| {},
+                on_submit: |()| {},
+            }
+        }
+    }
+
+    fn form_html(decls: &[InputDecl], fields: &Fields) -> String {
+        let props = FormProps {
+            decls: decls.to_vec(),
+            fields: fields.clone(),
+        };
+        let mut dom = VirtualDom::new_with_props(FormRoot, props);
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    /// The opening tags of every `<button` of `html`.
+    fn buttons(html: &str) -> Vec<&str> {
+        html.split("<button")
+            .skip(1)
+            .map(|s| &s[..s.find('>').unwrap()])
+            .collect()
+    }
+
+    fn run(index: usize, values: &[(&str, &str)]) -> Run {
+        Run {
+            section: None,
+            target: Target::Action(index),
+            values: values
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn tb_23_each_button_with_inputs_is_a_group_of_its_own_shown_at_once() {
+        let h = html_of(&ready(screen("một", "")));
+        let forms = forms(&h);
+        assert_eq!(forms.len(), 2, "{h}");
+        assert!(forms[0].contains("name=\"noi_dung\"") && forms[0].contains("name=\"tag\""));
+        assert!(forms[0].contains("Gửi") && !forms[0].contains("name=\"tu\""));
+        assert!(forms[1].contains("name=\"tu\"") && forms[1].contains("name=\"ngay\""));
+        assert!(forms[1].contains("Tìm") && !forms[1].contains("name=\"tag\""));
+        assert!(!h.contains("role=\"dialog\""), "{h}");
+        // The button without inputs stays in the row of buttons.
+        let row = &h[h
+            .find("data-role=\"plugin-tab-actions\"")
+            .expect("a row of buttons")..];
+        let row = &row[..row.find("</div>").unwrap()];
+        assert!(row.contains("Làm mới") && !row.contains("Gửi"), "{row}");
+    }
+
+    #[test]
+    fn tb_24_the_five_kinds_of_input_and_their_defaults() {
+        let decls = vec![
+            decl("chu", InputKind::Text, "abc", false),
+            decl("dai", InputKind::Multiline, "dòng một", false),
+            decl("chon", choice(&["u1"]), "", false),
+            decl("san", choice(&["u1", "u2"]), "u2", false),
+            decl("rong", choice(&[]), "", false),
+            decl("ngay", InputKind::Date, "2026-12-16", false),
+            decl("tep", InputKind::File, "", false),
+        ];
+        let mut fields = Fields::new(&decls);
+        let h = form_html(&decls, &fields);
+        let part = |name: &str| {
+            let at = h.find(&format!("name=\"{name}\"")).expect(name);
+            let start = h[..at].rfind('<').unwrap();
+            let end = at + h[at..].find("<label").unwrap_or(h.len() - at);
+            &h[start..end]
+        };
+        assert!(part("chu").starts_with("<input") && part("chu").contains("type=\"text\""));
+        assert!(part("chu").contains("value=\"abc\""), "{h}");
+        assert!(part("dai").starts_with("<textarea") && part("dai").contains("dòng một"));
+        assert!(part("chon").starts_with("<select") && part("chon").contains("Chưa chọn"));
+        assert!(part("chon").contains("Chọn u1"));
+        assert!(!part("san").contains("Chưa chọn"), "{h}");
+        assert!(part("rong").contains("Chưa có lựa chọn"), "{h}");
+        assert!(part("ngay").contains("type=\"date\"") && part("ngay").contains("2026-12-16"));
+        // A file: a button to pick, the name picked, and a button to clear it.
+        assert!(h.contains("data-role=\"plugin-tab-pick\"") && h.contains("Chưa chọn tệp"));
+        assert!(!h.contains("data-role=\"plugin-tab-clear\""), "{h}");
+        fields.set(6, "C:/don/ban-ve.dxf");
+        let h = form_html(&decls, &fields);
+        assert!(h.contains("ban-ve.dxf") && h.contains("data-role=\"plugin-tab-clear\""));
+    }
+
+    #[test]
+    fn tb_25_a_button_sends_the_inputs_of_its_own_group_only() {
+        let screen = screen("một", "");
+        let mut panel = ready(screen.clone());
+        let mut first = Fields::new(&screen.more.inputs[0]);
+        let mut second = Fields::new(&screen.more.inputs[1]);
+        first.set(0, "xin chào");
+        second.set(0, "AB-7");
+        let values = first.submit(&screen.more.inputs[0]).expect("valid");
+        assert_eq!(
+            values,
+            vec![
+                ("noi_dung".to_owned(), "xin chào".to_owned()),
+                ("tag".to_owned(), String::new())
+            ]
+        );
+        let job = panel
+            .start(Run {
+                section: None,
+                target: Target::Action(0),
+                values,
+            })
+            .expect("it runs");
+        assert_eq!(job.command, cmd(&["p", "gui"]));
+        assert_eq!(
+            job.stdin,
+            json!({"inputs": {"noi_dung": "xin chào", "tag": ""}})
+        );
+        // Enter sends a group through its form: a one-line box and a date are inputs of the
+        // form, whose button submits it; a text area takes Enter as a new line.
+        let h = html_of(&panel);
+        let forms = forms(&h);
+        assert!(forms[1].contains("<input") && forms[1].contains("type=\"submit\""));
+        assert!(forms[1].matches("<input").count() == 2 && !forms[1].contains("<textarea"));
+        assert!(forms[0].contains("<textarea"), "{h}");
+    }
+
+    #[test]
+    fn tb_26_a_bad_value_is_marked_at_its_input_and_nothing_runs() {
+        let decls = vec![
+            decl("noi_dung", InputKind::Multiline, "", true),
+            decl("ngay", InputKind::Date, "", false),
+        ];
+        let mut fields = Fields::new(&decls);
+        fields.set(1, "2026-13-40");
+        assert_eq!(fields.submit(&decls), None);
+        assert_eq!(
+            fields.errors,
+            vec![Some(InputError::Required), Some(InputError::BadDate)]
+        );
+        let h = form_html(&decls, &fields);
+        assert_eq!(h.matches("aria-invalid=\"true\"").count(), 2, "{h}");
+        assert_eq!(h.matches("role=\"alert\"").count(), 2, "{h}");
+        fields.set(0, "đã nhận");
+        fields.set(1, "2026-12-16");
+        assert!(fields.submit(&decls).is_some());
+        let h = form_html(&decls, &fields);
+        assert!(
+            !h.contains("aria-invalid") && !h.contains("role=\"alert\""),
+            "{h}"
+        );
+    }
+
+    #[test]
+    fn tb_27_while_a_button_runs_every_button_is_off_and_the_screen_stays() {
+        let mut panel = ready(screen("một", "nháp"));
+        let job = panel.start(run(0, &[("noi_dung", "nháp")])).expect("runs");
+        assert!(matches!(panel.state, State::Ready(_)));
+        assert!(panel.start(run(2, &[])).is_none(), "one command at a time");
+        let h = html_of(&panel);
+        assert!(h.contains("một") && h.contains("nháp"), "{h}");
+        assert_eq!(h.matches("đang chạy").count(), 1, "{h}");
+        let all = buttons(&h);
+        assert_eq!(all.len(), 3, "{h}");
+        assert!(all.iter().all(|b| b.contains(" disabled=")), "{all:?}");
+        panel.finish(job.at, Ok(screen("hai", "")));
+        let h = html_of(&panel);
+        assert!(buttons(&h).iter().all(|b| !b.contains(" disabled=")), "{h}");
+        assert!(!h.contains("đang chạy"), "{h}");
+    }
+
+    #[test]
+    fn tb_28_a_failed_button_keeps_the_screen_and_says_why() {
+        let mut panel = ready(screen("một", ""));
+        let before = panel.state.clone();
+        let job = panel.start(run(2, &[])).expect("runs");
+        panel.finish(job.at, Err("exited with code 3: hỏng".into()));
+        assert_eq!(panel.state, before);
+        assert!(
+            panel
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("code 3"))
+        );
+        let h = html_of(&panel);
+        let notice = h.find("data-role=\"plugin-tab-notice\"").expect("a notice");
+        assert!(
+            h[..notice].rfind("role=\"alert\"").is_some() || h[notice..].contains("role=\"alert\"")
+        );
+        assert!(
+            notice < h.find("một").unwrap(),
+            "the notice is above the screen"
+        );
+        assert!(h.contains("hỏng") && !h.contains("plugin-tab-retry"), "{h}");
+        // The next command that works clears it.
+        let job = panel.start(run(2, &[])).expect("runs");
+        panel.finish(job.at, Ok(screen("hai", "")));
+        assert_eq!(panel.notice, None);
+        // The tab's own command failing is the whole-area error, as before.
+        let mut panel = Panel::new(PathBuf::from("dir"), cmd(&["p"]));
+        let job = panel.load();
+        panel.finish(job.at, Err("exited with code 3".into()));
+        assert!(matches!(&panel.state, State::Failed(m) if m.contains("code 3")));
+        assert!(html_of(&panel).contains("plugin-tab-retry"));
+    }
+
+    #[test]
+    fn tb_29_the_time_limit_the_stdin_and_the_new_screen() {
+        let mut panel = Panel::new(PathBuf::from("dir"), cmd(&["p"]));
+        let own = panel.load();
+        assert_eq!((own.timeout, &own.stdin), (plugin_tab::TIMEOUT, &json!({})));
+        assert_eq!(own.command, cmd(&["p"]));
+        panel.finish(own.at, Ok(screen("một", "")));
+        let job = panel.start(run(0, &[("noi_dung", "a")])).expect("runs");
+        assert_eq!(job.timeout, Duration::from_secs(120));
+        assert_eq!(job.dir, PathBuf::from("dir"));
+        panel.finish(job.at, Err("x".into()));
+        let job = panel
+            .start(run(1, &[("tu", "b"), ("ngay", "")]))
+            .expect("runs");
+        assert_eq!(job.timeout, plugin_tab::TIMEOUT);
+        assert_eq!(job.stdin, json!({"inputs": {"tu": "b", "ngay": ""}}));
+        panel.finish(job.at, Err("x".into()));
+        // A button without inputs sends an empty object.
+        let job = panel.start(run(2, &[])).expect("runs");
+        assert_eq!(
+            (job.command.clone(), &job.stdin),
+            (cmd(&["p", "moi"]), &json!({}))
+        );
+        // The new screen replaces the old one, and its inputs start from its own defaults.
+        let shown = panel.shown;
+        let new = screen("hai", "mẫu mới");
+        panel.finish(job.at, Ok(new.clone()));
+        assert_eq!(panel.state, State::Ready(new.view));
+        assert_eq!(panel.more, new.more);
+        assert_ne!(panel.shown, shown, "the inputs are built again");
+        assert_eq!(Fields::new(&panel.more.inputs[0]).values[0], "mẫu mới");
+        assert!(panel.start(run(9, &[])).is_none(), "no such button");
+    }
+
+    #[test]
+    fn tb_31_a_run_that_ends_after_a_newer_one_began_is_dropped() {
+        let mut panel = Panel::new(PathBuf::from("dir"), cmd(&["p"]));
+        let old = panel.load();
+        panel.retry();
+        let new = panel.load();
+        let before = panel.clone();
+        panel.finish(old.at, Ok(screen("cũ", "")));
+        assert_eq!(panel, before);
+        panel.finish(old.at, Err("cũ".into()));
+        assert_eq!(panel, before);
+        panel.finish(new.at, Ok(screen("mới", "")));
+        assert!(matches!(&panel.state, State::Ready(v) if v.body == TabBody::Text("mới".into())));
     }
 }
