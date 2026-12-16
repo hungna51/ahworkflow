@@ -2,7 +2,7 @@
 //! description, type and code, and is resized by dragging its left edge. Its
 //! status tab is [`crate::status`] (V28).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ahw_core::context::Context;
 use ahw_core::model::Block;
@@ -162,7 +162,11 @@ pub fn Inspector(
                                 if let Some(plugin) = off {
                                     PluginOff { key: "{b.id}", plugin }
                                 }
-                                {config_form(ctx.as_ref(), &b, on_config)}
+                                if b.kind == "run_workflow" {
+                                    {call_form(&dir, &b, on_config)}
+                                } else {
+                                    {config_form(ctx.as_ref(), &b, on_config)}
+                                }
                             }
                         }
                     },
@@ -220,6 +224,19 @@ fn PluginOff(plugin: String) -> Element {
 }
 
 /// The config form of `b`, from its registered type; nothing for a block with no config.
+/// The panel of a `run_workflow` module: its own boxes in place of the plain config form.
+fn call_form(dir: &Path, b: &Block, on_config: EventHandler<(String, Value)>) -> Element {
+    let id = b.id.clone();
+    rsx! {
+        crate::call_panel::CallPanel {
+            key: "{b.id}",
+            dir: dir.to_owned(),
+            config: b.config.clone(),
+            on_config: move |config| on_config.call((id.clone(), config)),
+        }
+    }
+}
+
 fn config_form(
     ctx: Option<&Context>,
     b: &Block,

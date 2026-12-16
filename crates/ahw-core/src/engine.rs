@@ -24,7 +24,7 @@ use crate::store::{EngineLock, Queue, StoreError, copy_into, write_atomic};
 use crate::types::PortTypes;
 use tokio::task::JoinSet;
 
-pub(crate) mod calling;
+pub mod calling;
 mod listening;
 mod parking;
 mod sourcing;
