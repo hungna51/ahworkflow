@@ -373,6 +373,7 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("models.input_text", "Chữ"),
     ("models.input_image", "Ảnh"),
     ("models.reasoning_levels", "Mức độ suy luận"),
+    ("models.reasoning_default", "Mức mặc định"),
     ("models.reasoning_help", "Giải thích về mức độ suy luận"),
     (
         "models.reasoning_tip",

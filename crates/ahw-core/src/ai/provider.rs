@@ -215,16 +215,30 @@ impl OpenAi {
         }));
         let mut body = json!({ "model": self.model_id, "messages": messages });
         if let Some(max_out) = self.options.max_output_tokens {
-            body["max_tokens"] = json!(max_out);
+            let key = if uses_max_completion_tokens(&self.model_id) {
+                "max_completion_tokens"
+            } else {
+                "max_tokens"
+            };
+            body[key] = json!(max_out);
         }
         if self.options.reasoning_enabled
-            && let Some(first) = self
+            && let Some(selected) = self
+                .options
+                .reasoning_effort
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            let mapped = self
                 .options
                 .reasoning_levels
                 .iter()
-                .find(|l| !l.api_value.trim().is_empty())
-        {
-            body["reasoning_effort"] = json!(first.api_value.trim());
+                .find(|l| l.level == selected)
+                .map(|l| l.api_value.trim())
+                .filter(|v| !v.is_empty())
+                .unwrap_or(selected);
+            body["reasoning_effort"] = json!(mapped);
         }
         if !req.tools.is_empty() {
             body["tools"] = req
@@ -556,58 +570,47 @@ impl Cli {
     fn build_invocation(&self, prompt_text: String) -> (Vec<String>, String) {
         let (program, raw_args) = self.command.split_first().expect("checked non-empty");
         let family = known_cli_family(program);
-        let mut args: Vec<String> = raw_args.to_vec();
+        let program_stem = Path::new(program)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        let mut args: Vec<String> = Vec::with_capacity(raw_args.len() + 2);
+        let mut skip_flag = false;
+        // Strip legacy `{prompt}` argv placeholders (and `-p` paired only with it) so prompts use stdin.
+        for a in raw_args {
+            if a.contains("{prompt}") {
+                if args
+                    .last()
+                    .is_some_and(|prev| prev == "-p" || prev == "--prompt")
+                {
+                    args.pop();
+                }
+                skip_flag = true;
+                continue;
+            }
+            args.push(a.clone());
+        }
+        let _ = skip_flag;
 
-        if family.is_some()
-            && !self.model_id.is_empty()
+        let valid_cli_model_id = !self.model_id.is_empty()
             && self.model_id != "default"
+            && !self.model_id.contains(char::is_whitespace)
+            && !self.model_id.eq_ignore_ascii_case(program_stem)
+            && !args.iter().any(|a| a == &self.model_id);
+        if family.is_some()
+            && valid_cli_model_id
             && !args
                 .iter()
                 .any(|a| a == "--model" || a.starts_with("--model=") || a == "-m")
         {
             let pos = args
                 .iter()
-                .position(|a| {
-                    a == "-"
-                        || a == "-p"
-                        || a == "--print"
-                        || a == "--prompt"
-                        || a.contains("{prompt}")
-                })
+                .position(|a| a == "-" || a == "-p" || a == "--print" || a == "--prompt")
                 .unwrap_or(args.len());
             args.splice(pos..pos, ["--model".to_owned(), self.model_id.clone()]);
         }
 
-        let mut used_arg_prompt = false;
-        for arg in &mut args {
-            if arg.contains("{prompt}") {
-                *arg = arg.replace("{prompt}", &prompt_text);
-                used_arg_prompt = true;
-            }
-        }
-        if !used_arg_prompt
-            && family == Some("agy")
-            && !args.iter().any(|a| {
-                a == "-p"
-                    || a.starts_with("-p=")
-                    || a == "--print"
-                    || a.starts_with("--print=")
-                    || a == "--prompt"
-                    || a.starts_with("--prompt=")
-                    || a == "--input-format"
-            })
-        {
-            args.push("-p".to_owned());
-            args.push(prompt_text.clone());
-            used_arg_prompt = true;
-        }
-
-        let stdin = if used_arg_prompt {
-            String::new()
-        } else {
-            prompt_text
-        };
-        (args, stdin)
+        (args, prompt_text)
     }
 }
 
@@ -755,6 +758,16 @@ fn split_command(line: &str) -> Vec<String> {
     out
 }
 
+/// Reasoning models (o1/o3/o4/gpt-5) require `max_completion_tokens` instead of `max_tokens`.
+fn uses_max_completion_tokens(model_id: &str) -> bool {
+    let lower = model_id.trim().to_ascii_lowercase();
+    let bare = lower.rsplit('/').next().unwrap_or(&lower);
+    bare.starts_with("o1")
+        || bare.starts_with("o3")
+        || bare.starts_with("o4")
+        || bare.starts_with("gpt-5")
+}
+
 /// POST `body`, waiting on 429 `Retry-After` (or configured `policy`) inside the same
 /// attempt; returns the 2xx body.
 fn send_with_policy(
@@ -797,6 +810,7 @@ fn send_with_policy(
                     std::thread::sleep(retry_backoff);
                 }
                 _ if policy == RetryPolicy::AllErrors
+                    && !matches!(status, 400 | 401 | 403 | 404 | 422)
                     && attempt < 3
                     && Instant::now() + retry_backoff < deadline =>
                 {
@@ -1124,7 +1138,7 @@ mod tests {
             name: "A".into(),
             kind: ModelKind::Cli,
             model_id: "gemini-4-hydrogen-high".into(),
-            endpoint: "agy --output-format json -p {prompt}".into(),
+            endpoint: "agy --output-format json".into(),
             key_env: String::new(),
             price_in: 0.0,
             price_out: 0.0,
@@ -1139,12 +1153,33 @@ mod tests {
                 "--output-format",
                 "json",
                 "--model",
-                "gemini-4-hydrogen-high",
-                "-p",
-                "hi"
+                "gemini-4-hydrogen-high"
             ]
         );
-        assert!(stdin.is_empty());
+        assert_eq!(stdin, "hi");
+
+        // Legacy `{prompt}` placeholder is stripped from argv so prompts always flow through stdin.
+        def.endpoint = "agy --output-format json -p {prompt}".into();
+        let cli = Cli::from_def(&def, Path::new(".")).unwrap();
+        let (args, stdin) = cli.build_invocation("secret prompt".into());
+        assert_eq!(
+            args,
+            [
+                "--output-format",
+                "json",
+                "--model",
+                "gemini-4-hydrogen-high"
+            ]
+        );
+        assert_eq!(stdin, "secret prompt");
+
+        // Old descriptive model_id like `"claude -p"` must not inject `--model`.
+        def.endpoint = "claude -p".into();
+        def.model_id = "claude -p".into();
+        let cli = Cli::from_def(&def, Path::new(".")).unwrap();
+        let (args, stdin) = cli.build_invocation("hi".into());
+        assert_eq!(args, ["-p"]);
+        assert_eq!(stdin, "hi");
 
         def.endpoint = "codex exec --skip-git-repo-check --json -".into();
         def.model_id = "gpt-5.4".into();
@@ -1170,6 +1205,104 @@ mod tests {
         let (args, stdin) = cli.build_invocation("hi".into());
         assert_eq!(args, ["cli", "plain"]);
         assert_eq!(stdin, "hi");
+    }
+
+    #[test]
+    fn openai_body_handles_reasoning_models_and_effort_mapping() {
+        let mut opts = ModelOptions {
+            max_output_tokens: Some(4096),
+            reasoning_enabled: true,
+            ..ModelOptions::default()
+        };
+        let req = Request {
+            system: String::new(),
+            messages: vec![Message::User("hi".into())],
+            tools: Vec::new(),
+            timeout: Duration::from_secs(5),
+        };
+        let mut def = ModelDef {
+            id: "o".into(),
+            name: "O".into(),
+            kind: ModelKind::OpenAi,
+            model_id: "gpt-4o".into(),
+            endpoint: "https://api.openai.com/v1".into(),
+            key_env: String::new(),
+            price_in: 0.0,
+            price_out: 0.0,
+            context_tokens: 128_000,
+            max_parallel: 1,
+        };
+        let p = OpenAi::with_key(&def, None).with_options(opts.clone());
+        let b = p.body(&req);
+        assert_eq!(b["max_tokens"], 4096);
+        assert!(b.get("max_completion_tokens").is_none());
+        // With no active effort selected, row 0 ("low") is not sent blindly.
+        assert!(b.get("reasoning_effort").is_none());
+
+        opts.reasoning_effort = Some("high".into());
+        def.model_id = "o3-mini".into();
+        let p_o3 = OpenAi::with_key(&def, None).with_options(opts);
+        let b2 = p_o3.body(&req);
+        assert_eq!(b2["max_completion_tokens"], 4096);
+        assert!(b2.get("max_tokens").is_none());
+        assert_eq!(b2["reasoning_effort"], "high");
+    }
+
+    #[test]
+    fn send_with_policy_does_not_retry_400_or_401_under_all_errors() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        for status in [400u16, 401u16] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let hits = std::sync::Arc::new(AtomicUsize::new(0));
+            let hits_srv = hits.clone();
+            std::thread::spawn(move || {
+                for stream in listener.incoming().take(2) {
+                    let Ok(mut s) = stream else { break };
+                    hits_srv.fetch_add(1, Ordering::Relaxed);
+                    let mut len = 0usize;
+                    {
+                        let mut reader = BufReader::new(&s);
+                        let mut line = String::new();
+                        while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                            let trimmed = line.trim_end();
+                            if trimmed.is_empty() {
+                                break;
+                            }
+                            if let Some((k, v)) = trimmed.split_once(':')
+                                && k.trim().eq_ignore_ascii_case("content-length")
+                            {
+                                len = v.trim().parse().unwrap_or(0);
+                            }
+                            line.clear();
+                        }
+                        let mut body = vec![0u8; len];
+                        let _ = reader.read_exact(&mut body);
+                    }
+                    let resp = format!(
+                        "HTTP/1.1 {status} Err\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfail"
+                    );
+                    let _ = s.write_all(resp.as_bytes());
+                    let _ = s.flush();
+                }
+            });
+            let url = format!("http://{addr}/v1/chat/completions");
+            let err = send_with_policy(
+                &url,
+                &[],
+                &json!({"model":"x"}),
+                Duration::from_secs(5),
+                RetryPolicy::AllErrors,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err, ProviderError::Status { status: s, .. } if s == status),
+                "got {err:?} for status {status}"
+            );
+            assert_eq!(hits.load(Ordering::Relaxed), 1);
+        }
     }
 
     #[test]

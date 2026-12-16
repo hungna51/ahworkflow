@@ -304,6 +304,16 @@ pub fn SettingsView(
             ctx,
         )
     });
+    let mut cli_scan_started = use_signal(|| false);
+    if !*cli_scan_started.read() {
+        cli_scan_started.set(true);
+        let job = models.read().scan_job();
+        spawn(async move {
+            if let Ok(clis) = tokio::task::spawn_blocking(move || job.run()).await {
+                models.write().finish_scan(clis);
+            }
+        });
+    }
     let changer = store.clone();
     rsx! {
         SettingsFrame {
@@ -323,12 +333,15 @@ pub fn SettingsView(
                 ModelAction::Test(id) => {
                     let job = models.read().test_job(&id);
                     if let Some(job) = job {
-                        models.write().view.testing = Some(id);
+                        let id = job.id.clone();
+                        models.write().view.testing = Some(id.clone());
                         spawn(async move {
-                            let done = tokio::task::spawn_blocking(move || (job.id.clone(), job.run())).await;
-                            if let Ok((id, result)) = done {
-                                models.write().finish_test(&id, result);
-                            }
+                            let done = tokio::task::spawn_blocking(move || job.run()).await;
+                            let result = match done {
+                                Ok(r) => r,
+                                Err(e) => ahw_core::ai::models::ConnectResult::Failed(format!("task failed: {e}")),
+                            };
+                            models.write().finish_test(&id, result);
                         });
                     }
                 }
@@ -339,11 +352,21 @@ pub fn SettingsView(
                         models.write().view.error = None;
                         spawn(async move {
                             let done = tokio::task::spawn_blocking(move || job.run()).await;
-                            if let Ok(result) = done {
-                                models.write().finish_fetch(result);
-                            }
+                            let result = match done {
+                                Ok(r) => r,
+                                Err(e) => Err(format!("task failed: {e}")),
+                            };
+                            models.write().finish_fetch(result);
                         });
                     }
+                }
+                ModelAction::ScanLocalClis => {
+                    let job = models.read().scan_job();
+                    spawn(async move {
+                        if let Ok(clis) = tokio::task::spawn_blocking(move || job.run()).await {
+                            models.write().finish_scan(clis);
+                        }
+                    });
                 }
                 // A shown key covers itself again; `tick` ignores a timer a newer reveal outlived.
                 ModelAction::ConfirmReveal => {
@@ -359,6 +382,12 @@ pub fn SettingsView(
                 models.write().act(ModelAction::HideKey);
                 if p == Page::Models {
                     models.write().refresh();
+                    let job = models.read().scan_job();
+                    spawn(async move {
+                        if let Ok(clis) = tokio::task::spawn_blocking(move || job.run()).await {
+                            models.write().finish_scan(clis);
+                        }
+                    });
                 }
                 undo_stack.0.write().clear();
                 plugin.set(None);
@@ -1374,6 +1403,7 @@ mod tests {
         let mut f = fixture();
         f.ctl.act(ModelAction::ToggleAdd);
         f.ctl.act(ModelAction::ToggleAdvanced);
+        f.ctl.act(ModelAction::Edit("m1".to_owned()));
         let h = models_html(f.ctl.view.clone());
         assert!(h.contains("data-role=\"settings-page-models\""));
         assert_eq!(h.matches("data-role=\"model-card\"").count(), 3);
@@ -1391,15 +1421,89 @@ mod tests {
             "advanced-panel",
             "adv-endpoint",
             "adv-key-env",
+            "adv-retry-policy",
             "adv-context",
             "adv-parallel",
+            "model-edit-form",
+            "model-id-input",
+            "model-name-input",
+            "model-context",
+            "model-max-output",
+            "model-price-in",
+            "model-price-out",
+            "model-parallel",
             "models-cancel",
             "models-apply",
         ] {
             assert!(h.contains(&format!("data-role=\"{role}\"")), "{role}");
         }
+        // Core ConfigField metadata (`FieldKind`) lines up with UI kind choices & numeric fields.
+        assert!(!ahw_core::ai::models::fields().is_empty());
+        assert!(h.contains("<select") && h.contains("value=\"anthropic\""));
+        assert!(h.matches("type=\"number\"").count() >= 5);
         // Only the name of the key variable is on the page, never a key.
         assert!(h.contains("AHW_KEY") && !h.contains("sk-secret"));
+        // Custom provider also exposes kind selector matching ModelKind FieldKind::Choice.
+        f.ctl
+            .act(ModelAction::SelectProvider("custom-openai".into()));
+        if !f.ctl.view.advanced_open {
+            f.ctl.act(ModelAction::ToggleAdvanced);
+        }
+        let h_custom = models_html(f.ctl.view.clone());
+        assert!(h_custom.contains("data-role=\"adv-kind\""));
+        assert!(h_custom.contains("value=\"openai\"") && h_custom.contains("value=\"cli\""));
+    }
+
+    #[test]
+    #[ignore]
+    fn qa_476_dump_models_html() {
+        let mut f = fixture();
+        f.ctl.act(ModelAction::ToggleAdd);
+        f.ctl.act(ModelAction::ToggleAdvanced);
+        f.ctl.act(ModelAction::Edit("m1".to_owned()));
+        let mut opts = f.ctl.view.options_of("m1");
+        opts.reasoning_enabled = true;
+        opts.reasoning_effort = Some("medium".into());
+        f.ctl.act(ModelAction::SetModelOptions("m1".to_owned(), opts));
+        for id in ["m1", "m2", "m3"] {
+            f.ctl.act(ModelAction::Test(id.to_owned()));
+        }
+        let out_dir = std::path::Path::new(
+            r"C:\Users\oftby\.gemini\antigravity\brain\2976b63c-f2be-4fc2-ab9f-b1ec0afcfcf9\scratch",
+        );
+        for (name, theme) in [("dark", Theme::Dark), ("light", Theme::Light)] {
+            let mut dom = VirtualDom::new_with_props(
+                ModelsFrameWithTheme,
+                ModelsFrameWithThemeProps {
+                    theme,
+                    view: f.ctl.view.clone(),
+                },
+            );
+            dom.rebuild_in_place();
+            let body = dioxus_ssr::render(&dom);
+            let doc = format!(
+                "<!doctype html><html><head><meta charset=\"utf-8\"><style>{}</style></head><body class=\"m-0 p-0 bg-[var(--bg)] text-[var(--text)]\">{body}</body></html>",
+                crate::APP_CSS
+            );
+            std::fs::write(out_dir.join(format!("models-{name}.html")), doc).unwrap();
+        }
+    }
+
+    #[component]
+    fn ModelsFrameWithTheme(theme: Theme, view: ModelsView) -> Element {
+        rsx! {
+            SettingsFrame {
+                settings: Settings {
+                    theme,
+                    ..Settings::default()
+                },
+                page: Page::Models,
+                models: view,
+                on_select: |_| {},
+                on_change: |_| {},
+                on_close: |_| {},
+            }
+        }
     }
 
     #[test]
@@ -1439,9 +1543,17 @@ mod tests {
         let mut f = fixture();
         let file = f.dir.path().join("models.json");
         let count = |f: &Fixture| f.ctl.view.models.len();
-        // An empty custom id is refused and nothing is written.
+        // An empty custom id or invalid incomplete update is refused and nothing is written.
         f.ctl.act(ModelAction::AddCustomModel("   ".into()));
         assert!(f.ctl.view.error.is_some() && count(&f) == 3);
+        let before = std::fs::read(&file).unwrap();
+        let mut incomplete = f.ctl.view.models[0].clone();
+        incomplete.name = "   ".into();
+        f.ctl.act(ModelAction::Update(to_value(&incomplete)));
+        f.ctl.act(ModelAction::Apply);
+        assert!(f.ctl.view.error.is_some());
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        f.ctl.act(ModelAction::Cancel);
 
         f.ctl.act(ModelAction::AddCustomModel("gpt-x".into()));
         f.ctl.act(ModelAction::Apply);

@@ -63,6 +63,8 @@ pub struct ModelOptions {
     pub input_image: bool,
     #[serde(default)]
     pub reasoning_enabled: bool,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
     #[serde(default = "default_reasoning_levels")]
     pub reasoning_levels: Vec<ReasoningLevel>,
     #[serde(default)]
@@ -76,6 +78,7 @@ impl Default for ModelOptions {
             input_text: true,
             input_image: false,
             reasoning_enabled: false,
+            reasoning_effort: None,
             reasoning_levels: default_reasoning_levels(),
             retry_policy: RetryPolicy::Default,
         }
