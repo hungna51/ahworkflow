@@ -596,7 +596,9 @@ pub fn TabArea(
             class: "flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-4",
             "aria-label": title.clone(),
             "data-role": "plugin-tab",
-            h2 { class: "truncate text-base font-semibold", {title.as_str()} }
+            // `shrink-0`: in a column that scrolls, a child that hides its overflow would be squeezed to
+            // nothing by a long screen.
+            h2 { class: "shrink-0 truncate text-base font-semibold", {title.as_str()} }
             match state {
                 State::Loading => rsx! {
                     p { class: "text-[var(--text-muted)]", role: "status", "data-role": "plugin-tab-loading",
@@ -680,7 +682,7 @@ fn Body(
             TabBody::Table { columns, rows } => rsx! {
                 // The card scrolls sideways, so a wide table never widens the page.
                 div {
-                    class: "max-w-full overflow-x-auto rounded-lg border border-[var(--border-c)] bg-[var(--surface)]",
+                    class: "max-w-full shrink-0 overflow-x-auto rounded-lg border border-[var(--border-c)] bg-[var(--surface)]",
                     "data-role": "plugin-tab-scroll",
                     tabindex: "0",
                     table { class: "w-full border-collapse text-left text-sm", "data-role": "plugin-tab-table",
@@ -1776,6 +1778,22 @@ mod g8_tests {
         );
         assert_eq!(panel.state, before);
         assert!(html_of(&panel).contains("data-role=\"plugin-tab-notice\""));
+    }
+
+    /// Found at step 9: the title and the table card vanished under a screen longer than the area.
+    #[test]
+    fn g8_the_title_and_the_table_card_are_not_squeezed_by_a_long_screen() {
+        let h = html_of(&ready(table(true)));
+        let tag = |what: &str| {
+            let at = h.find(what).unwrap_or_else(|| panic!("no {what}"));
+            let end = at + h[at..].find('>').unwrap();
+            h[h[..at].rfind('<').unwrap()..end].to_owned()
+        };
+        assert!(tag("<h2").contains("shrink-0"), "{h}");
+        assert!(
+            tag("data-role=\"plugin-tab-scroll\"").contains("shrink-0"),
+            "{h}"
+        );
     }
 
     #[test]
