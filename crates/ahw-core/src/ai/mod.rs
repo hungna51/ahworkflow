@@ -123,7 +123,7 @@ pub fn provider_for(
     Ok(match def.kind {
         ModelKind::OpenAi => Arc::new(OpenAi::with_key(def, key()?).with_options(options)),
         ModelKind::Anthropic => Arc::new(Anthropic::with_key(def, key()?)?.with_options(options)),
-        ModelKind::Cli => Arc::new(Cli::from_def(def, workspace)?),
+        ModelKind::Cli => Arc::new(Cli::from_def(def, workspace)?.with_options(options)),
     })
 }
 

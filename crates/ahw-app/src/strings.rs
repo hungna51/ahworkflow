@@ -345,6 +345,11 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("models.fetch_empty", "Nhà cung cấp không trả về model nào."),
     ("models.fetch_error", "Không lấy được danh sách model"),
     (
+        "models.fetch_panicked",
+        "Lấy danh sách model bị ngắt đột ngột",
+    ),
+    ("models.key_empty", "Khóa API không được để trống"),
+    (
         "models.empty_provider",
         "Chưa thêm model nào cho nhà cung cấp này. Sau khi chọn hoặc thêm model, chỉ các model đã thêm mới hiển thị để dùng.",
     ),
@@ -380,6 +385,7 @@ pub const STRINGS: &[(&str, &str)] = &[
     ),
     ("models.reasoning_level", "Mức"),
     ("models.reasoning_api_value", "Giá trị gửi API"),
+    ("models.reasoning_active", "Mức độ suy luận đang dùng"),
     ("models.add_level", "Thêm mức"),
     ("models.remove_level", "Xóa mức"),
     ("models.base_url", "Base URL"),
