@@ -4,6 +4,7 @@
 //! them as `AHW_SETTING_<KEY>`, read again on every run.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -146,6 +147,77 @@ fn check(d: &SettingDecl, value: &Value) -> Result<(), String> {
         SettingKind::Choice => format!("`{key}` phải là một trong: {}", d.choices.join(", ")),
         _ => format!("`{key}` phải là chữ"),
     })
+}
+
+/// Settings changes reported when replacing a plugin with a new manifest.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SettingsChanges {
+    pub reset_settings: Vec<String>,
+    pub removed_secrets: Vec<String>,
+}
+
+/// Computes which saved settings will be reset and which old secret keys will be deleted
+/// without modifying `settings.json` or reading/modifying the key store.
+pub fn preview_reconcile(
+    plugin_dir: &Path,
+    old_decls: Option<&[SettingDecl]>,
+    new_decls: &[SettingDecl],
+) -> SettingsChanges {
+    let mut removed_secrets = Vec::new();
+    if let Some(old) = old_decls {
+        for d in old.iter().filter(|d| d.kind == SettingKind::Secret) {
+            let kept = new_decls
+                .iter()
+                .find(|n| n.key == d.key)
+                .is_some_and(|n| n.kind == SettingKind::Secret);
+            if !kept {
+                removed_secrets.push(d.key.clone());
+            }
+        }
+    }
+    removed_secrets.sort();
+
+    let mut reset_settings = Vec::new();
+    for (k, v) in saved(plugin_dir) {
+        if k == CEILING_KEY {
+            continue;
+        }
+        if let Some(decl) = new_decls.iter().find(|n| n.key == k)
+            && (decl.kind == SettingKind::Secret || check(decl, &v).is_err())
+        {
+            reset_settings.push(k);
+        }
+    }
+    reset_settings.sort();
+
+    SettingsChanges {
+        reset_settings,
+        removed_secrets,
+    }
+}
+
+/// Applies [`preview_reconcile`] to `settings.json` and `keys` after a replace succeeds.
+/// Never touches [`CEILING_KEY`] and never reads secret values.
+pub fn reconcile(
+    plugin_dir: &Path,
+    id: &str,
+    old_decls: Option<&[SettingDecl]>,
+    new_decls: &[SettingDecl],
+    keys: &dyn crate::plugins::Keys,
+) -> io::Result<SettingsChanges> {
+    let changes = preview_reconcile(plugin_dir, old_decls, new_decls);
+    for k in &changes.removed_secrets {
+        keys.delete(&secret_name(id, k))?;
+    }
+    if !changes.reset_settings.is_empty() {
+        let mut all = saved(plugin_dir);
+        for k in &changes.reset_settings {
+            all.remove(k);
+        }
+        let text = serde_json::to_string_pretty(&all).expect("a json map serializes");
+        write_atomic(&plugin_dir.join(FILE), text.as_bytes())?;
+    }
+    Ok(changes)
 }
 
 /// What a plugin process gets from the plugin's settings. No `Debug`: it holds secrets.

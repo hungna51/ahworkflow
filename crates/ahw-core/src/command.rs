@@ -17,7 +17,7 @@ use crate::events::{Event, EventKind};
 use crate::guard;
 use crate::history::History;
 use crate::model::{Block, ModelError, Port, Position, Wire, Workflow};
-use crate::plugins::{InstallError, Keys, PluginManager, Usage};
+use crate::plugins::{InstallError, Keys, PluginManager, ReplaceReport, Usage};
 use crate::registry::{self, BlockType, ConfigField, FieldError};
 use crate::retention::{self, Done, Plan, Remover};
 use crate::secrets::{Secret, SecretError, SecretStore, key_name};
@@ -822,6 +822,35 @@ pub fn install_plugin_as(
         .as_ref()
         .map_or_else(|_| "plugin".to_owned(), |id| format!("plugin/{id}"));
     note_by(ctx, by, ("install_plugin", &target, "cài plugin"), &result);
+    result
+}
+
+/// Replaces (or installs if absent) the plugin at `src` (G9); logged as `replace_plugin`.
+pub fn replace_plugin_as(
+    ctx: &Context,
+    by: Actor,
+    manager: &PluginManager,
+    remover: &dyn Remover,
+    keys: &dyn Keys,
+    src: &Path,
+) -> Result<ReplaceReport, InstallError> {
+    let zip = src
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    let result = if zip {
+        manager.replace_zip(src, remover, keys)
+    } else {
+        manager.replace_dir(src, remover, keys)
+    };
+    let target = result
+        .as_ref()
+        .map_or_else(|_| "plugin".to_owned(), |r| format!("plugin/{}", r.info.id));
+    note_by(
+        ctx,
+        by,
+        ("replace_plugin", &target, "cài đè plugin"),
+        &result,
+    );
     result
 }
 
