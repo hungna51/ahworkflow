@@ -12,8 +12,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::context::{Context, Registration};
 use crate::plugin::{self, PluginError, PluginInfo};
+use crate::plugin_limits::PluginLimits;
+use crate::plugin_settings::{self, SettingsChanges};
+use crate::registry::{self, DuplicateKind};
 use crate::retention::Remover;
-use crate::store::write_atomic;
+use crate::store::{EngineLock, StoreError, write_atomic};
 
 const DISABLED_KEY: &str = "plugin.disabled";
 
@@ -211,6 +214,39 @@ impl PluginManager {
         self.with_unpacked(file, |root, name| self.preview_from(root, name))
     }
 
+    /// Previews replacing (or installing if absent) the plugin folder `src`, without changing disk.
+    pub fn preview_replace_dir(&self, src: &Path) -> Result<ReplacePreview, InstallError> {
+        self.preview_replace_from(src, &folder(src))
+    }
+
+    /// [`Self::preview_replace_dir`] for a `.zip`.
+    pub fn preview_replace_zip(&self, file: &Path) -> Result<ReplacePreview, InstallError> {
+        self.with_unpacked(file, |root, name| self.preview_replace_from(root, name))
+    }
+
+    /// Replaces the installed plugin (or installs if absent) from folder `src`, keeping
+    /// `settings.json`, secrets and enabled/disabled state, and sending the old folder to `remover`.
+    pub fn replace_dir(
+        &self,
+        src: &Path,
+        remover: &dyn Remover,
+        keys: &dyn Keys,
+    ) -> Result<ReplaceReport, InstallError> {
+        self.replace_from(src, &folder(src), remover, keys)
+    }
+
+    /// [`Self::replace_dir`] for a `.zip`.
+    pub fn replace_zip(
+        &self,
+        file: &Path,
+        remover: &dyn Remover,
+        keys: &dyn Keys,
+    ) -> Result<ReplaceReport, InstallError> {
+        self.with_unpacked(file, |root, name| {
+            self.replace_from(root, name, remover, keys)
+        })
+    }
+
     /// Unpacks `file` to a scratch folder, runs `then` on the plugin in it and the name it would
     /// get, and deletes the scratch folder.
     fn with_unpacked<T>(
@@ -238,9 +274,63 @@ impl PluginManager {
         if !src.join("plugin.toml").is_file() {
             return Err(InstallError::NoManifest(src.display().to_string()));
         }
-        let mut info = self.try_load(src)?;
+        let mut info = self.try_load_checked(src, None, None)?;
         info.id = name;
         Ok(info)
+    }
+
+    fn preview_replace_from(
+        &self,
+        src: &Path,
+        folder_name: &str,
+    ) -> Result<ReplacePreview, InstallError> {
+        let name = dest_name(folder_name)?;
+        let dest = self.plugins_dir.join(&name);
+        if !dest.exists() {
+            if !src.join("plugin.toml").is_file() {
+                return Err(InstallError::NoManifest(src.display().to_string()));
+            }
+            let mut info = self.try_load_checked(src, None, None)?;
+            info.id = name;
+            return Ok(ReplacePreview {
+                info,
+                already_installed: false,
+                old_version: None,
+                removed_blocks: Vec::new(),
+                removed_tools: Vec::new(),
+                removed_usage: Usage::default(),
+                settings: SettingsChanges::default(),
+            });
+        }
+        let running = self.running_workflows(&name);
+        if !running.is_empty() {
+            return Err(InstallError::Busy {
+                id: name,
+                workflows: running,
+            });
+        }
+        if !src.join("plugin.toml").is_file() {
+            return Err(InstallError::NoManifest(src.display().to_string()));
+        }
+        let old_info = self.info(&name);
+        let mut info = self.try_load_checked(src, Some(&name), old_info.as_ref())?;
+        info.id = name;
+        let (removed_blocks, removed_tools) = diff_declared(old_info.as_ref(), &info);
+        let removed_usage = self.usage_of_kinds(&removed_blocks);
+        let settings = plugin_settings::preview_reconcile(
+            &dest,
+            old_info.as_ref().map(|i| i.settings.as_slice()),
+            &info.settings,
+        );
+        Ok(ReplacePreview {
+            info,
+            already_installed: true,
+            old_version: old_info.map(|i| i.version),
+            removed_blocks,
+            removed_tools,
+            removed_usage,
+            settings,
+        })
     }
 
     /// What plugin `id` declares, on or off.
@@ -284,7 +374,7 @@ impl PluginManager {
         let tmp = self.scratch(&name);
         let _ = fs::remove_dir_all(&tmp);
         copy_dir(src, &tmp)?;
-        let tried = self.try_load(&tmp).and_then(|_| {
+        let tried = self.try_load_checked(&tmp, None, None).and_then(|_| {
             fs::create_dir_all(&self.plugins_dir)?;
             fs::rename(&tmp, &dest)?;
             Ok(())
@@ -313,37 +403,272 @@ impl PluginManager {
         }
     }
 
-    /// Loads `dir` and drops it again, to see whether it parses and fits beside the others.
-    fn try_load(&self, dir: &Path) -> Result<PluginInfo, InstallError> {
-        let loaded = plugin::load_info(&self.ctx, dir).map_err(InstallError::Load)?;
-        // A plugin that is switched off holds no registrations, so look at what it declares.
-        let inner = self.lock();
-        for e in inner.entries.iter().filter(|e| !e.enabled) {
-            let clash = |names: &[String], mine: &[String]| {
-                mine.iter().find(|n| names.contains(n)).cloned()
-            };
-            if let Some(n) = clash(&e.info.blocks, &loaded.info.blocks)
-                .or_else(|| clash(&e.info.tools, &loaded.info.tools))
+    /// Loads `dir` in a scratch context to check syntax and clashes against other plugins
+    /// and built-ins. `skip_id` and `allow_old` let a replace keep its own existing names.
+    fn try_load_checked(
+        &self,
+        dir: &Path,
+        skip_id: Option<&str>,
+        allow_old: Option<&PluginInfo>,
+    ) -> Result<PluginInfo, InstallError> {
+        let scratch_ctx = Context::new();
+        let loaded = plugin::load_info(&scratch_ctx, dir).map_err(InstallError::Load)?;
+        let mut clashes: Vec<(String, String)> = Vec::new();
+        {
+            let inner = self.lock();
+            for e in &inner.entries {
+                if Some(e.info.id.as_str()) == skip_id {
+                    continue;
+                }
+                for name in loaded
+                    .info
+                    .blocks
+                    .iter()
+                    .filter(|n| e.info.blocks.contains(*n))
+                    .chain(
+                        loaded
+                            .info
+                            .tools
+                            .iter()
+                            .filter(|n| e.info.tools.contains(*n)),
+                    )
+                {
+                    clashes.push((name.clone(), e.info.id.clone()));
+                }
+            }
+        }
+        if let Some((name, plugin)) = clashes.first().cloned() {
+            let owners: BTreeSet<&str> = clashes.iter().map(|(_, p)| p.as_str()).collect();
+            let rename_hint = (skip_id.is_none() && owners.len() == 1).then(|| plugin.clone());
+            return Err(InstallError::Clash {
+                name,
+                plugin,
+                rename_hint,
+            });
+        }
+        for kind in &loaded.info.blocks {
+            if registry::get(&self.ctx, kind).is_some()
+                && !allow_old.is_some_and(|old| old.blocks.contains(kind))
             {
-                return Err(InstallError::Clash {
-                    name: n,
-                    plugin: e.info.id.clone(),
-                });
+                return Err(InstallError::Load(PluginError::Duplicate(DuplicateKind(
+                    kind.clone(),
+                ))));
+            }
+        }
+        for name in &loaded.info.tools {
+            if crate::ai::tool::get(&self.ctx, name).is_some()
+                && !allow_old.is_some_and(|old| old.tools.contains(name))
+            {
+                return Err(InstallError::Load(PluginError::Tool(format!(
+                    "tool `{name}` is already registered"
+                ))));
             }
         }
         Ok(loaded.info)
     }
 
-    /// How much of the workflows in `<data>/workflows` uses plugin `id`'s block types.
-    pub fn usage(&self, id: &str) -> Usage {
-        let kinds: Vec<String> = self
-            .lock()
-            .entries
-            .iter()
-            .find(|e| e.info.id == id)
-            .map(|e| e.info.blocks.clone())
-            .unwrap_or_default();
+    fn replace_from(
+        &self,
+        src: &Path,
+        folder_name: &str,
+        remover: &dyn Remover,
+        keys: &dyn Keys,
+    ) -> Result<ReplaceReport, InstallError> {
+        let name = dest_name(folder_name)?;
+        let dest = self.plugins_dir.join(&name);
+        if !dest.exists() {
+            self.install_from(src, folder_name)?;
+            let info = self.info(&name).ok_or_else(|| {
+                InstallError::Io(io::Error::other(format!("installed `{name}` missing")))
+            })?;
+            return Ok(ReplaceReport {
+                info,
+                replaced: false,
+                old_version: None,
+                removed_blocks: Vec::new(),
+                removed_tools: Vec::new(),
+                removed_usage: Usage::default(),
+                settings: SettingsChanges::default(),
+            });
+        }
+        let running = self.running_workflows(&name);
+        if !running.is_empty() {
+            return Err(InstallError::Busy {
+                id: name,
+                workflows: running,
+            });
+        }
+        if !src.join("plugin.toml").is_file() {
+            return Err(InstallError::NoManifest(src.display().to_string()));
+        }
+
+        let old_info = self.info(&name);
+        let tmp = self.scratch(&name);
+        let backup_parent = self.scratch("old");
+        let backup = backup_parent.join(&name);
+        let cleanup = || {
+            let _ = fs::remove_dir_all(&tmp);
+            let _ = fs::remove_dir_all(&backup_parent);
+            if fs::read_dir(self.data_dir.join("plugins.tmp")).is_ok_and(|mut d| d.next().is_none())
+            {
+                let _ = fs::remove_dir(self.data_dir.join("plugins.tmp"));
+            }
+        };
+        cleanup();
+
+        let prepare = || -> Result<PluginInfo, InstallError> {
+            copy_dir(src, &tmp)?;
+            let _ = fs::remove_file(tmp.join(plugin_settings::FILE));
+            let old_settings = dest.join(plugin_settings::FILE);
+            if old_settings.is_file() {
+                fs::copy(&old_settings, tmp.join(plugin_settings::FILE))?;
+            }
+            self.try_load_checked(&tmp, Some(&name), old_info.as_ref())
+        };
+        if let Err(e) = prepare() {
+            cleanup();
+            return Err(e);
+        }
+
+        if let Err(e) = fs::create_dir_all(&backup_parent).and_then(|()| fs::rename(&dest, &backup))
+        {
+            cleanup();
+            return Err(InstallError::Io(e));
+        }
+        if let Err(e) = fs::rename(&tmp, &dest) {
+            let _ = fs::rename(&backup, &dest);
+            cleanup();
+            return Err(InstallError::Io(e));
+        }
+
+        let enabled = !self.state().disabled.contains(&name);
+        let old_entry = self.take_entry(&name);
+        let load_dest = || -> Result<plugin::Loaded, PluginError> {
+            if enabled {
+                plugin::load_info(&self.ctx, &dest)
+            } else {
+                let mut l = plugin::load_info(&Context::new(), &dest)?;
+                l.regs.clear();
+                Ok(l)
+            }
+        };
+        let loaded = match load_dest() {
+            Ok(l) => l,
+            Err(e) => {
+                let _ = fs::rename(&dest, &tmp);
+                let _ = fs::rename(&backup, &dest);
+                self.restore_old(&name, old_entry);
+                cleanup();
+                return Err(InstallError::Load(e));
+            }
+        };
+
+        if let Err(e) = remover.remove(&backup) {
+            drop(loaded);
+            let _ = fs::rename(&dest, &tmp);
+            let _ = fs::rename(&backup, &dest);
+            self.restore_old(&name, old_entry);
+            cleanup();
+            return Err(InstallError::Io(e));
+        }
+        cleanup();
+
+        let settings = plugin_settings::reconcile(
+            &dest,
+            &name,
+            old_info.as_ref().map(|i| i.settings.as_slice()),
+            &loaded.info.settings,
+            keys,
+        )?;
+        let (removed_blocks, removed_tools) = diff_declared(old_info.as_ref(), &loaded.info);
+        let removed_usage = self.usage_of_kinds(&removed_blocks);
+        let info = loaded.info.clone();
+        {
+            let mut inner = self.lock();
+            inner.failed.retain(|(id, _)| id != &name);
+            inner.entries.push(Entry {
+                info: loaded.info,
+                regs: loaded.regs,
+                enabled,
+            });
+            inner.entries.sort_by(|a, b| a.info.id.cmp(&b.info.id));
+            self.publish_disabled(&mut inner);
+        }
+        Ok(ReplaceReport {
+            info,
+            replaced: true,
+            old_version: old_info.map(|i| i.version),
+            removed_blocks,
+            removed_tools,
+            removed_usage,
+            settings,
+        })
+    }
+
+    fn take_entry(&self, id: &str) -> Option<(Entry, bool)> {
+        let mut inner = self.lock();
+        if let Some(at) = inner.entries.iter().position(|e| e.info.id == id) {
+            let mut e = inner.entries.remove(at);
+            e.regs.clear();
+            self.publish_disabled(&mut inner);
+            return Some((e, false));
+        }
+        None
+    }
+
+    fn restore_old(&self, id: &str, old: Option<(Entry, bool)>) {
+        let Some((old_entry, _)) = old else {
+            self.reload();
+            return;
+        };
+        let enabled = old_entry.enabled;
+        let restored = if enabled {
+            plugin::load_info(&self.ctx, &self.plugins_dir.join(id)).ok()
+        } else {
+            None
+        };
+        let mut inner = self.lock();
+        match restored {
+            Some(l) => inner.entries.push(Entry {
+                info: l.info,
+                regs: l.regs,
+                enabled: true,
+            }),
+            None if !enabled => inner.entries.push(old_entry),
+            None => {}
+        }
+        inner.entries.sort_by(|a, b| a.info.id.cmp(&b.info.id));
+        self.publish_disabled(&mut inner);
+    }
+
+    /// Workflows that are currently running a block or listener of plugin `id`.
+    pub fn running_workflows(&self, id: &str) -> Vec<String> {
+        let mut out = BTreeSet::new();
+        if let Some(limits) = self.ctx.service::<PluginLimits>("plugin.limits") {
+            for wf in limits.listening(id) {
+                if let Some(name) = wf.file_name().map(|s| s.to_string_lossy().into_owned()) {
+                    out.insert(name);
+                }
+            }
+        }
+        for wf_name in self.usage(id).workflows {
+            let wf_dir = self.data_dir.join("workflows").join(&wf_name);
+            let locked = EngineLock::running_here(&wf_dir)
+                || (wf_dir.join("state/engine.lock").exists()
+                    && matches!(EngineLock::acquire(&wf_dir), Err(StoreError::Locked(_))));
+            if locked {
+                out.insert(wf_name);
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    /// How much of the workflows in `<data>/workflows` uses any block type in `kinds`.
+    pub fn usage_of_kinds(&self, kinds: &[String]) -> Usage {
         let mut usage = Usage::default();
+        if kinds.is_empty() {
+            return usage;
+        }
         for wf in fs::read_dir(self.data_dir.join("workflows"))
             .into_iter()
             .flatten()
@@ -374,6 +699,18 @@ impl PluginManager {
         }
         usage.workflows.sort();
         usage
+    }
+
+    /// How much of the workflows in `<data>/workflows` uses plugin `id`'s block types.
+    pub fn usage(&self, id: &str) -> Usage {
+        let kinds: Vec<String> = self
+            .lock()
+            .entries
+            .iter()
+            .find(|e| e.info.id == id)
+            .map(|e| e.info.blocks.clone())
+            .unwrap_or_default();
+        self.usage_of_kinds(&kinds)
     }
 
     /// Unregisters plugin `id`, moves its folder (settings included) away through `remover`, and
@@ -495,6 +832,58 @@ pub struct Usage {
     pub workflows: Vec<String>,
 }
 
+fn diff_declared(old: Option<&PluginInfo>, new: &PluginInfo) -> (Vec<String>, Vec<String>) {
+    let Some(old) = old else {
+        return (Vec::new(), Vec::new());
+    };
+    let blocks = old
+        .blocks
+        .iter()
+        .filter(|b| !new.blocks.contains(*b))
+        .cloned()
+        .collect();
+    let tools = old
+        .tools
+        .iter()
+        .filter(|t| !new.tools.contains(*t))
+        .cloned()
+        .collect();
+    (blocks, tools)
+}
+
+/// Preview of replacing an installed plugin (or installing if absent).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReplacePreview {
+    pub info: PluginInfo,
+    pub already_installed: bool,
+    pub old_version: Option<String>,
+    pub removed_blocks: Vec<String>,
+    pub removed_tools: Vec<String>,
+    pub removed_usage: Usage,
+    pub settings: SettingsChanges,
+}
+
+/// Result of replacing an installed plugin (or installing if absent).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReplaceReport {
+    pub info: PluginInfo,
+    pub replaced: bool,
+    pub old_version: Option<String>,
+    pub removed_blocks: Vec<String>,
+    pub removed_tools: Vec<String>,
+    pub removed_usage: Usage,
+    pub settings: SettingsChanges,
+}
+
+fn format_clash(name: &str, plugin: &str, rename_hint: Option<&str>) -> String {
+    match rename_hint {
+        Some(target) => format!(
+            "`{name}` is already provided by plugin `{plugin}`; rename the source to `{target}` to replace it"
+        ),
+        None => format!("`{name}` is already provided by plugin `{plugin}`"),
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
     #[error("a plugin folder named `{0}` is already installed")]
@@ -503,8 +892,14 @@ pub enum InstallError {
     BadName(String),
     #[error("{0} has no plugin.toml")]
     NoManifest(String),
-    #[error("`{name}` is already provided by plugin `{plugin}`")]
-    Clash { name: String, plugin: String },
+    #[error("{}", format_clash(name, plugin, rename_hint.as_deref()))]
+    Clash {
+        name: String,
+        plugin: String,
+        rename_hint: Option<String>,
+    },
+    #[error("stop running workflows using plugin `{id}` first: {}", workflows.join(", "))]
+    Busy { id: String, workflows: Vec<String> },
     #[error("{0}")]
     Load(PluginError),
     #[error("the zip is not usable: {0}")]
