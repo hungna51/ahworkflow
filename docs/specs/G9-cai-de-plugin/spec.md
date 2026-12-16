@@ -1,6 +1,6 @@
-# G9: Cài đè một plugin đã có, giữ cài đặt (bước 1)
+# G9: Cài đè một plugin đã có, giữ cài đặt
 
-Trạng thái: **bước 1 (Specify), nháp của AI, chờ PO duyệt.**
+Trạng thái: **bước 1 đến 4 PO duyệt ngày 2026-12-16; bộ test khóa ngày 2026-12-16; đang làm bước 8 (Implement).**
 
 Nguồn: G8 `spec.md` mục "Ngoài phạm vi" ghi "Cài đè một plugin đã có và giữ cài đặt (KH7 của plugin Teams): spec riêng". Nhu cầu: hôm nay muốn lên bản mới của một plugin thì phải gỡ rồi cài lại, mất `settings.json` và khóa bí mật.
 
@@ -17,25 +17,25 @@ Người dùng lên bản mới của một plugin bằng một thao tác:
 
 Cài một plugin chưa có vẫn như hôm nay.
 
-## Hiện trạng (đọc từ code, bản làm việc `D:\repos\ahworkflow` ngày 16/12/2026)
+## Hiện trạng (đọc từ code, `staging` c0aa84a)
 
 - **Trùng tên thư mục thì từ chối.** `install_from` và `preview_from` trả `InstallError::Exists` khi `plugins/<tên>` đã có (`ahw-core/src/plugins.rs`). Trang Plugin gọi `preview_dir` hoặc `preview_zip` trước, nên lỗi hiện ngay khi bấm Cài, chưa tới thẻ xác nhận (`ahw-app/src/plugins_page.rs`, `begin_install`).
-- **Test đã khóa hành vi từ chối:** `pl09_folder_names_are_a_to_z_digits_dash_underscore_and_never_overwrite` trong `ahw-core/tests/pl06_install.rs` gọi `install_dir` lần hai cùng tên và đòi `InstallError::Exists`, `plugin.toml` cũ không đổi. `g5b-tests.md` ghi PL-25 (`pl25_cli.rs`) kiểm "cùng lỗi trùng tên" ở dòng lệnh, và PL-19 kiểm trang Plugin "trùng tên hiện lỗi nêu tên trùng". Nội dung hai test đó: chưa kiểm.
-- **Tên của plugin là tên thư mục đích.** Với thư mục là tên thư mục nguồn, với `.zip` là tên tệp bỏ đuôi, đổi thành chữ thường, dấu cách thành `-`, chỉ nhận `a-z 0-9 - _` (`plugins.rs`, `dest_name`, `with_unpacked`). Hai tệp `.zip` khác tên của cùng một plugin thành hai plugin khác nhau.
+- **Test đã khóa hành vi từ chối:** `pl09_folder_names_are_a_to_z_digits_dash_underscore_and_never_overwrite` trong `ahw-core/tests/pl06_install.rs` gọi `install_dir` lần hai cùng tên và đòi `InstallError::Exists`, `plugin.toml` cũ không đổi. Hai test `pl25_cli.rs` (`pl25_the_cli_does_what_the_command_layer_does`) và `plugins_page.rs` (`pl19_a_clash_a_missing_path_and_a_missing_zip_show_an_error_and_install_nothing`) thực chất kiểm trường hợp trùng loại module (`InstallError::Clash`), đường dẫn thiếu hoặc `.zip` thiếu, không kiểm trùng tên thư mục (`InstallError::Exists`).
+- **Tên của plugin là tên thư mục đích.** Với thư mục là tên thư mục nguồn, với `.zip` là tên tệp bỏ đuôi, đổi thành chữ thường, dấu cách thành `-`, không bắt đầu bằng `-`, chỉ nhận `a-z 0-9 - _` (`plugins.rs`, `dest_name`, `with_unpacked`). Hai tệp `.zip` khác tên của cùng một plugin thành hai plugin khác nhau.
 - **Cài đặt thường nằm trong thư mục plugin:** `plugins/<tên>/settings.json` (`ahw-core/src/plugin_settings.rs`, `FILE`). Tệp này cũng giữ trần số job của plugin dưới khóa `ahw.max_in_flight` (`CEILING_KEY`).
 - **Khóa bí mật nằm ở kho khóa** với tên `plugin:<tên>:<khóa>`, không nằm trong tệp (`plugin_settings.rs`, `secret_name`).
-- **Gỡ xóa cả ba thứ:** `remove` hủy đăng ký, đưa cả thư mục (gồm `settings.json`) cho `Remover`, xóa từng khóa bí mật mà plugin khai, và bỏ tên plugin khỏi `plugins.json` (`plugins.rs`). Dòng lệnh dùng `TrashRemover`, tức Thùng rác (`ahw-core/src/bin/ahw.rs`).
+- **Gỡ xóa cả ba thứ:** `remove` hủy đăng ký, đưa cả thư mục (gồm `settings.json`) cho `Remover`, xóa từng khóa bí mật mà plugin khai, và bỏ tên plugin khỏi `plugins.json` (`plugins.rs`). Cả dòng lệnh (`ahw-core/src/bin/ahw.rs`) và ứng dụng (`ahw-app/src/main.rs`) đều dùng `TrashRemover`, tức Thùng rác.
 - **Gỡ chỉ xóa khóa bí mật đang được khai.** Danh sách khóa cần xóa lấy từ `info.settings` của bản đang nạp (`plugins.rs`, `remove`).
-- **Plugin đang lỗi (không nạp được) không gỡ được bằng `remove`:** nó nằm ở `failed`, không nằm ở `entries`, nên `remove` trả lỗi "no plugin" (`plugins.rs`).
+- **Plugin đang lỗi (không nạp được) không gỡ được bằng `remove`:** nó nằm ở `failed`, không nằm ở `entries`, nên `remove` trả lỗi `"no plugin"` (`plugins.rs`).
 - **Trạng thái bật tắt** nằm ở `<dữ liệu>/plugins.json`, danh sách tên plugin đang tắt (`plugins.rs`, `State`).
-- **Cài thử trước khi đặt vào chỗ:** bản mới được chép vào `plugins.tmp/<tên>`, nạp thử, rồi mới đổi tên sang `plugins/<tên>`. Lỗi thì xóa bản thử, không để lại gì (`plugins.rs`, `install_from`. `pl06_install.rs` và `pl08_zip.rs` kiểm `plugins.tmp` rỗng).
-- **Kiểm trùng tên module và công cụ:** với plugin đang tắt, `try_load` so với khai báo của nó. Với plugin đang bật, việc nạp thử tự báo trùng vì các loại đã đăng ký. Hệ quả: nạp thử bản mới khi bản cũ đang bật sẽ báo trùng với chính bản cũ (suy ra từ `try_load`, chưa chạy thử).
-- **Giá trị đã lưu không được kiểm lại lúc đọc.** `load_values` trả giá trị trong `settings.json` cho mọi khóa còn được khai, không so với kiểu, `choices`, `min`, `max` của bản khai. Chỉ `save_value` mới kiểm (`plugin_settings.rs`). Khóa không còn được khai thì không tới tiến trình.
-- **Số module đang dùng:** `usage` đếm module trong `workflows/*/workflow.json` có `kind` thuộc plugin (`plugins.rs`). Trang Plugin hiện số này ở `RemoveCard`. `InstallCard` hiện tên, phiên bản, số module, công cụ, tab và danh sách lệnh (`plugins_page.rs`).
-- **Module có loại không ai đăng ký:** engine báo lỗi `unknown block type` cho module đó. Loại thuộc plugin đang tắt thì báo "plugin đã tắt" (`ahw-core/src/engine.rs`, `missing_type`).
-- **Tiến trình nghe chạy với thư mục làm việc là thư mục plugin** (`ahw-core/src/listen.rs`, `current_dir(&listen.dir)`). Trên Windows, thư mục đang là thư mục làm việc của một tiến trình thì không đổi tên hay xóa được: chưa kiểm trên máy.
-- **Dòng lệnh và ứng dụng mỗi bên có `PluginManager` riêng.** `ahw plugin ...` tạo `PluginManager` mới trong tiến trình của nó (`ahw.rs`). `reload` chỉ được gọi lúc tạo và sau một lần gỡ hỏng (`plugins.rs`). Ứng dụng đang mở có thấy plugin do dòng lệnh vừa cài hay không: chưa kiểm.
-- **Nhật ký thao tác:** cài ghi `install_plugin`, gỡ ghi `remove_plugin` (`ahw-core/src/command.rs`). G5 `g5d1-plan.md` xếp cài và gỡ plugin vào mức "hỏi trước" của trợ lý AI.
+- **Cài thử trước khi đặt vào chỗ:** bản mới được chép vào `plugins.tmp/<tên>`, nạp thử (`try_load`), rồi mới đổi tên sang `plugins/<tên>` (`plugins.rs`, `install_from`). Sau khi đổi tên sang đích mới gọi lại `plugin::load_info` để các lệnh trỏ đúng thư mục đích (nếu bước này lỗi thì xóa thư mục đích). `pl06_install.rs` và `pl08_zip.rs` kiểm `plugins.tmp` rỗng sau khi xong.
+- **Kiểm trùng tên module và công cụ:** với plugin đang tắt, `try_load` so với khai báo của nó (`plugins.rs`). Với plugin đang bật, `load_info` gọi `registry::register` và `ai::tool::register` nên tự báo lỗi `already registered` (`plugin.rs`, `registry.rs`, `ai/tool.rs`). Vì vậy, nạp thử bản mới khi bản cũ đang bật sẽ báo trùng với chính bản cũ.
+- **Giá trị đã lưu không được kiểm lại lúc đọc.** `load_values` trả giá trị trong `settings.json` cho mọi khóa còn được khai (trừ `secret`), không so với kiểu, `choices`, `min`, `max` của bản khai. Chỉ `save_value` mới kiểm (`plugin_settings.rs`). Khóa không còn được khai thì không tới tiến trình.
+- **Số module đang dùng và tiến trình nghe đang chạy:** `usage` đếm module trong `workflows/*/workflow.json` có `kind` thuộc plugin (`plugins.rs`). Trang Plugin hiện số này ở `RemoveCard`; `InstallCard` hiện tên, phiên bản, số module, công cụ, tab và danh sách lệnh (`plugins_page.rs`). `PluginLimits::listening` (`ahw-core/src/plugin_limits.rs`) giữ danh sách workflow có tiến trình nghe của plugin đang chạy trong ứng dụng (chưa theo dõi workflow chỉ chạy module thường của plugin; danh sách `Hosts` nằm ở `ahw-app/src/run.rs`).
+- **Module có loại không ai đăng ký:** engine báo lỗi `unknown block type` cho module đó. Loại thuộc plugin đang tắt thì báo `"plugin \`<tên>\` đã tắt"` (`ahw-core/src/engine.rs`, `missing_type`).
+- **Tiến trình nghe chạy với thư mục làm việc là thư mục plugin** (`ahw-core/src/listen.rs`, `current_dir(&listen.dir)`). Đã kiểm trực tiếp trên máy Windows này: thư mục đang là thư mục làm việc của một tiến trình không đổi tên hay xóa được (hệ điều hành báo lỗi đang được tiến trình khác sử dụng).
+- **Dòng lệnh và ứng dụng mỗi bên có `PluginManager` riêng.** `ahw plugin ...` tạo `PluginManager` mới trong tiến trình của nó (`ahw.rs`). Ứng dụng chỉ tạo `PluginManager` một lần lúc khởi chạy (`ahw-app/src/main.rs`) và không theo dõi thay đổi thư mục `plugins/` hay gọi `reload` lại (`reload` chỉ chạy lúc tạo và sau khi `remover.remove` lỗi ở `plugins.rs`). Vì vậy ứng dụng đang mở không thấy plugin do dòng lệnh vừa cài hay cài đè cho tới khi khởi động lại.
+- **Nhật ký thao tác và trợ lý AI:** cài ghi `install_plugin`, gỡ ghi `remove_plugin` (`ahw-core/src/command.rs`). Hai công cụ `install_plugin` và `remove_plugin` của trợ lý AI đều ở mức `Level::Ask` ("hỏi trước") trong `ahw-core/src/assistant/tools.rs`; `install_plugin` của trợ lý gọi thẳng `install_dir`/`install_zip`.
 
 ## Phạm vi
 
@@ -62,7 +62,7 @@ Cài một plugin chưa có vẫn như hôm nay.
 16. Cài đặt bản mới vẫn khai, cùng kiểu, giá trị cũ vẫn hợp lệ: giữ giá trị cũ.
 17. Cài đặt bản mới khai thêm: nhận giá trị mặc định của bản mới, như plugin vừa cài.
 18. Cài đặt thường bản mới không còn khai: không tới tiến trình của plugin và không hiện ở trang cài đặt của plugin.
-19. Khóa bí mật bản mới không còn khai: bị xóa khỏi kho khóa lúc cài đè (xem Q4). Tên khóa bị xóa nằm trong kết quả ở điều 15. Giá trị không bao giờ hiện.
+19. Khóa bí mật bản mới không còn khai: bị xóa khỏi kho khóa lúc cài đè. Tên khóa bị xóa nằm trong kết quả ở điều 15. Giá trị không bao giờ hiện.
 20. Cài đặt thường còn được khai nhưng giá trị cũ không hợp lệ với bản khai mới (đổi kiểu, lựa chọn cũ không còn trong `choices`, số ngoài `min` và `max` mới): giá trị cũ bị bỏ, cài đặt về mặc định của bản mới. Tên cài đặt nằm trong kết quả ở điều 15.
 21. Cài đặt đổi từ kiểu thường sang `secret`: giá trị cũ bị xóa khỏi `settings.json`, khóa bí mật ở trạng thái chưa đặt. Người dùng nhập lại ở trang cài đặt.
 22. Cài đặt đổi từ `secret` sang kiểu thường: khóa bí mật cũ bị xóa khỏi kho khóa, cài đặt về mặc định của bản mới. Giá trị bí mật không được chép vào `settings.json`.
@@ -73,7 +73,7 @@ Cài một plugin chưa có vẫn như hôm nay.
 24. Không tệp `workflow.json` nào bị sửa khi cài đè.
 25. Module có loại mà bản mới còn khai: chạy được ngay với lệnh của bản mới, không cần mở lại workflow, không cần khởi động lại ứng dụng. Cấu hình của module giữ nguyên.
 26. Bản mới bỏ một loại module mà workflow đang dùng: việc cài đè **không bị chặn**, nhưng trước khi làm phải nêu số module và tên các workflow đang dùng loại bị bỏ (đếm như `usage`). Sau khi cài đè, các module đó xử sự như module có loại không ai đăng ký hôm nay: workflow vẫn mở được, module báo lỗi rõ khi chạy tới, job không mất.
-27. Cài đè bị từ chối khi có workflow đang chạy mà dùng module của plugin đó, hoặc tiến trình nghe của plugin đang sống. Lỗi nêu tên workflow đang chạy và bảo người dùng dừng nó trước. Bản cũ không đổi (xem Q3).
+27. Cài đè bị từ chối khi có workflow đang chạy mà dùng module của plugin đó, hoặc tiến trình nghe của plugin đang sống. Lỗi nêu tên workflow đang chạy và bảo người dùng dừng nó trước. Bản cũ không đổi.
 28. Plugin đang tắt được cài đè: bản mới ở trạng thái tắt, không đăng ký gì, module của nó vẫn báo "plugin đã tắt".
 29. Job đang đứng chờ tại một module của plugin (chờ duyệt, chờ plugin) không mất khi cài đè. Chúng chạy tiếp với bản mới khi workflow chạy lại.
 
@@ -92,16 +92,24 @@ Cài một plugin chưa có vẫn như hôm nay.
 37. Mỗi lần cài đè, thành công hay hỏng, ghi một dòng vào nhật ký thao tác. Dòng đó phân biệt được với cài mới và không chứa giá trị cài đặt nào.
 38. Cài đè do trợ lý AI yêu cầu thuộc mức "hỏi trước", như cài và gỡ plugin.
 
+### F. Bổ sung từ bước soát (bước 4)
+
+39. Làm rõ điều 13, 15, 31: khi bản cũ đang ở trạng thái lỗi (`Status::Error`), không có `PluginInfo` cũ nên phiên bản cũ ghi là không đọc được, danh sách module/công cụ bị bỏ và khóa bí mật bị xóa là rỗng; các giá trị thường trong `settings.json` vẫn được kiểm với bản khai mới theo điều 16 đến 21. Nếu plugin đó từng bị tắt trong `plugins.json`, sau khi cài đè hết lỗi vẫn ở trạng thái tắt (điều 28).
+40. Làm rõ điều 2, 3, Q1, Q7 ở dòng lệnh: cờ `--replace` và `--yes` đứng trước hoặc sau `<nguồn>` đều hợp lệ; truyền `--yes` khi không có `--replace` bị từ chối như sai cú pháp (mã thoát 2). Khi dùng `--replace` mà plugin chưa tồn tại (điều 3), cài như mới (`installed <id>`), không cần `--yes`.
+41. Làm rõ điều 12, N3: việc đối chiếu `settings.json` và xóa khóa bí mật không còn khai chỉ chạy **sau khi** bản mới đã vào `plugins/<id>` và bản cũ đã được đưa qua `Remover` thành công; mọi lỗi trước hoặc ở bước `Remover` đều khôi phục bản cũ nguyên vẹn mà chưa đụng tới `settings.json` hay kho khóa.
+42. Làm rõ Q5: gợi ý đổi tên nguồn khi trùng loại module/công cụ với đúng một plugin đang cài áp dụng cho cả trường hợp plugin kia đang bật lẫn đang tắt (không áp dụng khi trùng với loại dựng sẵn).
+43. Làm rõ điều 38: công cụ `install_plugin` của trợ lý AI thêm tham số tùy chọn `replace` (kiểu đúng/sai, mặc định sai); mặc định vẫn giữ hành vi cài mới, chỉ cài đè khi `replace = true` và thẻ xác nhận của trợ lý nêu rõ thao tác cài đè cùng cảnh báo mất module đang dùng (nếu có).
+
 ## Ngoài phạm vi
 
 - Tải bản mới từ mạng, kho plugin trực tuyến, tự kiểm và tự cập nhật plugin.
 - Quay về bản cũ bằng một nút. Người dùng lấy bản cũ từ Thùng rác rồi cài đè lại.
-- Giữ các tệp plugin tự ghi trong thư mục của nó ngoài `settings.json` (xem Q2).
+- Giữ các tệp plugin tự ghi trong thư mục của nó ngoài `settings.json`.
 - Chuyển đổi giá trị cài đặt giữa hai bản (đổi tên khóa, đổi đơn vị). Plugin tự lo.
 - Tự sửa workflow khi bản mới đổi tên hoặc bỏ loại module.
-- Nhận ra plugin theo một mã khai trong `plugin.toml` thay cho tên thư mục (xem Q5).
-- Cài đè trong lúc workflow dùng plugin đang chạy, tự dừng và tự chạy lại tiến trình nghe (xem Q3).
-- Ứng dụng đang mở tự thấy thay đổi do `ahw plugin install` chạy ở cửa sổ lệnh khác (xem Q6).
+- Nhận ra plugin theo một mã khai trong `plugin.toml` thay cho tên thư mục.
+- Cài đè trong lúc workflow dùng plugin đang chạy, tự dừng và tự chạy lại tiến trình nghe.
+- Ứng dụng đang mở tự thấy thay đổi do `ahw plugin install` chạy ở cửa sổ lệnh khác.
 - Cài đè nhiều plugin một lần.
 
 ## Yêu cầu không chức năng
@@ -113,49 +121,15 @@ Cài một plugin chưa có vẫn như hôm nay.
 - N5. Cài đè không nới giới hạn an toàn nào của cài mới: đường dẫn trong `.zip` không ra khỏi thư mục, không nhận liên kết, giới hạn 1000 mục và 50 MB.
 - N6. Plugin không được cài đè chạy y như trước.
 
-## Câu hỏi mở (bước 2), kèm đề xuất của AI
+## Đã chốt với PO (2026-12-16)
 
-- **Q1. Người dùng nói rõ muốn cài đè ở dòng lệnh bằng cách nào?**
-  - a. Cờ trên lệnh cũ: `ahw plugin install <nguồn> --replace`.
-  - b. Lệnh mới: `ahw plugin update <nguồn>`.
-  - c. `install` tự cài đè khi trùng tên, không cần cờ.
-  - Đề xuất: **a**. Lý do: (c) trái test đã khóa PL-09 và PL-25, và cài đè nhầm là việc khó lấy lại. (a) ít lệnh mới hơn (b).
+Chốt theo đầy đủ phạm vi bản nháp ban đầu và các phương án đề xuất ở bước 2; danh sách câu hỏi mở đã hết.
 
-- **Q2. Bản cũ và các tệp plugin tự ghi trong thư mục của nó đi đâu?**
-  - a. Cả thư mục bản cũ vào Thùng rác. Chỉ `settings.json` được mang sang bản mới.
-  - b. Xóa hẳn bản cũ. Chỉ giữ `settings.json`.
-  - c. Giữ mọi tệp của bản cũ mà bản mới không có (dữ liệu, bộ nhớ đệm, phiên đăng nhập).
-  - Đề xuất: **a**. Lý do: giống cách gỡ hôm nay, người dùng lấy lại được nếu lỡ tay. (c) để lại tệp chương trình cũ lẫn với bản mới, khó biết plugin đang chạy mã nào. Cần PO xác nhận: plugin Teams có ghi dữ liệu cần giữ vào thư mục cài của nó không (chưa kiểm). Nếu có thì cần thêm một điều về thư mục dữ liệu riêng.
-
-- **Q3. Cài đè lúc workflow dùng plugin đang chạy hoặc tiến trình nghe đang sống?**
-  - a. Từ chối, nêu workflow đang chạy, người dùng dừng rồi cài lại (điều 27).
-  - b. Cho cài. Job và tiến trình đang chạy dùng tiếp bản cũ tới khi xong.
-  - c. Ứng dụng tự dừng tiến trình nghe, cài đè, rồi chạy lại.
-  - Đề xuất: **a**. Lý do: tiến trình nghe lấy thư mục plugin làm thư mục làm việc, và Windows không cho thay tệp chương trình đang chạy, nên (b) dễ hỏng giữa chừng. (c) đụng tới việc tự khởi chạy lại tiến trình nghe, thứ G7 đã để ngoài phạm vi.
-
-- **Q4. Khóa bí mật mà bản mới không còn khai?**
-  - a. Xóa khỏi kho khóa lúc cài đè, có nêu tên trong thẻ xác nhận (điều 19).
-  - b. Để nguyên trong kho khóa.
-  - Đề xuất: **a**. Lý do: gỡ plugin chỉ xóa các khóa đang được khai, nên khóa bỏ khai sẽ nằm lại mãi mà không có chỗ nào trong ứng dụng để xóa.
-
-- **Q5. Nguồn có tên khác với plugin đã cài (ví dụ `teams-1.2.zip` so với `teams`)?**
-  - a. Giữ luật hôm nay: tên plugin là tên thư mục hoặc tên tệp `.zip`. Tên khác là plugin khác, và sẽ bị từ chối vì trùng tên module với bản đang cài.
-  - b. Trang Plugin và dòng lệnh cho chọn "cài đè lên plugin nào".
-  - c. Lấy mã plugin từ `plugin.toml`.
-  - Đề xuất: **a**, kèm một việc nhỏ: khi bị từ chối vì trùng tên module với đúng một plugin, lỗi gợi ý đổi tên nguồn thành tên plugin đó để cài đè. Lý do: (b) và (c) đổi cách nhận ra plugin, là thay đổi lớn hơn nhu cầu. Chưa kiểm `plugin.toml` có trường mã hay không.
-
-- **Q6. `ahw plugin install --replace` chạy lúc ứng dụng đang mở?**
-  - a. Không xử lý riêng: như `ahw plugin install` hôm nay. Thư mục bị giữ thì hỏng sạch theo điều 12.
-  - b. Dòng lệnh dò ứng dụng đang mở và từ chối.
-  - Đề xuất: **a**. Lý do: dòng lệnh và ứng dụng vốn không báo cho nhau khi cài mới. Làm riêng cho cài đè là mở rộng phạm vi. Điều 27 khi đó chỉ kiểm được trong ứng dụng. Cần PO biết giới hạn này.
-
-- **Q7. Bản mới bỏ loại module đang dùng: có cần một bước đồng ý riêng ở dòng lệnh không?**
-  - a. Không. Cờ ở Q1 là sự đồng ý. Dòng lệnh in số module và workflow bị ảnh hưởng rồi cài.
-  - b. Có. Lần đầu chỉ in và không cài, phải thêm `--yes` như `ahw plugin remove`.
-  - Đề xuất: **b**, chỉ áp khi có module đang dùng bị bỏ. Lý do: cùng cách với `remove` hôm nay, và đây là trường hợp duy nhất cài đè làm hỏng workflow.
-
-- **Q8. Giá trị cũ không còn hợp lệ với bản khai mới (điều 20)?**
-  - a. Bỏ giá trị cũ, về mặc định, có nêu tên trong thẻ xác nhận.
-  - b. Giữ giá trị cũ nguyên văn và để plugin tự xử lý.
-  - c. Từ chối cài đè.
-  - Đề xuất: **a**. Lý do: (b) đưa cho plugin một giá trị mà chính nó khai là không nhận. (c) chặn người dùng lên bản mới chỉ vì một ô cài đặt.
+1. **Q1 — Cờ dòng lệnh:** `ahw plugin install <nguồn> --replace` (giữ hành vi từ chối trùng tên mặc định khi không có `--replace`).
+2. **Q2 — Bản cũ và tệp trong thư mục plugin:** cả thư mục bản cũ đưa vào Thùng rác (như khi gỡ); chỉ `settings.json` được mang sang bản mới. (Plugin Teams lưu dữ liệu ngoài thư mục cài đặt ở `%LOCALAPPDATA%\ahw-plugin-teams\`.)
+3. **Q3 — Workflow đang chạy hoặc tiến trình nghe đang sống:** từ chối cài đè, nêu tên workflow đang chạy và bảo người dùng dừng trước (điều 27).
+4. **Q4 — Khóa bí mật bản mới không còn khai:** xóa khỏi kho khóa lúc cài đè, nêu tên trong thẻ xác nhận và kết quả cài đè (điều 15, 19, 32).
+5. **Q5 — Nguồn khác tên plugin đã cài:** giữ luật tên thư mục / tên `.zip`; khi bị từ chối vì trùng loại module/công cụ với đúng một plugin đang cài, lỗi gợi ý đổi tên nguồn thành tên plugin đó để cài đè.
+6. **Q6 — Dòng lệnh chạy lúc ứng dụng đang mở:** không dò tiến trình ứng dụng từ CLI; nếu thư mục bị khóa thì hỏng sạch theo điều 12.
+7. **Q7 — Xác nhận hai bước ở CLI khi bỏ loại module đang dùng:** thêm `--yes` nếu bản mới bỏ loại module mà workflow đang dùng (lần đầu chỉ in cảnh báo và không cài, giống `ahw plugin remove`); nếu không có module đang dùng bị bỏ thì `--replace` cài ngay.
+8. **Q8 — Giá trị cũ không hợp lệ với khai báo mới:** bỏ giá trị cũ khỏi `settings.json`, cài đặt về mặc định của bản mới, nêu tên trong thẻ xác nhận và kết quả cài đè (điều 15, 20, 32).
