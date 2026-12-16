@@ -1455,58 +1455,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
-    fn qa_476_dump_models_html() {
-        let mut f = fixture();
-        f.ctl.act(ModelAction::ToggleAdd);
-        f.ctl.act(ModelAction::ToggleAdvanced);
-        f.ctl.act(ModelAction::Edit("m1".to_owned()));
-        let mut opts = f.ctl.view.options_of("m1");
-        opts.reasoning_enabled = true;
-        opts.reasoning_effort = Some("medium".into());
-        f.ctl.act(ModelAction::SetModelOptions("m1".to_owned(), opts));
-        for id in ["m1", "m2", "m3"] {
-            f.ctl.act(ModelAction::Test(id.to_owned()));
-        }
-        let out_dir = std::path::Path::new(
-            r"C:\Users\oftby\.gemini\antigravity\brain\2976b63c-f2be-4fc2-ab9f-b1ec0afcfcf9\scratch",
-        );
-        for (name, theme) in [("dark", Theme::Dark), ("light", Theme::Light)] {
-            let mut dom = VirtualDom::new_with_props(
-                ModelsFrameWithTheme,
-                ModelsFrameWithThemeProps {
-                    theme,
-                    view: f.ctl.view.clone(),
-                },
-            );
-            dom.rebuild_in_place();
-            let body = dioxus_ssr::render(&dom);
-            let doc = format!(
-                "<!doctype html><html><head><meta charset=\"utf-8\"><style>{}</style></head><body class=\"m-0 p-0 bg-[var(--bg)] text-[var(--text)]\">{body}</body></html>",
-                crate::APP_CSS
-            );
-            std::fs::write(out_dir.join(format!("models-{name}.html")), doc).unwrap();
-        }
-    }
-
-    #[component]
-    fn ModelsFrameWithTheme(theme: Theme, view: ModelsView) -> Element {
-        rsx! {
-            SettingsFrame {
-                settings: Settings {
-                    theme,
-                    ..Settings::default()
-                },
-                page: Page::Models,
-                models: view,
-                on_select: |_| {},
-                on_change: |_| {},
-                on_close: |_| {},
-            }
-        }
-    }
-
-    #[test]
     fn a20_02_test_connection_reports_success_a_refusal_and_a_missing_variable() {
         let mut f = fixture();
         for id in ["m1", "m2", "m3"] {
