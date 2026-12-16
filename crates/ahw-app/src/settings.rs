@@ -229,6 +229,8 @@ pub enum Page {
     Update,
     /// Follows `ALL` in the page bar, with a page per plugin that has settings.
     Plugins,
+    /// Follows `ALL` outside `Page::ALL`: per-extension external open rules (G10).
+    Files,
 }
 
 impl Page {
@@ -252,6 +254,7 @@ impl Page {
             Page::Assistant => "assistant",
             Page::Update => "update",
             Page::Plugins => "plugins",
+            Page::Files => "files",
         }
     }
 
@@ -265,6 +268,7 @@ impl Page {
             Page::Assistant => t("settings.assistant"),
             Page::Update => t("settings.update"),
             Page::Plugins => t("settings.plugins"),
+            Page::Files => t("settings.files"),
         }
     }
 }
@@ -433,6 +437,10 @@ fn page_icon(page: Page) -> Element {
             path { d: "M21 12a9 9 0 1 1-3-6.7L21 8" }
             path { d: "M21 3v5h-5" }
         }),
+        Page::Files => nav_icon(rsx! {
+            path { d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" }
+            path { d: "M14 2v6h6" }
+        }),
     }
 }
 
@@ -504,6 +512,19 @@ pub fn SettingsFrame(
                             span { class: "truncate", {Page::Plugins.label()} }
                         }
                     }
+                    li {
+                        button {
+                            class: if page == Page::Files && plugin.is_none() { current } else { item },
+                            r#type: "button",
+                            "aria-current": (page == Page::Files && plugin.is_none()).then_some("page"),
+                            "data-role": "settings-nav-files",
+                            onclick: move |_| {
+                                on_select.call(Page::Files);
+                            },
+                            {page_icon(Page::Files)}
+                            span { class: "truncate", {Page::Files.label()} }
+                        }
+                    }
                     for (id, title) in plugin_pages.clone() {
                         li { key: "{id}",
                             button {
@@ -547,6 +568,7 @@ pub fn SettingsFrame(
                         Some(id) => rsx! { PluginSettingsPage { key: "{id}", id: id.clone() } },
                         None => rsx! { PluginsPage {} },
                     },
+                    Page::Files => rsx! { crate::files_open::FilesSettingsPage { settings } },
                 }
             }
         }
