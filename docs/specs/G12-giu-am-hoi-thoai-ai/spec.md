@@ -1,6 +1,6 @@
 # G12: Giữ hội thoại AI của một đơn và giữ ấm bộ nhớ đệm trong lúc chờ check
 
-Trạng thái: **PO duyệt hướng đi và trả lời các câu hỏi chính ngày 16/12/2026. Bản này do AI viết lại theo các câu trả lời đó, chờ PO duyệt (bước 1 và 2).**
+Trạng thái: **PO duyệt bước 1 và trả lời hết câu hỏi của bước 2 ngày 16/12/2026. Tiếp theo: bước 3 (Plan). Các điều trong "Phạm vi" chưa được sửa theo ba câu trả lời cuối (mục "Chốt thêm"); việc đó làm đầu bước 3.**
 
 Nguồn:
 
@@ -210,23 +210,11 @@ Lấy nguyên từ bản nháp "giữ ấm bộ nhớ đệm lời nhắc". Bả
 8. **Lượt sửa tới mà đệm đã nguội** (hết hạn, hết trần, ứng dụng đã tắt): job vẫn chạy và vẫn nối tiếp hội thoại nếu hội thoại còn trong hạn giữ; phần ghi lại đệm được ghi vào chi phí và nhật ký của job. Không có hộp cảnh báo, không dừng chờ duyệt.
 9. **Workflow chạy bằng lệnh `ahw`** (không mở ứng dụng desktop): không ping; vẫn nối tiếp hội thoại được.
 
-## Câu hỏi còn mở
+## Chốt thêm với PO (16/12/2026), thay cho "Câu hỏi còn mở"
 
-1. **"Đơn xong" thì ứng dụng biết bằng cách nào để thôi ping?** Mã hiện không có tín hiệu này: lõi không biết đơn, và job làm lượt đầu kết thúc cả khi đơn xong lẫn khi nó gọi lượt sửa.
-   - (a) Không cần biết. Ping dừng khi hết hạn giữ, hết trần, hoặc người dùng xóa hội thoại (điều 34, 46).
-   - (b) Ứng dụng tự suy: job làm lượt gần nhất đã kết thúc, và sau vài phút không có job cùng khóa nào tới module, thì thôi ping.
-   - (c) Workflow báo: một cách để nhánh "đơn đạt" của workflow xóa hội thoại theo khóa.
-   - Đề xuất: (a) ở bản đầu. Lý do: không thêm khái niệm mới, và trần 0,5 USD chặn số tiền. Cái giá của (a): một đơn đã đạt vẫn được ping tới khi hết hạn hoặc hết trần, và trong lúc đó nó chiếm một trong 3 chỗ ping, nên đơn mới có thể không được giữ ấm. Nếu PO thấy cái giá này quá lớn thì chọn (b); (b) chỉ đúng với workflow mà job đứng chờ check, như vòng sửa của plugin Teams.
-
-2. **Ping có được thêm một lượt ngắn vào phiên của CLI không?** Theo tài liệu đã đọc, cách duy nhất ứng dụng chạm được vào phiên CLI là chạy nó nối tiếp phiên với một lời nhắc. Lời nhắc đó sẽ nằm lại trong phiên.
-   - (a) Không. Model `cli` chỉ nối tiếp phiên, không giữ ấm (điều 44).
-   - (b) Được, với một lời nhắc cố định, ngắn, bảo model chỉ trả lời một chữ; giao diện nói rõ ping để lại lượt trong phiên.
-   - Đề xuất: (b), nhưng chỉ khi bước Plan xác nhận lần chạy đó làm mới được đệm. Lý do: không có (b) thì model `cli` không bao giờ được giữ ấm. Chưa xác nhận được thì làm theo (a).
-
-3. **Lượt sửa có chạy ở đúng module `ai` đã làm lượt đầu không?** Điều 5 chỉ nối tiếp khi cùng workflow và cùng module `ai`.
-   - (a) Có. Vòng sửa là workflow gọi lại chính nó, lượt sửa tới đúng module cũ. Lời nhắc lượt sửa khác lượt đầu nhờ `{{in.*}}`.
-   - (b) Không. Lượt sửa chạy ở một module `ai` khác, hoặc ở workflow khác; khi đó hội thoại phải dùng chung được giữa các module.
-   - Đề xuất: (a). Lý do: khớp CP8 của plugin Teams, và là cách nhỏ nhất. (b) kéo theo câu hỏi hai module khác model, khác công cụ thì nối tiếp thế nào.
+1. **Thôi giữ ấm khi đơn xong.** PO: "khi chạy qua module Gửi hoàn thành sẽ có phần tắt giữ ấm". Tức là khi job của đơn đi qua module gửi hoàn thành (module của plugin Teams), hội thoại của đơn đó thôi được ping. Cách một module khác báo cho ứng dụng "hội thoại của khóa này kết thúc" chưa có trong mã: bước Plan phải thiết kế (ví dụ một module dựng sẵn "kết thúc hội thoại" đặt cạnh, hoặc một khai báo trong `plugin.toml` của module) và nói rõ hội thoại bị xóa hay chỉ thôi ping. PO chọn khác đề xuất của AI (không cần biết).
+2. **Ping phiên CLI:** PO cho phép thêm một lượt ngắn vào phiên của CLI để giữ ấm. PO hỏi thêm hai điều mà AI CHƯA trả lời được, bước Plan phải kiểm bằng tài liệu chính thức và đo thật: (a) lượt ping thế nào thì tốn ít token nhất; (b) phiên CLI được giữ đệm bao lâu (5 phút hay 1 giờ, có khác theo kiểu thanh toán không). Chưa có hai câu trả lời đó thì chưa bật ping cho `cli`.
+3. **Lượt sửa chạy ở đúng module `ai` đã làm lượt đầu** (cùng workflow, cùng module). Hội thoại giữ theo từng module và khóa.
 
 ## Điều chưa biết, phải kiểm ở bước Plan bằng tài liệu chính thức
 
