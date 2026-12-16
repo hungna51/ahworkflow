@@ -1,6 +1,6 @@
 # G12: Giữ hội thoại AI của một đơn và giữ ấm bộ nhớ đệm trong lúc chờ check
 
-Trạng thái: **PO duyệt bước 1 và trả lời hết câu hỏi của bước 2 ngày 16/12/2026. Tiếp theo: bước 3 (Plan). Các điều trong "Phạm vi" chưa được sửa theo ba câu trả lời cuối (mục "Chốt thêm"); việc đó làm đầu bước 3.**
+Trạng thái: **bước 1 đến 3 PO duyệt ngày 16/12/2026; bước 4 (Checklist) chờ PO duyệt.** Các điều 50 đến 57 thêm ở bước 4, điều 34 và 44 sửa ở bước 4; xem `checklist.md`.
 
 Nguồn:
 
@@ -138,7 +138,7 @@ Lấy nguyên từ bản nháp "giữ ấm bộ nhớ đệm lời nhắc". Bả
 33. Khoảng cách giữa lần gọi gần nhất (thật hoặc ping) và ping kế luôn ngắn hơn thời hạn đệm. Gợi ý 50 phút cho đệm 1 giờ (AI đề xuất, chưa có nguồn); chốt ở Plan. Ping tuân `max_parallel` của model như mọi lần gọi khác.
 34. Một lần giữ ấm dừng, và không ping nào được gửi sau đó, khi một trong các việc sau xảy ra:
     - hội thoại hết hạn giữ (mặc định 8 giờ từ lượt gần nhất);
-    - ping kế sẽ làm tổng chi phí ping của lần giữ ấm vượt trần. Trần mặc định 0,5 USD, chỉnh được ở module;
+    - ping kế sẽ làm tổng chi phí của lần giữ ấm vượt trần hòa vốn (điều 50) hoặc trần tuyệt đối. Trần tuyệt đối mặc định 0,5 USD, chỉnh được ở module (sửa ở bước 4 theo Q1 của plan);
     - ứng dụng thoát;
     - người dùng tắt Giữ ấm, tắt Giữ hội thoại, hoặc xóa hội thoại;
     - một job cùng khóa bắt đầu lượt mới tại module (lượt sửa đã chạy). Lượt đó xong thì một lần giữ ấm mới bắt đầu theo điều 31, với trần tính lại từ 0;
@@ -158,7 +158,7 @@ Lấy nguyên từ bản nháp "giữ ấm bộ nhớ đệm lời nhắc". Bả
 41. Không nối tiếp được (CLI không trả mã phiên, model không khai cách nối tiếp, CLI báo không có phiên đó): job chạy như một phiên mới, nhật ký ghi lý do, job không lỗi vì việc này.
 42. Với model `cli`, ứng dụng chỉ giữ mã phiên và hạn giữ; nội dung hội thoại nằm trong nơi lưu riêng của CLI. Vì vậy điều 15 đến 17 (tóm tắt, dung lượng) và điều 22 (che bí mật) không áp cho `cli`. Xóa hội thoại chỉ làm ứng dụng quên mã phiên, không xóa tệp của CLI. Giao diện nói rõ các điều này. Các điều 10 đến 14 vẫn áp.
 43. Số token và chi phí của model `cli` lấy từ số CLI báo, ghi riêng bốn số như điều 26 khi CLI có báo.
-44. Ping cho phiên CLI chỉ được làm nếu bước Plan chứng minh bằng tài liệu chính thức rằng một lần chạy CLI làm mới được đệm của phiên (xem câu hỏi mở 2). Khi không ping được: module vẫn nối tiếp phiên theo điều 40, không có ping nào, và cạnh lựa chọn Giữ ấm giao diện ghi rõ model kiểu `cli` này chỉ nối tiếp phiên, không giữ ấm.
+44. Ping cho phiên CLI được làm theo cách plan chọn (K14), không chờ đo trước (PO bỏ đo ngày 16/12/2026). Nếu ping không làm mới được đệm thì ping đầu tiên báo token đọc đệm bằng 0 và lần giữ ấm dừng theo điều 34, nhật ký ghi lý do. CLI không báo số token đệm: không ping, cạnh lựa chọn Giữ ấm giao diện ghi rõ model kiểu `cli` này chỉ nối tiếp phiên, không giữ ấm. (Sửa ở bước 4.)
 
 ### G. Giao diện
 
@@ -168,6 +168,17 @@ Lấy nguyên từ bản nháp "giữ ấm bộ nhớ đệm lời nhắc". Bả
 48. Xem và xóa hội thoại đang giữ làm được qua lớp lệnh chung, nên dòng lệnh `ahw` làm được như giao diện.
 49. Điều khiển mới dùng được bằng bàn phím và có tên truy cập. Hiển thị đúng ở theme sáng, theme tối và cửa sổ rộng 375 px. Chữ mới trên giao diện dùng "module".
 
+
+### H. Bổ sung từ bước soát (bước 4)
+
+50. **Trần hòa vốn** (Q1 của plan, PO duyệt): một lần giữ ấm có trần tự tính bằng giá một lần ghi lại đệm nguội trừ phần trả thêm khi ghi đệm 1 giờ thay cho 5 phút, tính theo số token đệm của lượt vừa xong và giá đệm của model (điều 27). Tổng tiền ping của lần giữ ấm sắp vượt mức này thì lần giữ ấm dừng với lý do "giữ ấm không còn rẻ hơn ghi lại". Trần tuyệt đối (điều 34) vẫn áp. Bảng thuộc tính có lựa chọn tắt trần hòa vốn (mặc định bật); tắt thì chỉ còn trần tuyệt đối.
+51. Trần tuyệt đối bằng 0: không ping, như chưa bật Giữ ấm, giao diện nói lý do.
+52. **Module dựng sẵn "Kết thúc hội thoại"** ("Chốt thêm" 1, Q2, Q3 của plan): cấu hình gồm module `ai` đích (chọn trong các module `ai` của cùng workflow) và khóa (`{{in.*}}` như điều 2). Có một cổng vào và một cổng ra, dữ liệu đi qua không đổi.
+53. Job đi qua module này: hội thoại của (module đích, khóa) bị xóa và lần giữ ấm của nó dừng, như người dùng bấm xóa (điều 46). Không có hội thoại nào khớp, hoặc khóa rỗng sau khi thay: không làm gì, job đi tiếp, nhật ký của job ghi lý do. Job không lỗi vì việc này.
+54. Module đích không còn trong workflow, hoặc không phải module `ai`: bảng thuộc tính báo lỗi cấu hình; chạy thì job đi tiếp và nhật ký ghi lý do, không xóa gì.
+55. **Chạy lại sau khi engine dừng giữa chừng:** lượt của một job đã được lưu nhưng job chưa xong (engine dừng sau khi lưu, trước khi job được ghi là xong) thì khi job đó chạy lại, lượt cuối mang mã của chính job này bị bỏ trước khi nối tiếp. Không có lượt nào được lưu hai lần.
+56. **Điều 13 làm rõ:** "đổi model" là đổi model id của module; "đổi danh sách công cụ" là đổi tập tên công cụ module được dùng. Đổi tùy chọn của model (số token xuất tối đa, mức suy luận, chính sách thử lại) không làm hội thoại bắt đầu mới.
+57. **Điều 32 làm rõ:** ping không gửi tùy chọn suy luận (thinking) dù module có bật, vì nhà cung cấp không nhận yêu cầu `max_tokens: 0` có thinking. Nếu bỏ thinking làm ping trượt đệm thì điều 34 (ping báo đọc đệm bằng 0) làm lần giữ ấm dừng.
 ## Không được phá
 
 - **N1.** Mọi test đã khóa trước G12 vẫn qua mà không sửa.
