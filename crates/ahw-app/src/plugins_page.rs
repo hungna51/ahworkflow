@@ -2117,8 +2117,8 @@ default = "low"
     #[test]
     fn pl28_33_plugins_page_click_ok_bumps_rev_and_refreshes_settings_page() {
         use dioxus::html::{
-            PlatformEventData, SerializedHtmlEventConverter, SerializedMouseData,
-            set_event_converter,
+            PlatformEventData, SerializedFormData, SerializedHtmlEventConverter,
+            SerializedMouseData, set_event_converter,
         };
         use dioxus_core::{
             AttributeValue, ElementId, Event as DomEvent, Template, TemplateAttribute,
@@ -2216,6 +2216,7 @@ default = "low"
         }
 
         let r = rig();
+        let _sec = secrets::provide(&r.ctx, r.store.clone());
         r.install("alpha", V1);
         let new_src = r.source("alpha", V2);
         let ctx = r.ctx.clone();
@@ -2227,11 +2228,10 @@ default = "low"
             ctx: Context,
             manager: Arc<PluginManager>,
             bin: Arc<dyn Remover + Send + Sync>,
-            new_src: PathBuf,
         }
         impl PartialEq for HostProps {
             fn eq(&self, other: &Self) -> bool {
-                self.new_src == other.new_src
+                Arc::ptr_eq(&self.manager, &other.manager)
             }
         }
         #[allow(non_snake_case)]
@@ -2239,59 +2239,14 @@ default = "low"
             use_context_provider(|| props.ctx.clone());
             use_context_provider(|| props.manager.clone());
             use_context_provider(|| Remove(props.bin.clone()));
-            let rev = use_context_provider(|| Rev(Signal::new(0)));
-            let mut preview = props
-                .manager
-                .preview_replace_dir(&props.new_src)
-                .expect("preview");
-            preview.info.id = "alpha".into();
-            let mut state = use_signal(|| {
-                let mut p =
-                    Plugins::new(Some(props.manager.clone()), Some(props.bin.clone()), None);
-                p.step = Step::Replace {
-                    from: props.new_src.clone(),
-                    preview,
-                };
-                p
-            });
-            let changed = move |yes: bool| {
-                if yes {
-                    rev.bump();
-                }
-            };
-            let s = state.read();
+            use_context_provider(|| Rev(Signal::new(0)));
             rsx! {
-                PluginsView {
-                    rows: s.rows(),
-                    path: s.path.clone(),
-                    step: s.step.clone(),
-                    notice: s.notice.clone(),
-                    error: s.error.clone(),
-                    on_path: move |p: String| state.write().path = p,
-                    on_install: move |()| state.write().begin_install(),
-                    on_toggle: move |(id, on): (String, bool)| {
-                        state.write().toggle(&id, on);
-                        changed(true);
-                    },
-                    on_remove: move |id: String| state.write().begin_remove(&id),
-                    on_answer: move |ok: bool| {
-                        let yes = state.write().answer(ok);
-                        changed(yes);
-                    },
-                }
+                PluginsPage {}
                 PluginSettingsPage { id: "alpha".to_owned() }
             }
         }
 
-        let mut dom = VirtualDom::new_with_props(
-            Host,
-            HostProps {
-                ctx,
-                manager,
-                bin,
-                new_src,
-            },
-        );
+        let mut dom = VirtualDom::new_with_props(Host, HostProps { ctx, manager, bin });
         let mut roles = Roles::default();
         dom.rebuild(&mut roles);
         let rev_before = dom.in_scope(ScopeId::APP, || (consume_context::<Rev>().0)());
@@ -2301,6 +2256,25 @@ default = "low"
             html_before.contains("data-key=\"so_dong\""),
             "{html_before}"
         );
+
+        let path_id = *roles.ids.get("plugin-path").expect("plugin-path input");
+        let input_data = SerializedFormData::new(new_src.display().to_string(), Vec::new());
+        let input_any: Rc<dyn std::any::Any> =
+            Rc::new(PlatformEventData::new(Box::new(input_data)));
+        dom.runtime()
+            .handle_event("input", DomEvent::new(input_any, true), path_id);
+        dom.render_immediate(&mut roles);
+
+        let form_id = *roles
+            .ids
+            .get("plugins-install")
+            .expect("plugins-install form");
+        let submit_any: Rc<dyn std::any::Any> = Rc::new(PlatformEventData::new(Box::new(
+            SerializedFormData::new(String::new(), Vec::new()),
+        )));
+        dom.runtime()
+            .handle_event("submit", DomEvent::new(submit_any, true), form_id);
+        dom.render_immediate(&mut roles);
 
         let ok_id = *roles
             .ids

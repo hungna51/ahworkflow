@@ -16,7 +16,7 @@ use ahw_core::command::{
 use ahw_core::context::{Context, Registration};
 use ahw_core::engine::{Actor, Engine, EngineError};
 use ahw_core::model::Workflow;
-use ahw_core::plugins::{PluginManager, Status as PluginStatus, StoreKeys};
+use ahw_core::plugins::{PluginManager, ReplaceReport, Status as PluginStatus, StoreKeys};
 use ahw_core::types::PortTypes;
 use ahw_core::{plugin, registry};
 
@@ -304,11 +304,9 @@ fn plugin(sub: &str, rest: &[String]) -> Option<Result<(), String>> {
                     if !rep.settings.reset_settings.is_empty() {
                         println!("reset settings\t{}", rep.settings.reset_settings.join(", "));
                     }
-                    if !rep.settings.removed_secrets.is_empty() {
-                        println!(
-                            "removed secrets\t{}",
-                            rep.settings.removed_secrets.join(", ")
-                        );
+                    let deleted_secrets = deleted_secret_names(&rep);
+                    if !deleted_secrets.is_empty() {
+                        println!("removed secrets\t{}", deleted_secrets.join(", "));
                     }
                     for w in &rep.warnings {
                         println!("warning\t{w}");
@@ -842,4 +840,51 @@ fn run_forever(wf: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     rt.block_on(Arc::new(engine).run(Arc::new(AtomicBool::new(false))))
         .map_err(|e| e.to_string())
+}
+
+fn deleted_secret_names(rep: &ReplaceReport) -> Vec<&str> {
+    rep.settings
+        .removed_secrets
+        .iter()
+        .map(String::as_str)
+        .filter(|k| !rep.failed_secrets.iter().any(|f| f == k))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::deleted_secret_names;
+    use ahw_core::plugin::PluginInfo;
+    use ahw_core::plugin_settings::SettingsChanges;
+    use ahw_core::plugins::{ReplaceReport, Usage};
+
+    #[test]
+    fn removed_secrets_line_excludes_keys_with_delete_warnings() {
+        let rep = ReplaceReport {
+            info: PluginInfo {
+                id: "p".into(),
+                title: "P".into(),
+                version: "2.0.0".into(),
+                description: String::new(),
+                blocks: Vec::new(),
+                tools: Vec::new(),
+                settings: Vec::new(),
+                tabs: Vec::new(),
+                commands: Vec::new(),
+                listen: None,
+            },
+            replaced: true,
+            old_version: Some("1.0.0".into()),
+            removed_blocks: Vec::new(),
+            removed_tools: Vec::new(),
+            removed_usage: Usage::default(),
+            settings: SettingsChanges {
+                reset_settings: Vec::new(),
+                removed_secrets: vec!["k".into(), "k_ok".into()],
+            },
+            warnings: vec!["could not delete removed secret `k`: keyring locked".into()],
+            failed_secrets: vec!["k".into()],
+        };
+        assert_eq!(deleted_secret_names(&rep), vec!["k_ok"]);
+    }
 }
