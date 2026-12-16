@@ -190,6 +190,12 @@ fn event_text(kind: &EventKind) -> String {
             format!("{} {tool}: {summary}", t("status.ev_ai_tool_result"))
         }
         EventKind::AiFinal { steps } => format!("{} {steps} lượt", t("status.ev_ai_final")),
+        EventKind::AiKeep {
+            action,
+            key,
+            turns,
+            reason,
+        } => ahw_core::ai::keep::keep_text(action, reason, key, *turns),
         EventKind::AwaitingPlugin { reason } => {
             format!("{} {reason}", t("status.ev_awaiting_plugin"))
         }

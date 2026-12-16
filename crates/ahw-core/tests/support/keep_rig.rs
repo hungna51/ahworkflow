@@ -1,0 +1,403 @@
+//! A workflow `a` (manual_input) -> one or more `ai` blocks on a fake model, for the G12
+//! tests of kept conversations (tests.md "Quy ước chung"). Include with
+//! `#[path = "support/keep_rig.rs"] mod keep_rig;` after `fake_model`.
+//!
+//! Every `ai` block has one text input port `ma`, so `{{in.ma}}` is the text the job was
+//! triggered with. The clock is a `FakeClock`; the key store is in memory.
+
+#![allow(dead_code)]
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use ahw_core::ai::keep::{self, Clock, FakeClock};
+use ahw_core::ai::models::{ModelDef, ModelKind, Models};
+use ahw_core::ai::{limits, models, skill};
+use ahw_core::command::add_model;
+use ahw_core::context::{Context, Registration};
+use ahw_core::engine::Engine;
+use ahw_core::events::{self, Event, EventKind};
+use ahw_core::secrets::{self, MemStore, SecretStore};
+use ahw_core::{plugin, registry};
+use serde_json::{Map, Value, json};
+
+use crate::fake_model::FakeModel;
+
+pub const PLUGIN: &str = env!("CARGO_BIN_EXE_ahw-test-plugin");
+/// The fake clock starts here (milliseconds).
+pub const T0: u64 = 1_800_000_000_000;
+pub const HOUR: u64 = 3_600_000;
+pub const API_KEY: &str = "sk-kh-API";
+
+pub struct Kr {
+    pub dir: tempfile::TempDir,
+    pub engine: Engine,
+    pub clock: Arc<FakeClock>,
+    pub fake: FakeModel,
+    pub store: Arc<MemStore>,
+    pub ctx: Context,
+    pub kind: ModelKind,
+    _regs: Vec<Registration>,
+}
+
+/// Tools `read` (echoes its arguments as the result) and `hang` (never returns).
+fn tools_toml() -> String {
+    let exe = PLUGIN.replace('\\', "/");
+    format!(
+        r#"
+[[tool]]
+name = "read"
+description = "echoes"
+level = "read"
+command = ["{exe}", "echo"]
+
+[[tool]]
+name = "big"
+description = "a result of `bytes` characters"
+level = "read"
+command = ["{exe}", "tool", "big"]
+
+[[tool]]
+name = "write"
+description = "echoes"
+level = "undoable"
+command = ["{exe}", "echo"]
+
+[[setting]]
+key = "bi_mat"
+label = "Bí mật"
+kind = "secret"
+"#
+    )
+}
+
+/// The default config of every `ai` block; a `null` in `over` removes the key.
+pub fn base_config(over: &Value) -> Value {
+    let mut cfg = json!({
+        "model": "m1", "prompt": "hỏi: {{in.ma}}", "tools": ["read"],
+        "keep": true, "keep_key": "{{in.ma}}"
+    });
+    let map = cfg.as_object_mut().unwrap();
+    for (k, v) in over.as_object().cloned().unwrap_or_default() {
+        if v.is_null() {
+            map.remove(&k);
+        } else {
+            map.insert(k, v);
+        }
+    }
+    cfg
+}
+
+pub fn model_def(kind: ModelKind, endpoint: &str, context_tokens: u64) -> ModelDef {
+    let endpoint = match kind {
+        ModelKind::Anthropic => endpoint.to_owned(),
+        _ => format!("{endpoint}/v1"),
+    };
+    ModelDef {
+        id: "m1".into(),
+        name: "M1".into(),
+        kind,
+        model_id: "model-test".into(),
+        endpoint,
+        key_env: String::new(),
+        price_in: 3.0,
+        price_out: 15.0,
+        context_tokens,
+        max_parallel: 4,
+    }
+}
+
+impl Kr {
+    /// `ai`: id and config (over `base_config`) of each `ai` block; `a.text` feeds all.
+    pub fn new(kind: ModelKind, script: Value, ai: &[(&str, Value)]) -> Self {
+        Self::with(kind, script, ai, 100_000)
+    }
+
+    pub fn with(kind: ModelKind, script: Value, ai: &[(&str, Value)], window: u64) -> Self {
+        let fake = FakeModel::from_value(script);
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        fs::create_dir_all(data.join("plugin")).unwrap();
+        fs::write(data.join("plugin/plugin.toml"), tools_toml()).unwrap();
+
+        let ctx = Context::new();
+        let mut regs = registry::register_builtins(&ctx).unwrap();
+        regs.push(registry::register_ai(&ctx).unwrap());
+        regs.push(limits::provide(&ctx));
+        regs.push(skill::provide(&ctx, &data.join("skills")));
+        regs.push(models::provide(&ctx, &data.join("models.json")));
+        let store = Arc::new(MemStore::default());
+        store.set("model:m1", API_KEY).unwrap();
+        regs.push(secrets::provide(&ctx, store.clone()));
+        let clock = Arc::new(FakeClock::new(T0));
+        regs.push(keep::provide_clock(&ctx, clock.clone()));
+        let def = model_def(kind, &fake.url, window);
+        add_model(&Models::open(data.join("models.json")), def).unwrap();
+        regs.extend(plugin::load(&ctx, &data.join("plugin")).unwrap());
+
+        let mut blocks = vec![json!(
+            { "id": "a", "kind": "manual_input", "outputs": [{ "name": "text", "type": "text" }] }
+        )];
+        let mut wires = vec![];
+        for (id, over) in ai {
+            blocks.push(json!({ "id": id, "kind": "ai", "config": base_config(over),
+                "inputs": [{ "name": "ma", "type": "text" }],
+                "outputs": [{ "name": "out", "type": "json" }] }));
+            wires.push(json!({ "from": "a.text", "to": format!("{id}.ma") }));
+        }
+        let wf = json!({ "schema_version": 1, "blocks": blocks, "wires": wires });
+        let wf_dir = dir.path().join("wf");
+        fs::create_dir_all(&wf_dir).unwrap();
+        fs::write(wf_dir.join("workflow.json"), wf.to_string()).unwrap();
+        let engine = Engine::new(&wf_dir, ctx.clone()).unwrap();
+        Kr {
+            dir,
+            engine,
+            clock,
+            fake,
+            store,
+            ctx,
+            kind,
+            _regs: regs,
+        }
+    }
+
+    pub fn wf(&self) -> PathBuf {
+        self.dir.path().join("wf")
+    }
+
+    pub fn data(&self) -> PathBuf {
+        self.dir.path().join("data")
+    }
+
+    /// Closes the engine and opens the workflow again on the same context.
+    pub fn reopen(&mut self) {
+        let wf = self.wf();
+        self.engine = Engine::new(&wf, self.ctx.clone()).unwrap();
+    }
+
+    /// Queues a job with `text` at `a` and runs the engine until nothing is left to run.
+    pub fn go(&self, text: &str) -> String {
+        let job = self.engine.trigger("a", Some(text), None).unwrap();
+        self.drain();
+        job
+    }
+
+    pub fn drain(&self) {
+        while self.engine.step().unwrap() > 0 {}
+    }
+
+    /// Queues a job without running it.
+    pub fn queue(&self, text: &str) -> String {
+        self.engine.trigger("a", Some(text), None).unwrap()
+    }
+
+    pub fn events(&self, job: &str) -> Vec<Event> {
+        events::read(&self.wf(), job).unwrap_or_default()
+    }
+
+    /// The events of `job` of the given `kind` tag, as json.
+    pub fn of_kind(&self, job: &str, kind: &str) -> Vec<Value> {
+        self.events(job)
+            .iter()
+            .map(|e| serde_json::to_value(e).unwrap())
+            .filter(|v| v["kind"] == kind)
+            .collect()
+    }
+
+    pub fn kinds(&self, job: &str) -> Vec<String> {
+        let tag = |k: &EventKind| {
+            serde_json::to_value(k).unwrap()["kind"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        self.events(job).iter().map(|e| tag(&e.kind)).collect()
+    }
+
+    /// The one `ai_keep` event of `job`: its `action` and `reason` (empty if none).
+    pub fn keep_event(&self, job: &str) -> (String, String) {
+        let all = self.of_kind(job, "ai_keep");
+        assert_eq!(all.len(), 1, "one ai_keep expected: {all:?}");
+        let text = |k: &str| all[0][k].as_str().unwrap_or_default().to_owned();
+        (text("action"), text("reason"))
+    }
+
+    pub fn conv_path(&self, block: &str, key: &str) -> PathBuf {
+        keep::conversation_path(&self.wf(), block, key)
+    }
+
+    pub fn conv(&self, block: &str, key: &str) -> Option<Value> {
+        let bytes = fs::read(self.conv_path(block, key)).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    pub fn bodies(&self) -> Vec<Value> {
+        self.fake.requests().into_iter().map(|r| r.body).collect()
+    }
+
+    pub fn out(&self, block: &str, job: &str) -> Value {
+        let path = self.wf().join("workspaces").join(block).join(job);
+        let bytes = fs::read(path.join("out/out/value.json")).unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// Rewrites the config of block `id`: keys of `over` are set, `null` removes a key.
+    pub fn set_config(&mut self, id: &str, over: &Value) {
+        let path = self.wf().join("workflow.json");
+        let mut wf: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        for b in wf["blocks"].as_array_mut().unwrap() {
+            if b["id"] != id {
+                continue;
+            }
+            let cfg = b["config"].as_object_mut().unwrap();
+            for (k, v) in over.as_object().unwrap() {
+                if v.is_null() {
+                    cfg.remove(k);
+                } else {
+                    cfg.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        wf["revision"] = json!(wf["revision"].as_u64().unwrap_or(0) + 1);
+        fs::write(&path, wf.to_string()).unwrap();
+        self.reopen();
+    }
+}
+
+/// Texts of the messages of an `anthropic` or `openai` request body, one per message, in
+/// order, as `(role, text)`; a tool result is `("tool", content)`.
+pub fn texts(body: &Value) -> Vec<(String, String)> {
+    let mut out = vec![];
+    for m in body["messages"].as_array().cloned().unwrap_or_default() {
+        let role = m["role"].as_str().unwrap_or_default().to_owned();
+        match &m["content"] {
+            Value::String(s) => out.push((role, s.clone())),
+            Value::Array(parts) => {
+                for p in parts {
+                    match p["type"].as_str() {
+                        Some("text") => {
+                            out.push((role.clone(), p["text"].as_str().unwrap().into()))
+                        }
+                        Some("tool_result") => {
+                            out.push(("tool".into(), p["content"].as_str().unwrap_or("").into()));
+                        }
+                        Some("tool_use") => {
+                            out.push(("tool_use".into(), p["name"].as_str().unwrap().into()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+pub fn map(v: Value) -> Map<String, Value> {
+    v.as_object().cloned().unwrap_or_default()
+}
+
+pub fn clock_of(kr: &Kr) -> Arc<dyn Clock> {
+    kr.clock.clone()
+}
+
+impl Kr {
+    /// Writes `skills/<name>/SKILL.md`.
+    pub fn skill(&self, name: &str, text: &str) {
+        let dir = self.data().join("skills").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("SKILL.md"), text).unwrap();
+    }
+}
+
+impl Kr {
+    /// Like `go`, for a job that may fail: a failing block returns an error from `step`.
+    pub fn try_go(&self, text: &str) -> String {
+        let job = self.queue(text);
+        self.drain_lenient();
+        job
+    }
+
+    pub fn drain_lenient(&self) {
+        while matches!(self.engine.step(), Ok(n) if n > 0) {}
+    }
+
+    /// Lets a paused block take its queue again (the job that failed runs again).
+    pub fn retry(&self, block: &str) {
+        self.engine.resume(block).unwrap();
+        self.drain_lenient();
+    }
+}
+
+/// The engine of a rig running on its own thread (`Engine::run`); stopped by `stop`.
+pub struct Running {
+    pub engine: Arc<Engine>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Running {
+    pub fn stop(mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(h) = self.handle.take() {
+            h.join().unwrap();
+        }
+    }
+}
+
+impl Kr {
+    /// Runs a second engine over the same workflow, on a thread, until `Running::stop`.
+    /// The rig's own `engine` must not `step` meanwhile.
+    pub fn run_bg(&self) -> Running {
+        let engine = Arc::new(Engine::new(&self.wf(), self.ctx.clone()).unwrap());
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let handle = {
+            let (engine, stop) = (Arc::clone(&engine), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_time()
+                    .build()
+                    .unwrap();
+                let _ = rt.block_on(engine.run(stop));
+            })
+        };
+        Running {
+            engine,
+            stop,
+            handle: Some(handle),
+        }
+    }
+
+    /// Whether `block` has finished `job` (its `done.json` is there).
+    pub fn done(&self, block: &str, job: &str) -> bool {
+        self.wf()
+            .join("workspaces")
+            .join(block)
+            .join(job)
+            .join("done.json")
+            .exists()
+    }
+
+    /// Whether `block` started `job`.
+    pub fn started(&self, block: &str, job: &str) -> bool {
+        let events = self.events(job);
+        events
+            .iter()
+            .any(|e| e.block == block && matches!(e.kind, EventKind::Started))
+    }
+}
+
+/// Polls `cond` every 20 ms for up to `secs`; whether it held.
+pub fn wait_until(secs: u64, mut cond: impl FnMut() -> bool) -> bool {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    while std::time::Instant::now() < until {
+        if cond() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    cond()
+}

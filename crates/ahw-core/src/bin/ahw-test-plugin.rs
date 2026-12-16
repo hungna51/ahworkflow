@@ -279,6 +279,12 @@ fn settings() -> impl Iterator<Item = (String, String)> {
 fn tool(mode: Option<&str>, args: &serde_json::Value) -> ExitCode {
     match mode.unwrap_or("echo") {
         "echo" => println!("{}", serde_json::json!({ "result": args })),
+        // `tool big`: a result of `bytes` characters (G12 tests of a long conversation).
+        "big" => {
+            let bytes = args["inputs"]["bytes"].as_u64().unwrap_or(0);
+            let result = "x".repeat(bytes as usize);
+            println!("{}", serde_json::json!({ "result": result }));
+        }
         "fail" => {
             println!("{}", serde_json::json!({ "error": "planned tool failure" }));
             eprintln!("ahw-test-plugin: planned tool failure");
