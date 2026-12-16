@@ -190,6 +190,11 @@ fn event_text(kind: &EventKind) -> String {
             format!("{} {tool}: {summary}", t("status.ev_ai_tool_result"))
         }
         EventKind::AiFinal { steps } => format!("{} {steps} lượt", t("status.ev_ai_final")),
+        EventKind::AiCache {
+            cache_read,
+            cache_write,
+            ..
+        } => format!("{}: {cache_read} / {cache_write}", t("status.ev_ai_cache")),
         EventKind::AiKeep {
             action,
             key,

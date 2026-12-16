@@ -53,7 +53,7 @@ fn default_true() -> bool {
 
 /// Extended per-model options stored in `models-options.json` next to `models.json`,
 /// keeping [`ModelDef`] backward-compatible.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelOptions {
     #[serde(default)]
     pub max_output_tokens: Option<u64>,
@@ -67,6 +67,16 @@ pub struct ModelOptions {
     pub reasoning_levels: Vec<ReasoningLevel>,
     #[serde(default)]
     pub retry_policy: RetryPolicy,
+    /// Cache prices, USD per million tokens (G12 item 27); empty is the input price.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_cache_read: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_cache_write_5m: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_cache_write_1h: Option<f64>,
+    /// How long the provider keeps the cache, in minutes; empty is not known (plan K12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_ttl_min: Option<u64>,
 }
 
 impl Default for ModelOptions {
@@ -78,6 +88,29 @@ impl Default for ModelOptions {
             reasoning_enabled: false,
             reasoning_levels: default_reasoning_levels(),
             retry_policy: RetryPolicy::Default,
+            price_cache_read: None,
+            price_cache_write_5m: None,
+            price_cache_write_1h: None,
+            cache_ttl_min: None,
+        }
+    }
+}
+
+/// The three cache prices of a model, filled in (G12 item 27).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CachePrices {
+    pub read: f64,
+    pub write_5m: f64,
+    pub write_1h: f64,
+}
+
+impl ModelOptions {
+    /// An empty price is `price_in`.
+    pub fn cache_prices(&self, price_in: f64) -> CachePrices {
+        CachePrices {
+            read: self.price_cache_read.unwrap_or(price_in),
+            write_5m: self.price_cache_write_5m.unwrap_or(price_in),
+            write_1h: self.price_cache_write_1h.unwrap_or(price_in),
         }
     }
 }

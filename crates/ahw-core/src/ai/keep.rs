@@ -171,6 +171,9 @@ pub struct Conversation {
     /// The job that made the last turn (K3).
     pub last_job: String,
     pub turns: Vec<SavedMessage>,
+    /// What the last turn paid to write a cold cache again, USD (G12 item 47).
+    #[serde(default)]
+    pub cold_write_usd: f64,
 }
 
 impl Conversation {

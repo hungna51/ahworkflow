@@ -28,8 +28,9 @@ use crate::registry::{RunInput, Runner};
 use crate::secrets;
 use keep::{Conversation, SavedMessage, Start};
 use limits::Limits;
-use models::{ModelDef, ModelKind, Models};
-use provider::{Anthropic, Cli, Message, OpenAi, Provider, ProviderError, Request, Response};
+use models::{CachePrices, ModelDef, ModelKind, Models};
+use provider::{Anthropic, CacheTtl, CacheUsage, Cli, Message, OpenAi, Provider, ProviderError};
+use provider::{Request, Response};
 use provider::{ToolCall, ToolSpec};
 
 /// Longest one call to a model may take (plan.md §10); `timeout_s` can only shorten it.
@@ -65,6 +66,7 @@ struct Config {
     /// `keep_key` as written, with `{{in.*}}` not yet replaced; empty is allowed.
     keep_key: String,
     keep_hours: u64,
+    keepwarm: bool,
 }
 
 impl Config {
@@ -92,6 +94,10 @@ impl Config {
             keep: config.get("keep").and_then(Value::as_bool).unwrap_or(false),
             keep_key: text("keep_key").unwrap_or_default(),
             keep_hours: keep_hours(config)?,
+            keepwarm: config
+                .get("keepwarm")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         })
     }
 }
@@ -176,6 +182,7 @@ struct Agent<'a> {
     live: Live,
     /// Masks what the app knows to hide; set when the job keeps a conversation.
     masker: OnceLock<Redactor>,
+    prices: OnceLock<CachePrices>,
 }
 
 fn run(ctx: &Context, input: &RunInput) -> Result<Map<String, Value>, String> {
@@ -198,6 +205,7 @@ fn run(ctx: &Context, input: &RunInput) -> Result<Map<String, Value>, String> {
         limits: ctx.service("ai.limits"),
         live: Live::register(input.workspace),
         masker: OnceLock::new(),
+        prices: OnceLock::new(),
     };
     let text = agent.converse(&cfg)?;
     Ok(Map::from_iter([("out".to_owned(), Value::String(text))]))
@@ -224,6 +232,7 @@ impl Agent<'_> {
             .collect();
         messages.push(Message::User(prompt));
         let mut last_in = 0;
+        let mut cold = 0.0;
         for step in 1..=cfg.max_steps {
             self.check_window(last_in, step)?;
             let left = cfg.timeout.saturating_sub(started.elapsed());
@@ -236,21 +245,15 @@ impl Agent<'_> {
                 tools: specs.clone(),
                 timeout: left.min(CALL_TIMEOUT),
             };
-            let at = Instant::now();
-            let reply = self.complete(request)?;
+            let (reply, usage) = self.ask(request)?;
             last_in = reply.tokens_in;
-            self.emit(EventKind::AiCall {
-                model: self.def.id.clone(),
-                tokens_in: reply.tokens_in,
-                tokens_out: reply.tokens_out,
-                price_in: self.def.price_in,
-                price_out: self.def.price_out,
-                duration_ms: at.elapsed().as_millis() as u64,
-            })?;
+            if step == 1 && usage.write > 0 && usage.read == 0 && kept > 0 {
+                cold = self.write_usd(&usage);
+            }
             if reply.tool_calls.is_empty() {
                 self.emit(EventKind::AiFinal { steps: step })?;
                 if let Some(k) = &keeping {
-                    self.save(cfg, k, &messages[kept..], &reply.text)?;
+                    self.save(cfg, k, &messages[kept..], &reply.text, cold)?;
                 }
                 return Ok(reply.text);
             }
@@ -345,6 +348,12 @@ impl Agent<'_> {
             }
         };
         self.keep_event(action, &key, turns, reason)?;
+        let ttl = if cfg.keepwarm {
+            CacheTtl::Hour1
+        } else {
+            CacheTtl::Minutes5
+        };
+        self.provider.cache(Some(ttl), base.len());
         Ok(Keeping {
             key,
             base,
@@ -391,16 +400,7 @@ impl Agent<'_> {
             tools: vec![],
             timeout: left.min(CALL_TIMEOUT),
         };
-        let at = Instant::now();
-        let reply = self.complete(request)?;
-        self.emit(EventKind::AiCall {
-            model: self.def.id.clone(),
-            tokens_in: reply.tokens_in,
-            tokens_out: reply.tokens_out,
-            price_in: self.def.price_in,
-            price_out: self.def.price_out,
-            duration_ms: at.elapsed().as_millis() as u64,
-        })?;
+        let (reply, _) = self.ask(request)?;
         match reply.text.trim() {
             "" => Err("tóm tắt rỗng".to_owned()),
             _ => Ok(reply.text),
@@ -414,6 +414,7 @@ impl Agent<'_> {
         keeping: &Keeping,
         turn: &[Message],
         answer: &str,
+        cold: f64,
     ) -> Result<(), String> {
         let mut turns = keeping.base.clone();
         turns.extend(turn.iter().map(SavedMessage::from_message));
@@ -429,11 +430,13 @@ impl Agent<'_> {
             updated_ms: keep::clock(self.ctx).now_ms(),
             last_job: self.input.job.to_owned(),
             turns,
+            cold_write_usd: cold,
         };
         let path = self.keep_path(&keeping.key);
         let mut bytes = self.encode(&conv)?;
         if bytes.len() as u64 > keep::MAX_BYTES {
             // The turns before this job's are summarised; this job's own stay whole.
+            self.provider.cache(None, 0);
             let at = keeping.base.len();
             let summary = match at {
                 0 => None,
@@ -544,7 +547,7 @@ impl Agent<'_> {
 
     /// One call, on its own thread (a call in flight cannot be aborted, plan.md §10): waits
     /// for a free slot of the model, then for the answer, and gives up at once on a cancel.
-    fn complete(&self, request: Request) -> Result<Response, String> {
+    fn complete(&self, request: Request) -> Result<(Response, CacheUsage), String> {
         let is_stopped = || self.live.killed();
         let _slot = match &self.limits {
             Some(l) => Some(
@@ -555,7 +558,7 @@ impl Agent<'_> {
         };
         let (tx, rx) = mpsc::channel();
         let provider = Arc::clone(&self.provider);
-        thread::spawn(move || drop(tx.send(provider.complete(&request))));
+        thread::spawn(move || drop(tx.send(provider.complete_detailed(&request))));
         loop {
             match rx.recv_timeout(POLL) {
                 Ok(answer) => return answer.map_err(|e| e.to_string()),
@@ -564,6 +567,53 @@ impl Agent<'_> {
                 Err(RecvTimeoutError::Disconnected) => return Err("the model call failed".into()),
             }
         }
+    }
+
+    /// One call, logged as an `AiCall`, and an `AiCache` after it for a module that keeps or
+    /// whose answer reported cache numbers (G12 items 26, 28; Analyze 2).
+    fn ask(&self, request: Request) -> Result<(Response, CacheUsage), String> {
+        let at = Instant::now();
+        let (reply, usage) = self.complete(request)?;
+        self.emit(EventKind::AiCall {
+            model: self.def.id.clone(),
+            tokens_in: reply.tokens_in,
+            tokens_out: reply.tokens_out,
+            price_in: self.def.price_in,
+            price_out: self.def.price_out,
+            duration_ms: at.elapsed().as_millis() as u64,
+        })?;
+        let keeping = self.masker.get().is_some();
+        if keeping || usage.read + usage.write > 0 {
+            let p = self.prices();
+            self.emit(EventKind::AiCache {
+                input: usage.input,
+                cache_write: usage.write,
+                cache_write_1h: usage.write_1h,
+                cache_read: usage.read,
+                output: reply.tokens_out,
+                price_cache_read: p.read,
+                price_cache_write_5m: p.write_5m,
+                price_cache_write_1h: p.write_1h,
+            })?;
+        }
+        Ok((reply, usage))
+    }
+
+    /// The cache prices of the model: set ones, else the input price (item 27).
+    fn prices(&self) -> CachePrices {
+        *self.prices.get_or_init(|| {
+            let models = self.ctx.service::<Models>("ai.models");
+            let options = models.and_then(|m| m.load_options().remove(&self.def.id));
+            options.unwrap_or_default().cache_prices(self.def.price_in)
+        })
+    }
+
+    /// What the cache write of `usage` cost, in USD.
+    fn write_usd(&self, usage: &CacheUsage) -> f64 {
+        let p = self.prices();
+        let hour = usage.write_1h as f64;
+        let five = usage.write.saturating_sub(usage.write_1h) as f64;
+        (five * p.write_5m + hour * p.write_1h) / 1e6
     }
 
     fn emit(&self, kind: EventKind) -> Result<(), String> {

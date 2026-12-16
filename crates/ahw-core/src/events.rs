@@ -64,6 +64,20 @@ pub enum EventKind {
     },
     /// The model answered without asking for a tool, after `steps` calls.
     AiFinal { steps: u64 },
+    /// The numbers of the call just logged, split by how the provider bills them (G12 item 26),
+    /// with the cache prices (USD per million tokens) used. Written after an `AiCall` of a
+    /// module that keeps, or whose answer reported cache numbers.
+    AiCache {
+        input: u64,
+        cache_write: u64,
+        /// The part of `cache_write` written for one hour.
+        cache_write_1h: u64,
+        cache_read: u64,
+        output: u64,
+        price_cache_read: f64,
+        price_cache_write_5m: f64,
+        price_cache_write_1h: f64,
+    },
     /// What a job did with a kept conversation (G12). `action`: `resume`, `fresh`, `off` or
     /// `end`; `reason` is a code, empty for `resume` (`ai::keep::keep_text` words it).
     AiKeep {

@@ -28,6 +28,7 @@ pub const PLUGIN: &str = env!("CARGO_BIN_EXE_ahw-test-plugin");
 /// The fake clock starts here (milliseconds).
 pub const T0: u64 = 1_800_000_000_000;
 pub const HOUR: u64 = 3_600_000;
+pub const MIN: u64 = 60_000;
 pub const API_KEY: &str = "sk-kh-API";
 
 pub struct Kr {
@@ -400,4 +401,24 @@ pub fn wait_until(secs: u64, mut cond: impl FnMut() -> bool) -> bool {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     cond()
+}
+
+impl Kr {
+    /// The cache prices of tests.md "Quy ước chung": read 0.3, write 5 minutes 3.75, 1 hour 6.
+    pub fn convention_prices(&self) {
+        use ahw_core::ai::models::ModelOptions;
+        let options = ModelOptions {
+            price_cache_read: Some(0.3),
+            price_cache_write_5m: Some(3.75),
+            price_cache_write_1h: Some(6.0),
+            ..ModelOptions::default()
+        };
+        let models = Models::open(self.data().join("models.json"));
+        models
+            .save_options(&std::collections::BTreeMap::from([(
+                "m1".to_owned(),
+                options,
+            )]))
+            .unwrap();
+    }
 }

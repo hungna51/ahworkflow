@@ -1095,6 +1095,8 @@ impl ModelsController {
                 },
             ),
         };
+        let mut opts = opts;
+        cache_defaults(self.view.kind, model_id, price_in, &mut opts);
         self.view.models.push(ModelDef {
             id: id.clone(),
             name,
@@ -2144,6 +2146,63 @@ pub fn ModelsPage(view: ModelsView, on_action: EventHandler<ModelAction>) -> Ele
     }
 }
 
+/// One box of the cache prices and lifetime of a model; an empty box sends an empty text.
+#[component]
+fn CacheCell(
+    label: &'static str,
+    role: &'static str,
+    value: String,
+    on_change: EventHandler<String>,
+) -> Element {
+    rsx! {
+        label { class: "flex flex-col gap-1 text-xs",
+            span { class: "text-[var(--text-muted)]", {label} }
+            input {
+                class: "w-full rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-1.5 text-sm text-[var(--text)]",
+                r#type: "number",
+                step: "any",
+                min: "0",
+                "data-role": role,
+                value: "{value}",
+                onchange: move |e| on_change.call(e.value()),
+            }
+        }
+    }
+}
+
+/// What to fill in the cache boxes of a new model from the provider's own price list (G12 item
+/// 27, K10, K12): `anthropic` 0.1 / 1.25 / 2 times the input price, 0.05 read for the 5.5 models
+/// of Opus and Sonnet; `openai` GPT-5.6 and later keep a cache 30 minutes. Else nothing.
+pub fn cache_defaults(kind: ModelKind, model_id: &str, price_in: f64, opts: &mut ModelOptions) {
+    let round = |v: f64| (v * 1e6).round() / 1e6;
+    match kind {
+        ModelKind::Anthropic => {
+            let cheap = ["opus-5-5", "sonnet-5-5"]
+                .iter()
+                .any(|m| model_id.contains(m));
+            let read = if cheap { 0.05 } else { 0.1 };
+            opts.price_cache_read = Some(round(price_in * read));
+            opts.price_cache_write_5m = Some(round(price_in * 1.25));
+            opts.price_cache_write_1h = Some(round(price_in * 2.0));
+        }
+        ModelKind::OpenAi => {
+            let version = model_id.strip_prefix("gpt-").and_then(|v| {
+                let mut parts = v.splitn(2, '.');
+                let major: u32 = parts.next()?.parse().ok()?;
+                let minor: String = parts
+                    .next()?
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect();
+                Some((major, minor.parse::<u32>().ok()?))
+            });
+            if version.is_some_and(|v| v >= (5, 6)) {
+                opts.cache_ttl_min = Some(30);
+            }
+        }
+        ModelKind::Cli => {}
+    }
+}
 #[component]
 fn ModelRow(
     model: ModelDef,
@@ -2471,6 +2530,62 @@ fn ModelRow(
                                     "+ {t(\"models.add_level\")}"
                                 }
                             }
+                        }
+                    }
+
+                    // Cache prices and lifetime (G12 items 27); empty price is the input price.
+                    div { class: "grid gap-3 border-t border-[var(--border-c)] pt-2 sm:grid-cols-4",
+                        CacheCell {
+                            label: t("models.price_cache_read"),
+                            role: "model-price-cache-read",
+                            value: options.price_cache_read.map(|v| v.to_string()).unwrap_or_default(),
+                            on_change: {
+                                let (o, id) = (options.clone(), model.id.clone());
+                                move |s: String| {
+                                    let mut next = o.clone();
+                                    next.price_cache_read = s.trim().parse().ok();
+                                    update_opts(on_action, &id, next);
+                                }
+                            },
+                        }
+                        CacheCell {
+                            label: t("models.price_cache_write_5m"),
+                            role: "model-price-cache-write-5m",
+                            value: options.price_cache_write_5m.map(|v| v.to_string()).unwrap_or_default(),
+                            on_change: {
+                                let (o, id) = (options.clone(), model.id.clone());
+                                move |s: String| {
+                                    let mut next = o.clone();
+                                    next.price_cache_write_5m = s.trim().parse().ok();
+                                    update_opts(on_action, &id, next);
+                                }
+                            },
+                        }
+                        CacheCell {
+                            label: t("models.price_cache_write_1h"),
+                            role: "model-price-cache-write-1h",
+                            value: options.price_cache_write_1h.map(|v| v.to_string()).unwrap_or_default(),
+                            on_change: {
+                                let (o, id) = (options.clone(), model.id.clone());
+                                move |s: String| {
+                                    let mut next = o.clone();
+                                    next.price_cache_write_1h = s.trim().parse().ok();
+                                    update_opts(on_action, &id, next);
+                                }
+                            },
+                        }
+                        CacheCell {
+                            label: t("models.cache_ttl_min"),
+                            role: "model-cache-ttl",
+                            value: options.cache_ttl_min.map(|v| v.to_string()).unwrap_or_default(),
+                            on_change: {
+                                let (o, id) = (options.clone(), model.id.clone());
+                                move |s: String| {
+                                    let mut next = o.clone();
+                                    next.cache_ttl_min = s.trim().parse().ok();
+                                    update_opts(on_action, &id, next);
+                                }
+                            },
                         }
                     }
 
@@ -2920,5 +3035,106 @@ mod tests {
         codex_def.kind = ModelKind::Cli;
         codex_def.endpoint = "codex exec --skip-git-repo-check --json -".into();
         assert_eq!(provider_of(&codex_def), "codex-cli");
+    }
+}
+
+#[cfg(test)]
+mod g12_tests {
+    use super::*;
+
+    const CATALOG: CatalogModel = CatalogModel {
+        model_id: "claude-x",
+        display_name: "Claude X",
+        price_in: 3.0,
+        price_out: 15.0,
+        context_tokens: 200_000,
+        max_output_tokens: 8192,
+        input_image: false,
+        reasoning_enabled: false,
+    };
+
+    fn controller() -> (tempfile::TempDir, ModelsController) {
+        let dir = tempfile::tempdir().unwrap();
+        let models = Models::open(dir.path().join("models.json"));
+        let ctl = ModelsController::new(models, dir.path().join("workflows"), Context::new());
+        (dir, ctl)
+    }
+
+    #[component]
+    fn Frame(view: ModelsView) -> Element {
+        rsx! { ModelsPage { view, on_action: |_| {} } }
+    }
+
+    fn html(view: &ModelsView) -> String {
+        let mut dom = VirtualDom::new_with_props(Frame, FrameProps { view: view.clone() });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    /// KH-33: a new `anthropic` model has the cache prices of the provider's list.
+    #[test]
+    fn kh33_a_new_anthropic_model_has_the_cache_prices_filled_in() {
+        let (_dir, mut ctl) = controller();
+        ctl.view.kind = ModelKind::Anthropic;
+        ctl.add_model_def("claude-x", Some(&CATALOG));
+        let o = ctl.view.options_of("claude-x");
+        assert_eq!(
+            (
+                o.price_cache_read,
+                o.price_cache_write_5m,
+                o.price_cache_write_1h
+            ),
+            (Some(0.3), Some(3.75), Some(6.0))
+        );
+        let h = html(&ctl.view);
+        for label in [
+            "Giá đọc đệm",
+            "Giá ghi đệm 5 phút",
+            "Giá ghi đệm 1 giờ",
+            "Thời hạn đệm (phút)",
+        ] {
+            assert!(h.contains(label), "{label}");
+        }
+        assert!(h.contains("value=\"3.75\""));
+    }
+
+    #[test]
+    fn kh33_opus_5_5_reads_at_five_hundredths_and_other_kinds_are_empty() {
+        let mut o = ModelOptions::default();
+        cache_defaults(ModelKind::Anthropic, "claude-opus-5-5", 5.0, &mut o);
+        assert_eq!(o.price_cache_read, Some(0.25));
+        for kind in [ModelKind::OpenAi, ModelKind::Cli] {
+            let mut o = ModelOptions::default();
+            cache_defaults(kind, "other", 5.0, &mut o);
+            assert_eq!(o, ModelOptions::default());
+        }
+        let ttl = |id: &str| {
+            let mut o = ModelOptions::default();
+            cache_defaults(ModelKind::OpenAi, id, 1.0, &mut o);
+            o.cache_ttl_min
+        };
+        assert_eq!(
+            (
+                ttl("gpt-5.6"),
+                ttl("gpt-5.7-mini"),
+                ttl("gpt-5.5"),
+                ttl("gpt-4o")
+            ),
+            (Some(30), Some(30), None, None)
+        );
+    }
+
+    #[test]
+    fn kh33_an_edited_cache_price_is_saved_to_models_options() {
+        let (_dir, mut ctl) = controller();
+        ctl.view.kind = ModelKind::Anthropic;
+        ctl.add_model_def("claude-x", Some(&CATALOG));
+        let mut o = ctl.view.options_of("claude-x");
+        o.price_cache_read = Some(0.2);
+        ctl.act(ModelAction::SetModelOptions("claude-x".to_owned(), o));
+        ctl.act(ModelAction::Apply);
+        assert!(ctl.view.error.is_none(), "{:?}", ctl.view.error);
+        let saved = ctl.models.load_options();
+        assert_eq!(saved["claude-x"].price_cache_read, Some(0.2));
     }
 }

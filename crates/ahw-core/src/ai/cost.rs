@@ -23,6 +23,9 @@ const LATEST: usize = 50;
 pub struct Cost {
     pub tokens_in: u64,
     pub tokens_out: u64,
+    /// Cache tokens read and written, from the `AiCache` events (G12 item 28).
+    pub cache_read: u64,
+    pub cache_write: u64,
     pub usd: f64,
 }
 
@@ -57,7 +60,8 @@ pub struct Estimate {
 /// The real cost of the `AiCall` events logged at or after `since_ms` (0: all).
 pub fn cost_report(workflow_dir: &Path, since_ms: u64) -> io::Result<Report> {
     let mut report = Report::default();
-    for event in logged(workflow_dir, since_ms)? {
+    let events = logged(workflow_dir, since_ms)?;
+    for (i, event) in events.iter().enumerate() {
         let EventKind::AiCall {
             model,
             tokens_in,
@@ -72,7 +76,36 @@ pub fn cost_report(workflow_dir: &Path, since_ms: u64) -> io::Result<Report> {
         if event.time_ms < since_ms {
             continue;
         }
-        let usd = (*tokens_in as f64 * price_in + *tokens_out as f64 * price_out) / 1e6;
+        // The `AiCache` right after a call splits its input by price; one that is not there
+        // (a call logged before G12) is billed at the input price, as it always was.
+        let cache = events
+            .get(i + 1)
+            .filter(|n| n.job == event.job && n.block == event.block);
+        let (usd, cache_read, cache_write) = match cache.map(|n| &n.kind) {
+            Some(EventKind::AiCache {
+                input,
+                cache_write,
+                cache_write_1h,
+                cache_read,
+                output,
+                price_cache_read,
+                price_cache_write_5m,
+                price_cache_write_1h,
+            }) => {
+                let five = cache_write.saturating_sub(*cache_write_1h);
+                let sum = *input as f64 * price_in
+                    + *cache_read as f64 * price_cache_read
+                    + five as f64 * price_cache_write_5m
+                    + *cache_write_1h as f64 * price_cache_write_1h
+                    + *output as f64 * price_out;
+                (sum / 1e6, *cache_read, *cache_write)
+            }
+            _ => (
+                (*tokens_in as f64 * price_in + *tokens_out as f64 * price_out) / 1e6,
+                0,
+                0,
+            ),
+        };
         for line in [
             report.by_model.entry(model.clone()).or_default(),
             report.by_block.entry(event.block.clone()).or_default(),
@@ -80,6 +113,8 @@ pub fn cost_report(workflow_dir: &Path, since_ms: u64) -> io::Result<Report> {
         ] {
             line.tokens_in += tokens_in;
             line.tokens_out += tokens_out;
+            line.cache_read += cache_read;
+            line.cache_write += cache_write;
             line.usd += usd;
         }
     }

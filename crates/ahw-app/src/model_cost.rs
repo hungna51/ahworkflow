@@ -585,13 +585,15 @@ fn kind_name(m: &ModelDef) -> String {
 fn CostTable(title: &'static str, first: &'static str, rows: Vec<CostRow>, total: Cost) -> Element {
     rsx! {
         div { class: "mt-3 overflow-x-auto", "data-role": "cost-table",
-            table { class: "w-full min-w-[24rem] text-xs",
+            table { class: "w-full min-w-[32rem] text-xs",
                 caption { class: "pb-1 text-left text-xs font-semibold", {title} }
                 thead {
                     tr {
                         th { scope: "col", class: TH, {first} }
                         th { scope: "col", class: TH, {t("cost.col_in")} }
                         th { scope: "col", class: TH, {t("cost.col_out")} }
+                        th { scope: "col", class: TH, {t("cost.col_cache_read")} }
+                        th { scope: "col", class: TH, {t("cost.col_cache_write")} }
                         th { scope: "col", class: TH, {t("cost.col_usd")} }
                     }
                 }
@@ -601,6 +603,8 @@ fn CostTable(title: &'static str, first: &'static str, rows: Vec<CostRow>, total
                             th { scope: "row", class: TH_ROW, {r.name.as_str()} }
                             td { class: TD, {r.cost.tokens_in.to_string()} }
                             td { class: TD, {r.cost.tokens_out.to_string()} }
+                            td { class: TD, {r.cost.cache_read.to_string()} }
+                            td { class: TD, {r.cost.cache_write.to_string()} }
                             td { class: TD, {usd(r.cost.usd)} }
                         }
                     }
@@ -610,6 +614,8 @@ fn CostTable(title: &'static str, first: &'static str, rows: Vec<CostRow>, total
                         th { scope: "row", class: TH, {t("cost.total")} }
                         td { class: TD, {total.tokens_in.to_string()} }
                         td { class: TD, {total.tokens_out.to_string()} }
+                        td { class: TD, {total.cache_read.to_string()} }
+                        td { class: TD, {total.cache_write.to_string()} }
                         td { class: TD, {usd(total.usd)} }
                     }
                 }
@@ -1011,5 +1017,37 @@ mod tests {
                 && page.contains("data-role=\"cost-no-models\"")
         );
         assert!(page.contains("disabled"));
+    }
+}
+
+#[cfg(test)]
+mod g12_tests {
+    use super::*;
+
+    /// KH-36: the cost tab shows the cache tokens read and written. The total 0.01305 USD is
+    /// shown to four places, as every sum of the tab always was.
+    #[test]
+    fn kh36_the_cost_table_has_the_cache_columns() {
+        let cost = Cost {
+            tokens_in: 2600,
+            tokens_out: 40,
+            cache_read: 500,
+            cache_write: 2000,
+            usd: 0.01305,
+        };
+        let rows = vec![CostRow {
+            name: "m1".to_owned(),
+            cost,
+        }];
+        #[component]
+        fn Frame(rows: Vec<CostRow>, total: Cost) -> Element {
+            rsx! { CostTable { title: "t", first: "f", rows, total } }
+        }
+        let mut dom = VirtualDom::new_with_props(Frame, FrameProps { rows, total: cost });
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        for text in ["Đọc đệm", "Ghi đệm", ">500<", ">2000<", "$0.0131"] {
+            assert!(h.contains(text), "{text} in {h}");
+        }
     }
 }

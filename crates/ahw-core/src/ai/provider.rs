@@ -33,6 +33,7 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -145,8 +146,39 @@ pub fn redact(text: &str, key: &str) -> String {
     }
 }
 
+/// How long the provider keeps what it was asked to cache (G12 item 24).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheTtl {
+    Minutes5,
+    Hour1,
+}
+
+/// The input of one answer by how it is billed (G12 item 26); `input` is the ordinary part.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CacheUsage {
+    pub input: u64,
+    pub write: u64,
+    /// The part of `write` that is for one hour.
+    pub write_1h: u64,
+    pub read: u64,
+}
+
 pub trait Provider: Send + Sync {
     fn complete(&self, req: &Request) -> Result<Response, ProviderError>;
+    /// [`Provider::complete`] with the cache numbers of the answer. A provider that does not
+    /// report them has all input as ordinary input.
+    fn complete_detailed(&self, req: &Request) -> Result<(Response, CacheUsage), ProviderError> {
+        let reply = self.complete(req)?;
+        let usage = CacheUsage {
+            input: reply.tokens_in,
+            ..CacheUsage::default()
+        };
+        Ok((reply, usage))
+    }
+
+    /// Asks the provider to cache the start of the prompt up to `kept` messages (G12 item 24);
+    /// `None` asks for nothing. A provider that caches by itself ignores it.
+    fn cache(&self, _ttl: Option<CacheTtl>, _kept: usize) {}
 }
 
 /// The `openai` kind. No `Debug`: it holds the key.
@@ -242,6 +274,10 @@ impl OpenAi {
 
 impl Provider for OpenAi {
     fn complete(&self, req: &Request) -> Result<Response, ProviderError> {
+        self.complete_detailed(req).map(|(reply, _)| reply)
+    }
+
+    fn complete_detailed(&self, req: &Request) -> Result<(Response, CacheUsage), ProviderError> {
         let auth = self.key.as_ref().map(|k| format!("Bearer {k}"));
         let headers: Vec<(&str, &str)> =
             auth.iter().map(|a| ("authorization", a.as_str())).collect();
@@ -253,7 +289,7 @@ impl Provider for OpenAi {
             req.timeout,
             self.options.retry_policy,
         )
-        .and_then(|text| parse(&text))
+        .and_then(|text| Ok((parse(&text)?, openai_cache(&text))))
         .map_err(|e| e.redact(key))
     }
 }
@@ -265,6 +301,7 @@ pub struct Anthropic {
     url: String,
     key: String,
     options: ModelOptions,
+    mark: Arc<CacheMark>,
 }
 
 impl Anthropic {
@@ -284,7 +321,15 @@ impl Anthropic {
             url: endpoint_url(&def.endpoint, "/v1/messages"),
             key: key.expose().to_owned(),
             options: ModelOptions::default(),
+            mark: Arc::default(),
         })
+    }
+
+    /// Asks for the start of the prompt to be cached for `ttl` (G12 K7).
+    #[must_use]
+    pub fn with_cache(self, ttl: CacheTtl) -> Self {
+        self.mark.set(Some(ttl), 0);
+        self
     }
 
     /// Applies extended model options (max output tokens, retry policy).
@@ -295,7 +340,10 @@ impl Anthropic {
 
     fn body(&self, req: &Request) -> Value {
         let mut messages: Vec<Value> = Vec::with_capacity(req.messages.len());
+        // `built[i]`: how many messages are built once `req.messages[i]` is.
+        let mut built = Vec::with_capacity(req.messages.len());
         for m in &req.messages {
+            built.push(messages.len());
             match m {
                 Message::User(text) => messages.push(json!({ "role": "user", "content": text })),
                 Message::Assistant { text, tool_calls } => {
@@ -321,6 +369,16 @@ impl Anthropic {
                 }
             }
         }
+        built.push(messages.len());
+        built.remove(0);
+        let control = self.mark.control();
+        let kept = self.mark.kept.load(std::sync::atomic::Ordering::Relaxed);
+        let upto = kept.checked_sub(1).and_then(|k| built.get(k)).copied();
+        if let (Some(control), Some(upto)) = (&control, upto)
+            && let Some(last) = messages.get_mut(upto.saturating_sub(1))
+        {
+            mark_message(last, control);
+        }
         let max_tokens = self
             .options
             .max_output_tokens
@@ -328,7 +386,10 @@ impl Anthropic {
         let mut body =
             json!({ "model": self.model_id, "max_tokens": max_tokens, "messages": messages });
         if !req.system.is_empty() {
-            body["system"] = json!(req.system);
+            body["system"] = match &control {
+                Some(c) => json!([{ "type": "text", "text": req.system, "cache_control": c }]),
+                None => json!(req.system),
+            };
         }
         if !req.tools.is_empty() {
             body["tools"] = req
@@ -343,6 +404,14 @@ impl Anthropic {
 
 impl Provider for Anthropic {
     fn complete(&self, req: &Request) -> Result<Response, ProviderError> {
+        self.complete_detailed(req).map(|(reply, _)| reply)
+    }
+
+    fn cache(&self, ttl: Option<CacheTtl>, kept: usize) {
+        self.mark.set(ttl, kept);
+    }
+
+    fn complete_detailed(&self, req: &Request) -> Result<(Response, CacheUsage), ProviderError> {
         let headers = [
             ("x-api-key", self.key.as_str()),
             ("anthropic-version", ANTHROPIC_VERSION),
@@ -354,7 +423,7 @@ impl Provider for Anthropic {
             req.timeout,
             self.options.retry_policy,
         )
-        .and_then(|text| parse_anthropic(&text))
+        .and_then(|text| Ok((parse_anthropic(&text)?, anthropic_cache(&text))))
         .map_err(|e| e.redact(&self.key))
     }
 }
@@ -1057,6 +1126,76 @@ pub fn parse_models_list(text: &str) -> Result<Vec<String>, ProviderError> {
     ids.sort();
     ids.dedup();
     Ok(ids)
+}
+
+/// The cache numbers of an `openai` answer; none reported is all ordinary input (item 26).
+fn openai_cache(text: &str) -> CacheUsage {
+    let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+    let n = |k: &str| v["usage"]["prompt_tokens_details"][k].as_u64().unwrap_or(0);
+    let (read, write) = (n("cached_tokens"), n("cache_write_tokens"));
+    let prompt = v["usage"]["prompt_tokens"].as_u64().unwrap_or(0);
+    CacheUsage {
+        input: prompt.saturating_sub(read + write),
+        write,
+        write_1h: 0,
+        read,
+    }
+}
+
+/// The cache numbers of an `anthropic` answer.
+fn anthropic_cache(text: &str) -> CacheUsage {
+    let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+    let u = &v["usage"];
+    let n = |k: &str| u[k].as_u64().unwrap_or(0);
+    CacheUsage {
+        input: n("input_tokens"),
+        write: n("cache_creation_input_tokens"),
+        write_1h: u["cache_creation"]["ephemeral_1h_input_tokens"]
+            .as_u64()
+            .unwrap_or(0),
+        read: n("cache_read_input_tokens"),
+    }
+}
+
+/// What the module asked this provider to cache (G12 K7); shared by the clones of a provider.
+#[derive(Default)]
+struct CacheMark {
+    /// 0 none, 1 five minutes, 2 one hour.
+    ttl: std::sync::atomic::AtomicU8,
+    kept: std::sync::atomic::AtomicUsize,
+}
+
+impl CacheMark {
+    fn set(&self, ttl: Option<CacheTtl>, kept: usize) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let code = match ttl {
+            None => 0,
+            Some(CacheTtl::Minutes5) => 1,
+            Some(CacheTtl::Hour1) => 2,
+        };
+        self.ttl.store(code, Relaxed);
+        self.kept.store(kept, Relaxed);
+    }
+
+    /// The `cache_control` object to put on the marked parts, if any is asked for.
+    fn control(&self) -> Option<Value> {
+        use std::sync::atomic::Ordering::Relaxed;
+        match self.ttl.load(Relaxed) {
+            1 => Some(json!({ "type": "ephemeral", "ttl": "5m" })),
+            2 => Some(json!({ "type": "ephemeral", "ttl": "1h" })),
+            _ => None,
+        }
+    }
+}
+
+/// Puts `control` on the last block of `message`, a string content becoming one text block.
+fn mark_message(message: &mut Value, control: &Value) {
+    if let Some(text) = message["content"].as_str().map(str::to_owned) {
+        message["content"] = json!([{ "type": "text", "text": text }]);
+    }
+    if let Some(block) = message["content"].as_array_mut().and_then(|a| a.last_mut()) {
+        block["cache_control"] = control.clone();
+    }
 }
 
 #[cfg(test)]
