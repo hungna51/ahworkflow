@@ -294,16 +294,35 @@ impl OpenAi {
         }));
         let mut body = json!({ "model": self.model_id, "messages": messages });
         if let Some(max_out) = self.options.max_output_tokens {
-            body["max_tokens"] = json!(max_out);
+            let key = if uses_max_completion_tokens(&self.model_id) {
+                "max_completion_tokens"
+            } else {
+                "max_tokens"
+            };
+            body[key] = json!(max_out);
         }
-        if self.options.reasoning_enabled
-            && let Some(first) = self
+        if self.options.reasoning_enabled {
+            let picked = self
                 .options
-                .reasoning_levels
-                .iter()
-                .find(|l| !l.api_value.trim().is_empty())
-        {
-            body["reasoning_effort"] = json!(first.api_value.trim());
+                .reasoning_level
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .and_then(|lvl| {
+                    self.options
+                        .reasoning_levels
+                        .iter()
+                        .find(|r| r.level == lvl && !r.api_value.trim().is_empty())
+                })
+                .or_else(|| {
+                    self.options
+                        .reasoning_levels
+                        .iter()
+                        .find(|r| !r.api_value.trim().is_empty())
+                });
+            if let Some(level) = picked {
+                body["reasoning_effort"] = json!(level.api_value.trim());
+            }
         }
         if !req.tools.is_empty() {
             body["tools"] = req
@@ -790,37 +809,29 @@ impl Cli {
     fn build_invocation(&self, prompt_text: String) -> (Vec<String>, String) {
         let (program, raw_args) = self.command.split_first().expect("checked non-empty");
         let family = known_cli_family(program);
-        let mut args: Vec<String> = raw_args.to_vec();
+        let mut args: Vec<String> = raw_args
+            .iter()
+            .filter(|a| !a.contains("{prompt}"))
+            .cloned()
+            .collect();
 
-        if family.is_some()
+        if self.options.cli_pass_model
+            && family.is_some()
             && !self.model_id.is_empty()
             && self.model_id != "default"
+            && !self.model_id.chars().any(char::is_whitespace)
             && !args
                 .iter()
                 .any(|a| a == "--model" || a.starts_with("--model=") || a == "-m")
         {
             let pos = args
                 .iter()
-                .position(|a| {
-                    a == "-"
-                        || a == "-p"
-                        || a == "--print"
-                        || a == "--prompt"
-                        || a.contains("{prompt}")
-                })
+                .position(|a| a == "-" || a == "-p" || a == "--print" || a == "--prompt")
                 .unwrap_or(args.len());
             args.splice(pos..pos, ["--model".to_owned(), self.model_id.clone()]);
         }
 
-        let mut used_arg_prompt = false;
-        for arg in &mut args {
-            if arg.contains("{prompt}") {
-                *arg = arg.replace("{prompt}", &prompt_text);
-                used_arg_prompt = true;
-            }
-        }
-        if !used_arg_prompt
-            && family == Some("agy")
+        if family == Some("agy")
             && !args.iter().any(|a| {
                 a == "-p"
                     || a.starts_with("-p=")
@@ -832,17 +843,19 @@ impl Cli {
             })
         {
             args.push("-p".to_owned());
-            args.push(prompt_text.clone());
-            used_arg_prompt = true;
         }
 
-        let stdin = if used_arg_prompt {
-            String::new()
-        } else {
-            prompt_text
-        };
-        (args, stdin)
+        (args, prompt_text)
     }
+}
+
+fn uses_max_completion_tokens(model_id: &str) -> bool {
+    let id = model_id.trim().to_ascii_lowercase();
+    let tail = id.rsplit('/').next().unwrap_or(&id);
+    tail.starts_with("gpt-5")
+        || ["o1", "o3", "o4"]
+            .iter()
+            .any(|p| tail == *p || tail.starts_with(&format!("{p}-")))
 }
 
 impl Provider for Cli {
@@ -1064,6 +1077,7 @@ fn send_with_policy(
                 {
                     std::thread::sleep(retry_backoff);
                 }
+                400 | 401 | 403 | 404 | 422 => return Err(status_error(status, &text)),
                 _ if policy == RetryPolicy::AllErrors
                     && attempt < 3
                     && Instant::now() + retry_backoff < deadline =>
@@ -1468,31 +1482,40 @@ mod tests {
             name: "A".into(),
             kind: ModelKind::Cli,
             model_id: "gemini-4-hydrogen-high".into(),
-            endpoint: "agy --output-format json -p {prompt}".into(),
+            endpoint: "agy -p --output-format json".into(),
             key_env: String::new(),
             price_in: 0.0,
             price_out: 0.0,
             context_tokens: 1000,
             max_parallel: 1,
         };
-        let cli = Cli::from_def(&def, Path::new(".")).unwrap();
+        let cli = Cli::from_def(&def, Path::new("."))
+            .unwrap()
+            .with_options(ModelOptions {
+                cli_pass_model: true,
+                ..ModelOptions::default()
+            });
         let (args, stdin) = cli.build_invocation("hi".into());
         assert_eq!(
             args,
             [
-                "--output-format",
-                "json",
                 "--model",
                 "gemini-4-hydrogen-high",
                 "-p",
-                "hi"
+                "--output-format",
+                "json",
             ]
         );
-        assert!(stdin.is_empty());
+        assert_eq!(stdin, "hi");
 
         def.endpoint = "codex exec --skip-git-repo-check --json -".into();
         def.model_id = "gpt-5.4".into();
-        let cli = Cli::from_def(&def, Path::new(".")).unwrap();
+        let cli = Cli::from_def(&def, Path::new("."))
+            .unwrap()
+            .with_options(ModelOptions {
+                cli_pass_model: true,
+                ..ModelOptions::default()
+            });
         let (args, stdin) = cli.build_invocation("hi".into());
         assert_eq!(
             args,
@@ -1510,10 +1533,55 @@ mod tests {
         // Unknown / custom binaries keep their arguments untouched.
         def.endpoint = "\"ahw-test-plugin\" cli plain".into();
         def.model_id = "x".into();
-        let cli = Cli::from_def(&def, Path::new(".")).unwrap();
+        let cli = Cli::from_def(&def, Path::new("."))
+            .unwrap()
+            .with_options(ModelOptions {
+                cli_pass_model: true,
+                ..ModelOptions::default()
+            });
         let (args, stdin) = cli.build_invocation("hi".into());
         assert_eq!(args, ["cli", "plain"]);
         assert_eq!(stdin, "hi");
+    }
+
+    #[test]
+    fn openai_reasoning_effort_sends_chosen_level_not_always_first() {
+        use crate::ai::models::ReasoningLevel;
+        let def = ModelDef {
+            id: "o3".into(),
+            name: "o3-mini".into(),
+            kind: ModelKind::OpenAi,
+            model_id: "o3-mini".into(),
+            endpoint: "https://api.openai.com/v1".into(),
+            key_env: String::new(),
+            price_in: 0.0,
+            price_out: 0.0,
+            context_tokens: 200_000,
+            max_parallel: 1,
+        };
+        let req = Request {
+            system: String::new(),
+            messages: vec![Message::User("hi".into())],
+            tools: vec![],
+            timeout: Duration::from_secs(10),
+        };
+        let oai = OpenAi::with_key(&def, None).with_options(ModelOptions {
+            reasoning_enabled: true,
+            reasoning_levels: vec![
+                ReasoningLevel {
+                    level: "low".into(),
+                    api_value: "low-val".into(),
+                },
+                ReasoningLevel {
+                    level: "high".into(),
+                    api_value: "high-val".into(),
+                },
+            ],
+            reasoning_level: Some("high".into()),
+            ..ModelOptions::default()
+        });
+        let body = oai.body(&req);
+        assert_eq!(body["reasoning_effort"], json!("high-val"));
     }
 
     #[test]
@@ -1559,5 +1627,191 @@ mod tests {
                 "gemini-4-neon-high".to_owned()
             ]
         );
+    }
+
+    #[test]
+    fn cli_existing_model_does_not_inject_model_flag_and_always_uses_stdin() {
+        // Legacy CLI model whose descriptive `model_id` contains flags/spaces must not get `--model`.
+        let legacy = ModelDef {
+            id: "claude".into(),
+            name: "Claude CLI".into(),
+            kind: ModelKind::Cli,
+            model_id: "claude -p".into(),
+            endpoint: "claude -p --output-format json".into(),
+            key_env: String::new(),
+            price_in: 0.0,
+            price_out: 0.0,
+            context_tokens: 200_000,
+            max_parallel: 1,
+        };
+        let cli = Cli::from_def(&legacy, Path::new(".")).unwrap();
+        let (args, stdin) = cli.build_invocation("hello stdin".into());
+        assert_eq!(args, ["-p", "--output-format", "json"]);
+        assert_eq!(stdin, "hello stdin");
+
+        // Even `agy` endpoints must send the prompt via stdin, never via CLI args (32K Windows limit).
+        let agy = ModelDef {
+            id: "agy".into(),
+            name: "Agy".into(),
+            kind: ModelKind::Cli,
+            model_id: "gemini-4-hydrogen-high".into(),
+            endpoint: "agy --output-format json -p {prompt}".into(),
+            ..legacy
+        };
+        let cli = Cli::from_def(&agy, Path::new(".")).unwrap();
+        let big_prompt = "x".repeat(40_000);
+        let (args, stdin) = cli.build_invocation(big_prompt.clone());
+        assert!(
+            !args.iter().any(|a| a.contains("xxxx") || a == "{prompt}"),
+            "prompt must never be placed on CLI args: {args:?}"
+        );
+        assert_eq!(stdin, big_prompt);
+
+        let eq_form = ModelDef {
+            endpoint: "agy --output-format json --prompt={prompt}".into(),
+            ..agy
+        };
+        let cli = Cli::from_def(&eq_form, Path::new(".")).unwrap();
+        let (args, stdin) = cli.build_invocation(big_prompt.clone());
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.contains("{prompt}") || a.contains("xxxx")),
+            "{args:?}"
+        );
+        assert_eq!(stdin, big_prompt);
+    }
+
+    #[test]
+    fn openai_o_series_uses_max_completion_tokens() {
+        let def = ModelDef {
+            id: "o3".into(),
+            name: "o3-mini".into(),
+            kind: ModelKind::OpenAi,
+            model_id: "o3-mini".into(),
+            endpoint: "https://api.openai.com/v1".into(),
+            key_env: String::new(),
+            price_in: 0.0,
+            price_out: 0.0,
+            context_tokens: 200_000,
+            max_parallel: 1,
+        };
+        let req = Request {
+            system: String::new(),
+            messages: vec![Message::User("hi".into())],
+            tools: vec![],
+            timeout: Duration::from_secs(10),
+        };
+        let oai = OpenAi::with_key(&def, None).with_options(ModelOptions {
+            max_output_tokens: Some(12_345),
+            ..ModelOptions::default()
+        });
+        let body = oai.body(&req);
+        assert_eq!(body["max_completion_tokens"], json!(12_345));
+        assert!(body.get("max_tokens").is_none());
+
+        let gpt_def = ModelDef {
+            model_id: "gpt-4o".into(),
+            ..def
+        };
+        let gpt_body = OpenAi::with_key(&gpt_def, None)
+            .with_options(ModelOptions {
+                max_output_tokens: Some(4096),
+                ..ModelOptions::default()
+            })
+            .body(&req);
+        assert_eq!(gpt_body["max_tokens"], json!(4096));
+        assert!(gpt_body.get("max_completion_tokens").is_none());
+
+        let gpt5_def = ModelDef {
+            model_id: "gpt-5.4".into(),
+            ..gpt_def
+        };
+        let gpt5_body = OpenAi::with_key(&gpt5_def, None)
+            .with_options(ModelOptions {
+                max_output_tokens: Some(4096),
+                ..ModelOptions::default()
+            })
+            .body(&req);
+        assert_eq!(gpt5_body["max_completion_tokens"], json!(4096));
+        assert!(gpt5_body.get("max_tokens").is_none());
+    }
+
+    #[test]
+    fn send_with_policy_never_retries_400_or_401_even_under_all_errors() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        for status in [400u16, 401u16] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let addr = listener.local_addr().unwrap();
+            let hits = Arc::new(AtomicUsize::new(0));
+            let stop = Arc::new(AtomicBool::new(false));
+            let (hits_srv, stop_srv) = (hits.clone(), stop.clone());
+            let handle = std::thread::spawn(move || {
+                while !stop_srv.load(Ordering::SeqCst) {
+                    let Ok((mut s, _)) = listener.accept() else {
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    };
+                    let _ = s.set_nonblocking(false);
+                    hits_srv.fetch_add(1, Ordering::SeqCst);
+                    let mut req_buf = Vec::new();
+                    let mut chunk = [0u8; 512];
+                    while !req_buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                        let Ok(n) = s.read(&mut chunk) else { break };
+                        if n == 0 {
+                            break;
+                        }
+                        req_buf.extend_from_slice(&chunk[..n]);
+                    }
+                    if let Some(hdr_end) = req_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&req_buf[..hdr_end]);
+                        let len = headers
+                            .lines()
+                            .find_map(|l| {
+                                let (k, v) = l.split_once(':')?;
+                                k.trim()
+                                    .eq_ignore_ascii_case("content-length")
+                                    .then(|| v.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .unwrap_or(0);
+                        let have = req_buf.len() - (hdr_end + 4);
+                        if have < len {
+                            let mut rest = vec![0u8; len - have];
+                            let _ = s.read_exact(&mut rest);
+                        }
+                    }
+                    let resp = format!(
+                        "HTTP/1.1 {status} Error\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                    );
+                    let _ = s.write_all(resp.as_bytes());
+                    let _ = s.flush();
+                    let _ = s.shutdown(std::net::Shutdown::Write);
+                }
+            });
+
+            let url = format!("http://{addr}/v1/chat/completions");
+            let err = send_with_policy(
+                &url,
+                &[],
+                &json!({"model":"x"}),
+                Duration::from_secs(5),
+                RetryPolicy::AllErrors,
+            )
+            .unwrap_err();
+            stop.store(true, Ordering::SeqCst);
+            let _ = handle.join();
+            assert!(matches!(err, ProviderError::Status { status: s, .. } if s == status));
+            assert_eq!(
+                hits.load(Ordering::SeqCst),
+                1,
+                "status {status} must not be retried"
+            );
+        }
     }
 }

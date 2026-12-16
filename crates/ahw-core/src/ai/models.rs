@@ -66,6 +66,10 @@ pub struct ModelOptions {
     #[serde(default = "default_reasoning_levels")]
     pub reasoning_levels: Vec<ReasoningLevel>,
     #[serde(default)]
+    pub reasoning_level: Option<String>,
+    #[serde(default)]
+    pub cli_pass_model: bool,
+    #[serde(default)]
     pub retry_policy: RetryPolicy,
     /// Cache prices, USD per million tokens (G12 item 27); empty is the input price.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,6 +98,8 @@ impl Default for ModelOptions {
             input_image: false,
             reasoning_enabled: false,
             reasoning_levels: default_reasoning_levels(),
+            reasoning_level: None,
+            cli_pass_model: false,
             retry_policy: RetryPolicy::Default,
             price_cache_read: None,
             price_cache_write_5m: None,

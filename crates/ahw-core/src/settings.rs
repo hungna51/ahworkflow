@@ -3,6 +3,8 @@
 //! broadcast on a `watch` channel so every window sees them.
 //! See `docs/specs/G2-canvas/spec.md` stories 16 and 20.
 
+use std::collections::HashSet;
+use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -53,6 +55,114 @@ pub enum LengthUnit {
     In,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileOpenRule {
+    pub ext: String,
+    pub program: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtError {
+    Empty,
+    Space,
+    InnerDot,
+    Separator,
+    TooLong,
+}
+
+impl ExtError {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Empty => "Đuôi tệp không được để trống.",
+            Self::Space => "Đuôi tệp không được chứa khoảng trắng.",
+            Self::InnerDot => "Đuôi tệp không được chứa dấu chấm ở giữa.",
+            Self::Separator => "Đuôi tệp không được chứa ký tự \\, / hoặc :.",
+            Self::TooLong => "Đuôi tệp không được dài quá 20 ký tự.",
+        }
+    }
+}
+
+impl fmt::Display for ExtError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.reason())
+    }
+}
+
+pub fn normalize_ext(raw: &str) -> Result<String, ExtError> {
+    let trimmed = raw.trim();
+    let body = trimmed.strip_prefix('.').unwrap_or(trimmed);
+    if body.is_empty() {
+        return Err(ExtError::Empty);
+    }
+    if body.chars().any(char::is_whitespace) {
+        return Err(ExtError::Space);
+    }
+    if body.contains('.') {
+        return Err(ExtError::InnerDot);
+    }
+    if body.chars().any(|c| matches!(c, '\\' | '/' | ':')) {
+        return Err(ExtError::Separator);
+    }
+    if body.chars().count() > 20 {
+        return Err(ExtError::TooLong);
+    }
+    Ok(body.to_ascii_lowercase())
+}
+
+fn deserialize_file_open_rules<'de, D>(deserializer: D) -> Result<Vec<FileOpenRule>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = serde_json::Value::deserialize(deserializer)?;
+    let Some(items) = val.as_array() else {
+        if !val.is_null() {
+            eprintln!("settings.json: file_open_rules is not an array; ignoring broken value");
+        }
+        return Ok(Vec::new());
+    };
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(items.len());
+    for (idx, item) in items.iter().enumerate() {
+        let Some(obj) = item.as_object() else {
+            eprintln!("settings.json: file_open_rules[{idx}] is not an object; skipping");
+            continue;
+        };
+        let (Some(raw_ext), Some(program)) = (
+            obj.get("ext").and_then(|v| v.as_str()),
+            obj.get("program").and_then(|v| v.as_str()),
+        ) else {
+            eprintln!("settings.json: file_open_rules[{idx}] is missing ext or program; skipping");
+            continue;
+        };
+        let ext = match normalize_ext(raw_ext) {
+            Ok(e) => e,
+            Err(reason) => {
+                eprintln!(
+                    "settings.json: file_open_rules[{idx}] has invalid ext {raw_ext:?} ({reason}); skipping"
+                );
+                continue;
+            }
+        };
+        let trimmed_prog = program.trim();
+        let has_exe = Path::new(trimmed_prog)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+        if trimmed_prog.is_empty() || !has_exe {
+            eprintln!(
+                "settings.json: file_open_rules[{idx}] has invalid program {program:?}; skipping"
+            );
+            continue;
+        }
+        if seen.insert(ext.clone()) {
+            out.push(FileOpenRule {
+                ext,
+                program: trimmed_prog.to_owned(),
+            });
+        }
+    }
+    Ok(out)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -81,6 +191,9 @@ pub struct Settings {
     pub last_run_version: Option<String>,
     /// Most conversations the app keeps warm at once (G12 item 35).
     pub keepwarm_max: u32,
+    /// Per-extension external program open rules (G10).
+    #[serde(default, deserialize_with = "deserialize_file_open_rules")]
+    pub file_open_rules: Vec<FileOpenRule>,
 }
 
 pub const DEFAULT_ACCENT: &str = "blue";
@@ -103,6 +216,7 @@ impl Default for Settings {
             last_notified_version: None,
             last_run_version: None,
             keepwarm_max: 3,
+            file_open_rules: Vec::new(),
         }
     }
 }
