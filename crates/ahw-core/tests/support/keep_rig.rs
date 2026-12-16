@@ -54,6 +54,12 @@ level = "read"
 command = ["{exe}", "echo"]
 
 [[tool]]
+name = "read_file"
+description = "the text of a file"
+level = "read"
+command = ["{exe}", "tool", "read-file"]
+
+[[tool]]
 name = "big"
 description = "a result of `bytes` characters"
 level = "read"

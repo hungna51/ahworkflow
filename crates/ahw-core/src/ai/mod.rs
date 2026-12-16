@@ -280,7 +280,8 @@ impl Agent<'_> {
         if !cfg.keep || cfg.keep_key.trim().is_empty() {
             return Ok(None);
         }
-        let key = plugin::expand(&cfg.keep_key, self.input.inputs)?;
+        // A key that cannot be made (an unknown `{{in.*}}`) is a bad key: the job runs (item 3).
+        let key = plugin::expand(&cfg.keep_key, self.input.inputs).unwrap_or_default();
         if key.trim().is_empty() || key.chars().count() > keep::KEY_MAX {
             self.keep_event("off", "", 0, "bad_key")?;
             return Ok(None);
@@ -521,7 +522,16 @@ impl Agent<'_> {
                 args: cut(&self.mask(&call.input.to_string())),
             })?;
             let (workspace, job) = (self.input.workspace, self.input.job);
-            let result = tool::call(self.ctx, &call.name, &call.input, grant, workspace, job);
+            let hide = self.masker.get().map(Redactor::secrets).unwrap_or_default();
+            let result = tool::call_hiding(
+                self.ctx,
+                &call.name,
+                &call.input,
+                grant,
+                workspace,
+                job,
+                &hide,
+            );
             // The engine logs a `ToolRun` from this file; a tool is not a process block.
             let _ = fs::remove_file(workspace.join(plugin::REPORT_FILE));
             if self.live.killed() {
