@@ -1,6 +1,6 @@
 # G11: Module gọi workflow khác (bước 1)
 
-Trạng thái: **bước 1 (Specify), nháp của AI, chờ PO duyệt.**
+Trạng thái: **PO duyệt bước 1 (Specify) ngày 16/12/2026, qua việc gộp PR 434. Tiếp theo: bước 2 (Clarify), các câu hỏi mở ở cuối tài liệu chưa có câu trả lời.**
 
 Nguồn: nhu cầu từ plugin Teams (repo `hungna51/ahw-plugin-teams`). `specs/plugin-teams.md` mục DV10: một workflow gọi thẳng được workflow khác và truyền dữ liệu sang, job mới vào ở module đầu vào của workflow được gọi và tính vào giới hạn của module đó, một workflow gọi được chính nó, job gọi không chờ job được gọi. Mục CP8: vòng sửa rồi gửi check lại làm bằng workflow gọi lại chính nó, vì AHW không cho nối vòng trong một workflow. Mục KH6: module dựng sẵn để một workflow gọi workflow khác, truyền dữ liệu có cấu trúc và nhiều tệp. `specs/plugin-teams-plan.md` mục 8, dòng KH6 và ghi chú "`run_workflow` không chờ: job gọi kết thúc ngay sau khi gọi, nên vòng sửa (CP8) không tự khóa mình ở giới hạn 1". Phía AHW: `docs/specs/G7-tien-trinh-nghe-cua-plugin/spec.md` điều 15 ghi "Job từ workflow khác đi vào module nguồn thuộc spec module gọi workflow khác", và G7, G8 đều để việc này ở "Ngoài phạm vi".
 
