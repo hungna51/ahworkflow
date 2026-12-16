@@ -43,10 +43,13 @@ fn gate(release: Arc<AtomicBool>) -> BlockType {
     block_type("gate", json!({ "tag": "default" }), run)
 }
 
-fn count(active: Arc<AtomicUsize>, most: Arc<AtomicUsize>) -> BlockType {
+fn count(active: Arc<AtomicUsize>, most: Arc<AtomicUsize>, release: Arc<AtomicBool>) -> BlockType {
     let run: Run = Arc::new(move |_| {
         let now = active.fetch_add(1, Ordering::SeqCst) + 1;
         most.fetch_max(now, Ordering::SeqCst);
+        while !release.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(5));
+        }
         thread::sleep(Duration::from_millis(120));
         active.fetch_sub(1, Ordering::SeqCst);
         Ok(Map::from_iter([("out".to_owned(), json!("ok"))]))
@@ -190,7 +193,12 @@ fn qa_a_block_removed_while_running_does_not_stop_the_engine() {
 #[test]
 fn qa_lowering_concurrency_applies_to_new_takes() {
     let (active, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-    let mut fx = Fx::new(vec![count(active, Arc::clone(&most))]);
+    let release = Arc::new(AtomicBool::new(false));
+    let mut fx = Fx::new(vec![count(
+        Arc::clone(&active),
+        Arc::clone(&most),
+        Arc::clone(&release),
+    )]);
     let c = fx.add("count");
     let set = |fx: &mut Fx, n: u64| {
         let config = json!({ "concurrency": n });
@@ -202,11 +210,17 @@ fn qa_lowering_concurrency_applies_to_new_takes() {
             .unwrap();
     };
     set(&mut fx, 3);
+    fx.host.pause(&c).unwrap();
+    thread::sleep(Duration::from_millis(200));
     let jobs: Vec<_> = (0..3)
         .map(|_| fx.host.trigger(&c, Some("go"), &[]).unwrap().remove(0))
         .collect();
-    jobs.iter().for_each(|j| fx.wait_done(&c, j));
+    fx.host.resume(&c).unwrap();
+    wait_until("3 concurrent jobs", || active.load(Ordering::SeqCst) == 3);
     assert_eq!(most.load(Ordering::SeqCst), 3);
+    release.store(true, Ordering::SeqCst);
+    jobs.iter().for_each(|j| fx.wait_done(&c, j));
+
     most.store(0, Ordering::SeqCst);
     set(&mut fx, 1);
     thread::sleep(Duration::from_millis(300));

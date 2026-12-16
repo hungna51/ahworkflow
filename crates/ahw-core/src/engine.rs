@@ -945,6 +945,7 @@ impl Engine {
             })
             .collect();
         let revision = self.job_revision(job)?;
+        let mut to_enqueue = Vec::new();
         for n in 1..=count {
             let child = format!("{job}.{n}");
             if !wires.is_empty() {
@@ -959,9 +960,14 @@ impl Engine {
             }
             for (block, job) in reached {
                 if self.inputs_ready(wf, &block, &job) {
-                    self.enqueue(&block, &job)?;
+                    to_enqueue.push((block, job));
                 }
             }
+        }
+        // Enqueue every child together after all hand-overs finish so slow I/O on earlier children
+        // does not stagger downstream starts across block-loop ticks.
+        for (block, job) in to_enqueue {
+            self.enqueue(&block, &job)?;
         }
         if let (0, Some(m)) = (count, gather) {
             self.enqueue(m, job)?;
