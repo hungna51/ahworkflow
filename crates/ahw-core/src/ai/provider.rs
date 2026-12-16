@@ -33,6 +33,7 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -110,6 +111,9 @@ pub enum ProviderError {
     Network(String),
     #[error("trả lời của model không đọc được: {0}")]
     Invalid(String),
+    /// The CLI could not go on in the session (G12 item 41): it failed and printed no answer.
+    #[error("CLI không còn phiên cũ: {0}")]
+    SessionGone(String),
     #[error("CLI model lỗi: {0}")]
     Cli(String),
     /// The key store could not be read (G5a plan.md §3); there is no fallback.
@@ -129,6 +133,7 @@ impl ProviderError {
             Network(m) => Network(redact(&m, key)),
             Invalid(m) => Invalid(redact(&m, key)),
             Cli(m) => Cli(redact(&m, key)),
+            SessionGone(m) => SessionGone(redact(&m, key)),
             e @ (MissingKey(_) | Timeout | Secrets(_)) => e,
         }
     }
@@ -145,8 +150,82 @@ pub fn redact(text: &str, key: &str) -> String {
     }
 }
 
+/// How long the provider keeps what it was asked to cache (G12 item 24).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CacheTtl {
+    Minutes5,
+    Hour1,
+}
+
+/// What a CLI answered in a session.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CliAnswer {
+    pub reply: Response,
+    pub usage: CacheUsage,
+    /// The session id the CLI reported, if any.
+    pub session: Option<String>,
+    /// `total_cost_usd`: the money of the whole session so far.
+    pub total_usd: Option<f64>,
+}
+
+/// The input of one answer by how it is billed (G12 item 26); `input` is the ordinary part.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CacheUsage {
+    pub input: u64,
+    pub write: u64,
+    /// The part of `write` that is for one hour.
+    pub write_1h: u64,
+    pub read: u64,
+}
+
 pub trait Provider: Send + Sync {
     fn complete(&self, req: &Request) -> Result<Response, ProviderError>;
+    /// [`Provider::complete`] with the cache numbers of the answer. A provider that does not
+    /// report them has all input as ordinary input.
+    fn complete_detailed(&self, req: &Request) -> Result<(Response, CacheUsage), ProviderError> {
+        let reply = self.complete(req)?;
+        let usage = CacheUsage {
+            input: reply.tokens_in,
+            ..CacheUsage::default()
+        };
+        Ok((reply, usage))
+    }
+
+    /// Asks the provider to cache the start of the prompt up to `kept` messages (G12 item 24);
+    /// `None` asks for nothing. A provider that caches by itself ignores it.
+    fn cache(&self, _ttl: Option<CacheTtl>, _kept: usize) {}
+
+    /// A ping of the session of a `cli` model (G12 item 44, K14): the command line of
+    /// `Cli::keepwarm_invocation`. Gives the cache numbers and the output tokens.
+    fn ping_session(
+        &self,
+        _session: &str,
+        _timeout: Duration,
+    ) -> Result<(CacheUsage, u64), ProviderError> {
+        Err(ProviderError::Invalid(
+            "model này không nhận ping giữ ấm".into(),
+        ))
+    }
+
+    /// A `cli` model run in a session (G12 items 40 to 43): `resume` is the session to go on in.
+    fn complete_session(
+        &self,
+        _req: &Request,
+        _resume: Option<&str>,
+    ) -> Result<CliAnswer, ProviderError> {
+        Err(ProviderError::Invalid(
+            "model này không chạy theo phiên".into(),
+        ))
+    }
+
+    /// A call that only keeps the cache warm (G12 item 32): the request as it is, with the
+    /// shortest answer the provider allows, and no thinking. `one_token` asks for one token where
+    /// zero was refused. Gives the cache numbers and the output tokens.
+    fn ping(&self, _req: &Request, _one_token: bool) -> Result<(CacheUsage, u64), ProviderError> {
+        Err(ProviderError::Invalid(
+            "model này không nhận ping giữ ấm".into(),
+        ))
+    }
 }
 
 /// The `openai` kind. No `Debug`: it holds the key.
@@ -260,7 +339,32 @@ impl OpenAi {
 }
 
 impl Provider for OpenAi {
+    fn ping(&self, req: &Request, _one_token: bool) -> Result<(CacheUsage, u64), ProviderError> {
+        let mut body = self.body(req);
+        if let Some(map) = body.as_object_mut() {
+            map.remove("max_tokens");
+            map.remove("reasoning_effort");
+            map.insert("max_completion_tokens".to_owned(), json!(1));
+        }
+        let auth = self.key.as_ref().map(|k| format!("Bearer {k}"));
+        let headers: Vec<(&str, &str)> =
+            auth.iter().map(|a| ("authorization", a.as_str())).collect();
+        let key = self.key.as_deref().unwrap_or_default();
+        let policy = RetryPolicy::Default;
+        send_with_policy(&self.url, &headers, &body, req.timeout, policy)
+            .map(|text| {
+                let out = serde_json::from_str::<Value>(&text)
+                    .map_or(0, |v| v["usage"]["completion_tokens"].as_u64().unwrap_or(0));
+                (openai_cache(&text), out)
+            })
+            .map_err(|e| e.redact(key))
+    }
+
     fn complete(&self, req: &Request) -> Result<Response, ProviderError> {
+        self.complete_detailed(req).map(|(reply, _)| reply)
+    }
+
+    fn complete_detailed(&self, req: &Request) -> Result<(Response, CacheUsage), ProviderError> {
         let auth = self.key.as_ref().map(|k| format!("Bearer {k}"));
         let headers: Vec<(&str, &str)> =
             auth.iter().map(|a| ("authorization", a.as_str())).collect();
@@ -272,7 +376,7 @@ impl Provider for OpenAi {
             req.timeout,
             self.options.retry_policy,
         )
-        .and_then(|text| parse(&text))
+        .and_then(|text| Ok((parse(&text)?, openai_cache(&text))))
         .map_err(|e| e.redact(key))
     }
 }
@@ -284,6 +388,7 @@ pub struct Anthropic {
     url: String,
     key: String,
     options: ModelOptions,
+    mark: Arc<CacheMark>,
 }
 
 impl Anthropic {
@@ -303,7 +408,15 @@ impl Anthropic {
             url: endpoint_url(&def.endpoint, "/v1/messages"),
             key: key.expose().to_owned(),
             options: ModelOptions::default(),
+            mark: Arc::default(),
         })
+    }
+
+    /// Asks for the start of the prompt to be cached for `ttl` (G12 K7).
+    #[must_use]
+    pub fn with_cache(self, ttl: CacheTtl) -> Self {
+        self.mark.set(Some(ttl), 0);
+        self
     }
 
     /// Applies extended model options (max output tokens, retry policy).
@@ -314,7 +427,10 @@ impl Anthropic {
 
     fn body(&self, req: &Request) -> Value {
         let mut messages: Vec<Value> = Vec::with_capacity(req.messages.len());
+        // `built[i]`: how many messages are built once `req.messages[i]` is.
+        let mut built = Vec::with_capacity(req.messages.len());
         for m in &req.messages {
+            built.push(messages.len());
             match m {
                 Message::User(text) => messages.push(json!({ "role": "user", "content": text })),
                 Message::Assistant { text, tool_calls } => {
@@ -340,6 +456,16 @@ impl Anthropic {
                 }
             }
         }
+        built.push(messages.len());
+        built.remove(0);
+        let control = self.mark.control();
+        let kept = self.mark.kept.load(std::sync::atomic::Ordering::Relaxed);
+        let upto = kept.checked_sub(1).and_then(|k| built.get(k)).copied();
+        if let (Some(control), Some(upto)) = (&control, upto)
+            && let Some(last) = messages.get_mut(upto.saturating_sub(1))
+        {
+            mark_message(last, control);
+        }
         let max_tokens = self
             .options
             .max_output_tokens
@@ -347,7 +473,10 @@ impl Anthropic {
         let mut body =
             json!({ "model": self.model_id, "max_tokens": max_tokens, "messages": messages });
         if !req.system.is_empty() {
-            body["system"] = json!(req.system);
+            body["system"] = match &control {
+                Some(c) => json!([{ "type": "text", "text": req.system, "cache_control": c }]),
+                None => json!(req.system),
+            };
         }
         if !req.tools.is_empty() {
             body["tools"] = req
@@ -362,6 +491,32 @@ impl Anthropic {
 
 impl Provider for Anthropic {
     fn complete(&self, req: &Request) -> Result<Response, ProviderError> {
+        self.complete_detailed(req).map(|(reply, _)| reply)
+    }
+
+    fn ping(&self, req: &Request, one_token: bool) -> Result<(CacheUsage, u64), ProviderError> {
+        let mut body = self.body(req);
+        body["max_tokens"] = json!(u64::from(one_token));
+        if let Some(map) = body.as_object_mut() {
+            for k in ["thinking", "stream", "tool_choice"] {
+                map.remove(k);
+            }
+        }
+        let headers = [
+            ("x-api-key", self.key.as_str()),
+            ("anthropic-version", ANTHROPIC_VERSION),
+        ];
+        let policy = RetryPolicy::Default;
+        send_with_policy(&self.url, &headers, &body, req.timeout, policy)
+            .map(|text| (anthropic_cache(&text), anthropic_output(&text)))
+            .map_err(|e| e.redact(&self.key))
+    }
+
+    fn cache(&self, ttl: Option<CacheTtl>, kept: usize) {
+        self.mark.set(ttl, kept);
+    }
+
+    fn complete_detailed(&self, req: &Request) -> Result<(Response, CacheUsage), ProviderError> {
         let headers = [
             ("x-api-key", self.key.as_str()),
             ("anthropic-version", ANTHROPIC_VERSION),
@@ -373,7 +528,7 @@ impl Provider for Anthropic {
             req.timeout,
             self.options.retry_policy,
         )
-        .and_then(|text| parse_anthropic(&text))
+        .and_then(|text| Ok((parse_anthropic(&text)?, anthropic_cache(&text))))
         .map_err(|e| e.redact(&self.key))
     }
 }
@@ -557,7 +712,7 @@ pub struct Cli {
     command: Vec<String>,
     model_id: String,
     workspace: PathBuf,
-    cli_pass_model: bool,
+    options: ModelOptions,
 }
 
 impl Cli {
@@ -570,14 +725,85 @@ impl Cli {
             command,
             model_id: def.model_id.trim().to_owned(),
             workspace: workspace.to_owned(),
-            cli_pass_model: false,
+            options: ModelOptions::default(),
         })
     }
 
-    /// Applies extended model options (whether `--model <model_id>` is passed for new CLI entries).
+    /// Applies the options of the model: how to go on in a session (G12 item 40).
+    #[must_use]
     pub fn with_options(mut self, options: ModelOptions) -> Self {
-        self.cli_pass_model = options.cli_pass_model;
+        self.options = options;
         self
+    }
+
+    /// Whether the model says how to go on in a session.
+    pub fn can_resume(&self) -> bool {
+        !self.options.resume_args.is_empty()
+    }
+
+    /// The command line that keeps the cache of session `session` warm (G12 item 44, K14): the
+    /// flags of the turn's own command line, the way to go on in a copy of the session that is
+    /// not saved, and the shortest prompt. Nothing of any job's prompt.
+    pub fn keepwarm_invocation(&self, session: &str) -> (Vec<String>, String) {
+        let (mut args, _) = self.build_invocation(String::new());
+        args.retain(|a| a != "-p" && a != "--print" && !a.contains("{prompt}"));
+        args.extend(self.resume_args(session));
+        args.extend(["--no-session-persistence", "-p", "."].map(str::to_owned));
+        (args, String::new())
+    }
+
+    fn resume_args(&self, session: &str) -> Vec<String> {
+        let args = self.options.resume_args.iter();
+        args.map(|a| a.replace("{session}", session)).collect()
+    }
+
+    /// Runs the CLI once. `resume`: the session to go on in, with only the new prompt.
+    fn exec(&self, req: &Request, resume: Option<&str>) -> Result<String, ProviderError> {
+        let mut prompt: Vec<&str> = vec![&req.system];
+        prompt.extend(req.messages.iter().map(|m| match m {
+            Message::User(text) | Message::Assistant { text, .. } => text.as_str(),
+            Message::Tool { content, .. } => content.as_str(),
+        }));
+        prompt.retain(|p| !p.is_empty());
+        let (mut args, stdin) = self.build_invocation(prompt.join("\n\n"));
+        if let Some(session) = resume {
+            args.extend(self.resume_args(session));
+        }
+        self.run_raw(&args, stdin, req.timeout, resume.is_some())
+    }
+
+    /// Runs the command with `args` and `stdin`. `resumed`: a silent failure then means the
+    /// session is gone.
+    fn run_raw(
+        &self,
+        args: &[String],
+        stdin: String,
+        timeout: Duration,
+        resumed: bool,
+    ) -> Result<String, ProviderError> {
+        let program = &self.command[0];
+        let none: [(&str, &str); 0] = [];
+        let (status, stdout, stderr) =
+            crate::plugin::run_child(program, args, none, &self.workspace, stdin, timeout)
+                .map_err(ProviderError::Cli)?;
+        let with_stderr = |msg: String| match stderr.trim() {
+            "" => ProviderError::Cli(msg),
+            err => ProviderError::Cli(format!("{msg}\n{err}")),
+        };
+        let silent_failure = matches!(&status, Ok(s) if !s.success()) && stdout.trim().is_empty();
+        if resumed && silent_failure {
+            return Err(with_stderr_gone(
+                format!("`{program}` thoát với lỗi"),
+                &stderr,
+            ));
+        }
+        match status {
+            Err(m) if m.starts_with("timed out") => return Err(ProviderError::Timeout),
+            Err(m) => return Err(with_stderr(m)),
+            Ok(s) if !s.success() => return Err(with_stderr(format!("`{program}` thoát với {s}"))),
+            Ok(_) => {}
+        }
+        Ok(stdout)
     }
 
     fn build_invocation(&self, prompt_text: String) -> (Vec<String>, String) {
@@ -589,7 +815,7 @@ impl Cli {
             .cloned()
             .collect();
 
-        if self.cli_pass_model
+        if self.options.cli_pass_model
             && family.is_some()
             && !self.model_id.is_empty()
             && self.model_id != "default"
@@ -635,29 +861,63 @@ fn uses_max_completion_tokens(model_id: &str) -> bool {
 impl Provider for Cli {
     /// `tools` are ignored: the CLI has its own (spec Q9).
     fn complete(&self, req: &Request) -> Result<Response, ProviderError> {
-        let mut prompt: Vec<&str> = vec![&req.system];
-        prompt.extend(req.messages.iter().map(|m| match m {
-            Message::User(text) | Message::Assistant { text, .. } => text.as_str(),
-            Message::Tool { content, .. } => content.as_str(),
-        }));
-        prompt.retain(|p| !p.is_empty());
-        let program = &self.command[0];
-        let (args, stdin) = self.build_invocation(prompt.join("\n\n"));
-        let none: [(&str, &str); 0] = [];
-        let (status, stdout, stderr) =
-            crate::plugin::run_child(program, &args, none, &self.workspace, stdin, req.timeout)
-                .map_err(ProviderError::Cli)?;
-        let with_stderr = |msg: String| match stderr.trim() {
-            "" => ProviderError::Cli(msg),
-            err => ProviderError::Cli(format!("{msg}\n{err}")),
+        parse_cli(&self.exec(req, None)?)
+    }
+
+    fn ping_session(
+        &self,
+        session: &str,
+        timeout: Duration,
+    ) -> Result<(CacheUsage, u64), ProviderError> {
+        let (args, stdin) = self.keepwarm_invocation(session);
+        let stdout = self.run_raw(&args, stdin, timeout, false)?;
+        let v: Value = serde_json::from_str(&stdout).unwrap_or(Value::Null);
+        let n = |k: &str| v["usage"][k].as_u64().unwrap_or(0);
+        let usage = CacheUsage {
+            input: n("input_tokens"),
+            write: n("cache_creation_input_tokens"),
+            write_1h: 0,
+            read: n("cache_read_input_tokens"),
         };
-        match status {
-            Err(m) if m.starts_with("timed out") => return Err(ProviderError::Timeout),
-            Err(m) => return Err(with_stderr(m)),
-            Ok(s) if !s.success() => return Err(with_stderr(format!("`{program}` thoát với {s}"))),
-            Ok(_) => {}
-        }
-        parse_cli(&stdout)
+        Ok((usage, n("output_tokens")))
+    }
+
+    fn complete_session(
+        &self,
+        req: &Request,
+        resume: Option<&str>,
+    ) -> Result<CliAnswer, ProviderError> {
+        let stdout = self.exec(req, resume)?;
+        let reply = parse_cli(&stdout)?;
+        let v: Value = serde_json::from_str(&stdout).unwrap_or(Value::Null);
+        let n = |k: &str| v["usage"][k].as_u64().unwrap_or(0);
+        let field = self
+            .options
+            .session_field
+            .as_deref()
+            .unwrap_or("session_id");
+        Ok(CliAnswer {
+            usage: CacheUsage {
+                input: n("input_tokens"),
+                write: n("cache_creation_input_tokens"),
+                write_1h: 0,
+                read: n("cache_read_input_tokens"),
+            },
+            session: v[field]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            total_usd: v["total_cost_usd"].as_f64(),
+            reply,
+        })
+    }
+}
+
+/// The error of a CLI that could not go on in its session, with what it said on stderr.
+fn with_stderr_gone(msg: String, stderr: &str) -> ProviderError {
+    match stderr.trim() {
+        "" => ProviderError::SessionGone(msg),
+        err => ProviderError::SessionGone(format!("{msg}\n{err}")),
     }
 }
 
@@ -1079,6 +1339,82 @@ pub fn parse_models_list(text: &str) -> Result<Vec<String>, ProviderError> {
     ids.sort();
     ids.dedup();
     Ok(ids)
+}
+
+/// The cache numbers of an `openai` answer; none reported is all ordinary input (item 26).
+fn openai_cache(text: &str) -> CacheUsage {
+    let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+    let n = |k: &str| v["usage"]["prompt_tokens_details"][k].as_u64().unwrap_or(0);
+    let (read, write) = (n("cached_tokens"), n("cache_write_tokens"));
+    let prompt = v["usage"]["prompt_tokens"].as_u64().unwrap_or(0);
+    CacheUsage {
+        input: prompt.saturating_sub(read + write),
+        write,
+        write_1h: 0,
+        read,
+    }
+}
+
+/// `usage.output_tokens` of an `anthropic` answer.
+fn anthropic_output(text: &str) -> u64 {
+    let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+    v["usage"]["output_tokens"].as_u64().unwrap_or(0)
+}
+
+/// The cache numbers of an `anthropic` answer.
+fn anthropic_cache(text: &str) -> CacheUsage {
+    let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+    let u = &v["usage"];
+    let n = |k: &str| u[k].as_u64().unwrap_or(0);
+    CacheUsage {
+        input: n("input_tokens"),
+        write: n("cache_creation_input_tokens"),
+        write_1h: u["cache_creation"]["ephemeral_1h_input_tokens"]
+            .as_u64()
+            .unwrap_or(0),
+        read: n("cache_read_input_tokens"),
+    }
+}
+
+/// What the module asked this provider to cache (G12 K7); shared by the clones of a provider.
+#[derive(Default)]
+struct CacheMark {
+    /// 0 none, 1 five minutes, 2 one hour.
+    ttl: std::sync::atomic::AtomicU8,
+    kept: std::sync::atomic::AtomicUsize,
+}
+
+impl CacheMark {
+    fn set(&self, ttl: Option<CacheTtl>, kept: usize) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let code = match ttl {
+            None => 0,
+            Some(CacheTtl::Minutes5) => 1,
+            Some(CacheTtl::Hour1) => 2,
+        };
+        self.ttl.store(code, Relaxed);
+        self.kept.store(kept, Relaxed);
+    }
+
+    /// The `cache_control` object to put on the marked parts, if any is asked for.
+    fn control(&self) -> Option<Value> {
+        use std::sync::atomic::Ordering::Relaxed;
+        match self.ttl.load(Relaxed) {
+            1 => Some(json!({ "type": "ephemeral", "ttl": "5m" })),
+            2 => Some(json!({ "type": "ephemeral", "ttl": "1h" })),
+            _ => None,
+        }
+    }
+}
+
+/// Puts `control` on the last block of `message`, a string content becoming one text block.
+fn mark_message(message: &mut Value, control: &Value) {
+    if let Some(text) = message["content"].as_str().map(str::to_owned) {
+        message["content"] = json!([{ "type": "text", "text": text }]);
+    }
+    if let Some(block) = message["content"].as_array_mut().and_then(|a| a.last_mut()) {
+        block["cache_control"] = control.clone();
+    }
 }
 
 #[cfg(test)]

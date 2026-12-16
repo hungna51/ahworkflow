@@ -116,17 +116,30 @@ fn interrupt(kr: Kr, n: usize, stop: impl FnOnce(&Kr, &str)) -> Kr {
 #[test]
 fn kh11_cancelling_keeps_the_conversation() {
     let slow = json!({ "delay_ms": 3000, "text": "muộn" });
-    let (kr, before) = after_j1(vec![tool(), text("xong"), tool(), slow], json!({}));
+    let (kr, before) = after_j1(
+        vec![tool(), text("xong"), tool(), slow, text("xong2")],
+        json!({}),
+    );
     let kr = interrupt(kr, 4, |kr, job| {
         kr.engine.cancel(job).unwrap();
     });
     same_file(&kr, &before);
+    // A new job of the key goes on from J1's turn, with nothing of the cancelled one.
+    kr.go("D-1");
+    assert_clean_retry(&kr, 4);
 }
 
 #[test]
 fn kh11_stopping_the_engine_keeps_the_conversation() {
     let slow = json!({ "delay_ms": 3000, "text": "muộn" });
-    let (kr, before) = after_j1(vec![tool(), text("xong"), tool(), slow], json!({}));
-    let kr = interrupt(kr, 4, |kr, _| kr.engine.abort());
+    let (kr, before) = after_j1(
+        vec![tool(), text("xong"), tool(), slow, text("xong2")],
+        json!({}),
+    );
+    let mut kr = interrupt(kr, 4, |kr, _| kr.engine.abort());
     same_file(&kr, &before);
+    // A new engine takes the job J2 back and runs it again from J1's turn.
+    kr.reopen();
+    kr.drain();
+    assert_clean_retry(&kr, 4);
 }

@@ -174,6 +174,8 @@ impl UiState {
             | EventKind::AiToolResult { .. }
             | EventKind::AiFinal { .. }
             | EventKind::AiKeep { .. }
+            | EventKind::AiCache { .. }
+            | EventKind::AiCliCost { .. }
             | EventKind::CalledWorkflow { .. }
             | EventKind::CalledBy { .. }
             // Counted at `Started`, which comes before it at a wait block too.

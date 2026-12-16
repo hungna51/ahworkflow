@@ -169,6 +169,25 @@ pub fn register_ai(ctx: &Context) -> Result<Registration, DuplicateKind> {
     )
 }
 
+/// Registers the `end_conversation` block type (G12 item 52): one `in`, one `out`, config `target`
+/// (an `ai` block of the workflow) and `key`. Kept apart from `register_builtins`, which the
+/// locked tests count; it goes where `register_ai` goes.
+pub fn register_end_conversation(ctx: &Context) -> Result<Registration, DuplicateKind> {
+    register(
+        ctx,
+        BlockType {
+            kind: "end_conversation".to_owned(),
+            inputs: vec![Port::new("in", "json")],
+            outputs: vec![Port::new("out", "json")],
+            config: json!({ "target": null, "key": null })
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+            run: crate::ai::end::runner(ctx),
+        },
+    )
+}
+
 fn builtins() -> Vec<BlockType> {
     let p = Port::new;
     [
@@ -487,6 +506,25 @@ impl BlockType {
 // shortcut: described by key, so every type (plugins too) shares one meaning
 // per key; store fields per type once a plugin declares its own.
 fn describe<'a>(block: &str, key: &'a str, default: &Value) -> (&'a str, &'a str, FieldKind) {
+    if block == "end_conversation" {
+        match key {
+            "target" => {
+                return (
+                    "Module AI đích",
+                    "Module ai của workflow này có hội thoại cần kết thúc",
+                    FieldKind::Text,
+                );
+            }
+            "key" => {
+                return (
+                    "Khóa hội thoại",
+                    "Khóa của hội thoại cần kết thúc; dùng được {{in.tên-cổng}}",
+                    FieldKind::Text,
+                );
+            }
+            _ => {}
+        }
+    }
     if block == "ai" {
         // Keys the `ai` block means differently from the others, or only it has.
         match key {

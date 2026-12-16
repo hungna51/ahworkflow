@@ -202,6 +202,8 @@ pub enum Edit {
     Offset(Option<i32>),
     DateFmt(DateFormat),
     AutoUpdate(bool),
+    /// Most conversations kept warm at once (G12 item 35); at least 1.
+    KeepwarmMax(u32),
 }
 
 impl Edit {
@@ -214,6 +216,7 @@ impl Edit {
             Edit::Offset(m) => s.utc_offset_min = m,
             Edit::DateFmt(f) => s.date_format = f,
             Edit::AutoUpdate(on) => s.auto_check_updates = on,
+            Edit::KeepwarmMax(n) => s.keepwarm_max = n,
         }
     }
 }
@@ -597,7 +600,10 @@ pub fn SettingsFrame(
                     Page::Appearance => rsx! { AppearancePage { settings, on_change } },
                     Page::Language => rsx! { LanguagePage { settings, on_change } },
                     Page::Storage => rsx! { crate::storage_page::StoragePage { settings } },
-                    Page::Models => rsx! { ModelsPage { view: models, on_action: on_model } },
+                    Page::Models => rsx! {
+                        ModelsPage { view: models, on_action: on_model }
+                        KeepwarmMaxField { settings, on_change }
+                    },
                     Page::Actions => rsx! { ActionsPage {} },
                     Page::Assistant => rsx! { crate::assistant_page::AssistantPage {} },
                     Page::Update => rsx! { crate::update::UpdatePage { settings, on_change } },
@@ -720,6 +726,42 @@ fn ThemeIcon(dark: bool) -> Element {
             } else {
                 circle { cx: "12", cy: "12", r: "4" }
                 path { d: "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" }
+            }
+        }
+    }
+}
+
+/// What a person types in the box of conversations kept warm: a whole number from 1 up.
+fn parse_keepwarm_max(text: &str) -> Option<u32> {
+    text.trim().parse::<u32>().ok().filter(|n| *n >= 1)
+}
+
+/// The box "Số hội thoại giữ ấm cùng lúc" (G12 item 35); a bad value is refused and says so.
+#[component]
+pub(crate) fn KeepwarmMaxField(settings: Settings, on_change: EventHandler<Edit>) -> Element {
+    let mut bad = use_signal(|| false);
+    rsx! {
+        div { class: "border-t border-[var(--border-c)] pt-4", "data-role": "keepwarm-max",
+            label { class: "block",
+                {t("settings.keepwarm_max")}
+                input {
+                    class: "mt-1 block w-24 rounded border border-[var(--border-c)] bg-[var(--surface)] px-2 py-1.5",
+                    r#type: "number",
+                    min: "1",
+                    "data-role": "keepwarm-max-input",
+                    value: "{settings.keepwarm_max}",
+                    "aria-invalid": if bad() { "true" } else { "false" },
+                    onchange: move |e| match parse_keepwarm_max(&e.value()) {
+                        Some(n) => {
+                            bad.set(false);
+                            on_change.call(Edit::KeepwarmMax(n));
+                        }
+                        None => bad.set(true),
+                    },
+                }
+            }
+            if bad() {
+                p { class: "mt-1 text-[var(--err)]", role: "alert", "data-role": "keepwarm-max-error", {t("settings.keepwarm_max_bad")} }
             }
         }
     }
@@ -1468,7 +1510,19 @@ mod tests {
         }
         let edit_from = &h[h.find("data-role=\"model-edit-form\"").unwrap()..];
         let edit_form = &edit_from[..edit_from.find("</li>").unwrap()];
-        assert_eq!(edit_form.matches("type=\"number\"").count(), 3);
+        // 3 -> 7: G12 adds four number fields to the edit form (PO allowed this change on 16/12/2026).
+        assert_eq!(edit_form.matches("type=\"number\"").count(), 7);
+        for role in [
+            "model-price-cache-read",
+            "model-price-cache-write-5m",
+            "model-price-cache-write-1h",
+            "model-cache-ttl",
+        ] {
+            assert!(
+                edit_form.contains(&format!("data-role=\"{role}\"")),
+                "{role}"
+            );
+        }
         // Only the name of the key variable is on the page, never a key.
         assert!(h.contains("AHW_KEY") && !h.contains("sk-secret"));
         assert!(h.contains("<select") && h.contains("value=\"anthropic\""));
@@ -1725,5 +1779,44 @@ mod tests {
         }
         assert_eq!(h.matches("role=\"slider\"").count(), 2);
         assert!(h.contains("aria-label=\"Mã màu HEX\""));
+    }
+}
+
+#[cfg(test)]
+mod g12_tests {
+    use super::*;
+
+    /// KH-66: the box has 3 by default, a good number is saved, a bad one is refused.
+    #[test]
+    fn kh66_the_keepwarm_box_takes_a_whole_number_from_1() {
+        assert_eq!(Settings::default().keepwarm_max, 3);
+        assert_eq!(parse_keepwarm_max(" 1 "), Some(1));
+        for bad in ["0", "", "x", "-1", "1.5"] {
+            assert_eq!(parse_keepwarm_max(bad), None, "{bad}");
+        }
+        let mut s = Settings::default();
+        Edit::KeepwarmMax(1).apply(&mut s);
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["keepwarm_max"], 1);
+    }
+
+    #[test]
+    fn kh66_the_box_is_on_the_models_page() {
+        #[component]
+        fn Frame(settings: Settings) -> Element {
+            rsx! { KeepwarmMaxField { settings, on_change: |_| {} } }
+        }
+        let mut dom = VirtualDom::new_with_props(
+            Frame,
+            FrameProps {
+                settings: Settings::default(),
+            },
+        );
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert!(
+            h.contains("Số hội thoại giữ ấm cùng lúc") && h.contains("value=\"3\""),
+            "{h}"
+        );
     }
 }

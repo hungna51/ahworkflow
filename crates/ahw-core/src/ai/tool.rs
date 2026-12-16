@@ -104,6 +104,20 @@ pub fn call(
     workspace: &Path,
     job: &str,
 ) -> Result<Value, String> {
+    call_hiding(ctx, name, args, grant, workspace, job, &[])
+}
+
+/// [`call`] that also hides each of `secrets` in what the tool prints, so the key of a model
+/// does not reach `run.log` through a tool that echoes it (G12 item 22).
+pub fn call_hiding(
+    ctx: &Context,
+    name: &str,
+    args: &Value,
+    grant: &Grant,
+    workspace: &Path,
+    job: &str,
+    secrets: &[String],
+) -> Result<Value, String> {
     let def = get(ctx, name).ok_or_else(|| format!("không có công cụ `{name}`"))?;
     let listed = |list: &[String]| list.iter().any(|t| t == name);
     let allowed = listed(grant.tools)
@@ -128,10 +142,11 @@ pub fn call(
         config: &config,
         inputs,
     };
-    let settings = match ctx.service::<Arc<PluginEnv>>(&format!("{ENV_PREFIX}{name}")) {
+    let mut settings = match ctx.service::<Arc<PluginEnv>>(&format!("{ENV_PREFIX}{name}")) {
         Some(env) => env.resolve()?,
         None => ProcessEnv::default(),
     };
+    settings.secrets.extend(secrets.iter().cloned());
     let mut out = plugin::run_process_with(&input, &settings)?;
     if let Some(error) = out.remove("error") {
         return Err(error

@@ -54,6 +54,8 @@ pub fn job(wf_dir: &Path, job: &str) -> io::Result<JobReport> {
             | EventKind::AiToolResult { .. }
             | EventKind::AiFinal { .. }
             | EventKind::AiKeep { .. }
+            | EventKind::AiCache { .. }
+            | EventKind::AiCliCost { .. }
             | EventKind::Resumed { .. }
             | EventKind::CalledWorkflow { .. }
             | EventKind::CalledBy { .. }

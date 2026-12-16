@@ -939,3 +939,24 @@ pub fn set_plugin_setting_as(
     );
     result
 }
+
+/// The kept conversations of the workflow in `wf_dir` (G12 item 46, 48): what the Inspector and
+/// `ahw conversations <workflow> list` show. These two functions are the common layer for
+/// seeing and deleting them, like `add_model` for models.
+pub fn list_conversations(wf_dir: &Path, now_ms: u64) -> Vec<crate::ai::keep::Info> {
+    crate::ai::keep::list(wf_dir, now_ms)
+}
+
+/// Deletes the conversation of (`module`, `key`), or every one of the module when `key` is
+/// `None`; a warm-keeping stops with `deleted`. How many files went.
+pub fn delete_conversation(
+    wf_dir: &Path,
+    module: &str,
+    key: Option<&str>,
+    now_ms: u64,
+) -> std::io::Result<usize> {
+    match key {
+        Some(k) => crate::ai::keep::delete(wf_dir, module, k, now_ms).map(usize::from),
+        None => crate::ai::keep::delete_all(wf_dir, module, now_ms),
+    }
+}

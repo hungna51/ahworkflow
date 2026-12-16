@@ -80,3 +80,18 @@ fn kh04_keep_hours_is_a_whole_number_from_1_to_72() {
         assert_eq!(ed.workflow().blocks[0].config, before, "{bad}");
     }
 }
+
+#[test]
+fn kh03_a_key_that_cannot_be_made_is_a_bad_key() {
+    let kr = Kr::new(
+        ModelKind::Anthropic,
+        json!({ "steps": [{ "text": "xong", "tokens_in": 5, "tokens_out": 2 }] }),
+        &[(
+            "ai1",
+            json!({ "tools": null, "keep_key": "{{in.khong_co}}" }),
+        )],
+    );
+    let job = kr.go("D-1");
+    assert!(kr.out("ai1", &job).is_string(), "the job finished");
+    assert_eq!(kr.keep_event(&job), ("off".into(), "bad_key".into()));
+}

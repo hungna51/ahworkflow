@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use ahw_core::actions::{self, ActionLog, Filter};
+use ahw_core::ai::keep::Clock;
 use ahw_core::ai::models::{self, ModelDef, ModelKind, Models};
 use ahw_core::ai::{limits, skill};
 use ahw_core::command::{
@@ -33,6 +34,8 @@ const USAGE: &str = "usage:
   ahw approve <workflow> <block> <job>
   ahw reject <workflow> <block> <job> [--reason <text>]
   ahw cancel <workflow> <job>
+  ahw conversations <workflow> [list]      (the kept conversations of the workflow)
+  ahw conversations <workflow> delete <module> <key|--all>
   ahw model list
   ahw model add <id> <name> <openai|anthropic|cli> <model-id> [--endpoint <url>] [--key-env <name>]
                 [--price-in <usd>] [--price-out <usd>] [--context <tokens>] [--parallel <n>]
@@ -125,6 +128,8 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
                 .map(|()| println!("rejected: {job}"))
                 .map_err(|e| e.to_string())
         }
+        [cmd, wf] if cmd == "conversations" => conversations(Path::new(wf), &[]),
+        [cmd, wf, rest @ ..] if cmd == "conversations" => conversations(Path::new(wf), rest),
         [cmd, wf, job] if cmd == "cancel" => open_engine(Path::new(wf))
             .and_then(|e| e.cancel(job))
             .map(|n| println!("cancelled: {job} ({n})"))
@@ -224,6 +229,7 @@ fn plugin(sub: &str, rest: &[String]) -> Option<Result<(), String>> {
     let _approval = registry::register_approval(&ctx);
     let _run_workflow = registry::register_run_workflow(&ctx);
     let _ai = registry::register_ai(&ctx);
+    let _end = registry::register_end_conversation(&ctx);
     let _secrets = ahw_core::secrets::provide(&ctx, ahw_core::secrets::default_store());
     let _log = actions::provide(&ctx, ActionLog::open(&data));
     let manager = PluginManager::new(ctx.clone(), &data);
@@ -678,6 +684,7 @@ fn open_engine(wf: &Path) -> Result<Engine, EngineError> {
     regs.push(registry::register_approval(&ctx)?);
     regs.push(registry::register_run_workflow(&ctx)?);
     regs.push(registry::register_ai(&ctx)?);
+    regs.push(registry::register_end_conversation(&ctx)?);
     regs.push(ahw_core::ai::provide_ping(&ctx));
     regs.push(limits::provide(&ctx));
     regs.push(ahw_core::plugin_limits::provide(&ctx));
@@ -809,6 +816,55 @@ fn key(sub: &str, id: &str) -> Result<(), String> {
                 KeySource::Missing => println!("missing"),
             }
         }
+    }
+    Ok(())
+}
+
+/// `ahw conversations <workflow> [list | delete <module> <key|--all>]` (G12 item 48).
+fn conversations(wf: &Path, args: &[String]) -> Result<(), String> {
+    let now = ahw_core::ai::keep::SystemClock.now_ms();
+    match args {
+        [] => list_conversations(wf, now),
+        [sub] if sub == "list" => list_conversations(wf, now),
+        [sub, module, which] if sub == "delete" => {
+            let key = (which != "--all").then_some(which.as_str());
+            let found = ahw_core::command::list_conversations(wf, now)
+                .iter()
+                .filter(|i| i.module == *module && key.is_none_or(|k| i.key == k))
+                .count();
+            if found == 0 {
+                return Err(format!(
+                    "không có hội thoại nào của module `{module}` khớp `{which}`"
+                ));
+            }
+            let n = ahw_core::command::delete_conversation(wf, module, key, now)
+                .map_err(|e| e.to_string())?;
+            println!("đã xóa {n} hội thoại của module {module}");
+            Ok(())
+        }
+        _ => Err(
+            "dùng: ahw conversations <workflow> [list | delete <module> <khóa|--all>]".to_owned(),
+        ),
+    }
+}
+
+fn list_conversations(wf: &Path, now: u64) -> Result<(), String> {
+    for i in ahw_core::command::list_conversations(wf, now) {
+        let warm = if i.warm {
+            "đang giữ ấm".to_owned()
+        } else {
+            format!("không giữ ấm {}", i.reason)
+        };
+        println!(
+            "{}\t{}\t{} lượt\tcòn {} phút\t{}\t{} ping\t{:.4} USD",
+            i.module,
+            i.key,
+            i.turns,
+            i.left_ms / 60_000,
+            warm.trim_end(),
+            i.pings,
+            i.spent_usd
+        );
     }
     Ok(())
 }

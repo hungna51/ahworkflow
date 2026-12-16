@@ -189,6 +189,8 @@ pub struct Settings {
     pub last_notified_version: Option<String>,
     /// Version that ran last time, to say "updated to X" once.
     pub last_run_version: Option<String>,
+    /// Most conversations the app keeps warm at once (G12 item 35).
+    pub keepwarm_max: u32,
     /// Per-extension external program open rules (G10).
     #[serde(default, deserialize_with = "deserialize_file_open_rules")]
     pub file_open_rules: Vec<FileOpenRule>,
@@ -213,6 +215,7 @@ impl Default for Settings {
             auto_check_updates: true,
             last_notified_version: None,
             last_run_version: None,
+            keepwarm_max: 3,
             file_open_rules: Vec::new(),
         }
     }

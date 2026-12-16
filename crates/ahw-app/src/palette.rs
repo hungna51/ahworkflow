@@ -45,7 +45,7 @@ impl Group {
             "manual_input" | "folder_watch" => Self::Input,
             "if" | "split" | "merge" => Self::Flow,
             "approval" => Self::Approval,
-            "ai" => Self::Ai,
+            "ai" | "end_conversation" => Self::Ai,
             "write_files" | "run_workflow" => Self::Output,
             _ => Self::Tool,
         }

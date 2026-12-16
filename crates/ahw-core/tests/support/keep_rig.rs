@@ -28,6 +28,7 @@ pub const PLUGIN: &str = env!("CARGO_BIN_EXE_ahw-test-plugin");
 /// The fake clock starts here (milliseconds).
 pub const T0: u64 = 1_800_000_000_000;
 pub const HOUR: u64 = 3_600_000;
+pub const MIN: u64 = 60_000;
 pub const API_KEY: &str = "sk-kh-API";
 
 pub struct Kr {
@@ -51,6 +52,12 @@ name = "read"
 description = "echoes"
 level = "read"
 command = ["{exe}", "echo"]
+
+[[tool]]
+name = "read_file"
+description = "the text of a file"
+level = "read"
+command = ["{exe}", "tool", "read-file"]
 
 [[tool]]
 name = "big"
@@ -400,4 +407,213 @@ pub fn wait_until(secs: u64, mut cond: impl FnMut() -> bool) -> bool {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     cond()
+}
+
+impl Kr {
+    /// The cache prices of tests.md "Quy ước chung": read 0.3, write 5 minutes 3.75, 1 hour 6.
+    pub fn convention_prices(&self) {
+        use ahw_core::ai::models::ModelOptions;
+        let options = ModelOptions {
+            price_cache_read: Some(0.3),
+            price_cache_write_5m: Some(3.75),
+            price_cache_write_1h: Some(6.0),
+            ..ModelOptions::default()
+        };
+        let models = Models::open(self.data().join("models.json"));
+        models
+            .save_options(&std::collections::BTreeMap::from([(
+                "m1".to_owned(),
+                options,
+            )]))
+            .unwrap();
+    }
+}
+
+// ---- G12 B3: keeping the cache warm -------------------------------------------------------
+
+use ahw_core::ai::keepwarm::Keepwarm;
+
+/// The turn J1 ends with a one hour cache write of 100 000 tokens.
+pub fn j1_step() -> Value {
+    json!({ "text": "xong", "tokens_in": 0, "tokens_out": 0,
+            "cache_write": 100_000, "cache_write_1h": 100_000 })
+}
+
+/// What a ping gets: the whole prefix read from the cache, 0.03 USD at the convention prices.
+pub fn read_step() -> Value {
+    json!({ "text": "p", "tokens_in": 0, "tokens_out": 0, "cache_read": 100_000 })
+}
+
+/// A rig whose `ai1` keeps and keeps warm; `steps` follow J1's (the last repeats).
+pub fn warm_rig(steps: Vec<Value>, over: Value) -> Kr {
+    let mut cfg = json!({ "tools": null, "keepwarm": true });
+    cfg.as_object_mut()
+        .unwrap()
+        .extend(over.as_object().unwrap().clone());
+    let mut all = vec![j1_step()];
+    all.extend(steps);
+    let kr = Kr::new(
+        ModelKind::Anthropic,
+        json!({ "steps": all }),
+        &[("ai1", cfg)],
+    );
+    kr.convention_prices();
+    kr
+}
+
+impl Kr {
+    /// A new `Keepwarm` over this workflow, as the app builds one (it reads the disk).
+    pub fn kw(&self) -> Keepwarm {
+        let wf = self.wf();
+        Keepwarm::new(&self.ctx, move || vec![wf.clone()])
+    }
+
+    /// `tick` at `minutes` after the start of the fake clock (plus `extra_ms`).
+    pub fn tick(&self, kw: &Keepwarm, minutes: u64, extra_ms: i64) {
+        let at = (T0 + minutes * MIN) as i64 + extra_ms;
+        self.clock.set(at as u64);
+        kw.tick(at as u64);
+    }
+
+    /// The lines of `state/conversations/<block>/keepwarm.jsonl`.
+    pub fn jsonl(&self, block: &str) -> Vec<Value> {
+        let path = keep::module_dir(&self.wf(), block).join("keepwarm.jsonl");
+        let text = fs::read_to_string(path).unwrap_or_default();
+        text.lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    /// The `event` and `reason` of each start and stop line.
+    pub fn events_of(&self, block: &str) -> Vec<(String, String)> {
+        let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_owned();
+        let lines = self.jsonl(block);
+        let lines = lines.iter().filter(|l| l["event"].is_string());
+        lines
+            .map(|l| (text(l, "event"), text(l, "reason")))
+            .collect()
+    }
+
+    pub fn pings(&self, block: &str) -> Vec<Value> {
+        self.jsonl(block)
+            .into_iter()
+            .filter(|l| l["event"].is_null())
+            .collect()
+    }
+
+    /// The `keepwarm.reason` in the conversation file of key `D-1`.
+    pub fn warm_reason(&self, block: &str) -> String {
+        let conv = self.conv(block, "D-1").unwrap();
+        conv["keepwarm"]["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// Sets the model `m1` to take `n` calls at a time.
+    pub fn set_parallel(&self, n: u32) {
+        use ahw_core::command::update_model;
+        let models = Models::open(self.data().join("models.json"));
+        let mut def = models.list().unwrap().remove(0);
+        def.max_parallel = n;
+        update_model(&models, def).unwrap();
+    }
+}
+
+/// `state/conversations/<block>` of the rig.
+pub fn keep_dir(kr: &Kr, block: &str) -> PathBuf {
+    keep::module_dir(&kr.wf(), block)
+}
+
+// ---- G12 B4: a `cli` model that goes on in a session -------------------------------------
+
+impl Kr {
+    /// The folder of the fake CLI: its sessions, its `calls.jsonl` and `replies.jsonl`.
+    pub fn cli_dir(&self) -> PathBuf {
+        self.dir.path().join("cli")
+    }
+
+    /// Turns the model `m1` into `ahw-test-plugin cli <mode> <dir>` (a CLI of its own store), with
+    /// the way to go on in a session when `resume` is true, and the window `window`.
+    pub fn make_cli(&self, mode: &str, resume: bool, window: u64) {
+        use ahw_core::ai::models::ModelOptions;
+        use ahw_core::command::update_model;
+        fs::create_dir_all(self.cli_dir()).unwrap();
+        let models = Models::open(self.data().join("models.json"));
+        let mut def = models.list().unwrap().remove(0);
+        def.kind = ModelKind::Cli;
+        def.context_tokens = window;
+        let dir = self.cli_dir().to_string_lossy().replace('\\', "/");
+        def.endpoint = format!("\"{}\" cli {mode} \"{dir}\"", PLUGIN.replace('\\', "/"));
+        update_model(&models, def).unwrap();
+        let mut options = ModelOptions::default();
+        if resume {
+            options.resume_args = ["--resume", "{session}", "--fork-session"]
+                .map(str::to_owned)
+                .to_vec();
+            options.session_field = Some("session_id".to_owned());
+        }
+        let prices = [("m1".to_owned(), options)];
+        models
+            .save_options(&std::collections::BTreeMap::from(prices))
+            .unwrap();
+    }
+
+    /// What the fake CLI should answer on its 1st, 2nd... run, one json per run.
+    pub fn cli_replies(&self, replies: &[Value]) {
+        let text: Vec<String> = replies.iter().map(Value::to_string).collect();
+        fs::create_dir_all(self.cli_dir()).unwrap();
+        fs::write(self.cli_dir().join("replies.jsonl"), text.join("\n")).unwrap();
+    }
+
+    /// The runs of the fake CLI, in order: `args`, `stdin`, `resume`, `start_ms`, `end_ms`.
+    pub fn cli_calls(&self) -> Vec<Value> {
+        let text = fs::read_to_string(self.cli_dir().join("calls.jsonl")).unwrap_or_default();
+        text.lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    /// The arguments of run `n` after `cli <mode> <dir>`.
+    pub fn cli_args(&self, n: usize) -> Vec<String> {
+        let args = self.cli_calls()[n]["args"].as_array().unwrap().clone();
+        args.iter()
+            .skip(3)
+            .map(|a| a.as_str().unwrap().to_owned())
+            .collect()
+    }
+}
+
+// ---- G12 B5: the block that ends a conversation --------------------------------------------
+
+impl Kr {
+    /// Adds a source `b` and a block `id` of kind `end_conversation` fed by it on port `ma`, and
+    /// opens the workflow again.
+    pub fn add_end(&mut self, id: &str, target: &str, key: &str) {
+        let _ =
+            ahw_core::registry::register_end_conversation(&self.ctx).map(|r| self._regs.push(r));
+        let path = self.wf().join("workflow.json");
+        let mut wf: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        wf["blocks"].as_array_mut().unwrap().extend([
+            json!({ "id": "b", "kind": "manual_input", "outputs": [{ "name": "text", "type": "text" }] }),
+            json!({ "id": id, "kind": "end_conversation",
+                    "config": { "target": target, "key": key },
+                    "inputs": [{ "name": "ma", "type": "text" }],
+                    "outputs": [{ "name": "out", "type": "json" }] }),
+        ]);
+        wf["wires"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "from": "b.text", "to": format!("{id}.ma") }));
+        wf["revision"] = json!(wf["revision"].as_u64().unwrap_or(0) + 1);
+        fs::write(&path, wf.to_string()).unwrap();
+        self.reopen();
+    }
+
+    /// Starts a job at `b` with `text` and runs the engine until nothing is left.
+    pub fn go_end(&self, text: &str) -> String {
+        let job = self.engine.trigger("b", Some(text), None).unwrap();
+        self.drain();
+        job
+    }
 }

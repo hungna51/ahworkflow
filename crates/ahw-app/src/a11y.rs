@@ -1596,4 +1596,111 @@ mod g8_tests {
             "{h}"
         );
     }
+
+    /// KH-87: the controls G12 added have names and are reached in the order they are shown.
+    #[test]
+    fn kh87_the_keep_controls_are_named_and_in_tab_order() {
+        use crate::a11y::assert_controls_named;
+        use crate::keep_panel::{ConfirmBox, EndForm, KeepPanel};
+        use ahw_core::model::{Block, Position};
+        use serde_json::json;
+        use std::path::PathBuf;
+
+        let block = |kind: &str, config: serde_json::Value| Block {
+            id: "b1".into(),
+            kind: kind.into(),
+            title: String::new(),
+            description: String::new(),
+            position: Position { x: 0.0, y: 0.0 },
+            inputs: vec![],
+            outputs: vec![],
+            config,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let doc = json!({ "schema_version": 1, "blocks": [
+            { "id": "b1", "kind": "ai", "config": {} }], "wires": [] });
+        std::fs::write(dir.path().join("workflow.json"), doc.to_string()).unwrap();
+        let conv = json!({ "key": "D-1", "model": "m1", "tools_hash": "", "keep_hours": 8,
+                           "updated_ms": 1, "last_job": "J", "turns": [] });
+        let path = ahw_core::ai::keep::conversation_path(dir.path(), "b1", "D-1");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, conv.to_string()).unwrap();
+
+        #[component]
+        fn All(dir: PathBuf, ai: Block, end: Block) -> Element {
+            rsx! {
+                KeepPanel { dir: dir.clone(), block: ai, now: 2_u64 }
+                ConfirmBox { question: "Xóa mọi hội thoại module này đang giữ?", on_yes: |_| {}, on_no: |_| {} }
+                EndForm { dir, block: end, on_config: |_| {} }
+                crate::settings::KeepwarmMaxField { settings: ahw_core::settings::Settings::default(), on_change: |_| {} }
+                crate::models_page::CacheCell { label: "Giá đọc đệm", role: "model-price-cache-read", value: "0.3", on_change: |_| {} }
+                crate::models_page::CacheCell { label: "Giá ghi đệm 5 phút", role: "model-price-cache-write-5m", value: "", on_change: |_| {} }
+                crate::models_page::CacheCell { label: "Giá ghi đệm 1 giờ", role: "model-price-cache-write-1h", value: "", on_change: |_| {} }
+            }
+        }
+        let props = AllProps {
+            dir: dir.path().to_owned(),
+            ai: block("ai", json!({})),
+            end: block("end_conversation", json!({ "target": "b1", "key": "k" })),
+        };
+        let mut dom = VirtualDom::new_with_props(All, props);
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
+        assert_controls_named(&html);
+        assert!(
+            !html.contains(r#"tabindex="-1""#),
+            "a control left out of the Tab order"
+        );
+        assert!(
+            !html.contains(r#"tabindex="1""#) && !html.contains(r#"tabindex="2""#),
+            "Tab order is the page order"
+        );
+        // The order of the controls is the order they are drawn: delete, delete all, confirm...
+        let at = |role: &str| {
+            html.find(&format!(r#"data-role="{role}""#))
+                .unwrap_or_else(|| panic!("{role}"))
+        };
+        assert!(at("keep-delete") < at("keep-delete-all"));
+        assert!(at("keep-delete-all") < at("keep-confirm-yes"));
+        assert!(at("keep-confirm-yes") < at("keep-confirm-no"));
+        assert!(at("keep-confirm-no") < at("end-target"));
+        assert!(at("end-target") < at("end-key"));
+    }
+
+    /// KH-88: the words say "module", and what G12 drew uses the colours of the theme and no
+    /// fixed width.
+    #[test]
+    fn kh88_new_words_say_module_and_the_new_classes_follow_the_theme() {
+        for (key, text) in crate::strings::STRINGS {
+            let mine = [
+                "keep.",
+                "cost.col_cache",
+                "cost.keepwarm",
+                "models.price_cache",
+                "models.cache_ttl",
+                "settings.keepwarm",
+                "kind.end_conversation",
+            ];
+            if mine.iter().any(|m| key.starts_with(m)) {
+                assert!(!text.to_lowercase().contains("khối"), "{key}");
+            }
+        }
+        let source = include_str!("keep_panel.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        assert!(!production.contains("style:"), "no inline style");
+        let hex = production.split('#').skip(1).any(|rest| {
+            let digits: String = rest.chars().take_while(char::is_ascii_hexdigit).collect();
+            matches!(digits.len(), 3 | 6 | 8) && !rest.starts_with("[")
+        });
+        assert!(!hex, "a colour that is not a variable of the theme");
+        for token in production.split(|c: char| c == '"' || c.is_whitespace()) {
+            if let Some(px) = token
+                .strip_prefix("w-[")
+                .or_else(|| token.strip_prefix("min-w-["))
+            {
+                let n: String = px.chars().take_while(char::is_ascii_digit).collect();
+                assert!(n.parse::<u32>().unwrap_or(0) <= 375, "{token}");
+            }
+        }
+    }
 }
