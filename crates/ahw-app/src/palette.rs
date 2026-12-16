@@ -46,7 +46,7 @@ impl Group {
             "if" | "split" | "merge" => Self::Flow,
             "approval" => Self::Approval,
             "ai" => Self::Ai,
-            "write_files" => Self::Output,
+            "write_files" | "run_workflow" => Self::Output,
             _ => Self::Tool,
         }
     }
@@ -731,5 +731,35 @@ mod g7_tests {
             let text = format!("{} {}", f.label, f.help).to_lowercase();
             assert!(!text.contains("khối"), "{text}");
         }
+    }
+
+    #[test]
+    fn rw25_run_workflow_in_output_group_with_vietnamese_label() {
+        let ctx = Context::new();
+        let _builtins = registry::register_builtins(&ctx).unwrap();
+        let _rw = registry::register_run_workflow(&ctx).unwrap();
+        let kinds = registry::kinds(&ctx);
+        let html = ssr(move || {
+            use_context_provider(|| ctx.clone());
+            palette(&kinds, None)
+        });
+        assert_eq!(Group::of("run_workflow"), Group::Output);
+        let at = html
+            .find("data-kind=\"run_workflow\"")
+            .expect("run_workflow card in palette");
+        let head = html[..at].rfind("data-role=\"palette-group\"").unwrap();
+        let section = &html[head..];
+        assert!(
+            section[..section.find("data-kind=\"run_workflow\"").unwrap()]
+                .contains(&format!("data-color=\"{}\"", Group::Output.color())),
+            "run_workflow must sit under Output group"
+        );
+        let card_end = at + html[at..].find("</li>").unwrap();
+        let card = &html[at..card_end];
+        assert!(
+            card.contains("Gọi workflow"),
+            "palette card must say Gọi workflow: {card}"
+        );
+        assert!(html.contains("Đầu ra"), "{html}");
     }
 }

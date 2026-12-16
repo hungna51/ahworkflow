@@ -859,9 +859,38 @@ fn model_note(b: &Block) -> String {
         .map_or_else(|| id.to_owned(), |d| d.name)
 }
 
+/// Target summary shown on a `run_workflow` block card (G11 item 37).
+fn run_workflow_note(b: &Block) -> String {
+    let wf = b
+        .config
+        .get("workflow")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let blk = b
+        .config
+        .get("block")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let wf_label = if wf == ahw_core::engine::calling::SELF_WORKFLOW {
+        t("rw.self_workflow")
+    } else {
+        wf
+    };
+    match (wf_label.is_empty(), blk.is_empty()) {
+        (false, false) => format!("{wf_label} → {blk}"),
+        (false, true) => wf_label.to_owned(),
+        (true, _) => t("rw.workflow_pick").to_owned(),
+    }
+}
+
 fn block_note(b: &Block, kind: &str) -> String {
     if b.kind == "ai" {
         return model_note(b);
+    }
+    if b.kind == "run_workflow" {
+        return run_workflow_note(b);
     }
     if !b.title.is_empty() {
         return kind.to_owned();
@@ -875,6 +904,7 @@ fn block_note(b: &Block, kind: &str) -> String {
         "merge" => "Gom các nhánh xử lý".to_owned(),
         "write_files" => "Ghi kết quả ra thư mục".to_owned(),
         "approval" => "Tạm dừng chờ người duyệt".to_owned(),
+        "run_workflow" => "Gọi một workflow khác hoặc chính nó".to_owned(),
         "ai" => "AI Agent xử lý và gọi tool".to_owned(),
         _ => kind.to_owned(),
     }
@@ -4727,5 +4757,52 @@ mod g7_tests {
         let h = dioxus_ssr::render(&dom);
         assert!(h.contains("data-chip=\"waiting\""), "{h}");
         assert!(h.contains("Đang chờ: chờ check trả lời (+2)"), "{h}");
+    }
+}
+
+#[cfg(test)]
+mod g11_tests {
+    use super::*;
+
+    fn rw_card(config: &str) -> String {
+        let wf = Workflow::from_json(&format!(
+            r#"{{"schema_version":1,"blocks":[{{"id":"rw1","kind":"run_workflow","position":{{"x":0,"y":0}},"config":{config},"inputs":[{{"name":"data","type":"json"}},{{"name":"files","type":"file"}}],"outputs":[{{"name":"out","type":"json"}}]}}]}}"#
+        ))
+        .unwrap();
+        let mut dom = VirtualDom::new_with_props(
+            CanvasRoot,
+            CanvasRootProps {
+                workflow: wf,
+                view: View::default(),
+            },
+        );
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    #[component]
+    fn CanvasRoot(workflow: Workflow, view: View) -> Element {
+        rsx! { svg { {drawing(&workflow, view, false, true)} } }
+    }
+
+    #[test]
+    fn rw28_run_workflow_node_displays_target_workflow_and_block() {
+        let h = rw_card(r#"{"workflow":"wf-orders","block":"parse_step"}"#);
+        let at = h.find("data-role=\"block-note\"").expect("block-note");
+        let after = &h[at..];
+        let body = &after[after.find('>').unwrap() + 1..after.find("</text>").unwrap()];
+        assert!(
+            body.contains("wf-orders") && body.contains("parse_step"),
+            "node subtitle must show target workflow & block: {body}"
+        );
+
+        let self_h = rw_card(r#"{"workflow":"__self__","block":"src1"}"#);
+        let s_at = self_h.find("data-role=\"block-note\"").unwrap();
+        let s_after = &self_h[s_at..];
+        let s_body = &s_after[s_after.find('>').unwrap() + 1..s_after.find("</text>").unwrap()];
+        assert!(
+            s_body.contains("src1"),
+            "self target node subtitle must show target block: {s_body}"
+        );
     }
 }

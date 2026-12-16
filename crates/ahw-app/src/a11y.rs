@@ -1597,3 +1597,90 @@ mod g8_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod g11_tests {
+    use super::*;
+    use crate::inspector::Inspector;
+    use crate::strings::{STRINGS, kind_label, t};
+    use ahw_core::context::Context;
+    use ahw_core::model::Block;
+    use ahw_core::registry;
+    use dioxus::prelude::*;
+    use std::path::PathBuf;
+
+    #[component]
+    fn RwInspector(dir: PathBuf, block: Block) -> Element {
+        use_context_provider(|| {
+            let ctx = Context::new();
+            std::mem::forget(registry::register_builtins(&ctx).unwrap());
+            std::mem::forget(registry::register_run_workflow(&ctx).unwrap());
+            ctx
+        });
+        rsx! {
+            Inspector {
+                dir,
+                block: Some(block),
+                width: 360,
+                on_width: |_| {},
+                on_rename: |_| {},
+                on_config: |_| {},
+            }
+        }
+    }
+
+    #[test]
+    fn rw30_rw31_run_workflow_controls_a11y_vietnamese_no_khoi_and_theme_vars() {
+        let tmp = tempfile::tempdir().unwrap();
+        let wfa = tmp.path().join("wfa");
+        let wfb = tmp.path().join("wfb");
+        std::fs::create_dir_all(&wfa).unwrap();
+        std::fs::create_dir_all(&wfb).unwrap();
+        std::fs::write(
+            wfa.join("workflow.json"),
+            r#"{"schema_version":1,"blocks":[]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            wfb.join("workflow.json"),
+            r#"{"schema_version":1,"blocks":[{"id":"s","kind":"split","inputs":[{"name":"in","type":"json"}]},{"id":"m","kind":"process","inputs":[{"name":"in","type":"json"}]},{"id":"g","kind":"merge","inputs":[{"name":"a","type":"json"}],"config":{"mode":"gather"}}],"wires":[{"from":"s.item","to":"m.in"},{"from":"m.out","to":"g.a"}]}"#,
+        )
+        .unwrap();
+
+        let blk = Block {
+            id: "rw1".into(),
+            kind: "run_workflow".into(),
+            title: String::new(),
+            description: String::new(),
+            position: Default::default(),
+            inputs: vec![],
+            outputs: vec![],
+            config: serde_json::json!({"workflow":"wfb","block":"m","data_port":"","files_port":"","max_depth":20}),
+        };
+        let mut dom = VirtualDom::new_with_props(
+            RwInspector,
+            RwInspectorProps {
+                dir: wfa,
+                block: blk,
+            },
+        );
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+
+        assert!(h.contains("data-role=\"rw-workflow\""), "{h}");
+        assert_controls_named(&h);
+        assert!(!h.contains("tabindex=\"1"), "must keep DOM Tab order: {h}");
+        assert_eq!(kind_label("run_workflow"), "Gọi workflow");
+        for (key, text) in STRINGS {
+            if key.starts_with("rw.")
+                || *key == "kind.run_workflow"
+                || key.starts_with("status.ev_called")
+            {
+                assert!(!text.to_lowercase().contains("khối"), "{key}: {text}");
+            }
+        }
+        assert_ne!(t("rw.workflow"), "rw.workflow");
+        assert!(h.contains("w-full") || h.contains("min-w-0"), "{h}");
+        assert!(h.contains("--err") || h.contains("--border-c"), "{h}");
+    }
+}

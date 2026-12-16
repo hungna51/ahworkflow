@@ -9,19 +9,21 @@ use ahw_core::actions::{self, ActionLog, Filter};
 use ahw_core::ai::models::{self, ModelDef, ModelKind, Models};
 use ahw_core::ai::{limits, skill};
 use ahw_core::command::{
-    Editor, KeySource, add_model_as, delete_key_as, install_plugin_as, key_status, list_models,
-    purge_as, record_replace_error, remove_model_and_key_as, remove_plugin_as, replace_plugin_as,
-    set_key_as, set_plugin_enabled_as,
+    Command as C, Editor, KeySource, add_model_as, delete_key_as, install_plugin_as, key_status,
+    list_models, purge_as, record_replace_error, remove_model_and_key_as, remove_plugin_as,
+    replace_plugin_as, set_key_as, set_plugin_enabled_as,
 };
 use ahw_core::context::{Context, Registration};
 use ahw_core::engine::{Actor, Engine, EngineError};
-use ahw_core::model::Workflow;
+use ahw_core::model::{Position, Workflow};
 use ahw_core::plugins::{PluginManager, ReplaceReport, Status as PluginStatus, StoreKeys};
 use ahw_core::types::PortTypes;
 use ahw_core::{plugin, registry};
 
 const USAGE: &str = "usage:
   ahw validate <workflow>
+  ahw block add <workflow> <kind> [--x <n>] [--y <n>]
+  ahw block config <workflow> <block> <json>
   ahw trigger <workflow> <block> [--text <text>] [--file <path>]
   ahw step <workflow>
   ahw run <workflow>
@@ -211,6 +213,88 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
             }))
         }
         [cmd, sub, rest @ ..] if cmd == "plugin" => return plugin(sub, rest),
+        [cmd, sub, rest @ ..] if cmd == "block" => return block_cmd(sub, rest),
+        _ => return None,
+    })
+}
+
+fn registered_editor_ctx(data: &Path) -> (Context, Vec<Registration>) {
+    let ctx = Context::new();
+    let mut regs = Vec::new();
+    if let Ok(r) = registry::register_builtins(&ctx) {
+        regs.extend(r);
+    }
+    for r in [
+        registry::register_approval(&ctx),
+        registry::register_ai(&ctx),
+        registry::register_run_workflow(&ctx),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        regs.push(r);
+    }
+    regs.push(ahw_core::secrets::provide(
+        &ctx,
+        ahw_core::secrets::default_store(),
+    ));
+    regs.push(actions::provide(&ctx, ActionLog::open(data)));
+    if let Ok(loaded) = plugin::load_dir(&ctx, &data.join("plugins")) {
+        regs.extend(loaded);
+    }
+    (ctx, regs)
+}
+
+fn block_cmd(sub: &str, rest: &[String]) -> Option<Result<(), String>> {
+    let data = data_dir();
+    let (ctx, _regs) = registered_editor_ctx(&data);
+    Some(match (sub, rest) {
+        ("add", [wf, kind, opts @ ..]) => {
+            let (mut x, mut y) = (0.0f64, 0.0f64);
+            let mut it = opts.iter();
+            while let Some(flag) = it.next() {
+                let raw = it.next()?;
+                let val: f64 = match raw.parse() {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(format!("invalid {flag}: {e}"))),
+                };
+                match flag.as_str() {
+                    "--x" => x = val,
+                    "--y" => y = val,
+                    _ => return None,
+                }
+            }
+            Editor::open(Path::new(wf), ctx, PortTypes::default())
+                .map_err(|e| e.to_string())
+                .and_then(|mut ed| {
+                    ed.apply(C::AddBlock {
+                        kind: kind.clone(),
+                        position: Position { x, y },
+                    })
+                    .map_err(|e| e.to_string())
+                    .map(|ch| {
+                        if let ahw_core::change::Edit::AddBlock { block, .. } = ch.forward {
+                            println!("{}", block.id);
+                        }
+                    })
+                })
+        }
+        ("config", [wf, block, raw]) => {
+            let config: serde_json::Value = match serde_json::from_str(raw) {
+                Ok(v) => v,
+                Err(e) => return Some(Err(format!("invalid json: {e}"))),
+            };
+            Editor::open(Path::new(wf), ctx, PortTypes::default())
+                .map_err(|e| e.to_string())
+                .and_then(|mut ed| {
+                    ed.apply(C::SetBlockConfig {
+                        id: block.clone(),
+                        config,
+                    })
+                    .map_err(|e| e.to_string())
+                    .map(|_| println!("configured: {block}"))
+                })
+        }
         _ => return None,
     })
 }

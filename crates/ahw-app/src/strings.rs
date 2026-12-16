@@ -640,6 +640,7 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("kind.split", "Tách"),
     ("kind.merge", "Gộp"),
     ("kind.write_files", "Ghi file"),
+    ("kind.run_workflow", "Gọi workflow"),
     ("palette.label", "Bảng module"),
     ("palette.title", "Thêm module"),
     ("palette.close", "Đóng"),
@@ -892,6 +893,32 @@ pub const STRINGS: &[(&str, &str)] = &[
     (
         "files.prog_not_exe",
         "Chương trình mở tệp phải là tệp .exe.",
+    ),
+    ("rw.heading", "Cấu hình gọi workflow"),
+    ("rw.workflow", "Workflow đích"),
+    ("rw.workflow_pick", "— Chọn workflow —"),
+    ("rw.self_workflow", "Chính workflow này"),
+    ("rw.block", "Module đích"),
+    ("rw.block_pick", "— Chọn module —"),
+    ("rw.data_port_in", "Cổng vào nhận dữ liệu"),
+    ("rw.data_port_out", "Cổng nhận dữ liệu (không cổng vào)"),
+    ("rw.files_port_in", "Cổng vào nhận tệp"),
+    ("rw.files_port_out", "Cổng nhận tệp (không cổng vào)"),
+    ("rw.port_none", "— Không chọn —"),
+    ("rw.max_depth", "Số lần gọi nối tiếp tối đa"),
+    ("rw.err_no_workflow", "Chưa chọn workflow đích."),
+    (
+        "rw.err_missing_wf",
+        "Không tìm thấy hoặc không đọc được workflow đích:",
+    ),
+    ("rw.err_missing_block", "Không tìm thấy module đích:"),
+    (
+        "rw.err_unassigned_ports",
+        "Module đích còn cổng vào chưa có cổng nhận:",
+    ),
+    (
+        "rw.err_split_gather",
+        "Không thể gọi vào module nằm giữa split và merge gather:",
     ),
 ];
 

@@ -2,10 +2,12 @@
 //! description, type and code, and is resized by dragging its left edge. Its
 //! status tab is [`crate::status`] (V28).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use ahw_core::catalog;
 use ahw_core::context::Context;
-use ahw_core::model::Block;
+use ahw_core::engine::calling::{DEFAULT_MAX_DEPTH, SELF_WORKFLOW};
+use ahw_core::model::{Block, Port, Workflow, between_split_and_gather};
 use ahw_core::plugins::{PluginManager, disabled_owner};
 use ahw_core::registry;
 use ahw_core::settings::SettingsStore;
@@ -159,6 +161,9 @@ pub fn Inspector(
                                 if b.kind == "folder_watch" {
                                     {watch_path(&b.config)}
                                 }
+                                if b.kind == "run_workflow" {
+                                    RunWorkflowPanel { key: "{b.id}", dir: dir.clone(), block: b.clone(), on_config }
+                                }
                                 if let Some(plugin) = off {
                                     PluginOff { key: "{b.id}", plugin }
                                 }
@@ -225,6 +230,9 @@ fn config_form(
     b: &Block,
     on_config: EventHandler<(String, Value)>,
 ) -> Element {
+    if b.kind == "run_workflow" {
+        return rsx! {};
+    }
     let ty = ctx.and_then(|c| registry::get(c, &b.kind));
     let mut fields = form_fields(ty.as_deref(), &b.config);
     if ty.is_some()
@@ -348,6 +356,342 @@ fn details(
                 "data-role": "inspector-delete",
                 onclick: move |_| on_delete.call(gone.clone()),
                 {t("inspector.delete")}
+            }
+        }
+    }
+}
+
+fn rw_str(cfg: &Value, key: &str) -> String {
+    cfg.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned()
+}
+
+fn load_target_workflow(caller_dir: &Path, wf_cfg: &str) -> Result<Option<Workflow>, String> {
+    if wf_cfg.is_empty() {
+        return Ok(None);
+    }
+    let target_dir = if wf_cfg == SELF_WORKFLOW {
+        caller_dir.to_path_buf()
+    } else {
+        if wf_cfg.contains(['/', '\\', ':']) || wf_cfg.contains("..") {
+            return Err(format!("`{wf_cfg}`"));
+        }
+        caller_dir
+            .parent()
+            .ok_or_else(|| format!("`{wf_cfg}`"))?
+            .join(wf_cfg)
+    };
+    Workflow::load(&target_dir)
+        .map(Some)
+        .map_err(|e| format!("`{wf_cfg}` ({e})"))
+}
+
+struct RwPorts<'a> {
+    has_inputs: bool,
+    data: Vec<&'a Port>,
+    files: Vec<&'a Port>,
+}
+
+fn selectable_ports(tb: &Block) -> RwPorts<'_> {
+    let has_inputs = !tb.inputs.is_empty();
+    let source = if has_inputs { &tb.inputs } else { &tb.outputs };
+    let mut data = Vec::new();
+    let mut files = Vec::new();
+    for p in source {
+        if matches!(p.port_type.as_str(), "json" | "text") {
+            data.push(p);
+        } else {
+            files.push(p);
+        }
+    }
+    RwPorts {
+        has_inputs,
+        data,
+        files,
+    }
+}
+
+fn auto_pick_port(configured: &str, options: &[&Port]) -> String {
+    if !configured.is_empty() {
+        return configured.to_owned();
+    }
+    if options.len() == 1 {
+        return options[0].name.clone();
+    }
+    String::new()
+}
+
+fn updated_rw_config(base: &Value, patch: &[(&str, Value)]) -> Value {
+    let mut map = base.as_object().cloned().unwrap_or_default();
+    for (k, v) in patch {
+        map.insert((*k).to_owned(), v.clone());
+    }
+    Value::Object(map)
+}
+
+#[component]
+fn RunWorkflowPanel(
+    dir: PathBuf,
+    block: Block,
+    on_config: EventHandler<(String, Value)>,
+) -> Element {
+    let wf_cfg = rw_str(&block.config, "workflow");
+    let blk_cfg = rw_str(&block.config, "block");
+    let data_cfg = rw_str(&block.config, "data_port");
+    let files_cfg = rw_str(&block.config, "files_port");
+    let max_depth = block
+        .config
+        .get("max_depth")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_MAX_DEPTH);
+
+    let wf_entries: Vec<(String, String)> = dir
+        .parent()
+        .and_then(|root| catalog::list(root).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|e| {
+            let folder = e.dir.file_name()?.to_str()?.to_owned();
+            let label = if e.name.is_empty() || e.name == folder {
+                folder.clone()
+            } else {
+                format!("{} ({folder})", e.name)
+            };
+            Some((folder, label))
+        })
+        .collect();
+
+    let (target_wf, wf_err) = match load_target_workflow(&dir, &wf_cfg) {
+        Ok(wf) => (wf, None),
+        Err(err) => (None, Some(err)),
+    };
+
+    let target_blocks: Vec<Block> = target_wf
+        .as_ref()
+        .map_or_else(Vec::new, |wf| wf.blocks.clone());
+    let target_block = target_blocks.iter().find(|b| b.id == blk_cfg);
+    let blk_err = (target_wf.is_some() && !blk_cfg.is_empty() && target_block.is_none())
+        .then(|| blk_cfg.clone());
+    let split_err = target_wf
+        .as_ref()
+        .zip(target_block)
+        .and_then(|(wf, tb)| between_split_and_gather(wf, &tb.id));
+
+    let (eff_data, eff_files, has_inputs, data_opts, files_opts, missing_ports) =
+        if let Some(tb) = target_block {
+            let ports = selectable_ports(tb);
+            let d = auto_pick_port(&data_cfg, &ports.data);
+            let f = auto_pick_port(&files_cfg, &ports.files);
+            let unassigned: Vec<String> = if ports.has_inputs {
+                tb.inputs
+                    .iter()
+                    .filter(|p| p.name != d && p.name != f)
+                    .map(|p| p.name.clone())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let d_names: Vec<(String, String)> = ports
+                .data
+                .iter()
+                .map(|p| (p.name.clone(), format!("{} ({})", p.name, p.port_type)))
+                .collect();
+            let f_names: Vec<(String, String)> = ports
+                .files
+                .iter()
+                .map(|p| (p.name.clone(), format!("{} ({})", p.name, p.port_type)))
+                .collect();
+            (d, f, ports.has_inputs, d_names, f_names, unassigned)
+        } else {
+            (
+                data_cfg.clone(),
+                files_cfg.clone(),
+                true,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            )
+        };
+
+    let field_cls = "text-xs font-semibold text-[var(--text-muted)]";
+    let select_cls = "w-full min-w-0 rounded border border-[var(--border-c)] bg-[var(--surface-2)] px-2 py-1 text-[var(--text)]";
+    let err_cls = "text-xs break-words text-[var(--err)]";
+
+    let bid_wf = block.id.clone();
+    let cfg_wf = block.config.clone();
+    let dir_wf = dir.clone();
+    let bid_blk = block.id.clone();
+    let cfg_blk = block.config.clone();
+    let wf_for_blk = target_wf.clone();
+    let bid_d = block.id.clone();
+    let cfg_d = block.config.clone();
+    let bid_f = block.id.clone();
+    let cfg_f = block.config.clone();
+    let bid_m = block.id.clone();
+    let cfg_m = block.config.clone();
+
+    rsx! {
+        div { class: "flex min-w-0 flex-col gap-3 border-t border-[var(--border-c)] p-3", "data-role": "rw-config",
+            h3 { class: field_cls, {t("rw.heading")} }
+            label { class: "flex min-w-0 flex-col gap-1",
+                span { class: field_cls, {t("rw.workflow")} }
+                select {
+                    class: select_cls,
+                    "data-role": "rw-workflow",
+                    value: "{wf_cfg}",
+                    onchange: move |e| {
+                        let next_wf = e.value();
+                        let loaded = load_target_workflow(&dir_wf, &next_wf).ok().flatten();
+                        let same_blk = loaded
+                            .as_ref()
+                            .and_then(|w| w.blocks.iter().find(|b| b.id == rw_str(&cfg_wf, "block")));
+                        let (dp, fp) = match same_blk {
+                            Some(tb) => {
+                                let p = selectable_ports(tb);
+                                (auto_pick_port("", &p.data), auto_pick_port("", &p.files))
+                            }
+                            None => (String::new(), String::new()),
+                        };
+                        let blk_val = if same_blk.is_some() { rw_str(&cfg_wf, "block") } else { String::new() };
+                        let next = updated_rw_config(&cfg_wf, &[
+                            ("workflow", Value::String(next_wf)),
+                            ("block", Value::String(blk_val)),
+                            ("data_port", Value::String(dp)),
+                            ("files_port", Value::String(fp)),
+                        ]);
+                        on_config.call((bid_wf.clone(), next));
+                    },
+                    option { value: "", selected: wf_cfg.is_empty(), {t("rw.workflow_pick")} }
+                    option { value: "{SELF_WORKFLOW}", selected: wf_cfg == SELF_WORKFLOW, {t("rw.self_workflow")} }
+                    for (folder, label) in wf_entries {
+                        option { value: "{folder}", selected: wf_cfg == folder, {label} }
+                    }
+                }
+            }
+            if wf_cfg.is_empty() {
+                p { class: err_cls, role: "alert", "data-role": "rw-workflow-err",
+                    {t("rw.err_no_workflow")}
+                }
+            } else if let Some(err) = &wf_err {
+                p { class: err_cls, role: "alert", "data-role": "rw-workflow-err",
+                    {t("rw.err_missing_wf")} " " {err.as_str()}
+                }
+            }
+            label { class: "flex min-w-0 flex-col gap-1",
+                span { class: field_cls, {t("rw.block")} }
+                select {
+                    class: select_cls,
+                    "data-role": "rw-block",
+                    value: "{blk_cfg}",
+                    onchange: move |e| {
+                        let next_blk = e.value();
+                        let (dp, fp) = wf_for_blk
+                            .as_ref()
+                            .and_then(|w| w.blocks.iter().find(|b| b.id == next_blk))
+                            .map_or_else(
+                                || (String::new(), String::new()),
+                                |tb| {
+                                    let p = selectable_ports(tb);
+                                    (auto_pick_port("", &p.data), auto_pick_port("", &p.files))
+                                },
+                            );
+                        let next = updated_rw_config(&cfg_blk, &[
+                            ("block", Value::String(next_blk)),
+                            ("data_port", Value::String(dp)),
+                            ("files_port", Value::String(fp)),
+                        ]);
+                        on_config.call((bid_blk.clone(), next));
+                    },
+                    option { value: "", selected: blk_cfg.is_empty(), {t("rw.block_pick")} }
+                    for tb in &target_blocks {
+                        {
+                            let title = if tb.title.is_empty() {
+                                kind_label(&tb.kind)
+                            } else {
+                                tb.title.clone()
+                            };
+                            let label = format!("{title} ({})", tb.id);
+                            rsx! {
+                                option { value: "{tb.id}", selected: blk_cfg == tb.id, {label} }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(missing) = &blk_err {
+                p { class: err_cls, role: "alert", "data-role": "rw-block-err",
+                    {t("rw.err_missing_block")} " `" {missing.as_str()} "`"
+                }
+            }
+            if let Some((split_id, gather_id)) = &split_err {
+                p { class: err_cls, role: "alert", "data-role": "rw-split-err",
+                    {t("rw.err_split_gather")} " `" {split_id.as_str()} "` → `" {gather_id.as_str()} "`"
+                }
+            }
+            label { class: "flex min-w-0 flex-col gap-1",
+                span { class: field_cls,
+                    {t(if has_inputs { "rw.data_port_in" } else { "rw.data_port_out" })}
+                }
+                select {
+                    class: select_cls,
+                    "data-role": "rw-data-port",
+                    value: "{eff_data}",
+                    onchange: move |e| {
+                        let next = updated_rw_config(&cfg_d, &[("data_port", Value::String(e.value()))]);
+                        on_config.call((bid_d.clone(), next));
+                    },
+                    option { value: "", selected: eff_data.is_empty(), {t("rw.port_none")} }
+                    for (name, label) in data_opts {
+                        option { value: "{name}", selected: eff_data == name, {label} }
+                    }
+                }
+            }
+            label { class: "flex min-w-0 flex-col gap-1",
+                span { class: field_cls,
+                    {t(if has_inputs { "rw.files_port_in" } else { "rw.files_port_out" })}
+                }
+                select {
+                    class: select_cls,
+                    "data-role": "rw-files-port",
+                    value: "{eff_files}",
+                    onchange: move |e| {
+                        let next = updated_rw_config(&cfg_f, &[("files_port", Value::String(e.value()))]);
+                        on_config.call((bid_f.clone(), next));
+                    },
+                    option { value: "", selected: eff_files.is_empty(), {t("rw.port_none")} }
+                    for (name, label) in files_opts {
+                        option { value: "{name}", selected: eff_files == name, {label} }
+                    }
+                }
+            }
+            if !missing_ports.is_empty() {
+                {
+                    let joined = missing_ports.join(", ");
+                    rsx! {
+                        p { class: err_cls, role: "alert", "data-role": "rw-ports-err",
+                            {t("rw.err_unassigned_ports")} " " {joined}
+                        }
+                    }
+                }
+            }
+            label { class: "flex min-w-0 flex-col gap-1",
+                span { class: field_cls, {t("rw.max_depth")} }
+                input {
+                    class: select_cls,
+                    r#type: "number",
+                    min: "1",
+                    "data-role": "rw-max-depth",
+                    value: "{max_depth}",
+                    onchange: move |e| {
+                        if let Ok(n) = e.value().trim().parse::<u64>() && n > 0 {
+                            let next = updated_rw_config(&cfg_m, &[("max_depth", Value::from(n))]);
+                            on_config.call((bid_m.clone(), next));
+                        }
+                    },
+                }
             }
         }
     }
@@ -939,5 +1283,172 @@ mod tests {
         .unwrap();
         assert_eq!(wf.blocks[0].config["retry"], json!(2));
         assert_eq!(wf.blocks[1].config["retry"], json!(2));
+    }
+
+    fn write_wf_dir(dir: &std::path::Path, json: &serde_json::Value) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("workflow.json"), serde_json::to_vec(json).unwrap()).unwrap();
+    }
+
+    use serde_json::json;
+
+    #[component]
+    fn WithRw(dir: PathBuf, block: Block) -> Element {
+        use_context_provider(|| {
+            let ctx = Context::new();
+            std::mem::forget(registry::register_builtins(&ctx).unwrap());
+            std::mem::forget(registry::register_approval(&ctx).unwrap());
+            std::mem::forget(registry::register_run_workflow(&ctx).unwrap());
+            ctx
+        });
+        rsx! { Inspector { dir, block: Some(block), width: 360, on_width: |_| {}, on_rename: |_| {}, on_config: |_| {} } }
+    }
+
+    fn render_rw(dir: &std::path::Path, config: serde_json::Value) -> String {
+        let block = Block {
+            id: "rw1".into(),
+            kind: "run_workflow".into(),
+            title: String::new(),
+            description: String::new(),
+            position: Default::default(),
+            inputs: vec![],
+            outputs: vec![],
+            config,
+        };
+        let mut dom = VirtualDom::new_with_props(
+            WithRw,
+            WithRwProps {
+                dir: dir.to_path_buf(),
+                block,
+            },
+        );
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    #[test]
+    fn rw26_inspector_lists_workflows_all_target_blocks_ports_and_max_depth() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let wfa = root.join("wfa");
+        let wfb = root.join("wfb");
+        let wfc = root.join("wfc");
+        write_wf_dir(
+            &wfa,
+            &json!({"schema_version":1,"name":"Caller A","blocks":[]}),
+        );
+        write_wf_dir(
+            &wfb,
+            &json!({
+                "schema_version": 1,
+                "name": "Target B",
+                "blocks": [
+                    {"id": "src1", "kind": "manual_input", "inputs": [], "outputs": [{"name": "text", "type": "text"}, {"name": "file", "type": "file"}]},
+                    {"id": "mid1", "kind": "process", "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "out", "type": "json"}]},
+                    {"id": "app1", "kind": "approval", "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "approved", "type": "json"}]}
+                ]
+            }),
+        );
+        write_wf_dir(
+            &wfc,
+            &json!({"schema_version":1,"name":"Flow C","blocks":[]}),
+        );
+
+        // Selecting a no-input target lists its output ports (`text`, `file`).
+        let h_src = render_rw(
+            &wfa,
+            json!({"workflow":"wfb","block":"src1","data_port":"text","files_port":"file","max_depth":12}),
+        );
+        assert!(h_src.contains("data-role=\"rw-workflow\""), "{h_src}");
+        assert!(h_src.contains("Chính workflow này"), "{h_src}");
+        assert!(h_src.contains("__self__"), "{h_src}");
+        assert!(
+            h_src.contains("Target B") && h_src.contains("Flow C"),
+            "{h_src}"
+        );
+        assert!(
+            h_src.contains("src1") && h_src.contains("mid1") && h_src.contains("app1"),
+            "all block kinds must be listed: {h_src}"
+        );
+        assert!(
+            h_src.contains("data-role=\"rw-data-port\"")
+                && h_src.contains("data-role=\"rw-files-port\"")
+                && h_src.contains("data-role=\"rw-max-depth\""),
+            "{h_src}"
+        );
+        assert!(h_src.contains("value=\"12\""), "{h_src}");
+        crate::a11y::assert_controls_named(&h_src);
+
+        // Selecting a midstream block with input ports lists input ports (even if only 1 matching -> auto-selected in UI).
+        let h_mid = render_rw(
+            &wfa,
+            json!({"workflow":"wfb","block":"mid1","data_port":"","files_port":"","max_depth":20}),
+        );
+        let dp_at = h_mid.find("data-role=\"rw-data-port\"").unwrap();
+        let dp_end = dp_at + h_mid[dp_at..].find("</select>").unwrap();
+        let dp_select = &h_mid[dp_at..dp_end];
+        assert!(dp_select.contains("value=\"in\""), "{dp_select}");
+        assert!(
+            dp_select.contains("selected"),
+            "single matching data port must auto-select: {dp_select}"
+        );
+    }
+
+    #[test]
+    fn rw27_inspector_warns_on_missing_target_unassigned_ports_and_split_gather() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let wfa = root.join("wfa");
+        let wfb = root.join("wfb");
+        write_wf_dir(&wfa, &json!({"schema_version":1,"blocks":[]}));
+        write_wf_dir(
+            &wfb,
+            &json!({
+                "schema_version": 1,
+                "blocks": [
+                    {"id": "s", "kind": "split", "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "item", "type": "json"}]},
+                    {"id": "mid", "kind": "process", "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "out", "type": "json"}]},
+                    {"id": "g", "kind": "merge", "inputs": [{"name": "a", "type": "json"}], "outputs": [{"name": "out", "type": "json"}], "config": {"mode": "gather"}},
+                    {"id": "br", "kind": "merge", "inputs": [{"name": "a", "type": "json"}, {"name": "b", "type": "json"}], "outputs": [{"name": "out", "type": "json"}], "config": {"mode": "branch"}}
+                ],
+                "wires": [{"from":"s.item","to":"mid.in"},{"from":"mid.out","to":"g.a"}]
+            }),
+        );
+
+        let h_no_wf = render_rw(
+            &wfa,
+            json!({"workflow":"missing_wf","block":"b","data_port":"","files_port":"","max_depth":20}),
+        );
+        assert!(
+            h_no_wf.contains("data-role=\"rw-workflow-err\"") && h_no_wf.contains("missing_wf"),
+            "{h_no_wf}"
+        );
+
+        let h_no_blk = render_rw(
+            &wfa,
+            json!({"workflow":"wfb","block":"missing_blk","data_port":"","files_port":"","max_depth":20}),
+        );
+        assert!(
+            h_no_blk.contains("data-role=\"rw-block-err\"") && h_no_blk.contains("missing_blk"),
+            "{h_no_blk}"
+        );
+
+        let h_ports = render_rw(
+            &wfa,
+            json!({"workflow":"wfb","block":"br","data_port":"a","files_port":"","max_depth":20}),
+        );
+        assert!(
+            h_ports.contains("data-role=\"rw-ports-err\"") && h_ports.contains('b'),
+            "must name unassigned port b: {h_ports}"
+        );
+
+        let h_sg = render_rw(
+            &wfa,
+            json!({"workflow":"wfb","block":"mid","data_port":"in","files_port":"","max_depth":20}),
+        );
+        assert!(
+            h_sg.contains("data-role=\"rw-split-err\"") && h_sg.contains('s') && h_sg.contains('g'),
+            "must warn about split-gather region: {h_sg}"
+        );
     }
 }
