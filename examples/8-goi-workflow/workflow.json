@@ -1,0 +1,22 @@
+{ "schema_version": 1,
+  "blocks": [
+    {"id": "src", "kind": "manual_input", "outputs": [{"name": "text", "type": "json"}]},
+    {"id": "loop", "kind": "if", "config": {"expr": "type(data) == string"}, "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "true", "type": "json"}, {"name": "false", "type": "json"}]},
+    {"id": "other", "kind": "if", "config": {"expr": "data == \"sang\""}, "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "true", "type": "json"}, {"name": "false", "type": "json"}]},
+    {"id": "again", "kind": "if", "config": {"expr": "data == \"vong\""}, "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "true", "type": "json"}, {"name": "false", "type": "json"}]},
+    {"id": "goi_khac", "kind": "run_workflow", "config": {"workflow": "duoc-goi", "block": "src", "data_port": "text", "files_port": "", "max_depth": 20}, "inputs": [{"name": "data", "type": "json"}, {"name": "files", "type": "file"}], "outputs": [{"name": "out", "type": "json"}]},
+    {"id": "wrap", "kind": "merge", "config": {"mode": "branch"}, "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "out", "type": "json"}]},
+    {"id": "goi_chinh", "kind": "run_workflow", "config": {"workflow": "__self__", "block": "src", "data_port": "text", "files_port": "", "max_depth": 20}, "inputs": [{"name": "data", "type": "json"}, {"name": "files", "type": "file"}], "outputs": [{"name": "out", "type": "json"}]},
+    {"id": "done", "kind": "merge", "config": {"mode": "branch"}, "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "out", "type": "json"}]}
+  ],
+  "wires": [
+    {"from": "src.text", "to": "loop.in"},
+    {"from": "loop.true", "to": "other.in"},
+    {"from": "loop.false", "to": "done.in"},
+    {"from": "other.true", "to": "goi_khac.data"},
+    {"from": "other.false", "to": "again.in"},
+    {"from": "again.true", "to": "wrap.in"},
+    {"from": "again.false", "to": "done.in"},
+    {"from": "wrap.out", "to": "goi_chinh.data"}
+  ]
+}

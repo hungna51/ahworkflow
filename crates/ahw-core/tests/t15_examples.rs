@@ -172,7 +172,7 @@ fn t15_02_examples_run_to_their_expected_results() {
         .filter(|n| root.join(n).join("workflow.json").exists())
         .collect();
     names.sort();
-    assert_eq!(names.len(), 7, "{names:?}");
+    assert_eq!(names.len(), 8, "{names:?}");
 
     for name in names {
         let (tmp, jobs, stopped, fake) = run_example(&name);

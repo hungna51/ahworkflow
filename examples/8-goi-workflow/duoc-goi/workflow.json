@@ -1,0 +1,9 @@
+{ "schema_version": 1,
+  "blocks": [
+    {"id": "src", "kind": "manual_input", "outputs": [{"name": "text", "type": "json"}]},
+    {"id": "fin", "kind": "merge", "config": {"mode": "branch"}, "inputs": [{"name": "in", "type": "json"}], "outputs": [{"name": "out", "type": "json"}]}
+  ],
+  "wires": [
+    {"from": "src.text", "to": "fin.in"}
+  ]
+}
