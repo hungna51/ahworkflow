@@ -2,8 +2,8 @@
 //! adds or drops only that plugin's block types and tools, so open workflows
 //! and running jobs carry on. See `g5b-plan.md` D3, D8 and D9.
 
-use std::collections::{BTreeSet, HashMap};
-use std::fs;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -57,6 +57,9 @@ pub struct Row {
 struct State {
     #[serde(default)]
     disabled: BTreeSet<String>,
+    /// Secret keys whose deletion failed during a previous replace; retried on next replace or remove.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pending_secret_deletes: BTreeMap<String, Vec<String>>,
 }
 
 struct Entry {
@@ -98,6 +101,7 @@ impl PluginManager {
 
     /// Reads every plugin folder again. Plugins that fail are listed with their error.
     pub fn reload(&self) {
+        self.recover_pending_backups();
         let disabled = self.state().disabled;
         let mut inner = self.lock();
         inner.entries.clear();
@@ -263,6 +267,7 @@ impl PluginManager {
         let work = self.scratch(&format!("{name}.zip"));
         let result = unpack(file, &work).and_then(|root| then(&root, &name));
         let _ = fs::remove_dir_all(&work);
+        self.remove_empty_tmp_root();
         result
     }
 
@@ -314,14 +319,29 @@ impl PluginManager {
         }
         let old_info = self.info(&name);
         let mut info = self.try_load_checked(src, Some(&name), old_info.as_ref())?;
-        info.id = name;
+        info.id = name.clone();
         let (removed_blocks, removed_tools) = diff_declared(old_info.as_ref(), &info);
         let removed_usage = self.usage_of_kinds(&removed_blocks);
-        let settings = plugin_settings::preview_reconcile(
-            &dest,
-            old_info.as_ref().map(|i| i.settings.as_slice()),
-            &info.settings,
-        );
+        let settings = {
+            let mut s = plugin_settings::preview_reconcile(
+                &dest,
+                old_info.as_ref().map(|i| i.settings.as_slice()),
+                &info.settings,
+            );
+            if let Some(pending) = self.state().pending_secret_deletes.get(&name) {
+                for k in pending {
+                    let reused = info
+                        .settings
+                        .iter()
+                        .any(|n| n.key == *k && n.kind == crate::plugin::SettingKind::Secret);
+                    if !reused && !s.removed_secrets.contains(k) {
+                        s.removed_secrets.push(k.clone());
+                    }
+                }
+                s.removed_secrets.sort();
+            }
+            s
+        };
         Ok(ReplacePreview {
             info,
             already_installed: true,
@@ -359,7 +379,160 @@ impl PluginManager {
     }
 
     fn scratch(&self, name: &str) -> PathBuf {
-        self.data_dir.join("plugins.tmp").join(name)
+        self.tmp_root().join(name)
+    }
+
+    fn tmp_root(&self) -> PathBuf {
+        self.data_dir.join("plugins.tmp")
+    }
+
+    fn remove_empty_tmp_root(&self) {
+        let root = self.tmp_root();
+        if fs::read_dir(&root).is_ok_and(|mut d| d.next().is_none()) {
+            let _ = fs::remove_dir(root);
+        }
+    }
+
+    /// Acquires an exclusive per-plugin lock so concurrent replaces on `<name>` (or recovery
+    /// during an active replace) serialize safely without touching other plugins' backups.
+    fn acquire_replace_lock(&self, name: &str) -> Result<Option<ReplaceGuard>, InstallError> {
+        let key = (
+            fs::canonicalize(&self.data_dir).unwrap_or_else(|_| self.data_dir.clone()),
+            name.to_owned(),
+        );
+        {
+            let mut active = active_replaces()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if !active.insert(key.clone()) {
+                return Err(InstallError::Io(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    format!("plugin `{name}` is already being replaced"),
+                )));
+            }
+        }
+        let root = self.tmp_root();
+        if let Err(e) = fs::create_dir_all(&root) {
+            active_replaces()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&key);
+            return Err(InstallError::Io(e));
+        }
+        let lock_path = root.join(format!("{name}.lock"));
+        let file = match File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)
+        {
+            Ok(f) => f,
+            Err(e) => {
+                active_replaces()
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&key);
+                return Err(InstallError::Io(e));
+            }
+        };
+        match file.try_lock() {
+            Ok(()) => Ok(Some(ReplaceGuard {
+                key,
+                _file: file,
+                lock_path,
+                tmp_root: root,
+            })),
+            Err(TryLockError::WouldBlock) => {
+                drop(file);
+                active_replaces()
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&key);
+                Err(InstallError::Io(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    format!("plugin `{name}` is already being replaced"),
+                )))
+            }
+            Err(TryLockError::Error(e)) => {
+                drop(file);
+                active_replaces()
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&key);
+                Err(InstallError::Io(e))
+            }
+        }
+    }
+
+    /// Recovers any interrupted backup left between the two renames (`dest -> backup`, `tmp -> dest`).
+    /// Never deletes backups when `plugins/<id>` already exists or is locked by an active replace.
+    fn recover_pending_backups(&self) {
+        let root = self.tmp_root();
+        let Ok(entries) = fs::read_dir(&root) else {
+            return;
+        };
+        let mut ids = BTreeSet::new();
+        for entry in entries.flatten() {
+            let fname = entry.file_name().to_string_lossy().into_owned();
+            if let Some(id) = backup_id_from_dir(&fname) {
+                ids.insert(id.to_owned());
+            } else if fname == "old"
+                && entry.path().is_dir()
+                && let Ok(legacy) = fs::read_dir(entry.path())
+            {
+                for sub in legacy.flatten() {
+                    ids.insert(sub.file_name().to_string_lossy().into_owned());
+                }
+            }
+        }
+        for id in ids {
+            if let Ok(Some(_guard)) = self.acquire_replace_lock(&id) {
+                self.recover_backup_for(&id);
+            }
+        }
+        self.remove_empty_tmp_root();
+    }
+
+    fn recover_backup_for(&self, id: &str) {
+        let dest = self.plugins_dir.join(id);
+        let root = self.tmp_root();
+        let Ok(entries) = fs::read_dir(&root) else {
+            return;
+        };
+        let mut backup_parents: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                let name = folder(p);
+                backup_id_from_dir(&name) == Some(id) && p.join(id).is_dir()
+            })
+            .collect();
+        backup_parents.sort();
+        let legacy_parent = root.join("old");
+        if legacy_parent.join(id).is_dir() {
+            backup_parents.push(legacy_parent.clone());
+        }
+        if !dest.exists() {
+            for parent in &backup_parents {
+                let candidate = parent.join(id);
+                if candidate.join("plugin.toml").is_file() {
+                    let _ = fs::create_dir_all(&self.plugins_dir);
+                    if fs::rename(&candidate, &dest).is_ok() {
+                        if *parent == legacy_parent {
+                            if fs::read_dir(parent).is_ok_and(|mut d| d.next().is_none()) {
+                                let _ = fs::remove_dir(parent);
+                            }
+                        } else {
+                            let _ = fs::remove_dir_all(parent);
+                        }
+                        break;
+                    }
+                }
+            }
+            if dest.exists() {
+                let _ = fs::remove_dir_all(self.scratch(&format!("{id}.staging")));
+            }
+        }
     }
 
     fn install_from(&self, src: &Path, folder_name: &str) -> Result<String, InstallError> {
@@ -475,6 +648,9 @@ impl PluginManager {
         keys: &dyn Keys,
     ) -> Result<ReplaceReport, InstallError> {
         let name = dest_name(folder_name)?;
+        let _guard = self.acquire_replace_lock(&name)?;
+        self.recover_backup_for(&name);
+
         let dest = self.plugins_dir.join(&name);
         if !dest.exists() {
             self.install_from(src, folder_name)?;
@@ -489,6 +665,7 @@ impl PluginManager {
                 removed_tools: Vec::new(),
                 removed_usage: Usage::default(),
                 settings: SettingsChanges::default(),
+                warnings: Vec::new(),
             });
         }
         let running = self.running_workflows(&name);
@@ -503,18 +680,16 @@ impl PluginManager {
         }
 
         let old_info = self.info(&name);
-        let tmp = self.scratch(&name);
-        let backup_parent = self.scratch("old");
+        let tmp = self.scratch(&format!("{name}.staging"));
+        let _ = fs::remove_dir_all(&tmp);
+        // Never overwrite an older preserved backup slot for the same id.
+        let mut backup_parent = self.scratch(&format!("{name}.backup"));
+        let mut slot = 1usize;
+        while backup_parent.exists() {
+            backup_parent = self.scratch(&format!("{name}.backup.{slot}"));
+            slot += 1;
+        }
         let backup = backup_parent.join(&name);
-        let cleanup = || {
-            let _ = fs::remove_dir_all(&tmp);
-            let _ = fs::remove_dir_all(&backup_parent);
-            if fs::read_dir(self.data_dir.join("plugins.tmp")).is_ok_and(|mut d| d.next().is_none())
-            {
-                let _ = fs::remove_dir(self.data_dir.join("plugins.tmp"));
-            }
-        };
-        cleanup();
 
         let prepare = || -> Result<PluginInfo, InstallError> {
             copy_dir(src, &tmp)?;
@@ -526,19 +701,36 @@ impl PluginManager {
             self.try_load_checked(&tmp, Some(&name), old_info.as_ref())
         };
         if let Err(e) = prepare() {
-            cleanup();
+            let _ = fs::remove_dir_all(&tmp);
             return Err(e);
         }
 
         if let Err(e) = fs::create_dir_all(&backup_parent).and_then(|()| fs::rename(&dest, &backup))
         {
-            cleanup();
+            if fs::read_dir(&backup_parent).is_ok_and(|mut d| d.next().is_none()) {
+                let _ = fs::remove_dir(&backup_parent);
+            }
+            let _ = fs::remove_dir_all(&tmp);
             return Err(InstallError::Io(e));
         }
         if let Err(e) = fs::rename(&tmp, &dest) {
-            let _ = fs::rename(&backup, &dest);
-            cleanup();
-            return Err(InstallError::Io(e));
+            return match fs::rename(&backup, &dest) {
+                Ok(()) => {
+                    let _ = fs::remove_dir_all(&backup_parent);
+                    let _ = fs::remove_dir_all(&tmp);
+                    Err(InstallError::Io(e))
+                }
+                Err(restore_err) => {
+                    let _ = fs::remove_dir_all(&tmp);
+                    Err(InstallError::Io(io::Error::new(
+                        restore_err.kind(),
+                        format!(
+                            "{e}; failed to restore previous plugin from `{}` (backup preserved): {restore_err}",
+                            backup.display()
+                        ),
+                    )))
+                }
+            };
         }
 
         let enabled = !self.state().disabled.contains(&name);
@@ -555,31 +747,35 @@ impl PluginManager {
         let loaded = match load_dest() {
             Ok(l) => l,
             Err(e) => {
-                let _ = fs::rename(&dest, &tmp);
-                let _ = fs::rename(&backup, &dest);
-                self.restore_old(&name, old_entry);
-                cleanup();
-                return Err(InstallError::Load(e));
+                return Err(self.rollback_after_swap(
+                    &name,
+                    &dest,
+                    &tmp,
+                    &backup_parent,
+                    &backup,
+                    old_entry,
+                    InstallError::Load(e),
+                ));
             }
         };
 
         if let Err(e) = remover.remove(&backup) {
             drop(loaded);
-            let _ = fs::rename(&dest, &tmp);
-            let _ = fs::rename(&backup, &dest);
-            self.restore_old(&name, old_entry);
-            cleanup();
-            return Err(InstallError::Io(e));
+            return Err(self.rollback_after_swap(
+                &name,
+                &dest,
+                &tmp,
+                &backup_parent,
+                &backup,
+                old_entry,
+                InstallError::Io(e),
+            ));
         }
-        cleanup();
+        let _ = fs::remove_dir_all(&tmp);
+        let _ = fs::remove_dir_all(&backup_parent);
 
-        let settings = plugin_settings::reconcile(
-            &dest,
-            &name,
-            old_info.as_ref().map(|i| i.settings.as_slice()),
-            &loaded.info.settings,
-            keys,
-        )?;
+        // Point of no return: the old folder has gone to Trash and the new one is active, so it
+        // must always stay registered even if setting/key cleanup reports warnings (A1).
         let (removed_blocks, removed_tools) = diff_declared(old_info.as_ref(), &loaded.info);
         let removed_usage = self.usage_of_kinds(&removed_blocks);
         let info = loaded.info.clone();
@@ -594,6 +790,33 @@ impl PluginManager {
             inner.entries.sort_by(|a, b| a.info.id.cmp(&b.info.id));
             self.publish_disabled(&mut inner);
         }
+
+        let mut state = self.state();
+        let pending = state
+            .pending_secret_deletes
+            .get(&name)
+            .cloned()
+            .unwrap_or_default();
+        let outcome = plugin_settings::reconcile(
+            &dest,
+            &name,
+            old_info.as_ref().map(|i| i.settings.as_slice()),
+            &info.settings,
+            keys,
+            &pending,
+        );
+        let mut warnings = outcome.warnings;
+        let changed = if outcome.failed_secrets.is_empty() {
+            state.pending_secret_deletes.remove(&name).is_some()
+        } else {
+            let prev = state
+                .pending_secret_deletes
+                .insert(name.clone(), outcome.failed_secrets);
+            prev.as_deref() != state.pending_secret_deletes.get(&name).map(Vec::as_slice)
+        };
+        if changed && let Err(e) = self.write_state(&state) {
+            warnings.push(format!("could not update plugins.json cleanup state: {e}"));
+        }
         Ok(ReplaceReport {
             info,
             replaced: true,
@@ -601,8 +824,60 @@ impl PluginManager {
             removed_blocks,
             removed_tools,
             removed_usage,
-            settings,
+            settings: outcome.changes,
+            warnings,
         })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rollback_after_swap(
+        &self,
+        name: &str,
+        dest: &Path,
+        tmp: &Path,
+        backup_parent: &Path,
+        backup: &Path,
+        old_entry: Option<(Entry, bool)>,
+        orig_err: InstallError,
+    ) -> InstallError {
+        let _ = fs::remove_dir_all(tmp);
+        if dest.exists()
+            && let Err(move_err) = fs::rename(dest, tmp)
+        {
+            self.reload();
+            return InstallError::Io(io::Error::new(
+                move_err.kind(),
+                format!(
+                    "{orig_err}; could not move failed update aside while restoring from `{}` (backup preserved): {move_err}",
+                    backup.display()
+                ),
+            ));
+        }
+        match fs::rename(backup, dest) {
+            Ok(()) => {
+                let _ = fs::remove_dir_all(backup_parent);
+                let _ = fs::remove_dir_all(tmp);
+                self.restore_old(name, old_entry);
+                orig_err
+            }
+            Err(restore_err) => {
+                // Keep `backup` intact at all costs; move `tmp` out if it held the failed new copy.
+                let _ = fs::remove_dir_all(tmp);
+                self.reload();
+                InstallError::Io(io::Error::new(
+                    restore_err.kind(),
+                    format!(
+                        "{orig_err}; failed to restore previous plugin from `{}` (backup preserved): {restore_err}",
+                        backup.display()
+                    ),
+                ))
+            }
+        }
+    }
+
+    fn write_state(&self, state: &State) -> io::Result<()> {
+        let bytes = serde_json::to_vec_pretty(state).map_err(io::Error::from)?;
+        write_atomic(&self.state_file, &bytes)
     }
 
     fn take_entry(&self, id: &str) -> Option<(Entry, bool)> {
@@ -723,7 +998,7 @@ impl PluginManager {
         keys: &dyn Keys,
     ) -> Result<Usage, InstallError> {
         let usage = self.usage(id);
-        let secrets: Vec<String> = {
+        let mut secrets: Vec<String> = {
             let mut inner = self.lock();
             let at = inner
                 .entries
@@ -748,15 +1023,22 @@ impl PluginManager {
             self.reload();
             return Err(InstallError::Io(e));
         }
+        let mut state = self.state();
+        if let Some(pending) = state.pending_secret_deletes.remove(id) {
+            for k in pending {
+                let sname = format!("plugin:{id}:{k}");
+                if !secrets.contains(&sname) {
+                    secrets.push(sname);
+                }
+            }
+            let _ = self.write_state(&state);
+        }
         for name in secrets {
             keys.delete(&name)?;
         }
         let mut state = self.state();
         if state.disabled.remove(id) {
-            write_atomic(
-                &self.state_file,
-                &serde_json::to_vec_pretty(&state).map_err(io::Error::from)?,
-            )?;
+            self.write_state(&state)?;
         }
         Ok(usage)
     }
@@ -873,6 +1155,64 @@ pub struct ReplaceReport {
     pub removed_tools: Vec<String>,
     pub removed_usage: Usage,
     pub settings: SettingsChanges,
+    /// Unfinished setting/secret cleanup after the replace swapped folders (never contains secrets).
+    pub warnings: Vec<String>,
+}
+
+/// Derives the normalized plugin id a source directory or `.zip` path would install as.
+pub fn target_id(src: &Path) -> Option<String> {
+    let raw = if src
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+    {
+        src.file_stem()?
+    } else {
+        src.file_name()?
+    };
+    dest_name(&raw.to_string_lossy()).ok()
+}
+
+fn active_replaces() -> &'static Mutex<BTreeSet<(PathBuf, String)>> {
+    static ACTIVE: Mutex<BTreeSet<(PathBuf, String)>> = Mutex::new(BTreeSet::new());
+    &ACTIVE
+}
+
+struct ReplaceGuard {
+    key: (PathBuf, String),
+    _file: File,
+    lock_path: PathBuf,
+    tmp_root: PathBuf,
+}
+
+impl Drop for ReplaceGuard {
+    fn drop(&mut self) {
+        // Release OS file handle before removing lock file so Windows permits unlinking it.
+        if let Ok(dummy) = File::open(self.lock_path.as_path()) {
+            let prev = std::mem::replace(&mut self._file, dummy);
+            drop(prev);
+        }
+        let _ = fs::remove_file(&self.lock_path);
+        if fs::read_dir(&self.tmp_root).is_ok_and(|mut d| d.next().is_none()) {
+            let _ = fs::remove_dir(&self.tmp_root);
+        }
+        active_replaces()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.key);
+    }
+}
+
+fn backup_id_from_dir(fname: &str) -> Option<&str> {
+    if let Some(id) = fname.strip_suffix(".backup") {
+        return (!id.is_empty()).then_some(id);
+    }
+    if let Some((prefix, suffix)) = fname.rsplit_once(".backup.")
+        && !prefix.is_empty()
+        && suffix.chars().all(|c| c.is_ascii_digit())
+    {
+        return Some(prefix);
+    }
+    None
 }
 
 fn format_clash(name: &str, plugin: &str, rename_hint: Option<&str>) -> String {

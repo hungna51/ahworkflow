@@ -4,7 +4,6 @@
 //! them as `AHW_SETTING_<KEY>`, read again on every run.
 
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -196,18 +195,47 @@ pub fn preview_reconcile(
     }
 }
 
+/// Result of applying [`reconcile`] after a replace has already swapped the folders.
+/// Partial cleanup failures are recorded instead of aborting registration.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReconcileOutcome {
+    pub changes: SettingsChanges,
+    /// Secret keys whose deletion failed; kept so a future replace or remove can retry.
+    pub failed_secrets: Vec<String>,
+    /// Human-readable warnings for unfinished cleanup steps (never contains secret values).
+    pub warnings: Vec<String>,
+}
+
 /// Applies [`preview_reconcile`] to `settings.json` and `keys` after a replace succeeds.
-/// Never touches [`CEILING_KEY`] and never reads secret values.
+/// Never touches [`CEILING_KEY`] and never reads secret values. Continues past individual
+/// failures so the already-installed new plugin remains usable.
 pub fn reconcile(
     plugin_dir: &Path,
     id: &str,
     old_decls: Option<&[SettingDecl]>,
     new_decls: &[SettingDecl],
     keys: &dyn crate::plugins::Keys,
-) -> io::Result<SettingsChanges> {
+    pending_secrets: &[String],
+) -> ReconcileOutcome {
     let changes = preview_reconcile(plugin_dir, old_decls, new_decls);
-    for k in &changes.removed_secrets {
-        keys.delete(&secret_name(id, k))?;
+    let mut to_delete = changes.removed_secrets.clone();
+    for k in pending_secrets {
+        let reused_as_secret = new_decls
+            .iter()
+            .any(|n| n.key == *k && n.kind == SettingKind::Secret);
+        if !reused_as_secret && !to_delete.contains(k) {
+            to_delete.push(k.clone());
+        }
+    }
+    to_delete.sort();
+
+    let mut failed_secrets = Vec::new();
+    let mut warnings = Vec::new();
+    for k in to_delete {
+        if let Err(e) = keys.delete(&secret_name(id, &k)) {
+            warnings.push(format!("could not delete removed secret `{k}`: {e}"));
+            failed_secrets.push(k);
+        }
     }
     if !changes.reset_settings.is_empty() {
         let mut all = saved(plugin_dir);
@@ -215,9 +243,15 @@ pub fn reconcile(
             all.remove(k);
         }
         let text = serde_json::to_string_pretty(&all).expect("a json map serializes");
-        write_atomic(&plugin_dir.join(FILE), text.as_bytes())?;
+        if let Err(e) = write_atomic(&plugin_dir.join(FILE), text.as_bytes()) {
+            warnings.push(format!("could not update `{FILE}`: {e}"));
+        }
     }
-    Ok(changes)
+    ReconcileOutcome {
+        changes,
+        failed_secrets,
+        warnings,
+    }
 }
 
 /// What a plugin process gets from the plugin's settings. No `Debug`: it holds secrets.

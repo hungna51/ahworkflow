@@ -825,6 +825,17 @@ pub fn install_plugin_as(
     result
 }
 
+fn replace_target(src: &Path) -> String {
+    crate::plugins::target_id(src).map_or_else(|| "plugin".to_owned(), |id| format!("plugin/{id}"))
+}
+
+/// Records a failed `replace_plugin` preview attempt so `actions user` follows spec item 37.
+pub fn record_replace_error(ctx: &Context, by: Actor, src: &Path, err: &InstallError) {
+    let target = replace_target(src);
+    let res: Result<(), &InstallError> = Err(err);
+    note_by(ctx, by, ("replace_plugin", &target, "cài đè plugin"), &res);
+}
+
 /// Replaces (or installs if absent) the plugin at `src` (G9); logged as `replace_plugin`.
 pub fn replace_plugin_as(
     ctx: &Context,
@@ -844,7 +855,7 @@ pub fn replace_plugin_as(
     };
     let target = result
         .as_ref()
-        .map_or_else(|_| "plugin".to_owned(), |r| format!("plugin/{}", r.info.id));
+        .map_or_else(|_| replace_target(src), |r| format!("plugin/{}", r.info.id));
     note_by(
         ctx,
         by,

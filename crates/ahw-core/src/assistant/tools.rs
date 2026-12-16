@@ -705,6 +705,7 @@ impl Tools {
                         "removed_tools": rep.removed_tools,
                         "reset_settings": rep.settings.reset_settings,
                         "removed_secrets": rep.settings.removed_secrets,
+                        "warnings": rep.warnings,
                     }));
                 }
                 let zip = path
