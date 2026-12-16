@@ -441,10 +441,6 @@ impl Anthropic {
             .unwrap_or(ANTHROPIC_MAX_TOKENS);
         let mut body =
             json!({ "model": self.model_id, "max_tokens": max_tokens, "messages": messages });
-        // Thinking needs room: the budget is below `max_tokens` (G12 item 57 is why it matters).
-        if self.options.reasoning_enabled && max_tokens > 1024 {
-            body["thinking"] = json!({ "type": "enabled", "budget_tokens": 1024 });
-        }
         if !req.system.is_empty() {
             body["system"] = match &control {
                 Some(c) => json!([{ "type": "text", "text": req.system, "cache_control": c }]),
