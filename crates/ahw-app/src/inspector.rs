@@ -245,7 +245,8 @@ fn config_form(
 
 /// The group chip in the palette colour of the block's group, then the block's name.
 fn heading(b: &Block) -> Element {
-    let group = Group::of(&b.kind);
+    // As the card shows it: a plugin's source block is an input (G7 item 28).
+    let group = Group::shown(&b.kind);
     let name = if b.title.is_empty() {
         kind_label(&b.kind)
     } else {
