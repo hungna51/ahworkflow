@@ -1,0 +1,28 @@
+# Plugin mẫu "Nghe mẫu" (G7): theo dõi thư mục và giữ job chờ duyệt.
+# Cần Python 3 trên PATH (`python`). Cài từ trang Plugin của Cài đặt, hoặc: ahw plugin install plugins-mau/nghe-mau
+
+[plugin]
+title = "Nghe mẫu"
+version = "0.1.0"
+description = "Plugin mẫu có tiến trình nghe: theo dõi thư mục tạo job khi có tệp mới và giữ job chờ duyệt"
+
+[listen]
+command = ["python", "nghe_mau.py", "listen"]
+
+[[setting]]
+key = "thu_muc"
+label = "Thư mục theo dõi"
+kind = "dir"
+description = "Thư mục plugin theo dõi tệp mới và tệp duyệt (.ok / .loi)"
+
+[[block]]
+kind = "nghe_mau_tep_moi"
+source = true
+outputs = [{ name = "ten", type = "json" }, { name = "tep", type = "file" }]
+config = { duoi = "" }
+
+[[block]]
+kind = "nghe_mau_cho_duyet"
+wait = true
+inputs = [{ name = "in", type = "json" }]
+outputs = [{ name = "out", type = "json" }]

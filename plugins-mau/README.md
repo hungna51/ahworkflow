@@ -5,12 +5,13 @@ Thư mục này giữ các plugin mẫu của G5b. Không nằm trong `examples/
 | Thư mục | Minh họa |
 |---|---|
 | `don-mau/` | Một khối (`don_mau`), một công cụ (`don_mau_tra_cuu`), hai mục cài đặt (`so_dong`, `che_do`), một tab trả bảng; dữ liệu đơn giả, không gọi mạng. Cần Python 3 (`python`) trên PATH |
+| `nghe-mau/` | Tiến trình nghe (`[listen]`), một module nguồn (`nghe_mau_tep_moi`), một module chờ (`nghe_mau_cho_duyet`), một cài đặt thư mục (`thu_muc`); theo dõi tệp mới và tệp duyệt trên đĩa, không gọi mạng. Cần Python 3 (`python`) trên PATH |
 
 Cài: `ahw plugin install plugins-mau/don-mau`, hoặc ở trang Plugin của Cài đặt. Test: `crates/ahw-core/tests/pl27_sample.rs`.
 
 ## Tiến trình nghe (G7)
 
-Plugin có mục `[listen]` trong `plugin.toml` được chạy một tiến trình suốt lúc một workflow dùng module của nó đang chạy. Nhờ đó plugin tự tạo job khi có việc mới ở bên ngoài, giữ job đứng chờ, và giới hạn số job chạy cùng lúc. Spec: `docs/specs/G7-tien-trinh-nghe-cua-plugin/spec.md`. Chưa có plugin mẫu; plugin giả dùng trong test là `ahw-test-plugin listen <kịch bản>` (`crates/ahw-core/src/bin/ahw-test-plugin.rs`).
+Plugin có mục `[listen]` trong `plugin.toml` được chạy một tiến trình suốt lúc một workflow dùng module của nó đang chạy. Nhờ đó plugin tự tạo job khi có việc mới ở bên ngoài, giữ job đứng chờ, và giới hạn số job chạy cùng lúc. Spec: `docs/specs/G7-tien-trinh-nghe-cua-plugin/spec.md`. Plugin mẫu là `plugins-mau/nghe-mau/` (test `crates/ahw-core/tests/ln40_sample.rs`); plugin giả dùng trong test là `ahw-test-plugin listen <kịch bản>` (`crates/ahw-core/src/bin/ahw-test-plugin.rs`).
 
 ### Khai báo
 
