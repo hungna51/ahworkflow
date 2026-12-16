@@ -534,8 +534,9 @@ impl PluginManager {
                         } else {
                             let _ = fs::remove_dir_all(parent);
                         }
-                        break;
                     }
+                    // Newest slot first: if it cannot be restored, never fall back to an older one.
+                    break;
                 }
             }
             if dest.exists() {
@@ -544,7 +545,27 @@ impl PluginManager {
         }
     }
 
+    /// Plain install: first restores a backup a crashed replace left, or refuses to install as
+    /// new over one that cannot be restored (it would drop the old `settings.json`).
     fn install_from(&self, src: &Path, folder_name: &str) -> Result<String, InstallError> {
+        let name = dest_name(folder_name)?;
+        if self.plugins_dir.join(&name).exists() {
+            return Err(InstallError::Exists(name));
+        }
+        let guard = self.acquire_replace_lock(&name)?;
+        self.recover_backup_for(&name);
+        let result = match self.find_unrecovered_backup(&name) {
+            Some(leftover) if !self.plugins_dir.join(&name).exists() => {
+                Err(unrecovered(&leftover, &name))
+            }
+            _ => self.install_new(src, folder_name),
+        };
+        drop(guard);
+        self.remove_empty_tmp_root();
+        result
+    }
+
+    fn install_new(&self, src: &Path, folder_name: &str) -> Result<String, InstallError> {
         let name = dest_name(folder_name)?;
         let dest = self.plugins_dir.join(&name);
         if dest.exists() {
@@ -678,16 +699,14 @@ impl PluginManager {
         let dest = self.plugins_dir.join(name);
         if !dest.exists() {
             if let Some(leftover) = self.find_unrecovered_backup(name) {
-                return Err(InstallError::Io(io::Error::other(format!(
-                    "previous plugin backup at `{}` could not be restored; restore or move it manually before replacing `{name}`",
-                    leftover.display()
-                ))));
+                return Err(unrecovered(&leftover, name));
             }
-            self.install_from(src, folder_name)?;
+            self.install_new(src, folder_name)?;
             let info = self.info(name).ok_or_else(|| {
                 InstallError::Io(io::Error::other(format!("installed `{name}` missing")))
             })?;
-            let warnings = self.retry_pending_secret_deletes(name, &info.settings, keys);
+            let (warnings, failed_secrets) =
+                self.retry_pending_secret_deletes(name, &info.settings, keys);
             return Ok(ReplaceReport {
                 info,
                 replaced: false,
@@ -697,6 +716,7 @@ impl PluginManager {
                 removed_usage: Usage::default(),
                 settings: SettingsChanges::default(),
                 warnings,
+                failed_secrets,
             });
         }
         let running = self.running_workflows(name);
@@ -837,12 +857,13 @@ impl PluginManager {
             &pending,
         );
         let mut warnings = outcome.warnings;
-        let changed = if outcome.failed_secrets.is_empty() {
+        let failed_secrets = outcome.failed_secrets;
+        let changed = if failed_secrets.is_empty() {
             state.pending_secret_deletes.remove(name).is_some()
         } else {
             let prev = state
                 .pending_secret_deletes
-                .insert(name.to_owned(), outcome.failed_secrets);
+                .insert(name.to_owned(), failed_secrets.clone());
             prev.as_deref() != state.pending_secret_deletes.get(name).map(Vec::as_slice)
         };
         if changed && let Err(e) = self.write_state(&state) {
@@ -857,6 +878,7 @@ impl PluginManager {
             removed_usage,
             settings: outcome.changes,
             warnings,
+            failed_secrets,
         })
     }
 
@@ -1082,8 +1104,20 @@ impl PluginManager {
                 .insert(id.to_owned(), failed_keys.clone());
             prev.as_deref() != state.pending_secret_deletes.get(id).map(Vec::as_slice)
         };
-        if disabled_changed || pending_changed {
-            self.write_state(&state)?;
+        if (disabled_changed || pending_changed)
+            && let Err(e) = self.write_state(&state)
+        {
+            let keys_note = match &first_err {
+                Some(k) => format!(
+                    "; secret key(s) {} also not deleted: {k}",
+                    failed_keys.join(", ")
+                ),
+                None => String::new(),
+            };
+            return Err(InstallError::Io(io::Error::new(
+                e.kind(),
+                format!("could not update plugins.json: {e}{keys_note}"),
+            )));
         }
         if let Some(err) = first_err {
             return Err(InstallError::Io(io::Error::new(
@@ -1102,10 +1136,10 @@ impl PluginManager {
         id: &str,
         new_decls: &[plugin::SettingDecl],
         keys: &dyn Keys,
-    ) -> Vec<String> {
+    ) -> (Vec<String>, Vec<String>) {
         let mut state = self.state();
         let Some(pending) = state.pending_secret_deletes.get(id).cloned() else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
         let mut warnings = Vec::new();
         let mut still_failed = Vec::new();
@@ -1126,13 +1160,13 @@ impl PluginManager {
         } else {
             let prev = state
                 .pending_secret_deletes
-                .insert(id.to_owned(), still_failed);
+                .insert(id.to_owned(), still_failed.clone());
             prev.as_deref() != state.pending_secret_deletes.get(id).map(Vec::as_slice)
         };
         if changed && let Err(e) = self.write_state(&state) {
             warnings.push(format!("could not update plugins.json cleanup state: {e}"));
         }
-        warnings
+        (warnings, still_failed)
     }
 
     fn publish_disabled(&self, inner: &mut Inner) {
@@ -1168,6 +1202,13 @@ impl PluginManager {
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+fn unrecovered(leftover: &Path, name: &str) -> InstallError {
+    InstallError::Io(io::Error::other(format!(
+        "previous plugin backup at `{}` could not be restored; restore or move it manually before installing `{name}`",
+        leftover.display()
+    )))
 }
 
 fn folder(dir: &Path) -> String {
@@ -1249,6 +1290,8 @@ pub struct ReplaceReport {
     pub settings: SettingsChanges,
     /// Unfinished setting/secret cleanup after the replace swapped folders (never contains secrets).
     pub warnings: Vec<String>,
+    /// Secret keys whose deletion failed; kept in `plugins.json` and retried on the next replace or remove.
+    pub failed_secrets: Vec<String>,
 }
 
 /// Derives the normalized plugin id a source directory or `.zip` path would install as.

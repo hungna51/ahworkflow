@@ -1550,6 +1550,86 @@ fn n2_replace_refuses_fresh_install_when_backup_could_not_be_recovered() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn n2_plain_install_refuses_when_backup_could_not_be_recovered() {
+    use std::process::{Command, Stdio};
+
+    let (data, src, _ctx, _regs, m) = setup();
+    m.install_dir(&make(
+        src.path(),
+        "p",
+        &manifest("P", "1.0.0", &block("k_p")),
+    ))
+    .unwrap();
+    let backup = data.path().join("plugins.tmp/p.backup/p");
+    fs::create_dir_all(backup.parent().unwrap()).unwrap();
+    fs::rename(data.path().join("plugins/p"), &backup).unwrap();
+
+    let mut locker = Command::new(TEST_PLUGIN)
+        .arg("idle")
+        .current_dir(&backup)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+
+    let ctx2 = Context::new();
+    let _b2 = registry::register_builtins(&ctx2).unwrap();
+    let m2 = PluginManager::new(ctx2, data.path());
+    let v2 = make(
+        &src.path().join("v2"),
+        "p",
+        &manifest("P", "2.0.0", &block("k_p")),
+    );
+    let err = m2.install_dir(&v2).unwrap_err();
+    let _ = locker.kill();
+    let _ = locker.wait();
+
+    let msg = err.to_string();
+    assert!(msg.contains("p.backup"), "expected backup path: {msg}");
+    assert!(
+        !data.path().join("plugins/p").exists(),
+        "plain install must not install as new over an unrecovered backup"
+    );
+}
+
+#[test]
+fn n2_plain_install_restores_leftover_backup_instead_of_installing_new() {
+    let (data, src, _ctx, _regs, m) = setup();
+    m.install_dir(&make(
+        src.path(),
+        "p",
+        &manifest("P", "1.0.0", &block("k_p")),
+    ))
+    .unwrap();
+    fs::write(
+        data.path().join("plugins/p/settings.json"),
+        r#"{"ten":"cu"}"#,
+    )
+    .unwrap();
+    let backup = data.path().join("plugins.tmp/p.backup/p");
+    fs::create_dir_all(backup.parent().unwrap()).unwrap();
+    fs::rename(data.path().join("plugins/p"), &backup).unwrap();
+
+    // `m` was loaded before the rename, so only install itself can recover.
+    let v2 = make(
+        &src.path().join("v2"),
+        "p",
+        &manifest("P", "2.0.0", &block("k_p")),
+    );
+    assert!(matches!(
+        m.install_dir(&v2),
+        Err(ahw_core::plugins::InstallError::Exists(_))
+    ));
+    assert_eq!(
+        fs::read_to_string(data.path().join("plugins/p/settings.json")).unwrap(),
+        r#"{"ten":"cu"}"#
+    );
+}
+
 #[test]
 fn b1_reload_recovers_legacy_old_and_picks_newest_backup_slot_numerically() {
     let (data, src, ctx, _regs, _m) = setup();

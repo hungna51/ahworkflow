@@ -847,7 +847,7 @@ fn deleted_secret_names(rep: &ReplaceReport) -> Vec<&str> {
         .removed_secrets
         .iter()
         .map(String::as_str)
-        .filter(|k| !rep.warnings.iter().any(|w| w.contains(&format!("`{k}`"))))
+        .filter(|k| !rep.failed_secrets.iter().any(|f| f == k))
         .collect()
 }
 
@@ -883,6 +883,7 @@ mod tests {
                 removed_secrets: vec!["k".into(), "k_ok".into()],
             },
             warnings: vec!["could not delete removed secret `k`: keyring locked".into()],
+            failed_secrets: vec!["k".into()],
         };
         assert_eq!(deleted_secret_names(&rep), vec!["k_ok"]);
     }
