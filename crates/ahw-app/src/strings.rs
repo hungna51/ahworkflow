@@ -461,6 +461,21 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("plugintab.gone", "Tab này không còn."),
     ("plugintab.actions", "Thao tác của tab"),
     ("plugintab.truncated", "Kết quả dài nên đã bị cắt bớt."),
+    ("plugintab.running", "đang chạy"),
+    ("plugintab.none", "Chưa chọn"),
+    ("plugintab.nochoice", "Chưa có lựa chọn"),
+    ("plugintab.pick", "Chọn tệp"),
+    ("plugintab.clear", "Bỏ chọn"),
+    ("plugintab.nofile", "Chưa chọn tệp"),
+    ("plugintab.err.required", "Cần nhập ô này."),
+    (
+        "plugintab.err.date",
+        "Ngày phải có dạng năm-tháng-ngày, ví dụ 2026-12-16.",
+    ),
+    (
+        "plugintab.err.choice",
+        "Giá trị không nằm trong các lựa chọn.",
+    ),
     ("inspector.plugin_word", "Plugin"),
     (
         "inspector.plugin_off",

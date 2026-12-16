@@ -1361,3 +1361,96 @@ mod g7_tests {
         assert!(label.contains("Số job chạy cùng lúc tối đa"), "{label}");
     }
 }
+
+/// G8 B3, TB-30 (docs/specs/G8-tab-plugin-nhap-va-hien-thi/tests.md).
+#[cfg(test)]
+mod g8_tests {
+    use super::unnamed_controls;
+    use crate::plugin_tab::{State, TabArea};
+    use crate::strings::t;
+    use ahw_core::plugin_tab::{Action, Choice, InputDecl, InputKind, More, TabBody, TabView};
+    use dioxus::prelude::*;
+
+    #[allow(non_snake_case)]
+    fn Frame() -> Element {
+        let decl = |name: &str, kind: InputKind| InputDecl {
+            name: name.into(),
+            label: format!("Ô {name}"),
+            kind,
+            default: String::new(),
+            required: false,
+        };
+        let one = Choice {
+            value: "a".into(),
+            label: "A".into(),
+        };
+        let view = TabView {
+            body: TabBody::Text("x".into()),
+            actions: vec![Action {
+                label: "Gửi".into(),
+                command: vec!["p".into()],
+            }],
+            truncated: false,
+        };
+        let more = More {
+            inputs: vec![vec![
+                decl("chu", InputKind::Text),
+                decl("dai", InputKind::Multiline),
+                decl("chon", InputKind::Choice(vec![one])),
+                decl("ngay", InputKind::Date),
+                decl("tep", InputKind::File),
+            ]],
+            timeouts: vec![None],
+            ..More::default()
+        };
+        rsx! {
+            TabArea {
+                title: "Tab P",
+                state: State::Ready(view),
+                more,
+                on_retry: |()| {},
+                on_action: |_| {},
+                on_run: |_| {},
+            }
+        }
+    }
+
+    #[test]
+    fn tb_30_inputs_are_named_and_tab_walks_the_inputs_then_the_button() {
+        let mut dom = VirtualDom::new(Frame);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert_eq!(unnamed_controls(&h), Vec::<String>::new(), "{h}");
+        assert!(
+            !h.contains("tabindex=\"1") && !h.contains("tabindex=\"-1"),
+            "{h}"
+        );
+        let at = |what: &str| h.find(what).unwrap_or_else(|| panic!("no {what} in {h}"));
+        let order = [
+            at("name=\"chu\""),
+            at("name=\"dai\""),
+            at("name=\"chon\""),
+            at("name=\"ngay\""),
+            at("data-role=\"plugin-tab-pick\""),
+            at("type=\"submit\""),
+        ];
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+        // The pick button says which input it is for.
+        let pick = &h[h[..order[4]].rfind('<').unwrap()..];
+        assert!(pick[..pick.find('>').unwrap()].contains("Ô tep"), "{pick}");
+        for key in [
+            "plugintab.running",
+            "plugintab.none",
+            "plugintab.nochoice",
+            "plugintab.pick",
+            "plugintab.clear",
+            "plugintab.nofile",
+            "plugintab.err.required",
+            "plugintab.err.date",
+            "plugintab.err.choice",
+        ] {
+            assert!(!t(key).is_empty() && t(key) != key, "{key}");
+            assert!(!t(key).to_lowercase().contains("khối"), "{key}");
+        }
+    }
+}
