@@ -332,6 +332,19 @@ pub fn SettingsView(
                         });
                     }
                 }
+                ModelAction::FetchModels => {
+                    let job = models.read().fetch_job();
+                    if let Some(job) = job {
+                        models.write().view.fetching = true;
+                        models.write().view.error = None;
+                        spawn(async move {
+                            let done = tokio::task::spawn_blocking(move || job.run()).await;
+                            if let Ok(result) = done {
+                                models.write().finish_fetch(result);
+                            }
+                        });
+                    }
+                }
                 // A shown key covers itself again; `tick` ignores a timer a newer reveal outlived.
                 ModelAction::ConfirmReveal => {
                     models.write().act(ModelAction::ConfirmReveal);
@@ -1297,7 +1310,7 @@ mod tests {
             name: format!("Model {id}"),
             kind: ModelKind::OpenAi,
             model_id: "gpt-x".to_owned(),
-            endpoint: String::new(),
+            endpoint: "https://api.openai.com/v1".to_owned(),
             key_env: key_env.to_owned(),
             price_in: 2.5,
             price_out: 10.0,
@@ -1357,33 +1370,34 @@ mod tests {
     }
 
     #[test]
-    fn a20_01_the_page_lists_models_and_builds_the_new_model_form_from_field_kinds() {
+    fn a20_01_the_page_lists_models_and_shows_provider_key_picker_and_advanced_panel() {
         let mut f = fixture();
-        f.ctl.act(ModelAction::New);
+        f.ctl.act(ModelAction::ToggleAdd);
+        f.ctl.act(ModelAction::ToggleAdvanced);
         let h = models_html(f.ctl.view.clone());
         assert!(h.contains("data-role=\"settings-page-models\""));
         assert_eq!(h.matches("data-role=\"model-card\"").count(), 3);
         for name in ["Model m1", "Model m2", "Model m3"] {
             assert!(h.contains(name), "{name}");
         }
-        // One control per field: a choice for the kind, number boxes for prices and limits.
-        let form = &h[h.find("data-role=\"model-draft\"").unwrap()..];
-        for key in [
-            "id",
-            "name",
-            "kind",
-            "model_id",
-            "endpoint",
-            "key_env",
-            "price_in",
-            "price_out",
-            "context_tokens",
-            "max_parallel",
+        for role in [
+            "provider-select",
+            "provider-key-input",
+            "key-env-status",
+            "fetch-models",
+            "model-picker",
+            "catalog-pick",
+            "custom-model-input",
+            "advanced-panel",
+            "adv-endpoint",
+            "adv-key-env",
+            "adv-context",
+            "adv-parallel",
+            "models-cancel",
+            "models-apply",
         ] {
-            assert!(form.contains(&format!("data-key=\"{key}\"")), "{key}");
+            assert!(h.contains(&format!("data-role=\"{role}\"")), "{role}");
         }
-        assert!(form.contains("<select") && form.contains("value=\"anthropic\""));
-        assert_eq!(form.matches("type=\"number\"").count(), 4);
         // Only the name of the key variable is on the page, never a key.
         assert!(h.contains("AHW_KEY") && !h.contains("sk-secret"));
     }
@@ -1425,27 +1439,25 @@ mod tests {
         let mut f = fixture();
         let file = f.dir.path().join("models.json");
         let count = |f: &Fixture| f.ctl.view.models.len();
-        f.ctl.act(ModelAction::New);
-        // An incomplete draft is refused and shown; nothing is written.
-        f.ctl.act(ModelAction::AddDraft);
-        assert!(f.ctl.view.error.is_some() && count(&f) == 3 && f.ctl.view.draft.is_some());
-        let draft = to_value(&model("m4", "AHW_KEY"));
-        f.ctl.act(ModelAction::Draft(draft));
-        f.ctl.act(ModelAction::AddDraft);
-        assert!(f.ctl.view.error.is_none() && f.ctl.view.draft.is_none() && count(&f) == 4);
+        // An empty custom id is refused and nothing is written.
+        f.ctl.act(ModelAction::AddCustomModel("   ".into()));
+        assert!(f.ctl.view.error.is_some() && count(&f) == 3);
 
-        let cheaper = ModelDef {
-            price_in: 0.5,
-            ..model("m4", "AHW_KEY")
-        };
+        f.ctl.act(ModelAction::AddCustomModel("gpt-x".into()));
+        f.ctl.act(ModelAction::Apply);
+        assert!(f.ctl.view.error.is_none() && count(&f) == 4);
+
+        let mut cheaper = f.ctl.view.models[3].clone();
+        cheaper.price_in = 0.5;
         f.ctl.act(ModelAction::Update(to_value(&cheaper)));
+        f.ctl.act(ModelAction::Apply);
         let on_disk: Vec<ModelDef> =
             serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         assert_eq!(on_disk[3], cheaper);
 
-        // Each change is one undo step: the update first, then the add.
+        // Each applied change is one undo step: the update first, then the add.
         f.ctl.undo();
-        assert_eq!(f.ctl.view.models[3], model("m4", "AHW_KEY"));
+        assert_eq!(f.ctl.view.models[3].price_in, 0.0);
         f.ctl.undo();
         assert_eq!(count(&f), 3);
         assert!(!f.ctl.can_undo());
@@ -1499,7 +1511,8 @@ mod tests {
     #[test]
     fn a20_04_every_control_of_the_models_page_has_a_name() {
         let mut f = fixture();
-        f.ctl.act(ModelAction::New);
+        f.ctl.act(ModelAction::ToggleAdd);
+        f.ctl.act(ModelAction::ToggleAdvanced);
         f.ctl.act(ModelAction::Edit("m1".to_owned()));
         f.ctl.act(ModelAction::AskRemove("m1".to_owned()));
         crate::a11y::assert_controls_named(&models_html(f.ctl.view.clone()));

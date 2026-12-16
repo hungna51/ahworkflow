@@ -105,9 +105,13 @@ pub fn provider_for(
         let store = ctx.and_then(secrets::store);
         secrets::resolve_key(def, |name| std::env::var(name).ok(), store.as_deref())
     };
+    let options = ctx
+        .and_then(|c| c.service::<Models>("ai.models"))
+        .and_then(|m| m.load_options().remove(&def.id))
+        .unwrap_or_default();
     Ok(match def.kind {
-        ModelKind::OpenAi => Arc::new(OpenAi::with_key(def, key()?)),
-        ModelKind::Anthropic => Arc::new(Anthropic::with_key(def, key()?)?),
+        ModelKind::OpenAi => Arc::new(OpenAi::with_key(def, key()?).with_options(options)),
+        ModelKind::Anthropic => Arc::new(Anthropic::with_key(def, key()?)?.with_options(options)),
         ModelKind::Cli => Arc::new(Cli::from_def(def, workspace)?),
     })
 }
