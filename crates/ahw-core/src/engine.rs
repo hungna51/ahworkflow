@@ -28,6 +28,8 @@ mod listening;
 mod parking;
 mod sourcing;
 
+pub use parking::{ParkedJob, parked_in};
+
 /// Text and json ports hold a value in `<port>/value.json`; every other port
 /// holds files, and a block sees the port directory as the path.
 pub(crate) const VALUE: &str = "value.json";

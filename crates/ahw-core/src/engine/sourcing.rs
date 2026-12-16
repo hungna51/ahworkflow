@@ -136,7 +136,7 @@ impl Engine {
     }
 
     /// The app-wide ceilings, or this engine's own where the context has none (a bare engine).
-    fn limits(&self) -> Arc<PluginLimits> {
+    pub(super) fn limits(&self) -> Arc<PluginLimits> {
         (self.ctx.service::<PluginLimits>("plugin.limits"))
             .unwrap_or_else(|| Arc::clone(&self.own_limits))
     }

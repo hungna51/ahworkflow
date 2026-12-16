@@ -18,6 +18,40 @@ pub(super) struct Parked {
     pub since_ms: u64,
 }
 
+/// A job waiting for its plugin's listener, for a viewer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParkedJob {
+    pub block: String,
+    pub job: String,
+    /// What the plugin said it waits for; the wait block's name when it said nothing.
+    pub reason: String,
+    pub since_ms: u64,
+}
+
+/// The jobs waiting for a plugin in the workflow in `dir`, oldest first; read from disk, so
+/// a viewer needs no engine. They are not in [`pending_in`]: no person decides them.
+pub fn parked_in(dir: &Path) -> Vec<ParkedJob> {
+    let mut all = Vec::new();
+    let blocks = fs::read_dir(dir.join("state/parked"));
+    for block in blocks.into_iter().flatten().flatten() {
+        for f in fs::read_dir(block.path()).into_iter().flatten().flatten() {
+            let name = f.file_name().to_string_lossy().into_owned();
+            let parked = fs::read(f.path()).ok();
+            let parked: Option<Parked> = parked.and_then(|b| serde_json::from_slice(&b).ok());
+            if let (Some(job), Some(p)) = (name.strip_suffix(".json"), parked) {
+                all.push(ParkedJob {
+                    block: block.file_name().to_string_lossy().into_owned(),
+                    job: job.to_owned(),
+                    reason: p.reason,
+                    since_ms: p.since_ms,
+                });
+            }
+        }
+    }
+    all.sort_by(|a, b| (a.since_ms, &a.job).cmp(&(b.since_ms, &b.job)));
+    all
+}
+
 /// The jobs of one plugin the listener was told to wait for: (block, job) to key.
 pub(super) type Waits = BTreeMap<(String, String), String>;
 
