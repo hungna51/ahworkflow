@@ -1,6 +1,6 @@
 # G8: Tab của plugin, ô nhập và kiểu hiển thị mới (bước 1 và 2)
 
-Trạng thái: **bước 1 đến 4 PO duyệt ngày 16/12/2026; bước 7 (bảng test) chờ duyệt.** Việc ở `tasks.md`, test ở `tests.md`. Plan ở `plan.md`, kết quả soát ở `checklist.md`. Các điều 29 đến 43 thêm từ bước soát.
+Trạng thái: **bước 1 đến 4 PO duyệt ngày 16/12/2026; bước 8 (Implement); bộ test khóa ngày 2026-12-16.** Việc ở `tasks.md`, test ở `tests.md`. Plan ở `plan.md`, kết quả soát ở `checklist.md`. Các điều 29 đến 43 thêm từ bước soát.
 
 Nguồn: PO yêu cầu trong chat ngày 16/12/2026, sau khi G7 xong: làm nhóm tab trước. Nhu cầu đến từ plugin Teams (repo `hungna51/ahw-plugin-teams`, `specs/plugin-teams.md`, các mục KH1, KH2, KH9): tab Tài khoản cần ô nhập nhãn, tab Đơn cần bấm một dòng để mở chi tiết, chi tiết đơn cần hiện chuỗi tin nhắn cạnh bảng tệp và ô soạn tin.
 
