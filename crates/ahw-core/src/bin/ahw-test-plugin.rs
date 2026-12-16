@@ -279,6 +279,12 @@ fn settings() -> impl Iterator<Item = (String, String)> {
 fn tool(mode: Option<&str>, args: &serde_json::Value) -> ExitCode {
     match mode.unwrap_or("echo") {
         "echo" => println!("{}", serde_json::json!({ "result": args })),
+        // `tool read-file`: the text of the file at `path` (G12 test of masked secrets).
+        "read-file" => {
+            let path = args["inputs"]["path"].as_str().unwrap_or_default();
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            println!("{}", serde_json::json!({ "result": text }));
+        }
         // `tool big`: a result of `bytes` characters (G12 tests of a long conversation).
         "big" => {
             let bytes = args["inputs"]["bytes"].as_u64().unwrap_or(0);

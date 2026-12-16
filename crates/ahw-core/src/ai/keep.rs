@@ -376,7 +376,6 @@ pub fn sweep(wf_dir: &Path, now_ms: u64) {
             };
             discard(&path);
             drop(held);
-            let _ = fs::remove_file(lock_path(&path));
         }
     }
 }
