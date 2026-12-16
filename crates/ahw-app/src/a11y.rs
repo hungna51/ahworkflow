@@ -1453,4 +1453,97 @@ mod g8_tests {
             assert!(!t(key).to_lowercase().contains("khối"), "{key}");
         }
     }
+
+    /// TB-40: a `sections` screen with the four kinds, a row to press, an attached file and inputs.
+    #[allow(non_snake_case)]
+    fn Sections() -> Element {
+        use ahw_core::plugin_tab::{Attachment, ListItem, Message, Section};
+        let section = |title: &str, body: TabBody, more: More| Section {
+            title: title.into(),
+            body,
+            actions: vec![],
+            more,
+        };
+        let table = TabBody::Table {
+            columns: vec!["Mã".into()],
+            rows: vec![vec!["AB-7".into()], vec![String::new()]],
+        };
+        let rows = More {
+            row_ids: vec!["7".into(), "8".into()],
+            row_action: Some(vec!["p".into()]),
+            ..More::default()
+        };
+        let thread = TabBody::Thread(vec![Message {
+            text: "đã nhận".into(),
+            files: vec![Attachment {
+                name: "bv.dxf".into(),
+                path: Some("C:/don/bv.dxf".into()),
+            }],
+            ..Message::default()
+        }]);
+        let mut talk = section("Trao đổi", thread, More::default());
+        talk.actions = vec![Action {
+            label: "Gửi".into(),
+            command: vec!["p".into()],
+        }];
+        talk.more.inputs = vec![vec![InputDecl {
+            name: "noi_dung".into(),
+            label: "Nội dung".into(),
+            kind: InputKind::Multiline,
+            default: String::new(),
+            required: true,
+        }]];
+        talk.more.timeouts = vec![None];
+        let item = ListItem {
+            title: "một".into(),
+            subtitle: String::new(),
+        };
+        let view = TabView {
+            body: TabBody::Sections(vec![
+                section("Đơn", table, rows),
+                section("Việc", TabBody::List(vec![item]), More::default()),
+                section("Ghi chú", TabBody::Text("x".into()), More::default()),
+                talk,
+            ]),
+            actions: vec![],
+            truncated: false,
+        };
+        rsx! {
+            TabArea {
+                title: "Tab P",
+                state: State::Ready(view),
+                on_retry: |()| {},
+                on_action: |_| {},
+                on_run: |_| {},
+                on_open: |_| {},
+            }
+        }
+    }
+
+    #[test]
+    fn tb_40_every_control_of_a_sections_screen_is_named_and_in_reading_order() {
+        let mut dom = VirtualDom::new(Sections);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert_eq!(unnamed_controls(&h), Vec::<String>::new(), "{h}");
+        assert!(
+            !h.contains("tabindex=\"1") && !h.contains("tabindex=\"-1"),
+            "{h}"
+        );
+        let at = |what: &str| h.find(what).unwrap_or_else(|| panic!("no {what} in {h}"));
+        let order = [
+            at("data-row=\"7\""),
+            at("data-row=\"8\""),
+            at("data-role=\"plugin-tab-file-open\""),
+            at("name=\"noi_dung\""),
+            at("type=\"submit\""),
+        ];
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+        // A row whose first cell is empty still has a button with a name.
+        let second = &h[order[1]..];
+        assert!(
+            second[..second.find("</button>").unwrap()].ends_with(">8"),
+            "{h}"
+        );
+    }
 }

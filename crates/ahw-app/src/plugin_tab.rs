@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use ahw_core::plugin_settings::ProcessEnv;
 use ahw_core::plugin_tab::{
-    self, Action, InputDecl, InputError, InputKind, More, Screen, TabBody, TabView,
+    self, Action, InputDecl, InputError, InputKind, Message, More, Screen, TabBody, TabView,
 };
 use ahw_core::plugins::{PluginManager, Status};
 use ahw_core::registry::PathKind;
@@ -77,10 +77,11 @@ fn exec(run: &Runner, dir: &Path, command: &[String]) -> State {
     }
 }
 
-/// What a click runs: a button (task B4 adds the rows of a table).
+/// What a click runs: a button, or a row of a table.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Target {
     Action(usize),
+    Row(String),
 }
 
 /// One click: where it was (`section` is `None` for the screen's own buttons and rows) and what
@@ -191,10 +192,20 @@ impl Panel {
                 let limit = more.timeouts.get(*i).copied().flatten();
                 (actions.get(*i)?.command.clone(), stdin, limit)
             }
+            // A row has the time limit of the tab's own command (G8 item 36).
+            Target::Row(id) => (more.row_action.clone()?, json!({ "row": id }), None),
         };
         let job = self.job_of(command, stdin, timeout.unwrap_or(plugin_tab::TIMEOUT));
         self.busy = Some(run);
         Some(job)
+    }
+
+    /// A click on an attached file: the path to open in the Files pane, or `None` with the
+    /// reason said in place when the file is no longer there (G8 item 40).
+    pub fn open(&mut self, path: &Path) -> Option<PathBuf> {
+        self.notice =
+            (!path.is_file()).then(|| format!("{} {}", t("plugintab.filegone"), file_name(path)));
+        self.notice.is_none().then(|| path.to_owned())
     }
 
     /// The run `at` ended. One that a newer run has overtaken changes nothing (G8 item 42).
@@ -209,7 +220,7 @@ impl Panel {
                 self.notice = None;
                 self.shown += 1;
             }
-            (Err(why), Some(_)) => self.notice = Some(why),
+            (Err(why), Some(_)) => self.notice = Some(format!("{} {why}", t("plugintab.error"))),
             (Err(why), None) => self.state = State::Failed(why),
         }
     }
@@ -281,6 +292,7 @@ async fn execute(
 #[component]
 fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> Element {
     let manager = try_use_context::<Arc<PluginManager>>();
+    let files = try_use_context::<crate::files_dock::FilesOpen>();
     let mut panel = use_signal(|| Panel::new(dir, command));
     let mut run = use_signal(|| 0u32);
     // Every `run` bump runs the panel's current command off the UI thread.
@@ -311,6 +323,12 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                 on_action: move |i: usize| {
                     if panel.write().act(i) {
                         *run.write() += 1;
+                    }
+                },
+                on_open: move |path: PathBuf| {
+                    let found = panel.write().open(&path);
+                    if let (Some(path), Some(mut files)) = (found, files) {
+                        files.0.set(Some(path));
                     }
                 },
                 on_run: {
@@ -519,6 +537,41 @@ fn Form(
     }
 }
 
+/// Images one screen may show, in bytes of their files (G8 item 16); the ones past it are names.
+const MAX_IMAGES: u64 = 30 << 20;
+
+/// For each message, for each of its images: the `data:` URL, or `None`.
+type Shots = Vec<Vec<Option<String>>>;
+
+fn file_name(path: &Path) -> String {
+    (path.file_name()).map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into(),
+    )
+}
+
+/// Reads the images of `messages` while `left` bytes allow. One that is gone is `None`, not an
+/// error (G8 item 39).
+fn pictures(messages: &[Message], left: &mut u64) -> Shots {
+    let mut read = |path: &PathBuf| {
+        let size = std::fs::metadata(path).ok()?.len();
+        if size > *left {
+            return None;
+        }
+        let bytes = std::fs::read(path).ok()?;
+        *left -= size;
+        let kind = path.extension()?.to_str()?.to_lowercase();
+        let kind = if kind == "jpg" { "jpeg" } else { kind.as_str() };
+        Some(format!(
+            "data:image/{kind};base64,{}",
+            ahw_core::files::base64(&bytes)
+        ))
+    };
+    (messages.iter())
+        .map(|m| m.images.iter().map(&mut read).collect())
+        .collect()
+}
+
 const BTN: &str = "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50";
 
 /// The area, drawn from a state.
@@ -535,6 +588,8 @@ pub fn TabArea(
     #[props(default)] notice: Option<String>,
     /// With it, a button sends its inputs here; without it, a button calls `on_action`.
     on_run: Option<EventHandler<Run>>,
+    /// A click on an attached file that has a path.
+    on_open: Option<EventHandler<PathBuf>>,
 ) -> Element {
     rsx! {
         section {
@@ -569,10 +624,10 @@ pub fn TabArea(
                             class: "break-words rounded-lg border border-[var(--err)] bg-[var(--surface)] p-3",
                             role: "alert",
                             "data-role": "plugin-tab-notice",
-                            {t("plugintab.error")} " " {why}
+                            {why}
                         }
                     }
-                    Body { view, on_action, more, busy, on_run }
+                    Body { view, on_action, more, busy, on_run, on_open }
                 },
             }
         }
@@ -586,14 +641,39 @@ fn Body(
     more: More,
     busy: Option<Run>,
     on_run: Option<EventHandler<Run>>,
+    on_open: Option<EventHandler<PathBuf>>,
+    /// Which section of the screen this is; `None` is the screen itself.
+    #[props(default)]
+    section: Option<usize>,
+    /// The images of a section's thread, read by the screen so that its limit is one for all.
+    #[props(default)]
+    shots: Option<Shots>,
 ) -> Element {
+    // shortcut: the images are read again whenever this is drawn again (a click starts or ends);
+    // keep them in a memo if a screen full of images turns out slow.
+    let mut left = MAX_IMAGES;
+    let shots = match (shots, &view.body) {
+        (Some(s), _) => s,
+        (None, TabBody::Thread(all)) => pictures(all, &mut left),
+        _ => Vec::new(),
+    };
+    let parts: Vec<Shots> = match &view.body {
+        TabBody::Sections(all) => (all.iter())
+            .map(|s| match &s.body {
+                TabBody::Thread(m) => pictures(m, &mut left),
+                _ => Vec::new(),
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let rows_run = on_run.filter(|_| more.row_action.is_some());
     let inputs = |i: usize| more.inputs.get(i).map_or(&[][..], Vec::as_slice);
     // The buttons without inputs share one row; each button with inputs is a group of its own.
     let plain = (0..view.actions.len()).filter(|i| on_run.is_none() || inputs(*i).is_empty());
     let plain: Vec<usize> = plain.collect();
     let disabled = busy.is_some();
     let running = |i: usize| {
-        (busy.as_ref()).is_some_and(|b| b.section.is_none() && b.target == Target::Action(i))
+        (busy.as_ref()).is_some_and(|b| b.section == section && b.target == Target::Action(i))
     };
     rsx! {
         match &view.body {
@@ -612,11 +692,39 @@ fn Body(
                             }
                         }
                         tbody {
-                            for row in rows.iter() {
-                                tr {
-                                    for cell in row.iter() {
-                                        td { class: "border-b border-[var(--border-c)] px-3 py-2", {cell.as_str()} }
-                                    }
+                            for (r, row) in rows.iter().enumerate() {
+                                // A row with an id, in a table that has `row_action`, can be pressed:
+                                // anywhere with the mouse, and on the button of its first cell with
+                                // the keyboard (its click comes up to the row).
+                                match (rows_run, more.row_ids.get(r).filter(|id| !id.is_empty()).cloned()) {
+                                    (Some(run), Some(id)) => rsx! {
+                                        tr {
+                                            class: "cursor-pointer hover:bg-[var(--hover-bg)]",
+                                            "data-row": id.clone(),
+                                            onclick: {
+                                                let id = id.clone();
+                                                move |_| run.call(Run { section, target: Target::Row(id.clone()), values: vec![] })
+                                            },
+                                            for (c, cell) in row.iter().enumerate() {
+                                                td { class: "border-b border-[var(--border-c)] px-3 py-2",
+                                                    if c == 0 {
+                                                        button { class: "text-left underline disabled:opacity-50", r#type: "button", disabled,
+                                                            {if cell.is_empty() { id.as_str() } else { cell.as_str() }}
+                                                        }
+                                                    } else {
+                                                        {cell.as_str()}
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ => rsx! {
+                                        tr {
+                                            for cell in row.iter() {
+                                                td { class: "border-b border-[var(--border-c)] px-3 py-2", {cell.as_str()} }
+                                            }
+                                        }
+                                    },
                                 }
                             }
                         }
@@ -641,9 +749,92 @@ fn Body(
                     p { class: "text-[var(--text-muted)]", {t("plugintab.empty")} }
                 }
             },
-            // shortcut: the two G8 views only say their name until task B4 draws them.
-            TabBody::Thread(_) => rsx! { p { class: "text-[var(--text-muted)]", "thread" } },
-            TabBody::Sections(_) => rsx! { p { class: "text-[var(--text-muted)]", "sections" } },
+            TabBody::Thread(messages) => rsx! {
+                ul { class: "flex flex-col gap-2", "data-role": "plugin-tab-thread",
+                    for (k, m) in messages.iter().enumerate() {
+                        li {
+                            key: "{k}",
+                            class: "flex flex-col gap-1 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-3 py-2",
+                            "data-role": "plugin-tab-message",
+                            if !m.author.is_empty() || !m.time.is_empty() {
+                                div { class: "flex flex-wrap items-baseline gap-2",
+                                    span { class: "break-words font-medium", {m.author.as_str()} }
+                                    span { class: "text-xs text-[var(--text-muted)]", {m.time.as_str()} }
+                                }
+                            }
+                            // Plain text: markup in it is shown as written (G8 item 18).
+                            if !m.text.is_empty() {
+                                p { class: "whitespace-pre-wrap break-words", {m.text.as_str()} }
+                            }
+                            if !m.images.is_empty() {
+                                div { class: "flex flex-wrap items-end gap-2",
+                                    for (j, path) in m.images.iter().enumerate() {
+                                        match shots.get(k).and_then(|s| s.get(j)).cloned().flatten() {
+                                            Some(src) => rsx! {
+                                                img { class: "max-h-48 max-w-full rounded border border-[var(--border-c)]", src, alt: file_name(path) }
+                                            },
+                                            // Gone since the screen was read, or past the limit of the screen.
+                                            None => rsx! {
+                                                span { class: "break-all text-sm text-[var(--text-muted)]", {file_name(path)} }
+                                            },
+                                        }
+                                    }
+                                }
+                            }
+                            if !m.files.is_empty() {
+                                ul { class: "flex flex-wrap gap-x-3 gap-y-1 text-sm",
+                                    for f in m.files.iter() {
+                                        li {
+                                            match f.path.clone() {
+                                                Some(path) => rsx! {
+                                                    button {
+                                                        class: "break-all text-left underline",
+                                                        r#type: "button",
+                                                        "data-role": "plugin-tab-file-open",
+                                                        onclick: {
+                                                            let path = path.clone();
+                                                            move |_| if let Some(open) = on_open { open.call(path.clone()) }
+                                                        },
+                                                        {if f.name.is_empty() { file_name(&path) } else { f.name.clone() }}
+                                                    }
+                                                },
+                                                None => rsx! { span { class: "break-all", {f.name.as_str()} } },
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if messages.is_empty() {
+                    p { class: "text-[var(--text-muted)]", {t("plugintab.empty")} }
+                }
+            },
+            TabBody::Sections(all) => rsx! {
+                for (k, (s, shots)) in all.iter().zip(parts).enumerate() {
+                    section { key: "{k}", class: "flex min-w-0 flex-col gap-2", "data-role": "plugin-tab-section",
+                        if !s.title.is_empty() {
+                            h3 { class: "break-words text-sm font-semibold", {s.title.as_str()} }
+                        }
+                        Body {
+                            view: TabView {
+                                body: s.body.clone(),
+                                // Without `on_run` nothing could say which section a button is of.
+                                actions: if on_run.is_some() { s.actions.clone() } else { Vec::new() },
+                                truncated: false,
+                            },
+                            on_action,
+                            more: s.more.clone(),
+                            busy: busy.clone(),
+                            on_run,
+                            on_open,
+                            section: Some(k),
+                            shots: Some(shots),
+                        }
+                    }
+                }
+            },
             TabBody::Text(text) => rsx! {
                 pre { class: "whitespace-pre-wrap break-words rounded-lg border border-[var(--border-c)] bg-[var(--surface)] p-3 text-sm", "data-role": "plugin-tab-text",
                     {text.as_str()}
@@ -659,7 +850,7 @@ fn Body(
             for (i, a) in view.actions.iter().enumerate().filter(|(i, _)| !plain.contains(i)) {
                 Form {
                     key: "{i}",
-                    section: None,
+                    section,
                     index: i,
                     label: a.label.clone(),
                     decls: inputs(i).to_vec(),
@@ -684,7 +875,7 @@ fn Body(
                         "aria-busy": running(i).then_some("true"),
                         "data-role": "plugin-tab-action",
                         onclick: move |_| match on_run {
-                            Some(run) => run.call(Run { section: None, target: Target::Action(i), values: vec![] }),
+                            Some(run) => run.call(Run { section, target: Target::Action(i), values: vec![] }),
                             None => on_action.call(i),
                         },
                         {view.actions[i].label.as_str()}
@@ -1316,5 +1507,284 @@ mod g8_tests {
         assert_eq!(panel, before);
         panel.finish(new.at, Ok(screen("mới", "")));
         assert!(matches!(&panel.state, State::Ready(v) if v.body == TabBody::Text("mới".into())));
+    }
+
+    // G8 B4, TB-32 to TB-36, TB-38, TB-39 and TB-41.
+
+    use ahw_core::plugin_tab::{Attachment, Message, Section};
+
+    fn table(row_action: bool) -> Screen {
+        Screen {
+            view: TabView {
+                body: TabBody::Table {
+                    columns: vec!["Mã".into(), "Trạng thái".into()],
+                    rows: vec![cmd(&["AB-7", "Đang làm"]), cmd(&["AB-8", "Xong"])],
+                },
+                actions: vec![],
+                truncated: false,
+            },
+            more: More {
+                row_ids: vec!["7".into(), String::new()],
+                row_action: row_action.then(|| cmd(&["p", "chi-tiet"])),
+                ..More::default()
+            },
+        }
+    }
+
+    fn thread(messages: Vec<Message>) -> Screen {
+        Screen {
+            view: TabView {
+                body: TabBody::Thread(messages),
+                actions: vec![],
+                truncated: false,
+            },
+            more: More::default(),
+        }
+    }
+
+    fn row(section: Option<usize>, id: &str) -> Run {
+        Run {
+            section,
+            target: Target::Row(id.into()),
+            values: vec![],
+        }
+    }
+
+    fn table_of(html: &str) -> &str {
+        &html[html.find("<table").unwrap()..html.find("</table>").unwrap()]
+    }
+
+    #[test]
+    fn tb_32_a_row_with_an_id_is_a_button_in_its_first_cell() {
+        let h = html_of(&ready(table(true)));
+        let t = table_of(&h);
+        assert_eq!(buttons(t).len(), 1, "{t}");
+        assert!(
+            t.contains(">AB-7</button>") && t.contains("data-row=\"7\""),
+            "{t}"
+        );
+        assert!(!t.contains("AB-8</button>"), "{t}");
+        // No `row_action`: the table is drawn as it always was.
+        let none = html_of(&ready(table(false)));
+        assert!(!table_of(&none).contains("<button"), "{none}");
+        let mut old = table(false);
+        old.more = More::default();
+        assert_eq!(table_of(&none), table_of(&html_of(&ready(old))));
+    }
+
+    #[test]
+    fn tb_41_a_row_runs_its_command_with_the_id_on_stdin_for_30_seconds() {
+        let mut panel = ready(table(true));
+        let job = panel.start(row(None, "7")).expect("runs");
+        assert_eq!(job.command, cmd(&["p", "chi-tiet"]));
+        assert_eq!(job.stdin, json!({"row": "7"}));
+        assert_eq!(job.timeout, plugin_tab::TIMEOUT);
+        assert!(ready(table(false)).start(row(None, "7")).is_none());
+    }
+
+    #[test]
+    fn tb_33_a_thread_shows_its_messages_as_plain_text() {
+        let h = html_of(&ready(thread(vec![
+            Message {
+                author: "Nguyễn Văn A".into(),
+                time: "2026-12-15 09:30".into(),
+                text: "<b>x</b>\ndòng hai".into(),
+                ..Message::default()
+            },
+            Message::default(),
+        ])));
+        assert!(
+            h.contains("Nguyễn Văn A") && h.contains("2026-12-15 09:30"),
+            "{h}"
+        );
+        // Escaped, whichever way the renderer writes `<` (the test renderer writes `&#60;`).
+        assert!(
+            h.contains("&lt;b&gt;x") || h.contains("&#60;b&#62;x"),
+            "{h}"
+        );
+        assert!(!h.contains("<b>x"), "{h}");
+        assert!(
+            h.contains("dòng hai") && h.contains("whitespace-pre-wrap"),
+            "{h}"
+        );
+        assert_eq!(h.matches("data-role=\"plugin-tab-message\"").count(), 2);
+        let empty = html_of(&ready(thread(vec![])));
+        assert!(empty.contains(t("plugintab.empty")), "{empty}");
+    }
+
+    #[test]
+    fn tb_34_an_image_is_an_img_and_one_that_went_away_is_its_name() {
+        let d = tempfile::tempdir().unwrap();
+        let (here, gone) = (d.path().join("a.png"), d.path().join("b.png"));
+        std::fs::write(&here, [1u8, 2, 3]).unwrap();
+        let h = html_of(&ready(thread(vec![Message {
+            images: vec![here, gone],
+            ..Message::default()
+        }])));
+        assert_eq!(h.matches("<img").count(), 1, "{h}");
+        assert!(h.contains("src=\"data:image/png;base64,") && h.contains("alt=\"a.png\""));
+        assert!(h.contains("b.png") && !h.contains("role=\"alert\""), "{h}");
+    }
+
+    #[test]
+    fn tb_35_images_past_30_mb_in_one_screen_are_names() {
+        let d = tempfile::tempdir().unwrap();
+        let images: Vec<PathBuf> = (1..=4)
+            .map(|i| {
+                let p = d.path().join(format!("{i}.jpg"));
+                std::fs::write(&p, vec![0u8; 9 << 20]).unwrap();
+                p
+            })
+            .collect();
+        // Two messages: the limit is of the screen, not of one message.
+        let h = html_of(&ready(thread(vec![
+            Message {
+                images: images[..2].to_vec(),
+                ..Message::default()
+            },
+            Message {
+                images: images[2..].to_vec(),
+                ..Message::default()
+            },
+        ])));
+        assert_eq!(h.matches("<img").count(), 3);
+        assert!(h.contains("src=\"data:image/jpeg;base64,"));
+        assert!(h.contains("alt=\"3.jpg\"") && !h.contains("alt=\"4.jpg\""));
+        assert!(h.contains(">4.jpg<"));
+    }
+
+    fn sections(truncated: bool) -> Screen {
+        let table = table(true);
+        Screen {
+            view: TabView {
+                body: TabBody::Sections(vec![
+                    Section {
+                        title: "Đơn".into(),
+                        body: table.view.body,
+                        actions: vec![action("Xem", "xem")],
+                        more: More {
+                            inputs: vec![vec![]],
+                            timeouts: vec![None],
+                            ..table.more
+                        },
+                    },
+                    Section {
+                        title: "Trao đổi".into(),
+                        body: TabBody::Thread(vec![Message {
+                            text: "đã nhận".into(),
+                            ..Message::default()
+                        }]),
+                        actions: vec![action("Gửi", "gui")],
+                        more: More {
+                            inputs: vec![vec![decl("noi_dung", InputKind::Multiline, "", true)]],
+                            timeouts: vec![Some(Duration::from_secs(120))],
+                            ..More::default()
+                        },
+                    },
+                ]),
+                actions: vec![action("Làm mới", "moi")],
+                truncated,
+            },
+            more: More {
+                inputs: vec![vec![]],
+                timeouts: vec![None],
+                ..More::default()
+            },
+        }
+    }
+
+    #[test]
+    fn tb_36_sections_come_in_order_each_with_its_title_and_buttons() {
+        let mut panel = ready(sections(false));
+        let h = html_of(&panel);
+        let parts: Vec<&str> = h.split("data-role=\"plugin-tab-section\"").collect();
+        assert_eq!(parts.len(), 3, "{h}");
+        assert_eq!(h.matches("<h3").count(), 2, "{h}");
+        assert!(
+            parts[1].contains(">Đơn</h3>") && parts[1].contains("Xem"),
+            "{h}"
+        );
+        assert!(
+            !parts[1].contains("Gửi") && !parts[1].contains("Làm mới"),
+            "{h}"
+        );
+        assert!(parts[2].contains(">Trao đổi</h3>") && parts[2].contains("name=\"noi_dung\""));
+        // The screen's own buttons come after the last section.
+        let end = parts[2].rfind("</section>").unwrap();
+        let end = parts[2][..end].rfind("</section>").unwrap();
+        assert!(
+            parts[2][..end].contains("Gửi") && parts[2][end..].contains("Làm mới"),
+            "{h}"
+        );
+        // A button of section 2 runs the command of section 2.
+        let job = panel
+            .start(Run {
+                section: Some(1),
+                target: Target::Action(0),
+                values: vec![("noi_dung".into(), "a".into())],
+            })
+            .expect("runs");
+        assert_eq!(job.command, cmd(&["p", "gui"]));
+        assert_eq!(job.timeout, Duration::from_secs(120));
+        assert_eq!(job.stdin, json!({"inputs": {"noi_dung": "a"}}));
+        let h = html_of(&panel);
+        assert_eq!(h.matches("đang chạy").count(), 1, "{h}");
+        panel.finish(job.at, Err("x".into()));
+        // A row of section 1.
+        let job = panel.start(row(Some(0), "7")).expect("runs");
+        assert_eq!(job.stdin, json!({"row": "7"}));
+        assert!(html_of(&panel).contains("data-row=\"7\""));
+    }
+
+    #[test]
+    fn tb_38_an_attached_file_with_a_path_opens_in_the_files_pane() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("bv.dxf");
+        std::fs::write(&path, "x").unwrap();
+        let mut panel = ready(thread(vec![Message {
+            files: vec![
+                Attachment {
+                    name: "bv.dxf".into(),
+                    path: Some(path.clone()),
+                },
+                Attachment {
+                    name: "ghi-chu.txt".into(),
+                    path: None,
+                },
+            ],
+            ..Message::default()
+        }]));
+        let h = html_of(&panel);
+        let all = buttons(&h);
+        assert_eq!(all.len(), 1, "{h}");
+        assert!(all[0].contains("data-role=\"plugin-tab-file-open\""), "{h}");
+        assert!(
+            h.contains(">bv.dxf</button>") && h.contains("ghi-chu.txt"),
+            "{h}"
+        );
+        assert_eq!(panel.open(&path), Some(path.clone()));
+        assert_eq!(panel.notice, None);
+        // The file went away before the click: said in place, the screen stays.
+        std::fs::remove_file(&path).unwrap();
+        let before = panel.state.clone();
+        assert_eq!(panel.open(&path), None);
+        assert!(
+            panel
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("bv.dxf"))
+        );
+        assert_eq!(panel.state, before);
+        assert!(html_of(&panel).contains("data-role=\"plugin-tab-notice\""));
+    }
+
+    #[test]
+    fn tb_39_one_line_says_a_section_was_cut() {
+        let h = html_of(&ready(sections(true)));
+        assert_eq!(
+            h.matches("data-role=\"plugin-tab-truncated\"").count(),
+            1,
+            "{h}"
+        );
     }
 }

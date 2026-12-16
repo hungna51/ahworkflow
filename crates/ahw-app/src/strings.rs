@@ -462,6 +462,7 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("plugintab.actions", "Thao tác của tab"),
     ("plugintab.truncated", "Kết quả dài nên đã bị cắt bớt."),
     ("plugintab.running", "đang chạy"),
+    ("plugintab.filegone", "Tệp không còn:"),
     ("plugintab.none", "Chưa chọn"),
     ("plugintab.nochoice", "Chưa có lựa chọn"),
     ("plugintab.pick", "Chọn tệp"),
