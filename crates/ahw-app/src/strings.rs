@@ -855,6 +855,36 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("update.ask_cancel", "Hủy"),
     ("update.updated", "Đã cập nhật lên {version}"),
     ("update.notes", "Có gì mới"),
+    ("settings.files", "Files"),
+    ("files.rules_title", "Luật mở tệp theo đuôi"),
+    (
+        "files.rules_empty",
+        "Chưa có luật nào. Mọi tệp đang mở bằng ứng dụng mặc định của Windows.",
+    ),
+    ("files.rule_ext_label", "Đuôi tệp"),
+    ("files.rule_ext_placeholder", "Ví dụ: dxf, pdf"),
+    ("files.rule_pick_program", "Chọn chương trình…"),
+    ("files.rule_change", "Đổi chương trình"),
+    ("files.rule_remove", "Xóa"),
+    ("files.rule_missing", "không tìm thấy chương trình"),
+    (
+        "files.rule_replace_ask",
+        "Đã có luật cho đuôi .{ext}. Đổi chương trình cho đuôi .{ext}?",
+    ),
+    ("files.rule_replace_confirm", "Xác nhận"),
+    ("files.rule_replace_cancel", "Hủy"),
+    (
+        "files.prog_is_dir",
+        "Đường dẫn đã chọn là thư mục, hãy chọn tệp .exe.",
+    ),
+    (
+        "files.prog_not_found",
+        "Không tìm thấy tệp chương trình đã chọn.",
+    ),
+    (
+        "files.prog_not_exe",
+        "Chương trình mở tệp phải là tệp .exe.",
+    ),
 ];
 
 /// Looks a string up by key. A missing key returns the key itself so the bug is visible on screen.
