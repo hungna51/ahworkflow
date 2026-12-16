@@ -109,3 +109,15 @@ Trạng thái: **chờ PO duyệt bước 3 (chốt thêm P4, P6).** Chưa viế
 2. **Điểm P6 (`spec.md`):** Xác nhận đặt `Page::Files` **ngoài `Page::ALL`** (như `Page::Plugins`), với `data-role="settings-nav-files"`, để giữ nguyên các test khóa đếm 7 trang trong `Page::ALL` (`e05`, `u17`, `v34_05`, `as29`, `pl26`).
 3. **Thông báo lỗi ở khung Files khi chương trình không chạy được:** hiện tại `files-notice` dùng `role="status"`. Nếu lỗi mở tệp dùng vùng báo `role="alert"` (hoặc cập nhật role khi là lỗi) để screen reader đọc ngay (điều 30), sẽ cần kiểm tra lại không làm gãy test `g6c` trên `files-notice`.
 4. **Dấu chấm đầu trong đuôi tệp:** chuẩn hóa `..dxf` nên tính là lỗi "có dấu chấm ở giữa" (từ chối ở ô nhập) thay vì tự cắt hết nhiều dấu chấm đầu; nếu PO đồng ý cách nghiêm ngặt này (`strip_prefix('.')` 1 lần trước khi kiểm còn `.` không), `a.tar.gz` vẫn khớp `gz` khi chọn tệp trên cây, còn gõ `.dxf` hoặc `dxf` ở ô cài đặt đều thành `dxf`.
+
+## Lệch với spec
+
+- **Chuẩn hóa dấu chấm đầu (so với spec điều 3–4):** spec điều 3 ghi "bỏ dấu chấm đầu", có thể hiểu là bỏ nhiều dấu chấm đầu. Plan đề xuất chỉ bỏ tối đa 1 dấu chấm đầu (`strip_prefix('.')`) rồi từ chối mọi `.` còn lại (nên `..dxf` báo lỗi "có dấu chấm ở giữa" đúng như spec điều 4 muốn tránh nhập nhầm). Nếu PO muốn giữ `trim_start_matches('.')`, chỉ cần đổi 1 dòng ở `normalize_ext`.
+- **Trang Cài đặt `"Files"` đặt ngoài `Page::ALL` (P6):** không sai spec, nhưng ghi rõ vì ảnh hưởng tới vị trí nút trên thanh trái của Cài đặt (`Files` nằm nhóm ngoài `Page::ALL` cạnh `Plugins`) để không đụng các test đã khóa của `Page::ALL`.
+
+## Chưa biết, phải tìm ra khi làm
+
+- `FilesDock` hiện nhận cấu hình từ `SettingsStore` qua kênh `watch` hay đọc một lần lúc mở (chưa kiểm kỹ đoạn khởi tạo `FilesDock` trong `app.rs` / `files_dock.rs`).
+- Trang `Plugins` đang dùng cơ chế nút ngoài `Page::ALL` ở `SettingsFrame` thế nào (chỉ đọc phần `enum Page` + test `e05` và `pl26`, chưa kiểm toàn bộ phần vẽ nút thanh trái trong `settings.rs`).
+- Đổi `files-notice` hoặc thêm phần tử `role="alert"` cạnh cây tệp trong `files_dock.rs` có đụng selector của bộ test `g6c` trong `files_dock.rs` không (chưa kiểm từng test `g6c`).
+- Cách `rfd` lọc đuôi `.exe` trên Windows 11 khi người dùng gõ `*.*` vào hộp thoại (vì vậy plan luôn chạy lại `check_program` sau khi hộp thoại trả đường dẫn).
