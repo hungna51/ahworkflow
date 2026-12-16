@@ -1,6 +1,6 @@
 # G12: Giữ hội thoại của module AI trong 8 giờ (bước 1)
 
-Trạng thái: **bước 1 (Specify), nháp của AI, chờ PO duyệt.**
+Trạng thái: **PO duyệt bước 1 (Specify) ngày 16/12/2026, qua việc gộp PR 434. Tiếp theo: bước 2 (Clarify), các câu hỏi mở ở cuối tài liệu chưa có câu trả lời.**
 
 Nguồn: PO chốt lúc bàn plugin Teams rằng giữ ấm 8 giờ là một spec riêng của ahworkflow. Nguyên văn tìm được trong repo `hungna51/ahw-plugin-teams` (các câu trích giữ chữ "khối" của bản gốc):
 
