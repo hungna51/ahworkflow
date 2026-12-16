@@ -409,10 +409,9 @@ fn pl28_06_clashes_and_single_plugin_rename_hint() {
     );
     let err_on = m.install_dir(&copy_a).unwrap_err().to_string();
     assert!(
-        err_on.contains("alpha") && err_on.contains("--replace") || err_on.contains("alpha"),
+        err_on.contains("rename") && err_on.contains("`alpha`") && err_on.contains("`k_a`"),
         "{err_on}"
     );
-    assert!(err_on.contains("`alpha`"), "{err_on}");
 
     let copy_b = make(
         &src.path().join("n2"),
@@ -420,7 +419,10 @@ fn pl28_06_clashes_and_single_plugin_rename_hint() {
         &manifest("B", "2.0", &block("k_b")),
     );
     let err_off = m.install_dir(&copy_b).unwrap_err().to_string();
-    assert!(err_off.contains("`beta`"), "{err_off}");
+    assert!(
+        err_off.contains("rename") && err_off.contains("`beta`") && err_off.contains("`k_b`"),
+        "{err_off}"
+    );
 
     // Clash with two different plugins gives no single-plugin rename hint.
     let both = make(
@@ -969,13 +971,19 @@ fn pl28_17_replace_plugin_as_logs_success_and_failure_without_values() {
     let bad = make(&src.path().join("bad"), "p", "[[block]]\nkind =\n");
     assert!(replace_plugin_as(&ctx, Actor::User, &m, &trash, &keys, &bad).is_err());
 
+    let lines: Vec<Value> = fs::read_to_string(data.path().join("actions.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[0]["command"], "replace_plugin");
+    assert_eq!(lines[0]["ok"], true);
+    assert_eq!(lines[0]["target"], "plugin/p");
+    assert_eq!(lines[1]["command"], "replace_plugin");
+    assert_eq!(lines[1]["ok"], false);
+    assert_eq!(lines[1]["target"], "plugin/p");
     let log_text = fs::read_to_string(data.path().join("actions.jsonl")).unwrap();
-    assert_eq!(
-        log_text.matches("\"replace_plugin\"").count(),
-        2,
-        "{log_text}"
-    );
-    assert!(log_text.contains("\"plugin/p\""), "{log_text}");
     assert!(!log_text.contains("PRIVATE-SETTING-VAL"));
     assert!(!log_text.contains("PRIVATE-SECRET-VAL"));
 }
@@ -1099,5 +1107,292 @@ fn pl28_20_process_env_after_replace_reflects_new_declarations() {
     assert!(
         env.vars
             .contains(&("AHW_SETTING_N".to_owned(), "3".to_owned()))
+    );
+}
+
+#[test]
+fn a1_reconcile_key_delete_error_keeps_plugin_and_retries_next_time() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct ToggleFailKeys {
+        values: Mutex<HashMap<String, String>>,
+        fail_delete: AtomicBool,
+    }
+    impl Keys for ToggleFailKeys {
+        fn delete(&self, name: &str) -> io::Result<()> {
+            if self.fail_delete.load(Ordering::SeqCst) && name.ends_with(":s_old") {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "keyring locked",
+                ));
+            }
+            self.values.lock().unwrap().remove(name);
+            Ok(())
+        }
+    }
+
+    let (_data, src, ctx, _regs, m) = setup();
+    let trash = Trash::default();
+    let keys = ToggleFailKeys {
+        values: Mutex::new(HashMap::from([
+            (secret_name("p", "s_old"), "OLD-SECRET-VAL".to_owned()),
+            (secret_name("p", "s_keep"), "KEEP-SECRET-VAL".to_owned()),
+        ])),
+        fail_delete: AtomicBool::new(true),
+    };
+    let s1 = "[[setting]]\nkey = \"s_old\"\nlabel = \"Old\"\nkind = \"secret\"\n\n[[setting]]\nkey = \"s_keep\"\nlabel = \"Keep\"\nkind = \"secret\"\n";
+    m.install_dir(&make(
+        src.path(),
+        "p",
+        &manifest("P", "1.0.0", &format!("{}\n{s1}", block("k_p"))),
+    ))
+    .unwrap();
+
+    let s2 = "[[setting]]\nkey = \"s_keep\"\nlabel = \"Keep\"\nkind = \"secret\"\n";
+    let v2 = make(
+        &src.path().join("v2"),
+        "p",
+        &manifest("P", "2.0.0", &format!("{}\n{s2}", block("k_p_v2"))),
+    );
+    let rep = m.replace_dir(&v2, &trash, &keys).unwrap();
+    // Plugin remains registered and listed on v2 despite delete failure.
+    assert_eq!(m.info("p").unwrap().version, "2.0.0");
+    let rows = m.list();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, Status::Enabled);
+    assert_eq!(rows[0].version, "2.0.0");
+    assert!(registry::kinds(&ctx).contains(&"k_p_v2".to_owned()));
+    assert!(
+        rep.warnings.iter().any(|w| w.contains("s_old")),
+        "{:?}",
+        rep.warnings
+    );
+    assert!(
+        !rep.warnings.iter().any(|w| w.contains("OLD-SECRET-VAL")),
+        "{:?}",
+        rep.warnings
+    );
+
+    // Next replace with working key store finishes deleting the orphaned `s_old` key.
+    keys.fail_delete.store(false, Ordering::SeqCst);
+    let v3 = make(
+        &src.path().join("v3"),
+        "p",
+        &manifest("P", "2.0.1", &format!("{}\n{s2}", block("k_p_v2"))),
+    );
+    let rep2 = m.replace_dir(&v3, &trash, &keys).unwrap();
+    assert!(rep2.warnings.is_empty(), "{:?}", rep2.warnings);
+    assert!(
+        !keys
+            .values
+            .lock()
+            .unwrap()
+            .contains_key(&secret_name("p", "s_old"))
+    );
+    assert_eq!(
+        keys.values
+            .lock()
+            .unwrap()
+            .get(&secret_name("p", "s_keep"))
+            .map(String::as_str),
+        Some("KEEP-SECRET-VAL")
+    );
+}
+
+#[test]
+fn a2_failed_restore_preserves_backup_and_names_path_in_error() {
+    use std::process::{Child, Command, Stdio};
+
+    struct LockingFailRemover {
+        child: Mutex<Option<Child>>,
+        seen_backup: Mutex<Option<PathBuf>>,
+    }
+    impl Remover for LockingFailRemover {
+        fn remove(&self, path: &Path) -> io::Result<()> {
+            *self.seen_backup.lock().unwrap() = Some(path.to_owned());
+            let mut child = Command::new(TEST_PLUGIN)
+                .arg("idle")
+                .current_dir(path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?;
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            assert!(child.try_wait()?.is_none(), "idle helper exited early");
+            *self.child.lock().unwrap() = Some(child);
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "trash failed",
+            ))
+        }
+    }
+
+    let (_data, src, _ctx, _regs, m) = setup();
+    let keys = MemKeys::default();
+    let decls = "[[setting]]\nkey = \"ten\"\nlabel = \"Ten\"\nkind = \"text\"\n";
+    m.install_dir(&make(
+        src.path(),
+        "p",
+        &manifest("P", "1.0.0", &format!("{}\n{decls}", block("k_v1"))),
+    ))
+    .unwrap();
+    save_value(
+        &m.plugin_dir("p"),
+        &m.info("p").unwrap().settings,
+        "ten",
+        &json!("cu"),
+        None,
+    )
+    .unwrap();
+
+    let v2 = make(
+        &src.path().join("v2"),
+        "p",
+        &manifest("P", "2.0.0", &block("k_v2")),
+    );
+    let remover = LockingFailRemover {
+        child: Mutex::new(None),
+        seen_backup: Mutex::new(None),
+    };
+    let err = m.replace_dir(&v2, &remover, &keys).unwrap_err();
+    let backup = remover.seen_backup.lock().unwrap().clone().unwrap();
+
+    let msg = err.to_string();
+    assert!(
+        msg.contains(&backup.to_string_lossy().into_owned()),
+        "error must name preserved backup path `{}`: {msg}",
+        backup.display()
+    );
+    assert!(
+        backup.join("plugin.toml").is_file()
+            && fs::read_to_string(backup.join("plugin.toml"))
+                .unwrap()
+                .contains("1.0.0"),
+        "old backup must not be deleted: {}",
+        backup.display()
+    );
+    assert!(
+        fs::read_to_string(backup.join("settings.json"))
+            .unwrap()
+            .contains("cu")
+    );
+
+    if let Some(mut c) = remover.child.lock().unwrap().take() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+}
+
+#[test]
+fn b1_reload_recovers_backup_left_between_renames_and_other_replace_does_not_delete_it() {
+    let (data, src, ctx, _regs, m) = setup();
+    let (trash, keys) = (Trash::default(), MemKeys::default());
+    m.install_dir(&make(
+        src.path(),
+        "p",
+        &manifest("P", "1.0.0", &block("k_p")),
+    ))
+    .unwrap();
+    fs::write(
+        data.path().join("plugins/p/settings.json"),
+        r#"{"ten":"cu"}"#,
+    )
+    .unwrap();
+    m.install_dir(&make(
+        src.path(),
+        "other",
+        &manifest("Other", "1.0.0", &block("k_o")),
+    ))
+    .unwrap();
+
+    // Simulate crash after moving `plugins/p` to backup before `tmp -> plugins/p`.
+    let orphan_backup = data.path().join("plugins.tmp/p.backup/p");
+    fs::create_dir_all(orphan_backup.parent().unwrap()).unwrap();
+    fs::rename(data.path().join("plugins/p"), &orphan_backup).unwrap();
+
+    // Replacing an unrelated plugin must NOT delete `p`'s backup.
+    let other_v2 = make(
+        &src.path().join("v2"),
+        "other",
+        &manifest("Other", "2.0.0", &block("k_o")),
+    );
+    m.replace_dir(&other_v2, &trash, &keys).unwrap();
+    assert!(orphan_backup.join("plugin.toml").is_file());
+
+    // Starting/reloading PluginManager recovers `p` before listing plugins.
+    let ctx2 = Context::new();
+    let _b2 = registry::register_builtins(&ctx2).unwrap();
+    let m2 = PluginManager::new(ctx2, data.path());
+    assert_eq!(m2.info("p").unwrap().version, "1.0.0");
+    assert_eq!(
+        fs::read_to_string(data.path().join("plugins/p/settings.json")).unwrap(),
+        r#"{"ten":"cu"}"#
+    );
+    assert!(data.path().join("plugins.tmp").read_dir().ok().is_none());
+    let _ = ctx;
+}
+
+#[test]
+fn b2_concurrent_replace_of_another_plugin_does_not_wipe_active_backup() {
+    struct ReplaceBetaThenFail {
+        data_dir: PathBuf,
+        src_beta: PathBuf,
+        keys: MemKeys,
+    }
+    impl Remover for ReplaceBetaThenFail {
+        fn remove(&self, _path: &Path) -> io::Result<()> {
+            let ctx2 = Context::new();
+            let _b = registry::register_builtins(&ctx2).unwrap();
+            let m2 = PluginManager::new(ctx2, &self.data_dir);
+            let trash2 = Trash::default();
+            m2.replace_dir(&self.src_beta, &trash2, &self.keys)
+                .map_err(io::Error::other)?;
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "alpha trash failed",
+            ))
+        }
+    }
+
+    let (data, src, _ctx, _regs, m) = setup();
+    let keys = MemKeys::default();
+    m.install_dir(&make(
+        src.path(),
+        "alpha",
+        &manifest("Alpha", "1.0.0", &block("k_alpha")),
+    ))
+    .unwrap();
+    m.install_dir(&make(
+        src.path(),
+        "beta",
+        &manifest("Beta", "1.0.0", &block("k_beta")),
+    ))
+    .unwrap();
+
+    let alpha_v2 = make(
+        &src.path().join("v2"),
+        "alpha",
+        &manifest("Alpha", "2.0.0", &block("k_alpha")),
+    );
+    let beta_v2 = make(
+        &src.path().join("v2b"),
+        "beta",
+        &manifest("Beta", "2.0.0", &block("k_beta")),
+    );
+    let remover = ReplaceBetaThenFail {
+        data_dir: data.path().to_path_buf(),
+        src_beta: beta_v2,
+        keys: MemKeys::default(),
+    };
+    assert!(m.replace_dir(&alpha_v2, &remover, &keys).is_err());
+    assert_eq!(m.info("alpha").unwrap().version, "1.0.0");
+    assert!(
+        fs::read_to_string(data.path().join("plugins/alpha/plugin.toml"))
+            .unwrap()
+            .contains("1.0.0")
+    );
+    assert!(
+        fs::read_to_string(data.path().join("plugins/beta/plugin.toml"))
+            .unwrap()
+            .contains("2.0.0")
     );
 }

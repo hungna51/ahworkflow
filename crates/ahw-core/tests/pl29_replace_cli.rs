@@ -69,7 +69,10 @@ fn pl28_21_cli_install_without_replace_refuses_duplicate_name() {
     );
     assert!(!out.status.success());
     let err = text(&out.stderr);
-    assert!(err.contains("echo"), "{err}");
+    assert!(
+        err.contains("already installed") && err.contains("`echo`"),
+        "{err}"
+    );
     let listed = text(&ahw(data.path(), trash.path(), &["plugin", "list"]).stdout);
     assert!(listed.contains("1.0.0"), "{listed}");
 }
@@ -171,7 +174,7 @@ fn pl28_23_cli_replace_prints_summary_and_logs_replace_plugin() {
     assert!(said.contains("1.0.0") && said.contains("2.0.0"), "{said}");
     assert!(said.contains("runs\tblock\tk_echo"), "{said}");
     assert!(said.contains("runs\ttool\tt_echo"), "{said}");
-    assert!(said.contains("n"), "{said}");
+    assert!(said.contains("reset settings\tn"), "{said}");
     assert!(trash.path().join("echo").is_dir());
 
     let log = text(&ahw(data.path(), trash.path(), &["actions", "user"]).stdout);
@@ -345,14 +348,20 @@ fn pl28_26_assistant_install_plugin_defaults_to_ask_and_no_replace() {
     let err = tools
         .call("install_plugin", &json!({"path": v2.to_str().unwrap()}))
         .unwrap_err();
-    assert!(err.contains("demo"), "{err}");
+    assert!(
+        err.contains("already installed") && err.contains("`demo`"),
+        "{err}"
+    );
     let err2 = tools
         .call(
             "install_plugin",
             &json!({"path": v2.to_str().unwrap(), "replace": false}),
         )
         .unwrap_err();
-    assert!(err2.contains("demo"), "{err2}");
+    assert!(
+        err2.contains("already installed") && err2.contains("`demo`"),
+        "{err2}"
+    );
 }
 
 #[test]
@@ -432,4 +441,81 @@ fn pl28_28_assistant_install_plugin_replace_reports_broken_or_busy_and_keeps_old
     host.stop().unwrap();
     assert!(err.contains("wf_a"), "{err}");
     assert_eq!(plugins.info("demo").unwrap().version, "1.0.0");
+}
+
+#[test]
+fn b3_cli_remover_never_deletes_when_move_to_trash_dir_fails() {
+    let data = tempfile::tempdir().unwrap();
+    let trash = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let v1 = rig::make(
+        src.path(),
+        "echo",
+        &manifest("Echo", "1.0.0", &rig::block("k_echo")),
+    );
+    let v2 = rig::make(
+        &src.path().join("v2"),
+        "echo",
+        &manifest("Echo", "2.0.0", &rig::block("k_echo")),
+    );
+    assert!(
+        ahw(
+            data.path(),
+            trash.path(),
+            &["plugin", "install", v1.to_str().unwrap()]
+        )
+        .status
+        .success()
+    );
+    // Point `AHW_TRASH_DIR` at an existing regular file so `DirRemover` fails (never silently deletes!).
+    let trash_blocker = data.path().join("trash-blocker");
+    fs::write(&trash_blocker, b"blocker").unwrap();
+
+    let out = ahw(
+        data.path(),
+        &trash_blocker,
+        &["plugin", "install", v2.to_str().unwrap(), "--replace"],
+    );
+    assert!(!out.status.success(), "{}", text(&out.stdout));
+    let listed = text(&ahw(data.path(), trash.path(), &["plugin", "list"]).stdout);
+    assert!(listed.contains("1.0.0"), "{listed}");
+}
+
+#[test]
+fn b4_cli_preview_failure_logs_replace_plugin_with_target() {
+    let data = tempfile::tempdir().unwrap();
+    let trash = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let v1 = rig::make(
+        src.path(),
+        "echo",
+        &manifest("Echo", "1.0.0", &rig::block("k_echo")),
+    );
+    let broken = rig::make(&src.path().join("bad"), "echo", "[[block]]\nkind =\n");
+    assert!(
+        ahw(
+            data.path(),
+            trash.path(),
+            &["plugin", "install", v1.to_str().unwrap()]
+        )
+        .status
+        .success()
+    );
+
+    let out = ahw(
+        data.path(),
+        trash.path(),
+        &["plugin", "install", broken.to_str().unwrap(), "--replace"],
+    );
+    assert!(!out.status.success());
+
+    let log_lines: Vec<serde_json::Value> = fs::read_to_string(data.path().join("actions.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let last = log_lines.last().unwrap();
+    assert_eq!(last["command"], "replace_plugin", "{last}");
+    assert_eq!(last["ok"], false, "{last}");
+    assert_eq!(last["target"], "plugin/echo", "{last}");
 }

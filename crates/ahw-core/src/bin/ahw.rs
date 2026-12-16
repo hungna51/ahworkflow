@@ -10,8 +10,8 @@ use ahw_core::ai::models::{self, ModelDef, ModelKind, Models};
 use ahw_core::ai::{limits, skill};
 use ahw_core::command::{
     Editor, KeySource, add_model_as, delete_key_as, install_plugin_as, key_status, list_models,
-    purge_as, remove_model_and_key_as, remove_plugin_as, replace_plugin_as, set_key_as,
-    set_plugin_enabled_as,
+    purge_as, record_replace_error, remove_model_and_key_as, remove_plugin_as, replace_plugin_as,
+    set_key_as, set_plugin_enabled_as,
 };
 use ahw_core::context::{Context, Registration};
 use ahw_core::engine::{Actor, Engine, EngineError};
@@ -264,7 +264,10 @@ fn plugin(sub: &str, rest: &[String]) -> Option<Result<(), String>> {
             };
             let preview = match preview {
                 Ok(p) => p,
-                Err(e) => return Some(Err(e.to_string())),
+                Err(e) => {
+                    record_replace_error(&ctx, Actor::User, src_path, &e);
+                    return Some(Err(e.to_string()));
+                }
             };
             if preview.already_installed && preview.removed_usage.blocks > 0 && !yes {
                 println!(
@@ -306,6 +309,9 @@ fn plugin(sub: &str, rest: &[String]) -> Option<Result<(), String>> {
                             "removed secrets\t{}",
                             rep.settings.removed_secrets.join(", ")
                         );
+                    }
+                    for w in &rep.warnings {
+                        println!("warning\t{w}");
                     }
                 })
                 .map_err(|e| e.to_string())
@@ -373,31 +379,23 @@ fn print_plugin_commands(manager: &PluginManager, id: &str) {
 }
 
 fn cli_remover() -> Box<dyn ahw_core::retention::Remover> {
+    #[cfg(debug_assertions)]
     if let Some(dir) = std::env::var_os("AHW_TRASH_DIR").filter(|v| !v.is_empty()) {
         struct DirRemover(PathBuf);
         impl ahw_core::retention::Remover for DirRemover {
             fn remove(&self, path: &Path) -> std::io::Result<()> {
                 std::fs::create_dir_all(&self.0)?;
                 let name = path.file_name().unwrap_or_default();
-                let mut dest = self.0.join(name);
-                if dest.exists() {
-                    let _ = std::fs::remove_dir_all(&dest);
+                let dest = self.0.join(name);
+                if dest.is_dir() {
+                    std::fs::remove_dir_all(&dest)?;
                 }
-                if std::fs::rename(path, &dest).is_err() {
-                    // Fallback across volumes.
-                    dest =
-                        self.0
-                            .join(format!("{}_{}", name.to_string_lossy(), std::process::id()));
-                    std::fs::create_dir_all(&dest)?;
-                    std::fs::remove_dir_all(path)?;
-                }
-                Ok(())
+                std::fs::rename(path, &dest)
             }
         }
-        Box::new(DirRemover(PathBuf::from(dir)))
-    } else {
-        Box::new(ahw_core::retention::TrashRemover)
+        return Box::new(DirRemover(PathBuf::from(dir)));
     }
+    Box::new(ahw_core::retention::TrashRemover)
 }
 
 /// The tools of a chat without a window: no workflow tab to open, an `Editor` per workflow.

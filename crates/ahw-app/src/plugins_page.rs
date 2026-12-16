@@ -106,7 +106,7 @@ impl Plugins {
 
     /// "Cài": looks at what is at the path and asks before installing it.
     pub fn begin_install(&mut self) {
-        (self.notice, self.error) = (None, None);
+        (self.step, self.notice, self.error) = (Step::Idle, None, None);
         let text = self.path.trim().trim_matches('"').to_owned();
         if text.is_empty() {
             return self.fail(t("plugins.no_path"));
@@ -141,7 +141,7 @@ impl Plugins {
 
     /// "Gỡ": counts what the workflows use of the plugin and asks before removing it.
     pub fn begin_remove(&mut self, id: &str) {
-        (self.notice, self.error) = (None, None);
+        (self.step, self.notice, self.error) = (Step::Idle, None, None);
         let Some(m) = self.manager.clone() else {
             return self.fail(t("plugins.no_manager"));
         };
@@ -188,7 +188,11 @@ impl Plugins {
                 match replace_plugin_as(&self.ctx, Actor::User, &m, &*remover, &keys, &from) {
                     Ok(report) => {
                         self.path.clear();
-                        self.notice = Some(format!("{} {}", t("plugins.replaced"), report.info.id));
+                        let mut msg = format!("{} {}", t("plugins.replaced"), report.info.id);
+                        if !report.warnings.is_empty() {
+                            msg.push_str(&format!(" ({})", report.warnings.join("; ")));
+                        }
+                        self.notice = Some(msg);
                         true
                     }
                     Err(e) => {
@@ -1871,11 +1875,11 @@ default = "low"
         let h = view(&page);
 
         for want in [
-            "k_alpha",
+            "Bản mới bỏ loại module: k_alpha",
             "2 module đang dùng trong 1 workflow: wf_su_dung",
-            "t_alpha",
-            "so_dong",
-            "khoa",
+            "Bản mới bỏ công cụ: t_alpha",
+            "Cài đặt sẽ đặt lại: so_dong",
+            "Khóa bí mật sẽ xóa: khoa",
         ] {
             assert!(h.contains(want), "{want} missing in {h}");
         }
@@ -2088,5 +2092,235 @@ default = "low"
         assert_eq!(rows[0].version, "2.0.0");
         let vals = plugin_settings::load_values(&dir, &r.manager.info("alpha").unwrap().settings);
         assert_eq!(vals.get("ten"), Some(&Value::from("giu-lai")));
+    }
+
+    #[test]
+    fn b5_failed_begin_install_clears_open_replace_card() {
+        let r = rig();
+        r.install("alpha", V1);
+        let good_src = r.source("alpha", V2);
+        let mut page = r.page();
+        page.path = good_src.display().to_string();
+        page.begin_install();
+        assert!(matches!(page.step, Step::Replace { .. }));
+
+        // User replaces path with a broken source and clicks Install again:
+        // stale ReplaceCard for `alpha` must be cleared so clicking OK cannot install old path.
+        let bad_src = r.source("alpha", "[[block]\nbad\n");
+        page.path = bad_src.display().to_string();
+        page.begin_install();
+        assert_eq!(page.step, Step::Idle);
+        assert!(page.error.is_some());
+        assert!(!view(&page).contains("data-role=\"plugin-replace-confirm\""));
+    }
+
+    #[test]
+    fn pl28_33_plugins_page_click_ok_bumps_rev_and_refreshes_settings_page() {
+        use dioxus::html::{
+            PlatformEventData, SerializedHtmlEventConverter, SerializedMouseData,
+            set_event_converter,
+        };
+        use dioxus_core::{
+            AttributeValue, ElementId, Event as DomEvent, Template, TemplateAttribute,
+            TemplateNode, WriteMutations,
+        };
+        use std::collections::HashMap;
+        use std::rc::Rc;
+        use std::sync::Once;
+
+        static INIT: Once = Once::new();
+        INIT.call_once(|| set_event_converter(Box::new(SerializedHtmlEventConverter)));
+
+        #[derive(Default)]
+        struct Roles {
+            ids: HashMap<String, ElementId>,
+            stack: Vec<TemplateNode>,
+        }
+        impl Roles {
+            fn record(&mut self, node: &TemplateNode, id: ElementId) {
+                if let TemplateNode::Element { attrs, .. } = node {
+                    for attr in *attrs {
+                        if let TemplateAttribute::Static {
+                            name: "data-role",
+                            value,
+                            ..
+                        } = attr
+                            && !value.is_empty()
+                        {
+                            self.ids.insert((*value).to_owned(), id);
+                        }
+                    }
+                }
+            }
+        }
+        impl WriteMutations for Roles {
+            fn append_children(&mut self, _: ElementId, m: usize) {
+                let keep = self.stack.len().saturating_sub(m);
+                self.stack.truncate(keep);
+            }
+            fn assign_node_id(&mut self, path: &'static [u8], id: ElementId) {
+                if let Some(mut node) = self.stack.last().copied() {
+                    for &idx in path {
+                        if let TemplateNode::Element { children, .. } = node {
+                            node = children[idx as usize];
+                        }
+                    }
+                    self.record(&node, id);
+                }
+            }
+            fn create_placeholder(&mut self, _: ElementId) {
+                self.stack.push(TemplateNode::Dynamic { id: 0 });
+            }
+            fn create_text_node(&mut self, _: &str, _: ElementId) {
+                self.stack.push(TemplateNode::Dynamic { id: 0 });
+            }
+            fn load_template(&mut self, template: Template, index: usize, id: ElementId) {
+                let node = template.roots[index];
+                self.record(&node, id);
+                self.stack.push(node);
+            }
+            fn replace_node_with(&mut self, _: ElementId, m: usize) {
+                let keep = self.stack.len().saturating_sub(m);
+                self.stack.truncate(keep);
+            }
+            fn replace_placeholder_with_nodes(&mut self, _: &'static [u8], m: usize) {
+                let keep = self.stack.len().saturating_sub(m);
+                self.stack.truncate(keep);
+            }
+            fn insert_nodes_after(&mut self, _: ElementId, m: usize) {
+                let keep = self.stack.len().saturating_sub(m);
+                self.stack.truncate(keep);
+            }
+            fn insert_nodes_before(&mut self, _: ElementId, m: usize) {
+                let keep = self.stack.len().saturating_sub(m);
+                self.stack.truncate(keep);
+            }
+            fn set_attribute(
+                &mut self,
+                name: &'static str,
+                _: Option<&'static str>,
+                value: &AttributeValue,
+                id: ElementId,
+            ) {
+                if name == "data-role"
+                    && let AttributeValue::Text(role) = value
+                {
+                    self.ids.insert(role.clone(), id);
+                }
+            }
+            fn set_node_text(&mut self, _: &str, _: ElementId) {}
+            fn create_event_listener(&mut self, _: &'static str, _: ElementId) {}
+            fn remove_event_listener(&mut self, _: &'static str, _: ElementId) {}
+            fn remove_node(&mut self, _: ElementId) {}
+            fn push_root(&mut self, _: ElementId) {}
+        }
+
+        let r = rig();
+        r.install("alpha", V1);
+        let new_src = r.source("alpha", V2);
+        let ctx = r.ctx.clone();
+        let manager = r.manager.clone();
+        let bin: Arc<dyn Remover + Send + Sync> = r.bin.clone();
+
+        #[derive(Clone)]
+        struct HostProps {
+            ctx: Context,
+            manager: Arc<PluginManager>,
+            bin: Arc<dyn Remover + Send + Sync>,
+            new_src: PathBuf,
+        }
+        impl PartialEq for HostProps {
+            fn eq(&self, other: &Self) -> bool {
+                self.new_src == other.new_src
+            }
+        }
+        #[allow(non_snake_case)]
+        fn Host(props: HostProps) -> Element {
+            use_context_provider(|| props.ctx.clone());
+            use_context_provider(|| props.manager.clone());
+            use_context_provider(|| Remove(props.bin.clone()));
+            let rev = use_context_provider(|| Rev(Signal::new(0)));
+            let mut preview = props
+                .manager
+                .preview_replace_dir(&props.new_src)
+                .expect("preview");
+            preview.info.id = "alpha".into();
+            let mut state = use_signal(|| {
+                let mut p =
+                    Plugins::new(Some(props.manager.clone()), Some(props.bin.clone()), None);
+                p.step = Step::Replace {
+                    from: props.new_src.clone(),
+                    preview,
+                };
+                p
+            });
+            let changed = move |yes: bool| {
+                if yes {
+                    rev.bump();
+                }
+            };
+            let s = state.read();
+            rsx! {
+                PluginsView {
+                    rows: s.rows(),
+                    path: s.path.clone(),
+                    step: s.step.clone(),
+                    notice: s.notice.clone(),
+                    error: s.error.clone(),
+                    on_path: move |p: String| state.write().path = p,
+                    on_install: move |()| state.write().begin_install(),
+                    on_toggle: move |(id, on): (String, bool)| {
+                        state.write().toggle(&id, on);
+                        changed(true);
+                    },
+                    on_remove: move |id: String| state.write().begin_remove(&id),
+                    on_answer: move |ok: bool| {
+                        let yes = state.write().answer(ok);
+                        changed(yes);
+                    },
+                }
+                PluginSettingsPage { id: "alpha".to_owned() }
+            }
+        }
+
+        let mut dom = VirtualDom::new_with_props(
+            Host,
+            HostProps {
+                ctx,
+                manager,
+                bin,
+                new_src,
+            },
+        );
+        let mut roles = Roles::default();
+        dom.rebuild(&mut roles);
+        let rev_before = dom.in_scope(ScopeId::APP, || (consume_context::<Rev>().0)());
+        assert_eq!(rev_before, 0);
+        let html_before = dioxus_ssr::render(&dom);
+        assert!(
+            html_before.contains("data-key=\"so_dong\""),
+            "{html_before}"
+        );
+
+        let ok_id = *roles
+            .ids
+            .get("plugin-replace-ok")
+            .expect("replace ok button");
+        let any: Rc<dyn std::any::Any> = Rc::new(PlatformEventData::new(Box::new(
+            SerializedMouseData::default(),
+        )));
+        dom.runtime()
+            .handle_event("click", DomEvent::new(any, true), ok_id);
+        dom.render_immediate(&mut roles);
+
+        let rev_after = dom.in_scope(ScopeId::APP, || (consume_context::<Rev>().0)());
+        assert_eq!(rev_after, 1);
+        let html_after = dioxus_ssr::render(&dom);
+        assert!(
+            html_after.contains("data-key=\"che_do_moi\""),
+            "{html_after}"
+        );
+        assert!(!html_after.contains("data-key=\"so_dong\""), "{html_after}");
+        assert!(html_after.contains("v2.0.0"), "{html_after}");
     }
 }
