@@ -1,6 +1,6 @@
 # G8: Tab của plugin, ô nhập và kiểu hiển thị mới, plan (bước 3)
 
-Trạng thái: **chờ tech lead duyệt.** Làm theo `spec.md` (điều 1 đến 28, N1 đến N4). Đọc code tại `staging` dd6136a. Chưa chạy thử gì; mọi nhận định về code hiện có là từ đọc mã.
+Trạng thái: **tech lead duyệt ngày 16/12/2026; T16, T17 thêm ở bước 4.** Làm theo `spec.md` (điều 1 đến 43, N1 đến N4). Đọc code tại `staging` dd6136a. Chưa chạy thử gì; mọi nhận định về code hiện có là từ đọc mã.
 
 ## Ràng buộc từ test đã khóa
 
@@ -30,6 +30,8 @@ Các test đã khóa (`pl15_tab.rs`, `pl27_sample.rs`, test trong `ahw-app/src/p
 - **T12. Mở tệp kèm đi qua khung Files bằng một yêu cầu mới.** `FilesRequest` hiện có chỉ nhận đường dẫn dưới thư mục workflow. Thêm `FilesOpen` (đường dẫn tuyệt đối): khung Files tìm gốc chứa tệp, không có thì `add_root` thư mục chứa nó, rồi `open_file` (điều 17).
 - **T13. Kiểm dạng ở lõi, một chỗ.** Kiểu ô lạ, `choice` không có `choices`, `timeout_s` ngoài 1 đến 600, `sections` lồng nhau, quá 12 phần, ảnh sai: `TabError::Shape` nêu đúng chỗ (ví dụ `actions[1].inputs[0]: unknown kind "x"`). Quá 500 tin thì cắt và đặt `truncated`, như bảng.
 - **T14. Thời hạn.** `More` giữ thời hạn từng nút; giao diện truyền nó cho `run_screen`. Lệnh mở đầu và lệnh bấm dòng dùng 30 giây.
+- **T16. Kiểm ô nhập ở hai nơi, mỗi nơi một việc (điều 29 đến 34).** Lõi kiểm khai báo lúc đọc JSON (tên trùng, quá 20 ô, `default` sai). Giao diện kiểm giá trị lúc bấm (`required`, dạng ngày) và cắt chữ ở 100 000 ký tự; hàm kiểm nằm ở lõi (`InputDecl::check`) để test không cần dựng giao diện.
+- **T17. Lỗi tại chỗ của tệp kèm (điều 40) dùng chung chỗ hiện `notice`** của lỗi nút, không thêm kiểu thông báo mới.
 - **T15. Ô `file` dùng hộp chọn tệp sẵn có** (`dialogs::pick_path`); ô `date` là `<input type="date">` của webview, cho giá trị `YYYY-MM-DD`.
 
 ## 1. Cấu trúc mã
@@ -81,10 +83,10 @@ Mỗi PR dưới 1500 dòng, vào `staging`, xanh riêng.
 
 | PR | Nội dung | Spec |
 |---|---|---|
-| 1 | Lõi: `run_screen`, stdin, môi trường cài đặt, che bí mật, `process_env`; ô nhập và `timeout_s` trong `More`; chế độ `tab-echo` của plugin giả | điều 1 đến 9, 24, 25, N2, N4 |
-| 2 | Lõi: dòng có `id`, `row_action`, `thread`, `sections`, kiểm dạng và giới hạn | điều 12 đến 23, 25 |
-| 3 | Giao diện: ô nhập, nút đang chạy, lỗi giữ màn hình, thời hạn, cài đặt tới lệnh | điều 1 đến 11, 26 |
-| 4 | Giao diện: bấm dòng, `thread` (ảnh, tệp kèm mở trong khung Files), `sections` | điều 12 đến 23, 26 |
+| 1 | Lõi: `run_screen`, stdin, môi trường cài đặt, che bí mật, `process_env`; ô nhập và `timeout_s` trong `More`; chế độ `tab-echo` của plugin giả | điều 1 đến 9, 24, 25, 29 đến 31, 43, N2, N4 |
+| 2 | Lõi: dòng có `id`, `row_action`, `thread`, `sections`, kiểm dạng và giới hạn | điều 12 đến 23, 25, 37, 38, 40, 41 |
+| 3 | Giao diện: ô nhập, nút đang chạy, lỗi giữ màn hình, thời hạn, cài đặt tới lệnh | điều 1 đến 11, 26, 32 đến 35, 42 |
+| 4 | Giao diện: bấm dòng, `thread` (ảnh, tệp kèm mở trong khung Files), `sections` | điều 12 đến 23, 26, 36, 39, 40 |
 | 5 | Plugin mẫu, `plugins-mau/README.md`, bấm thử và `converge.md` | điều 27, 28 |
 
 ## 4. Kiểm thử
@@ -96,7 +98,7 @@ Mỗi PR dưới 1500 dòng, vào `staging`, xanh riêng.
 - **N1**: cả bộ test hiện có qua mà không sửa.
 - **Bước 9**: cài `plugins-mau/tab-mau`, bấm thử từng phần ở hai theme và cửa sổ 375 px.
 
-## 5. Lệch với spec, cần PO biết
+## 5. Lệch với spec (PO đã duyệt ngày 16/12/2026, spec đã sửa theo)
 
 - **Điều 28 ghi thêm ví dụ vào `plugins-mau/don-mau`. Không làm được như vậy:** test đã khóa `pl27_sample.rs` kiểm plugin đó có đúng một tab. Plan đặt ví dụ vào một plugin mẫu mới, `plugins-mau/tab-mau`. Cần PO đồng ý đổi điều 28, hoặc cho sửa test đó ở bước 7.
 - **Thêm một giới hạn spec chưa có (T11):** tổng ảnh của một màn hình không quá 30 MB. Lý do: ảnh đi vào trang dưới dạng `data:` URL, không có bộ thu nhỏ.
@@ -106,7 +108,7 @@ Mỗi PR dưới 1500 dòng, vào `staging`, xanh riêng.
 | Rủi ro | Xử lý |
 |---|---|
 | Thêm biến thể vào `TabBody` làm một chỗ `match` trọn không biên dịch | Chỉ có một chỗ, ở `ahw-app/src/plugin_tab.rs`, và PR 2 phải thêm nhánh cho nó; test đã khóa dùng `let ... else`, không `match` trọn |
-| Che bí mật trên chữ thô làm hỏng JSON khi bí mật trùng một đoạn cú pháp (ví dụ bí mật là `"`) | `redact` đã bỏ qua bí mật rỗng; bí mật ngắn hơn 4 ký tự không che trong stdout của tab, chỉ che trong lỗi. Ghi rõ trong test |
+| Che bí mật trên chữ thô làm hỏng JSON khi bí mật trùng một đoạn cú pháp (ví dụ bí mật là `"`) | Vẫn che (điều 43): màn hình bị từ chối như JSON sai, bí mật không lọt. Có test cho đúng trường hợp này |
 | Màn hình nhiều ảnh lớn làm trang nặng | Giới hạn 30 MB mỗi màn hình (T11); đo ở bước 9 với 20 ảnh 1 MB |
 | Lệnh 600 giây khóa các nút của tab suốt thời gian đó | Đúng theo điều 10. Người dùng vẫn đổi tab và dùng phần khác của ứng dụng; lệnh chạy ngoài luồng giao diện |
 | Người dùng rời tab lúc lệnh đang chạy | Như hôm nay: kết quả của lần chạy cũ bị bỏ (bộ đếm `run`); tiến trình con vẫn chạy tới khi xong hoặc hết thời hạn |

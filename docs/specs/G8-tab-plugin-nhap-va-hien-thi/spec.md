@@ -1,6 +1,6 @@
 # G8: Tab của plugin, ô nhập và kiểu hiển thị mới (bước 1 và 2)
 
-Trạng thái: **bước 1 PO duyệt ngày 16/12/2026; bước 2 (Clarify) đã hỏi xong, chờ PO duyệt.** Các câu trả lời ở mục "Đã chốt với PO" cuối tài liệu.
+Trạng thái: **bước 1, 2, 3 PO duyệt ngày 16/12/2026; bước 4 (Checklist) chờ duyệt.** Plan ở `plan.md`, kết quả soát ở `checklist.md`. Các điều 29 đến 43 thêm từ bước soát.
 
 Nguồn: PO yêu cầu trong chat ngày 16/12/2026, sau khi G7 xong: làm nhóm tab trước. Nhu cầu đến từ plugin Teams (repo `hungna51/ahw-plugin-teams`, `specs/plugin-teams.md`, các mục KH1, KH2, KH9): tab Tài khoản cần ô nhập nhãn, tab Đơn cần bấm một dòng để mở chi tiết, chi tiết đơn cần hiện chuỗi tin nhắn cạnh bảng tệp và ô soạn tin.
 
@@ -59,7 +59,7 @@ Mọi khái niệm mới là khái niệm chung. Không có chữ nào riêng c�
 ### E. Kiểu hiển thị `thread`
 
 15. Kiểu mới `thread`: danh sách tin nhắn theo thứ tự plugin đưa. Mỗi tin có người gửi, giờ, nội dung (chữ thuần, giữ xuống dòng), và tùy chọn: danh sách ảnh, danh sách tệp kèm.
-16. Ảnh là tệp trên máy do plugin chỉ đường dẫn tuyệt đối, nằm ở bất kỳ thư mục nào. Chỉ nhận tệp `png`, `jpg`, `jpeg`, `gif`, `webp` không quá 10 MB; tệp khác làm màn hình bị từ chối (điều 25). Ứng dụng hiện ảnh thu nhỏ trong tin; không tải ảnh từ mạng.
+16. Ảnh là tệp trên máy do plugin chỉ đường dẫn tuyệt đối, nằm ở bất kỳ thư mục nào. Chỉ nhận tệp `png`, `jpg`, `jpeg`, `gif`, `webp` không quá 10 MB; tệp khác làm màn hình bị từ chối (điều 25). Ứng dụng hiện ảnh thu nhỏ trong tin, chữ thay thế là tên tệp; không tải ảnh từ mạng. Tổng ảnh của một màn hình không quá 30 MB: ảnh vượt mức hiện tên tệp thay cho hình (PO duyệt cùng plan).
 17. Tệp kèm hiện tên. Tệp có đường dẫn trên máy thì bấm được: ứng dụng **mở tệp đó thành một tab trong khung Files** (G6b), nơi đã có xem nhanh và nút "Mở bằng ứng dụng mặc định". Tệp nằm ngoài mọi gốc của khung Files thì thư mục chứa nó được thêm thành một gốc, như khi người dùng bấm "Thêm thư mục…". Tệp không có đường dẫn trên máy chỉ hiện tên.
 18. Nội dung tin là chữ thuần. HTML trong nội dung hiện nguyên văn như chữ, không được dựng thành thẻ.
 19. Tối đa 500 tin mỗi màn hình; quá thì cắt và báo, như bảng.
@@ -77,7 +77,25 @@ Mọi khái niệm mới là khái niệm chung. Không có chữ nào riêng c�
 25. JSON sai dạng ở phần mới (kiểu ô lạ, `timeout_s` ngoài khoảng, `sections` lồng nhau, ảnh không phải tệp trên máy) làm cả màn hình bị từ chối kèm lý do nêu đúng chỗ sai, như cách màn hình sai dạng đang bị từ chối.
 26. Mọi điều khiển mới dùng được bằng bàn phím và có tên truy cập. Hiển thị đúng ở theme sáng, theme tối và cửa sổ rộng 375 px.
 27. Chữ mới trên giao diện dùng "module" khi nói về thứ trên canvas, không dùng "khối".
-28. `plugins-mau/don-mau` có thêm ví dụ cho từng phần mới (một nút có ô nhập, bảng bấm được dòng, một màn hình `sections` có `thread`), để người viết plugin có mẫu và để bấm thử.
+28. Một plugin mẫu mới, `plugins-mau/tab-mau`, có ví dụ cho từng phần mới (một nút có ô nhập, bảng bấm được dòng, một màn hình `sections` có `thread`), để người viết plugin có mẫu và để bấm thử. (Sửa ở bước 3: không thêm vào `don-mau` vì test đã khóa `pl27_sample.rs` kiểm plugin đó có đúng một tab; PO duyệt.)
+
+### H. Bổ sung từ bước soát (bước 4)
+
+29. Làm rõ điều 3: trong một nút, `name` của các ô phải khác nhau và không rỗng; một nút có tối đa 20 ô. Sai thì màn hình bị từ chối (điều 25).
+30. Làm rõ điều 4, ô `choice`: `choices` có thể rỗng (ô hiện "Chưa có lựa chọn"). Không có `default` thì ô bắt đầu ở "Chưa chọn" và gửi chuỗi rỗng. `default` không nằm trong `choices` làm màn hình bị từ chối.
+31. Làm rõ điều 4, ô `date`: `default` phải theo dạng `YYYY-MM-DD`, sai thì màn hình bị từ chối. Chữ người dùng gõ không đúng dạng ngày thì không chạy lệnh, báo tại ô.
+32. Làm rõ điều 4, ô `file`: hiện tên tệp đã chọn và có nút bỏ chọn. Ứng dụng không đọc tệp; nó chỉ gửi đường dẫn.
+33. Ô `text` và `multiline` nhận tối đa 100 000 ký tự; gõ hoặc dán quá thì phần thừa bị bỏ.
+34. Bàn phím trong ô nhập: Enter ở ô `text` hoặc `date` chạy nút của nhóm ô đó; ở ô `multiline` Enter xuống dòng.
+35. Mỗi nút có ô nhập cùng các ô của nó thành một nhóm có ranh giới nhìn thấy được, để hai nút có ô không lẫn ô của nhau.
+36. Làm rõ điều 9: lệnh bấm dòng dùng thời hạn 30 giây.
+37. Làm rõ điều 12: lệnh của `row_action` theo cùng luật tìm chương trình như lệnh của nút (chỉ trong thư mục plugin hoặc `PATH`). Lệnh không hợp lệ thì bảng hiện như không có `row_action`, như cách nút có lệnh không hợp lệ đang bị bỏ.
+38. Làm rõ điều 15: mọi trường của một tin đều có thể vắng; tin không có người gửi, giờ và nội dung vẫn hiện (ví dụ tin chỉ có ảnh). Tổng chữ của một thân `thread` tối đa 1 MB; quá thì các tin sau bị cắt và báo, như điều 19.
+39. Làm rõ điều 16: ảnh còn lúc đọc JSON nhưng mất lúc vẽ (plugin vừa xóa) thì hiện tên tệp thay cho hình, không báo lỗi.
+40. Làm rõ điều 17: `path` của tệp kèm phải là đường dẫn tuyệt đối, sai thì màn hình bị từ chối. Tệp không còn lúc bấm: báo tại chỗ, màn hình giữ nguyên.
+41. Làm rõ điều 22: một phần bị cắt thì cả màn hình hiện dòng báo đã cắt (một dòng chung, không nêu phần nào).
+42. Người dùng rời tab lúc một lệnh đang chạy: kết quả của lệnh đó bị bỏ. Quay lại tab thì lệnh mở đầu chạy lại, như hôm nay.
+43. Làm rõ điều 2: bí mật được che cả khi việc che làm JSON của màn hình hỏng (ví dụ bí mật là một ký tự cú pháp). Khi đó màn hình bị từ chối như JSON sai; bí mật không lọt.
 
 ## Ngoài phạm vi
 
