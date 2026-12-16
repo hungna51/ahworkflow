@@ -1324,3 +1324,40 @@ fn ad37_the_controls_of_many_chats_are_named_ordered_and_say_their_state_in_word
         .collect();
     assert!(at.windows(2).all(|w| w[0] < w[1]), "{order:?} {at:?}");
 }
+
+/// G7 L5, LN-38: the new controls have a name and are reached by keyboard. The limit box of
+/// a source block (LN-33) and the resume button of a block paused by a dead listener (LN-35)
+/// are checked with `assert_controls_named` in their own tests.
+#[cfg(test)]
+mod g7_tests {
+    use super::*;
+    use dioxus::prelude::*;
+
+    #[test]
+    fn ln_38_the_ceiling_box_of_a_plugin_page_is_named_and_in_tab_order() {
+        #[allow(non_snake_case)]
+        fn Frame() -> Element {
+            rsx! {
+                crate::plugins_page::PluginListenView { running: vec!["don-hang".to_owned()], ceiling: 3usize, on_ceiling: |_| {} }
+            }
+        }
+        let mut dom = VirtualDom::new(Frame);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert_controls_named(&h);
+        let at = h
+            .find("data-role=\"plugin-ceiling\"")
+            .expect("the ceiling box");
+        let tag =
+            &h[h[..at].rfind("<input").unwrap()..tag_end(&h, h[..at].rfind("<input").unwrap())];
+        assert_eq!(
+            attr(tag, "tabindex"),
+            None,
+            "an input is in tab order by itself"
+        );
+        assert_eq!(attr(tag, "disabled"), None);
+        // Named by the label around it.
+        let label = &h[h[..at].rfind("<label").unwrap()..at];
+        assert!(label.contains("Số job chạy cùng lúc tối đa"), "{label}");
+    }
+}

@@ -28,6 +28,7 @@ const USAGE: &str = "usage:
   ahw resume <workflow> <block>
   ahw job <workflow> <job>
   ahw pending <workflow>
+  ahw status <workflow>            (jobs waiting for a plugin: block, job, reason)
   ahw approve <workflow> <block> <job>
   ahw reject <workflow> <block> <job> [--reason <text>]
   ahw cancel <workflow> <job>
@@ -92,6 +93,14 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
             .and_then(|e| e.resume(block))
             .map(|()| println!("resumed: {block}"))
             .map_err(|e| e.to_string()),
+        [cmd, wf] if cmd == "status" => {
+            let wf = Path::new(wf);
+            Workflow::load(wf).map_err(|e| e.to_string()).map(|_| {
+                for p in ahw_core::engine::parked_in(wf) {
+                    println!("waiting\t{}\t{}\t{}", p.block, p.job, p.reason);
+                }
+            })
+        }
         [cmd, wf] if cmd == "pending" => open_engine(Path::new(wf))
             .and_then(|e| e.pending())
             .map(|list| {
@@ -235,7 +244,13 @@ fn plugin(sub: &str, rest: &[String]) -> Option<Result<(), String>> {
             .map(|id| {
                 println!("installed {id}");
                 for c in manager.info(&id).map(|i| i.commands).unwrap_or_default() {
-                    println!("runs\t{}\t{}\t{}", c.of, c.name, c.line);
+                    // The listener is not run once per job like the rest (G7 item 33).
+                    let note = if c.of == "listen" {
+                        "\t(kept running while a workflow that uses the plugin runs)"
+                    } else {
+                        ""
+                    };
+                    println!("runs\t{}\t{}\t{}{note}", c.of, c.name, c.line);
                 }
             })
             .map_err(|e| e.to_string()),

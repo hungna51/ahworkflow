@@ -14,6 +14,7 @@ use ahw_core::command::{
 use ahw_core::context::Context;
 use ahw_core::engine::Actor;
 use ahw_core::plugin::{PluginInfo, SettingDecl, SettingKind};
+use ahw_core::plugin_limits::PluginLimits;
 use ahw_core::plugin_settings;
 use ahw_core::plugins::{PluginManager, Row, Status, StoreKeys, Usage};
 use ahw_core::retention::Remover;
@@ -368,6 +369,7 @@ fn InstallCard(info: PluginInfo, on_answer: EventHandler<bool>) -> Element {
     let kind = |of: &str| match of {
         "block" => t("plugins.blocks"),
         "tool" => t("plugins.tools"),
+        "listen" => t("plugins.listen"),
         _ => t("plugins.tabs"),
     };
     rsx! {
@@ -390,6 +392,9 @@ fn InstallCard(info: PluginInfo, on_answer: EventHandler<bool>) -> Element {
                         li { key: "{i}", class: "break-all",
                             span { class: "text-[var(--text-muted)]", "{kind(c.of)} {c.name}: " }
                             code { class: "font-mono", {c.line.as_str()} }
+                            if c.of == "listen" {
+                                span { class: "text-[var(--text-muted)]", "data-role": "plugin-install-listen", " {t(\"plugins.listen_note\")}" }
+                            }
                         }
                     }
                 }
@@ -536,7 +541,8 @@ pub fn settings_pages(manager: &PluginManager) -> Vec<(String, String)> {
     let with = manager
         .infos()
         .into_iter()
-        .filter(|i| !i.settings.is_empty());
+        // A listening plugin has a page even with no setting of its own: its ceiling (G7).
+        .filter(|i| !i.settings.is_empty() || i.listen.is_some());
     with.map(|i| (i.id, i.title)).collect()
 }
 
@@ -568,7 +574,35 @@ pub fn PluginSettingsPage(id: String) -> Element {
         })
         .map(|d| d.key.clone())
         .collect();
+    let dir = m.plugin_dir(&id);
+    let running: Vec<String> = (ctx.service::<PluginLimits>("plugin.limits").into_iter())
+        .flat_map(|l| l.listening(&id))
+        .map(|wf| {
+            wf.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    let ceiling = plugin_settings::ceiling(&dir);
+    let listens = info.listen.is_some();
     rsx! {
+        if listens {
+            PluginListenView {
+                running,
+                ceiling,
+                on_ceiling: move |text: String| {
+                    let saved = match text.trim().parse::<usize>() {
+                        Ok(n) if n >= 1 => plugin_settings::set_ceiling(&dir, n),
+                        _ => Err(t("plugins.ceiling_bad").to_owned()),
+                    };
+                    error.set(saved.err());
+                    if let Some(r) = rev {
+                        r.bump();
+                    }
+                },
+            }
+        }
         PluginSettingsView {
             decls: info.settings.clone(),
             values,
@@ -589,6 +623,42 @@ pub fn PluginSettingsPage(id: String) -> Element {
                     r.bump();
                 }
             },
+        }
+    }
+}
+
+/// What the page of a listening plugin says about its listener (G7 items 25, 32): whether it
+/// runs and for which workflows, and the box of the plugin's ceiling.
+#[component]
+pub fn PluginListenView(
+    /// The workflows whose engine runs the listener now.
+    running: Vec<String>,
+    ceiling: usize,
+    on_ceiling: EventHandler<String>,
+) -> Element {
+    rsx! {
+        section { class: "mb-5 space-y-2", "data-role": "plugin-listen",
+            p { "data-role": "plugin-listen-state",
+                "{t(\"plugins.listen_line\")} "
+                if running.is_empty() {
+                    {t("plugins.listen_idle")}
+                } else {
+                    "{t(\"plugins.listen_running\")} {running.join(\", \")}"
+                }
+            }
+            label { class: "block",
+                {t("plugins.ceiling")}
+                input {
+                    class: "mt-1 block w-32 rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1.5",
+                    r#type: "number",
+                    min: "1",
+                    step: "1",
+                    value: "{ceiling}",
+                    "data-role": "plugin-ceiling",
+                    onchange: move |e| on_ceiling.call(e.value()),
+                }
+            }
+            p { class: "text-[var(--text-muted)]", {t("plugins.ceiling_help")} }
         }
     }
 }
@@ -1233,5 +1303,164 @@ command = ["python", "run.py", "--tab"]
                 dom.in_scope(ScopeId::APP, || consume_context::<OpenModals>().is_open());
             assert!(!still_open, "{name}: OpenModals cleared after close");
         }
+    }
+}
+
+/// G7 L5, LN-36 and LN-37 (docs/specs/G7-tien-trinh-nghe-cua-plugin/tests.md).
+#[cfg(test)]
+mod g7_tests {
+    use super::*;
+    use ahw_core::plugin_limits;
+    use std::fs;
+
+    const G7_PLUGIN: &str = r#"
+    [listen]
+    command = ["nghe.exe", "listen"]
+    
+    [[block]]
+    kind = "ln-nguon"
+    source = true
+    outputs = [{ name = "don", type = "json" }]
+    config = { nguon = "N1", so = 5, bat = true }
+    
+    [[block]]
+    kind = "ln-cho"
+    wait = true
+    inputs = [{ name = "in", type = "json" }]
+    outputs = [{ name = "out", type = "json" }]
+    
+    [[block]]
+    kind = "ln-thuong"
+    command = ["x"]
+    inputs = [{ name = "in", type = "json" }]
+    "#;
+    const PLAIN: &str = "[[block]]\nkind = \"k_plain\"\ncommand = [\"x\"]\n";
+
+    /// Renders what `app` builds, inside a runtime.
+    fn ssr(app: impl Fn() -> Element + 'static) -> String {
+        #[derive(Clone)]
+        struct App(std::rc::Rc<dyn Fn() -> Element>);
+        impl PartialEq for App {
+            fn eq(&self, other: &Self) -> bool {
+                std::rc::Rc::ptr_eq(&self.0, &other.0)
+            }
+        }
+        #[allow(non_snake_case)]
+        fn Root(app: App) -> Element {
+            (app.0)()
+        }
+        let mut dom = VirtualDom::new_with_props(Root, App(std::rc::Rc::new(app)));
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    /// A data folder with the listening plugin `nghe` and the plain plugin `thuong` installed.
+    fn installed() -> (tempfile::TempDir, Context, Arc<PluginManager>) {
+        let data = tempfile::tempdir().unwrap();
+        let src = data.path().join("nguon");
+        for (name, toml) in [("nghe", G7_PLUGIN), ("thuong", PLAIN)] {
+            fs::create_dir_all(src.join(name)).unwrap();
+            fs::write(src.join(name).join("plugin.toml"), toml).unwrap();
+        }
+        let ctx = Context::new();
+        let manager = Arc::new(PluginManager::new(ctx.clone(), data.path()));
+        manager.install_dir(&src.join("nghe")).unwrap();
+        manager.install_dir(&src.join("thuong")).unwrap();
+        (data, ctx, manager)
+    }
+
+    fn page(ctx: &Context, manager: &Arc<PluginManager>, id: &'static str) -> String {
+        let (ctx, manager) = (ctx.clone(), manager.clone());
+        ssr(move || {
+            use_context_provider(|| ctx.clone());
+            use_context_provider(|| manager.clone());
+            rsx! { PluginSettingsPage { id } }
+        })
+    }
+
+    #[test]
+    fn ln_36_the_page_of_a_listening_plugin_has_the_listener_line_and_the_ceiling_box() {
+        let (_data, ctx, manager) = installed();
+        let limits = plugin_limits::provide(&ctx);
+        let h = page(&ctx, &manager, "nghe");
+        let state = &h[h
+            .find("data-role=\"plugin-listen-state\"")
+            .expect("the listener line")..];
+        assert!(
+            state.contains(t("plugins.listen_line")) && state.contains(t("plugins.listen_idle")),
+            "{state}"
+        );
+        let at = h
+            .find("data-role=\"plugin-ceiling\"")
+            .expect("the ceiling box");
+        let input = &h[h[..at].rfind("<input").unwrap()..];
+        let input = &input[..input.find('>').unwrap()];
+        assert!(
+            input.contains("type=\"number\"") && input.contains("value=\"3\""),
+            "{input}"
+        );
+        assert!(h.contains("Số job chạy cùng lúc tối đa"));
+
+        // Saved under the reserved key, and shown again.
+        let dir = manager.plugin_dir("nghe");
+        plugin_settings::set_ceiling(&dir, 5).unwrap();
+        let saved: Value =
+            serde_json::from_str(&fs::read_to_string(dir.join(plugin_settings::FILE)).unwrap())
+                .unwrap();
+        assert_eq!(saved["ahw.max_in_flight"], 5);
+        assert!(page(&ctx, &manager, "nghe").contains("value=\"5\""));
+
+        // The workflows whose engine runs the listener now.
+        let service = ctx
+            .service::<plugin_limits::PluginLimits>("plugin.limits")
+            .unwrap();
+        service.set_listening(
+            std::path::Path::new("C:/du-lieu/workflows/don-hang"),
+            "nghe",
+            true,
+        );
+        let h = page(&ctx, &manager, "nghe");
+        assert!(
+            h.contains(t("plugins.listen_running")) && h.contains("don-hang"),
+            "{h}"
+        );
+        assert!(!h.contains(t("plugins.listen_idle")));
+        drop(limits);
+    }
+
+    #[test]
+    fn ln_36_a_plugin_without_listen_has_neither() {
+        let (_data, ctx, manager) = installed();
+        let h = page(&ctx, &manager, "thuong");
+        assert!(
+            !h.contains("plugin-listen") && !h.contains("plugin-ceiling"),
+            "{h}"
+        );
+        let pages: Vec<String> = settings_pages(&manager).into_iter().map(|p| p.0).collect();
+        assert_eq!(
+            pages,
+            ["nghe"],
+            "a listening plugin has a page even with no setting"
+        );
+    }
+
+    #[test]
+    fn ln_37_the_install_card_names_the_listen_command_as_kept_running() {
+        let (_data, _ctx, manager) = installed();
+        let info = manager.info("nghe").unwrap();
+        let h = ssr(move || rsx! { InstallCard { info: info.clone(), on_answer: |_| {} } });
+        let list = &h[h.find("data-role=\"plugin-install-commands\"").unwrap()..];
+        let at = list.find("nghe.exe listen").expect("the listen command");
+        let item = &list[list[..at].rfind("<li").unwrap()..];
+        let item = &item[..item.find("</li>").unwrap()];
+        assert!(
+            item.contains(t("plugins.listen")) && item.contains(t("plugins.listen_note")),
+            "{item}"
+        );
+        assert_eq!(
+            h.matches(t("plugins.listen_note")).count(),
+            1,
+            "only the listener is kept running"
+        );
     }
 }

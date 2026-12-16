@@ -323,6 +323,10 @@ fn Status(dir: PathBuf, id: String) -> Element {
             }
         }
     };
+    // Read on every render: any engine event draws this again (`rev` below).
+    let parked: Vec<_> = (ahw_core::engine::parked_in(&dir).into_iter())
+        .filter(|p| p.block == id)
+        .collect();
     let (state_key, chip) = match &state {
         BlockState::Running => ("status.running", "font-semibold text-[var(--ok)]"),
         BlockState::PausedError { .. } => {
@@ -381,6 +385,20 @@ fn Status(dir: PathBuf, id: String) -> Element {
                         "data-role": "status-resume",
                         onclick: resume,
                         {t("status.resume")}
+                    }
+                }
+            }
+            if !parked.is_empty() {
+                // Jobs the plugin holds: nobody approves them here, so there are no buttons.
+                section { class: "flex flex-col gap-1", "data-role": "status-parked",
+                    h3 { class: head, {t("status.parked_title")} }
+                    ul {
+                        for p in parked.iter() {
+                            li { key: "{p.job}", "data-role": "status-parked-job",
+                                "{crate::run::waiting_text(&p.reason, &id)} "
+                                span { class: "font-mono text-xs text-[var(--text-muted)]", {p.job.as_str()} }
+                            }
+                        }
                     }
                 }
             }
@@ -976,5 +994,104 @@ mod tests {
         assert!(tones[2].contains("--err"));
         assert!(line(&event_text(&kinds[2])).contains("--err"));
         assert!(line(&event_text(&kinds[3])).contains("--ok"));
+    }
+}
+
+/// G7 L5, LN-34 and LN-35 (docs/specs/G7-tien-trinh-nghe-cua-plugin/tests.md).
+#[cfg(test)]
+mod g7_tests {
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+
+    /// A workflow folder with one wait block `m`, never run.
+    fn flow() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        let port = |name: &str| json!([{ "name": name, "type": "json" }]);
+        let flow = json!({ "schema_version": 1, "wires": [], "blocks": [
+            { "id": "m", "kind": "ln-cho", "inputs": port("in"), "outputs": port("out") },
+        ] });
+        fs::write(tmp.path().join("workflow.json"), flow.to_string()).unwrap();
+        tmp
+    }
+
+    fn html(dir: &Path, id: &str) -> String {
+        #[component]
+        fn Page(dir: PathBuf, id: String) -> Element {
+            rsx! { StatusTab { dir, id } }
+        }
+        let props = PageProps {
+            dir: dir.to_path_buf(),
+            id: id.to_owned(),
+        };
+        let mut dom = VirtualDom::new_with_props(Page, props);
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    #[test]
+    fn ln_34_a_job_waiting_for_the_plugin_shows_waiting_with_the_reason() {
+        let tmp = flow();
+        let marks = tmp.path().join("state/parked/m");
+        fs::create_dir_all(&marks).unwrap();
+        let mark = |job: &str, reason: &str, at: u64| {
+            let json = json!({ "key": job, "reason": reason, "since_ms": at });
+            fs::write(marks.join(format!("{job}.json")), json.to_string()).unwrap();
+        };
+        mark("J1", "chờ người check trả lời", 1);
+        mark("J2", "", 2);
+        let h = html(tmp.path(), "m");
+        let section = &h[h
+            .find("data-role=\"status-parked\"")
+            .expect("the waiting section")..];
+        assert!(
+            section.contains("Đang chờ: chờ người check trả lời"),
+            "{section}"
+        );
+        assert!(section.contains("J1") && section.contains("J2"));
+        assert!(
+            section.contains("Đang chờ: m"),
+            "no reason: the name of the module"
+        );
+        // Not a job waiting for approval: no list entry and no buttons for a person.
+        assert!(ahw_core::engine::pending_in(tmp.path()).unwrap().is_empty());
+        assert!(!h.contains("approval-approve") && !h.contains("approval-reject"));
+        assert!(!h.contains(t("approval.approve")) && !h.contains(t("approval.reject")));
+        crate::a11y::assert_controls_named(&h);
+
+        assert_eq!(crate::run::waiting_text("lý do", "m"), "Đang chờ: lý do");
+        assert_eq!(
+            crate::run::waiting_text("  ", "Chờ check"),
+            "Đang chờ: Chờ check"
+        );
+    }
+
+    #[test]
+    fn ln_35_a_block_paused_by_a_dead_listener_shows_the_reason_and_resume() {
+        let tmp = flow();
+        let error = "tiến trình nghe của plugin `p` đã thoát, mã thoát 3\nstderr:\nhong roi";
+        fs::create_dir_all(tmp.path().join("state/blocks")).unwrap();
+        let state = json!({ "state": "paused_error", "error": error });
+        fs::write(tmp.path().join("state/blocks/m.json"), state.to_string()).unwrap();
+        let h = html(tmp.path(), "m");
+        let reason = &h[h.find("data-role=\"status-reason\"").expect("the reason")..];
+        assert!(
+            reason.contains("mã thoát 3") && reason.contains("hong roi"),
+            "{reason}"
+        );
+        let at = h
+            .find("data-role=\"status-resume\"")
+            .expect("the resume button");
+        assert!(
+            h[..at]
+                .rfind("<button")
+                .is_some_and(|b| !h[b..at].contains('>'))
+        );
+        crate::a11y::assert_controls_named(&h);
+
+        // What the button does: the block runs again.
+        let host = ahw_core::host::Host::open(tmp.path()).unwrap();
+        let state = crate::run::switch_block(&host, tmp.path(), "m", true).unwrap();
+        assert_eq!(state, BlockState::Running);
     }
 }

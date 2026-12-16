@@ -3,7 +3,7 @@
 //! blocks it has running; a source block lets a job out only while the sum is under the
 //! ceiling (spec item 25). An `ahw` in another process has its own (item 27).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -13,6 +13,8 @@ use crate::context::{Context, Registration};
 #[derive(Debug, Default)]
 pub struct PluginLimits {
     counts: Mutex<HashMap<(PathBuf, String), usize>>,
+    /// (plugin, workflow folder) of every listener running now, for the plugin's page.
+    listening: Mutex<BTreeSet<(String, PathBuf)>>,
 }
 
 /// Provides one [`PluginLimits`] under `plugin.limits`; keep one for the whole app.
@@ -33,6 +35,30 @@ impl PluginLimits {
     /// Records that the engine of `workflow` has `running` jobs of `plugin` now; 0 when it stops.
     pub fn report(&self, workflow: &Path, plugin: &str, running: usize) {
         self.gate().set(workflow, plugin, running);
+    }
+
+    /// Records whether the listener of `plugin` runs for the engine of `workflow`.
+    pub fn set_listening(&self, workflow: &Path, plugin: &str, on: bool) {
+        let mut all = self
+            .listening
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let key = (plugin.to_owned(), workflow.to_owned());
+        if on {
+            all.insert(key);
+        } else {
+            all.remove(&key);
+        }
+    }
+
+    /// The workflow folders the listener of `plugin` runs for now, sorted.
+    pub fn listening(&self, plugin: &str) -> Vec<PathBuf> {
+        let all = self
+            .listening
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let ours = all.iter().filter(|(p, _)| p == plugin);
+        ours.map(|(_, wf)| wf.clone()).collect()
     }
 
     /// Jobs of `plugin` running in every engine, as last reported.
