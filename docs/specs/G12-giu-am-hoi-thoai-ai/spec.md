@@ -1,6 +1,6 @@
 # G12: Giữ hội thoại AI của một đơn và giữ ấm bộ nhớ đệm trong lúc chờ check
 
-Trạng thái: **bước 1 đến 3 PO duyệt ngày 16/12/2026; bước 4 (Checklist) chờ PO duyệt.** Các điều 50 đến 57 thêm ở bước 4, điều 34 và 44 sửa ở bước 4; xem `checklist.md`.
+Trạng thái: **bước 1 đến 4 PO duyệt ngày 16/12/2026; bước 5 đến 7 đang viết.** Các điều 50 đến 57 thêm ở bước 4, điều 34 và 44 sửa ở bước 4; xem `checklist.md`.
 
 Nguồn:
 
