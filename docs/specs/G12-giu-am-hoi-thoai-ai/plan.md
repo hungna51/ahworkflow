@@ -1,6 +1,6 @@
 # G12: Giữ hội thoại AI của một đơn và giữ ấm bộ nhớ đệm, plan (bước 3)
 
-Trạng thái: **PO duyệt ngày 16/12/2026, nhận Q1 đến Q3 theo đề xuất (mục 8); Q4 (ai chạy spike) chưa chốt.** Làm theo `spec.md` (điều 1 đến 49, N1 đến N12, "Đã chốt" và "Chốt thêm"). Đọc mã tại `origin/staging` (c74350b) ngày 16/12/2026. Tài liệu nhà cung cấp đọc cùng ngày, liệt kê ở mục 7. Chưa chạy thử gì; nhận định về mã là từ đọc mã.
+Trạng thái: **PO duyệt ngày 16/12/2026, nhận Q1 đến Q3 theo đề xuất (mục 8); Q4: PO bỏ spike, dùng các mốc trong tài liệu chính thức; mức trần chỉnh được.** Làm theo `spec.md` (điều 1 đến 49, N1 đến N12, "Đã chốt" và "Chốt thêm"). Đọc mã tại `origin/staging` (c74350b) ngày 16/12/2026. Tài liệu nhà cung cấp đọc cùng ngày, liệt kê ở mục 7. Chưa chạy thử gì; nhận định về mã là từ đọc mã.
 
 ## 0. Phát hiện cần PO biết trước khi duyệt
 
@@ -89,7 +89,16 @@ Không bị ràng buộc: `ModelOptions` (mọi chỗ dựng có `..Default`), `
 
 Mỗi PR dưới 1500 dòng, một nhánh riêng từ `staging`. PR 1 làm trước; PR 2 và PR 4 làm song song được sau PR 1; PR 3 sau PR 2; PR 5 sau PR 3.
 
-## 5. Spike (đo thật trước khi chốt, cần khóa API thật của PO, chi phí ước dưới 1 USD)
+## 5. Spike: PO bỏ ngày 16/12/2026
+
+PO quyết định không đo trước; dùng các mốc trong tài liệu chính thức. Hệ quả và cách chặn rủi ro:
+
+- Chu kỳ ping: 50 phút cho đệm 1 giờ (Anthropic, CLI), 25 phút cho OpenAI GPT-5.6 trở lên.
+- Ping CLI bật theo K14 mà không chờ S2. Lưới an toàn có sẵn ở điều 34: một ping báo token đọc đệm bằng 0 thì lần giữ ấm dừng, nên nếu cách ping CLI không làm mới được đệm thì nó tự dừng sau đúng một ping và nhật ký ghi lý do.
+- Nếu  bị từ chối (S1), ping Anthropic lùi về ; lỗi hai lần liền thì lần giữ ấm dừng (điều 34).
+- Mức trần: trần hòa vốn tự tính và trần tuyệt đối (mặc định 0,5 USD) đều chỉnh được ở module; đặt trần tuyệt đối bằng 0 thì tắt ping.
+
+Các mục dưới đây giữ lại để ghi những gì chưa được đo:
 
 - **S1. Anthropic:** với `anthropic-version` ứng dụng đang gửi (`2026-10-21`) và yêu cầu có `tools`: `max_tokens: 0` có được nhận không; một ping đọc đệm 1 giờ có kéo hạn thêm 1 giờ không; bật Giữ ấm sau lượt đầu (đệm đang 5 phút) có phải trả một lần ghi 1 giờ mới không (tài liệu nói có, mục 7 A7). Chốt K12 và quyết định 4.
 - **S2. Claude Code CLI:** `--resume` theo mã phiên có cần cùng thư mục làm việc không (mỗi job có thư mục riêng); ping bằng `--fork-session --no-session-persistence` có làm lượt `--resume` kế tiếp đọc đệm không; `usage` trong JSON là của lượt hay cả phiên; CLI giữ tệp phiên bao lâu. Chốt K14.
@@ -123,7 +132,7 @@ Mỗi PR dưới 1500 dòng, một nhánh riêng từ `staging`. PR 1 làm trư�
 - **Q3. Làm bằng module dựng sẵn mới** (K17) thay vì khai báo trong `plugin.toml`. Đề xuất: đồng ý.
 - **Q4. Chạy spike S1 đến S3 bằng khóa API của PO**, chi phí ước dưới 1 USD. Ai chạy: PO, hay AI chạy với khóa PO đặt sẵn trong máy.
 
-**PO trả lời ngày 16/12/2026:** Q1 đồng ý (trần hòa vốn tự tính, giữ 0,5 USD làm trần tuyệt đối); Q2 xóa hội thoại; Q3 đồng ý (module dựng sẵn "Kết thúc hội thoại"). Q4 chưa chốt.
+**PO trả lời ngày 16/12/2026:** Q1 đồng ý (trần hòa vốn tự tính, giữ 0,5 USD làm trần tuyệt đối); Q2 xóa hội thoại; Q3 đồng ý (module dựng sẵn "Kết thúc hội thoại"). Q4: **không đo**, dùng luôn các mốc trong tài liệu chính thức (mục 7); người dùng sửa được mức trần.
 
 ## 9. Lệch với spec
 
