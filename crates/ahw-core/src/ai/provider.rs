@@ -179,6 +179,15 @@ pub trait Provider: Send + Sync {
     /// Asks the provider to cache the start of the prompt up to `kept` messages (G12 item 24);
     /// `None` asks for nothing. A provider that caches by itself ignores it.
     fn cache(&self, _ttl: Option<CacheTtl>, _kept: usize) {}
+
+    /// A call that only keeps the cache warm (G12 item 32): the request as it is, with the
+    /// shortest answer the provider allows, and no thinking. `one_token` asks for one token where
+    /// zero was refused. Gives the cache numbers and the output tokens.
+    fn ping(&self, _req: &Request, _one_token: bool) -> Result<(CacheUsage, u64), ProviderError> {
+        Err(ProviderError::Invalid(
+            "model này không nhận ping giữ ấm".into(),
+        ))
+    }
 }
 
 /// The `openai` kind. No `Debug`: it holds the key.
@@ -273,6 +282,27 @@ impl OpenAi {
 }
 
 impl Provider for OpenAi {
+    fn ping(&self, req: &Request, _one_token: bool) -> Result<(CacheUsage, u64), ProviderError> {
+        let mut body = self.body(req);
+        if let Some(map) = body.as_object_mut() {
+            map.remove("max_tokens");
+            map.remove("reasoning_effort");
+            map.insert("max_completion_tokens".to_owned(), json!(1));
+        }
+        let auth = self.key.as_ref().map(|k| format!("Bearer {k}"));
+        let headers: Vec<(&str, &str)> =
+            auth.iter().map(|a| ("authorization", a.as_str())).collect();
+        let key = self.key.as_deref().unwrap_or_default();
+        let policy = RetryPolicy::Default;
+        send_with_policy(&self.url, &headers, &body, req.timeout, policy)
+            .map(|text| {
+                let out = serde_json::from_str::<Value>(&text)
+                    .map_or(0, |v| v["usage"]["completion_tokens"].as_u64().unwrap_or(0));
+                (openai_cache(&text), out)
+            })
+            .map_err(|e| e.redact(key))
+    }
+
     fn complete(&self, req: &Request) -> Result<Response, ProviderError> {
         self.complete_detailed(req).map(|(reply, _)| reply)
     }
@@ -385,6 +415,10 @@ impl Anthropic {
             .unwrap_or(ANTHROPIC_MAX_TOKENS);
         let mut body =
             json!({ "model": self.model_id, "max_tokens": max_tokens, "messages": messages });
+        // Thinking needs room: the budget is below `max_tokens` (G12 item 57 is why it matters).
+        if self.options.reasoning_enabled && max_tokens > 1024 {
+            body["thinking"] = json!({ "type": "enabled", "budget_tokens": 1024 });
+        }
         if !req.system.is_empty() {
             body["system"] = match &control {
                 Some(c) => json!([{ "type": "text", "text": req.system, "cache_control": c }]),
@@ -405,6 +439,24 @@ impl Anthropic {
 impl Provider for Anthropic {
     fn complete(&self, req: &Request) -> Result<Response, ProviderError> {
         self.complete_detailed(req).map(|(reply, _)| reply)
+    }
+
+    fn ping(&self, req: &Request, one_token: bool) -> Result<(CacheUsage, u64), ProviderError> {
+        let mut body = self.body(req);
+        body["max_tokens"] = json!(u64::from(one_token));
+        if let Some(map) = body.as_object_mut() {
+            for k in ["thinking", "stream", "tool_choice"] {
+                map.remove(k);
+            }
+        }
+        let headers = [
+            ("x-api-key", self.key.as_str()),
+            ("anthropic-version", ANTHROPIC_VERSION),
+        ];
+        let policy = RetryPolicy::Default;
+        send_with_policy(&self.url, &headers, &body, req.timeout, policy)
+            .map(|text| (anthropic_cache(&text), anthropic_output(&text)))
+            .map_err(|e| e.redact(&self.key))
     }
 
     fn cache(&self, ttl: Option<CacheTtl>, kept: usize) {
@@ -1140,6 +1192,12 @@ fn openai_cache(text: &str) -> CacheUsage {
         write_1h: 0,
         read,
     }
+}
+
+/// `usage.output_tokens` of an `anthropic` answer.
+fn anthropic_output(text: &str) -> u64 {
+    let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+    v["usage"]["output_tokens"].as_u64().unwrap_or(0)
 }
 
 /// The cache numbers of an `anthropic` answer.

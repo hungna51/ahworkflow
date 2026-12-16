@@ -428,3 +428,99 @@ impl Kr {
             .unwrap();
     }
 }
+
+// ---- G12 B3: keeping the cache warm -------------------------------------------------------
+
+use ahw_core::ai::keepwarm::Keepwarm;
+
+/// The turn J1 ends with a one hour cache write of 100 000 tokens.
+pub fn j1_step() -> Value {
+    json!({ "text": "xong", "tokens_in": 0, "tokens_out": 0,
+            "cache_write": 100_000, "cache_write_1h": 100_000 })
+}
+
+/// What a ping gets: the whole prefix read from the cache, 0.03 USD at the convention prices.
+pub fn read_step() -> Value {
+    json!({ "text": "p", "tokens_in": 0, "tokens_out": 0, "cache_read": 100_000 })
+}
+
+/// A rig whose `ai1` keeps and keeps warm; `steps` follow J1's (the last repeats).
+pub fn warm_rig(steps: Vec<Value>, over: Value) -> Kr {
+    let mut cfg = json!({ "tools": null, "keepwarm": true });
+    cfg.as_object_mut()
+        .unwrap()
+        .extend(over.as_object().unwrap().clone());
+    let mut all = vec![j1_step()];
+    all.extend(steps);
+    let kr = Kr::new(
+        ModelKind::Anthropic,
+        json!({ "steps": all }),
+        &[("ai1", cfg)],
+    );
+    kr.convention_prices();
+    kr
+}
+
+impl Kr {
+    /// A new `Keepwarm` over this workflow, as the app builds one (it reads the disk).
+    pub fn kw(&self) -> Keepwarm {
+        let wf = self.wf();
+        Keepwarm::new(&self.ctx, move || vec![wf.clone()])
+    }
+
+    /// `tick` at `minutes` after the start of the fake clock (plus `extra_ms`).
+    pub fn tick(&self, kw: &Keepwarm, minutes: u64, extra_ms: i64) {
+        let at = (T0 + minutes * MIN) as i64 + extra_ms;
+        self.clock.set(at as u64);
+        kw.tick(at as u64);
+    }
+
+    /// The lines of `state/conversations/<block>/keepwarm.jsonl`.
+    pub fn jsonl(&self, block: &str) -> Vec<Value> {
+        let path = keep::module_dir(&self.wf(), block).join("keepwarm.jsonl");
+        let text = fs::read_to_string(path).unwrap_or_default();
+        text.lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    /// The `event` and `reason` of each start and stop line.
+    pub fn events_of(&self, block: &str) -> Vec<(String, String)> {
+        let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_owned();
+        let lines = self.jsonl(block);
+        let lines = lines.iter().filter(|l| l["event"].is_string());
+        lines
+            .map(|l| (text(l, "event"), text(l, "reason")))
+            .collect()
+    }
+
+    pub fn pings(&self, block: &str) -> Vec<Value> {
+        self.jsonl(block)
+            .into_iter()
+            .filter(|l| l["event"].is_null())
+            .collect()
+    }
+
+    /// The `keepwarm.reason` in the conversation file of key `D-1`.
+    pub fn warm_reason(&self, block: &str) -> String {
+        let conv = self.conv(block, "D-1").unwrap();
+        conv["keepwarm"]["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// Sets the model `m1` to take `n` calls at a time.
+    pub fn set_parallel(&self, n: u32) {
+        use ahw_core::command::update_model;
+        let models = Models::open(self.data().join("models.json"));
+        let mut def = models.list().unwrap().remove(0);
+        def.max_parallel = n;
+        update_model(&models, def).unwrap();
+    }
+}
+
+/// `state/conversations/<block>` of the rig.
+pub fn keep_dir(kr: &Kr, block: &str) -> PathBuf {
+    keep::module_dir(&kr.wf(), block)
+}

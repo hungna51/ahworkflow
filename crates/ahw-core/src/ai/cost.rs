@@ -34,6 +34,8 @@ pub struct Cost {
 pub struct Report {
     pub by_model: BTreeMap<String, Cost>,
     pub by_block: BTreeMap<String, Cost>,
+    /// What the pings that keep a cache warm cost (G12 item 38); also in `total`.
+    pub keepwarm: Cost,
     pub total: Cost,
 }
 
@@ -116,6 +118,16 @@ pub fn cost_report(workflow_dir: &Path, since_ms: u64) -> io::Result<Report> {
             line.cache_read += cache_read;
             line.cache_write += cache_write;
             line.usd += usd;
+        }
+    }
+    // The pings are a line of their own: not a call of a job, not a block's money.
+    for line in super::keepwarm::read_logs(workflow_dir) {
+        let (Some(ts), Some(usd)) = (line["ts"].as_u64(), line["usd"].as_f64()) else {
+            continue;
+        };
+        if ts >= since_ms {
+            report.keepwarm.usd += usd;
+            report.total.usd += usd;
         }
     }
     Ok(report)

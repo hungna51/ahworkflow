@@ -174,6 +174,9 @@ pub struct Conversation {
     /// What the last turn paid to write a cold cache again, USD (G12 item 47).
     #[serde(default)]
     pub cold_write_usd: f64,
+    /// The warm-keeping of this conversation (G12 K2); set when a turn is saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keepwarm: Option<crate::ai::keepwarm::Warm>,
 }
 
 impl Conversation {
@@ -220,6 +223,7 @@ pub fn conversation_path(wf_dir: &Path, block: &str, key: &str) -> PathBuf {
     module_dir(wf_dir, block).join(file_name(key))
 }
 
+#[allow(clippy::large_enum_variant)]
 pub enum Loaded {
     Missing,
     Found(Conversation),
@@ -292,6 +296,7 @@ pub fn expired(updated_ms: u64, hours: u64, now_ms: u64) -> bool {
 }
 
 /// How the next job meets a kept conversation.
+#[allow(clippy::large_enum_variant)]
 pub enum Start {
     Resume(Conversation),
     Fresh(&'static str),
@@ -385,8 +390,13 @@ pub fn sweep(wf_dir: &Path, now_ms: u64) {
 
 /// Removes the conversation of (`block`, `key`), as a person asks (item 46, 53). Whether there
 /// was one.
-pub fn delete(wf_dir: &Path, block: &str, key: &str) -> io::Result<bool> {
+pub fn delete(wf_dir: &Path, block: &str, key: &str, now_ms: u64) -> io::Result<bool> {
     let path = conversation_path(wf_dir, block, key);
+    if let Loaded::Found(c) = load(&path)
+        && c.keepwarm.as_ref().is_some_and(|w| w.state == "on")
+    {
+        crate::ai::keepwarm::log_stop(wf_dir, block, key, "deleted", now_ms);
+    }
     if !path.exists() {
         return Ok(false);
     }

@@ -61,6 +61,21 @@ impl Limits {
         }
     }
 
+    /// A slot on `model` if one is free now; never waits (G12 item 33: a ping takes only a free
+    /// place, so it never keeps a job back).
+    pub fn try_acquire(&self, model: &str, max_parallel: u32) -> Option<Permit<'_>> {
+        let mut counts = self.lock();
+        let n = counts.entry(model.to_owned()).or_default();
+        if *n >= max_parallel.max(1) {
+            return None;
+        }
+        *n += 1;
+        Some(Permit {
+            limits: self,
+            model: model.to_owned(),
+        })
+    }
+
     /// Calls to `model` holding a slot now.
     pub fn in_flight(&self, model: &str) -> u32 {
         self.lock().get(model).copied().unwrap_or(0)

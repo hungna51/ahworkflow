@@ -151,6 +151,10 @@ fn desktop_config() -> Config {
     }
 }
 
+/// Set when the app quits: the thread that keeps caches warm writes its last lines and ends
+/// (G12 item 36).
+static KEEPWARM_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn main() {
     let port_file = data_dir().join("instance.port");
     if instance::ask_running(&port_file) {
@@ -170,6 +174,7 @@ fn main() {
         // shortcut: printed only, until the notification bell (V33) can show it.
         eprintln!("settings.json: {e}");
     }
+    let settings = Arc::new(settings);
     let ctx = Context::new();
     // Kept alive for the whole run: dropping a registration unregisters its block type.
     let _builtins = registry::register_builtins(&ctx).expect("built-in kinds are unique");
@@ -186,6 +191,26 @@ fn main() {
     // Every command of this window, and the assistant's later, is written here.
     let _actions =
         ahw_core::actions::provide(&ctx, ahw_core::actions::ActionLog::open(&data_dir()));
+    // The pings that keep the cache of a kept conversation warm (G12 K11): this app only.
+    let warm_settings = settings.clone();
+    let keepwarm = Arc::new(
+        ahw_core::ai::keepwarm::Keepwarm::new(&ctx, || {
+            let entries = catalog::list(&workflows_dir()).unwrap_or_default();
+            entries.into_iter().map(|e| e.dir).collect()
+        })
+        .with_max_from(move || warm_settings.get().keepwarm_max as usize),
+    );
+    let _keepwarm = ctx.provide("ai.keepwarm", Arc::clone(&keepwarm));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&stop);
+    let watcher = ahw_core::ai::keepwarm::spawn(keepwarm, &ctx, Arc::clone(&stop));
+    std::thread::spawn(move || {
+        while !KEEPWARM_STOP.load(std::sync::atomic::Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = watcher.join();
+    });
     // Holds every plugin's registrations: it lives in the app context for the whole run.
     let plugins = Arc::new(PluginManager::new(ctx.clone(), &data_dir()));
     let plugin_errors = plugins
@@ -198,7 +223,7 @@ fn main() {
         .collect();
     dioxus::LaunchBuilder::desktop()
         .with_cfg(desktop_config())
-        .with_context(Arc::new(settings))
+        .with_context(settings)
         .with_context(ctx)
         .with_context(plugins)
         .with_context(palette::PluginErrors(plugin_errors))
@@ -252,6 +277,7 @@ fn app() -> Element {
             if closing() {
                 return;
             }
+            KEEPWARM_STOP.store(true, std::sync::atomic::Ordering::Relaxed);
             if let Some(at) = window::current(&main_window) {
                 remember(&store, |s| s.window = Some(at));
             }

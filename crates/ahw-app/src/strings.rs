@@ -166,6 +166,12 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("cost.col_out", "Token xuất"),
     ("cost.col_cache_read", "Đọc đệm"),
     ("cost.col_cache_write", "Ghi đệm"),
+    ("cost.keepwarm", "Giữ ấm"),
+    ("settings.keepwarm_max", "Số hội thoại giữ ấm cùng lúc"),
+    (
+        "settings.keepwarm_max_bad",
+        "Nhập một số nguyên từ 1 trở lên.",
+    ),
     ("cost.col_usd", "Chi phí (USD)"),
     ("cost.total", "Tổng"),
     ("cost.empty", "Chưa có lần chạy nào trong khoảng này"),

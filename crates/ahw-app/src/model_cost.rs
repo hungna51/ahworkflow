@@ -101,6 +101,8 @@ pub struct CostView {
     pub by_model: Vec<CostRow>,
     pub by_block: Vec<CostRow>,
     pub total: Cost,
+    /// What keeping caches warm cost in the range (G12 item 38).
+    pub keepwarm_usd: f64,
     pub jobs_per_month: u64,
     pub estimate: Vec<EstimateRow>,
     pub estimate_total: f64,
@@ -301,6 +303,7 @@ impl CostController {
         view.by_model = rows(&report.by_model, &model_name);
         view.by_block = rows(&report.by_block, &block_title);
         view.total = report.total;
+        view.keepwarm_usd = report.keepwarm.usd;
 
         let est = estimate(
             &self.dir,
@@ -458,6 +461,12 @@ pub fn CostTab(view: CostView, on_action: EventHandler<Action>) -> Element {
                 } else {
                     CostTable { title: t("cost.by_model"), first: t("cost.col_model"), rows: view.by_model.clone(), total: view.total }
                     CostTable { title: t("cost.by_block"), first: t("cost.col_block"), rows: view.by_block.clone(), total: view.total }
+                }
+                if view.keepwarm_usd > 0.0 {
+                    p { class: "mt-2 text-xs", "data-role": "cost-keepwarm",
+                        span { class: "font-semibold", {t("cost.keepwarm")} }
+                        " {usd(view.keepwarm_usd)}"
+                    }
                 }
             }
             section { class: SECTION, "aria-labelledby": "cost-estimate-title", "data-role": "cost-estimate",
@@ -1023,6 +1032,10 @@ mod tests {
 #[cfg(test)]
 mod g12_tests {
     use super::*;
+    use ahw_core::ai::models::{ModelEdit, Models};
+    use ahw_core::events::{Event, EventKind};
+    use serde_json::json;
+    use std::fs;
 
     /// KH-36: the cost tab shows the cache tokens read and written. The total 0.01305 USD is
     /// shown to four places, as every sum of the tab always was.
@@ -1049,5 +1062,74 @@ mod g12_tests {
         for text in ["Đọc đệm", "Ghi đệm", ">500<", ">2000<", "$0.0131"] {
             assert!(h.contains(text), "{text} in {h}");
         }
+    }
+
+    /// KH-60: the pings of a warm-keeping are a line of their own in the cost tab.
+    #[test]
+    fn kh60_the_cost_tab_has_a_line_for_keeping_warm() {
+        let root = tempfile::tempdir().unwrap();
+        let wf = root.path().join("wf");
+        fs::create_dir_all(&wf).unwrap();
+        let doc = json!({ "schema_version": 1, "blocks": [
+            { "id": "ai1", "kind": "ai", "config": { "model": "m1" } }], "wires": [] });
+        fs::write(wf.join("workflow.json"), doc.to_string()).unwrap();
+        let models = Models::open(root.path().join("models.json"));
+        let mut def = ahw_core::ai::models::blank();
+        (def.id, def.name, def.model_id) = ("m1".into(), "M1".into(), "m1-x".into());
+        models.apply(ModelEdit::Insert { index: 0, def }).unwrap();
+        let at = now_ms();
+        let call = EventKind::AiCall {
+            model: "m1".into(),
+            tokens_in: 100,
+            tokens_out: 10,
+            price_in: 2.0,
+            price_out: 10.0,
+            duration_ms: 1,
+        };
+        let event = Event {
+            time_ms: at,
+            job: "j1".into(),
+            block: "ai1".into(),
+            kind: call,
+        };
+        ahw_core::events::append(&wf, &event).unwrap();
+        let dir = wf.join("state/conversations/ai1");
+        fs::create_dir_all(&dir).unwrap();
+        let ping = json!({ "ts": at, "module": "ai1", "key": "D-1", "usd": 0.03, "result": "hit" });
+        fs::write(
+            dir.join("keepwarm.jsonl"),
+            format!(
+                "{ping}
+{ping}
+{ping}
+"
+            ),
+        )
+        .unwrap();
+        let c = CostController::new(wf, models, Context::new());
+        assert!(
+            (c.view.keepwarm_usd - 0.09).abs() < 1e-9,
+            "{}",
+            c.view.keepwarm_usd
+        );
+        let mut dom = VirtualDom::new_with_props(
+            Frame,
+            FrameProps {
+                view: c.view.clone(),
+            },
+        );
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert!(
+            h.contains("data-role=\"cost-keepwarm\"")
+                && h.contains("Giữ ấm")
+                && h.contains("$0.0900"),
+            "{h}"
+        );
+    }
+
+    #[component]
+    fn Frame(view: CostView) -> Element {
+        rsx! { CostTab { view, on_action: |_| {} } }
     }
 }

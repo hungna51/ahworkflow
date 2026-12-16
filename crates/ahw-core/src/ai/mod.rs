@@ -5,6 +5,7 @@
 pub mod cost;
 pub mod keep;
 pub mod keep_compact;
+pub mod keepwarm;
 pub mod limits;
 pub mod models;
 pub mod provider;
@@ -67,6 +68,8 @@ struct Config {
     keep_key: String,
     keep_hours: u64,
     keepwarm: bool,
+    keepwarm_cap_usd: f64,
+    keepwarm_breakeven: bool,
 }
 
 impl Config {
@@ -98,6 +101,14 @@ impl Config {
                 .get("keepwarm")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            keepwarm_cap_usd: config
+                .get("keepwarm_cap_usd")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.5),
+            keepwarm_breakeven: config
+                .get("keepwarm_breakeven")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
         })
     }
 }
@@ -253,7 +264,7 @@ impl Agent<'_> {
             if reply.tool_calls.is_empty() {
                 self.emit(EventKind::AiFinal { steps: step })?;
                 if let Some(k) = &keeping {
-                    self.save(cfg, k, &messages[kept..], &reply.text, cold)?;
+                    self.save(cfg, k, &messages[kept..], &reply.text, cold, usage)?;
                 }
                 return Ok(reply.text);
             }
@@ -325,14 +336,21 @@ impl Agent<'_> {
         let tools = keep::tools_hash(&cfg.tools);
         let now = keep::clock(self.ctx).now_ms();
         let job = self.input.job;
-        let start = keep::decide(
-            keep::load(&path),
-            now,
-            cfg.keep_hours,
-            &self.def.id,
-            &tools,
-            job,
-        );
+        let loaded = keep::load(&path);
+        // A new turn ends the warm-keeping of the conversation (item 34).
+        if let keep::Loaded::Found(c) = &loaded
+            && c.keepwarm.as_ref().is_some_and(|w| w.state == "on")
+        {
+            keepwarm::log_stop(&self.dir, &self.block, &key, "new_turn", now);
+            let mut stopped = c.clone();
+            if let Some(w) = stopped.keepwarm.as_mut() {
+                w.state = "off".to_owned();
+                w.reason = "new_turn".to_owned();
+            }
+            let bytes = serde_json::to_vec(&stopped).map_err(|e| e.to_string())?;
+            keep::write(&path, &bytes).map_err(|e| e.to_string())?;
+        }
+        let start = keep::decide(loaded, now, cfg.keep_hours, &self.def.id, &tools, job);
         let (base, action, reason, turns) = match start {
             Start::Fresh(reason) => {
                 if reason == "unreadable" {
@@ -416,6 +434,7 @@ impl Agent<'_> {
         turn: &[Message],
         answer: &str,
         cold: f64,
+        usage: CacheUsage,
     ) -> Result<(), String> {
         let mut turns = keeping.base.clone();
         turns.extend(turn.iter().map(SavedMessage::from_message));
@@ -432,6 +451,7 @@ impl Agent<'_> {
             last_job: self.input.job.to_owned(),
             turns,
             cold_write_usd: cold,
+            keepwarm: self.warm_after(cfg, usage),
         };
         let path = self.keep_path(&keeping.key);
         let mut bytes = self.encode(&conv)?;
@@ -457,6 +477,25 @@ impl Agent<'_> {
         keep::write(&path, &bytes).map_err(|e| format!("không lưu được hội thoại: {e}"))
     }
 
+    /// The warm-keeping the turn just saved starts, if the module asks for it (item 31).
+    fn warm_after(&self, cfg: &Config, usage: CacheUsage) -> Option<keepwarm::Warm> {
+        if !cfg.keepwarm {
+            return None;
+        }
+        let models = self.ctx.service::<Models>("ai.models");
+        let options = models
+            .and_then(|m| m.load_options().remove(&self.def.id))
+            .unwrap_or_default();
+        Some(keepwarm::after_turn(&keepwarm::Plan {
+            def: &self.def,
+            options: &options,
+            cap_usd: cfg.keepwarm_cap_usd,
+            breakeven: cfg.keepwarm_breakeven,
+            usage,
+            now_ms: keep::clock(self.ctx).now_ms(),
+        }))
+    }
+
     /// The conversation as the json that goes to disk, with every secret masked (item 22).
     fn encode(&self, conv: &Conversation) -> Result<Vec<u8>, String> {
         let value = serde_json::to_value(conv).map_err(|e| e.to_string())?;
@@ -476,30 +515,11 @@ impl Agent<'_> {
 
     /// The skills joined in the order given; a skill needs the `ai.skills` folder.
     fn system(&self, skills: &[String]) -> Result<String, String> {
-        if skills.is_empty() {
-            return Ok(String::new());
-        }
-        let dir =
-            (self.ctx.service::<skill::SkillsDir>("ai.skills")).ok_or("chưa có thư mục skill")?;
-        skill::system_prompt(&dir.0, skills)
+        system_prompt_of(self.ctx, skills)
     }
 
     fn tool_specs(&self, names: &[String]) -> Result<Vec<ToolSpec>, String> {
-        names
-            .iter()
-            .map(|name| {
-                let def = tool::get(self.ctx, name).ok_or(format!("không có công cụ `{name}`"))?;
-                let schema = match &def.input_schema {
-                    Value::Null => json!({ "type": "object" }),
-                    schema => schema.clone(),
-                };
-                Ok(ToolSpec {
-                    name: def.name.clone(),
-                    description: def.description.clone(),
-                    input_schema: schema,
-                })
-            })
-            .collect()
+        tool_specs_of(self.ctx, names)
     }
 
     /// Refuses a call once the last answer's input filled the window (spec B10).
@@ -642,4 +662,32 @@ fn cut(text: &str) -> String {
         .find(|&n| text.is_char_boundary(n))
         .unwrap_or(0);
     format!("{}...", &text[..end])
+}
+
+/// The skills joined in the order given; a skill needs the `ai.skills` folder.
+pub(crate) fn system_prompt_of(ctx: &Context, skills: &[String]) -> Result<String, String> {
+    if skills.is_empty() {
+        return Ok(String::new());
+    }
+    let dir = (ctx.service::<skill::SkillsDir>("ai.skills")).ok_or("chưa có thư mục skill")?;
+    skill::system_prompt(&dir.0, skills)
+}
+
+/// The tools as the model is told of them.
+pub(crate) fn tool_specs_of(ctx: &Context, names: &[String]) -> Result<Vec<ToolSpec>, String> {
+    names
+        .iter()
+        .map(|name| {
+            let def = tool::get(ctx, name).ok_or(format!("không có công cụ `{name}`"))?;
+            let schema = match &def.input_schema {
+                Value::Null => json!({ "type": "object" }),
+                schema => schema.clone(),
+            };
+            Ok(ToolSpec {
+                name: def.name.clone(),
+                description: def.description.clone(),
+                input_schema: schema,
+            })
+        })
+        .collect()
 }

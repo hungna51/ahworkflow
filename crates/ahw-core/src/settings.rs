@@ -79,6 +79,8 @@ pub struct Settings {
     pub last_notified_version: Option<String>,
     /// Version that ran last time, to say "updated to X" once.
     pub last_run_version: Option<String>,
+    /// Most conversations the app keeps warm at once (G12 item 35).
+    pub keepwarm_max: u32,
 }
 
 pub const DEFAULT_ACCENT: &str = "blue";
@@ -100,6 +102,7 @@ impl Default for Settings {
             auto_check_updates: true,
             last_notified_version: None,
             last_run_version: None,
+            keepwarm_max: 3,
         }
     }
 }
