@@ -95,7 +95,7 @@ PO quyết định không đo trước; dùng các mốc trong tài liệu chín
 
 - Chu kỳ ping: 50 phút cho đệm 1 giờ (Anthropic, CLI), 25 phút cho OpenAI GPT-5.6 trở lên.
 - Ping CLI bật theo K14 mà không chờ S2. Lưới an toàn có sẵn ở điều 34: một ping báo token đọc đệm bằng 0 thì lần giữ ấm dừng, nên nếu cách ping CLI không làm mới được đệm thì nó tự dừng sau đúng một ping và nhật ký ghi lý do.
-- Nếu  bị từ chối (S1), ping Anthropic lùi về ; lỗi hai lần liền thì lần giữ ấm dừng (điều 34).
+- Nếu `max_tokens: 0` bị từ chối (S1), ping Anthropic lùi về `max_tokens: 1`; lỗi hai lần liền thì lần giữ ấm dừng (điều 34).
 - Mức trần: trần hòa vốn tự tính và trần tuyệt đối (mặc định 0,5 USD) đều chỉnh được ở module; đặt trần tuyệt đối bằng 0 thì tắt ping.
 
 Các mục dưới đây giữ lại để ghi những gì chưa được đo:
