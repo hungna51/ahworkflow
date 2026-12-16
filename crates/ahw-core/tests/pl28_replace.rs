@@ -1198,6 +1198,7 @@ fn a1_reconcile_key_delete_error_keeps_plugin_and_retries_next_time() {
     );
 }
 
+#[cfg(windows)]
 #[test]
 fn a2_failed_restore_preserves_backup_and_names_path_in_error() {
     use std::process::{Child, Command, Stdio};
@@ -1395,4 +1396,179 @@ fn b2_concurrent_replace_of_another_plugin_does_not_wipe_active_backup() {
             .unwrap()
             .contains("2.0.0")
     );
+}
+
+#[test]
+fn n1_remove_keeps_failed_secret_deletes_and_attempts_all_keys() {
+    #[derive(Default)]
+    struct FailOneKey {
+        values: Mutex<HashMap<String, String>>,
+        fail_key: Mutex<Option<String>>,
+    }
+    impl Keys for FailOneKey {
+        fn delete(&self, name: &str) -> io::Result<()> {
+            if self.fail_key.lock().unwrap().as_deref() == Some(name) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "keyring locked",
+                ));
+            }
+            self.values.lock().unwrap().remove(name);
+            Ok(())
+        }
+    }
+
+    let (data, src, _ctx, _regs, m) = setup();
+    let trash = Trash::default();
+    let keys = FailOneKey::default();
+    keys.values
+        .lock()
+        .unwrap()
+        .insert(secret_name("p", "k1"), "V1".into());
+    keys.values
+        .lock()
+        .unwrap()
+        .insert(secret_name("p", "k2"), "V2".into());
+    *keys.fail_key.lock().unwrap() = Some(secret_name("p", "k1"));
+
+    let s = "[[setting]]\nkey = \"k1\"\nlabel = \"K1\"\nkind = \"secret\"\n[[setting]]\nkey = \"k2\"\nlabel = \"K2\"\nkind = \"secret\"\n";
+    let dir_v1 = make(
+        src.path(),
+        "p",
+        &manifest("P", "1.0.0", &format!("{}\n{s}", block("k_p"))),
+    );
+    m.install_dir(&dir_v1).unwrap();
+
+    // First remove fails on `k1`, yet still deletes `k2` and keeps `k1` in `pending_secret_deletes`.
+    assert!(m.remove("p", &trash, &keys).is_err());
+    assert!(
+        !keys
+            .values
+            .lock()
+            .unwrap()
+            .contains_key(&secret_name("p", "k2")),
+        "k2 should still have been deleted despite k1 failure"
+    );
+    assert!(
+        keys.values
+            .lock()
+            .unwrap()
+            .contains_key(&secret_name("p", "k1"))
+    );
+    let state_text = fs::read_to_string(data.path().join("plugins.json")).unwrap();
+    assert!(
+        state_text.contains("k1") && !state_text.contains("k2"),
+        "pending_secret_deletes must retain only k1: {state_text}"
+    );
+
+    // Next replace when keystore recovers deletes the pending `k1` and clears plugins.json.
+    *keys.fail_key.lock().unwrap() = None;
+    let dir_v2 = make(
+        &src.path().join("v2"),
+        "p",
+        &manifest("P", "2.0.0", &block("k_p")),
+    );
+    let rep = m.replace_dir(&dir_v2, &trash, &keys).unwrap();
+    assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
+    assert!(
+        !keys
+            .values
+            .lock()
+            .unwrap()
+            .contains_key(&secret_name("p", "k1"))
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn n2_replace_refuses_fresh_install_when_backup_could_not_be_recovered() {
+    use std::process::{Command, Stdio};
+
+    let (data, src, _ctx, _regs, m) = setup();
+    let (trash, keys) = (Trash::default(), MemKeys::default());
+    m.install_dir(&make(
+        src.path(),
+        "p",
+        &manifest("P", "1.0.0", &block("k_p")),
+    ))
+    .unwrap();
+    fs::write(
+        data.path().join("plugins/p/settings.json"),
+        r#"{"ten":"cu"}"#,
+    )
+    .unwrap();
+
+    let backup = data.path().join("plugins.tmp/p.backup/p");
+    fs::create_dir_all(backup.parent().unwrap()).unwrap();
+    fs::rename(data.path().join("plugins/p"), &backup).unwrap();
+
+    let mut locker = Command::new(TEST_PLUGIN)
+        .arg("idle")
+        .current_dir(&backup)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+
+    let v2 = make(
+        &src.path().join("v2"),
+        "p",
+        &manifest("P", "2.0.0", &block("k_p")),
+    );
+    let err = m.replace_dir(&v2, &trash, &keys).unwrap_err();
+    let _ = locker.kill();
+    let _ = locker.wait();
+
+    let msg = err.to_string();
+    assert!(
+        msg.contains("p.backup"),
+        "expected unrecovered backup path in error: {msg}"
+    );
+    assert!(
+        !data.path().join("plugins/p").exists(),
+        "must not freshly install over unrecovered backup"
+    );
+}
+
+#[test]
+fn b1_reload_recovers_legacy_old_and_orders_backup_slots_numerically() {
+    let (data, src, ctx, _regs, _m) = setup();
+    // Place valid backup in legacy `plugins.tmp/old/p`.
+    let legacy = data.path().join("plugins.tmp/old/p");
+    let v_old = make(
+        &src.path().join("legacy"),
+        "p",
+        &manifest("P", "1.0.0", &block("k_legacy")),
+    );
+    fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+    fs::rename(&v_old, &legacy).unwrap();
+
+    // Place `.backup.2` (1.0.2) and `.backup.10` (1.0.10) to prove numeric ordering picks `.backup.2` first.
+    let (data2, src2, ctx2, _regs2, _m2) = setup();
+    let b2 = data2.path().join("plugins.tmp/q.backup.2/q");
+    let b10 = data2.path().join("plugins.tmp/q.backup.10/q");
+    let v2 = make(
+        &src2.path().join("s2"),
+        "q",
+        &manifest("Q", "1.0.2", &block("k_q2")),
+    );
+    let v10 = make(
+        &src2.path().join("s10"),
+        "q",
+        &manifest("Q", "1.0.10", &block("k_q10")),
+    );
+    fs::create_dir_all(b2.parent().unwrap()).unwrap();
+    fs::create_dir_all(b10.parent().unwrap()).unwrap();
+    fs::rename(&v2, &b2).unwrap();
+    fs::rename(&v10, &b10).unwrap();
+
+    let m_legacy = PluginManager::new(ctx.clone(), data.path());
+    m_legacy.reload();
+    assert_eq!(m_legacy.info("p").unwrap().version, "1.0.0");
+
+    let m_slots = PluginManager::new(ctx2.clone(), data2.path());
+    m_slots.reload();
+    assert_eq!(m_slots.info("q").unwrap().version, "1.0.2");
 }

@@ -304,11 +304,15 @@ fn plugin(sub: &str, rest: &[String]) -> Option<Result<(), String>> {
                     if !rep.settings.reset_settings.is_empty() {
                         println!("reset settings\t{}", rep.settings.reset_settings.join(", "));
                     }
-                    if !rep.settings.removed_secrets.is_empty() {
-                        println!(
-                            "removed secrets\t{}",
-                            rep.settings.removed_secrets.join(", ")
-                        );
+                    let deleted_secrets: Vec<&str> = rep
+                        .settings
+                        .removed_secrets
+                        .iter()
+                        .map(String::as_str)
+                        .filter(|k| !rep.warnings.iter().any(|w| w.contains(&format!("`{k}`"))))
+                        .collect();
+                    if !deleted_secrets.is_empty() {
+                        println!("removed secrets\t{}", deleted_secrets.join(", "));
                     }
                     for w in &rep.warnings {
                         println!("warning\t{w}");

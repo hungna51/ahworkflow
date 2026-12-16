@@ -411,15 +411,15 @@ impl PluginManager {
                 )));
             }
         }
-        let root = self.tmp_root();
-        if let Err(e) = fs::create_dir_all(&root) {
+        let lock_dir = self.state_file.parent().unwrap_or(&self.data_dir);
+        if let Err(e) = fs::create_dir_all(lock_dir) {
             active_replaces()
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&key);
             return Err(InstallError::Io(e));
         }
-        let lock_path = root.join(format!("{name}.lock"));
+        let lock_path = lock_dir.join(format!("plugin-replace-{name}.lock"));
         let file = match File::options()
             .create(true)
             .truncate(false)
@@ -436,12 +436,7 @@ impl PluginManager {
             }
         };
         match file.try_lock() {
-            Ok(()) => Ok(Some(ReplaceGuard {
-                key,
-                _file: file,
-                lock_path,
-                tmp_root: root,
-            })),
+            Ok(()) => Ok(Some(ReplaceGuard { key, _file: file })),
             Err(TryLockError::WouldBlock) => {
                 drop(file);
                 active_replaces()
@@ -493,11 +488,10 @@ impl PluginManager {
         self.remove_empty_tmp_root();
     }
 
-    fn recover_backup_for(&self, id: &str) {
-        let dest = self.plugins_dir.join(id);
+    fn backup_candidates_for(&self, id: &str) -> Vec<PathBuf> {
         let root = self.tmp_root();
         let Ok(entries) = fs::read_dir(&root) else {
-            return;
+            return Vec::new();
         };
         let mut backup_parents: Vec<PathBuf> = entries
             .flatten()
@@ -507,11 +501,26 @@ impl PluginManager {
                 backup_id_from_dir(&name) == Some(id) && p.join(id).is_dir()
             })
             .collect();
-        backup_parents.sort();
+        backup_parents.sort_by_key(|p| backup_slot_key(folder(p)));
         let legacy_parent = root.join("old");
         if legacy_parent.join(id).is_dir() {
-            backup_parents.push(legacy_parent.clone());
+            backup_parents.push(legacy_parent);
         }
+        backup_parents
+    }
+
+    fn find_unrecovered_backup(&self, id: &str) -> Option<PathBuf> {
+        self.backup_candidates_for(id)
+            .into_iter()
+            .map(|p| p.join(id))
+            .find(|c| c.join("plugin.toml").is_file())
+    }
+
+    fn recover_backup_for(&self, id: &str) {
+        let dest = self.plugins_dir.join(id);
+        let root = self.tmp_root();
+        let legacy_parent = root.join("old");
+        let backup_parents = self.backup_candidates_for(id);
         if !dest.exists() {
             for parent in &backup_parents {
                 let candidate = parent.join(id);
@@ -653,6 +662,12 @@ impl PluginManager {
 
         let dest = self.plugins_dir.join(&name);
         if !dest.exists() {
+            if let Some(leftover) = self.find_unrecovered_backup(&name) {
+                return Err(InstallError::Io(io::Error::other(format!(
+                    "previous plugin backup at `{}` could not be restored; restore or move it manually before replacing `{name}`",
+                    leftover.display()
+                ))));
+            }
             self.install_from(src, folder_name)?;
             let info = self.info(&name).ok_or_else(|| {
                 InstallError::Io(io::Error::other(format!("installed `{name}` missing")))
@@ -998,7 +1013,7 @@ impl PluginManager {
         keys: &dyn Keys,
     ) -> Result<Usage, InstallError> {
         let usage = self.usage(id);
-        let mut secrets: Vec<String> = {
+        let mut secret_keys: Vec<String> = {
             let mut inner = self.lock();
             let at = inner
                 .entries
@@ -1016,7 +1031,7 @@ impl PluginManager {
                 .settings
                 .iter()
                 .filter(|s| s.kind == plugin::SettingKind::Secret)
-                .map(|s| format!("plugin:{id}:{}", s.key))
+                .map(|s| s.key.clone())
                 .collect()
         };
         if let Err(e) = remover.remove(&self.plugins_dir.join(id)) {
@@ -1024,21 +1039,35 @@ impl PluginManager {
             return Err(InstallError::Io(e));
         }
         let mut state = self.state();
-        if let Some(pending) = state.pending_secret_deletes.remove(id) {
+        if let Some(pending) = state.pending_secret_deletes.get(id) {
             for k in pending {
-                let sname = format!("plugin:{id}:{k}");
-                if !secrets.contains(&sname) {
-                    secrets.push(sname);
+                if !secret_keys.contains(k) {
+                    secret_keys.push(k.clone());
                 }
             }
-            let _ = self.write_state(&state);
         }
-        for name in secrets {
-            keys.delete(&name)?;
+        let mut failed_keys = Vec::new();
+        let mut first_err: Option<InstallError> = None;
+        for raw_key in secret_keys {
+            let sname = format!("plugin:{id}:{raw_key}");
+            if let Err(e) = keys.delete(&sname) {
+                failed_keys.push(raw_key);
+                if first_err.is_none() {
+                    first_err = Some(InstallError::Io(e));
+                }
+            }
         }
-        let mut state = self.state();
-        if state.disabled.remove(id) {
-            self.write_state(&state)?;
+        state.disabled.remove(id);
+        if failed_keys.is_empty() {
+            state.pending_secret_deletes.remove(id);
+        } else {
+            state
+                .pending_secret_deletes
+                .insert(id.to_owned(), failed_keys);
+        }
+        self.write_state(&state)?;
+        if let Some(err) = first_err {
+            return Err(err);
         }
         Ok(usage)
     }
@@ -1180,25 +1209,24 @@ fn active_replaces() -> &'static Mutex<BTreeSet<(PathBuf, String)>> {
 struct ReplaceGuard {
     key: (PathBuf, String),
     _file: File,
-    lock_path: PathBuf,
-    tmp_root: PathBuf,
 }
 
 impl Drop for ReplaceGuard {
     fn drop(&mut self) {
-        // Release OS file handle before removing lock file so Windows permits unlinking it.
-        if let Ok(dummy) = File::open(self.lock_path.as_path()) {
-            let prev = std::mem::replace(&mut self._file, dummy);
-            drop(prev);
-        }
-        let _ = fs::remove_file(&self.lock_path);
-        if fs::read_dir(&self.tmp_root).is_ok_and(|mut d| d.next().is_none()) {
-            let _ = fs::remove_dir(&self.tmp_root);
-        }
         active_replaces()
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&self.key);
+    }
+}
+
+fn backup_slot_key(fname: String) -> (u8, usize, String) {
+    if fname.ends_with(".backup") {
+        (0, 0, fname)
+    } else if let Some((_, suffix)) = fname.rsplit_once(".backup.") {
+        (0, suffix.parse().unwrap_or(usize::MAX), fname)
+    } else {
+        (1, 0, fname)
     }
 }
 
