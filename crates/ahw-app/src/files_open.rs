@@ -14,7 +14,6 @@ use crate::strings::t;
 
 /// Returns the lowercased extension after the last dot of a file name, or `None` for dotfiles,
 /// names without a dot, or names ending with a dot.
-#[cfg_attr(not(test), allow(dead_code))] // Used by Files dock in G10 B2.
 pub fn ext_of_filename(name: &str) -> Option<String> {
     let file_name = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let (stem, ext) = file_name.rsplit_once('.')?;
@@ -54,12 +53,10 @@ pub fn check_program(path: &Path) -> Result<PathBuf, String> {
         .map_err(|_| t("files.prog_not_found").to_owned())
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Used by Files dock in G10 B2.
 pub trait ProgramRunner {
     fn run(&self, program: &Path, file: &Path) -> io::Result<()>;
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Used by Files dock in G10 B2.
 pub struct SystemRunner;
 
 impl ProgramRunner for SystemRunner {

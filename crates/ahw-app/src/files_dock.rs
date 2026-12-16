@@ -5,13 +5,14 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use ahw_core::files::{self, Body, Entry, FilesError, Kind, Listing, Preview};
-use ahw_core::settings::FileRef;
+use ahw_core::settings::{FileOpenRule, FileRef, SettingsStore};
 use dioxus::prelude::*;
 
 use crate::display::use_display;
-use crate::files_model::{DockModel, Root, RootSort};
+use crate::files_model::{DockModel, Root, RootSort, open_with_rule};
 use crate::strings::t;
 use crate::tabs::SystemOpener;
 
@@ -234,10 +235,21 @@ pub enum TreeKey {
     Home,
     End,
     Enter,
+    /// Enter with Ctrl held: opens a file with the program of its rule (G10).
+    CtrlEnter,
     Escape,
 }
 
 impl TreeKey {
+    /// Like [`TreeKey::from_dom`], knowing whether Ctrl is held.
+    pub fn from_event(key: &str, ctrl: bool) -> Option<Self> {
+        match (key, ctrl) {
+            ("Enter", true) => Some(Self::CtrlEnter),
+            (_, true) => None,
+            _ => Self::from_dom(key),
+        }
+    }
+
     /// The DOM `KeyboardEvent.key` of a key the tree uses.
     pub fn from_dom(key: &str) -> Option<Self> {
         Some(match key {
@@ -263,6 +275,8 @@ pub enum Act {
     Toggle(PathBuf),
     /// Look at this file.
     Select(PathBuf),
+    /// Look at this file and run the program of its rule, if it has one (Ctrl+Enter).
+    Launch(PathBuf),
     /// Back to the root picker.
     FocusRoot,
     Nothing,
@@ -308,8 +322,9 @@ pub fn on_key(rows: &[Row], focus: Option<&Path>, key: TreeKey) -> Act {
             .iter()
             .rposition(|l| l.1 + 1 == depth)
             .map_or(Act::Nothing, go),
-        TreeKey::Enter if is_dir => Act::Toggle(rel.clone()),
+        TreeKey::Enter | TreeKey::CtrlEnter if is_dir => Act::Toggle(rel.clone()),
         TreeKey::Enter if entry.kind == Kind::File => Act::Select(rel.clone()),
+        TreeKey::CtrlEnter if entry.kind == Kind::File => Act::Launch(rel.clone()),
         _ => Act::Nothing,
     }
 }
@@ -371,6 +386,10 @@ pub enum Cmd {
     Split(bool),
     Toggle(PathBuf),
     OpenFile(PathBuf),
+    /// A double click on a file line: its tab, and the program of its rule.
+    DoubleClick(PathBuf),
+    /// The button of the rule on the tab with this index.
+    OpenRule(usize),
     Reload(usize),
     GotoFolder(usize),
     OpenExternal(usize),
@@ -384,6 +403,11 @@ pub enum Cmd {
     Menu(Option<MenuAt>),
     /// The item of the menu with this id, for this line.
     MenuRun(&'static str, PathBuf),
+}
+
+/// What a double click on a line of kind `kind` does: only a file has one.
+pub fn double_click_cmd(kind: Kind, rel: &Path) -> Option<Cmd> {
+    (kind == Kind::File).then(|| Cmd::DoubleClick(rel.to_owned()))
 }
 
 /// The tab a key of the tab row goes to: Left and Right step, Home is the Files tab, End the last
@@ -423,6 +447,11 @@ pub fn FilesDock() -> Element {
     };
     let mut plus = use_signal(|| false);
     let mut menu = use_signal(|| None::<MenuAt>);
+    // The rules are read at every draw, so a change in Settings shows at the next one.
+    let rules = try_use_context::<Arc<SettingsStore>>()
+        .map(|s| s.get().file_open_rules)
+        .unwrap_or_default();
+    let view_rules = rules.clone();
     crate::state::close_on_escape(plus);
     let act = move |cmd: Cmd| {
         plus.set(matches!(cmd, Cmd::Plus(true)));
@@ -433,11 +462,30 @@ pub fn FilesDock() -> Element {
         match cmd {
             Cmd::Plus(_) => {}
             Cmd::Menu(at) => menu.set(at),
+            Cmd::MenuRun(crate::files_menu::OPEN_WITH, rel) => {
+                model.write().run_open_with(
+                    &rel,
+                    &rules,
+                    &crate::files_open::SystemRunner,
+                    &SystemOpener,
+                );
+                focus_line(Some(&rel));
+            }
             Cmd::MenuRun(id, rel) => {
                 model
                     .write()
                     .run_menu(id, &rel, &crate::files_menu::SystemShell);
                 focus_line(Some(&rel));
+            }
+            Cmd::DoubleClick(rel) => {
+                model
+                    .write()
+                    .open_and_run(&rel, &rules, &crate::files_open::SystemRunner, &RealFs)
+            }
+            Cmd::OpenRule(i) => {
+                model
+                    .write()
+                    .run_tab_rule(i, &rules, &crate::files_open::SystemRunner)
             }
             Cmd::Max(on) => model.write().maxed = on,
             Cmd::PickTab(tab) => model.write().pick_tab(tab),
@@ -476,13 +524,20 @@ pub fn FilesDock() -> Element {
                         focus_line(Some(&rel));
                     }
                     Act::Select(rel) => model.write().open_file(&rel, &RealFs),
+                    Act::Launch(rel) => model.write().open_and_run(
+                        &rel,
+                        &rules,
+                        &crate::files_open::SystemRunner,
+                        &RealFs,
+                    ),
                     Act::FocusRoot => focus_line(None),
                     Act::Nothing => {}
                 }
             }
         }
     };
-    rsx! { DockView { model: model(), plus_open: plus(), menu: menu(), on: act } }
+
+    rsx! { DockView { model: model(), plus_open: plus(), menu: menu(), rules: view_rules, on: act } }
 }
 
 /// The small icon buttons of the bars, as in the prototype.
@@ -529,6 +584,9 @@ pub fn DockView(
     model: DockModel,
     #[props(default)] plus_open: bool,
     #[props(default)] menu: Option<MenuAt>,
+    /// The open rules of Settings (G10); empty draws the dock as before.
+    #[props(default)]
+    rules: Vec<FileOpenRule>,
     #[props(default)] on: EventHandler<Cmd>,
 ) -> Element {
     // The item of the line's menu the keyboard is on.
@@ -637,6 +695,11 @@ pub fn DockView(
                                         crate::files_menu::Icon::Copy => rsx! {
                                             rect { x: "9", y: "9", width: "11", height: "11", rx: "2" }
                                             path { d: "M5 15V6a2 2 0 0 1 2-2h9" }
+                                        },
+                                        crate::files_menu::Icon::OpenWith => rsx! {
+                                            path { d: "M14 4h6v6" }
+                                            path { d: "M20 4l-9 9" }
+                                            path { d: "M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" }
                                         },
                                     }
                                 }
@@ -838,6 +901,9 @@ pub fn DockView(
                     }
                 }
             }
+            if let Some(text) = model.open_error.clone() {
+                p { class: "shrink-0 border-b border-[var(--border-c)] px-3 py-2 text-[var(--err)]", role: "alert", "data-role": "files-open-error", {text} }
+            }
             if let Some(text) = model.tree.notice.clone() {
                 p { class: "shrink-0 border-b border-[var(--border-c)] px-3 py-2 text-[var(--text-muted)]", role: "status", "data-role": "files-notice", {text} }
             }
@@ -852,7 +918,7 @@ pub fn DockView(
                             "aria-label": t("files.tree"),
                             "data-role": "files-tree",
                             onkeydown: move |e: KeyboardEvent| {
-                                if let Some(k) = TreeKey::from_dom(&e.key().to_string()) {
+                                if let Some(k) = TreeKey::from_event(&e.key().to_string(), e.modifiers().ctrl()) {
                                     on.call(Cmd::Key(k));
                                 }
                             },
@@ -897,7 +963,7 @@ pub fn DockView(
                 if show_content {
                     div { class: if beside { "min-h-0 min-w-0 flex-1 overflow-auto p-3" } else { "min-h-0 min-w-0 flex-1 overflow-auto border-t border-[var(--border-c)] p-3" }, "data-role": "files-preview-pane",
                         match content {
-                            Some((i, tab)) => rsx! { PreviewView { preview: tab.preview, index: i, on } },
+                            Some((i, tab)) => rsx! { PreviewView { rule: open_with_rule(&rules, &tab.file.rel.to_string_lossy()).cloned(), preview: tab.preview, index: i, on } },
                             None => rsx! { p { class: "text-[var(--text-muted)]", "data-role": "files-pick", {t("files.pick")} } },
                         }
                     }
@@ -982,6 +1048,7 @@ fn tree_row(
             open,
         } => {
             let is_dir = entry.kind == Kind::Dir;
+            let entry_kind = entry.kind;
             let chosen = selected == Some(rel.as_path());
             // One Tab stop for the whole tree; the arrow keys move it.
             let tab = if tab_stop == Some(rel.as_path()) {
@@ -1042,6 +1109,14 @@ fn tree_row(
                                 let rel = rel.clone();
                                 move |_| on.call(if is_dir { Cmd::Toggle(rel.clone()) } else { Cmd::OpenFile(rel.clone()) })
                             },
+                            ondoubleclick: {
+                                let rel = rel.clone();
+                                move |_| {
+                                    if let Some(cmd) = double_click_cmd(entry_kind, &rel) {
+                                        on.call(cmd);
+                                    }
+                                }
+                            },
                             {badge(&entry.name, is_dir, open)}
                             span { class: "truncate", "{entry.name}" }
                             if let Some(e) = &entry.error {
@@ -1055,8 +1130,22 @@ fn tree_row(
     }
 }
 
+/// The name of a program as the button shows it: the file name without `.exe`.
+fn rule_label(program: &str) -> String {
+    let name = crate::files_open::program_file_name(program);
+    name.strip_suffix(".exe")
+        .or_else(|| name.strip_suffix(".EXE"))
+        .unwrap_or(&name)
+        .to_owned()
+}
+
 #[component]
-fn PreviewView(preview: Result<Preview, String>, index: usize, on: EventHandler<Cmd>) -> Element {
+fn PreviewView(
+    preview: Result<Preview, String>,
+    index: usize,
+    rule: Option<FileOpenRule>,
+    on: EventHandler<Cmd>,
+) -> Element {
     let display = use_display();
     let p = match preview {
         Ok(p) => p,
@@ -1092,6 +1181,7 @@ fn PreviewView(preview: Result<Preview, String>, index: usize, on: EventHandler<
             if let Some(why) = &p.json_error {
                 p { class: "text-xs text-[var(--err)]", role: "note", "data-role": "files-json-error", {t("files.json_bad")} " " {why.as_str()} }
             }
+            // The rule's program; the system's one stays where the file has no quick look.
             match &p.body {
                 Body::Text(s) | Body::Json(s) => rsx! {
                     pre { class: "max-w-full overflow-x-auto whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed", "data-role": "files-text", {s.as_str()} }
@@ -1130,6 +1220,18 @@ fn PreviewView(preview: Result<Preview, String>, index: usize, on: EventHandler<
                     p { class: "text-[var(--text-muted)]", "data-role": "files-no-preview", {t("files.no_preview")} }
                     {open}
                 },
+            }
+            if let Some(rule) = rule {
+                div {
+                    button {
+                        class: BTN,
+                        r#type: "button",
+                        "data-role": "files-open-rule",
+                        title: rule.program.clone(),
+                        onclick: move |_| on.call(Cmd::OpenRule(index)),
+                        {t("files.open_rule").replace("{program}", &rule_label(&rule.program))}
+                    }
+                }
             }
         }
     }
@@ -1836,7 +1938,7 @@ mod tests {
     }
 
     #[test]
-    fn g6c_c8_the_menu_is_at_the_pointer_with_two_named_items() {
+    fn g6c_c8_the_menu_is_at_the_pointer_with_three_named_items() {
         let d = fixture();
         let m = dock(&d, &RealFs);
         let at = MenuAt {
@@ -1859,10 +1961,11 @@ mod tests {
             menu_tag.contains("123px") && menu_tag.contains("77px"),
             "{menu_tag}"
         );
-        assert_eq!(menu.matches(r#"role="menuitem""#).count(), 2);
+        assert_eq!(menu.matches(r#"role="menuitem""#).count(), 3);
         let show = menu.find("Hiện trong thư mục").expect("show");
         let copy = menu.find("Chép đường dẫn").expect("copy");
-        assert!(show < copy);
+        let with = menu.find("Mở bằng ứng dụng").expect("open with");
+        assert!(show < copy && copy < with);
         // Something behind the menu takes the click that closes it.
         assert!(h.contains(r#"data-role="files-menu-away""#));
     }
@@ -2185,5 +2288,205 @@ mod tests {
             "{tag}"
         );
         crate::a11y::assert_controls_named(&h);
+    }
+
+    // ---- G10 B2: open rules in the dock (FL-G10-16, 17, 22 to 27, 31, 32) ----
+
+    use ahw_core::settings::FileOpenRule;
+
+    fn rule(ext: &str, program: &str) -> FileOpenRule {
+        FileOpenRule {
+            ext: ext.into(),
+            program: program.into(),
+        }
+    }
+
+    fn draw_rules(m: &DockModel, rules: &[FileOpenRule]) -> String {
+        #[component]
+        fn Page(m: DockModel, rules: Vec<FileOpenRule>) -> Element {
+            rsx! { DockView { model: m, rules } }
+        }
+        let mut dom = VirtualDom::new_with_props(
+            Page,
+            PageProps {
+                m: m.clone(),
+                rules: rules.to_vec(),
+            },
+        );
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    /// The dock of `fixture()` plus a binary file, with `names` open as tabs.
+    fn dock_with(names: &[&str]) -> (tempfile::TempDir, DockModel) {
+        let d = fixture();
+        fs::write(d.path().join("bin.bin"), [0u8, 1, 2, 0, 255]).unwrap();
+        let mut m = dock(&d, &RealFs);
+        for n in names {
+            m.open_file(Path::new(n), &RealFs);
+        }
+        (d, m)
+    }
+
+    #[test]
+    fn fl_g10_16_every_kind_of_preview_gets_the_rule_button_and_only_the_other_kinds_keep_the_default()
+     {
+        let rules = [
+            rule("txt", "C:/p/note.exe"),
+            rule("dxf", "C:/p/cad.exe"),
+            rule("bin", "C:/p/hex.exe"),
+            rule("png", "C:/p/img.exe"),
+        ];
+        for (file, program, keeps_default) in [
+            ("note.txt", "Mở bằng note", false),
+            ("plan.dxf", "Mở bằng cad", true),
+            ("bin.bin", "Mở bằng hex", true),
+            ("big.png", "Mở bằng img", true),
+        ] {
+            let (_d, m) = dock_with(&[file]);
+            let h = draw_rules(&m, &rules);
+            assert!(
+                after(&h, "files-open-rule").contains(program),
+                "{file}: {h}"
+            );
+            assert_eq!(
+                h.contains(r#"data-role="files-open-external""#),
+                keeps_default,
+                "{file}"
+            );
+        }
+        // No rule for .csv: the preview is as before G10.
+        let (_d, m) = dock_with(&["table.csv"]);
+        let h = draw_rules(&m, &rules);
+        let plain = draw_rules(&m, &[]);
+        assert!(!h.contains("files-open-rule"));
+        assert_eq!(h, plain);
+    }
+
+    #[test]
+    fn fl_g10_17_the_button_follows_the_rules_on_the_next_draw() {
+        let (_d, m) = dock_with(&["note.txt"]);
+        assert!(!draw_rules(&m, &[]).contains("files-open-rule"));
+        let h = draw_rules(&m, &[rule("txt", "C:/p/note.exe")]);
+        assert!(after(&h, "files-open-rule").contains("Mở bằng note"));
+        let h = draw_rules(&m, &[rule("txt", "C:/p/other.exe")]);
+        assert!(after(&h, "files-open-rule").contains("Mở bằng other"));
+        assert!(!draw_rules(&m, &[]).contains("files-open-rule"));
+    }
+
+    #[test]
+    fn fl_g10_22_only_a_file_line_gets_a_double_click_command() {
+        let rel = PathBuf::from("note.txt");
+        assert_eq!(
+            double_click_cmd(Kind::File, &rel),
+            Some(Cmd::DoubleClick(rel.clone()))
+        );
+        // A folder, an outside link: as before G10.
+        assert_eq!(double_click_cmd(Kind::Dir, &rel), None);
+        assert_eq!(double_click_cmd(Kind::OutsideLink, &rel), None);
+    }
+
+    fn row(name: &str, kind: Kind) -> Row {
+        Row::Entry {
+            rel: PathBuf::from(name),
+            depth: 0,
+            entry: Entry {
+                name: name.into(),
+                kind,
+                size: 0,
+                modified_ms: None,
+                error: None,
+            },
+            open: false,
+        }
+    }
+
+    #[test]
+    fn fl_g10_24_a_folder_and_an_outside_link_never_launch() {
+        let rows = [row("d", Kind::Dir), row("l", Kind::OutsideLink)];
+        for at in ["d", "l"] {
+            let act = on_key(&rows, Some(Path::new(at)), TreeKey::CtrlEnter);
+            assert!(!matches!(act, Act::Launch(_)), "{at}: {act:?}");
+        }
+        assert_eq!(double_click_cmd(Kind::Dir, Path::new("d")), None);
+        assert_eq!(double_click_cmd(Kind::OutsideLink, Path::new("l")), None);
+    }
+
+    #[test]
+    fn fl_g10_25_enter_only_selects_and_ctrl_enter_launches_a_file() {
+        let rows = [row("a.txt", Kind::File), row("d", Kind::Dir)];
+        let at = |name, key| on_key(&rows, Some(Path::new(name)), key);
+        assert_eq!(at("a.txt", TreeKey::Enter), Act::Select("a.txt".into()));
+        assert_eq!(at("a.txt", TreeKey::CtrlEnter), Act::Launch("a.txt".into()));
+        assert_eq!(at("d", TreeKey::CtrlEnter), at("d", TreeKey::Enter));
+        assert_eq!(at("d", TreeKey::CtrlEnter), Act::Toggle("d".into()));
+        // The DOM: Ctrl+Enter is its own key, a plain Enter is not.
+        assert_eq!(TreeKey::from_event("Enter", true), Some(TreeKey::CtrlEnter));
+        assert_eq!(TreeKey::from_event("Enter", false), Some(TreeKey::Enter));
+        assert_eq!(TreeKey::from_event("a", true), None);
+    }
+
+    #[test]
+    fn fl_g10_26_and_27_an_open_error_is_an_alert_in_the_dock_and_the_tab_stays() {
+        let (_d, mut m) = dock_with(&["plan.dxf"]);
+        let rules = [rule("dxf", "C:/p/cad.exe")];
+        assert!(!draw_rules(&m, &rules).contains("files-open-error"));
+        m.open_error = Some("Không tìm thấy chương trình cad.exe (tệp .dxf)".into());
+        let h = draw_rules(&m, &rules);
+        let at = h.find(r#"data-role="files-open-error""#).expect("an alert");
+        let tag = &h[h[..at].rfind('<').unwrap()..at];
+        assert!(tag.contains(r#"role="alert""#), "{tag}");
+        assert!(after(&h, "files-open-error").contains("cad.exe"));
+        assert!(h.contains(r#"data-role="files-preview""#), "tab stays");
+    }
+
+    #[test]
+    fn fl_g10_31_without_rules_the_dock_has_no_open_control_and_no_key_launches() {
+        let (_d, m) = dock_with(&["note.txt", "plan.dxf"]);
+        let h = draw_rules(&m, &[]);
+        assert!(!h.contains("files-open-rule") && !h.contains("files-open-error"));
+        // Enter, the only key a line had, selects; it never launches.
+        let rows = [row("a.txt", Kind::File)];
+        assert_eq!(
+            on_key(&rows, Some(Path::new("a.txt")), TreeKey::Enter),
+            Act::Select("a.txt".into())
+        );
+    }
+
+    #[test]
+    fn fl_g10_32_the_new_controls_are_named_reachable_and_say_module_not_khoi() {
+        let (_d, m) = dock_with(&["plan.dxf"]);
+        let h = draw_rules(&m, &[rule("dxf", "C:/p/cad.exe")]);
+        crate::a11y::assert_controls_named(&h);
+        let at = h.find(r#"data-role="files-open-rule""#).unwrap();
+        let tag = &h[h[..at].rfind('<').unwrap()..at];
+        assert!(
+            tag.contains(r#"type="button""#) && !tag.contains("tabindex"),
+            "{tag}"
+        );
+        let menu = draw_menu(
+            &m,
+            Some(MenuAt {
+                rel: "note.txt".into(),
+                is_dir: false,
+                x: 1.0,
+                y: 1.0,
+            }),
+        );
+        crate::a11y::assert_controls_named(&menu);
+        assert!(after(&menu, "files-menu").contains(r#"data-item="open_with""#));
+        for key in [
+            "files.menu_open_with",
+            "files.open_rule",
+            "files.open_rule_missing",
+            "files.open_rule_failed",
+            "files.open_file_gone",
+        ] {
+            let text = t(key);
+            assert!(
+                text != key && !text.to_lowercase().contains("khối"),
+                "{key}: {text}"
+            );
+        }
     }
 }
