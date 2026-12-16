@@ -1,6 +1,6 @@
 # Tests G12, Giữ hội thoại AI và giữ ấm bộ nhớ đệm (bước 7)
 
-Trạng thái: **chờ PO khóa (bước 7); ba câu PO đã chốt ngày 16/12/2026 đã ghi vào bảng.** Sau khi khóa: viết test từ bảng này trước, thấy đỏ, rồi mới viết code; **không sửa bảng này và không sửa test để cho code qua**. Mọi test đã khóa trước G12 giữ nguyên (N1). Ngoại lệ duy nhất, PO cho phép ngày 16/12/2026: thêm trường đệm, mặc định 0, vào `Step` của `crates/ahw-core/tests/support/fake_model.rs`, không đổi gì khác của tệp đó (xem Quy ước chung; `tasks.md` Analyze mục 5).
+Trạng thái: **đã duyệt và khóa (PO, 16/12/2026).** Sau khi khóa: viết test từ bảng này trước, thấy đỏ, rồi mới viết code; **không sửa bảng này và không sửa test để cho code qua**. Mọi test đã khóa trước G12 giữ nguyên (N1). Ngoại lệ duy nhất, PO cho phép ngày 16/12/2026: thêm trường đệm, mặc định 0, vào `Step` của `crates/ahw-core/tests/support/fake_model.rs`, không đổi gì khác của tệp đó (xem Quy ước chung; `tasks.md` Analyze mục 5).
 
 ## Quy ước chung
 
