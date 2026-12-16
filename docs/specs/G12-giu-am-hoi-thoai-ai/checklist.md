@@ -1,6 +1,6 @@
 # Checklist G12 (bước 4)
 
-Soát `spec.md` và `plan.md` đủ và rõ chưa. Soát bởi AI ngày 16/12/2026, chờ PO duyệt. Mục ghi "thiếu, đã chốt" là chỗ soát ra và đã sửa vào spec (điều 50 đến 57, sửa điều 34 và 44).
+Soát `spec.md` và `plan.md` đủ và rõ chưa. Soát bởi AI ngày 16/12/2026, PO duyệt cùng ngày. Mục ghi "thiếu, đã chốt" là chỗ soát ra và đã sửa vào spec (điều 50 đến 57, sửa điều 34 và 44).
 
 - [x] Làm gì nói rõ được: module `ai` giữ hội thoại theo khóa trong một thời gian, job sau cùng khóa nối tiếp; xin đệm và tính đúng tiền đọc/ghi đệm; ping giữ ấm có trần; model `cli` nối tiếp phiên; một module dựng sẵn kết thúc hội thoại khi đơn xong.
 - [x] Mọi câu hỏi của spec đã chốt (PO, 16/12/2026): chín quyết định, ba câu "Chốt thêm", bốn câu Q1 đến Q4 của plan.

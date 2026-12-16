@@ -406,8 +406,10 @@ impl Editor {
                 let extra = matches!(block.kind.as_str(), "process" | "ai")
                     .then(registry::retry_field)
                     .filter(|_| !ty.config.contains_key("retry"));
+                let keep_key = (block.kind == "ai").then(registry::keep_key_field);
                 let given: Vec<_> = (ty.fields().into_iter())
                     .chain(extra)
+                    .chain(keep_key)
                     .filter(|f| map.contains_key(&f.key))
                     .map(|f| ConfigField {
                         required: false,
@@ -415,6 +417,9 @@ impl Editor {
                     })
                     .collect();
                 registry::validate_config(&given, map)?;
+                if block.kind == "ai" {
+                    registry::validate_keep(map)?;
+                }
                 Edit::SetBlockConfig { id, config }
             }
             Command::Connect { from, to } => Edit::Connect {

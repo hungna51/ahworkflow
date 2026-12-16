@@ -125,6 +125,11 @@ pub fn register_ai(ctx: &Context) -> Result<Registration, DuplicateKind> {
                 "max_steps": 20,
                 "timeout_s": 600,
                 "retry": 0,
+                "keep": false,
+                "keep_hours": 8,
+                "keepwarm": false,
+                "keepwarm_cap_usd": 0.5,
+                "keepwarm_breakeven": true,
             })
             .as_object()
             .cloned()
@@ -491,6 +496,48 @@ fn describe<'a>(block: &str, key: &'a str, default: &Value) -> (&'a str, &'a str
                     FieldKind::Number,
                 );
             }
+            "keep" => {
+                return (
+                    "Giữ hội thoại",
+                    "Job có cùng khóa nối tiếp hội thoại của nhau; tắt thì mỗi job bắt đầu từ đầu",
+                    FieldKind::Bool,
+                );
+            }
+            "keep_key" => {
+                return (
+                    "Khóa hội thoại",
+                    "Job có cùng khóa nối tiếp hội thoại của nhau. Để trống thì mỗi job bắt đầu từ đầu.",
+                    FieldKind::Text,
+                );
+            }
+            "keep_hours" => {
+                return (
+                    "Giữ trong (giờ)",
+                    "Số nguyên từ 1 đến 72; tính từ lượt gần nhất",
+                    FieldKind::Number,
+                );
+            }
+            "keepwarm" => {
+                return (
+                    "Giữ ấm",
+                    "Gửi ping định kỳ để bộ nhớ đệm không nguội trong lúc chờ; chỉ có tác dụng khi Giữ hội thoại bật",
+                    FieldKind::Bool,
+                );
+            }
+            "keepwarm_cap_usd" => {
+                return (
+                    "Trần chi phí ping (USD)",
+                    "Một lần giữ ấm dừng khi tiền ping sắp vượt mức này; 0 là không ping",
+                    FieldKind::Number,
+                );
+            }
+            "keepwarm_breakeven" => {
+                return (
+                    "Dừng khi giữ ấm không còn rẻ hơn ghi lại",
+                    "Bật thì lần giữ ấm dừng khi tiền ping sắp vượt giá một lần ghi lại bộ nhớ đệm nguội",
+                    FieldKind::Bool,
+                );
+            }
             _ => {}
         }
     }
@@ -579,6 +626,34 @@ pub fn retry_field() -> ConfigField {
         kind,
         default: json!(0),
         required: false,
+    }
+}
+
+/// The `keep_key` cell of an `ai` block (G12 item 2). It is kept out of `BlockType::config`
+/// because the engine refuses a config value that is empty, and an empty key is allowed.
+pub fn keep_key_field() -> ConfigField {
+    let (label, help, kind) = describe("ai", "keep_key", &Value::Null);
+    ConfigField {
+        key: "keep_key".to_owned(),
+        label: label.to_owned(),
+        help: help.to_owned(),
+        kind,
+        default: json!(""),
+        required: false,
+    }
+}
+
+/// `keep_hours` of an `ai` block is a whole number from 1 to 72 (G12 item 4).
+pub fn validate_keep(config: &Map<String, Value>) -> Result<(), FieldError> {
+    let Some(hours) = config.get("keep_hours").filter(|v| !v.is_null()) else {
+        return Ok(());
+    };
+    match hours.as_u64() {
+        Some(1..=72) => Ok(()),
+        _ => Err(FieldError {
+            key: "keep_hours".to_owned(),
+            reason: "must be a whole number from 1 to 72".to_owned(),
+        }),
     }
 }
 

@@ -1,6 +1,6 @@
 # G12: Giữ hội thoại AI của một đơn và giữ ấm bộ nhớ đệm trong lúc chờ check
 
-Trạng thái: **bước 1 đến 3 PO duyệt ngày 16/12/2026; bước 4 (Checklist) chờ PO duyệt.** Các điều 50 đến 57 thêm ở bước 4, điều 34 và 44 sửa ở bước 4; xem `checklist.md`.
+Trạng thái: **bước 1 đến 4 PO duyệt ngày 16/12/2026; bước 5, 6 xong; bước 7 chờ PO khóa.** Các điều 50 đến 57 thêm ở bước 4, điều 34 và 44 sửa ở bước 4; xem `checklist.md`.
 
 Nguồn:
 
@@ -171,7 +171,7 @@ Lấy nguyên từ bản nháp "giữ ấm bộ nhớ đệm lời nhắc". Bả
 
 ### H. Bổ sung từ bước soát (bước 4)
 
-50. **Trần hòa vốn** (Q1 của plan, PO duyệt): một lần giữ ấm có trần tự tính bằng giá một lần ghi lại đệm nguội trừ phần trả thêm khi ghi đệm 1 giờ thay cho 5 phút, tính theo số token đệm của lượt vừa xong và giá đệm của model (điều 27). Tổng tiền ping của lần giữ ấm sắp vượt mức này thì lần giữ ấm dừng với lý do "giữ ấm không còn rẻ hơn ghi lại". Trần tuyệt đối (điều 34) vẫn áp. Bảng thuộc tính có lựa chọn tắt trần hòa vốn (mặc định bật); tắt thì chỉ còn trần tuyệt đối.
+50. **Trần hòa vốn** (Q1 của plan, PO duyệt): một lần giữ ấm có trần tự tính bằng giá một lần ghi lại đệm nguội trừ phần trả thêm khi ghi đệm 1 giờ thay cho 5 phút, trừ tiếp giá một lần đọc đệm ở lượt nối tiếp (PO chốt ở bước 7), tính theo số token đệm của lượt vừa xong và giá đệm của model (điều 27). Tổng tiền ping của lần giữ ấm sắp vượt mức này thì lần giữ ấm dừng với lý do "giữ ấm không còn rẻ hơn ghi lại". Trần tuyệt đối (điều 34) vẫn áp. Bảng thuộc tính có lựa chọn tắt trần hòa vốn (mặc định bật); tắt thì chỉ còn trần tuyệt đối.
 51. Trần tuyệt đối bằng 0: không ping, như chưa bật Giữ ấm, giao diện nói lý do.
 52. **Module dựng sẵn "Kết thúc hội thoại"** ("Chốt thêm" 1, Q2, Q3 của plan): cấu hình gồm module `ai` đích (chọn trong các module `ai` của cùng workflow) và khóa (`{{in.*}}` như điều 2). Có một cổng vào và một cổng ra, dữ liệu đi qua không đổi.
 53. Job đi qua module này: hội thoại của (module đích, khóa) bị xóa và lần giữ ấm của nó dừng, như người dùng bấm xóa (điều 46). Không có hội thoại nào khớp, hoặc khóa rỗng sau khi thay: không làm gì, job đi tiếp, nhật ký của job ghi lý do. Job không lỗi vì việc này.
