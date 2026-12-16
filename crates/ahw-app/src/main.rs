@@ -9,6 +9,7 @@ mod approval;
 mod assistant;
 mod assistant_page;
 mod bell;
+mod call_panel;
 mod canvas;
 mod config_form;
 mod dialogs;

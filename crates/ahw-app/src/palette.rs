@@ -46,7 +46,7 @@ impl Group {
             "if" | "split" | "merge" => Self::Flow,
             "approval" => Self::Approval,
             "ai" => Self::Ai,
-            "write_files" => Self::Output,
+            "write_files" | "run_workflow" => Self::Output,
             _ => Self::Tool,
         }
     }
@@ -281,6 +281,23 @@ mod tests {
             );
         }
         assert!(html.contains(&kind_label("manual_input")));
+    }
+
+    #[test]
+    fn rw_25_run_workflow_sits_in_the_output_group_as_goi_workflow() {
+        let ctx = Context::new();
+        let _regs = registry::register_builtins(&ctx).unwrap();
+        let _approval = registry::register_approval(&ctx).unwrap();
+        let _call = registry::register_run_workflow(&ctx).unwrap();
+        assert_eq!(Group::of("run_workflow"), Group::Output);
+        assert_eq!(kind_label("run_workflow"), "Gọi workflow");
+        let html = html(registry::kinds(&ctx));
+        let output = groups(&html)
+            .into_iter()
+            .find(|(c, _)| c == "#06b6d4")
+            .unwrap();
+        assert_eq!(output.1, ["run_workflow", "write_files"]);
+        assert!(html.contains("Gọi workflow"));
     }
 
     #[test]
