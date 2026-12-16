@@ -1,7 +1,7 @@
 //! Every user-facing string lives here so a second language can be added in one place.
 
 /// (key, Vietnamese text). Keys are unique and values are never empty (see tests).
-pub const STRINGS: &[(&str, &str)] = &[
+pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("assistant.bubble", "Mở hộp chat của Trợ lý AI"),
     ("assistant.bubble_busy", "Trợ lý đang chạy"),
     ("assistant.bubble_wait", "Trợ lý chờ bạn xác nhận"),
@@ -657,6 +657,105 @@ pub const STRINGS: &[(&str, &str)] = &[
     ("kind.approval", "Duyệt tay"),
     ("palette.ai", "Phòng AI"),
     ("kind.ai", "Phòng AI"),
+    ("kind.end_conversation", "Kết thúc hội thoại"),
+    // G12: kept conversations (tests.md, "Câu chữ"); `{...}` is filled in by the screen.
+    ("keep.label", "Giữ hội thoại"),
+    ("keep.key", "Khóa hội thoại"),
+    (
+        "keep.key_help",
+        "Job có cùng khóa nối tiếp hội thoại của nhau. Để trống thì mỗi job bắt đầu từ đầu.",
+    ),
+    ("keep.hours", "Giữ trong (giờ)"),
+    ("keep.warm", "Giữ ấm"),
+    ("keep.cap", "Trần chi phí ping (USD)"),
+    ("keep.breakeven", "Dừng khi giữ ấm không còn rẻ hơn ghi lại"),
+    ("keep.list_title", "Hội thoại đang giữ"),
+    ("keep.delete", "Xóa"),
+    ("keep.delete_all", "Xóa tất cả"),
+    ("keep.cancel", "Hủy"),
+    ("keep.left", "còn {giờ} giờ {phút} phút"),
+    ("keep.turns", "{n} lượt"),
+    ("keep.pings", "{n} ping, {usd} USD"),
+    ("keep.is_warm", "Đang giữ ấm"),
+    ("keep.not_warm", "Không giữ ấm: {lý do}"),
+    ("keep.not_warm_plain", "Không giữ ấm"),
+    (
+        "keep.confirm_one",
+        "Xóa hội thoại của khóa {khóa}? Job sau sẽ bắt đầu từ đầu.",
+    ),
+    ("keep.confirm_all", "Xóa mọi hội thoại module này đang giữ?"),
+    ("keep.stop.expired", "hết hạn giữ"),
+    ("keep.stop.breakeven", "giữ ấm không còn rẻ hơn ghi lại"),
+    ("keep.stop.cap", "đã tới trần chi phí ping"),
+    ("keep.stop.app_exit", "ứng dụng thoát"),
+    ("keep.stop.keepwarm_off", "đã tắt Giữ ấm"),
+    ("keep.stop.keep_off", "đã tắt Giữ hội thoại"),
+    ("keep.stop.deleted", "hội thoại đã bị xóa"),
+    ("keep.stop.new_turn", "có lượt mới tại module"),
+    ("keep.stop.config_changed", "đổi model hoặc công cụ"),
+    ("keep.stop.miss", "ping trượt đệm"),
+    ("keep.stop.errors", "hai ping liền nhau lỗi"),
+    ("keep.stop.cold", "đệm đã nguội"),
+    ("keep.stop.ended", "module Kết thúc hội thoại đã chạy"),
+    ("keep.no.no_cache", "lượt vừa rồi không dùng đệm"),
+    ("keep.no.full", "đã đủ {n} hội thoại được giữ ấm cùng lúc"),
+    ("keep.no.cap_zero", "trần chi phí ping bằng 0"),
+    (
+        "keep.no.unknown_ttl",
+        "không biết thời hạn đệm của model này",
+    ),
+    (
+        "keep.no.cli_no_cache",
+        "Model kiểu cli này chỉ nối tiếp phiên, không giữ ấm.",
+    ),
+    ("keep.log.resume", "Nối tiếp hội thoại {khóa}, {n} lượt cũ"),
+    ("keep.log.none", "Bắt đầu mới: chưa có hội thoại"),
+    ("keep.log.expired", "Bắt đầu mới: hội thoại đã hết hạn"),
+    ("keep.log.model_changed", "Bắt đầu mới: đổi model"),
+    ("keep.log.tools_changed", "Bắt đầu mới: đổi công cụ"),
+    (
+        "keep.log.unreadable",
+        "Bắt đầu mới: không đọc được tệp hội thoại",
+    ),
+    (
+        "keep.log.too_long",
+        "Bắt đầu mới: hội thoại quá dài, tóm tắt không được",
+    ),
+    (
+        "keep.log.bad_key",
+        "Không giữ hội thoại: khóa rỗng hoặc dài quá 200 ký tự",
+    ),
+    ("keep.log.too_big", "Không lưu hội thoại: quá 10 MB"),
+    (
+        "keep.log.no_session",
+        "Bắt đầu phiên mới: CLI không trả mã phiên",
+    ),
+    (
+        "keep.log.no_resume",
+        "Bắt đầu phiên mới: model không khai cách nối tiếp",
+    ),
+    (
+        "keep.log.session_missing",
+        "Bắt đầu phiên mới: CLI không còn phiên cũ",
+    ),
+    (
+        "keep.log.end",
+        "Đã kết thúc hội thoại {khóa} của module {module}",
+    ),
+    (
+        "keep.log.bad_target",
+        "Module đích không còn trong workflow hoặc không phải module ai",
+    ),
+    (
+        "keep.cli_forget",
+        "Nội dung hội thoại nằm ở nơi lưu của CLI. Xóa ở đây chỉ làm ứng dụng quên mã phiên, không xóa tệp của CLI.",
+    ),
+    (
+        "keep.cold_hint",
+        "Lượt vừa rồi phải ghi lại đệm, tốn {usd} USD. Bật Giữ ấm để đệm còn ấm trong lúc chờ.",
+    ),
+    ("keep.target", "Module AI đích"),
+    ("keep.target_none", "Chọn module AI"),
     ("approval.label", "Chờ duyệt"),
     (
         "approval.hidden",
@@ -879,6 +978,11 @@ pub fn t(key: &'static str) -> &'static str {
         .map_or(key, |(_, v)| *v)
 }
 
+/// The text of `key`, or `None` when there is none.
+pub fn try_t(key: &str) -> Option<&'static str> {
+    STRINGS.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+}
+
 /// Vietnamese label of a block type; a type without one (a plugin) shows its own name.
 pub fn kind_label(kind: &str) -> String {
     label("kind", kind)
@@ -924,5 +1028,75 @@ mod tests {
     fn v15_01_lookup_returns_value_or_key() {
         assert_eq!(t("nav.workflow"), "Workflow");
         assert_eq!(t("no.such.key"), "no.such.key");
+    }
+
+    /// KH-90: every word of the table "Câu chữ" of tests.md is in `strings.rs` as it is written.
+    #[test]
+    fn kh90_the_locked_words_are_in_strings() {
+        let words = [
+            "Giữ hội thoại",
+            "Khóa hội thoại",
+            "Job có cùng khóa nối tiếp hội thoại của nhau. Để trống thì mỗi job bắt đầu từ đầu.",
+            "Giữ trong (giờ)",
+            "Giữ ấm",
+            "Trần chi phí ping (USD)",
+            "Dừng khi giữ ấm không còn rẻ hơn ghi lại",
+            "Hội thoại đang giữ",
+            "Xóa",
+            "Xóa tất cả",
+            "còn {giờ} giờ {phút} phút",
+            "{n} lượt",
+            "{n} ping, {usd} USD",
+            "Đang giữ ấm",
+            "Không giữ ấm: {lý do}",
+            "Xóa hội thoại của khóa {khóa}? Job sau sẽ bắt đầu từ đầu.",
+            "Xóa mọi hội thoại module này đang giữ?",
+            "hết hạn giữ",
+            "giữ ấm không còn rẻ hơn ghi lại",
+            "đã tới trần chi phí ping",
+            "ứng dụng thoát",
+            "đã tắt Giữ ấm",
+            "đã tắt Giữ hội thoại",
+            "hội thoại đã bị xóa",
+            "có lượt mới tại module",
+            "đổi model hoặc công cụ",
+            "ping trượt đệm",
+            "hai ping liền nhau lỗi",
+            "đệm đã nguội",
+            "module Kết thúc hội thoại đã chạy",
+            "lượt vừa rồi không dùng đệm",
+            "đã đủ {n} hội thoại được giữ ấm cùng lúc",
+            "trần chi phí ping bằng 0",
+            "không biết thời hạn đệm của model này",
+            "Model kiểu cli này chỉ nối tiếp phiên, không giữ ấm.",
+            "Nối tiếp hội thoại {khóa}, {n} lượt cũ",
+            "Bắt đầu mới: chưa có hội thoại",
+            "Bắt đầu mới: hội thoại đã hết hạn",
+            "Bắt đầu mới: đổi model",
+            "Bắt đầu mới: đổi công cụ",
+            "Bắt đầu mới: không đọc được tệp hội thoại",
+            "Bắt đầu mới: hội thoại quá dài, tóm tắt không được",
+            "Không giữ hội thoại: khóa rỗng hoặc dài quá 200 ký tự",
+            "Không lưu hội thoại: quá 10 MB",
+            "Bắt đầu phiên mới: CLI không trả mã phiên",
+            "Bắt đầu phiên mới: model không khai cách nối tiếp",
+            "Bắt đầu phiên mới: CLI không còn phiên cũ",
+            "Đã kết thúc hội thoại {khóa} của module {module}",
+            "Module đích không còn trong workflow hoặc không phải module ai",
+            "Nội dung hội thoại nằm ở nơi lưu của CLI. Xóa ở đây chỉ làm ứng dụng quên mã phiên, không xóa tệp của CLI.",
+            "Lượt vừa rồi phải ghi lại đệm, tốn {usd} USD. Bật Giữ ấm để đệm còn ấm trong lúc chờ.",
+            "Đọc đệm",
+            "Ghi đệm",
+            "Giá đọc đệm",
+            "Giá ghi đệm 5 phút",
+            "Giá ghi đệm 1 giờ",
+            "Thời hạn đệm (phút)",
+            "Số hội thoại giữ ấm cùng lúc",
+            "Kết thúc hội thoại",
+            "Module AI đích",
+        ];
+        for word in words {
+            assert!(STRINGS.iter().any(|(_, v)| *v == word), "missing: {word}");
+        }
     }
 }

@@ -2151,7 +2151,7 @@ pub fn ModelsPage(view: ModelsView, on_action: EventHandler<ModelAction>) -> Ele
 
 /// One box of the cache prices and lifetime of a model; an empty box sends an empty text.
 #[component]
-fn CacheCell(
+pub(crate) fn CacheCell(
     label: &'static str,
     role: &'static str,
     value: String,

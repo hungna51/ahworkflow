@@ -3,6 +3,7 @@
 //! the block; a retry (G1) starts it again from the first message.
 
 pub mod cost;
+pub mod end;
 pub mod keep;
 pub mod keep_compact;
 pub mod keepwarm;
@@ -115,7 +116,7 @@ impl Config {
 
 /// `workspaces/<block>/<job>` under the workflow folder, which the block runner is not told
 /// otherwise: the workflow folder and the block id.
-fn locate(workspace: &Path) -> Result<(PathBuf, String), String> {
+pub(super) fn locate(workspace: &Path) -> Result<(PathBuf, String), String> {
     let block = workspace.parent();
     let found = block.and_then(|b| Some((b.parent()?.parent()?, b.file_name()?)));
     found
@@ -661,6 +662,18 @@ impl Agent<'_> {
                 total_usd: answer.total_usd.unwrap_or(prev_total),
             });
         }
+        // The ping needs a session to go on in and numbers of the cache from the CLI (item 44).
+        let warm = self.warm_after(cfg, answer.usage).map(|w| {
+            if answer.session.is_none() {
+                keepwarm::Warm {
+                    state: "off".to_owned(),
+                    reason: "cli_no_cache".to_owned(),
+                    ..keepwarm::Warm::default()
+                }
+            } else {
+                w
+            }
+        });
         let conv = Conversation {
             key: k.key.clone(),
             model: self.def.id.clone(),
@@ -670,7 +683,7 @@ impl Agent<'_> {
             last_job: self.input.job.to_owned(),
             turns: vec![],
             cold_write_usd: 0.0,
-            keepwarm: None,
+            keepwarm: warm,
             sessions,
             note,
         };

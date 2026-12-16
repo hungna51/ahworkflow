@@ -19,6 +19,7 @@ mod files_model;
 mod inspector;
 mod instance;
 mod job_view;
+mod keep_panel;
 mod manual;
 mod model_cost;
 mod models_page;
@@ -181,6 +182,7 @@ fn main() {
     let _approval = registry::register_approval(&ctx).expect("built-in kinds are unique");
     // The `ai` block (G4) with the models, skills and limits it reads from the data folder.
     let _ai = registry::register_ai(&ctx).expect("built-in kinds are unique");
+    let _end = registry::register_end_conversation(&ctx).expect("built-in kinds are unique");
     let _ping = ahw_core::ai::provide_ping(&ctx);
     let _limits = ahw_core::ai::limits::provide(&ctx);
     // One ceiling per listening plugin for every workflow the app runs (G7).

@@ -679,7 +679,7 @@ fn parse_keepwarm_max(text: &str) -> Option<u32> {
 
 /// The box "Số hội thoại giữ ấm cùng lúc" (G12 item 35); a bad value is refused and says so.
 #[component]
-fn KeepwarmMaxField(settings: Settings, on_change: EventHandler<Edit>) -> Element {
+pub(crate) fn KeepwarmMaxField(settings: Settings, on_change: EventHandler<Edit>) -> Element {
     let mut bad = use_signal(|| false);
     rsx! {
         div { class: "border-t border-[var(--border-c)] pt-4", "data-role": "keepwarm-max",

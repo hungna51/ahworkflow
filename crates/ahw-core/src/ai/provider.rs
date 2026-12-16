@@ -195,6 +195,18 @@ pub trait Provider: Send + Sync {
     /// `None` asks for nothing. A provider that caches by itself ignores it.
     fn cache(&self, _ttl: Option<CacheTtl>, _kept: usize) {}
 
+    /// A ping of the session of a `cli` model (G12 item 44, K14): the command line of
+    /// `Cli::keepwarm_invocation`. Gives the cache numbers and the output tokens.
+    fn ping_session(
+        &self,
+        _session: &str,
+        _timeout: Duration,
+    ) -> Result<(CacheUsage, u64), ProviderError> {
+        Err(ProviderError::Invalid(
+            "model này không nhận ping giữ ấm".into(),
+        ))
+    }
+
     /// A `cli` model run in a session (G12 items 40 to 43): `resume` is the session to go on in.
     fn complete_session(
         &self,
@@ -738,21 +750,33 @@ impl Cli {
             Message::Tool { content, .. } => content.as_str(),
         }));
         prompt.retain(|p| !p.is_empty());
-        let program = &self.command[0];
         let (mut args, stdin) = self.build_invocation(prompt.join("\n\n"));
         if let Some(session) = resume {
             args.extend(self.resume_args(session));
         }
+        self.run_raw(&args, stdin, req.timeout, resume.is_some())
+    }
+
+    /// Runs the command with `args` and `stdin`. `resumed`: a silent failure then means the
+    /// session is gone.
+    fn run_raw(
+        &self,
+        args: &[String],
+        stdin: String,
+        timeout: Duration,
+        resumed: bool,
+    ) -> Result<String, ProviderError> {
+        let program = &self.command[0];
         let none: [(&str, &str); 0] = [];
         let (status, stdout, stderr) =
-            crate::plugin::run_child(program, &args, none, &self.workspace, stdin, req.timeout)
+            crate::plugin::run_child(program, args, none, &self.workspace, stdin, timeout)
                 .map_err(ProviderError::Cli)?;
         let with_stderr = |msg: String| match stderr.trim() {
             "" => ProviderError::Cli(msg),
             err => ProviderError::Cli(format!("{msg}\n{err}")),
         };
         let silent_failure = matches!(&status, Ok(s) if !s.success()) && stdout.trim().is_empty();
-        if resume.is_some() && silent_failure {
+        if resumed && silent_failure {
             return Err(with_stderr_gone(
                 format!("`{program}` thoát với lỗi"),
                 &stderr,
@@ -829,6 +853,24 @@ impl Provider for Cli {
     /// `tools` are ignored: the CLI has its own (spec Q9).
     fn complete(&self, req: &Request) -> Result<Response, ProviderError> {
         parse_cli(&self.exec(req, None)?)
+    }
+
+    fn ping_session(
+        &self,
+        session: &str,
+        timeout: Duration,
+    ) -> Result<(CacheUsage, u64), ProviderError> {
+        let (args, stdin) = self.keepwarm_invocation(session);
+        let stdout = self.run_raw(&args, stdin, timeout, false)?;
+        let v: Value = serde_json::from_str(&stdout).unwrap_or(Value::Null);
+        let n = |k: &str| v["usage"][k].as_u64().unwrap_or(0);
+        let usage = CacheUsage {
+            input: n("input_tokens"),
+            write: n("cache_creation_input_tokens"),
+            write_1h: 0,
+            read: n("cache_read_input_tokens"),
+        };
+        Ok((usage, n("output_tokens")))
     }
 
     fn complete_session(

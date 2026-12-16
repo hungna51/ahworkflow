@@ -79,15 +79,12 @@ pub fn after_turn(p: &Plan) -> Warm {
     if p.cap_usd <= 0.0 {
         return off("cap_zero");
     }
-    if p.def.kind == ModelKind::Cli {
-        return off("cli_no_cache");
-    }
     let prefix = p.usage.read + p.usage.write;
     if prefix == 0 {
         return off("no_cache");
     }
     let (interval_min, ttl_min) = match p.def.kind {
-        ModelKind::Anthropic => (ANTHROPIC_INTERVAL_MIN, ANTHROPIC_TTL_MIN),
+        ModelKind::Anthropic | ModelKind::Cli => (ANTHROPIC_INTERVAL_MIN, ANTHROPIC_TTL_MIN),
         _ => match p.options.cache_ttl_min {
             Some(m) if m > 5 => (m - 5, m),
             _ => return off("unknown_ttl"),
@@ -103,8 +100,13 @@ pub fn after_turn(p: &Plan) -> Warm {
         ttl_min,
         last_ms: p.now_ms,
         cap_usd: p.cap_usd,
-        ceiling_usd: p.breakeven.then_some(ceiling),
-        ping_usd: tokens * prices.read,
+        // A CLI has no price of writing again to weigh against: only the cap stops it.
+        ceiling_usd: (p.breakeven && p.def.kind != ModelKind::Cli).then_some(ceiling),
+        ping_usd: if p.def.kind == ModelKind::Cli {
+            0.0
+        } else {
+            tokens * prices.read
+        },
         ..Warm::default()
     }
 }
@@ -423,6 +425,31 @@ impl Worker<'_> {
         log(self.wf, self.block, &line);
     }
 
+    /// The ping of the session of a `cli` model (item 44, K14).
+    fn ping_cli(
+        &self,
+        def: &ModelDef,
+        conv: &Conversation,
+    ) -> Option<Result<(CacheUsage, u64, f64), String>> {
+        let session = conv.sessions.last()?.session.clone();
+        let limits = self.ctx.service::<super::limits::Limits>("ai.limits");
+        let _slot = match &limits {
+            Some(l) => Some(l.try_acquire(&def.id, def.max_parallel)?),
+            None => None,
+        };
+        let provider = match super::provider_for(Some(self.ctx), def, &std::env::temp_dir()) {
+            Ok(p) => p,
+            Err(e) => return Some(Err(e.to_string())),
+        };
+        Some(match provider.ping_session(&session, PING_TIMEOUT) {
+            Ok((usage, output)) => {
+                let usd = (usage.input as f64 * def.price_in + output as f64 * def.price_out) / 1e6;
+                Ok((usage, output, usd))
+            }
+            Err(e) => Err(e.to_string()),
+        })
+    }
+
     /// Sends the ping. `None` when it cannot be sent now (no free place, no model): it is
     /// looked at again at the next tick. `Some(Err)` is a ping that failed; the text has the
     /// key masked.
@@ -435,6 +462,9 @@ impl Worker<'_> {
         let models = self.ctx.service::<Models>("ai.models")?;
         let model = cfg.get("model").and_then(Value::as_str);
         let def = models.resolve(self.block, model).ok()?;
+        if def.kind == ModelKind::Cli {
+            return self.ping_cli(&def, conv);
+        }
         let limits = self.ctx.service::<super::limits::Limits>("ai.limits");
         let _slot = match &limits {
             Some(l) => Some(l.try_acquire(&def.id, def.max_parallel)?),

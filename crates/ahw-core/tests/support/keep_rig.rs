@@ -583,3 +583,37 @@ impl Kr {
             .collect()
     }
 }
+
+// ---- G12 B5: the block that ends a conversation --------------------------------------------
+
+impl Kr {
+    /// Adds a source `b` and a block `id` of kind `end_conversation` fed by it on port `ma`, and
+    /// opens the workflow again.
+    pub fn add_end(&mut self, id: &str, target: &str, key: &str) {
+        let _ =
+            ahw_core::registry::register_end_conversation(&self.ctx).map(|r| self._regs.push(r));
+        let path = self.wf().join("workflow.json");
+        let mut wf: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        wf["blocks"].as_array_mut().unwrap().extend([
+            json!({ "id": "b", "kind": "manual_input", "outputs": [{ "name": "text", "type": "text" }] }),
+            json!({ "id": id, "kind": "end_conversation",
+                    "config": { "target": target, "key": key },
+                    "inputs": [{ "name": "ma", "type": "text" }],
+                    "outputs": [{ "name": "out", "type": "json" }] }),
+        ]);
+        wf["wires"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "from": "b.text", "to": format!("{id}.ma") }));
+        wf["revision"] = json!(wf["revision"].as_u64().unwrap_or(0) + 1);
+        fs::write(&path, wf.to_string()).unwrap();
+        self.reopen();
+    }
+
+    /// Starts a job at `b` with `text` and runs the engine until nothing is left.
+    pub fn go_end(&self, text: &str) -> String {
+        let job = self.engine.trigger("b", Some(text), None).unwrap();
+        self.drain();
+        job
+    }
+}

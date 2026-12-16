@@ -420,11 +420,22 @@ pub fn sweep(wf_dir: &Path, now_ms: u64) {
 /// Removes the conversation of (`block`, `key`), as a person asks (item 46, 53). Whether there
 /// was one.
 pub fn delete(wf_dir: &Path, block: &str, key: &str, now_ms: u64) -> io::Result<bool> {
+    delete_with(wf_dir, block, key, now_ms, "deleted")
+}
+
+/// [`delete`] with the reason the warm-keeping is said to stop with.
+pub fn delete_with(
+    wf_dir: &Path,
+    block: &str,
+    key: &str,
+    now_ms: u64,
+    reason: &str,
+) -> io::Result<bool> {
     let path = conversation_path(wf_dir, block, key);
     if let Loaded::Found(c) = load(&path)
         && c.keepwarm.as_ref().is_some_and(|w| w.state == "on")
     {
-        crate::ai::keepwarm::log_stop(wf_dir, block, key, "deleted", now_ms);
+        crate::ai::keepwarm::log_stop(wf_dir, block, key, reason, now_ms);
     }
     if !path.exists() {
         return Ok(false);
@@ -434,6 +445,80 @@ pub fn delete(wf_dir: &Path, block: &str, key: &str, now_ms: u64) -> io::Result<
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
     }
+}
+
+/// Removes every conversation of `block` (item 46). How many there were.
+pub fn delete_all(wf_dir: &Path, block: &str, now_ms: u64) -> io::Result<usize> {
+    let mut n = 0;
+    for info in list(wf_dir, now_ms)
+        .into_iter()
+        .filter(|i| i.module == block)
+    {
+        n += usize::from(delete(wf_dir, block, &info.key, now_ms)?);
+    }
+    Ok(n)
+}
+
+/// What the list of kept conversations shows for each (item 46).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Info {
+    pub module: String,
+    pub key: String,
+    /// Milliseconds the conversation is still kept for; 0 once it ran out.
+    pub left_ms: u64,
+    pub turns: u64,
+    pub warm: bool,
+    /// Why it is not kept warm (a code of tests.md), when it is not; empty when it never asked.
+    pub reason: String,
+    pub pings: u64,
+    pub spent_usd: f64,
+    /// What the last turn paid to write a cold cache again (item 47).
+    pub cold_write_usd: f64,
+}
+
+/// Every kept conversation of the workflow in `wf_dir`, by module then key.
+pub fn list(wf_dir: &Path, now_ms: u64) -> Vec<Info> {
+    let wf = Workflow::load(wf_dir).ok();
+    let root = wf_dir.join("state").join("conversations");
+    let mut out = vec![];
+    for module in fs::read_dir(root).into_iter().flatten().flatten() {
+        let name = module.file_name().to_string_lossy().into_owned();
+        let block = wf
+            .as_ref()
+            .and_then(|w| w.blocks.iter().find(|b| b.id == name));
+        for file in fs::read_dir(module.path()).into_iter().flatten().flatten() {
+            let path = file.path();
+            if path.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let Loaded::Found(c) = load(&path) else {
+                continue;
+            };
+            let hours = block.map_or(c.keep_hours, hours_of);
+            let end = c.updated_ms.saturating_add(hours.saturating_mul(HOUR_MS));
+            let warm = c.keepwarm.as_ref();
+            out.push(Info {
+                module: name.clone(),
+                key: c.key.clone(),
+                left_ms: end.saturating_sub(now_ms),
+                turns: if c.turns.is_empty() {
+                    c.sessions.len() as u64
+                } else {
+                    c.turn_count()
+                },
+                warm: warm.is_some_and(|w| w.state == "on" || w.state == "pending"),
+                reason: warm
+                    .filter(|w| w.state == "off")
+                    .map(|w| w.reason.clone())
+                    .unwrap_or_default(),
+                pings: warm.map_or(0, |w| w.pings),
+                spent_usd: warm.map_or(0.0, |w| w.spent_usd),
+                cold_write_usd: c.cold_write_usd,
+            });
+        }
+    }
+    out.sort_by(|a, b| (&a.module, &a.key).cmp(&(&b.module, &b.key)));
+    out
 }
 
 /// A redactor for everything the app knows to hide: model keys and the secret settings of the
@@ -453,6 +538,13 @@ pub fn redactor(ctx: &Context) -> Redactor {
 pub fn keep_text(action: &str, reason: &str, key: &str, turns: u64) -> String {
     match (action, reason) {
         ("resume", _) => format!("Nối tiếp hội thoại {key}, {turns} lượt cũ"),
+        ("end", r) => {
+            let module = r.strip_prefix("end:").unwrap_or_default();
+            format!("Đã kết thúc hội thoại {key} của module {module}")
+        }
+        ("off", "bad_target") => {
+            "Module đích không còn trong workflow hoặc không phải module ai".to_owned()
+        }
         ("fresh", "none") => "Bắt đầu mới: chưa có hội thoại".to_owned(),
         ("fresh", "expired") => "Bắt đầu mới: hội thoại đã hết hạn".to_owned(),
         ("fresh", "model_changed") => "Bắt đầu mới: đổi model".to_owned(),

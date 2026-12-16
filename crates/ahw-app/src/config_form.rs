@@ -175,6 +175,9 @@ pub fn ConfigForm(
         .iter()
         .any(|m| m.id == chosen && m.kind == ModelKind::Cli);
     let options: Vec<(String, String)> = models.into_iter().map(|m| (m.id, m.name)).collect();
+    // With "Giữ hội thoại" off the other cells of it have nothing to do (G12 item 1).
+    let keep_off = fields.iter().any(|f| f.key == "keep")
+        && !config.get("keep").and_then(Value::as_bool).unwrap_or(false);
     rsx! {
         div { class: "flex flex-col gap-3", "data-role": "config-form",
             h3 { class: "text-xs font-semibold text-[var(--text-muted)]", {t("config.title")} }
@@ -194,7 +197,8 @@ pub fn ConfigForm(
                     FieldRow {
                         key: "{block_id}/{f.key}",
                         block_id: block_id.clone(),
-                        off: cli && matches!(f.key.as_str(), "skills" | "tools" | "allow_irreversible"),
+                        off: (cli && matches!(f.key.as_str(), "skills" | "tools" | "allow_irreversible"))
+                            || (keep_off && matches!(f.key.as_str(), "keep_key" | "keep_hours" | "keepwarm" | "keepwarm_cap_usd" | "keepwarm_breakeven")),
                         models: options.clone(),
                         field: f,
                         value,
@@ -305,6 +309,7 @@ fn FieldRow(
                         input {
                             r#type: "checkbox",
                             role: "switch",
+                            disabled: off,
                             id: "{id}",
                             "data-role": "config-input",
                             checked: value.as_bool().unwrap_or(false),
@@ -355,6 +360,8 @@ fn FieldRow(
                                 class: input,
                                 r#type: if other == FieldKind::Number { "number" } else { "text" },
                                 step: "any",
+                                min: if field.key == "keep_hours" { Some("1") } else { None },
+                                max: if field.key == "keep_hours" { Some("72") } else { None },
                                 id: "{id}",
                                 disabled: off,
                                 "data-role": "config-input",
