@@ -177,7 +177,9 @@ impl UiState {
             // Counted at `Started`, which comes before it at a wait block too.
             | EventKind::AwaitingPlugin { .. }
             | EventKind::Resumed { rerun: false }
-            | EventKind::ListenerExited { .. } => {}
+            | EventKind::ListenerExited { .. }
+            | EventKind::CalledWorkflow { .. }
+            | EventKind::CalledBy { .. } => {}
             // The job goes back to the queue to run again.
             EventKind::Resumed { rerun: true } => {
                 b.inflight = b.inflight.saturating_sub(1);

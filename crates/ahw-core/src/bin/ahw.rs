@@ -223,6 +223,7 @@ fn plugin(sub: &str, rest: &[String]) -> Option<Result<(), String>> {
     let _builtins = registry::register_builtins(&ctx);
     let _approval = registry::register_approval(&ctx);
     let _ai = registry::register_ai(&ctx);
+    let _run_workflow = registry::register_run_workflow(&ctx);
     let _secrets = ahw_core::secrets::provide(&ctx, ahw_core::secrets::default_store());
     let _log = actions::provide(&ctx, ActionLog::open(&data));
     let manager = PluginManager::new(ctx.clone(), &data);
@@ -676,6 +677,7 @@ fn open_engine(wf: &Path) -> Result<Engine, EngineError> {
     let mut regs = registry::register_builtins(&ctx)?;
     regs.push(registry::register_approval(&ctx)?);
     regs.push(registry::register_ai(&ctx)?);
+    regs.push(registry::register_run_workflow(&ctx)?);
     regs.push(ahw_core::ai::provide_ping(&ctx));
     regs.push(limits::provide(&ctx));
     regs.push(ahw_core::plugin_limits::provide(&ctx));

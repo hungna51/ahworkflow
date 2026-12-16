@@ -203,6 +203,22 @@ fn event_text(kind: &EventKind) -> String {
         EventKind::ListenerExited { plugin, error } => {
             format!("{} {plugin}: {error}", t("status.ev_listener_exited"))
         }
+        EventKind::CalledWorkflow {
+            target_workflow,
+            target_block,
+            target_job,
+        } => format!(
+            "{} {target_workflow} / {target_block} ({target_job})",
+            t("status.ev_called_workflow")
+        ),
+        EventKind::CalledBy {
+            caller_workflow,
+            caller_block,
+            caller_job,
+        } => format!(
+            "{} {caller_workflow} / {caller_block} ({caller_job})",
+            t("status.ev_called_by")
+        ),
     }
 }
 

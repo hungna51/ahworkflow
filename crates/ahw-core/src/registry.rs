@@ -690,3 +690,34 @@ fn file_names(dir: &Path, names: &mut Vec<String>) -> std::io::Result<()> {
     }
     Ok(())
 }
+
+/// Registers the built-in `run_workflow` block type (G11), kept separate from
+/// `register_builtins` so locked G1 block-count tests stay intact.
+pub fn register_run_workflow(ctx: &Context) -> Result<Registration, DuplicateKind> {
+    let weak = ctx.downgrade();
+    let config = json!({
+        "workflow": "",
+        "block": "",
+        "data_port": "",
+        "files_port": "",
+        "max_depth": crate::engine::calling::DEFAULT_MAX_DEPTH,
+    })
+    .as_object()
+    .cloned()
+    .unwrap_or_default();
+    register(
+        ctx,
+        BlockType {
+            kind: "run_workflow".to_owned(),
+            inputs: vec![Port::new("data", "json"), Port::new("files", "file")],
+            outputs: vec![Port::new("out", "json")],
+            config,
+            run: Arc::new(move |input| {
+                let ctx = weak
+                    .upgrade()
+                    .ok_or_else(|| "the host is gone".to_owned())?;
+                crate::engine::calling::run(&ctx, input)
+            }),
+        },
+    )
+}

@@ -313,3 +313,49 @@ fn find_cycle(next: &[Vec<usize>]) -> Option<Vec<usize>> {
         }
     })
 }
+
+/// Returns `(split_or_kind, gather_block_id)` if `block_id` is a gather-mode merge
+/// or lies strictly between a `split` and its `gather_for` merge (G11 item 43).
+pub fn between_split_and_gather(wf: &Workflow, block_id: &str) -> Option<(String, String)> {
+    let target = wf.blocks.iter().find(|b| b.id == block_id)?;
+    if target.is_gather_merge() {
+        let split_id = wf
+            .blocks
+            .iter()
+            .find(|b| b.kind == "split" && wf.gather_for(&b.id).is_some_and(|g| g.id == target.id))
+            .map_or_else(|| "split".to_owned(), |b| b.id.clone());
+        return Some((split_id, target.id.clone()));
+    }
+    let reaches = |start: &str, goal: &str, stop_at: Option<&str>| -> bool {
+        let mut queue = std::collections::VecDeque::from([start]);
+        let mut seen = std::collections::HashSet::from([start]);
+        while let Some(cur) = queue.pop_front() {
+            let prefix = format!("{cur}.");
+            for w in wf.wires.iter().filter(|w| w.from.starts_with(&prefix)) {
+                let next = w.to.split_once('.').map_or(w.to.as_str(), |(b, _)| b);
+                if next == goal {
+                    return true;
+                }
+                if stop_at == Some(next) {
+                    continue;
+                }
+                if seen.insert(next) {
+                    queue.push_back(next);
+                }
+            }
+        }
+        false
+    };
+    for b in &wf.blocks {
+        if b.kind != "split" || b.id == block_id {
+            continue;
+        }
+        let Some(g) = wf.gather_for(&b.id) else {
+            continue;
+        };
+        if reaches(&b.id, block_id, Some(&g.id)) && reaches(block_id, &g.id, None) {
+            return Some((b.id.clone(), g.id.clone()));
+        }
+    }
+    None
+}

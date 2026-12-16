@@ -786,6 +786,8 @@ pub const STRINGS: &[(&str, &str)] = &[
     ),
     ("status.ev_awaiting_plugin", "đang chờ:"),
     ("status.ev_resumed", "plugin cho chạy tiếp"),
+    ("status.ev_called_workflow", "đã gọi workflow:"),
+    ("status.ev_called_by", "được gọi từ:"),
     ("status.open_folder", "Mở thư mục"),
     ("status.resume", "Chạy tiếp từ đây"),
     ("block.switch", "Bật hoặc tắt module"),
