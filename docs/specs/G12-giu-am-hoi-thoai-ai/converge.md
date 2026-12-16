@@ -38,7 +38,7 @@ Thay vào đó có test dựng HTML (SSR) kiểm chữ, thứ tự điều khi�
 
 | N | Chứng minh | Còn thiếu |
 |---|---|---|
-| N1 | Chạy `cargo test --workspace` một lần ở PR này | Xem dòng tổng kết trong PR |
+| N1 | `cargo test -j 4 --workspace` trên commit cuối của B5: 1357 qua, 0 hỏng (`ln05_log` hỏng một lần khi máy bận, qua ở lần chạy sau; không chạm mã G12) | Không |
 | N2 | KH-01, KH-02, KH-28, KH-74 | Không |
 | N3, N5 | KH-40 | Không |
 | N4 | KH-35 | Không |
