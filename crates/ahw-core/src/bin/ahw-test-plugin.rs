@@ -21,6 +21,7 @@
 //!   argv ...  outputs = { "argv": <the arguments after `argv`>, "env": <$AHW_T or null> }
 //!   tab <json>      print <json> as it is (a plugin tab's reply)
 //!   tab-argv ...    a text view that shows the arguments after `tab-argv`
+//!   tab-echo        a text view whose text is the JSON `{ stdin, settings, argv }` it got (G8)
 //!   tab-rows <n>    a table view with n rows
 //!   tab-text <n>    a text view of n letters
 //!   cli <m>   a G4 `cli` model: stdin is plain text (see `cli`)
@@ -134,6 +135,15 @@ fn main() -> ExitCode {
         }
         "tab" => {
             println!("{}", args.get(1).map_or("", String::as_str));
+            return ExitCode::SUCCESS;
+        }
+        "tab-echo" => {
+            let settings: serde_json::Map<_, _> = settings().map(|(k, v)| (k, v.into())).collect();
+            let seen = serde_json::json!({ "stdin": request, "settings": settings, "argv": args });
+            println!(
+                "{}",
+                serde_json::json!({ "view": "text", "text": seen.to_string() })
+            );
             return ExitCode::SUCCESS;
         }
         "tab-argv" => {

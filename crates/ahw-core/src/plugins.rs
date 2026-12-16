@@ -255,6 +255,14 @@ impl PluginManager {
         self.lock().entries.iter().map(|e| e.info.clone()).collect()
     }
 
+    /// The settings of plugin `id` as its processes get them (`AHW_SETTING_*`), read now, with
+    /// the secret values to hide. A plugin that declares none, or is not there, gets nothing.
+    pub fn process_env(&self, id: &str) -> Result<crate::plugin_settings::ProcessEnv, String> {
+        let decls = self.info(id).map(|i| i.settings).unwrap_or_default();
+        let store = crate::secrets::store(&self.ctx);
+        crate::plugin_settings::env_for(&self.plugin_dir(id), &decls, store.as_deref())
+    }
+
     /// The folder of plugin `id`, where its `settings.json` lives.
     pub fn plugin_dir(&self, id: &str) -> PathBuf {
         self.plugins_dir.join(id)
