@@ -1,6 +1,6 @@
 # G14: Checklist (bước 4)
 
-Trạng thái: **chờ PO duyệt.** Soát `spec.md` và `plan.md` ngày 17/12/2026.
+Trạng thái: **PO duyệt và đồng ý cả 4 đề xuất ngày 17/12/2026.** Bốn điểm dưới đây là quyết định đã chốt. Soát `spec.md` và `plan.md` ngày 17/12/2026.
 
 ## Đã đủ và rõ
 

@@ -1,6 +1,6 @@
 # G14: Bảng có nhãn màu, thẻ người, màu dòng và nhóm (bước 1)
 
-Trạng thái: **bước 1 và 2 PO duyệt ngày 17/12/2026 (đồng ý cả 4 đề xuất); plan và checklist chờ duyệt.**
+Trạng thái: **bước 1 đến 4 PO duyệt ngày 17/12/2026; còn bước 5 (việc), 6 (soát lệch), 7 (bộ test, cần PO khóa).**
 
 Nguồn: PO yêu cầu trong chat ngày 17/12/2026. Khi thử tab Đơn của plugin Teams (chế độ xem, issue 35 của repo plugin), PO thấy bảng "xấu quá" và muốn làm theo bảng đơn của ứng dụng OHTA Teams (ảnh PO gửi). Bảng đó có:
 

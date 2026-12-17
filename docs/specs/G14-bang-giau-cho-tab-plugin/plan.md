@@ -1,6 +1,6 @@
 # G14: Plan (bước 3)
 
-Trạng thái: **chờ PO duyệt.** Làm theo `spec.md` điều 1 đến 21, N1 đến N4 và mục "Đã chốt ở bước 2". Đọc code AHW `staging` sau PR 520 (17/12/2026).
+Trạng thái: **PO duyệt ngày 17/12/2026.** Làm theo `spec.md` điều 1 đến 21, N1 đến N4 và mục "Đã chốt ở bước 2". Đọc code AHW `staging` sau PR 520 (17/12/2026).
 
 ## 1. Giữ tương thích: phần giàu nằm cạnh bảng chữ, không thay nó
 
