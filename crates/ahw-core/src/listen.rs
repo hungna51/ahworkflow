@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -144,7 +144,7 @@ impl Listener {
         if let Some(dir) = log.parent() {
             fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
-        let mut child = Command::new(program)
+        let mut child = crate::plugin::hidden(program)
             .args(args)
             .envs(env.vars)
             .current_dir(&listen.dir)
