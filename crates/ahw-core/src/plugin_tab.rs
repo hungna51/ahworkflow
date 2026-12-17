@@ -2,6 +2,7 @@
 //! one of the views the app can draw. See `g5b-plan.md` D6 and section 2. G8 adds what a
 //! button may ask of the user ([`More`]), kept beside the [`TabView`] the older callers build.
 
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -30,6 +31,12 @@ const MAX_SECTIONS: usize = 12;
 /// Largest image a `thread` may show, and the file types it may be (G8 item 16).
 const MAX_IMAGE: u64 = 10 << 20;
 const IMAGE_TYPES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+/// What a `form` may hold; the rest is cut and `truncated` says so (G13 item 14).
+pub const MAX_GROUPS: usize = 20;
+pub const MAX_FIELDS: usize = 200;
+pub const MAX_CHOICES: usize = 200;
+/// What an empty field of a `form` shows when the plugin gave no `placeholder` (G13 item 2).
+pub const DEFAULT_PLACEHOLDER: &str = "Nhập giá trị";
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum TabError {
@@ -70,6 +77,177 @@ pub enum TabBody {
     Thread(Vec<Message>),
     /// Several bodies from top to bottom; a section holds no sections (G8 items 20, 21).
     Sections(Vec<Section>),
+    /// One record laid out field by field (G13 item 1).
+    Form(Form),
+}
+
+/// A colour of a form, read from `#rrggbb`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rgb {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FormHeader {
+    pub title: String,
+    pub subtitle: String,
+    pub color: Option<Rgb>,
+    /// An `https://` address the header offers to copy (G13 step 2 item 3).
+    pub link: Option<String>,
+}
+
+/// A command of a form, checked like a button's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormCommand {
+    pub label: String,
+    pub command: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormGroup {
+    pub title: String,
+    pub fields: Vec<Field>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldKind {
+    Text,
+    Multiline,
+    Number,
+    Date,
+    DateTime,
+    Choice,
+    MultiChoice,
+    Person,
+    Link,
+    Files,
+}
+
+/// The value of a field; which one it is follows its [`FieldKind`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum FieldValue {
+    Empty,
+    /// `text`, `multiline`, `link`, and the one value of a `choice`.
+    Text(String),
+    Number(f64),
+    Date(chrono::NaiveDate),
+    /// Local time, to the minute.
+    DateTime(chrono::NaiveDateTime),
+    /// `multichoice` and `person`.
+    Many(Vec<String>),
+    Files(Vec<FileRef>),
+}
+
+// Sound: a number is checked to be finite when it is read, so it never is NaN.
+impl Eq for FieldValue {}
+
+/// One file of a `files` field: the name shown, and what `open` gets on stdin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileRef {
+    pub name: String,
+    pub value: String,
+}
+
+/// An option of a `choice`, `multichoice` or `person` field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormChoice {
+    pub value: String,
+    pub label: String,
+    pub color: Option<Rgb>,
+}
+
+/// The icons the app has for a field; the plugin picks one by name, never sends an image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormIcon {
+    Text,
+    Multiline,
+    Number,
+    Calendar,
+    Clock,
+    Choice,
+    Tags,
+    Person,
+    Link,
+    Files,
+}
+
+impl FormIcon {
+    fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "text" => Self::Text,
+            "multiline" => Self::Multiline,
+            "number" => Self::Number,
+            "calendar" => Self::Calendar,
+            "clock" => Self::Clock,
+            "choice" => Self::Choice,
+            "tags" => Self::Tags,
+            "person" => Self::Person,
+            "link" => Self::Link,
+            "files" => Self::Files,
+            _ => return None,
+        })
+    }
+}
+
+impl FieldKind {
+    fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "text" => Self::Text,
+            "multiline" => Self::Multiline,
+            "number" => Self::Number,
+            "date" => Self::Date,
+            "datetime" => Self::DateTime,
+            "choice" => Self::Choice,
+            "multichoice" => Self::MultiChoice,
+            "person" => Self::Person,
+            "link" => Self::Link,
+            "files" => Self::Files,
+            _ => return None,
+        })
+    }
+
+    /// The icon a field of this kind has when the plugin names none.
+    pub fn icon(self) -> FormIcon {
+        match self {
+            Self::Text => FormIcon::Text,
+            Self::Multiline => FormIcon::Multiline,
+            Self::Number => FormIcon::Number,
+            Self::Date => FormIcon::Calendar,
+            Self::DateTime => FormIcon::Clock,
+            Self::Choice => FormIcon::Choice,
+            Self::MultiChoice => FormIcon::Tags,
+            Self::Person => FormIcon::Person,
+            Self::Link => FormIcon::Link,
+            Self::Files => FormIcon::Files,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Field {
+    pub name: String,
+    pub label: String,
+    pub kind: FieldKind,
+    pub value: FieldValue,
+    pub choices: Vec<FormChoice>,
+    /// Only a form with a `save` command has fields that can be edited (G13 item 31).
+    pub editable: bool,
+    pub required: bool,
+    pub placeholder: String,
+    pub icon: FormIcon,
+    /// What a click on a file of a `files` field runs, with `{"file": value}` on stdin.
+    pub open: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Form {
+    pub header: Option<FormHeader>,
+    pub groups: Vec<FormGroup>,
+    pub save: Option<FormCommand>,
+    /// Groups, fields or choices were cut to the limits above.
+    pub truncated: bool,
 }
 
 /// A file attached to a message; with a `path` the app can open it.
@@ -412,6 +590,11 @@ fn part(v: &Value, plugin_dir: &Path, at: &str, top: bool) -> Result<Part, TabEr
             TabBody::Sections(out)
         }
         "sections" => return Err(shape("a section cannot hold sections".into())),
+        "form" => {
+            let f = form(obj, plugin_dir, at)?;
+            truncated |= f.truncated;
+            TabBody::Form(f)
+        }
         other => return Err(shape(format!("unknown view `{other}`"))),
     };
     let mut actions = Vec::new();
@@ -436,6 +619,246 @@ fn part(v: &Value, plugin_dir: &Path, at: &str, top: bool) -> Result<Part, TabEr
         actions,
         more,
         truncated,
+    })
+}
+
+type Obj = serde_json::Map<String, Value>;
+
+/// A `form`, checked: each field has a name of its own, a known kind and a value that fits it
+/// (G13 items 1, 2, 14, 15, 25, 27, 31). A wrong field refuses the screen and is named.
+fn form(obj: &Obj, plugin_dir: &Path, at: &str) -> Result<Form, TabError> {
+    let shape = |m: String| TabError::Shape(format!("{at}{m}"));
+    let text = |o: &Obj, key: &str| {
+        o.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let header = match obj.get("header") {
+        None | Some(Value::Null) => None,
+        Some(h) => {
+            let h = h
+                .as_object()
+                .ok_or_else(|| shape("`header` is not an object".into()))?;
+            let link = match h.get("link").and_then(Value::as_str) {
+                None | Some("") => None,
+                Some(l) if l.len() > "https://".len() && l.starts_with("https://") => {
+                    Some(l.to_owned())
+                }
+                Some(l) => {
+                    return Err(shape(format!(
+                        "header.link `{l}` does not start with https://"
+                    )));
+                }
+            };
+            let color = rgb_of(h.get("color"))
+                .map_err(|c| shape(format!("header.color `{c}` is not #rrggbb")))?;
+            Some(FormHeader {
+                title: text(h, "title"),
+                subtitle: text(h, "subtitle"),
+                color,
+                link,
+            })
+        }
+    };
+    let list = obj
+        .get("groups")
+        .and_then(Value::as_array)
+        .ok_or_else(|| shape("`groups` is not a list".into()))?;
+    // A command that is not the plugin's is left out, as a button's is; with none, nothing is editable.
+    let save = obj.get("save").and_then(|s| {
+        Some(FormCommand {
+            label: text(s.as_object()?, "label"),
+            command: command_of(s, plugin_dir)?,
+        })
+    });
+    let mut truncated = false;
+    let mut names = BTreeSet::new();
+    let mut groups = Vec::new();
+    let mut count = 0;
+    'groups: for (g, group) in list.iter().enumerate() {
+        if g == MAX_GROUPS {
+            truncated = true;
+            break;
+        }
+        let group = group
+            .as_object()
+            .ok_or_else(|| shape(format!("groups[{g}] is not an object")))?;
+        let declared = match group.get("fields") {
+            None | Some(Value::Null) => &[][..],
+            Some(v) => v
+                .as_array()
+                .ok_or_else(|| shape(format!("groups[{g}].fields is not a list")))?,
+        };
+        let mut fields = Vec::new();
+        for (i, f) in declared.iter().enumerate() {
+            if count == MAX_FIELDS {
+                truncated = true;
+                groups.push(FormGroup {
+                    title: text(group, "title"),
+                    fields,
+                });
+                break 'groups;
+            }
+            let at = format!("{at}groups[{g}].fields[{i}]");
+            let field = field(f, &at, plugin_dir, save.is_some(), &mut truncated)?;
+            if !names.insert(field.name.clone()) {
+                return Err(TabError::Shape(format!(
+                    "{at}: the name `{}` is used twice",
+                    field.name
+                )));
+            }
+            fields.push(field);
+            count += 1;
+        }
+        groups.push(FormGroup {
+            title: text(group, "title"),
+            fields,
+        });
+    }
+    Ok(Form {
+        header,
+        groups,
+        save,
+        truncated,
+    })
+}
+
+/// `#rrggbb`, or none; the text of a colour that is not one comes back as the error.
+fn rgb_of(v: Option<&Value>) -> Result<Option<Rgb>, String> {
+    let Some(text) = v.and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let hex = text
+        .strip_prefix('#')
+        .filter(|h| h.len() == 6 && h.is_ascii());
+    let part = |i: usize| hex.and_then(|h| u8::from_str_radix(&h[i..i + 2], 16).ok());
+    match (part(0), part(2), part(4)) {
+        (Some(r), Some(g), Some(b)) => Ok(Some(Rgb { r, g, b })),
+        _ => Err(text.to_owned()),
+    }
+}
+
+fn field(
+    f: &Value,
+    at: &str,
+    plugin_dir: &Path,
+    can_save: bool,
+    truncated: &mut bool,
+) -> Result<Field, TabError> {
+    let o = f
+        .as_object()
+        .ok_or_else(|| TabError::Shape(format!("{at} is not an object")))?;
+    let text = |key: &str| o.get(key).and_then(Value::as_str).unwrap_or_default();
+    let name = text("name").to_owned();
+    if name.is_empty() {
+        return Err(TabError::Shape(format!("{at} has no `name`")));
+    }
+    let bad = |m: String| TabError::Shape(format!("{at} `{name}`: {m}"));
+    let kind = FieldKind::named(text("kind"))
+        .ok_or_else(|| bad(format!("unknown kind `{}`", text("kind"))))?;
+    let value = field_value(kind, o.get("value")).map_err(bad)?;
+    let mut choices = Vec::new();
+    let declared = o.get("choices").and_then(Value::as_array);
+    for (j, c) in declared.into_iter().flatten().enumerate() {
+        if j == MAX_CHOICES {
+            *truncated = true;
+            break;
+        }
+        let (value, label, color) = match c {
+            Value::String(s) => (s.as_str(), s.as_str(), None),
+            Value::Object(c) => {
+                let value = c
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| bad(format!("choices[{j}] has no `value`")))?;
+                let label = c.get("label").and_then(Value::as_str).unwrap_or(value);
+                let color = rgb_of(c.get("color"))
+                    .map_err(|x| bad(format!("choices[{j}].color `{x}` is not #rrggbb")))?;
+                (value, label, color)
+            }
+            _ => return Err(bad(format!("choices[{j}] is not a string or an object"))),
+        };
+        choices.push(FormChoice {
+            value: value.to_owned(),
+            label: label.to_owned(),
+            color,
+        });
+    }
+    let flag = |key: &str| o.get(key).and_then(Value::as_bool).unwrap_or(false);
+    Ok(Field {
+        label: text("label").to_owned(),
+        kind,
+        value,
+        choices,
+        editable: can_save && flag("editable"),
+        required: flag("required"),
+        placeholder: Some(text("placeholder"))
+            .filter(|p| !p.is_empty())
+            .unwrap_or(DEFAULT_PLACEHOLDER)
+            .to_owned(),
+        // A name outside the set falls back to the icon of the kind.
+        icon: FormIcon::named(text("icon")).unwrap_or_else(|| kind.icon()),
+        open: o.get("open").and_then(|c| command_of(c, plugin_dir)),
+        name,
+    })
+}
+
+/// A field's `value` as its kind wants it; a missing, `null` or empty one is [`FieldValue::Empty`].
+fn field_value(kind: FieldKind, v: Option<&Value>) -> Result<FieldValue, String> {
+    use FieldKind as K;
+    let strings = |a: &[Value]| -> Result<Vec<String>, String> {
+        (a.iter())
+            .map(|x| {
+                x.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| "`value` has an item that is not a string".to_owned())
+            })
+            .collect()
+    };
+    let value = match (kind, v) {
+        (_, None | Some(Value::Null)) => FieldValue::Empty,
+        (K::Text | K::Multiline | K::Link | K::Choice, Some(Value::String(s))) => {
+            FieldValue::Text(s.clone())
+        }
+        (K::Number, Some(Value::Number(n))) => match n.as_f64().filter(|n| n.is_finite()) {
+            Some(n) => FieldValue::Number(n),
+            None => return Err("`value` is not a finite number".into()),
+        },
+        (K::Date, Some(Value::String(s))) if s.is_empty() => FieldValue::Empty,
+        (K::Date, Some(Value::String(s))) if is_date(s) => FieldValue::Date(
+            chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|e| e.to_string())?,
+        ),
+        (K::Date, Some(_)) => return Err("`value` is not a date as YYYY-MM-DD".into()),
+        (K::DateTime, Some(Value::String(s))) if s.is_empty() => FieldValue::Empty,
+        (K::DateTime, Some(Value::String(s))) if s.len() == 16 => {
+            let t = chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M")
+                .map_err(|_| "`value` is not a time as YYYY-MM-DDTHH:MM".to_owned())?;
+            FieldValue::DateTime(t)
+        }
+        (K::DateTime, Some(_)) => return Err("`value` is not a time as YYYY-MM-DDTHH:MM".into()),
+        (K::MultiChoice | K::Person, Some(Value::Array(a))) => FieldValue::Many(strings(a)?),
+        (K::Person, Some(Value::String(s))) => FieldValue::Many(vec![s.clone()]),
+        (K::Files, Some(Value::Array(a))) => FieldValue::Files(
+            a.iter()
+                .map(|f| {
+                    let name =
+                        (f.get("name").and_then(Value::as_str)).ok_or("a file has no `name`")?;
+                    let value = f.get("value").and_then(Value::as_str).unwrap_or(name);
+                    Ok(FileRef {
+                        name: name.to_owned(),
+                        value: value.to_owned(),
+                    })
+                })
+                .collect::<Result<_, String>>()?,
+        ),
+        _ => return Err(format!("`value` does not fit the kind {kind:?}")),
+    };
+    Ok(match value {
+        FieldValue::Text(s) if s.is_empty() => FieldValue::Empty,
+        FieldValue::Many(a) if a.is_empty() => FieldValue::Empty,
+        FieldValue::Files(a) if a.is_empty() => FieldValue::Empty,
+        other => other,
     })
 }
 

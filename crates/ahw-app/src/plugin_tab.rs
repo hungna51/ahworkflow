@@ -871,6 +871,8 @@ fn Body(
                     }
                 }
             },
+            // The real form view is G13 A2; until then a form draws nothing.
+            TabBody::Form(_) => rsx! {},
             TabBody::Text(text) => rsx! {
                 pre { class: "whitespace-pre-wrap break-words rounded-lg border border-[var(--border-c)] bg-[var(--surface)] p-3 text-sm", "data-role": "plugin-tab-text",
                     {text.as_str()}
