@@ -816,6 +816,7 @@ pub fn PluginSettingsView(
                 {
                     let key = d.key.clone();
                     let clear_key = d.key.clone();
+                    let pick_key = d.key.clone();
                     let text = match values.get(&d.key) {
                         Some(Value::String(s)) => s.clone(),
                         Some(Value::Number(n)) => n.to_string(),
@@ -879,6 +880,20 @@ pub fn PluginSettingsView(
                                                     on_input.call((key.clone(), Raw::Text(e.value())));
                                                 }
                                             },
+                                        }
+                                    }
+                                    if kind == SettingKind::Dir {
+                                        button {
+                                            class: "mt-2 rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]",
+                                            r#type: "button",
+                                            "aria-label": "{t(\"config.pick_dir\")} {d.label}",
+                                            "data-role": "setting-dir-pick",
+                                            onclick: move |_| {
+                                                if let Some(p) = crate::dialogs::pick_path(ahw_core::registry::PathKind::Dir) {
+                                                    on_input.call((pick_key.clone(), Raw::Text(p.to_string_lossy().into_owned())));
+                                                }
+                                            },
+                                            {t("config.pick_dir")}
                                         }
                                     }
                                     if kind == SettingKind::Secret && has_secret {
@@ -1279,6 +1294,21 @@ command = ["python", "run.py", "--tab"]
         );
         assert!(!h.contains("SEKRET-123"), "the key is drawn");
         assert!(h.contains("data-role=\"setting-secret-clear\""));
+        crate::a11y::assert_controls_named(&h);
+    }
+
+    /// A folder setting has a button that opens the folder picker; a text setting has none.
+    #[test]
+    fn a_dir_setting_has_a_folder_picker_button() {
+        let r = rig();
+        r.install("alpha", ALPHA);
+        let h = form(&r, "alpha");
+        assert_eq!(
+            h.matches("data-role=\"setting-dir-pick\"").count(),
+            1,
+            "{h}"
+        );
+        assert!(h.contains("aria-label=\"Chọn thư mục Thư mục đơn\""), "{h}");
         crate::a11y::assert_controls_named(&h);
     }
 
