@@ -841,6 +841,17 @@ fn Body(
     };
     rsx! {
         match &view.body {
+            // Rich parts (G14): coloured labels, row colours, group rows.
+            TabBody::Table { columns, rows } if !more.cells.is_empty() => rsx! {
+                crate::plugin_table::RichTable {
+                    columns: columns.clone(),
+                    rows: rows.clone(),
+                    more: more.clone(),
+                    rows_run,
+                    section,
+                    disabled,
+                }
+            },
             TabBody::Table { columns, rows } => rsx! {
                 // The card scrolls sideways, so a wide table never widens the page.
                 div {
@@ -1350,7 +1361,7 @@ mod tests {
 #[cfg(test)]
 mod g8_tests {
     use super::*;
-    use ahw_core::plugin_tab::{Choice, InputDecl, InputError, InputKind, More, Screen};
+    use ahw_core::plugin_tab::{Cell, Choice, InputDecl, InputError, InputKind, More, Screen};
     use serde_json::json;
     use std::time::Duration;
 
@@ -1801,6 +1812,100 @@ mod g8_tests {
         let mut old = table(false);
         old.more = More::default();
         assert_eq!(table_of(&none), table_of(&html_of(&ready(old))));
+    }
+
+    /// G14 BG-38: a table with nothing rich is drawn the old way, a rich one by `RichTable`.
+    #[test]
+    fn bg_38_only_a_table_with_rich_parts_takes_the_rich_way() {
+        let old = html_of(&ready(table(true)));
+        assert!(!old.contains("data-rich"), "{old}");
+        let mut rich = table(true);
+        rich.more.cells = vec![
+            vec![Cell::Text("AB-7".into()), Cell::Text("Đang làm".into())],
+            vec![Cell::Text("AB-8".into()), Cell::Text("Xong".into())],
+        ];
+        rich.more.row_color = vec![None; 2];
+        rich.more.group = vec![None; 2];
+        let new = html_of(&ready(rich));
+        assert!(
+            new.contains("data-rich") && new.contains("data-row=\"7\""),
+            "{new}"
+        );
+    }
+
+    /// G14 BG-39 (N4): 500 rich rows draw within half a second of 500 plain ones. The first
+    /// draw of each only warms up.
+    #[test]
+    fn bg_39_five_hundred_rich_rows_cost_little_more_than_plain_ones() {
+        use ahw_core::plugin_tab::{Pill, Rgb};
+        use std::time::Instant;
+        let rows: Vec<Vec<String>> = (0..500)
+            .map(|i| vec![format!("AB-{i}"), "a, b, c".into(), "Người".into()])
+            .collect();
+        let screen = |rich: bool| {
+            let mut s = Screen {
+                view: TabView {
+                    body: TabBody::Table {
+                        columns: vec!["Mã".into(), "Nhãn".into(), "Người".into()],
+                        rows: rows.clone(),
+                    },
+                    actions: vec![],
+                    truncated: false,
+                },
+                more: More {
+                    row_ids: (0..500).map(|i| i.to_string()).collect(),
+                    row_action: Some(cmd(&["p", "chi-tiet"])),
+                    ..More::default()
+                },
+            };
+            if rich {
+                let pill = |n: &str| Pill {
+                    label: n.into(),
+                    color: Some(Rgb {
+                        r: 0xf2,
+                        g: 0xc9,
+                        b: 0x4c,
+                    }),
+                };
+                s.more.cells = (0..500)
+                    .map(|i| {
+                        vec![
+                            Cell::Text(format!("AB-{i}")),
+                            Cell::Pills {
+                                items: vec![pill("a"), pill("b"), pill("c")],
+                                hidden: 0,
+                            },
+                            Cell::People {
+                                items: vec![pill("Người")],
+                                hidden: 0,
+                            },
+                        ]
+                    })
+                    .collect();
+                s.more.row_color = vec![
+                    Some(Rgb {
+                        r: 0xff,
+                        g: 0xee,
+                        b: 0xdd
+                    });
+                    500
+                ];
+                s.more.group = vec![None; 500];
+            }
+            ready(s)
+        };
+        let time = |rich: bool| {
+            let panel = screen(rich);
+            html_of(&panel);
+            let at = Instant::now();
+            html_of(&panel);
+            at.elapsed()
+        };
+        let (plain, rich) = (time(false), time(true));
+        assert!(
+            rich <= plain + std::time::Duration::from_millis(500),
+            "plain {plain:?}, rich {rich:?}"
+        );
     }
 
     #[test]

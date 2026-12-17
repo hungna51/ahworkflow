@@ -345,7 +345,7 @@ fn tone(color: Option<Rgb>) -> (String, Option<String>) {
     }
 }
 
-fn pill(label: &str, color: Option<Rgb>) -> Element {
+pub(crate) fn pill(label: &str, color: Option<Rgb>) -> Element {
     let (class, style) = tone(color);
     rsx! {
         span {

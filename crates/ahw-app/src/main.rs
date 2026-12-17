@@ -28,6 +28,7 @@ mod models_page;
 mod palette;
 mod plugin_form;
 mod plugin_tab;
+mod plugin_table;
 mod plugins_page;
 mod run;
 mod settings;
