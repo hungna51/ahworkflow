@@ -292,12 +292,38 @@ async fn execute(
         .finish(at, done.unwrap_or_else(|e| Err(e.to_string())));
 }
 
+/// The last screen of each tab, by "plugin/tab", so coming back to a tab shows it at once while
+/// its command runs again (the screen is replaced when the run ends).
+static SHOWN: std::sync::Mutex<Vec<(String, TabView, More)>> = std::sync::Mutex::new(Vec::new());
+
+fn remembered(key: &str) -> Option<(TabView, More)> {
+    let all = SHOWN.lock().ok()?;
+    all.iter()
+        .find(|(k, ..)| k == key)
+        .map(|(_, v, m)| (v.clone(), m.clone()))
+}
+
+fn remember(key: &str, view: &TabView, more: &More) {
+    if let Ok(mut all) = SHOWN.lock() {
+        all.retain(|(k, ..)| k != key);
+        all.push((key.to_owned(), view.clone(), more.clone()));
+    }
+}
+
 /// A tab whose plugin is on: runs its command and keeps the state.
 #[component]
 fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> Element {
     let manager = try_use_context::<Arc<PluginManager>>();
     let files = try_use_context::<crate::files_dock::FilesOpen>();
-    let mut panel = use_signal(|| Panel::new(dir, command));
+    let key = format!("{plugin}/{}", command.join(" "));
+    let mut panel = use_signal(|| {
+        let mut p = Panel::new(dir, command);
+        if let Some((view, more)) = remembered(&key) {
+            p.state = State::Ready(view);
+            p.more = more;
+        }
+        p
+    });
     let mut run = use_signal(|| 0u32);
     // Every `run` bump runs the panel's current command off the UI thread.
     let (m, p) = (manager.clone(), plugin.clone());
@@ -310,6 +336,10 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
         }
     });
     let now = panel.read().clone();
+    // Each new screen is kept for the next visit.
+    if let State::Ready(view) = &now.state {
+        remember(&key, view, &now.more);
+    }
     rsx! {
         // A new screen is a new key, so its inputs are built again from its defaults (G8 Q5).
         for shown in [now.shown] {
@@ -917,6 +947,38 @@ mod tests {
 
     fn cmd(args: &[&str]) -> Vec<String> {
         args.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// Coming back to a tab shows its last screen at once, not "Đang tải…"; a tab never shown
+    /// still loads first. Its command runs again in both cases.
+    #[test]
+    fn a_tab_seen_before_shows_its_last_screen_at_once() {
+        fn draw(cmd_name: &'static str) -> String {
+            #[component]
+            fn Root(c: String) -> Element {
+                rsx! { Loaded { title: "Đơn", plugin: "zz-nho", dir: PathBuf::from("."), command: vec![c] } }
+            }
+            let mut dom = VirtualDom::new_with_props(
+                Root,
+                RootProps {
+                    c: cmd_name.to_owned(),
+                },
+            );
+            dom.rebuild_in_place();
+            dioxus_ssr::render(&dom)
+        }
+        let first = draw("chua-xem");
+        assert!(first.contains(t("plugintab.loading")), "{first}");
+        remember(
+            "zz-nho/da-xem",
+            &view(TabBody::Text("Đơn cũ".into()), vec![], false),
+            &More::default(),
+        );
+        let back = draw("da-xem");
+        assert!(
+            back.contains("Đơn cũ") && !back.contains(t("plugintab.loading")),
+            "{back}"
+        );
     }
 
     fn html_of(state: State) -> String {
