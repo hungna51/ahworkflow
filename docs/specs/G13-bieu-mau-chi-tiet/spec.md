@@ -1,6 +1,6 @@
 # G13: Kiểu hiển thị biểu mẫu cho tab plugin (bước 1)
 
-Trạng thái: **bản nháp bước 1, chờ PO duyệt.**
+Trạng thái: **bước 1 và 2 PO duyệt ngày 17/12/2026; đang viết plan (bước 3).**
 
 Nguồn: PO yêu cầu trong chat ngày 17/12/2026, khi chạy thử plugin Teams trên dữ liệu thật: bấm vào một đơn thì chi tiết đơn phải hiện **y như ô xem một mục của Microsoft Lists trong Teams**. Ô đó có:
 
@@ -133,9 +133,9 @@ Trong tài liệu này, "tab" là trang của một plugin (G5b, G8). "Màn hìn
 - N4. Mở chi tiết một đơn có 30 cột và 20 tệp không chậm hơn màn chi tiết hiện nay quá 1 giây. Định dạng biểu mẫu và định dạng cột được nhớ theo danh sách trong suốt lúc ứng dụng chạy.
 - N5. Repo plugin công khai: test và spec của phần B không có tên công ty, tên người, tên tenant hay host thật.
 
-## Câu hỏi mở (hỏi ở bước 2)
+## Đã chốt ở bước 2 (PO, 17/12/2026)
 
-1. Bấm một ô sửa được thì sửa ngay ô đó (như Teams) **và** có nút "Sửa tất cả": cả hai, hay chỉ "Sửa tất cả"? Đề xuất: **cả hai**.
-2. Lưu một ô xong: tự lưu khi rời ô (như Teams), hay phải bấm Lưu? Đề xuất: **phải bấm Lưu**. Lý do: mỗi lần lưu là một lần ghi lên SharePoint, ghi nhãn tài khoản, nên nên gom lại.
-3. Chế độ xem chi tiết có cần nút "Sao chép liên kết" tới đơn trên Teams như ảnh mẫu không? Đề xuất: **có**, dùng `link` ở đầu biểu mẫu.
-4. Phần B làm ở máy này hay giao máy 2 sau khi xong issue 35 (cùng chạm màn chi tiết đơn)?
+1. Có cả hai cách sửa: bấm một ô để sửa riêng ô đó, và nút "Sửa tất cả" (điều 9, 10).
+2. Phải bấm Lưu; rời ô không tự lưu (điều 11).
+3. Đầu biểu mẫu có nút "Sao chép liên kết" tới đơn trên Teams. Phần A: `header` nhận thêm `link` (`https://`); có `link` thì đầu biểu mẫu có nút chép liên kết đó vào bộ nhớ tạm. Phần B: plugin điền liên kết mở mục trên danh sách.
+4. Máy này làm cả phần A và phần B (AI quyết, PO không đưa ý khác).
