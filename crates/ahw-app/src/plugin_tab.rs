@@ -2,19 +2,22 @@
 //! text it printed, with the buttons it offered. Also the left-bar items for the plugins that are on.
 //! See `docs/specs/G5-khung-plugin-tro-ly/g5b-plan.md` D6.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use ahw_core::plugin_settings::ProcessEnv;
 use ahw_core::plugin_tab::{
-    self, Action, InputDecl, InputError, InputKind, Message, More, Screen, TabBody, TabView,
+    self, Action, Field, Form as FormData, InputDecl, InputError, InputKind, Message, More, Screen,
+    TabBody, TabView,
 };
 use ahw_core::plugins::{PluginManager, Status};
 use ahw_core::registry::PathKind;
 use dioxus::prelude::*;
 use serde_json::{Value, json};
 
+use crate::plugin_form::{Edit, FormEdit};
 use crate::plugins_page::Rev;
 use crate::shell::PluginNav;
 use crate::strings::t;
@@ -81,11 +84,51 @@ fn exec(run: &Runner, dir: &Path, command: &[String]) -> State {
     }
 }
 
-/// What a click runs: a button, or a row of a table.
+/// What a click runs: a button, a row of a table, or what a form does (G13).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Target {
     Action(usize),
     Row(String),
+    /// Lưu of a form, with the `inputs` it sends: only the fields that changed.
+    Save(Value),
+    /// A file of a `files` field of a form: the field, and the value the file has there.
+    Open {
+        field: String,
+        file: String,
+    },
+}
+
+/// The form of the screen itself, or of one of its sections.
+fn form_in(state: &State, section: Option<usize>) -> Option<&FormData> {
+    let State::Ready(view) = state else {
+        return None;
+    };
+    let body = match (section, &view.body) {
+        (None, body) => body,
+        (Some(k), TabBody::Sections(all)) => &all.get(k)?.body,
+        _ => return None,
+    };
+    match body {
+        TabBody::Form(form) => Some(form),
+        _ => None,
+    }
+}
+
+/// The first attached file with a path in the screen: what a click on a file of a form opens (G13 item 12).
+pub fn first_path(state: &State) -> Option<PathBuf> {
+    fn of(body: &TabBody) -> Option<PathBuf> {
+        match body {
+            TabBody::Thread(all) => (all.iter())
+                .flat_map(|m| m.files.iter())
+                .find_map(|f| f.path.clone()),
+            TabBody::Sections(all) => all.iter().find_map(|s| of(&s.body)),
+            _ => None,
+        }
+    }
+    match state {
+        State::Ready(view) => of(&view.body),
+        _ => None,
+    }
 }
 
 /// One click: where it was (`section` is `None` for the screen's own buttons and rows) and what
@@ -129,6 +172,9 @@ pub struct Panel {
     pub busy: Option<Run>,
     /// Why the last click failed; the screen stays then too (G8 item 11).
     pub notice: Option<String>,
+    /// What is being edited in the forms of the screen, by section; gone when the screen is replaced
+    /// or the tab is left (G13 item 13).
+    pub edits: BTreeMap<Option<usize>, FormEdit>,
     /// Goes up with every new screen, so the inputs start again from its defaults.
     pub shown: u32,
     seq: u32,
@@ -143,6 +189,7 @@ impl Panel {
             more: More::default(),
             busy: None,
             notice: None,
+            edits: BTreeMap::new(),
             shown: 0,
             seq: 0,
         }
@@ -183,9 +230,9 @@ impl Panel {
         if self.busy.is_some() {
             return None;
         }
-        let (actions, more) = self.part(run.section)?;
         let (command, stdin, timeout) = match &run.target {
             Target::Action(i) => {
+                let (actions, more) = self.part(run.section)?;
                 let stdin = if run.values.is_empty() {
                     json!({})
                 } else {
@@ -197,11 +244,58 @@ impl Panel {
                 (actions.get(*i)?.command.clone(), stdin, limit)
             }
             // A row has the time limit of the tab's own command (G8 item 36).
-            Target::Row(id) => (more.row_action.clone()?, json!({ "row": id }), None),
+            Target::Row(id) => {
+                let (_, more) = self.part(run.section)?;
+                (more.row_action.clone()?, json!({ "row": id }), None)
+            }
+            // A form's commands have the 30 seconds of a button that declares no limit (G13 items 11, 12).
+            Target::Save(inputs) => {
+                let form = form_in(&self.state, run.section)?;
+                (
+                    form.save.as_ref()?.command.clone(),
+                    json!({ "inputs": inputs }),
+                    None,
+                )
+            }
+            Target::Open { field, file } => {
+                let form = form_in(&self.state, run.section)?;
+                let field = form
+                    .groups
+                    .iter()
+                    .flat_map(|g| &g.fields)
+                    .find(|f: &&Field| f.name == *field)?;
+                (field.open.clone()?, json!({ "file": file }), None)
+            }
         };
         let job = self.job_of(command, stdin, timeout.unwrap_or(plugin_tab::TIMEOUT));
         self.busy = Some(run);
         Some(job)
+    }
+
+    /// Something done in a form: the job to run when it is Lưu and there is something to send.
+    /// Nothing changes while a command runs (G8 item 10).
+    pub fn form(&mut self, section: Option<usize>, what: Edit) -> Option<Job> {
+        if self.busy.is_some() {
+            return None;
+        }
+        let form = form_in(&self.state, section)?;
+        let edit = self.edits.entry(section).or_default();
+        if what == Edit::Save {
+            if !edit.dirty(form) {
+                return None;
+            }
+            let inputs = edit.inputs(form)?;
+            return self.start(Run {
+                section,
+                target: Target::Save(inputs),
+                values: vec![],
+            });
+        }
+        edit.apply(form, what);
+        if !edit.any_open() {
+            self.edits.remove(&section);
+        }
+        None
     }
 
     /// A click on an attached file: the path to open in the Files pane, or `None` with the
@@ -222,6 +316,7 @@ impl Panel {
                 self.state = State::Ready(screen.view);
                 self.more = screen.more;
                 self.notice = None;
+                self.edits.clear();
                 self.shown += 1;
             }
             (Err(why), Some(_)) => self.notice = Some(format!("{} {why}", t("plugintab.error"))),
@@ -238,6 +333,7 @@ impl Panel {
     /// "Thử lại": runs the same command again.
     pub fn retry(&mut self) {
         self.state = State::Loading;
+        self.edits.clear();
     }
 
     /// A button: its command replaces the view when it finishes.
@@ -250,6 +346,7 @@ impl Panel {
         };
         self.now = command.clone();
         self.state = State::Loading;
+        self.edits.clear();
         true
     }
 }
@@ -350,6 +447,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                 more: now.more.clone(),
                 busy: now.busy.clone(),
                 notice: now.notice.clone(),
+                edits: now.edits.clone(),
                 on_retry: move |()| {
                     panel.write().retry();
                     *run.write() += 1;
@@ -368,7 +466,30 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                 on_run: {
                     let (m, p) = (manager.clone(), plugin.clone());
                     move |click: Run| {
+                        let opens = matches!(click.target, Target::Open { .. });
                         let job = panel.write().start(click);
+                        if let Some(job) = job {
+                            let (m, p) = (m.clone(), p.clone());
+                            spawn(async move {
+                                execute(m, p, job, panel).await;
+                                // The screen it returned names a file: open it like an attached one (G13 item 12).
+                                let found = {
+                                    let now = panel.read();
+                                    if now.notice.is_none() { first_path(&now.state) } else { None }
+                                };
+                                if let (true, Some(path), Some(mut files)) = (opens, found, files)
+                                    && let Some(path) = panel.write().open(&path)
+                                {
+                                    files.0.set(Some(path));
+                                }
+                            });
+                        }
+                    }
+                },
+                on_form: {
+                    let (m, p) = (manager.clone(), plugin.clone());
+                    move |(section, what): (Option<usize>, Edit)| {
+                        let job = panel.write().form(section, what);
                         if let Some(job) = job {
                             spawn(execute(m.clone(), p.clone(), job, panel));
                         }
@@ -379,7 +500,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
     }
 }
 
-const INPUT: &str =
+pub(crate) const INPUT: &str =
     "rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1.5 disabled:opacity-50";
 
 /// What the user has typed in the inputs of one button, and what is wrong with each.
@@ -606,7 +727,7 @@ fn pictures(messages: &[Message], left: &mut u64) -> Shots {
         .collect()
 }
 
-const BTN: &str = "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50";
+pub(crate) const BTN: &str = "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50";
 
 /// The area, drawn from a state.
 #[component]
@@ -624,6 +745,11 @@ pub fn TabArea(
     on_run: Option<EventHandler<Run>>,
     /// A click on an attached file that has a path.
     on_open: Option<EventHandler<PathBuf>>,
+    /// What is being edited in the forms of the screen, by section.
+    #[props(default)]
+    edits: BTreeMap<Option<usize>, FormEdit>,
+    /// Something done in a form: the section it is in, and what.
+    on_form: Option<EventHandler<(Option<usize>, Edit)>>,
 ) -> Element {
     rsx! {
         section {
@@ -663,7 +789,7 @@ pub fn TabArea(
                             {why}
                         }
                     }
-                    Body { view, on_action, more, busy, on_run, on_open }
+                    Body { view, on_action, more, busy, on_run, on_open, edits, on_form }
                 },
             }
         }
@@ -678,6 +804,8 @@ fn Body(
     busy: Option<Run>,
     on_run: Option<EventHandler<Run>>,
     on_open: Option<EventHandler<PathBuf>>,
+    #[props(default)] edits: BTreeMap<Option<usize>, FormEdit>,
+    on_form: Option<EventHandler<(Option<usize>, Edit)>>,
     /// Which section of the screen this is; `None` is the screen itself.
     #[props(default)]
     section: Option<usize>,
@@ -865,6 +993,8 @@ fn Body(
                             busy: busy.clone(),
                             on_run,
                             on_open,
+                            edits: edits.clone(),
+                            on_form,
                             section: Some(k),
                             shots: Some(shots),
                         }
@@ -872,7 +1002,14 @@ fn Body(
                 }
             },
             TabBody::Form(form) => rsx! {
-                crate::plugin_form::FormView { form: form.clone() }
+                crate::plugin_form::FormView {
+                    form: form.clone(),
+                    section,
+                    busy: busy.clone(),
+                    edit: edits.get(&section).cloned().unwrap_or_default(),
+                    on_edit: on_form.map(|h| EventHandler::new(move |what| h.call((section, what)))),
+                    on_run,
+                }
             },
             TabBody::Text(text) => rsx! {
                 pre { class: "whitespace-pre-wrap break-words rounded-lg border border-[var(--border-c)] bg-[var(--surface)] p-3 text-sm", "data-role": "plugin-tab-text",
@@ -1896,5 +2033,392 @@ mod g8_tests {
             1,
             "{h}"
         );
+    }
+
+    // G13 A3: BM-44 to BM-49, BM-52 and BM-53, the panel side. The form side is in `plugin_form.rs`.
+
+    use crate::plugin_form::{Edit, FormEdit};
+    use ahw_core::plugin_tab::{
+        Field, FieldKind, FieldValue, FileRef, Form as FormData, FormChoice, FormCommand, FormGroup,
+    };
+    use std::collections::BTreeMap;
+
+    fn fld(name: &str, kind: FieldKind, value: FieldValue) -> Field {
+        Field {
+            name: name.into(),
+            label: format!("Nhãn {name}"),
+            kind,
+            value,
+            choices: vec![],
+            editable: true,
+            required: false,
+            placeholder: "Nhập giá trị".into(),
+            icon: kind.icon(),
+            open: None,
+        }
+    }
+
+    fn pick(value: &str) -> FormChoice {
+        FormChoice {
+            value: value.into(),
+            label: format!("Chọn {value}"),
+            color: None,
+        }
+    }
+
+    /// Five editable fields, a required one and a file with an `open` command.
+    fn the_form() -> FormData {
+        let mut m = fld(
+            "m",
+            FieldKind::MultiChoice,
+            FieldValue::Many(vec!["a".into()]),
+        );
+        m.choices = vec![pick("a"), pick("b")];
+        let mut p = fld("p", FieldKind::Person, FieldValue::Many(vec!["u1".into()]));
+        p.choices = vec![pick("u1"), pick("u2")];
+        let mut c = fld("c", FieldKind::Choice, FieldValue::Text("a".into()));
+        c.choices = m.choices.clone();
+        let mut r = fld("r", FieldKind::Text, FieldValue::Text("giữ".into()));
+        r.required = true;
+        let mut f = fld(
+            "f",
+            FieldKind::Files,
+            FieldValue::Files(vec![FileRef {
+                name: "bản vẽ.pdf".into(),
+                value: "7".into(),
+            }]),
+        );
+        f.open = Some(cmd(&["p", "mo-tep"]));
+        FormData {
+            header: None,
+            groups: vec![FormGroup {
+                title: "Mục".into(),
+                fields: vec![
+                    fld("t", FieldKind::Text, FieldValue::Text("x".into())),
+                    fld("n", FieldKind::Number, FieldValue::Number(5.0)),
+                    c,
+                    m,
+                    p,
+                    r,
+                    f,
+                ],
+            }],
+            save: Some(FormCommand {
+                label: "Lưu".into(),
+                command: cmd(&["p", "luu"]),
+            }),
+            truncated: false,
+        }
+    }
+
+    fn form_screen() -> Screen {
+        Screen {
+            view: TabView {
+                body: TabBody::Form(the_form()),
+                actions: vec![],
+                truncated: false,
+            },
+            more: More::default(),
+        }
+    }
+
+    #[derive(Props, Clone, PartialEq)]
+    struct EditRootProps {
+        state: State,
+        busy: Option<Run>,
+        notice: Option<String>,
+        edits: BTreeMap<Option<usize>, FormEdit>,
+    }
+
+    #[allow(non_snake_case)]
+    fn EditRoot(p: EditRootProps) -> Element {
+        rsx! {
+            TabArea {
+                title: "Đơn",
+                state: p.state,
+                busy: p.busy,
+                notice: p.notice,
+                edits: p.edits,
+                on_retry: |()| {},
+                on_action: |_| {},
+                on_run: |_| {},
+                on_form: |_| {},
+            }
+        }
+    }
+
+    fn edit_html(panel: &Panel) -> String {
+        let props = EditRootProps {
+            state: panel.state.clone(),
+            busy: panel.busy.clone(),
+            notice: panel.notice.clone(),
+            edits: panel.edits.clone(),
+        };
+        let mut dom = VirtualDom::new_with_props(EditRoot, props);
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    fn edit(panel: &mut Panel, e: Edit) -> Option<Job> {
+        panel.form(None, e)
+    }
+
+    fn text(name: &str, value: &str) -> Edit {
+        Edit::Text(name.into(), value.into())
+    }
+
+    fn tick(name: &str, value: &str) -> Edit {
+        Edit::Toggle(name.into(), value.into())
+    }
+
+    /// Opens every field, changes `t` and ticks one more person: two of the five.
+    fn edited() -> Panel {
+        let mut panel = ready(form_screen());
+        assert!(edit(&mut panel, Edit::OpenAll).is_none());
+        edit(&mut panel, text("t", "y"));
+        edit(&mut panel, tick("p", "u2"));
+        panel
+    }
+
+    #[test]
+    fn bm_44_save_sends_only_the_changed_fields_and_lists_as_arrays() {
+        let mut panel = edited();
+        let job = edit(&mut panel, Edit::Save).expect("runs");
+        assert_eq!(job.command, cmd(&["p", "luu"]));
+        assert_eq!(job.dir, PathBuf::from("dir"));
+        assert_eq!(
+            job.stdin,
+            json!({"inputs": {"t": "y", "p": ["u1", "u2"]}}),
+            "five fields were open, two changed"
+        );
+        // A choice and a multichoice, a number, all in their own shapes.
+        let mut panel = ready(form_screen());
+        edit(&mut panel, Edit::OpenAll);
+        edit(&mut panel, text("c", "b"));
+        edit(&mut panel, text("n", "6.5"));
+        edit(&mut panel, tick("m", "b"));
+        let job = edit(&mut panel, Edit::Save).expect("runs");
+        assert_eq!(
+            job.stdin,
+            json!({"inputs": {"c": "b", "n": 6.5, "m": ["a", "b"]}})
+        );
+        let mut panel = ready(form_screen());
+        edit(&mut panel, Edit::OpenAll);
+        edit(&mut panel, text("n", "6"));
+        let job = edit(&mut panel, Edit::Save).expect("runs");
+        assert_eq!(
+            job.stdin,
+            json!({"inputs": {"n": 6}}),
+            "a whole number has no .0"
+        );
+        // With nothing changed there is nothing to send.
+        let mut panel = ready(form_screen());
+        edit(&mut panel, Edit::OpenAll);
+        assert!(edit(&mut panel, Edit::Save).is_none() && panel.busy.is_none());
+    }
+
+    #[test]
+    fn bm_44_a_form_in_a_section_saves_with_its_own_command() {
+        let sections = Screen {
+            view: TabView {
+                body: TabBody::Sections(vec![
+                    Section {
+                        title: "Tin".into(),
+                        body: TabBody::Text("x".into()),
+                        actions: vec![],
+                        more: More::default(),
+                    },
+                    Section {
+                        title: "Biểu mẫu".into(),
+                        body: TabBody::Form(the_form()),
+                        actions: vec![],
+                        more: More::default(),
+                    },
+                ]),
+                actions: vec![],
+                truncated: false,
+            },
+            more: More::default(),
+        };
+        let mut panel = ready(sections);
+        assert!(panel.form(Some(0), Edit::OpenAll).is_none());
+        assert!(panel.edits.is_empty(), "a text section has no form");
+        panel.form(Some(1), Edit::Open("t".into()));
+        panel.form(Some(1), text("t", "y"));
+        let job = panel.form(Some(1), Edit::Save).expect("runs");
+        assert_eq!(job.stdin, json!({"inputs": {"t": "y"}}));
+        let h = edit_html(&panel);
+        assert!(h.contains("data-role=\"plugin-form\""), "{h}");
+    }
+
+    #[test]
+    fn bm_45_a_cleared_field_is_sent_as_null() {
+        let mut panel = ready(form_screen());
+        edit(&mut panel, Edit::OpenAll);
+        edit(&mut panel, text("t", ""));
+        edit(&mut panel, text("n", ""));
+        edit(&mut panel, tick("m", "a"));
+        edit(&mut panel, tick("p", "u1"));
+        let job = edit(&mut panel, Edit::Save).expect("runs");
+        assert_eq!(
+            job.stdin,
+            json!({"inputs": {"t": null, "n": null, "m": null, "p": null}})
+        );
+    }
+
+    #[test]
+    fn bm_46_a_required_field_that_is_empty_runs_nothing_and_says_so_at_the_field() {
+        let mut panel = ready(form_screen());
+        edit(&mut panel, Edit::OpenAll);
+        edit(&mut panel, text("t", "y"));
+        edit(&mut panel, text("r", "  "));
+        assert!(edit(&mut panel, Edit::Save).is_none());
+        assert!(panel.busy.is_none(), "no command ran");
+        let h = edit_html(&panel);
+        let at = h.find("data-field=\"r\"").expect("cell");
+        let end = h[at..].find("data-field=\"f\"").map_or(h.len(), |i| at + i);
+        assert!(h[at..end].contains("form-field-error"), "{h}");
+        assert!(h[at..end].contains("Nhãn r *"), "{h}");
+        edit(&mut panel, text("r", "đủ"));
+        assert!(edit(&mut panel, Edit::Save).is_some());
+    }
+
+    #[test]
+    fn bm_47_while_the_save_runs_the_form_stays_and_nothing_else_starts() {
+        let mut panel = edited();
+        let job = edit(&mut panel, Edit::Save).expect("runs");
+        assert!(matches!(
+            panel.busy,
+            Some(Run {
+                target: Target::Save(_),
+                ..
+            })
+        ));
+        assert!(
+            edit(&mut panel, Edit::Save).is_none(),
+            "one command at a time"
+        );
+        assert!(edit(&mut panel, Edit::Cancel).is_none());
+        assert!(panel.edits.contains_key(&None), "Hủy waits too");
+        let h = edit_html(&panel);
+        assert!(
+            h.contains("data-role=\"plugin-form\"") && h.contains("value=\"y\""),
+            "{h}"
+        );
+        assert!(buttons(&h).iter().all(|b| b.contains(" disabled=")), "{h}");
+        panel.finish(job.at, Ok(screen("xong", "")));
+        assert!(panel.busy.is_none());
+    }
+
+    #[test]
+    fn bm_48_a_saved_form_is_replaced_by_the_screen_the_command_returned() {
+        let mut panel = edited();
+        let job = edit(&mut panel, Edit::Save).expect("runs");
+        let shown = panel.shown;
+        let new = form_screen();
+        panel.finish(job.at, Ok(new.clone()));
+        assert_eq!(panel.state, State::Ready(new.view));
+        assert!(panel.edits.is_empty(), "no field stays open");
+        assert_ne!(panel.shown, shown);
+        assert!(!edit_html(&panel).contains("<input"));
+    }
+
+    #[test]
+    fn bm_49_a_failed_save_keeps_every_edit_and_pressing_save_again_sends_the_same() {
+        let mut panel = edited();
+        let before = panel.state.clone();
+        let job = edit(&mut panel, Edit::Save).expect("runs");
+        let first = job.stdin.clone();
+        panel.finish(job.at, Err("exited with code 2: SharePoint từ chối".into()));
+        assert_eq!(panel.state, before);
+        assert!(panel.busy.is_none());
+        let h = edit_html(&panel);
+        assert!(h.contains("SharePoint từ chối"), "{h}");
+        assert!(
+            h.contains("value=\"y\""),
+            "the typed text is still there: {h}"
+        );
+        let again = edit(&mut panel, Edit::Save).expect("runs again");
+        assert_eq!(again.stdin, first);
+        assert_ne!(again.at, job.at);
+    }
+
+    #[test]
+    fn bm_52_a_file_runs_its_open_command_and_a_returned_path_opens_in_the_files_pane() {
+        let mut panel = ready(form_screen());
+        let click = |file: &str| Run {
+            section: None,
+            target: Target::Open {
+                field: "f".into(),
+                file: file.into(),
+            },
+            values: vec![],
+        };
+        let job = panel.start(click("7")).expect("runs");
+        assert_eq!(job.command, cmd(&["p", "mo-tep"]));
+        assert_eq!(job.stdin, json!({"file": "7"}));
+        assert!(matches!(panel.state, State::Ready(_)), "the screen stays");
+        assert!(panel.start(click("7")).is_none(), "one command at a time");
+        // The screen it returns has the file in a message: the app opens that path.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bản vẽ.pdf");
+        std::fs::write(&path, b"%PDF").unwrap();
+        let back = thread(vec![Message {
+            text: "Tệp vừa mở".into(),
+            files: vec![Attachment {
+                name: "bản vẽ.pdf".into(),
+                path: Some(path.clone()),
+            }],
+            ..Message::default()
+        }]);
+        panel.finish(job.at, Ok(back.clone()));
+        assert_eq!(panel.state, State::Ready(back.view));
+        assert_eq!(first_path(&panel.state), Some(path.clone()));
+        assert_eq!(panel.open(&path), Some(path));
+        // A field with no such command, or no such field, runs nothing.
+        let mut panel = ready(form_screen());
+        let none = Run {
+            section: None,
+            target: Target::Open {
+                field: "t".into(),
+                file: "7".into(),
+            },
+            values: vec![],
+        };
+        assert!(panel.start(none).is_none() && panel.busy.is_none());
+        assert_eq!(first_path(&panel.state), None);
+    }
+
+    #[test]
+    fn bm_53_leaving_the_tab_drops_the_edits_and_a_visit_shows_the_last_screen_closed() {
+        let mut panel = edited();
+        assert!(panel.edits.contains_key(&None));
+        // What the tab keeps for the next visit is the screen and its extras, nothing of the edits.
+        let State::Ready(view) = panel.state.clone() else {
+            panic!("ready")
+        };
+        remember("zz-g13/g13-form", &view, &panel.more);
+        #[component]
+        fn Root() -> Element {
+            rsx! { Loaded { title: "Đơn", plugin: "zz-g13", dir: PathBuf::from("."), command: vec!["g13-form".to_owned()] } }
+        }
+        let mut dom = VirtualDom::new(Root);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert!(h.contains("data-role=\"plugin-form\""), "{h}");
+        assert!(
+            h.contains("data-role=\"form-field-open\"") && !h.contains("<input"),
+            "{h}"
+        );
+        assert!(!h.contains("form-save"), "{h}");
+        assert!(
+            Panel::new(PathBuf::from("dir"), cmd(&["p"]))
+                .edits
+                .is_empty()
+        );
+        // A new screen of the same tab (the run ended) starts with every field closed too.
+        let job = panel.load();
+        panel.finish(job.at, Ok(form_screen()));
+        assert!(panel.edits.is_empty());
     }
 }
