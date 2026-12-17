@@ -19,7 +19,8 @@ use crate::plugins_page::Rev;
 use crate::shell::PluginNav;
 use crate::strings::t;
 
-/// One left-bar item per `[[tab]]` of every plugin that is on, in plugin order.
+/// One left-bar item per `[[tab]]` of every plugin that is on, in plugin order. A tab placed
+/// in the settings page is drawn there instead.
 pub fn nav_items(manager: &PluginManager) -> Vec<PluginNav> {
     let mut items = Vec::new();
     for row in manager.list() {
@@ -30,6 +31,9 @@ pub fn nav_items(manager: &PluginManager) -> Vec<PluginNav> {
             continue;
         };
         for tab in info.tabs {
+            if tab.place == ahw_core::plugin::TabPlace::Settings {
+                continue;
+            }
             items.push(PluginNav {
                 plugin: row.id.clone(),
                 tab: tab.name,
@@ -1114,6 +1118,28 @@ mod tests {
         assert_eq!(nav_items(&m).len(), 1);
         assert!(target(&m, "b-plugin", "don").is_none());
         assert_eq!(target(&m, "a-plugin", "a").unwrap().1, cmd(&["p"]));
+    }
+
+    /// A tab placed in the settings page has no left-bar item, but its command still runs;
+    /// `place` defaults to the left bar.
+    #[test]
+    fn a_tab_placed_in_settings_is_not_in_the_left_bar() {
+        let data = tempfile::tempdir().unwrap();
+        let toml = "[[tab]]\nname = \"don\"\ntitle = \"Đơn\"\ncommand = [\"p\"]\n\n[[tab]]\nname = \"tk\"\ntitle = \"Tài khoản\"\ncommand = [\"p\", \"tk\"]\nplace = \"settings\"\n";
+        let m = manager(data.path(), &[("teams", toml)]);
+        let tabs: Vec<_> = nav_items(&m).into_iter().map(|n| n.tab).collect();
+        assert_eq!(tabs, ["don"]);
+        assert_eq!(target(&m, "teams", "tk").unwrap().1, cmd(&["p", "tk"]));
+        let places: Vec<_> = (m.info("teams").unwrap().tabs.into_iter())
+            .map(|d| d.place)
+            .collect();
+        assert_eq!(
+            places,
+            [
+                ahw_core::plugin::TabPlace::Sidebar,
+                ahw_core::plugin::TabPlace::Settings
+            ]
+        );
     }
 }
 
