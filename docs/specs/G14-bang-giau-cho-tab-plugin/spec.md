@@ -1,6 +1,6 @@
 # G14: Bảng có nhãn màu, thẻ người, màu dòng và nhóm (bước 1)
 
-Trạng thái: **bước 1 đến 4 PO duyệt ngày 17/12/2026; bước 5 (`tasks.md`), 6 (cùng tệp) và 7 (`tests.md`) đã viết, chờ PO khóa bộ test.**
+Trạng thái: **bước 1 đến 4 PO duyệt ngày 17/12/2026; bước 5 (`tasks.md`), 6 (cùng tệp) và 7 (`tests.md`) đã viết; PO khóa bộ test ngày 17/12/2026. Được code A1, B1.**
 
 Nguồn: PO yêu cầu trong chat ngày 17/12/2026. Khi thử tab Đơn của plugin Teams (chế độ xem, issue 35 của repo plugin), PO thấy bảng "xấu quá" và muốn làm theo bảng đơn của ứng dụng OHTA Teams (ảnh PO gửi). Bảng đó có:
 

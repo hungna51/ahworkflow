@@ -1,6 +1,6 @@
 # G14: Bộ test (bước 7)
 
-Trạng thái: **chờ PO duyệt và khóa (17/12/2026).** Sau khi khóa: viết test từ bảng này trước, thấy đỏ, rồi mới viết code. **Không sửa bảng này và không sửa test đã khóa để cho code qua.** Mọi test đã khóa trước G14 (G8, G13 của AHW; `i_cx_*`, `i_gd_*`, `i_kh`, `i_tk`, `i_tl`, `i_ghi` của plugin) giữ nguyên, trừ phần PO cho ở mục "Quyết định cần PO".
+Trạng thái: **đã duyệt và khóa (PO, 17/12/2026). PO đồng ý cả 5 đề xuất ở mục "Quyết định cần PO".** Sau khi khóa: viết test từ bảng này trước, thấy đỏ, rồi mới viết code. **Không sửa bảng này và không sửa test đã khóa để cho code qua.** Mọi test đã khóa trước G14 (G8, G13 của AHW; `i_cx_*`, `i_gd_*`, `i_kh`, `i_tk`, `i_tl`, `i_ghi` của plugin) giữ nguyên, trừ phần PO cho ở mục "Quyết định cần PO".
 
 Quy ước:
 
@@ -10,7 +10,7 @@ Quy ước:
 - Test bộ tính biểu thức nằm trong `crates/teams-graph/tests/bieu_thuc.rs`; test tab Đơn nằm trong `crates/teams-plugin/tests/i_bg.rs`, dùng server Graph/SharePoint giả (như `i_cx`), dữ liệu tự đặt. Không chép dữ liệu tenant thật; tên người, mã đơn, trạng thái đều do test tự đặt.
 - Test dùng ngày cố định (ví dụ năm 2000 và 2099) hoặc đồng hồ tiêm được, không phụ thuộc ngày chạy.
 
-## Quyết định cần PO (khi duyệt bảng này)
+## Quyết định cần PO (đã đồng ý cả 5)
 
 1. **Sửa 3 test khóa và 2 test đơn vị của plugin (`tasks.md`, lệch 5).** Đề xuất, giữ nguyên ý nghĩa từng test:
    - `crates/teams-plugin/tests/i_cx.rs`, hàm `cells()` (dòng 133 đến 140): đọc ô là chuỗi, hoặc `{text}`, hoặc `{pills}` / `{people}` thì nối các nhãn bằng ", ". Nhờ vậy `i_cx_02` (dòng 207) và `i_cx_04` (dòng 250 đến 259) **không cần sửa dòng nào** ngoài hàm này.
