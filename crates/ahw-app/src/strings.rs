@@ -585,6 +585,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("plugintab.gone", "Tab này không còn."),
     ("plugintab.actions", "Thao tác của tab"),
     ("plugintab.truncated", "Kết quả dài nên đã bị cắt bớt."),
+    ("plugintab.hidden", "mục nữa"),
     ("plugintab.running", "đang chạy"),
     ("form.label", "Biểu mẫu"),
     ("form.copy_link", "Sao chép liên kết"),
