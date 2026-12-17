@@ -589,6 +589,11 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("form.label", "Biểu mẫu"),
     ("form.copy_link", "Sao chép liên kết"),
     ("form.copied", "Đã chép liên kết"),
+    ("form.edit_all", "Sửa tất cả"),
+    ("form.save", "Lưu"),
+    ("form.cancel", "Hủy"),
+    ("form.filter", "lọc theo tên"),
+    ("form.time", "giờ"),
     (
         "form.truncated",
         "Đã ẩn bớt một số ô hoặc lựa chọn vì biểu mẫu quá lớn.",
