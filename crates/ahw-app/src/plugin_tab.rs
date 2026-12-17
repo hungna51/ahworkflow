@@ -871,15 +871,17 @@ fn Body(
                     }
                 }
             },
-            // The real form view is G13 A2; until then a form draws nothing.
-            TabBody::Form(_) => rsx! {},
+            TabBody::Form(form) => rsx! {
+                crate::plugin_form::FormView { form: form.clone() }
+            },
             TabBody::Text(text) => rsx! {
                 pre { class: "whitespace-pre-wrap break-words rounded-lg border border-[var(--border-c)] bg-[var(--surface)] p-3 text-sm", "data-role": "plugin-tab-text",
                     {text.as_str()}
                 }
             },
         }
-        if view.truncated {
+        // A form says its own cut (G13 item 14), so a form screen does not say it twice.
+        if view.truncated && !matches!(view.body, TabBody::Form(_)) {
             p { class: "text-xs text-[var(--text-muted)]", role: "note", "data-role": "plugin-tab-truncated",
                 {t("plugintab.truncated")}
             }
