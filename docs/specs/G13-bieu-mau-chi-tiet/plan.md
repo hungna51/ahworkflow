@@ -1,6 +1,6 @@
 # G13: Plan (bước 3)
 
-Trạng thái: **chờ tech lead (PO) duyệt.** Làm theo `spec.md`: điều 1 đến 24, N1 đến N5 và mục "Đã chốt ở bước 2".
+Trạng thái: **PO trả lời ba câu hỏi plan ngày 17/12/2026 (mục 8); chờ checklist (bước 4).** Làm theo `spec.md`: điều 1 đến 24, N1 đến N5 và mục "Đã chốt ở bước 2".
 
 Đọc code tại AHW `staging` cf13b80 và plugin `main` 19c7b11 (17/12/2026). Đã đọc thử dữ liệu thật của một danh sách đơn trên SharePoint (chỉ đọc, chương trình nháp, không commit). Kết quả ở mục 2.
 
@@ -143,8 +143,12 @@ Thứ tự: A1 rồi A2 rồi A3. B1 làm song song với A. B2 cần A1 và B1.
   - `luu` gửi đúng cột; `mo-tep` tải một lần.
 - **Thử tay:** hai theme, 375 px, đơn có 30 cột và 20 tệp (N4).
 
-## 8. Câu hỏi cho tech lead
+## 8. Câu hỏi cho tech lead: đã trả lời (PO, 17/12/2026)
 
-- **Q-plan-1. Chân biểu mẫu.** Danh sách thật có chân biểu mẫu là dải cảnh báo đỏ, chỉ hiện khi cột Note có chữ. Spec chưa có chân. Đề xuất: **thêm** vào phần A một `footer` dạng `{text, color}` tùy chọn. Plugin chỉ điền khi điều kiện hiện của chân là dạng `if([$Cột] == '', 'none', …)` và cột đó có chữ; chữ lấy như đầu biểu mẫu.
-- **Q-plan-2. Ảnh ở đầu biểu mẫu** (linh vật của site). Spec để ngoài phạm vi. Đề xuất: **giữ ngoài phạm vi**. Ảnh nằm trên SharePoint cần đăng nhập mới tải được; muốn có thì G8 phải nhận ảnh qua tệp như tin nhắn, việc đó để sau.
-- **Q-plan-3. Bộ nhớ đệm định dạng 10 phút** (N4). Đổi định dạng trên SharePoint thì tối đa 10 phút sau mới thấy. Đề xuất: **đồng ý**; nút "Làm mới" của màn chi tiết thì bỏ qua bộ nhớ đệm.
+- **Q-plan-1. Chân biểu mẫu:** không cần. Không thêm `footer`; dải cảnh báo của danh sách không hiện.
+- **Q-plan-2. Ảnh ở đầu biểu mẫu:** bỏ, không làm (kể cả về sau trong G13).
+- **Q-plan-3. Bộ nhớ đệm định dạng 10 phút:** đồng ý, kèm điều kiện: **sửa gì trong ứng dụng thì làm mới ngay**. Cụ thể:
+  - lưu biểu mẫu (`tab chi-tiet luu`) hoặc bất kỳ lệnh ghi nào của plugin vào danh sách đó thì xóa bộ nhớ đệm của danh sách đó;
+  - màn chi tiết sau khi lưu được dựng lại từ SharePoint, không từ bộ nhớ đệm;
+  - nút "Làm mới" bỏ qua bộ nhớ đệm.
+  Thêm vào phạm vi B1, B2 và test plugin ở bước 7.

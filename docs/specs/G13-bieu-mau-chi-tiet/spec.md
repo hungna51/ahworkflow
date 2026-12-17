@@ -118,6 +118,7 @@ Trong tài liệu này, "tab" là trang của một plugin (G5b, G8). "Màn hìn
 - Công thức ẩn hiện ô theo điều kiện của SharePoint.
 - Kiểm tra giá trị theo luật của danh sách trước khi gửi. SharePoint từ chối thì hiện lỗi SharePoint trả về.
 - Định dạng JSON tùy ý khác của SharePoint (biểu tượng riêng, nút, biểu đồ). Chỉ đọc đầu, mục, thứ tự ô và màu lựa chọn.
+- Chân biểu mẫu (dải cảnh báo) và ảnh ở đầu biểu mẫu: PO bỏ ngày 17/12/2026 (Q-plan-1, Q-plan-2).
 - Thêm mục mới bằng biểu mẫu.
 - Bình luận của mục trên Lists.
 
@@ -130,7 +131,7 @@ Trong tài liệu này, "tab" là trang của một plugin (G5b, G8). "Màn hìn
   - Esc là Hủy, Ctrl+Enter là Lưu.
   Mỗi ô có tên truy cập là nhãn của nó.
 - N3. Hiển thị đúng ở theme sáng, theme tối và cửa sổ 375 px. Không có cuộn ngang.
-- N4. Mở chi tiết một đơn có 30 cột và 20 tệp không chậm hơn màn chi tiết hiện nay quá 1 giây. Định dạng biểu mẫu và định dạng cột được nhớ theo danh sách trong suốt lúc ứng dụng chạy.
+- N4. Mở chi tiết một đơn có 30 cột và 20 tệp không chậm hơn màn chi tiết hiện nay quá 1 giây. Định dạng biểu mẫu và định dạng cột được nhớ theo danh sách tối đa 10 phút. Sửa gì trong ứng dụng thì làm mới ngay (Q-plan-3): lưu biểu mẫu hay bất kỳ lệnh ghi nào vào danh sách đó xóa phần nhớ của danh sách đó, và nút "Làm mới" luôn đọc lại từ SharePoint.
 - N5. Repo plugin công khai: test và spec của phần B không có tên công ty, tên người, tên tenant hay host thật.
 
 ## Đã chốt ở bước 2 (PO, 17/12/2026)
