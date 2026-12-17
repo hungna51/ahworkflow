@@ -35,6 +35,8 @@ const IMAGE_TYPES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 pub const MAX_GROUPS: usize = 20;
 pub const MAX_FIELDS: usize = 200;
 pub const MAX_CHOICES: usize = 200;
+/// Labels or people one cell of a table keeps (G14 item 14).
+pub const MAX_PILLS: usize = 20;
 /// What an empty field of a `form` shows when the plugin gave no `placeholder` (G13 item 2).
 pub const DEFAULT_PLACEHOLDER: &str = "Nhập giá trị";
 
@@ -87,6 +89,29 @@ pub struct Rgb {
     pub r: u8,
     pub g: u8,
     pub b: u8,
+}
+
+/// A coloured label or a person of a rich cell (G14 item 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pill {
+    pub label: String,
+    pub color: Option<Rgb>,
+}
+
+/// A cell of a rich table (G14 item 1). `hidden` counts the labels cut past [`MAX_PILLS`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cell {
+    Text(String),
+    Pills { items: Vec<Pill>, hidden: usize },
+    People { items: Vec<Pill>, hidden: usize },
+}
+
+/// A group row of a rich table (G14 item 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupRow {
+    pub label: String,
+    pub count: usize,
+    pub level: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -358,6 +383,13 @@ pub struct More {
     pub row_ids: Vec<String>,
     /// The command a click on a row runs, with `{"row": id}` on stdin.
     pub row_action: Option<Vec<String>>,
+    /// G14: the cells of each row, empty for a group row. The three lists are all empty when no
+    /// row is rich, so a plain table reads as before (G14 item 5).
+    pub cells: Vec<Vec<Cell>>,
+    /// The colour of each row.
+    pub row_color: Vec<Option<Rgb>>,
+    /// The group each row stands for, `None` for a data row.
+    pub group: Vec<Option<GroupRow>>,
 }
 
 /// A view with everything the plugin said about it.
@@ -489,27 +521,81 @@ fn part(v: &Value, plugin_dir: &Path, at: &str, top: bool) -> Result<Part, TabEr
                 .ok_or_else(|| shape("`rows` is not a list".into()))?;
             let mut out = Vec::new();
             for (i, r) in rows.iter().enumerate() {
-                // A row is its cells, or `{ id, cells }` when it can be clicked.
-                let (id, cells) = match r {
-                    Value::Object(o) => (o.get("id").map(cell).unwrap_or_default(), o.get("cells")),
-                    bare => (String::new(), Some(bare)),
+                let at_row = |m: String| shape(format!("row {}: {m}", i + 1));
+                // A row is its cells, `{ id, cells, color }`, or `{ group }` (G14 item 3).
+                if let Some(g) = r.get("group") {
+                    if r.get("cells").is_some() || r.get("id").is_some() {
+                        return Err(at_row("a group row has no `cells` or `id`".into()));
+                    }
+                    let g = group_of(g).map_err(&at_row)?;
+                    let mut text = vec![String::new(); columns.len()];
+                    if let Some(first) = text.first_mut() {
+                        *first = format!("{} ({})", g.label, g.count);
+                    }
+                    out.push(text);
+                    more.row_ids.push(String::new());
+                    more.cells.push(Vec::new());
+                    more.row_color.push(None);
+                    more.group.push(Some(g));
+                    continue;
+                }
+                let (id, cells, color) = match r {
+                    Value::Object(o) => (
+                        o.get("id").map(cell).unwrap_or_default(),
+                        o.get("cells"),
+                        strict_rgb(o.get("color"))
+                            .map_err(|t| at_row(format!("`color` {t} is not #rrggbb")))?,
+                    ),
+                    bare => (String::new(), Some(bare), None),
                 };
-                let r = strings(cells, "a row")?;
-                if r.len() != columns.len() {
+                let list = cells
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| shape("`a row` is not a list".into()))?;
+                if list.len() != columns.len() {
                     return Err(shape(format!(
                         "row {} has {} cells but there are {} columns",
                         i + 1,
-                        r.len(),
+                        list.len(),
                         columns.len()
                     )));
                 }
-                out.push(r);
+                let mut text = Vec::new();
+                let mut rich = Vec::new();
+                for (c, v) in list.iter().enumerate() {
+                    let one = rich_cell(v, &cell)
+                        .map_err(|m| shape(format!("row {}, column {}: {m}", i + 1, c + 1)))?;
+                    text.push(match &one {
+                        Cell::Text(t) => t.clone(),
+                        Cell::Pills { items, .. } | Cell::People { items, .. } => items
+                            .iter()
+                            .map(|p| p.label.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    });
+                    rich.push(one);
+                }
+                out.push(text);
                 more.row_ids.push(id);
+                more.cells.push(rich);
+                more.row_color.push(color);
+                more.group.push(None);
             }
             if out.len() > MAX_ROWS {
                 out.truncate(MAX_ROWS);
                 more.row_ids.truncate(MAX_ROWS);
+                more.cells.truncate(MAX_ROWS);
+                more.row_color.truncate(MAX_ROWS);
+                more.group.truncate(MAX_ROWS);
                 truncated = true;
+            }
+            // A table with nothing rich reads as a G8 table (item 5).
+            let plain = more.row_color.iter().all(Option::is_none)
+                && more.group.iter().all(Option::is_none)
+                && (more.cells.iter().flatten()).all(|c| matches!(c, Cell::Text(_)));
+            if plain {
+                more.cells.clear();
+                more.row_color.clear();
+                more.group.clear();
             }
             // A command that is not the plugin's is left out, as a button's is.
             more.row_action = (obj.get("row_action")).and_then(|a| command_of(a, plugin_dir));
@@ -737,6 +823,67 @@ fn rgb_of(v: Option<&Value>) -> Result<Option<Rgb>, String> {
         (Some(r), Some(g), Some(b)) => Ok(Some(Rgb { r, g, b })),
         _ => Err(text.to_owned()),
     }
+}
+
+/// Like [`rgb_of`], but a colour that is not text is wrong too (G14 item 16).
+fn strict_rgb(v: Option<&Value>) -> Result<Option<Rgb>, String> {
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(_)) => rgb_of(v),
+        Some(other) => Err(other.to_string()),
+    }
+}
+
+/// One cell of a rich table: text, `{text}`, `{pills}` or `{people}`.
+fn rich_cell(v: &Value, text_of: &dyn Fn(&Value) -> String) -> Result<Cell, String> {
+    let Value::Object(o) = v else {
+        return Ok(Cell::Text(text_of(v)));
+    };
+    let (key, value) = match o.iter().next() {
+        Some((k, v)) if o.len() == 1 && matches!(k.as_str(), "text" | "pills" | "people") => {
+            (k.as_str(), v)
+        }
+        _ => return Err("a cell is text, or one of `text`, `pills`, `people`".into()),
+    };
+    if key == "text" {
+        return (value.as_str())
+            .map(|t| Cell::Text(t.to_owned()))
+            .ok_or_else(|| "`text` is not text".into());
+    }
+    let name = if key == "pills" { "label" } else { "name" };
+    let list = (value.as_array()).ok_or_else(|| format!("`{key}` is not a list"))?;
+    let mut items = Vec::new();
+    for p in list.iter().take(MAX_PILLS) {
+        let label = (p.get(name).and_then(Value::as_str))
+            .ok_or_else(|| format!("an entry of `{key}` has no text `{name}`"))?;
+        let color = strict_rgb(p.get("color")).map_err(|t| format!("colour {t} is not #rrggbb"))?;
+        items.push(Pill {
+            label: label.to_owned(),
+            color,
+        });
+    }
+    let hidden = list.len().saturating_sub(MAX_PILLS);
+    Ok(if key == "pills" {
+        Cell::Pills { items, hidden }
+    } else {
+        Cell::People { items, hidden }
+    })
+}
+
+/// A group row's `label`, `count` and `level` (G14 item 3).
+fn group_of(g: &Value) -> Result<GroupRow, String> {
+    let label = (g.get("label").and_then(Value::as_str)).ok_or("a group needs a text `label`")?;
+    let count = (g.get("count").and_then(Value::as_u64))
+        .ok_or("a group needs a whole `count` of 0 or more")?;
+    let level = match g.get("level").and_then(Value::as_u64) {
+        Some(l @ (1 | 2)) => l as u8,
+        _ => return Err("a group `level` is 1 or 2".into()),
+    };
+    Ok(GroupRow {
+        label: label.to_owned(),
+        count: count as usize,
+        level,
+    })
 }
 
 fn field(
