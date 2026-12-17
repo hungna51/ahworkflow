@@ -1,6 +1,6 @@
 # G13: Bộ test (bước 7)
 
-Trạng thái: **chờ QA (PO) duyệt và khóa.** Sau khi khóa: viết test từ bảng này trước, thấy đỏ, rồi mới viết code. **Không sửa bảng này và không sửa test đã khóa để cho code qua.** Mọi test đã khóa trước G13 (G8 của AHW; `i_gd_*`, `i_tl`, `i_ghi` của plugin) giữ nguyên, trừ phần PO cho ở mục "Quyết định cần PO".
+Trạng thái: **đã duyệt và khóa (PO, 17/12/2026). PO chọn (a): giữ nút "Sửa đơn".** Sau khi khóa: viết test từ bảng này trước, thấy đỏ, rồi mới viết code. **Không sửa bảng này và không sửa test đã khóa để cho code qua.** Mọi test đã khóa trước G13 (G8 của AHW; `i_gd_*`, `i_tl`, `i_ghi` của plugin) giữ nguyên, trừ phần PO cho ở mục "Quyết định cần PO".
 
 Quy ước:
 

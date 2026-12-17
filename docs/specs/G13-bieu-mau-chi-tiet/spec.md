@@ -1,6 +1,6 @@
 # G13: Kiểu hiển thị biểu mẫu cho tab plugin (bước 1)
 
-Trạng thái: **bước 1, 2, 4 PO duyệt ngày 17/12/2026 (thêm điều 25 đến 32 ở bước 4); plan đã trả lời; đang làm bước 5 đến 7.**
+Trạng thái: **bước 1, 2, 4 PO duyệt; plan đã trả lời; bộ test khóa ngày 17/12/2026; đang làm bước 8 (Implement).**
 
 Nguồn: PO yêu cầu trong chat ngày 17/12/2026, khi chạy thử plugin Teams trên dữ liệu thật: bấm vào một đơn thì chi tiết đơn phải hiện **y như ô xem một mục của Microsoft Lists trong Teams**. Ô đó có:
 
@@ -110,7 +110,7 @@ Trong tài liệu này, "tab" là trang của một plugin (G5b, G8). "Màn hìn
 21. **Sửa được** khi tài khoản đang chọn có quyền sửa mục và cột không phải chỉ đọc. Lựa chọn của ô người lấy từ thành viên của nhóm, như nút "Tag người" hiện nay.
 22. **Lưu** ghi các cột đã đổi vào đơn bằng đúng đường ghi hiện có của "Sửa đơn" (ghi nhãn tài khoản, như mọi hành động ghi). Lưu xong thì màn chi tiết được dựng lại từ dữ liệu mới.
 23. Bấm một tệp đính kèm thì tải tệp về "Thư mục tải tệp" rồi mở trong khung Files. Tệp đã tải rồi thì không tải lại.
-24. Nút "Sửa đơn" cũ và bảng "Cột của đơn" bị bỏ, vì biểu mẫu thay cả hai.
+24. Khung chữ "Thông tin & Sửa đơn" và bảng "Cột của đơn" bị bỏ, vì biểu mẫu thay cả hai. Nút "Sửa đơn" được **giữ** ở cuối màn chi tiết làm cách sửa dự phòng (PO chọn (a) ở bước 7, 17/12/2026: test khóa `i_gd_02`, `i_gd_02b`, `i_gd_02c` dùng nút này).
 
 ## Thêm ở bước 4 (PO đồng ý 8 đề xuất của checklist, 17/12/2026)
 
