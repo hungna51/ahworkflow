@@ -1,6 +1,6 @@
 # G13: Kiểu hiển thị biểu mẫu cho tab plugin (bước 1)
 
-Trạng thái: **bước 1 và 2 PO duyệt ngày 17/12/2026; đang viết plan (bước 3).**
+Trạng thái: **bước 1, 2, 4 PO duyệt ngày 17/12/2026 (thêm điều 25 đến 32 ở bước 4); plan đã trả lời; đang làm bước 5 đến 7.**
 
 Nguồn: PO yêu cầu trong chat ngày 17/12/2026, khi chạy thử plugin Teams trên dữ liệu thật: bấm vào một đơn thì chi tiết đơn phải hiện **y như ô xem một mục của Microsoft Lists trong Teams**. Ô đó có:
 
@@ -111,6 +111,24 @@ Trong tài liệu này, "tab" là trang của một plugin (G5b, G8). "Màn hìn
 22. **Lưu** ghi các cột đã đổi vào đơn bằng đúng đường ghi hiện có của "Sửa đơn" (ghi nhãn tài khoản, như mọi hành động ghi). Lưu xong thì màn chi tiết được dựng lại từ dữ liệu mới.
 23. Bấm một tệp đính kèm thì tải tệp về "Thư mục tải tệp" rồi mở trong khung Files. Tệp đã tải rồi thì không tải lại.
 24. Nút "Sửa đơn" cũ và bảng "Cột của đơn" bị bỏ, vì biểu mẫu thay cả hai.
+
+## Thêm ở bước 4 (PO đồng ý 8 đề xuất của checklist, 17/12/2026)
+
+25. **Kiểu `datetime`** (phần A, thêm vào danh sách `kind` ở điều 2):
+    - giá trị dạng `YYYY-MM-DDTHH:MM`, giờ địa phương;
+    - hiện ngày và giờ theo định dạng đã cài trong ứng dụng;
+    - sửa bằng ô ngày cộng ô giờ.
+    Phần B: cột SharePoint "ngày và giờ" là `datetime`, cột "chỉ ngày" là `date`.
+26. **Làm trống một ô.** Ô sửa được có thể để trống, hoặc bỏ chọn hết. Lưu gửi `null` cho ô đó. Phần B ghi giá trị trống vào SharePoint.
+27. **Ô bắt buộc** (phần A): ô có `required: true` thì:
+    - nhãn có dấu `*`;
+    - Lưu bị chặn khi ô đó trống, kèm lời báo ngay tại ô.
+    Phần B: điền `required` theo cột bắt buộc của SharePoint.
+28. **Chữ nhiều dòng dạng định dạng** (phần B): cột ghi chú có định dạng (HTML) được đổi thành chữ thường trước khi gửi cho AHW: bỏ thẻ, giữ xuống dòng. Ô đó không sửa được trong biểu mẫu.
+29. **Hai người cùng sửa** (phần B): lưu chỉ ghi các ô đã đổi. Ô không đổi giữ giá trị mới của người khác. Không khóa, không báo xung đột. Lưu xong, màn chi tiết đọc lại từ SharePoint.
+30. **Liên kết "Sao chép liên kết"** là liên kết tới đơn trên Lists: trang xem mục `DispForm.aspx?ID=` của danh sách. Thay cho chữ "tới đơn trên Teams" ở câu 3 của mục "Đã chốt ở bước 2".
+31. **Biểu mẫu không có `save`** (phần A): mọi ô coi như không sửa được, không có nút "Sửa tất cả", không báo lỗi.
+32. **Đầu biểu mẫu thiếu dữ liệu** (phần B): trong biểu thức đầu biểu mẫu, phần cột trống thành chuỗi rỗng. Cả `title` trống thì dùng giá trị cột Title; Title cũng trống thì dùng mã mục.
 
 ## Ngoài phạm vi
 

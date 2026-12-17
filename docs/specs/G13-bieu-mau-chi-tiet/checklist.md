@@ -1,6 +1,6 @@
 # G13: Checklist (bước 4)
 
-Trạng thái: **chờ QA (PO) duyệt.** Soát `spec.md` (điều 1 đến 24, N1 đến N5, mục "Đã chốt ở bước 2") và `plan.md` (gồm mục 8 đã trả lời) ngày 17/12/2026.
+Trạng thái: **PO đồng ý cả 8 đề xuất ngày 17/12/2026; đã ghi vào spec thành điều 25 đến 32.**
 
 ## Đã đủ và rõ
 
