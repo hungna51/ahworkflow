@@ -1,6 +1,6 @@
 # G14: Bảng có nhãn màu, thẻ người, màu dòng và nhóm (bước 1)
 
-Trạng thái: **bản nháp bước 1, chờ PO duyệt.**
+Trạng thái: **bước 1 và 2 PO duyệt ngày 17/12/2026 (đồng ý cả 4 đề xuất); plan và checklist chờ duyệt.**
 
 Nguồn: PO yêu cầu trong chat ngày 17/12/2026. Khi thử tab Đơn của plugin Teams (chế độ xem, issue 35 của repo plugin), PO thấy bảng "xấu quá" và muốn làm theo bảng đơn của ứng dụng OHTA Teams (ảnh PO gửi). Bảng đó có:
 
@@ -89,7 +89,7 @@ Phần B chạm đúng màn bảng mà PR 38 của máy 2 đang sửa. Phần B 
 - N3. Hai theme và cửa sổ 375 px: chữ đọc được trên mọi màu dòng và màu nhãn; không cuộn ngang trang.
 - N4. 500 dòng có ô giàu vẽ xong không chậm hơn bảng chữ trơn quá 0,5 giây.
 
-## Câu hỏi mở (bước 2), kèm đề xuất
+## Đã chốt ở bước 2 (PO đồng ý cả 4 đề xuất, 17/12/2026)
 
 1. **Cột đầu cố định khi cuộn ngang (điều 13):** cần không? Đề xuất: **có**. Bảng đơn rộng 14 cột; mất cột mã thì không biết đang xem đơn nào.
 2. **Lúc đầu nhóm mở hay thu (điều 11)?** Đề xuất: **mở hết**, như OHTA Teams trong ảnh.
