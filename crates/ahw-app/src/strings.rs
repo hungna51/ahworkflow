@@ -586,6 +586,13 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("plugintab.actions", "Thao tác của tab"),
     ("plugintab.truncated", "Kết quả dài nên đã bị cắt bớt."),
     ("plugintab.running", "đang chạy"),
+    ("form.label", "Biểu mẫu"),
+    ("form.copy_link", "Sao chép liên kết"),
+    ("form.copied", "Đã chép liên kết"),
+    (
+        "form.truncated",
+        "Đã ẩn bớt một số ô hoặc lựa chọn vì biểu mẫu quá lớn.",
+    ),
     ("plugintab.filegone", "Tệp không còn:"),
     ("plugintab.none", "Chưa chọn"),
     ("plugintab.nochoice", "Chưa có lựa chọn"),

@@ -26,6 +26,7 @@ mod manual;
 mod model_cost;
 mod models_page;
 mod palette;
+mod plugin_form;
 mod plugin_tab;
 mod plugins_page;
 mod run;
