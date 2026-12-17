@@ -834,12 +834,15 @@ fn waiting_mark(text: &str, more: usize) -> Element {
     if more > 0 {
         text.push_str(&format!(" (+{more})"));
     }
-    let width = 16.0 + 7.0 * text.chars().count() as f64;
+    // Drawn inside the card on the note row: above the card it covered the ports of the card above.
+    let inner = BLOCK_WIDTH - 28.0;
+    let text = fit(&text, inner, 10.0);
+    let width = (12.0 + 6.0 * text.chars().count() as f64).min(BLOCK_WIDTH - 16.0);
     let color = Group::Approval.color();
     rsx! {
         g { "data-role": "block-chip", "data-chip": "waiting",
-            rect { x: "0", y: "-24", width: "{width}", height: "20", rx: "10", style: "fill:{color}" }
-            text { x: "8", y: "-10", font_size: "12", font_weight: "600", style: "fill:var(--accent-fg)", {text} }
+            rect { x: "8", y: "40", width: "{width}", height: "14", rx: "7", style: "fill:{color}" }
+            text { x: "14", y: "50.5", font_size: "10", font_weight: "600", style: "fill:var(--accent-fg)", {text} }
         }
     }
 }
@@ -918,6 +921,8 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
     let pill_w = 10.0 + 6.5 * group_label.chars().count() as f64;
     let kind_x = 12.0 + pill_w + 6.0;
     let note = block_note(b, &kind);
+    // The waiting chip takes the note row (see `waiting_mark`).
+    let show_note = chip.is_some() || parked.is_empty();
     let cursor = if movable { "cursor:move" } else { "" };
     rsx! {
         g {
@@ -1016,13 +1021,15 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
                 "data-role": "block-name",
                 {fit(&name, w - 24.0, 12.0)}
             }
-            text {
-                x: "12",
-                y: "50",
-                font_size: "11",
-                style: "fill:var(--text-muted)",
-                "data-role": "block-note",
-                {fit(&note, w - 24.0, 11.0)}
+            if show_note {
+                text {
+                    x: "12",
+                    y: "50",
+                    font_size: "11",
+                    style: "fill:var(--text-muted)",
+                    "data-role": "block-note",
+                    {fit(&note, w - 24.0, 11.0)}
+                }
             }
             {b.inputs.iter().enumerate().map(|(i, p)| port_mark(&b.id, start, p, Side::Input, i, movable))}
             {b.outputs.iter().enumerate().map(|(i, p)| port_mark(&b.id, start, p, Side::Output, i, movable))}
@@ -4730,5 +4737,29 @@ mod g7_tests {
         let h = dioxus_ssr::render(&dom);
         assert!(h.contains("data-chip=\"waiting\""), "{h}");
         assert!(h.contains("Đang chờ: chờ check trả lời (+2)"), "{h}");
+    }
+
+    /// The waiting chip stays inside its own card, so it never covers the ports of the card
+    /// above, however long the reason.
+    #[test]
+    fn the_waiting_chip_stays_inside_the_card() {
+        #[allow(non_snake_case)]
+        fn Mark() -> Element {
+            let long = "x".repeat(80);
+            rsx! { svg { {waiting_mark(&waiting_text(&long, "m"), 12)} } }
+        }
+        let mut dom = VirtualDom::new(Mark);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        let rect = &h[h.find("<rect").expect("rect")..];
+        let num = |name: &str| -> f64 {
+            let at = rect.find(&format!("{name}=\"")).expect(name) + name.len() + 2;
+            rect[at..rect[at..].find('"').unwrap() + at]
+                .parse()
+                .unwrap()
+        };
+        assert!(num("y") >= 0.0, "{h}");
+        assert!(num("x") + num("width") <= BLOCK_WIDTH, "{h}");
+        assert!(num("y") + num("height") <= 56.0, "{h}");
     }
 }
