@@ -578,6 +578,18 @@ pub struct TabDecl {
     pub name: String,
     pub title: String,
     pub command: Vec<String>,
+    /// Where the tab is shown: the left bar (default) or the plugin's settings page.
+    #[serde(default)]
+    pub place: TabPlace,
+}
+
+/// `place` of a `[[tab]]`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TabPlace {
+    #[default]
+    Sidebar,
+    Settings,
 }
 
 #[derive(Default, Deserialize)]

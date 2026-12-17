@@ -717,6 +717,12 @@ pub fn PluginSettingsPage(id: String) -> Element {
         .collect();
     let ceiling = plugin_settings::ceiling(&dir);
     let listens = info.listen.is_some();
+    // Tabs the plugin places in its settings page, drawn below the settings.
+    let settings_tabs: Vec<String> = (info.tabs.iter())
+        .filter(|d| d.place == ahw_core::plugin::TabPlace::Settings)
+        .map(|d| d.name.clone())
+        .collect();
+    let tab_plugin = id.clone();
     rsx! {
         if listens {
             PluginListenView {
@@ -754,6 +760,11 @@ pub fn PluginSettingsPage(id: String) -> Element {
                     r.bump();
                 }
             },
+        }
+        for tab in settings_tabs {
+            div { key: "{tab}", class: "mt-6", "data-role": "plugin-settings-tab", "data-tab": "{tab}",
+                crate::plugin_tab::PluginTab { plugin: tab_plugin.clone(), tab: tab.clone() }
+            }
         }
     }
 }
@@ -1537,6 +1548,30 @@ mod g7_tests {
             use_context_provider(|| manager.clone());
             rsx! { PluginSettingsPage { id } }
         })
+    }
+
+    /// A tab placed in the settings page is drawn below the settings of its plugin.
+    #[test]
+    fn a_tab_placed_in_settings_is_drawn_in_the_plugin_page() {
+        let data = tempfile::tempdir().unwrap();
+        let src = data.path().join("nguon").join("teams");
+        fs::create_dir_all(&src).unwrap();
+        let toml = "[[tab]]\nname = \"don\"\ntitle = \"Đơn\"\ncommand = [\"p\"]\n\n[[tab]]\nname = \"tk\"\ntitle = \"Tài khoản\"\ncommand = [\"p\"]\nplace = \"settings\"\n";
+        fs::write(src.join("plugin.toml"), toml).unwrap();
+        let ctx = Context::new();
+        let manager = Arc::new(PluginManager::new(ctx.clone(), data.path()));
+        manager.install_dir(&src).unwrap();
+        let h = page(&ctx, &manager, "teams");
+        assert_eq!(
+            h.matches("data-role=\"plugin-settings-tab\"").count(),
+            1,
+            "{h}"
+        );
+        assert!(
+            h.contains("data-tab=\"tk\"") && !h.contains("data-tab=\"don\""),
+            "{h}"
+        );
+        assert!(h.contains("Tài khoản"), "{h}");
     }
 
     #[test]
