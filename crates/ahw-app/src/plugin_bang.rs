@@ -381,14 +381,22 @@ pub fn OrdersScreen(
     });
     // An order saved in its own window (G16 item 16.4): the table asks again, keeping its view and filters.
     let mut refreshed = use_signal(|| 0u32);
+    let mut shown_source = use_signal(|| orders.source.clone());
+    if *shown_source.peek() != orders.source {
+        shown_source.set(orders.source.clone());
+    }
     use_hook(|| {
         let mut rx = crate::order_window::subscribe();
         spawn(async move {
-            while matches!(
-                rx.recv().await,
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
-            ) {
-                *refreshed.write() += 1;
+            // Only a save in this source refreshes this table; a lag may have missed one, so it refreshes too.
+            loop {
+                match rx.recv().await {
+                    Ok(saved) if saved.source != *shown_source.peek() => {}
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        *refreshed.write() += 1;
+                    }
+                    Err(_) => break,
+                }
             }
         });
     });
