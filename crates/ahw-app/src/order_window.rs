@@ -235,7 +235,7 @@ pub(crate) fn vi_error(e: String) -> String {
 }
 
 /// Whether the window must ask before it closes: a change not saved, a save running, a file going up.
-pub(crate) fn unsaved(dirty: bool, saving: bool, uploading: bool) -> bool {
+pub(crate) fn must_ask(dirty: bool, saving: bool, uploading: bool) -> bool {
     dirty || saving || uploading
 }
 
@@ -378,7 +378,7 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
         Load::Ready(d) => edit.read().dirty(&d.form),
         _ => false,
     };
-    let flag = unsaved(dirty, saving(), !uploading.read().is_empty());
+    let flag = must_ask(dirty, saving(), !uploading.read().is_empty());
     {
         let key = key.clone();
         use_effect(use_reactive!(
@@ -615,7 +615,7 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                         let working = saving.peek().to_owned() || !uploading.peek().is_empty();
                         let unsaved_edit =
                             matches!(&*load.peek(), Load::Ready(d) if edit.peek().dirty(&d.form));
-                        if !unsaved(unsaved_edit, working, false) {
+                        if !must_ask(unsaved_edit, working, false) {
                             shut.call(());
                         }
                     }
@@ -843,13 +843,13 @@ mod tests {
 
     #[test]
     fn the_unsaved_flag_covers_edits_a_running_save_and_an_upload() {
-        assert!(!unsaved(false, false, false));
+        assert!(!must_ask(false, false, false));
         for flag in [
             (true, false, false),
             (false, true, false),
             (false, false, true),
         ] {
-            assert!(unsaved(flag.0, flag.1, flag.2), "{flag:?}");
+            assert!(must_ask(flag.0, flag.1, flag.2), "{flag:?}");
         }
     }
 
