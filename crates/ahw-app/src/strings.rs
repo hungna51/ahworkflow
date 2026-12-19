@@ -689,6 +689,13 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("order.changed", "Đã sửa"),
     ("order.mixed", "Nhiều giá trị"),
     ("order.time", "Giờ"),
+    (
+        "order.err_timeout",
+        "Hết giờ chờ plugin. Việc vừa làm có thể đã xong, hãy mở lại đơn để kiểm tra.",
+    ),
+    ("order.err_exit", "Plugin báo lỗi."),
+    ("order.err_shape", "Plugin trả về dữ liệu không đọc được."),
+    ("order.err_unsafe", "{name}: loại tệp này không tự mở được."),
     ("plugintab.filegone", "Tệp không còn:"),
     ("plugintab.none", "Chưa chọn"),
     ("plugintab.nochoice", "Chưa có lựa chọn"),

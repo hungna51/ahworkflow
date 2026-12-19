@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use ahw_core::format::Display;
 use ahw_core::order_window::{
-    Files, Key, Open, OrderEdit, Places, Windows, command, parse_doc, parse_files, runs_code,
+    Files, Key, Open, OrderEdit, Places, Windows, command, parse_doc, parse_files, safe_to_open,
     stdin, too_big,
 };
 use ahw_core::plugin_settings::ProcessEnv;
@@ -97,6 +97,7 @@ impl OrderOpen {
         self.start(lenh, extra, secs)
             .await
             .map_err(|e| e.to_string())?
+            .map_err(vi_error)
     }
 }
 
@@ -213,6 +214,31 @@ fn layout_of(doc: &ahw_core::order_window::OrderDoc) -> Vec<(String, Vec<String>
         .collect()
 }
 
+/// An error of the plugin run, in Vietnamese: the plugin's own words when it said something.
+pub(crate) fn vi_error(e: String) -> String {
+    if e.starts_with("timed out") {
+        t("order.err_timeout").to_owned()
+    } else if let Some((_, why)) = e
+        .strip_prefix("exited with code ")
+        .and_then(|r| r.split_once(": "))
+    {
+        if why.trim().is_empty() {
+            t("order.err_exit").to_owned()
+        } else {
+            why.trim().to_owned()
+        }
+    } else if e.starts_with("the result is not") {
+        t("order.err_shape").to_owned()
+    } else {
+        e
+    }
+}
+
+/// Whether the window must ask before it closes: a change not saved, a save running, a file going up.
+pub(crate) fn unsaved(dirty: bool, saving: bool, uploading: bool) -> bool {
+    dirty || saving || uploading
+}
+
 fn open_path(path: &str) {
     let program = if cfg!(windows) {
         "explorer"
@@ -221,6 +247,15 @@ fn open_path(path: &str) {
     } else {
         "xdg-open"
     };
+    // Only an absolute path of a safe kind, without `..`, reaches the default program.
+    let p = std::path::Path::new(path);
+    let plain = p.is_absolute()
+        && !p
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir));
+    if !plain || !safe_to_open(path) {
+        return;
+    }
     if let Err(e) = std::process::Command::new(program).arg(path).spawn() {
         // shortcut: printed only, until the notification bell (V33) can show it.
         eprintln!("{program} {path}: {e}");
@@ -301,10 +336,13 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                         w.borrow_mut()
                             .set_title(&o.key(), &format!("{} {}", t("order.window"), d.code))
                     });
-                    files.set(Files {
-                        list: list.map(|v| parse_files(&v)).unwrap_or_default(),
-                        pending: None,
-                    });
+                    match list {
+                        Ok(v) => files.set(Files {
+                            list: parse_files(&v),
+                            pending: None,
+                        }),
+                        Err(e) => status.set(Some((true, vi_error(e)))),
+                    }
                     let grey = match &*load.peek() {
                         Load::Loading(g) => g.clone(),
                         _ => Vec::new(),
@@ -340,9 +378,12 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
         Load::Ready(d) => edit.read().dirty(&d.form),
         _ => false,
     };
+    let flag = unsaved(dirty, saving(), !uploading.read().is_empty());
     {
         let key = key.clone();
-        use_effect(move || WINDOWS.with(|w| w.borrow_mut().set_dirty(&key, dirty)));
+        use_effect(use_reactive!(
+            |flag| WINDOWS.with(|w| w.borrow_mut().set_dirty(&key, flag))
+        ));
     }
 
     // Closes for good: a deletion still waiting becomes final, the place is kept (item 16.4).
@@ -363,7 +404,8 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                         });
                 });
             }
-            if let Some(at) = window::current(&win) {
+            // A maximised window would remember a size that fills the screen: only a normal one is kept.
+            if let Some(at) = window::current(&win).filter(|_| !win.is_maximized()) {
                 PLACES.with(|p| {
                     if let Some(p) = p.borrow_mut().as_mut() {
                         p.put(&key, at);
@@ -460,13 +502,14 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                     return;
                 };
                 let count = edit.read().count(&d.form);
+                let sent = cells;
                 saving.set(true);
                 status.set(None);
                 spawn(async move {
-                    match o.call("luu", json!({ "cot": cells }), 150).await {
+                    match o.call("luu", json!({ "cot": sent.clone() }), 330).await {
                         Ok(_) => {
                             if let Load::Ready(d) = &mut *load.write() {
-                                edit.write().commit(&mut d.form);
+                                edit.write().commit(&mut d.form, &sent);
                             }
                             let text = t("order.saved")
                                 .replace("{n}", "1")
@@ -488,7 +531,7 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                 if ask() {
                     return;
                 }
-                if dirty {
+                if flag {
                     win2.set_visible(true);
                     win2.set_minimized(false);
                     ask.set(true);
@@ -508,6 +551,7 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                     spawn(async move {
                         if let Err(e) = o.call("tep-xoa", json!({ "ten": done.name }), 150).await {
                             status.set(Some((true, e)));
+                            refresh_files(&o, files).await;
                         }
                     });
                 }
@@ -521,22 +565,29 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
             }
             Act::Pause(on) => files.write().pause(on),
             Act::PickFiles => {
-                if let Some(picked) = rfd::FileDialog::new()
-                    .set_title(t("order.add_file"))
-                    .pick_files()
-                {
-                    add_files(o, picked, files, uploading, status);
-                }
+                // Asked off the window's event loop, so the other windows stay alive meanwhile.
+                spawn(async move {
+                    let picked = rfd::AsyncFileDialog::new()
+                        .set_title(t("order.add_file"))
+                        .pick_files()
+                        .await;
+                    if let Some(picked) = picked {
+                        let paths = picked.iter().map(|f| f.path().to_path_buf()).collect();
+                        add_files(o, paths, files, uploading, status).await;
+                    }
+                });
             }
-            Act::AddFiles(paths) => add_files(o, paths, files, uploading, status),
+            Act::AddFiles(paths) => {
+                spawn(add_files(o, paths, files, uploading, status));
+            }
             Act::OpenFile(path) => {
                 spawn(async move {
                     match o.call("tep-mo", json!({ "duong_dan": path }), 150).await {
                         Ok(v) => {
                             match v.get("duong_dan_may").and_then(Value::as_str) {
                                 // Never run code with the default program: show the folder instead.
-                                Some(p) if runs_code(p) => status
-                                    .set(Some((true, format!("{p}: tệp chạy được nên không mở")))),
+                                Some(p) if !safe_to_open(p) => status
+                                    .set(Some((true, t("order.err_unsafe").replace("{name}", p)))),
                                 Some(p) => open_path(p),
                                 None => {}
                             }
@@ -559,8 +610,14 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
             async move {
                 loop {
                     tokio::time::sleep(Duration::from_millis(100)).await;
+                    // The list asked this window to close to make room; a window with something unsaved stays.
                     if kill.take() {
-                        on_act.call(Act::Discard);
+                        let working = saving.peek().to_owned() || !uploading.peek().is_empty();
+                        let unsaved_edit =
+                            matches!(&*load.peek(), Load::Ready(d) if edit.peek().dirty(&d.form));
+                        if !unsaved(unsaved_edit, working, false) {
+                            shut.call(());
+                        }
                     }
                     if files.peek().pending.is_some() {
                         let done = files.write().tick(100);
@@ -621,22 +678,46 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
     }
 }
 
+/// Reads the list of attachments again; a file whose deletion still waits stays out of it.
+async fn refresh_files(o: &OrderOpen, mut files: Signal<Files>) {
+    if let Ok(v) = o.call("tep-ds", json!({}), 150).await {
+        let mut list = parse_files(&v);
+        if let Some(p) = &files.peek().pending {
+            list.retain(|f| f.name != p.file.name);
+        }
+        files.write().list = list;
+    }
+}
+
 /// Sends files to the order at once (item 18.6): they are not part of Save.
-fn add_files(
+async fn add_files(
     o: OrderOpen,
     paths: Vec<PathBuf>,
     mut files: Signal<Files>,
     mut uploading: Signal<Vec<String>>,
     mut status: Signal<Option<(bool, String)>>,
 ) {
+    // The disk is asked off the UI thread; folders and unreadable paths are refused with the reason.
+    let checked = tokio::task::spawn_blocking(move || {
+        paths
+            .into_iter()
+            .map(|p| {
+                let name = p
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                let meta = std::fs::metadata(&p).map_err(|e| e.to_string());
+                (name, p, meta)
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
     let mut ok = Vec::new();
     let mut refused = Vec::new();
-    for p in paths {
-        let name = p
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        match std::fs::metadata(&p).map(|m| m.len()) {
-            Ok(size) => match too_big(&name, size) {
+    for (name, p, meta) in checked {
+        match meta {
+            Ok(m) if !m.is_file() => refused.push(format!("{name}: không phải tệp")),
+            Ok(m) => match too_big(&name, m.len()) {
                 Some(why) => refused.push(why),
                 None => ok.push((name, p)),
             },
@@ -650,7 +731,7 @@ fn add_files(
         return;
     }
     uploading.write().extend(ok.iter().map(|(n, _)| n.clone()));
-    spawn(async move {
+    {
         let names: Vec<_> = ok.iter().map(|(n, _)| n.clone()).collect();
         let tep: Vec<String> = ok
             .iter()
@@ -659,10 +740,8 @@ fn add_files(
         let sent = o.call("tep-them", json!({ "tep": tep }), 330).await;
         uploading.write().retain(|n| !names.contains(n));
         // A failure half way names the files already attached: the list is read again either way.
-        if sent.is_err()
-            && let Ok(list) = o.call("tep-ds", json!({}), 150).await
-        {
-            files.write().list = parse_files(&list);
+        if sent.is_err() {
+            refresh_files(&o, files).await;
         }
         match sent {
             Ok(v) => {
@@ -683,17 +762,14 @@ fn add_files(
                     .flatten())
                 .filter_map(|x| x.get("ten").and_then(Value::as_str).map(str::to_owned))
                 .collect();
-                if let Ok(list) = o.call("tep-ds", json!({}), 150).await {
-                    let mut list = parse_files(&list);
-                    for f in &mut list {
-                        f.fresh = added.contains(&f.name);
-                    }
-                    files.write().list = list;
+                refresh_files(&o, files).await;
+                for f in &mut files.write().list {
+                    f.fresh = added.contains(&f.name);
                 }
             }
             Err(e) => status.set(Some((true, e))),
         }
-    });
+    }
 }
 
 /// "Thoát" with order windows that still have unsaved changes: lists them (item 16.4).
@@ -763,5 +839,29 @@ mod tests {
             "bao-gia".to_owned(),
         ];
         assert!(command(&tab, "doc").is_none());
+    }
+
+    #[test]
+    fn the_unsaved_flag_covers_edits_a_running_save_and_an_upload() {
+        assert!(!unsaved(false, false, false));
+        for flag in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            assert!(unsaved(flag.0, flag.1, flag.2), "{flag:?}");
+        }
+    }
+
+    #[test]
+    fn plugin_errors_read_in_vietnamese() {
+        assert!(vi_error("timed out after 150 s".into()).contains("Hết giờ"));
+        assert_eq!(
+            vi_error("exited with code 1: Đơn bị khóa".into()),
+            "Đơn bị khóa"
+        );
+        assert_eq!(vi_error("exited with code 1: ".into()), "Plugin báo lỗi.");
+        assert!(vi_error("the result is not JSON: x".into()).contains("không đọc được"));
+        assert_eq!(vi_error("Lỗi riêng".into()), "Lỗi riêng");
     }
 }
