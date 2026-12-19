@@ -502,14 +502,13 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                     return;
                 };
                 let count = edit.read().count(&d.form);
-                let sent = cells;
                 saving.set(true);
                 status.set(None);
                 spawn(async move {
-                    match o.call("luu", json!({ "cot": sent.clone() }), 330).await {
+                    match o.call("luu", json!({ "cot": cells }), 330).await {
                         Ok(_) => {
                             if let Load::Ready(d) = &mut *load.write() {
-                                edit.write().commit(&mut d.form, &sent);
+                                edit.write().commit(&mut d.form);
                             }
                             let text = t("order.saved")
                                 .replace("{n}", "1")
@@ -546,7 +545,8 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
             }
             Act::Retry => fill.call(()),
             Act::Remove(name) => {
-                if let Some(done) = files.write().remove(&name) {
+                let removed = files.write().remove(&name);
+                if let Some(done) = removed {
                     let o = o.clone();
                     spawn(async move {
                         if let Err(e) = o.call("tep-xoa", json!({ "ten": done.name }), 150).await {
