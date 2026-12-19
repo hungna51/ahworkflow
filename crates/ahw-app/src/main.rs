@@ -29,6 +29,7 @@ mod models_page;
 #[cfg(test)]
 mod orders_sample;
 mod palette;
+mod plugin_bang;
 mod plugin_form;
 mod plugin_orders;
 mod plugin_tab;

@@ -1,0 +1,849 @@
+//! G14 v2 A3 (items 2, 6, 8, 9): the Orders tab as data. The plugin answers `bang_don` to a query; this
+//! draws the source tabs, the toolbar (view selector, Group, Sort) and the table, and turns every
+//! click into the next query: it runs at once, on SharePoint, from the first page (G14 item 1.5).
+
+use std::rc::Rc;
+
+use ahw_core::plugin_bang::{ColDef, Orders, Query, ViewOp, row_keys, run_stdin};
+use ahw_core::plugin_tab::{FieldKind, More};
+use dioxus::prelude::*;
+
+use crate::listbox::{Listbox, Opt, Point, PopList};
+use crate::plugin_orders::{ICON_BTN, SourceTabs, icon};
+use crate::plugin_tab::{Run, Target};
+use crate::plugin_table::RichTable;
+use crate::strings::t;
+
+const NONE: &str = "\u{1}none";
+const ADD: &str = "\u{1}add";
+const RENAME: &str = "rename";
+const DELETE: &str = "delete";
+
+const ICON_GROUP: &str = "M3 6h18M3 12h12M3 18h6";
+const ICON_SORT: &str = "M8 4v16M4 16l4 4 4-4M16 20V4M12 8l4-4 4 4";
+const ICON_OFF: &str = "M18 6 6 18M6 6l12 12";
+
+/// The line icon of a column kind (G14 item 6: text, person, choice, date, number).
+pub fn kind_icon(kind: FieldKind) -> &'static str {
+    match kind {
+        FieldKind::Text => "M4 7V5h16v2M12 5v14M9 19h6",
+        FieldKind::Multiline => "M3 6h18M3 12h18M3 18h12",
+        FieldKind::Number => "M4 9h16M4 15h16M10 3 8 21M16 3l-2 18",
+        FieldKind::Date | FieldKind::DateTime => {
+            "M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"
+        }
+        FieldKind::Choice => {
+            "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"
+        }
+        FieldKind::MultiChoice => {
+            "M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h9"
+        }
+        FieldKind::Person => "M20 21a8 8 0 0 0-16 0M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
+        FieldKind::Link => {
+            "M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"
+        }
+        FieldKind::Files => "M21 12l-9 9a6 6 0 0 1-9-9l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 0 1-3-3l8-8",
+    }
+}
+
+/// The columns a menu offers: every one but the long text and the files, which cannot group or sort.
+pub fn menu_cols(o: &Orders) -> impl Iterator<Item = &ColDef> {
+    (o.cols.iter()).filter(|c| !matches!(c.kind, FieldKind::Multiline | FieldKind::Files))
+}
+
+fn col_opt(c: &ColDef, hint: String) -> Opt {
+    Opt {
+        value: c.name.clone(),
+        label: c.label.clone(),
+        icon: kind_icon(c.kind),
+        hint,
+        ..Opt::default()
+    }
+}
+
+fn none_opt(label: &str) -> Opt {
+    Opt {
+        value: NONE.into(),
+        label: label.into(),
+        icon: ICON_OFF,
+        ..Opt::default()
+    }
+}
+
+/// The rows of the Group menu: "Bỏ nhóm", then the columns, each marked "cấp 1" or "cấp 2" when in use.
+pub fn group_options(o: &Orders) -> Vec<Opt> {
+    let mut v = vec![none_opt(t("orders.no_group"))];
+    v.extend(menu_cols(o).map(|c| {
+        let hint = (o.applied.level(&c.name))
+            .map_or(String::new(), |l| format!("{} {l}", t("orders.level")));
+        col_opt(c, hint)
+    }));
+    v
+}
+
+pub fn group_heading(q: &Query) -> &'static str {
+    match q.group.len() {
+        0 => t("orders.group_h1"),
+        1 => t("orders.group_h2"),
+        _ => t("orders.group_h3"),
+    }
+}
+
+fn dir(desc: bool) -> &'static str {
+    if desc { "Z→A" } else { "A→Z" }
+}
+
+/// The rows of the Sort menu: "Bỏ sắp xếp", then the columns; the one in use says A→Z or Z→A.
+pub fn sort_options(o: &Orders) -> Vec<Opt> {
+    let mut v = vec![none_opt(t("orders.no_sort"))];
+    // SharePoint cannot sort a column that holds several values (contract).
+    v.extend(menu_cols(o).filter(|c| !c.multi).map(|c| {
+        let hint = match &o.applied.sort {
+            Some(s) if s.col == c.name => dir(s.desc).to_owned(),
+            _ => String::new(),
+        };
+        col_opt(c, hint)
+    }));
+    v
+}
+
+/// The name of the Group button: it says what groups (G14 item 6.1).
+pub fn group_title(o: &Orders) -> String {
+    if o.applied.group.is_empty() {
+        return t("orders.group").to_owned();
+    }
+    let names: Vec<&str> = o.applied.group.iter().map(|c| o.label(c)).collect();
+    format!("{}: {}", t("orders.group"), names.join(" › "))
+}
+
+pub fn sort_title(o: &Orders) -> String {
+    match &o.applied.sort {
+        Some(s) => format!(
+            "{}: {} ({})",
+            t("orders.sort"),
+            o.label(&s.col),
+            dir(s.desc)
+        ),
+        None => t("orders.sort").to_owned(),
+    }
+}
+
+/// Three lines for the Add dialog: what the view will keep (G14 item 8).
+pub fn summary(o: &Orders, q: &Query) -> [String; 3] {
+    let none = t("orders.sum_none");
+    let list = |names: Vec<&str>, sep: &str| {
+        if names.is_empty() {
+            none.to_owned()
+        } else {
+            names.join(sep)
+        }
+    };
+    let group = list(q.group.iter().map(|c| o.label(c)).collect(), " › ");
+    let sort = q.sort.as_ref().map_or(none.to_owned(), |s| {
+        format!("{} ({})", o.label(&s.col), dir(s.desc))
+    });
+    let filter = list(q.filter.keys().map(|c| o.label(c)).collect(), ", ");
+    [
+        format!("{}: {group}", t("orders.sum_group")),
+        format!("{}: {sort}", t("orders.sum_sort")),
+        format!("{}: {filter}", t("orders.sum_filter")),
+    ]
+}
+
+/// How many rows of the table are orders (the group rows are not).
+pub fn data_rows(o: &Orders, more: &More) -> usize {
+    (0..o.rows.len())
+        .filter(|r| more.group.get(*r).is_none_or(Option::is_none))
+        .count()
+}
+
+/// The rows of the view selector: ALL, Tiến độ, the saved views, then "+ Thêm chế độ xem" under a rule.
+pub fn view_options(o: &Orders) -> Vec<Opt> {
+    let mut v: Vec<Opt> = (o.views.iter())
+        .map(|w| Opt {
+            hint: if w.name == o.view {
+                "✓".to_owned()
+            } else {
+                String::new()
+            },
+            value: w.name.clone(),
+            label: w.name.clone(),
+            ..Opt::default()
+        })
+        .collect();
+    if v.is_empty() {
+        // An older plugin that lists none: the running view is the only one.
+        v.push(Opt {
+            value: o.view.clone(),
+            label: o.view.clone(),
+            hint: "✓".into(),
+            ..Opt::default()
+        });
+    }
+    v.push(Opt {
+        value: ADD.into(),
+        label: t("orders.view_add").into(),
+        accent: true,
+        divider: true,
+        ..Opt::default()
+    });
+    v
+}
+
+/// A saved view can be renamed or deleted; ALL and Tiến độ cannot.
+fn saved(o: &Orders, name: &str) -> bool {
+    o.views.iter().any(|w| w.name == name && !w.built_in)
+}
+
+#[component]
+fn ToolButton(
+    title: String,
+    path: &'static str,
+    on: bool,
+    data_role: &'static str,
+    popup: bool,
+    expanded: bool,
+    disabled: bool,
+    trigger: Signal<Option<Rc<MountedData>>>,
+    on_click: EventHandler<()>,
+) -> Element {
+    let mut trigger = trigger;
+    rsx! {
+        button {
+            r#type: "button",
+            class: if on {
+                format!("{ICON_BTN} border-[var(--accent-c)] bg-[var(--hover-bg)] text-[var(--accent-c)]")
+            } else {
+                ICON_BTN.to_owned()
+            },
+            title: title.clone(),
+            "aria-label": title,
+            "aria-haspopup": popup.then_some("listbox"),
+            "aria-expanded": expanded.to_string(),
+            "aria-pressed": (!popup).then(|| on.to_string()),
+            "data-on": on.to_string(),
+            "data-role": data_role,
+            disabled,
+            onmounted: move |e| trigger.set(Some(e.data())),
+            onclick: move |_| on_click.call(()),
+            {icon(path)}
+        }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+enum Dialog {
+    Add,
+    Rename(String),
+}
+
+/// A box with a name: the Add dialog (with what the view keeps) and the Rename dialog. Enter saves, Esc cancels.
+#[component]
+fn NameDialog(
+    title: String,
+    initial: String,
+    lines: Vec<String>,
+    on_save: EventHandler<String>,
+    on_cancel: EventHandler<()>,
+) -> Element {
+    let mut name = use_signal(|| initial.clone());
+    let ok = !name().trim().is_empty();
+    rsx! {
+        div {
+            class: "fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4",
+            onclick: move |_| on_cancel.call(()),
+            onkeydown: move |e: KeyboardEvent| {
+                if e.key() == Key::Escape {
+                    e.stop_propagation();
+                    on_cancel.call(());
+                }
+            },
+            form {
+                class: "flex w-full max-w-sm flex-col gap-3 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] p-4 shadow-lg",
+                role: "dialog",
+                "aria-modal": "true",
+                "aria-label": title.clone(),
+                "data-role": "orders-view-dialog",
+                onclick: move |e| e.stop_propagation(),
+                onsubmit: move |e| {
+                    e.prevent_default();
+                    if ok {
+                        on_save.call(name().trim().to_owned());
+                    }
+                },
+                h3 { class: "text-base font-semibold", {title.clone()} }
+                input {
+                    r#type: "text",
+                    class: "h-9 rounded-lg border border-[var(--border-c)] bg-[var(--bg)] px-2 text-sm outline-none focus:border-[var(--accent-c)]",
+                    placeholder: t("orders.view_new"),
+                    "aria-label": t("orders.view_name"),
+                    maxlength: "80",
+                    value: name(),
+                    "data-role": "orders-view-name",
+                    onmounted: move |e| async move {
+                        let _ = e.set_focus(true).await;
+                    },
+                    oninput: move |e| name.set(e.value()),
+                }
+                if !lines.is_empty() {
+                    ul { class: "flex flex-col gap-0.5 text-xs text-[var(--text-muted)]", "data-role": "orders-view-summary",
+                        for l in lines.iter() {
+                            li { "{l}" }
+                        }
+                    }
+                }
+                div { class: "flex justify-end gap-2",
+                    button {
+                        r#type: "button",
+                        class: "h-8 rounded-lg border border-[var(--border-c)] px-3 text-sm hover:bg-[var(--hover-bg)]",
+                        "data-role": "orders-view-cancel",
+                        onclick: move |_| on_cancel.call(()),
+                        {t("orders.cancel")}
+                    }
+                    button {
+                        r#type: "submit",
+                        class: "h-8 rounded-lg bg-[var(--accent-c)] px-3 text-sm font-semibold text-[var(--accent-fg)] disabled:opacity-50",
+                        disabled: !ok,
+                        "data-role": "orders-view-save",
+                        {t("orders.save")}
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The Orders tab: source tabs, toolbar, table.
+#[component]
+pub fn OrdersScreen(
+    orders: Orders,
+    more: More,
+    run: EventHandler<Run>,
+    disabled: bool,
+    /// Goes up with every answer of the plugin, so the folded groups start again with the new rows.
+    #[props(default)]
+    rev: u32,
+) -> Element {
+    let mut group_open = use_signal(|| false);
+    let mut sort_open = use_signal(|| false);
+    let g_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
+    let s_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
+    let view_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
+    let mut dialog: Signal<Option<Dialog>> = use_signal(|| None);
+    let mut ctx: Signal<Option<(String, Option<Point>)>> = use_signal(|| None);
+    let mut ctx_open = use_signal(|| false);
+
+    let o = orders.clone();
+    // A query with the view as it is: the plugin runs it from the first page.
+    let go = use_callback({
+        let o = o.clone();
+        move |(view, over): (Option<String>, Option<Query>)| {
+            let view = view.unwrap_or_else(|| o.view.clone());
+            run.call(Run {
+                section: None,
+                target: Target::Query(run_stdin(&o.source, &view, over.as_ref())),
+                values: vec![],
+            });
+        }
+    });
+    let views = use_callback(move |op: ViewOp| {
+        run.call(Run {
+            section: None,
+            target: Target::Views(op),
+            values: vec![],
+        });
+    });
+    let keys = row_keys(&more, &orders.row_groups);
+    let total = orders
+        .total
+        .map(|n| format!("{} / {n}", data_rows(&orders, &more)));
+
+    rsx! {
+        SourceTabs {
+            sources: orders.sources.clone(),
+            current: orders.source.clone(),
+            disabled,
+            on_pick: {
+                let (cur, view, keep) = (orders.source.clone(), orders.view.clone(), orders.applied.clone());
+                move |name: String| {
+                    // The active tab again is a refresh that keeps the view and its filters; another source starts at ALL.
+                    let same = name == cur;
+                    let stdin = if same {
+                        run_stdin(&name, &view, Some(&keep))
+                    } else {
+                        run_stdin(&name, "ALL", None)
+                    };
+                    run.call(Run {
+                        section: None,
+                        target: Target::Query(stdin),
+                        values: vec![],
+                    });
+                }
+            },
+        }
+        div {
+            class: "flex shrink-0 flex-wrap items-center gap-2",
+            role: "toolbar",
+            "aria-label": t("orders.toolbar"),
+            "data-role": "orders-toolbar",
+            div { class: "flex min-w-[14rem] flex-1 items-center gap-2",
+                div { class: "relative",
+                    Listbox {
+                        id: "orders-view-list",
+                        label: t("orders.view"),
+                        options: view_options(&orders),
+                        selected: Some(orders.view.clone()),
+                        data_role: "orders-view",
+                        btn: view_btn,
+                        on_select: {
+                            move |v: String| {
+                                if v == ADD {
+                                    dialog.set(Some(Dialog::Add));
+                                } else {
+                                    // A view applies its own triple (also when it is the one showing);
+                                    // ALL clears everything.
+                                    go.call((Some(v), None));
+                                }
+                            }
+                        },
+                        on_context: {
+                            let o = orders.clone();
+                            move |(v, at): (String, Option<Point>)| {
+                                if saved(&o, &v) {
+                                    ctx.set(Some((v, at)));
+                                    ctx_open.set(true);
+                                }
+                            }
+                        },
+                    }
+                    if let Some((name, at)) = ctx() {
+                        div {
+                            class: if at.is_some() { "fixed" } else { "absolute left-0 top-full" },
+                            style: at.map(|(x, y)| format!("left:{x}px;top:{y}px")),
+                            PopList {
+                                id: "orders-view-menu",
+                                label: t("orders.view_menu"),
+                                options: vec![
+                                    Opt { value: RENAME.into(), label: t("orders.view_rename").into(), ..Opt::default() },
+                                    Opt { value: DELETE.into(), label: t("orders.view_delete").into(), ..Opt::default() },
+                                ],
+                                selected: None,
+                                open: ctx_open,
+                                trigger: view_btn,
+                                on_pick: move |v: String| {
+                                    if v == RENAME {
+                                        dialog.set(Some(Dialog::Rename(name.clone())));
+                                    } else {
+                                        views.call(ViewOp::Delete { name: name.clone() });
+                                    }
+                                },
+                            }
+                        }
+                    }
+                }
+                // Search is A5 (it needs the G15 store): the box is drawn, not wired.
+                div {
+                    role: "search",
+                    class: "flex min-w-0 max-w-md flex-1 items-center gap-2 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2 opacity-60",
+                    input {
+                        r#type: "search",
+                        class: "h-8 min-w-0 flex-1 bg-transparent text-sm outline-none",
+                        placeholder: t("orders.search_hint"),
+                        "aria-label": t("orders.search"),
+                        disabled: true,
+                        "data-role": "orders-search",
+                    }
+                    kbd { class: "shrink-0 rounded-lg border border-[var(--border-c)] px-1.5 text-xs text-[var(--text-muted)]", "aria-hidden": "true", "Ctrl K" }
+                }
+            }
+            div { class: "ml-auto flex items-center gap-1",
+                div { class: "relative",
+                    ToolButton {
+                        title: group_title(&orders),
+                        path: ICON_GROUP,
+                        on: !orders.applied.group.is_empty(),
+                        data_role: "orders-group",
+                        popup: true,
+                        expanded: group_open(),
+                        disabled,
+                        trigger: g_btn,
+                        on_click: move |()| {
+                            sort_open.set(false);
+                            group_open.set(!group_open());
+                        },
+                    }
+                    PopList {
+                        id: "orders-group-list",
+                        label: t("orders.group_pick"),
+                        heading: group_heading(&orders.applied),
+                        options: group_options(&orders),
+                        selected: None,
+                        open: group_open,
+                        trigger: g_btn,
+                        end: true,
+                        on_pick: {
+                            let o = orders.clone();
+                            move |v: String| {
+                                if v == NONE {
+                                    if !o.applied.group.is_empty() {
+                                        go.call((None, Some(o.applied.no_group())));
+                                    }
+                                } else {
+                                    go.call((None, Some(o.applied.pick_group(&v))));
+                                }
+                            }
+                        },
+                    }
+                }
+                div { class: "relative",
+                    ToolButton {
+                        title: sort_title(&orders),
+                        path: ICON_SORT,
+                        on: orders.applied.sort.is_some(),
+                        data_role: "orders-sort",
+                        popup: true,
+                        expanded: sort_open(),
+                        disabled,
+                        trigger: s_btn,
+                        on_click: move |()| {
+                            group_open.set(false);
+                            sort_open.set(!sort_open());
+                        },
+                    }
+                    PopList {
+                        id: "orders-sort-list",
+                        label: t("orders.sort_pick"),
+                        options: sort_options(&orders),
+                        selected: orders.applied.sort.as_ref().map(|s| s.col.clone()),
+                        open: sort_open,
+                        trigger: s_btn,
+                        end: true,
+                        on_pick: {
+                            let o = orders.clone();
+                            move |v: String| {
+                                if v == NONE {
+                                    if o.applied.sort.is_some() {
+                                        go.call((None, Some(o.applied.no_sort())));
+                                    }
+                                } else {
+                                    go.call((None, Some(o.applied.pick_sort(&v))));
+                                }
+                            }
+                        },
+                    }
+                }
+            }
+        }
+        for note in orders.notes.iter() {
+            p {
+                class: "shrink-0 break-words rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-3 py-2 text-sm",
+                role: "status",
+                "data-role": "orders-note",
+                "{note}"
+            }
+        }
+        div { class: "flex min-h-0 min-w-0 items-start gap-3",
+            div { class: "flex min-w-0 flex-1 flex-col gap-2",
+                div { class: "flex shrink-0 items-baseline gap-2",
+                    h3 { class: "text-sm font-semibold", {t("orders.list")} }
+                    if let Some(n) = total {
+                        span { class: "text-xs text-[var(--text-muted)]", "data-role": "orders-total", "{n}" }
+                    }
+                }
+                if orders.rows.is_empty() {
+                    p { class: "text-[var(--text-muted)]", {t("plugintab.empty")} }
+                } else {
+                    RichTable {
+                        key: "{rev}",
+                        columns: orders.columns.clone(),
+                        rows: orders.rows.clone(),
+                        more: more.clone(),
+                        row_keys: keys,
+                        disabled,
+                    }
+                }
+            }
+        }
+        if let Some(d) = dialog() {
+            NameDialog {
+                title: match &d {
+                    Dialog::Add => t("orders.view_add_title"),
+                    Dialog::Rename(_) => t("orders.view_rename_title"),
+                }
+                .to_owned(),
+                initial: match &d {
+                    Dialog::Add => String::new(),
+                    Dialog::Rename(n) => n.clone(),
+                },
+                lines: match &d {
+                    Dialog::Add => summary(&orders, &orders.applied).to_vec(),
+                    Dialog::Rename(_) => vec![],
+                },
+                on_cancel: move |()| dialog.set(None),
+                on_save: {
+                    let q = orders.applied.clone();
+                    move |name: String| {
+                        match dialog() {
+                            Some(Dialog::Rename(old)) => views.call(ViewOp::Rename { name: old, new: name }),
+                            _ => views.call(ViewOp::Save { name, query: q.clone() }),
+                        }
+                        dialog.set(None);
+                    }
+                },
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::orders_sample::sample;
+    use ahw_core::plugin_bang::Rel;
+
+    #[derive(Props, Clone, PartialEq)]
+    struct P {
+        o: Orders,
+        more: More,
+        busy: bool,
+    }
+
+    #[allow(non_snake_case)]
+    fn Root(p: P) -> Element {
+        let run = use_callback(|_: Run| {});
+        rsx! { OrdersScreen { orders: p.o, more: p.more, run, disabled: p.busy } }
+    }
+
+    fn html(q: Query, busy: bool) -> String {
+        let (o, more) = sample(q);
+        let mut dom = VirtualDom::new_with_props(Root, P { o, more, busy });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    /// BG-103: the Group menu: "Bỏ nhóm" first, a type icon on every column, "cấp 1/2" on the ones in use,
+    /// no long text; the title says which level is next.
+    #[test]
+    fn bg_103_group_menu_rows() {
+        let (o, _) = sample(Query::default().pick_group("HAN").pick_group("TT"));
+        let rows = group_options(&o);
+        assert_eq!(rows[0].label, "Bỏ nhóm");
+        assert_eq!(rows.len(), 5, "none + 4 columns, the long text left out");
+        assert!(rows.iter().skip(1).all(|r| !r.icon.is_empty()));
+        let hint = |v: &str| rows.iter().find(|r| r.value == v).unwrap().hint.clone();
+        assert_eq!(
+            (
+                hint("HAN").as_str(),
+                hint("TT").as_str(),
+                hint("NL").as_str()
+            ),
+            ("cấp 1", "cấp 2", "")
+        );
+        assert!(rows.iter().all(|r| r.value != "CY"));
+        assert_eq!(group_heading(&Query::default()), "Nhóm cấp 1: chọn cột");
+        assert_eq!(
+            group_heading(&Query::default().pick_group("TT")),
+            "Nhóm cấp 2: chọn cột"
+        );
+        assert_eq!(group_heading(&o.applied), "Chọn cột thay cho cấp 2");
+    }
+
+    /// BG-104: the Sort menu says A→Z or Z→A on the column in use; the titles of the buttons follow the choice.
+    #[test]
+    fn bg_104_sort_menu_and_titles() {
+        let q = Query::default()
+            .pick_sort("HAN")
+            .pick_sort("HAN")
+            .pick_group("TT");
+        let (o, _) = sample(q);
+        let rows = sort_options(&o);
+        assert_eq!(rows[0].label, "Bỏ sắp xếp");
+        assert!(
+            rows.iter().all(|r| r.value != "TT"),
+            "a column of several values cannot sort"
+        );
+        assert_eq!(
+            data_rows(&o, &sample(Query::default()).1),
+            2,
+            "the group row is not an order"
+        );
+        assert_eq!(rows.iter().find(|r| r.value == "HAN").unwrap().hint, "Z→A");
+        assert_eq!(group_title(&o), "Nhóm theo: Trạng thái");
+        assert_eq!(sort_title(&o), "Sắp xếp: Hạn (Z→A)");
+        let (o, _) = sample(Query::default());
+        assert_eq!(
+            (group_title(&o).as_str(), sort_title(&o).as_str()),
+            ("Nhóm theo", "Sắp xếp")
+        );
+    }
+
+    /// The opening tag of the button that has `data-role` `role`.
+    pub(crate) fn tag_of<'a>(s: &'a str, role: &str) -> &'a str {
+        let at = s
+            .find(&format!("data-role=\"{role}\""))
+            .unwrap_or_else(|| panic!("no {role}"));
+        let from = s[..at].rfind("<button").unwrap();
+        &s[from..at + s[at..].find('>').unwrap()]
+    }
+
+    /// BG-105: the toolbar: the three buttons are icon only, have a name, and are lit when their query is on;
+    /// the Group and Sort lists are there, closed, with `role=listbox`.
+    #[test]
+    fn bg_105_toolbar_buttons() {
+        let off = html(Query::default(), false);
+        for role in ["orders-group", "orders-sort"] {
+            let tag = tag_of(&off, role);
+            assert!(
+                tag.contains("aria-label=") && tag.contains("title="),
+                "{role}"
+            );
+            assert!(tag.contains("data-on=\"false\""), "{role} is not lit");
+            assert!(!tag.contains("accent-c"), "{role}");
+        }
+        assert!(
+            off.contains("id=\"orders-group-list\"") && off.contains("id=\"orders-sort-list\"")
+        );
+        assert!(off.contains("Nhóm cấp 1: chọn cột"));
+        let on = html(Query::default().pick_group("TT").pick_sort("HAN"), false);
+        let (g, so) = (tag_of(&on, "orders-group"), tag_of(&on, "orders-sort"));
+        assert!(g.contains("data-on=\"true\"") && g.contains("accent-c"));
+        assert!(so.contains("data-on=\"true\""));
+        assert!(g.contains("title=\"Nhóm theo: Trạng thái\""));
+        assert!(so.contains("aria-label=\"Sắp xếp: Hạn (A→Z)\""));
+        assert!(on.contains("Nhóm cấp 2: chọn cột"));
+    }
+
+    /// BG-106: while the plugin works the buttons are off, the source tabs too.
+    #[test]
+    fn bg_106_busy_disables_the_controls() {
+        let s = html(Query::default(), true);
+        assert!(s.matches("disabled").count() >= 5);
+    }
+
+    /// BG-107: the view selector: ALL, Tiến độ, the saved views, then "+ Thêm chế độ xem" in accent colour under a rule;
+    /// the running view has a tick; only a saved view has a menu.
+    #[test]
+    fn bg_107_view_selector() {
+        let (mut o, _) = sample(Query::default());
+        o.view = "Việc gấp".into();
+        let v = view_options(&o);
+        let names: Vec<&str> = v.iter().map(|x| x.label.as_str()).collect();
+        assert_eq!(names, ["ALL", "Tiến độ", "Việc gấp", "+ Thêm chế độ xem"]);
+        assert_eq!(v[2].hint, "✓");
+        assert!(v[..2].iter().all(|x| x.hint.is_empty() && !x.divider));
+        let add = v.last().unwrap();
+        assert!(add.accent && add.divider);
+        assert!(
+            saved(&o, "Việc gấp") && !saved(&o, "ALL") && !saved(&o, "Tiến độ") && !saved(&o, "lạ")
+        );
+        // An older plugin that lists no view: the running one is shown.
+        o.views.clear();
+        assert_eq!(view_options(&o)[0].label, "Việc gấp");
+        let s = html(Query::default(), false);
+        assert!(s.contains("data-role=\"orders-view\"") && s.contains("ALL"));
+    }
+
+    /// BG-108: the summary of the Add dialog lists the group, the sort and the filtered columns.
+    #[test]
+    fn bg_108_summary() {
+        let (o, _) = sample(Query::default());
+        assert_eq!(
+            summary(&o, &Query::default()),
+            ["Nhóm: không", "Sắp xếp: không", "Lọc: không"]
+        );
+        let q = Query::default()
+            .pick_group("TT")
+            .pick_group("HAN")
+            .pick_sort("NL")
+            .toggle_value("TT", "Xong")
+            .toggle_rel("HAN", Rel::Overdue);
+        assert_eq!(
+            summary(&o, &q),
+            [
+                "Nhóm: Trạng thái › Hạn",
+                "Sắp xếp: Người làm (A→Z)",
+                "Lọc: Hạn, Trạng thái"
+            ]
+        );
+    }
+
+    #[derive(Props, Clone, PartialEq)]
+    struct D {
+        initial: String,
+    }
+
+    #[allow(non_snake_case)]
+    fn Dlg(p: D) -> Element {
+        rsx! {
+            NameDialog {
+                title: "Thêm chế độ xem".to_owned(),
+                initial: p.initial,
+                lines: vec!["Nhóm: không".to_owned()],
+                on_save: |_| {},
+                on_cancel: |()| {},
+            }
+        }
+    }
+
+    fn dialog(initial: &str) -> String {
+        let mut dom = VirtualDom::new_with_props(
+            Dlg,
+            D {
+                initial: initial.into(),
+            },
+        );
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    /// BG-109: the Add dialog: a dialog with a name box (hint "Chế độ xem mới"), the summary, Hủy and Lưu; Lưu is off
+    /// while the name is empty; corners are 8 px.
+    #[test]
+    fn bg_109_add_dialog() {
+        let s = dialog("");
+        for want in [
+            "role=\"dialog\"",
+            "aria-modal=\"true\"",
+            "placeholder=\"Chế độ xem mới\"",
+            "maxlength=\"80\"",
+            "Nhóm: không",
+            "Hủy",
+            "Lưu",
+            "data-role=\"orders-view-save\"",
+            "rounded-lg",
+        ] {
+            assert!(s.contains(want), "missing {want}");
+        }
+        assert!(tag_of(&s, "orders-view-save").contains("disabled="));
+        let s = dialog("Việc gấp");
+        assert!(!tag_of(&s, "orders-view-save").contains("disabled="));
+        assert!(s.contains("value=\"Việc gấp\""));
+    }
+
+    /// BG-110: the screen: source tabs, toolbar, the list title with the count, a note of the plugin, no "500 đơn".
+    #[test]
+    fn bg_110_screen_parts() {
+        let s = html(Query::default(), false);
+        assert!(s.contains("role=\"tablist\"") && s.contains("Báo giá"));
+        assert!(s.contains("role=\"toolbar\""));
+        assert!(s.contains("Danh sách đơn") && s.contains("2 / 183"));
+        assert!(s.contains("data-rich=\"true\"") && s.contains("AB-1"));
+        assert!(!s.contains("500"));
+        // The search box waits for A5: drawn, off.
+        assert!(s.contains("Ctrl K"));
+        let (mut o, more) = sample(Query::default());
+        o.notes = vec!["Chế độ xem không còn.".into()];
+        o.rows.clear();
+        let mut dom = VirtualDom::new_with_props(
+            Root,
+            P {
+                o,
+                more,
+                busy: false,
+            },
+        );
+        dom.rebuild_in_place();
+        let s = dioxus_ssr::render(&dom);
+        assert!(s.contains("Chế độ xem không còn.") && s.contains("Không có gì để hiện."));
+    }
+}

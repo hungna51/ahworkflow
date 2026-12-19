@@ -12,11 +12,19 @@ use std::time::{Duration, Instant};
 
 use dioxus::prelude::*;
 
-/// One row: the value reported on choose and the text shown.
-#[derive(Clone, PartialEq)]
+/// A point in window px.
+pub type Point = (f64, f64);
+
+/// One row: the value reported on choose and the text shown. `icon` is the path of a 24 px line icon,
+/// `hint` a small text at the right end, `accent` an accent-coloured row, `divider` a rule above it.
+#[derive(Clone, PartialEq, Default)]
 pub struct Opt {
     pub value: String,
     pub label: String,
+    pub icon: &'static str,
+    pub hint: String,
+    pub accent: bool,
+    pub divider: bool,
 }
 
 /// Row height in px; the selection bar moves by this step.
@@ -170,8 +178,14 @@ pub fn ListPanel(
     #[props(default)] end: bool,
     on_key: Option<EventHandler<KeyboardEvent>>,
     on_mounted: Option<EventHandler<Rc<MountedData>>>,
+    /// A title above the rows (not a row). It is one row high: the bar moves down by it.
+    #[props(default)]
+    heading: String,
+    /// A right click (or the Menu key, with no point) on row `.0`; `.1` is the pointer in window px.
+    on_context: Option<EventHandler<(usize, Option<Point>)>>,
 ) -> Element {
     let mut active = active;
+    let base = if heading.is_empty() { 0 } else { ROW };
     let n = options.len();
     let at = active().min(n.saturating_sub(1));
     let opt_id = |i: usize| format!("{id}-opt-{i}");
@@ -215,10 +229,18 @@ pub fn ListPanel(
             // The bar slides to the active row, whether the mouse or the keys put it there.
             li {
                 class: format!("pointer-events-none absolute inset-x-1.5 top-1.5 h-8 rounded-lg bg-[var(--hover-bg)] transition-transform duration-[350ms] {SPRING} motion-reduce:transition-none"),
-                style: "transform: translateY({at * ROW}px)",
+                style: "transform: translateY({base + at * ROW}px)",
                 "aria-hidden": "true",
                 role: "presentation",
                 "data-role": "listbox-bar",
+            }
+            if !heading.is_empty() {
+                li {
+                    class: "relative flex h-8 items-center px-2.5 text-xs font-semibold text-[var(--text-muted)]",
+                    role: "presentation",
+                    "data-role": "listbox-heading",
+                    "{heading}"
+                }
             }
             for (i, o) in options.iter().enumerate() {
                 li {
@@ -228,9 +250,9 @@ pub fn ListPanel(
                     "aria-selected": (selected.as_deref() == Some(o.value.as_str())).to_string(),
                     class: format!(
                         "relative flex h-8 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-lg px-2.5 text-sm transition-[opacity,transform] duration-[400ms] {SPRING} motion-reduce:transition-none {} {}",
-                        if selected.as_deref() == Some(o.value.as_str()) { "font-semibold text-[var(--accent-c)]" } else { "font-medium" },
+                        if selected.as_deref() == Some(o.value.as_str()) || o.accent { "font-semibold text-[var(--accent-c)]" } else { "font-medium" },
                         if open { "translate-y-0 opacity-100" } else { "-translate-y-1.5 opacity-0" }
-                    ),
+                    ) + if o.divider { " shadow-[inset_0_1px_0_var(--border-c)]" } else { "" },
                     style: format!("transition-delay: {}ms", if open { i * STAGGER } else { 0 }),
                     onmousemove: move |_| {
                         if active() != i {
@@ -238,7 +260,34 @@ pub fn ListPanel(
                         }
                     },
                     onclick: move |_| on_pick.call(i),
-                    Label { text: o.label.clone(), mark: mark.clone() }
+                    oncontextmenu: move |e| {
+                        if let Some(h) = on_context {
+                            e.prevent_default();
+                            let p = e.client_coordinates();
+                            h.call((i, Some((p.x, p.y))));
+                        }
+                    },
+                    if o.icon.is_empty() && o.hint.is_empty() {
+                        Label { text: o.label.clone(), mark: mark.clone() }
+                    } else {
+                        if !o.icon.is_empty() {
+                            svg {
+                                class: "mr-2 h-4 w-4 shrink-0 text-[var(--text-muted)]",
+                                view_box: "0 0 24 24",
+                                fill: "none",
+                                stroke: "currentColor",
+                                stroke_width: "2",
+                                stroke_linecap: "round",
+                                stroke_linejoin: "round",
+                                "aria-hidden": "true",
+                                path { d: o.icon }
+                            }
+                        }
+                        span { class: "min-w-0 flex-1 truncate", Label { text: o.label.clone(), mark: mark.clone() } }
+                        if !o.hint.is_empty() {
+                            span { class: "ml-4 shrink-0 text-xs font-normal text-[var(--text-muted)]", "{o.hint}" }
+                        }
+                    }
                 }
             }
         }
@@ -259,6 +308,10 @@ pub fn Listbox(
     #[props(default)] mark: String,
     #[props(default)] end: bool,
     #[props(default)] start_open: bool,
+    /// The signal that keeps the trigger button, for a caller that gives the focus back to it.
+    btn: Option<Signal<Option<Rc<MountedData>>>>,
+    /// A right click on a row, or the Menu key or Shift+F10 on the active row (no point): the row's value.
+    on_context: Option<EventHandler<(String, Option<Point>)>>,
 ) -> Element {
     let n = options.len();
     let sel = selected
@@ -268,7 +321,8 @@ pub fn Listbox(
     let mut active = use_signal(|| sel.unwrap_or(0));
     let mut typed = use_signal(|| (String::new(), Instant::now()));
     let mut list_el: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
-    let mut btn_el: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
+    let own_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
+    let mut btn_el = btn.unwrap_or(own_btn);
     let is_open = open();
     let current = sel
         .and_then(|i| options.get(i))
@@ -301,6 +355,14 @@ pub fn Listbox(
             return;
         }
         let at = active().min(n.saturating_sub(1));
+        let menu_key = e.key() == Key::ContextMenu
+            || (e.key() == Key::F10 && e.modifiers().contains(Modifiers::SHIFT));
+        if let (true, Some(h), Some(v)) = (menu_key, on_context, values.get(at)) {
+            e.prevent_default();
+            open.set(false);
+            h.call((v.clone(), None));
+            return;
+        }
         let typing = !typed().0.is_empty() && typed().1.elapsed() < TYPE_PAUSE;
         match key_act(&e.key(), at, n, typing) {
             Act::Move(i) => {
@@ -335,6 +397,7 @@ pub fn Listbox(
         }
     };
     let pick_values: Vec<String> = options.iter().map(|o| o.value.clone()).collect();
+    let ctx_values = pick_values.clone();
 
     rsx! {
         div { class: "relative inline-block",
@@ -390,7 +453,127 @@ pub fn Listbox(
                 },
                 on_key,
                 on_mounted: move |h| list_el.set(Some(h)),
+                on_context: on_context.map(|h| {
+                    let vs = ctx_values.clone();
+                    EventHandler::new(move |(i, at): (usize, Option<Point>)| {
+                        if let Some(v) = vs.get(i) {
+                            open.set(false);
+                            h.call((v.clone(), at));
+                        }
+                    })
+                }),
             }
+        }
+    }
+}
+
+/// A list that a button of the caller opens (icon buttons, a context menu): the caller owns `open` and the
+/// trigger, this owns the keys, the focus and the active row. Choosing a row or Esc closes it and the
+/// focus goes back to `trigger`. `heading` is a title above the rows.
+#[component]
+pub fn PopList(
+    id: String,
+    label: String,
+    options: Vec<Opt>,
+    selected: Option<String>,
+    open: Signal<bool>,
+    trigger: Signal<Option<Rc<MountedData>>>,
+    on_pick: EventHandler<String>,
+    #[props(default)] heading: String,
+    #[props(default)] end: bool,
+) -> Element {
+    let n = options.len();
+    let sel = selected
+        .as_ref()
+        .and_then(|s| options.iter().position(|o| &o.value == s));
+    let mut open = open;
+    let mut active = use_signal(|| sel.unwrap_or(0));
+    let mut typed = use_signal(|| (String::new(), Instant::now()));
+    let mut list_el: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
+    let is_open = open();
+    // Opening puts the bar on the chosen row and the focus in the list.
+    use_effect(use_reactive!(|is_open, sel| {
+        if is_open {
+            active.set(sel.unwrap_or(0));
+            spawn(async move {
+                if let Some(e) = list_el() {
+                    let _ = e.set_focus(true).await;
+                }
+            });
+        }
+    }));
+    let mut back = move || {
+        open.set(false);
+        spawn(async move {
+            if let Some(e) = trigger() {
+                let _ = e.set_focus(true).await;
+            }
+        });
+    };
+    let values: Vec<String> = options.iter().map(|o| o.value.clone()).collect();
+    let labels: Vec<String> = options.iter().map(|o| o.label.clone()).collect();
+    let keys = values.clone();
+    let on_key = move |e: KeyboardEvent| {
+        if e.modifiers()
+            .intersects(Modifiers::CONTROL | Modifiers::META)
+        {
+            return;
+        }
+        let at = active().min(n.saturating_sub(1));
+        let typing = !typed().0.is_empty() && typed().1.elapsed() < TYPE_PAUSE;
+        match key_act(&e.key(), at, n, typing) {
+            Act::Move(i) => {
+                e.prevent_default();
+                active.set(i);
+            }
+            Act::Pick => {
+                e.prevent_default();
+                if let Some(v) = keys.get(at) {
+                    on_pick.call(v.clone());
+                    back();
+                }
+            }
+            Act::Close => {
+                // Esc closes the list only: a form or window around it must not close too.
+                e.prevent_default();
+                e.stop_propagation();
+                back();
+            }
+            Act::Leave => open.set(false),
+            Act::Char(c) => {
+                e.prevent_default();
+                let mut word = if typing { typed().0 } else { String::new() };
+                word.push(c);
+                let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+                if let Some(i) = type_ahead(&refs, &word) {
+                    active.set(i);
+                }
+                typed.set((word, Instant::now()));
+            }
+            Act::None => {}
+        }
+    };
+    rsx! {
+        if is_open {
+            div { class: "fixed inset-0 z-30", "aria-hidden": "true", onclick: move |_| open.set(false) }
+        }
+        ListPanel {
+            id,
+            options,
+            active,
+            open: is_open,
+            selected,
+            label,
+            heading,
+            end,
+            on_pick: move |i: usize| {
+                if let Some(v) = values.get(i) {
+                    on_pick.call(v.clone());
+                    back();
+                }
+            },
+            on_key,
+            on_mounted: move |h| list_el.set(Some(h)),
         }
     }
 }
@@ -404,6 +587,7 @@ mod tests {
             .map(|(v, l)| Opt {
                 value: v.into(),
                 label: l.into(),
+                ..Opt::default()
             })
             .to_vec()
     }
@@ -620,5 +804,82 @@ mod tests {
         let h = html("all", true, "tien", false);
         assert!(h.contains("<b class=\"font-bold\">Tiến</b> độ"), "{h}");
         assert_eq!(html("all", true, "", false).matches("<b ").count(), 0);
+    }
+
+    fn opts3() -> Vec<Opt> {
+        vec![
+            Opt {
+                value: "a".into(),
+                label: "Bỏ nhóm".into(),
+                icon: "M0 0",
+                ..Opt::default()
+            },
+            Opt {
+                value: "b".into(),
+                label: "Hạn".into(),
+                icon: "M1 1",
+                hint: "cấp 1".into(),
+                ..Opt::default()
+            },
+            Opt {
+                value: "c".into(),
+                label: "+ Thêm".into(),
+                accent: true,
+                divider: true,
+                ..Opt::default()
+            },
+        ]
+    }
+
+    /// BG-119: a row can have an icon and a hint at the right, be accent coloured, have a rule above it;
+    /// a heading is not a row and moves the bar down by one row.
+    #[test]
+    fn bg_119_rows_with_icon_hint_and_heading() {
+        #[component]
+        fn Root() -> Element {
+            let active = use_signal(|| 1usize);
+            rsx! {
+                ListPanel { id: "m", options: opts3(), active, open: true, selected: None, on_pick: |_| {},
+                    heading: "Nhóm cấp 1: chọn cột".to_owned() }
+            }
+        }
+        let mut dom = VirtualDom::new(Root);
+        dom.rebuild_in_place();
+        let s = dioxus_ssr::render(&dom);
+        assert!(s.contains("Nhóm cấp 1: chọn cột") && s.contains("data-role=\"listbox-heading\""));
+        // Heading (32) + row 1 (32).
+        assert!(s.contains("translateY(64px)"), "{s}");
+        assert!(s.contains("d=\"M0 0\"") && s.contains("d=\"M1 1\"") && s.contains("cấp 1</span>"));
+        assert_eq!(
+            s.matches("shadow-[inset_0_1px_0_var(--border-c)]").count(),
+            1
+        );
+        let last = &s[s.find("id=\"m-opt-2\"").unwrap()..];
+        assert!(last.contains("text-[var(--accent-c)]") && last.contains("inset_0_1px_0"));
+        // Without icon or hint the row is the plain label, as before.
+        assert!(s.contains(">+ Thêm</li>") || s.contains("+ Thêm"));
+        assert_eq!(s.matches("role=\"option\"").count(), 3);
+    }
+
+    /// BG-120: a list a button opens: closed it is a hidden `listbox` with no cover over the page.
+    #[test]
+    fn bg_120_pop_list_closed() {
+        #[component]
+        fn Root() -> Element {
+            let open = use_signal(|| false);
+            let trigger = use_signal(|| None);
+            rsx! {
+                PopList { id: "p", label: "Nhóm theo", options: opts3(), selected: None, open, trigger, on_pick: |_| {}, end: true }
+            }
+        }
+        let mut dom = VirtualDom::new(Root);
+        dom.rebuild_in_place();
+        let s = dioxus_ssr::render(&dom);
+        assert!(
+            s.contains("role=\"listbox\"")
+                && s.contains("aria-hidden=\"true\"")
+                && s.contains("right-0")
+        );
+        assert!(!s.contains("fixed inset-0"));
     }
 }
