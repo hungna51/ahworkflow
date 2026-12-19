@@ -178,7 +178,7 @@ pub fn open(o: OrderOpen) -> Result<(), String> {
                     .pick(&key, n - 1)
                     .map(|a| screen.map_or(a, |s| ahw_core::order_window::fit(a, s)))
             });
-            let cfg = Config::new()
+            let cfg = window::with_dev_profile(Config::new())
                 .with_window(builder(&o.title(), at))
                 .with_menu(None)
                 .with_close_behaviour(WindowCloseBehaviour::WindowHides);
