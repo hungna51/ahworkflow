@@ -174,14 +174,18 @@ impl OrderEdit {
         Some(Value::Object(cells.collect()))
     }
 
-    /// The saved values become the new starting point (item 19.2).
-    pub fn commit(&mut self, form: &mut Form) {
+    /// The saved values become the new starting point (item 19.2). `sent` is what `payload` gave: a cell
+    /// the user typed in again while the save ran is not what was sent, so it stays changed.
+    pub fn commit(&mut self, form: &mut Form, sent: &Value) {
         for f in form.groups.iter_mut().flat_map(|g| g.fields.iter_mut()) {
-            if let Some(v) = self.touched.remove(&f.name) {
-                f.value = norm(&v);
+            let Some(v) = self.touched.get(&f.name) else {
+                continue;
+            };
+            if sent.get(&f.name) == Some(&json_of(v)) {
+                f.value = norm(v);
+                self.touched.remove(&f.name);
             }
         }
-        self.touched.clear();
     }
 }
 
@@ -263,12 +267,20 @@ pub fn ext_tone(name: &str) -> (String, &'static str) {
     )
 }
 
-/// Files the default program would run, not show: an attachment like this is never opened (contract of `tep-mo`).
-pub fn runs_code(path: &str) -> bool {
-    let ext = path
-        .rsplit_once('.')
-        .map_or(String::new(), |(_, e)| e.trim().to_lowercase());
-    ["exe", "bat", "cmd", "lnk", "js", "ps1", "vbs"].contains(&ext.as_str())
+/// Kinds of file that are safe to hand to the default program: documents, drawings, pictures, text.
+/// Everything else (programs, scripts, installers, shortcuts, unknown) is shown in its folder only
+/// (contract of `tep-mo`). The name is normalised first: the last part after `/` or `\\`, cut at `:`
+/// (alternate data stream), trailing dots and blanks dropped, lower case.
+pub fn safe_to_open(path: &str) -> bool {
+    const SAFE: [&str; 14] = [
+        "pdf", "dxf", "dwg", "xls", "xlsx", "csv", "doc", "docx", "png", "jpg", "jpeg", "txt",
+        "zip", "gif",
+    ];
+    let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name = name.split(':').next().unwrap_or_default();
+    let name = name.trim_end_matches(['.', ' ']).to_lowercase();
+    name.rsplit_once('.')
+        .is_some_and(|(stem, ext)| !stem.is_empty() && SAFE.contains(&ext))
 }
 
 /// Why a file is not attached, or `None` when it may be (item 18.6).
