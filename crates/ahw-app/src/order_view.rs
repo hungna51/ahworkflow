@@ -17,7 +17,6 @@ use crate::listbox::split_match;
 use crate::plugin_form::{icon, initials, kind_name, person, pill};
 use crate::strings::t;
 
-/// What the window shows of the order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Load {
     /// Grey blocks. A form seen before in this source lends its section titles and cell names.
@@ -26,7 +25,6 @@ pub enum Load {
     Failed(String),
 }
 
-/// Something the user did in the window.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Act {
     Set(String, FieldValue),
@@ -986,7 +984,6 @@ pub struct ViewProps {
     pub files: Files,
     #[props(default)]
     pub uploading: Vec<String>,
-    /// A message under the form: (is an error, text).
     #[props(default)]
     pub status: Option<(bool, String)>,
     #[props(default)]
@@ -1003,7 +1000,6 @@ pub struct ViewProps {
     pub slide: i8,
     #[props(default)]
     pub restored: String,
-    /// What a screen reader is told (a file deleted or restored).
     #[props(default)]
     pub announce: String,
     pub on_act: EventHandler<Act>,
