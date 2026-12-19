@@ -85,6 +85,8 @@ pub enum TabBody {
     Orders(Box<crate::plugin_bang::Orders>),
     /// The saved views the plugin lists after Add, Rename or Delete.
     Views(Box<crate::plugin_bang::Views>),
+    /// The answer of a search or tag command of the Orders tab (G14 v2 A5).
+    Side(Box<crate::plugin_tim::Side>),
 }
 
 /// A colour of a form, read from `#rrggbb`.
@@ -694,6 +696,9 @@ pub(crate) fn part(v: &Value, plugin_dir: &Path, at: &str, top: bool) -> Result<
             TabBody::Orders(Box::new(o))
         }
         "che_do_xem_ds" if top => TabBody::Views(Box::new(crate::plugin_bang::views(obj, at)?)),
+        "tag_ds" | "tim_goi_y" | "tim_nguoi" if top => {
+            TabBody::Side(Box::new(crate::plugin_tim::side(view, obj, at)?))
+        }
         other => return Err(shape(format!("unknown view `{other}`"))),
     };
     let mut actions = Vec::new();
