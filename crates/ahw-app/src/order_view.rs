@@ -1590,4 +1590,131 @@ mod tests {
             "reduced motion switches at once"
         );
     }
+
+    /// Not a check: writes one HTML page per state of the window (real CSS, both themes) for the
+    /// comparison with the images of the spec. Run with `AHW_CAPTURE_DIR`, `AHW_CAPTURE_DOC` (the `doc`
+    /// answer) and `AHW_CAPTURE_FILES` (the `tep-ds` answer) set, and `-- --ignored`.
+    #[test]
+    #[ignore = "writes pages for the visual comparison"]
+    fn capture_pages() {
+        let (Some(dir), Some(doc_at), Some(files_at)) = (
+            std::env::var_os("AHW_CAPTURE_DIR"),
+            std::env::var_os("AHW_CAPTURE_DOC"),
+            std::env::var_os("AHW_CAPTURE_FILES"),
+        ) else {
+            return;
+        };
+        let read = |p: &std::ffi::OsStr| -> Value {
+            serde_json::from_str(
+                std::fs::read_to_string(p)
+                    .expect("file")
+                    .trim_start_matches('\u{feff}'),
+            )
+            .expect("json")
+        };
+        let doc = parse_doc(&read(&doc_at), std::path::Path::new(".")).expect("doc");
+        let list = ahw_core::order_window::parse_files(&read(&files_at));
+        let names: Vec<(String, Vec<String>)> = doc
+            .form
+            .groups
+            .iter()
+            .map(|g| {
+                (
+                    g.title.clone(),
+                    g.fields.iter().map(|f| f.label.clone()).collect(),
+                )
+            })
+            .collect();
+        let ready = || H {
+            load: Load::Ready(Box::new(doc.clone())),
+            ..ready(true)
+        };
+        let mut states: Vec<(&str, H)> = vec![
+            (
+                "20-cua-so-don-dang-tai",
+                H {
+                    load: Load::Loading(names),
+                    ..ready()
+                },
+            ),
+            ("21-cua-so-don-da-tai", ready()),
+            (
+                "22-o-mot-lua-chon",
+                H {
+                    open: Some("PT".into()),
+                    ..ready()
+                },
+            ),
+            (
+                "23-o-nhieu-lua-chon",
+                H {
+                    open: Some("GC".into()),
+                    ..ready()
+                },
+            ),
+            (
+                "25-o-ngay-lich",
+                H {
+                    open: Some("HAN".into()),
+                    ..ready()
+                },
+            ),
+            (
+                "27-xac-nhan-khi-dong",
+                H {
+                    ask: true,
+                    ..ready()
+                },
+            ),
+        ];
+        let mut e = OrderEdit::default();
+        e.set(
+            "NL",
+            FieldValue::Many(vec!["Nguyễn A Hùng".into(), "Phạm Anh Tuấn".into()]),
+        );
+        states.push((
+            "24-o-nguoi-nhieu-nguoi",
+            H {
+                open: Some("NL".into()),
+                edit: e,
+                ..ready()
+            },
+        ));
+        let mut e = OrderEdit::default();
+        e.set("CY", FieldValue::Text("Cần gấp, kiểm tra bản vẽ".into()));
+        states.push(("26-save-sang-khi-co-thay-doi", H { edit: e, ..ready() }));
+        let files = Files {
+            list: list.clone(),
+            pending: None,
+        };
+        states.push(("34-tep-dinh-kem-cua-don", H { files, ..ready() }));
+        let mut files = Files {
+            list,
+            pending: None,
+        };
+        files.remove(&files.list[1].name.clone());
+        states.push(("36-tep-dinh-kem-xoa-hoan-tac", H { files, ..ready() }));
+        for (name, h) in states {
+            let body = html(h);
+            for (theme, accent) in [("dark", "theme-dark"), ("light", "theme-light")] {
+                let page = format!(
+                    "<!doctype html><meta charset=\"utf-8\"><style>{}</style><div class=\"{accent}\" data-theme=\"{theme}\" style=\"{}\">{body}</div>",
+                    crate::APP_CSS,
+                    crate::settings::accent_style(
+                        if theme == "dark" {
+                            ahw_core::settings::Theme::Dark
+                        } else {
+                            ahw_core::settings::Theme::Light
+                        },
+                        "blue"
+                    ),
+                );
+                std::fs::write(
+                    std::path::Path::new(&dir).join(format!("{name}-{theme}.html")),
+                    page,
+                )
+                .expect("write");
+            }
+        }
+    }
 }
