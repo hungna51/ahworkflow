@@ -3,7 +3,7 @@
 //! a table section. This draws a row of source tabs and one toolbar instead of that section, and
 //! sends the same button with the same inputs, so the plugin needs no change (A1; A3 replaces it).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use ahw_core::plugin_tab::{InputDecl, InputKind, Section, TabBody};
 use dioxus::prelude::*;
@@ -14,9 +14,36 @@ use crate::strings::t;
 const SOURCE: &str = "nguon";
 const SEARCH: &str = "tim";
 
-/// Set by a key that moves to another tab: the new screen is a new element, so the tab that
-/// is selected there takes the focus once.
-static REFOCUS: AtomicBool = AtomicBool::new(false);
+/// The source a key moved to: the new screen is a new element, so its selected tab takes the focus
+/// once, if it is that source. A run that failed leaves the old screen, so the entry is dropped.
+static REFOCUS: Mutex<Option<String>> = Mutex::new(None);
+
+fn refocus_set(to: Option<String>) {
+    if let Ok(mut r) = REFOCUS.lock() {
+        *r = to;
+    }
+}
+
+/// True once, on the screen of the source a key moved to; a stale entry is dropped when nothing runs.
+fn pending(r: &mut Option<String>, current: &str, running: bool) -> bool {
+    match r.as_deref() {
+        Some(want) if want == current => {
+            *r = None;
+            true
+        }
+        Some(_) if !running => {
+            *r = None;
+            false
+        }
+        _ => false,
+    }
+}
+
+fn refocus_take(current: &str, running: bool) -> bool {
+    REFOCUS
+        .lock()
+        .is_ok_and(|mut r| pending(&mut r, current, running))
+}
 
 /// Where the shell finds what it needs on a screen.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +72,7 @@ pub fn find(all: &[Section]) -> Option<Found> {
                 let InputKind::Choice(all) = &src.kind else {
                     return None;
                 };
+                decls.iter().find(|d| d.name == SEARCH)?;
                 Some(Found {
                     filter,
                     action,
@@ -112,7 +140,6 @@ fn icon(d: &'static str) -> Element {
 /// The source tabs and the toolbar.
 #[component]
 pub fn OrdersBar(found: Found, run: EventHandler<Run>, disabled: bool) -> Element {
-    let mut picked = use_signal(|| found.current.clone());
     let mut query = use_signal(|| found.search.clone());
     let (filter, action) = (found.filter, found.action);
     let send = {
@@ -128,10 +155,11 @@ pub fn OrdersBar(found: Found, run: EventHandler<Run>, disabled: bool) -> Elemen
         })
     };
     let n = found.sources.len();
+    let focus_now = refocus_take(&found.current, disabled);
     let at = found
         .sources
         .iter()
-        .position(|s| *s == picked())
+        .position(|s| *s == found.current)
         .unwrap_or(0);
     rsx! {
         div {
@@ -156,23 +184,18 @@ pub fn OrdersBar(found: Found, run: EventHandler<Run>, disabled: bool) -> Elemen
                             disabled,
                             "data-role": "orders-tab",
                             onmounted: move |e| async move {
-                                if on && REFOCUS.swap(false, Ordering::Relaxed) {
+                                if on && focus_now {
                                     let _ = e.set_focus(true).await;
                                 }
                             },
                             onclick: move |_| {
-                                if !on {
-                                    picked.set(go.clone());
-                                    query.set(String::new());
-                                    send.call((vec![(SOURCE.to_owned(), go.clone())], true));
-                                }
+                                // The active tab again is a refresh: it keeps the filters.
+                                send.call((vec![(SOURCE.to_owned(), go.clone())], !on));
                             },
                             onkeydown: move |e: KeyboardEvent| {
                                 if let Some(to) = step(&e.key(), i, n).filter(|to| *to != i) {
                                     e.prevent_default();
-                                    REFOCUS.store(true, Ordering::Relaxed);
-                                    picked.set(keys[to].clone());
-                                    query.set(String::new());
+                                    refocus_set(Some(keys[to].clone()));
                                     send.call((vec![(SOURCE.to_owned(), keys[to].clone())], true));
                                 }
                             },
@@ -419,6 +442,45 @@ mod tests {
             !h.contains("role=\"tablist\"") && h.contains("Bộ lọc &#38; Tài khoản"),
             "{h}"
         );
+    }
+
+    /// BG-86: the tab shown is the source of the screen, not the one clicked; a failed run leaves
+    /// no focus pending; the active tab again is a refresh that keeps the filters; a screen with
+    /// no search input is not the shell.
+    #[test]
+    fn bg_86_the_tab_follows_the_screen_and_a_failed_run_leaves_nothing_pending() {
+        let mut r = Some("Báo giá".to_owned());
+        // The old screen drawn again after a failure, nothing running: the entry goes.
+        assert!(!pending(&mut r, "Đơn hàng", false) && r.is_none());
+        // A run is on: kept; the screen of the new source takes it once.
+        let mut r = Some("Báo giá".to_owned());
+        assert!(!pending(&mut r, "Đơn hàng", true));
+        assert!(pending(&mut r, "Báo giá", false));
+        assert!(!pending(&mut r, "Báo giá", false));
+        let mut view = orders();
+        let TabBody::Sections(all) = &mut view.body else {
+            unreachable!()
+        };
+        all[0].more.inputs[0][0].default = "Báo giá".into();
+        let h = html(view, true);
+        let at = h.find(">Báo giá<").unwrap();
+        assert!(
+            h[h[..at].rfind("<button").unwrap()..at].contains("aria-selected=\"true\""),
+            "{h}"
+        );
+        let f = find(match &orders().body {
+            TabBody::Sections(all) => all,
+            _ => unreachable!(),
+        })
+        .unwrap();
+        let same = values(&f.decls, &[(SOURCE, "Đơn hàng")], false);
+        assert_eq!(same[2].1, "Mới", "refresh keeps the filters");
+        let mut no_search = orders();
+        let TabBody::Sections(all) = &mut no_search.body else {
+            unreachable!()
+        };
+        all[0].more.inputs[0].retain(|d| d.name != SEARCH);
+        assert!(!html(no_search, true).contains("role=\"tablist\""));
     }
 
     /// BG-83: a tab sends the button with the source set and the other free text emptied; a search sends
