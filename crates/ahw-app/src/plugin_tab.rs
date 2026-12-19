@@ -101,6 +101,8 @@ pub enum Target {
     Query(Value),
     /// Add, rename or delete a saved view: runs the plugin's view command.
     Views(ViewOp),
+    /// The distinct values of a column of the source on the screen, for Filters.
+    Values(String),
 }
 
 /// The form of the screen itself, or of one of its sections.
@@ -289,6 +291,20 @@ impl Panel {
                     None,
                 )
             }
+            Target::Values(col) => {
+                let State::Ready(TabView {
+                    body: TabBody::Orders(o),
+                    ..
+                }) = &self.state
+                else {
+                    return None;
+                };
+                (
+                    self.now.clone(),
+                    plugin_bang::values_stdin(&o.source, col),
+                    None,
+                )
+            }
             Target::Open { field, file } => {
                 let form = form_in(&self.state, run.section)?;
                 let field = form
@@ -347,7 +363,24 @@ impl Panel {
             (Ok(screen), ran) if matches!(screen.view.body, TabBody::Views(_)) => {
                 self.views_done(screen, ran);
             }
-            (Ok(screen), _) => {
+            (Ok(screen), _) if matches!(screen.view.body, TabBody::Values(_)) => {
+                if let TabBody::Values(v) = screen.view.body {
+                    self.values_done(v.col, v.values);
+                }
+            }
+            (Ok(mut screen), _) => {
+                // The values Filters asked for stay while the screen is of the same source.
+                if let (
+                    State::Ready(TabView {
+                        body: TabBody::Orders(old),
+                        ..
+                    }),
+                    TabBody::Orders(new),
+                ) = (&mut self.state, &mut screen.view.body)
+                    && old.source == new.source
+                {
+                    new.col_values = std::mem::take(&mut old.col_values);
+                }
                 // An Orders screen over an Orders screen keeps the toolbar and its open panels (G14 v2 A3).
                 let keep = matches!(
                     (&self.state, &screen.view.body),
@@ -366,14 +399,34 @@ impl Panel {
                 self.shown += u32::from(!keep);
                 self.rev += 1;
             }
+            // A plugin without `gia_tri_cot` leaves the panel on the values of the loaded rows.
+            (
+                Err(_),
+                Some(Run {
+                    target: Target::Values(col),
+                    ..
+                }),
+            ) => self.values_done(col, vec![]),
             (Err(why), Some(run)) => {
                 self.notice = Some(match run.target {
                     // The plugin's own words (Vietnamese) say what is wrong with a query.
-                    Target::Query(_) | Target::Views(_) => refusal(&why),
+                    Target::Query(_) | Target::Views(_) | Target::Values(_) => refusal(&why),
                     _ => format!("{} {why}", t("plugintab.error")),
                 });
             }
             (Err(why), None) => self.state = State::Failed(why),
+        }
+    }
+
+    /// The values of a column came (empty when the plugin has none to give): kept for Filters.
+    fn values_done(&mut self, col: String, values: Vec<String>) {
+        if let State::Ready(TabView {
+            body: TabBody::Orders(o),
+            ..
+        }) = &mut self.state
+        {
+            o.col_values.insert(col, values);
+            self.rev += 1;
         }
     }
 
@@ -1028,7 +1081,7 @@ fn Body(
                     rev,
                 }
             },
-            TabBody::Views(_) => rsx! {},
+            TabBody::Views(_) | TabBody::Values(_) => rsx! {},
             TabBody::List(items) => rsx! {
                 ul { class: "flex flex-col gap-1", "data-role": "plugin-tab-list",
                     for item in items.iter() {
