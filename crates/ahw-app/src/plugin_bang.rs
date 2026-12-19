@@ -379,6 +379,36 @@ pub fn OrdersScreen(
             });
         }
     });
+    // An order saved in its own window (G16 item 16.4): the table asks again, keeping its view and filters.
+    let mut refreshed = use_signal(|| 0u32);
+    use_hook(|| {
+        let mut rx = crate::order_window::subscribe();
+        spawn(async move {
+            while matches!(
+                rx.recv().await,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
+            ) {
+                *refreshed.write() += 1;
+            }
+        });
+    });
+    {
+        let (src, view, keep) = (
+            orders.source.clone(),
+            orders.view.clone(),
+            orders.applied.clone(),
+        );
+        let seen = refreshed();
+        use_effect(use_reactive!(|seen| {
+            if seen > 0 {
+                run.call(Run {
+                    section: None,
+                    target: Target::Query(run_stdin(&src, &view, Some(&keep))),
+                    values: vec![],
+                });
+            }
+        }));
+    }
     let views = use_callback(move |op: ViewOp| {
         run.call(Run {
             section: None,

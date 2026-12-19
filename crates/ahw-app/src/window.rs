@@ -90,6 +90,11 @@ fn area(m: MonitorHandle) -> WindowState {
     }
 }
 
+/// The primary monitor of `window`, for fitting a new window to the screen.
+pub fn primary_area(window: &Window) -> Option<WindowState> {
+    window.primary_monitor().map(area)
+}
+
 /// Puts the main window back where it was last closed (G2 V37).
 pub fn restore(window: &Window, saved: WindowState) {
     let monitors: Vec<_> = window.available_monitors().map(area).collect();

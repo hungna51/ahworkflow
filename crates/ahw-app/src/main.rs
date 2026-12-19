@@ -26,8 +26,8 @@ mod listbox;
 mod manual;
 mod model_cost;
 mod models_page;
-#[allow(dead_code)] // used by order_window.rs in the next PR of the stack
 mod order_view;
+mod order_window;
 #[cfg(test)]
 mod orders_sample;
 mod palette;
@@ -277,6 +277,8 @@ fn app() -> Element {
     let hosts = use_context_provider(run::Hosts::default);
     let closing = use_signal(|| false);
     let mut quit_ask = use_signal(|| false);
+    // Order windows with unsaved changes found when the user chose Thoát (G16 item 16.4).
+    let mut quit_orders = use_signal(Vec::<String>::new);
     let main_window = dioxus::desktop::window();
     // The window's X (and Alt+F4) only hide it: the app keeps running in the system tray and
     // only "Thoát" in the tray menu quits it (tray.rs).
@@ -321,7 +323,14 @@ fn app() -> Element {
         let quit_now = quit_now.clone();
         move || {
             let mut quit_ask = quit_ask;
-            if Shutdown::any_busy(&hosts.all()) {
+            let mut quit_orders = quit_orders;
+            let unsaved = order_window::unsaved();
+            if !unsaved.is_empty() {
+                main_window.set_visible(true);
+                main_window.set_minimized(false);
+                main_window.set_focus();
+                quit_orders.set(unsaved);
+            } else if Shutdown::any_busy(&hosts.all()) {
                 main_window.set_visible(true);
                 main_window.set_minimized(false);
                 main_window.set_focus();
@@ -783,6 +792,20 @@ fn app() -> Element {
             overlay: rsx! {
                 if closing() {
                     run::ClosingNotice {}
+                }
+                if !quit_orders().is_empty() && !closing() {
+                    order_window::QuitUnsaved {
+                        titles: quit_orders(),
+                        on_answer: {
+                            let quit_now = quit_now.clone();
+                            move |ok: bool| {
+                                quit_orders.set(Vec::new());
+                                if ok {
+                                    quit_now();
+                                }
+                            }
+                        },
+                    }
                 }
                 if quit_ask() && !closing() {
                     tray::QuitBox {
