@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use ahw_core::plugin_bang::{self, ViewOp};
 use ahw_core::plugin_settings::ProcessEnv;
 use ahw_core::plugin_tab::{
     self, Action, Field, Form as FormData, InputDecl, InputError, InputKind, Message, More, Screen,
@@ -96,6 +97,11 @@ pub enum Target {
         field: String,
         file: String,
     },
+    /// A query of the Orders tab (G14 v2 A3): the whole stdin of the tab's own command.
+    Query(Value),
+    /// Add, rename or delete a saved view: runs the plugin's view command.
+    #[allow(dead_code)] // built by the toolbar of the next PR
+    Views(ViewOp),
 }
 
 /// The form of the screen itself, or of one of its sections.
@@ -177,6 +183,10 @@ pub struct Panel {
     pub edits: BTreeMap<Option<usize>, FormEdit>,
     /// Goes up with every new screen, so the inputs start again from its defaults.
     pub shown: u32,
+    /// Goes up with every answer, also one that keeps the screen (the Orders tab), so its table is built again.
+    pub rev: u32,
+    /// A run to start when the one that ended asks for it: a view deleted while it was the one showing.
+    pub follow: Option<Run>,
     seq: u32,
 }
 
@@ -191,6 +201,8 @@ impl Panel {
             notice: None,
             edits: BTreeMap::new(),
             shown: 0,
+            rev: 0,
+            follow: None,
             seq: 0,
         }
     }
@@ -209,7 +221,13 @@ impl Panel {
     /// The run of the tab's command (at first, and on "Thử lại").
     pub fn load(&mut self) -> Job {
         self.busy = None;
-        self.job_of(self.now.clone(), json!({}), plugin_tab::TIMEOUT)
+        // The Orders tab asks for its data form with a `truy_van`; any other tab sends nothing (G14 v2 A3).
+        let stdin = if plugin_bang::is_orders_command(&self.now) {
+            plugin_bang::first_stdin()
+        } else {
+            json!({})
+        };
+        self.job_of(self.now.clone(), stdin, plugin_tab::TIMEOUT)
     }
 
     /// The buttons and extras of the screen itself, or of one of its sections.
@@ -254,6 +272,21 @@ impl Panel {
                 (
                     form.save.as_ref()?.command.clone(),
                     json!({ "inputs": inputs }),
+                    None,
+                )
+            }
+            Target::Query(stdin) => (self.now.clone(), stdin.clone(), None),
+            Target::Views(op) => {
+                let State::Ready(TabView {
+                    body: TabBody::Orders(o),
+                    ..
+                }) = &self.state
+                else {
+                    return None;
+                };
+                (
+                    plugin_bang::views_command(&self.now)?,
+                    op.stdin(&o.source),
                     None,
                 )
             }
@@ -312,16 +345,67 @@ impl Panel {
             return;
         }
         match (done, self.busy.take()) {
+            (Ok(screen), ran) if matches!(screen.view.body, TabBody::Views(_)) => {
+                self.views_done(screen, ran);
+            }
             (Ok(screen), _) => {
+                // An Orders screen over an Orders screen keeps the toolbar and its open panels (G14 v2 A3).
+                let keep = matches!(
+                    (&self.state, &screen.view.body),
+                    (
+                        State::Ready(TabView {
+                            body: TabBody::Orders(_),
+                            ..
+                        }),
+                        TabBody::Orders(_)
+                    )
+                );
                 self.state = State::Ready(screen.view);
                 self.more = screen.more;
                 self.notice = None;
                 self.edits.clear();
-                self.shown += 1;
+                self.shown += u32::from(!keep);
+                self.rev += 1;
             }
-            (Err(why), Some(_)) => self.notice = Some(format!("{} {why}", t("plugintab.error"))),
+            (Err(why), Some(run)) => {
+                self.notice = Some(match run.target {
+                    // The plugin's own words (Vietnamese) say what is wrong with a query.
+                    Target::Query(_) | Target::Views(_) => refusal(&why),
+                    _ => format!("{} {why}", t("plugintab.error")),
+                });
+            }
             (Err(why), None) => self.state = State::Failed(why),
         }
+    }
+
+    /// The saved views changed: the list of the Orders screen is replaced and the screen stays.
+    fn views_done(&mut self, screen: Screen, ran: Option<Run>) {
+        let TabBody::Views(list) = screen.view.body else {
+            return;
+        };
+        let State::Ready(TabView {
+            body: TabBody::Orders(o),
+            ..
+        }) = &mut self.state
+        else {
+            return;
+        };
+        o.views = list.views;
+        match ran.map(|r| r.target) {
+            Some(Target::Views(ViewOp::Save { name, .. })) => o.view = name,
+            Some(Target::Views(ViewOp::Rename { name, new })) if o.view == name => o.view = new,
+            Some(Target::Views(ViewOp::Delete { name })) if o.view == name => {
+                // The view on the screen is gone: the list goes back to ALL.
+                self.follow = Some(Run {
+                    section: None,
+                    target: Target::Query(plugin_bang::run_stdin(&o.source, "ALL", None)),
+                    values: vec![],
+                });
+            }
+            _ => {}
+        }
+        self.notice = None;
+        self.rev += 1;
     }
 
     /// The folder and command the next run uses.
@@ -348,6 +432,17 @@ impl Panel {
         self.state = State::Loading;
         self.edits.clear();
         true
+    }
+}
+
+/// What the plugin said when it refused a query: its message without the exit code in front.
+fn refusal(why: &str) -> String {
+    match why
+        .strip_prefix("exited with code ")
+        .and_then(|r| r.split_once(": "))
+    {
+        Some((_, said)) if !said.trim().is_empty() => said.trim().to_owned(),
+        _ => format!("{} {why}", t("plugintab.error")),
     }
 }
 
@@ -448,6 +543,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                 busy: now.busy.clone(),
                 notice: now.notice.clone(),
                 edits: now.edits.clone(),
+                rev: now.rev,
                 on_retry: move |()| {
                     panel.write().retry();
                     *run.write() += 1;
@@ -471,8 +567,13 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                         if let Some(job) = job {
                             let (m, p) = (m.clone(), p.clone());
                             spawn(async move {
-                                execute(m, p, job, panel).await;
+                                execute(m.clone(), p.clone(), job, panel).await;
                                 // The screen it returned names a file: open it like an attached one (G13 item 12).
+                                // A view deleted while it showed: the list goes on at ALL.
+                                let next = panel.write().follow.take();
+                                if let Some(job) = next.and_then(|run| panel.write().start(run)) {
+                                    execute(m.clone(), p.clone(), job, panel).await;
+                                }
                                 let found = {
                                     let now = panel.read();
                                     if now.notice.is_none() { first_path(&now.state) } else { None }
@@ -750,6 +851,7 @@ pub fn TabArea(
     edits: BTreeMap<Option<usize>, FormEdit>,
     /// Something done in a form: the section it is in, and what.
     on_form: Option<EventHandler<(Option<usize>, Edit)>>,
+    #[props(default)] rev: u32,
 ) -> Element {
     rsx! {
         section {
@@ -789,7 +891,7 @@ pub fn TabArea(
                             {why}
                         }
                     }
-                    Body { view, on_action, more, busy, on_run, on_open, edits, on_form }
+                    Body { view, on_action, more, busy, on_run, on_open, edits, on_form, rev }
                 },
             }
         }
@@ -806,6 +908,7 @@ fn Body(
     on_open: Option<EventHandler<PathBuf>>,
     #[props(default)] edits: BTreeMap<Option<usize>, FormEdit>,
     on_form: Option<EventHandler<(Option<usize>, Edit)>>,
+    #[props(default)] rev: u32,
     /// Which section of the screen this is; `None` is the screen itself.
     #[props(default)]
     section: Option<usize>,
@@ -915,6 +1018,21 @@ fn Body(
                     p { class: "text-[var(--text-muted)]", {t("plugintab.empty")} }
                 }
             },
+            // G14 v2 A3: the Orders tab as data. This is the table; the toolbar and menus come next.
+            TabBody::Orders(o) if o.rows.is_empty() => rsx! {
+                p { class: "text-[var(--text-muted)]", {t("plugintab.empty")} }
+            },
+            TabBody::Orders(o) => rsx! {
+                crate::plugin_table::RichTable {
+                    key: "{rev}",
+                    columns: o.columns.clone(),
+                    rows: o.rows.clone(),
+                    more: more.clone(),
+                    row_keys: ahw_core::plugin_bang::row_keys(&more, &o.row_groups),
+                    disabled,
+                }
+            },
+            TabBody::Views(_) => rsx! {},
             TabBody::List(items) => rsx! {
                 ul { class: "flex flex-col gap-1", "data-role": "plugin-tab-list",
                     for item in items.iter() {
@@ -2535,5 +2653,259 @@ mod g8_tests {
         let job = panel.load();
         panel.finish(job.at, Ok(form_screen()));
         assert!(panel.edits.is_empty());
+    }
+
+    fn view(body: TabBody, actions: Vec<Action>, truncated: bool) -> TabView {
+        TabView {
+            body,
+            actions,
+            truncated,
+        }
+    }
+
+    fn orders_panel() -> Panel {
+        let (o, more) = crate::orders_sample::sample(Default::default());
+        let mut p = Panel::new(PathBuf::from("."), cmd(&["teams-plugin.exe", "tab", "don"]));
+        p.state = State::Ready(view(TabBody::Orders(Box::new(o)), vec![], false));
+        p.more = more;
+        p
+    }
+
+    fn orders_screen(f: impl FnOnce(&mut ahw_core::plugin_bang::Orders)) -> Screen {
+        let (mut o, more) = crate::orders_sample::sample(Default::default());
+        f(&mut o);
+        Screen {
+            view: view(TabBody::Orders(Box::new(o)), vec![], false),
+            more,
+        }
+    }
+
+    fn query_run(stdin: Value) -> Run {
+        Run {
+            section: None,
+            target: Target::Query(stdin),
+            values: vec![],
+        }
+    }
+
+    fn views_screen(names: &[&str]) -> Screen {
+        let views = names
+            .iter()
+            .map(|n| ahw_core::plugin_bang::ViewDef {
+                name: (*n).into(),
+                built_in: ["ALL", "Tiến độ"].contains(n),
+                query: Default::default(),
+            })
+            .collect();
+        Screen {
+            view: view(
+                TabBody::Views(Box::new(ahw_core::plugin_bang::Views {
+                    source: "Đơn hàng".into(),
+                    views,
+                    message: String::new(),
+                })),
+                vec![],
+                false,
+            ),
+            more: More::default(),
+        }
+    }
+
+    /// BG-114: only the Orders tab asks for the data form; a query runs the tab's own command with the stdin it
+    /// is given; a view command runs the plugin's `che-do-xem-luu` and only on a screen of orders.
+    #[test]
+    fn bg_114_the_orders_tab_sends_a_query() {
+        let mut p = Panel::new(PathBuf::from("."), cmd(&["teams-plugin.exe", "tab", "don"]));
+        assert_eq!(p.load().stdin, json!({ "truy_van": {} }));
+        let mut other = Panel::new(PathBuf::from("."), cmd(&["teams-plugin.exe", "tab", "kho"]));
+        assert_eq!(other.load().stdin, json!({}));
+        let mut p = orders_panel();
+        let stdin =
+            json!({ "inputs": { "nguon": "Báo giá" }, "truy_van": { "che_do_xem": "ALL" } });
+        let job = p.start(query_run(stdin.clone())).unwrap();
+        assert_eq!(job.command, cmd(&["teams-plugin.exe", "tab", "don"]));
+        assert_eq!(job.stdin, stdin);
+        // One command at a time.
+        assert!(p.start(query_run(stdin)).is_none());
+        let mut p = orders_panel();
+        let save = ViewOp::Save {
+            name: "Việc gấp".into(),
+            query: Default::default(),
+        };
+        let job = p
+            .start(Run {
+                section: None,
+                target: Target::Views(save),
+                values: vec![],
+            })
+            .unwrap();
+        assert_eq!(
+            job.command,
+            cmd(&["teams-plugin.exe", "tab", "che-do-xem-luu"])
+        );
+        assert_eq!(
+            (&job.stdin["inputs"]["nguon"], &job.stdin["thao_tac"]),
+            (&json!("Đơn hàng"), &json!("luu"))
+        );
+        let mut none = Panel::new(PathBuf::from("."), cmd(&["teams-plugin.exe", "tab", "don"]));
+        let del = ViewOp::Delete { name: "x".into() };
+        assert!(
+            none.start(Run {
+                section: None,
+                target: Target::Views(del),
+                values: vec![]
+            })
+            .is_none()
+        );
+    }
+
+    /// BG-115: an answer over an answer of the same tab keeps the screen (its open panels) and builds the table
+    /// again; the first answer is a new screen.
+    #[test]
+    fn bg_115_an_orders_answer_keeps_the_screen() {
+        let mut p = Panel::new(PathBuf::from("."), cmd(&["teams-plugin.exe", "tab", "don"]));
+        let job = p.load();
+        p.finish(job.at, Ok(orders_screen(|_| {})));
+        let (shown, rev) = (p.shown, p.rev);
+        assert!(shown >= 1 && rev >= 1);
+        let job = p.start(query_run(json!({}))).unwrap();
+        p.finish(job.at, Ok(orders_screen(|o| o.view = "Tiến độ".into())));
+        assert_eq!(p.shown, shown, "the same screen");
+        assert_eq!(p.rev, rev + 1, "a new table");
+        let State::Ready(TabView {
+            body: TabBody::Orders(o),
+            ..
+        }) = &p.state
+        else {
+            panic!()
+        };
+        assert_eq!(o.view, "Tiến độ");
+        // Any other answer is a new screen.
+        let job = p.start(query_run(json!({}))).unwrap();
+        let text = Screen {
+            view: view(TabBody::Text("x".into()), vec![], false),
+            more: More::default(),
+        };
+        p.finish(job.at, Ok(text));
+        assert_eq!(p.shown, shown + 1);
+    }
+
+    /// BG-116: the saved views of the answer replace the list; the screen stays; Save selects the new view;
+    /// Rename follows the view on show; Delete of the one on show goes on at ALL.
+    #[test]
+    fn bg_116_saved_views_update_the_list() {
+        let run = |op| Run {
+            section: None,
+            target: Target::Views(op),
+            values: vec![],
+        };
+        let mut p = orders_panel();
+        let job = p
+            .start(run(ViewOp::Save {
+                name: "Mới".into(),
+                query: Default::default(),
+            }))
+            .unwrap();
+        p.finish(
+            job.at,
+            Ok(views_screen(&["ALL", "Tiến độ", "Việc gấp", "Mới"])),
+        );
+        let (shown, names, now) = {
+            let State::Ready(TabView {
+                body: TabBody::Orders(o),
+                ..
+            }) = &p.state
+            else {
+                panic!("{:?}", p.state)
+            };
+            (
+                p.shown,
+                o.views.iter().map(|v| v.name.clone()).collect::<Vec<_>>(),
+                o.view.clone(),
+            )
+        };
+        assert_eq!(names, ["ALL", "Tiến độ", "Việc gấp", "Mới"]);
+        assert_eq!(now, "Mới");
+        assert_eq!(shown, 0);
+        assert!(p.notice.is_none() && p.follow.is_none());
+        let job = p
+            .start(run(ViewOp::Rename {
+                name: "Mới".into(),
+                new: "Cũ".into(),
+            }))
+            .unwrap();
+        p.finish(
+            job.at,
+            Ok(views_screen(&["ALL", "Tiến độ", "Việc gấp", "Cũ"])),
+        );
+        let State::Ready(TabView {
+            body: TabBody::Orders(o),
+            ..
+        }) = &p.state
+        else {
+            panic!()
+        };
+        assert_eq!(o.view, "Cũ");
+        let job = p
+            .start(run(ViewOp::Delete {
+                name: "Việc gấp".into(),
+            }))
+            .unwrap();
+        p.finish(job.at, Ok(views_screen(&["ALL", "Tiến độ", "Cũ"])));
+        assert!(p.follow.is_none(), "another view was deleted");
+        let job = p.start(run(ViewOp::Delete { name: "Cũ".into() })).unwrap();
+        p.finish(job.at, Ok(views_screen(&["ALL", "Tiến độ"])));
+        let next = p.follow.take().unwrap();
+        let Target::Query(stdin) = next.target else {
+            panic!()
+        };
+        assert_eq!(stdin["truy_van"]["che_do_xem"], "ALL");
+        assert_eq!(stdin["inputs"]["nguon"], "Đơn hàng");
+    }
+
+    /// BG-117: the plugin refuses a query: the notice is its own Vietnamese words, the screen stays.
+    #[test]
+    fn bg_117_a_refused_query_is_a_notice() {
+        let mut p = orders_panel();
+        let job = p.start(query_run(json!({}))).unwrap();
+        p.finish(
+            job.at,
+            Err("exited with code 1: Không nhóm được cột \"CY\".".into()),
+        );
+        assert_eq!(p.notice.as_deref(), Some("Không nhóm được cột \"CY\"."));
+        assert!(matches!(p.state, State::Ready(_)));
+        assert_eq!(
+            refusal("timed out after 30 s"),
+            "Không chạy được tab: timed out after 30 s"
+        );
+        assert_eq!(
+            refusal("exited with code 2: "),
+            "Không chạy được tab: exited with code 2: "
+        );
+    }
+
+    /// BG-118: the screen of orders is drawn by the tab area, with a note of the plugin as a notice.
+    #[test]
+    fn bg_118_the_area_draws_orders() {
+        let (o, more) = crate::orders_sample::sample(Default::default());
+        #[derive(Props, Clone, PartialEq)]
+        struct P {
+            state: State,
+            more: More,
+        }
+        #[allow(non_snake_case)]
+        fn Root(p: P) -> Element {
+            let run = use_callback(|_: Run| {});
+            rsx! { TabArea { title: "Đơn", state: p.state, more: p.more, on_run: run, on_retry: |()| {}, on_action: |_| {}, notice: "Tên cột sai".to_owned() } }
+        }
+        let state = State::Ready(view(TabBody::Orders(Box::new(o)), vec![], false));
+        let mut dom = VirtualDom::new_with_props(Root, P { state, more });
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert!(
+            h.contains("data-rich=\"true\"") && h.contains("data-role=\"plugin-tab-notice\""),
+            "{h}"
+        );
+        assert!(h.contains("Tên cột sai") && h.contains("AB-1"));
     }
 }
