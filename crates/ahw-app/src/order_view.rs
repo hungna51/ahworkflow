@@ -704,7 +704,9 @@ fn text_cell(cx: &Cx, f: &Field, locked: bool, dirty: bool) -> Element {
         _ => rsx! {
             input {
                 class,
-                r#type: if kind == FieldKind::Number { "number" } else { "text" },
+                // A text box, not `number`: "-" or "1e" is kept as typed until it is a number.
+                r#type: "text",
+                inputmode: if kind == FieldKind::Number { "decimal" } else { "text" },
                 value,
                 disabled: locked,
                 placeholder: if kind == FieldKind::Number { t("order.enter_number") } else { t("order.enter_value") },
