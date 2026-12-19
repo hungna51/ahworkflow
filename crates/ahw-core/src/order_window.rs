@@ -156,7 +156,13 @@ impl OrderEdit {
     /// The `cot` of `luu`, or `None` when a required cell is empty (that cell is put in `missing`).
     pub fn payload(&mut self, form: &Form) -> Option<Value> {
         self.missing = fields(form)
-            .filter(|f| f.required && f.editable && norm(self.value(f)) == FieldValue::Empty)
+            // Only a cell the user touched can block Save: an old empty required cell is not theirs to fix.
+            .filter(|f| {
+                f.required
+                    && f.editable
+                    && self.touched.contains_key(&f.name)
+                    && norm(self.value(f)) == FieldValue::Empty
+            })
             .map(|f| f.name.clone())
             .collect();
         if !self.missing.is_empty() {

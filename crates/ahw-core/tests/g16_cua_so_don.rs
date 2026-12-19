@@ -115,7 +115,8 @@ fn cs_03_only_the_cells_the_user_changed_go_to_luu_and_empty_ones_are_null() {
         e.payload(&d.form).unwrap(),
         json!({ "TT": "Y", "NL": null, "HAN": "2026-12-31" })
     );
-    e.commit(&mut d.form);
+    let sent = e.payload(&d.form).unwrap();
+    e.commit(&mut d.form, &sent);
     assert!(
         !e.dirty(&d.form),
         "saved values are the new start (item 19.2)"
@@ -215,12 +216,33 @@ fn cs_07_the_list_text_size_time_colour_and_the_25_mb_limit() {
     assert_eq!(when_text(&fresh, at(25, 12), &d), "Vừa xong");
     assert_eq!(ext_tone("bv.dxf").0, "DXF");
     assert_ne!(ext_tone("a.pdf").1, ext_tone("a.dxf").1);
-    for run in ["a.EXE", "x.bat", "x.cmd", "x.lnk", "x.js", "x.ps1", "x.vbs"] {
-        assert!(ahw_core::order_window::runs_code(run), "{run}");
+    use ahw_core::order_window::safe_to_open;
+    for run in [
+        "a.EXE",
+        "x.bat",
+        "x.cmd",
+        "x.lnk",
+        "x.js",
+        "x.ps1",
+        "x.vbs",
+        "x.msi",
+        "x.com",
+        "x.scr",
+        "x.jar",
+        "a.exe.",
+        "A.EXE ",
+        "a.exe:x.pdf",
+        "C:/d/a.exe",
+        "noext",
+        "exe",
+        ".pdf",
+        "a.pdf.exe",
+    ] {
+        assert!(!safe_to_open(run), "{run}");
     }
-    assert!(
-        !ahw_core::order_window::runs_code("a.pdf") && !ahw_core::order_window::runs_code("exe")
-    );
+    for ok in ["a.pdf", "C:\\Down\\B.DXF", "/x/y.xlsx", "n.txt"] {
+        assert!(safe_to_open(ok), "{ok}");
+    }
     assert!(too_big("lon.bin", 25 << 20).is_none());
     assert_eq!(
         too_big("lon.bin", (25 << 20) + 1).unwrap(),
@@ -364,4 +386,28 @@ fn cs_11_label_colours_are_fixed_by_name_and_boxes_read_text_as_their_kind() {
     assert!(g.iter().flatten().any(|x| *x == d("2026-12-20")));
     assert_eq!(add_months(d("2026-01-31"), 1), d("2026-02-28"));
     assert_eq!(add_months(d("2026-01-15"), -1), d("2025-12-15"));
+}
+
+#[test]
+fn cs_12_typing_during_a_save_stays_changed_and_an_old_empty_required_cell_does_not_block() {
+    let mut d = parse_doc(&doc(Some(true)), Path::new(".")).unwrap();
+    let mut e = OrderEdit::default();
+    e.set("TT", FieldValue::Text("Y".into()));
+    let sent = e.payload(&d.form).unwrap();
+    // The user types again while the save runs.
+    e.set("TT", FieldValue::Text("Z".into()));
+    e.set("HAN", FieldValue::Date("2026-12-31".parse().unwrap()));
+    e.commit(&mut d.form, &sent);
+    assert_eq!(
+        d.form.groups[0].fields[0].value,
+        FieldValue::Text("Y".into())
+    );
+    assert!(e.dirty(&d.form), "Z and the new date are not saved yet");
+    assert_eq!(e.count(&d.form), 2);
+    // A required cell that was empty before and is not touched does not stop Save.
+    let mut d = parse_doc(&doc(Some(true)), Path::new(".")).unwrap();
+    d.form.groups[0].fields[3].value = FieldValue::Empty;
+    let mut e = OrderEdit::default();
+    e.set("TT", FieldValue::Text("Y".into()));
+    assert!(e.payload(&d.form).is_some() && e.missing.is_empty());
 }
