@@ -461,3 +461,35 @@ fn bg_137_reorder() {
     assert_eq!(reorder(&all, "Tất cả", "B"), all);
     assert_eq!(reorder(&all, "B", "B"), all);
 }
+
+/// BG-145: the `tim` of an Orders answer is read, and says what to show under the box.
+#[test]
+fn bg_145_reads_the_search_answer() {
+    use ahw_core::plugin_tim::{TimInfo, TimNote};
+    let mut v = json!({ "view": "bang_don", "nguon": "N", "columns": [], "dong": [] });
+    assert!(
+        show(&v)
+            .map(|s| matches!(s.view.body, TabBody::Orders(ref o) if o.tim.is_none()))
+            .unwrap()
+    );
+    v["tim"] = json!({ "tong": 640, "bi_cat": true, "tam": true, "dang_lap": true, "cu": false, "ids": [1] });
+    let TabBody::Orders(o) = show(&v).unwrap().view.body else {
+        panic!("not orders");
+    };
+    let t = o.tim.unwrap();
+    assert_eq!(
+        t,
+        TimInfo {
+            total: 640,
+            cut: true,
+            temp: true,
+            loading: true
+        }
+    );
+    assert_eq!(t.notes(false), [TimNote::Cut(640), TimNote::Indexing]);
+    assert_eq!(
+        t.notes(true),
+        [TimNote::Cut(640), TimNote::Indexing, TimNote::TempPeople]
+    );
+    assert!(TimInfo::default().notes(true).is_empty());
+}

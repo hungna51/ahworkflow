@@ -519,3 +519,55 @@ pub fn reorder(names: &[String], moved: &str, onto: &str) -> Vec<String> {
     out.insert(at, moved.to_owned());
     out
 }
+
+/// What the plugin said about a search (`tim` of the answer of the tab).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TimInfo {
+    /// Orders that match.
+    pub total: u64,
+    /// More than the 500 first ranked orders match; only those are shown.
+    pub cut: bool,
+    /// The store is not there yet: a temporary search by SharePoint (codes and notes only).
+    pub temp: bool,
+    /// The store is being built.
+    pub loading: bool,
+}
+
+/// A line to show under the search box.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TimNote {
+    /// "Có N đơn khớp, chỉ hiện 500…"
+    Cut(u64),
+    /// "Đang lập chỉ mục: chưa tìm được theo tên người"
+    Indexing,
+    /// A temporary search finds no person: a search by chips alone shows nothing.
+    TempPeople,
+}
+
+impl TimInfo {
+    pub fn from_json(v: &Value) -> Option<Self> {
+        let o = v.as_object()?;
+        let flag = |k: &str| o.get(k).and_then(Value::as_bool) == Some(true);
+        Some(Self {
+            total: o.get("tong").and_then(Value::as_u64).unwrap_or(0),
+            cut: flag("bi_cat"),
+            temp: flag("tam"),
+            loading: flag("dang_lap"),
+        })
+    }
+
+    /// The notes for this answer; `people` says the search has chips.
+    pub fn notes(&self, people: bool) -> Vec<TimNote> {
+        let mut v = Vec::new();
+        if self.cut {
+            v.push(TimNote::Cut(self.total));
+        }
+        if self.loading {
+            v.push(TimNote::Indexing);
+        }
+        if self.temp && people {
+            v.push(TimNote::TempPeople);
+        }
+        v
+    }
+}
