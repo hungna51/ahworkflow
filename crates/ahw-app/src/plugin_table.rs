@@ -135,7 +135,7 @@ fn person(p: &Pill) -> Element {
     let dot = p.color.map(|c| format!("background-color:{}", hex(c)));
     rsx! {
         span {
-            class: "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-[var(--border-c)] bg-[var(--hover-bg)] px-2 py-0.5 text-xs text-[var(--text)]",
+            class: "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-[var(--border-c)] bg-[var(--hover-bg)] px-2 py-0.5 text-xs text-[var(--text)]",
             title: p.label.clone(),
             "data-role": "table-person",
             span {
@@ -197,7 +197,7 @@ pub fn RichTable(
     let span = columns.len().max(1);
     rsx! {
         div {
-            class: "max-w-full min-w-0 shrink-0 overflow-x-auto rounded-lg border border-[var(--border-c)] bg-[var(--surface)]",
+            class: "max-w-full min-w-0 shrink-0 overflow-x-auto overflow-y-auto max-h-[calc(100vh-14rem)] rounded-lg border border-[var(--border-c)] bg-[var(--surface)]",
             "data-role": "plugin-tab-scroll",
             "data-rich": "true",
             tabindex: "0",
@@ -252,7 +252,7 @@ fn group_row(r: usize, g: &GroupRow, span: usize, mut folded: Signal<BTreeSet<us
                     span { "aria-hidden": "true", {if open { "▾" } else { "▸" }} }
                     span { class: "truncate", {g.label.clone()} }
                     span {
-                        class: "rounded-full bg-[var(--hover-bg)] px-2 text-xs font-normal text-[var(--text-muted)]",
+                        class: "rounded-lg bg-[var(--hover-bg)] px-2 text-xs font-normal text-[var(--text-muted)]",
                         {g.count.to_string()}
                     }
                 }
@@ -292,7 +292,7 @@ fn data_row(
                     style: (c == 0).then(|| background.clone()),
                     title: text.clone(),
                     if c == 0 && press.is_some() {
-                        button { class: "text-left underline disabled:opacity-50", r#type: "button", disabled,
+                        button { class: "rounded-lg text-left disabled:opacity-50", r#type: "button", disabled,
                             {if text.is_empty() { id.clone().unwrap_or_default() } else { text.clone() }}
                         }
                     } else {
@@ -618,7 +618,7 @@ mod tests {
             "{g}"
         );
         assert!(g.contains('▾') && g.contains(">A<"), "{g}");
-        assert!(g.contains("rounded-full") && g.contains(">2<"), "{g}");
+        assert!(g.contains("rounded-lg") && g.contains(">2<"), "{g}");
     }
 
     #[test]
@@ -705,7 +705,10 @@ mod tests {
     fn bg_36_the_card_scrolls_sideways_and_the_first_column_stays_solid() {
         let h = render(grouped(), &[], true);
         assert!(
-            h.contains("overflow-x-auto") && h.contains("max-w-full"),
+            h.contains("overflow-x-auto")
+                && h.contains("overflow-y-auto")
+                && h.contains("max-h-")
+                && h.contains("max-w-full"),
             "{h}"
         );
         let colored = one(vec![txt("a"), txt("b"), txt("c")], Some("#ffeedd"));
@@ -728,6 +731,47 @@ mod tests {
         assert!(none.contains("background-color:var(--surface)"), "{none}");
         let g = &h[h.find("data-group=\"1\"").unwrap()..];
         assert!(!g[..g.find("</tr>").unwrap()].contains("sticky"), "{h}");
+    }
+
+    /// G14 v2 BG-85 (items 3, 4, 26): labels and person chips are rectangles of 8 px, not capsules; only the
+    /// small colour dot stays round; the order code is not underlined.
+    #[test]
+    fn bg_85_labels_and_people_are_8_px_rectangles_and_the_code_is_not_underlined() {
+        let h = one(
+            vec![
+                txt("a"),
+                Cell::Pills {
+                    items: vec![pl("Mới", Some("#00ff00"))],
+                    hidden: 0,
+                },
+                Cell::People {
+                    items: vec![pl("An", Some("#0000ff"))],
+                    hidden: 0,
+                },
+            ],
+            None,
+        );
+        assert!(h.contains("rounded-lg text-xs"), "label: {h}");
+        let person = &h[h.find("data-role=\"table-person\"").unwrap()..];
+        let before = &h[..h.len() - person.len()];
+        assert!(
+            before.rsplit('<').next().unwrap().contains("rounded-lg"),
+            "{h}"
+        );
+        // Every round shape left is the 10 px dot.
+        for part in h.split("rounded-full").skip(1) {
+            let tag = h[..h.len() - part.len()].rsplit('<').next().unwrap();
+            assert!(tag.contains("h-2.5 w-2.5"), "only a dot is round: {tag}");
+        }
+        let pressed = render(grouped(), &[], true);
+        let code = &pressed[pressed
+            .find("<button class=\"rounded-lg text-left")
+            .unwrap()..];
+        assert!(
+            !code[..code.find('>').unwrap()].contains("underline"),
+            "{code}"
+        );
+        assert!(pressed.contains("cursor-pointer"), "{pressed}");
     }
 
     #[test]
