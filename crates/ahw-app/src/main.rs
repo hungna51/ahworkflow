@@ -30,6 +30,7 @@ mod models_page;
 mod orders_sample;
 mod palette;
 mod plugin_bang;
+mod plugin_bang_filters;
 mod plugin_form;
 mod plugin_orders;
 mod plugin_tab;

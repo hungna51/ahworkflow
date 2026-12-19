@@ -1,7 +1,8 @@
 //! G14 v2 A3 (items 2, 6, 8, 9): the Orders tab as data. The plugin answers `bang_don` to a query; this
-//! draws the source tabs, the toolbar (view selector, Group, Sort) and the table, and turns every
+//! draws the source tabs, the toolbar (view selector, Group, Sort, Filters) and the table, and turns every
 //! click into the next query: it runs at once, on SharePoint, from the first page (G14 item 1.5).
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use ahw_core::plugin_bang::{ColDef, Orders, Query, ViewOp, row_keys, run_stdin};
@@ -9,6 +10,7 @@ use ahw_core::plugin_tab::{FieldKind, More};
 use dioxus::prelude::*;
 
 use crate::listbox::{Listbox, Opt, Point, PopList};
+use crate::plugin_bang_filters::FiltersPanel;
 use crate::plugin_orders::{ICON_BTN, SourceTabs, icon};
 use crate::plugin_tab::{Run, Target};
 use crate::plugin_table::RichTable;
@@ -21,6 +23,7 @@ const DELETE: &str = "delete";
 
 const ICON_GROUP: &str = "M3 6h18M3 12h12M3 18h6";
 const ICON_SORT: &str = "M8 4v16M4 16l4 4 4-4M16 20V4M12 8l4-4 4 4";
+const ICON_FILTER: &str = "M3 5h18l-7 8v6l-4 2v-8z";
 const ICON_OFF: &str = "M18 6 6 18M6 6l12 12";
 
 /// The line icon of a column kind (G14 item 6: text, person, choice, date, number).
@@ -125,6 +128,13 @@ pub fn sort_title(o: &Orders) -> String {
             dir(s.desc)
         ),
         None => t("orders.sort").to_owned(),
+    }
+}
+
+pub fn filters_title(o: &Orders) -> String {
+    match o.applied.filters_on() {
+        0 => t("orders.filters").to_owned(),
+        n => format!("{} ({n})", t("orders.filters")),
     }
 }
 
@@ -313,7 +323,7 @@ fn NameDialog(
     }
 }
 
-/// The Orders tab: source tabs, toolbar, table.
+/// The Orders tab: source tabs, toolbar, table and the Filters panel.
 #[component]
 pub fn OrdersScreen(
     orders: Orders,
@@ -324,14 +334,37 @@ pub fn OrdersScreen(
     #[props(default)]
     rev: u32,
 ) -> Element {
+    let mut filters_open = use_signal(|| false);
     let mut group_open = use_signal(|| false);
     let mut sort_open = use_signal(|| false);
     let g_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
     let s_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
+    let f_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
     let view_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
     let mut dialog: Signal<Option<Dialog>> = use_signal(|| None);
     let mut ctx: Signal<Option<(String, Option<Point>)>> = use_signal(|| None);
     let mut ctx_open = use_signal(|| false);
+    // The values seen in this source so far: the options of Filters must not shrink to the rows a filter left.
+    let mut seen: Signal<(String, BTreeMap<String, Vec<String>>)> = use_signal(Default::default);
+    {
+        let (o, m) = (orders.clone(), more.clone());
+        use_effect(use_reactive!(|rev| {
+            let _ = rev;
+            let fresh = crate::plugin_bang_filters::collect_seen(&o, &m);
+            let mut s = seen.write();
+            if s.0 != o.source {
+                *s = (o.source.clone(), BTreeMap::new());
+            }
+            for (col, vals) in fresh {
+                let all = s.1.entry(col).or_default();
+                for v in vals {
+                    if !all.contains(&v) {
+                        all.push(v);
+                    }
+                }
+            }
+        }));
+    }
 
     let o = orders.clone();
     // A query with the view as it is: the plugin runs it from the first page.
@@ -532,6 +565,17 @@ pub fn OrdersScreen(
                         },
                     }
                 }
+                ToolButton {
+                    title: filters_title(&orders),
+                    path: ICON_FILTER,
+                    on: orders.applied.filters_on() > 0 || filters_open(),
+                    data_role: "orders-filters",
+                    popup: false,
+                    expanded: filters_open(),
+                    disabled: false,
+                    trigger: f_btn,
+                    on_click: move |()| filters_open.set(!filters_open()),
+                }
             }
         }
         for note in orders.notes.iter() {
@@ -561,6 +605,27 @@ pub fn OrdersScreen(
                         row_keys: keys,
                         disabled,
                     }
+                }
+            }
+            if filters_open() {
+                FiltersPanel {
+                    orders: orders.clone(),
+                    more: more.clone(),
+                    seen: seen().1,
+                    disabled,
+                    on_change: move |q: Query| go.call((None, Some(q))),
+                    on_clear: {
+                        let q = orders.applied.no_filter();
+                        move |()| go.call((None, Some(q.clone())))
+                    },
+                    on_close: move |()| {
+                        filters_open.set(false);
+                        spawn(async move {
+                            if let Some(e) = f_btn() {
+                                let _ = e.set_focus(true).await;
+                            }
+                        });
+                    },
                 }
             }
         }
@@ -675,6 +740,9 @@ pub(crate) mod tests {
             (group_title(&o).as_str(), sort_title(&o).as_str()),
             ("Nhóm theo", "Sắp xếp")
         );
+        assert_eq!(filters_title(&o), "Filters");
+        let (o, _) = sample(Query::default().toggle_value("TT", "Xong"));
+        assert_eq!(filters_title(&o), "Filters (1)");
     }
 
     /// The opening tag of the button that has `data-role` `role`.
@@ -691,7 +759,7 @@ pub(crate) mod tests {
     #[test]
     fn bg_105_toolbar_buttons() {
         let off = html(Query::default(), false);
-        for role in ["orders-group", "orders-sort"] {
+        for role in ["orders-group", "orders-sort", "orders-filters"] {
             let tag = tag_of(&off, role);
             assert!(
                 tag.contains("aria-label=") && tag.contains("title="),
@@ -704,6 +772,7 @@ pub(crate) mod tests {
             off.contains("id=\"orders-group-list\"") && off.contains("id=\"orders-sort-list\"")
         );
         assert!(off.contains("Nhóm cấp 1: chọn cột"));
+        assert!(off.find("orders-group").unwrap() < off.find("orders-filters").unwrap());
         let on = html(Query::default().pick_group("TT").pick_sort("HAN"), false);
         let (g, so) = (tag_of(&on, "orders-group"), tag_of(&on, "orders-sort"));
         assert!(g.contains("data-on=\"true\"") && g.contains("accent-c"));
