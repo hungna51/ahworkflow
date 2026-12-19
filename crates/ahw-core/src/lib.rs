@@ -19,6 +19,7 @@ pub mod host;
 mod listen;
 pub mod model;
 pub mod plugin;
+pub mod plugin_bang;
 pub mod plugin_limits;
 pub mod plugin_settings;
 pub mod plugin_tab;

@@ -81,6 +81,10 @@ pub enum TabBody {
     Sections(Vec<Section>),
     /// One record laid out field by field (G13 item 1).
     Form(Form),
+    /// The Orders tab as data (G14 v2 A3): its rows are in the `More` of the screen.
+    Orders(Box<crate::plugin_bang::Orders>),
+    /// The saved views the plugin lists after Add, Rename or Delete.
+    Views(Box<crate::plugin_bang::Views>),
 }
 
 /// A colour of a form, read from `#rrggbb`.
@@ -484,16 +488,16 @@ fn parse(v: &Value, plugin_dir: &Path) -> Result<Screen, TabError> {
 }
 
 /// A body with its buttons: the whole screen, or one section of it.
-struct Part {
-    body: TabBody,
-    actions: Vec<Action>,
-    more: More,
-    truncated: bool,
+pub(crate) struct Part {
+    pub(crate) body: TabBody,
+    pub(crate) actions: Vec<Action>,
+    pub(crate) more: More,
+    pub(crate) truncated: bool,
 }
 
 /// Reads one body. `at` says where it is for an error (`sections[2].`, empty for the
 /// screen itself); only the screen itself (`top`) may be `sections`.
-fn part(v: &Value, plugin_dir: &Path, at: &str, top: bool) -> Result<Part, TabError> {
+pub(crate) fn part(v: &Value, plugin_dir: &Path, at: &str, top: bool) -> Result<Part, TabError> {
     let shape = |m: String| TabError::Shape(format!("{at}{m}"));
     let obj = v.as_object().ok_or_else(|| shape("not an object".into()))?;
     let view = obj
@@ -589,7 +593,9 @@ fn part(v: &Value, plugin_dir: &Path, at: &str, top: bool) -> Result<Part, TabEr
                 truncated = true;
             }
             // A table with nothing rich reads as a G8 table (item 5).
-            let plain = more.row_color.iter().all(Option::is_none)
+            let rich = obj.get("rich") == Some(&Value::Bool(true));
+            let plain = !rich
+                && more.row_color.iter().all(Option::is_none)
                 && more.group.iter().all(Option::is_none)
                 && (more.cells.iter().flatten()).all(|c| matches!(c, Cell::Text(_)));
             if plain {
@@ -681,6 +687,13 @@ fn part(v: &Value, plugin_dir: &Path, at: &str, top: bool) -> Result<Part, TabEr
             truncated |= f.truncated;
             TabBody::Form(f)
         }
+        "bang_don" if top => {
+            let (o, m, cut) = crate::plugin_bang::orders(obj, plugin_dir, at)?;
+            more = m;
+            truncated |= cut;
+            TabBody::Orders(Box::new(o))
+        }
+        "che_do_xem_ds" if top => TabBody::Views(Box::new(crate::plugin_bang::views(obj, at)?)),
         other => return Err(shape(format!("unknown view `{other}`"))),
     };
     let mut actions = Vec::new();
@@ -811,7 +824,7 @@ fn form(obj: &Obj, plugin_dir: &Path, at: &str) -> Result<Form, TabError> {
 }
 
 /// `#rrggbb`, or none; the text of a colour that is not one comes back as the error.
-fn rgb_of(v: Option<&Value>) -> Result<Option<Rgb>, String> {
+pub(crate) fn rgb_of(v: Option<&Value>) -> Result<Option<Rgb>, String> {
     let Some(text) = v.and_then(Value::as_str) else {
         return Ok(None);
     };

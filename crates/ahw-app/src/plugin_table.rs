@@ -191,6 +191,9 @@ pub fn RichTable(
     /// The group rows folded at the start; a screen drawn again starts with none (item 11).
     #[props(default)]
     folded: BTreeSet<usize>,
+    /// A key for each row (G14 item 6.5: a data row by its group and `ID`); empty keys the rows by place.
+    #[props(default)]
+    row_keys: Vec<String>,
 ) -> Element {
     let folded = use_signal(|| folded);
     let shown = visible_rows(&more.group, &folded.read());
@@ -218,10 +221,12 @@ pub fn RichTable(
                 tbody {
                     for (r, row) in rows.iter().enumerate() {
                         if shown.get(r).copied().unwrap_or(true) {
-                            if let Some(Some(g)) = more.group.get(r) {
-                                {group_row(r, g, span, folded)}
-                            } else {
-                                {data_row(r, row, &more, section, disabled, rows_run)}
+                            Fragment { key: "{row_keys.get(r).cloned().unwrap_or_else(|| r.to_string())}",
+                                if let Some(Some(g)) = more.group.get(r) {
+                                    {group_row(r, g, span, folded)}
+                                } else {
+                                    {data_row(r, row, &more, section, disabled, rows_run)}
+                                }
                             }
                         }
                     }

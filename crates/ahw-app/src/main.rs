@@ -26,6 +26,8 @@ mod listbox;
 mod manual;
 mod model_cost;
 mod models_page;
+#[cfg(test)]
+mod orders_sample;
 mod palette;
 mod plugin_form;
 mod plugin_orders;
