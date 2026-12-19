@@ -118,9 +118,19 @@ fn bg_122_reads_the_hints() {
     assert_eq!(s.hints[3].kind, HintKind::Maker);
     assert_eq!(s.hints[1].count, 4);
     assert!(s.loading);
-    // An unknown kind is a wrong answer, not a silent hint.
-    let bad =
-        json!({ "view": "tim_goi_y", "goi_y": [{ "loai": "x", "gia_tri": "a", "so_don": 1 }] });
+    // A kind this version does not know is left out, the others stay.
+    let mixed = json!({ "view": "tim_goi_y", "goi_y": [
+        { "loai": "x", "gia_tri": "a", "so_don": 1 },
+        { "loai": "ma", "gia_tri": "AB-1", "so_don": 2 }
+    ] });
+    let Side::Suggest(m) = side(&mixed) else {
+        panic!("not hints");
+    };
+    assert_eq!(m.hints.len(), 1);
+    assert_eq!(m.hints[0].value, "AB-1");
+    // A value of a tag that is not text is a wrong answer, not a silent gap.
+    let mut bad = tag_answer();
+    bad["tag"][2]["gia_tri"] = json!(["Đang check", 5]);
     assert!(matches!(show(&bad), Err(TabError::Shape(_))));
 }
 
@@ -450,4 +460,36 @@ fn bg_137_reorder() {
     assert_eq!(reorder(&all, "C", "Tất cả"), v(&["Tất cả", "C", "A", "B"]));
     assert_eq!(reorder(&all, "Tất cả", "B"), all);
     assert_eq!(reorder(&all, "B", "B"), all);
+}
+
+/// BG-145: the `tim` of an Orders answer is read, and says what to show under the box.
+#[test]
+fn bg_145_reads_the_search_answer() {
+    use ahw_core::plugin_tim::{TimInfo, TimNote};
+    let mut v = json!({ "view": "bang_don", "nguon": "N", "columns": [], "dong": [] });
+    assert!(
+        show(&v)
+            .map(|s| matches!(s.view.body, TabBody::Orders(ref o) if o.tim.is_none()))
+            .unwrap()
+    );
+    v["tim"] = json!({ "tong": 640, "bi_cat": true, "tam": true, "dang_lap": true, "cu": false, "ids": [1] });
+    let TabBody::Orders(o) = show(&v).unwrap().view.body else {
+        panic!("not orders");
+    };
+    let t = o.tim.unwrap();
+    assert_eq!(
+        t,
+        TimInfo {
+            total: 640,
+            cut: true,
+            temp: true,
+            loading: true
+        }
+    );
+    assert_eq!(t.notes(false), [TimNote::Cut(640), TimNote::Indexing]);
+    assert_eq!(
+        t.notes(true),
+        [TimNote::Cut(640), TimNote::Indexing, TimNote::TempPeople]
+    );
+    assert!(TimInfo::default().notes(true).is_empty());
 }

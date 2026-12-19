@@ -110,6 +110,7 @@ pub(crate) fn sample(applied: Query) -> (Orders, More) {
         cursor: None,
         total: Some(183),
         notes: vec![],
+        tim: None,
     };
     (o, more)
 }
