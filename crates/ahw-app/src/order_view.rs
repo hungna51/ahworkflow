@@ -57,7 +57,7 @@ pub enum Act {
 
 const SPRING: &str = "ease-[cubic-bezier(.34,1.45,.64,1)]";
 
-/// One control of the form: a button that looks like a box.
+/// A control of the form: a button that looks like a box.
 const BOX: &str = "flex min-h-9 w-full min-w-0 items-center gap-1.5 rounded-lg border bg-[var(--bg)] px-2 py-1 text-left text-sm disabled:cursor-not-allowed disabled:opacity-60";
 const OFF: &str = "border-[var(--border-c)] focus-visible:border-[var(--accent-c)]";
 const DIRTY: &str = "border-[var(--accent-c)] ring-1 ring-[var(--accent-c)]";
@@ -722,7 +722,6 @@ fn cell(cx: &Cx, f: &Field, delay: usize) -> Element {
 const GRID: &str = "grid grid-cols-1 gap-x-4 gap-y-4 [@container(min-width:560px)]:grid-cols-2 [@container(min-width:840px)]:grid-cols-3 [@container(min-width:1100px)]:grid-cols-4";
 
 fn skeleton(seen: &[(String, Vec<String>)]) -> Element {
-    // Without a form seen before: two sections of grey cells, as the first ones look.
     let blank: Vec<(String, Vec<String>)> = vec![(String::new(), vec![String::new(); 8]); 2];
     let sections = if seen.is_empty() { &blank[..] } else { seen };
     rsx! {
@@ -1074,7 +1073,7 @@ pub fn OrderView(p: ViewProps) -> Element {
                         },
                         Load::Ready(doc) => {
                             let cx = Cx { doc, edit: &p.edit, fmt, open: &p.open, filter: &p.filter, cursor: p.cursor, slide: p.slide, on_act: on };
-                            // Each cell opens a little after the one before (item 17.3): its place in the whole form.
+                            // Each cell opens after the one before (item 17.3): its place in the whole form.
                             let starts: Vec<usize> = doc.form.groups.iter().scan(0, |acc, g| { let at = *acc; *acc += g.fields.len(); Some(at) }).collect();
                             rsx! {
                                 if !doc.can_edit {
