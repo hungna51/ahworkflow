@@ -27,7 +27,6 @@ const STAGGER: usize = 35;
 const TYPE_PAUSE: Duration = Duration::from_millis(600);
 const SPRING: &str = "ease-[cubic-bezier(.34,1.45,.64,1)]";
 
-// shortcut: precomposed Vietnamese letters only (no combining marks), enough for the data here.
 const FOLD: [(&str, char); 7] = [
     ("àáạảãâầấậẩẫăằắặẳẵ", 'a'),
     ("èéẹẻẽêềếệểễ", 'e'),
@@ -38,7 +37,10 @@ const FOLD: [(&str, char); 7] = [
     ("đ", 'd'),
 ];
 
-/// Lower case without Vietnamese marks; one char in, one char out so indexes stay aligned.
+fn is_mark(c: char) -> bool {
+    ('\u{300}'..='\u{36f}').contains(&c)
+}
+
 fn fold_char(c: char) -> char {
     let l = c.to_lowercase().next().unwrap_or(c);
     FOLD.iter()
@@ -46,19 +48,26 @@ fn fold_char(c: char) -> char {
         .map_or(l, |&(_, base)| base)
 }
 
-fn fold(s: &str) -> Vec<char> {
-    s.chars().map(fold_char).collect()
+/// Lower case, no Vietnamese marks (precomposed or combining), with the char index each kept char had in `s`.
+fn fold(s: &str) -> (Vec<char>, Vec<usize>) {
+    s.chars()
+        .enumerate()
+        .filter(|&(_, c)| !is_mark(c))
+        .map(|(i, c)| (fold_char(c), i))
+        .unzip()
 }
 
-/// Where `query` first occurs in `label`, ignoring case and marks: char range `(start, end)`.
+/// Where `query` first occurs in `label`, ignoring case and marks: char range `(start, end)` in `label`
+/// (the end takes in the combining marks after the last matched letter).
 pub fn match_span(label: &str, query: &str) -> Option<(usize, usize)> {
-    let (l, q) = (fold(label), fold(query));
+    let ((l, at), (q, _)) = (fold(label), fold(query));
     if q.is_empty() || q.len() > l.len() {
         return None;
     }
-    (0..=l.len() - q.len())
-        .find(|&i| l[i..i + q.len()] == q[..])
-        .map(|i| (i, i + q.len()))
+    let i = (0..=l.len() - q.len()).find(|&i| l[i..i + q.len()] == q[..])?;
+    let end = at[i + q.len() - 1] + 1;
+    let tail = label.chars().skip(end).take_while(|&c| is_mark(c)).count();
+    Some((at[i], end + tail))
 }
 
 /// `label` cut into (before, matched, after) around the match of `query`.
@@ -72,9 +81,9 @@ pub fn split_match(label: &str, query: &str) -> (String, String, String) {
 
 /// The first row whose label starts with `typed` (marks and case ignored).
 pub fn type_ahead(labels: &[&str], typed: &str) -> Option<usize> {
-    let q = fold(typed);
+    let q = fold(typed).0;
     (!q.is_empty())
-        .then(|| labels.iter().position(|l| fold(l).starts_with(&q)))
+        .then(|| labels.iter().position(|l| fold(l).0.starts_with(&q)))
         .flatten()
 }
 
@@ -94,18 +103,29 @@ pub enum Act {
     None,
 }
 
-/// The key table: ↑↓ stop at the ends, Home, End, Enter, Esc, Tab; a space picks unless a word is being typed.
-pub fn key_act(key: &Key, active: usize, n: usize, typing: bool) -> Act {
+/// The key table. `wrap`: ↑↓ go round at the ends (else stop). `tab_picks`: Tab chooses the row (search
+/// suggestions) instead of leaving. A space picks unless a word is being typed.
+pub fn key_act_with(
+    key: &Key,
+    active: usize,
+    n: usize,
+    typing: bool,
+    wrap: bool,
+    tab_picks: bool,
+) -> Act {
     if n == 0 {
         return Act::None;
     }
     match key {
+        Key::ArrowDown if wrap => Act::Move((active + 1) % n),
+        Key::ArrowUp if wrap => Act::Move((active + n - 1) % n),
         Key::ArrowDown => Act::Move((active + 1).min(n - 1)),
         Key::ArrowUp => Act::Move(active.saturating_sub(1)),
         Key::Home => Act::Move(0),
         Key::End => Act::Move(n - 1),
         Key::Enter => Act::Pick,
         Key::Escape => Act::Close,
+        Key::Tab if tab_picks => Act::Pick,
         Key::Tab => Act::Leave,
         Key::Character(s) => match s.chars().next() {
             Some(' ') if !typing => Act::Pick,
@@ -114,6 +134,11 @@ pub fn key_act(key: &Key, active: usize, n: usize, typing: bool) -> Act {
         },
         _ => Act::None,
     }
+}
+
+/// The default table: no wrap, Tab leaves.
+pub fn key_act(key: &Key, active: usize, n: usize, typing: bool) -> Act {
+    key_act_with(key, active, n, typing, false, false)
 }
 
 /// A label with the part that matches `mark` in bold.
@@ -129,6 +154,97 @@ fn Label(text: String, mark: String) -> Element {
     }
 }
 
+/// The list itself, without trigger, backdrop or focus handling: the caller owns the keys (`on_key`),
+/// the focus (`on_mounted`) and `active`. Positioned `absolute` under a `relative` parent. Hover moves
+/// `active`; a click calls `on_pick(row)`. `selected` none: no row is marked selected.
+#[component]
+pub fn ListPanel(
+    id: String,
+    options: Vec<Opt>,
+    active: Signal<usize>,
+    open: bool,
+    selected: Option<String>,
+    on_pick: EventHandler<usize>,
+    #[props(default)] label: String,
+    #[props(default)] mark: String,
+    #[props(default)] end: bool,
+    on_key: Option<EventHandler<KeyboardEvent>>,
+    on_mounted: Option<EventHandler<Rc<MountedData>>>,
+) -> Element {
+    let mut active = active;
+    let n = options.len();
+    let at = active().min(n.saturating_sub(1));
+    let opt_id = |i: usize| format!("{id}-opt-{i}");
+    // Keep the active row in view when the keys move it in a long list.
+    let eid = opt_id(at);
+    use_effect(use_reactive!(|open, eid| {
+        if open {
+            let _ = document::eval(&format!(
+                "document.getElementById('{eid}')?.scrollIntoView({{block:'nearest'}})"
+            ));
+        }
+    }));
+    let place = if end { "right-0" } else { "left-0" };
+    let cls = format!(
+        "absolute {place} top-full z-40 mt-2 max-h-64 min-w-full w-max max-w-[min(20rem,calc(100vw-1rem))] origin-top overflow-y-auto rounded-lg bg-[var(--surface)] p-1.5 shadow-lg ring-1 ring-[var(--border-c)] outline-none transition-[opacity,transform] duration-[400ms] {SPRING} motion-reduce:transition-none {}",
+        if open {
+            "opacity-100"
+        } else {
+            "pointer-events-none -translate-y-1.5 scale-y-90 opacity-0"
+        }
+    );
+    rsx! {
+        ul {
+            id: "{id}",
+            role: "listbox",
+            class: cls,
+            tabindex: "-1",
+            "aria-label": label,
+            "aria-hidden": (!open).to_string(),
+            "aria-activedescendant": if open && n > 0 { opt_id(at) } else { String::new() },
+            onmounted: move |e| {
+                if let Some(h) = on_mounted {
+                    h.call(e.data());
+                }
+            },
+            onkeydown: move |e| {
+                if let Some(h) = on_key {
+                    h.call(e);
+                }
+            },
+            // The bar slides to the active row, whether the mouse or the keys put it there.
+            li {
+                class: format!("pointer-events-none absolute inset-x-1.5 top-1.5 h-8 rounded-lg bg-[var(--hover-bg)] transition-transform duration-[350ms] {SPRING} motion-reduce:transition-none"),
+                style: "transform: translateY({at * ROW}px)",
+                "aria-hidden": "true",
+                role: "presentation",
+                "data-role": "listbox-bar",
+            }
+            for (i, o) in options.iter().enumerate() {
+                li {
+                    key: "{o.value}",
+                    id: opt_id(i),
+                    role: "option",
+                    "aria-selected": (selected.as_deref() == Some(o.value.as_str())).to_string(),
+                    class: format!(
+                        "relative flex h-8 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-lg px-2.5 text-sm transition-[opacity,transform] duration-[400ms] {SPRING} motion-reduce:transition-none {} {}",
+                        if selected.as_deref() == Some(o.value.as_str()) { "font-semibold text-[var(--accent-c)]" } else { "font-medium" },
+                        if open { "translate-y-0 opacity-100" } else { "-translate-y-1.5 opacity-0" }
+                    ),
+                    style: format!("transition-delay: {}ms", if open { i * STAGGER } else { 0 }),
+                    onmousemove: move |_| {
+                        if active() != i {
+                            active.set(i);
+                        }
+                    },
+                    onclick: move |_| on_pick.call(i),
+                    Label { text: o.label.clone(), mark: mark.clone() }
+                }
+            }
+        }
+    }
+}
+
 /// Single-select drop-down. `id` must be unique on the screen (it builds the ARIA ids). `end` right-aligns
 /// the list to the trigger (use it for triggers at the right edge); the list never grows past the window.
 /// `mark` is the text to show in bold inside the rows. `start_open` draws it open (first paint, tests).
@@ -137,7 +253,7 @@ pub fn Listbox(
     id: String,
     label: String,
     options: Vec<Opt>,
-    selected: String,
+    selected: Option<String>,
     on_select: EventHandler<String>,
     #[props(default)] data_role: String,
     #[props(default)] mark: String,
@@ -145,21 +261,19 @@ pub fn Listbox(
     #[props(default)] start_open: bool,
 ) -> Element {
     let n = options.len();
-    let sel = options
-        .iter()
-        .position(|o| o.value == selected)
-        .unwrap_or(0);
+    let sel = selected
+        .as_ref()
+        .and_then(|s| options.iter().position(|o| &o.value == s));
     let mut open = use_signal(|| start_open);
-    let mut active = use_signal(|| sel);
+    let mut active = use_signal(|| sel.unwrap_or(0));
     let mut typed = use_signal(|| (String::new(), Instant::now()));
     let mut list_el: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
     let mut btn_el: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
-    let (is_open, at) = (open(), active().min(n.saturating_sub(1)));
-    let current = options
-        .get(sel)
+    let is_open = open();
+    let current = sel
+        .and_then(|i| options.get(i))
         .map(|o| o.label.clone())
         .unwrap_or_default();
-    let opt_id = |i: usize| format!("{id}-opt-{i}");
 
     let focus = move |el: Signal<Option<Rc<MountedData>>>| {
         spawn(async move {
@@ -169,7 +283,7 @@ pub fn Listbox(
         });
     };
     let mut show = move || {
-        active.set(sel);
+        active.set(sel.unwrap_or(0));
         open.set(true);
         focus(list_el);
     };
@@ -180,16 +294,47 @@ pub fn Listbox(
     };
     let values: Vec<String> = options.iter().map(|o| o.value.clone()).collect();
     let labels: Vec<String> = options.iter().map(|o| o.label.clone()).collect();
-
-    let place = if end { "right-0" } else { "left-0" };
-    let list_cls = format!(
-        "absolute {place} top-full z-40 mt-2 min-w-full w-max max-w-[min(20rem,calc(100vw-1rem))] origin-top rounded-lg bg-[var(--surface)] p-1.5 shadow-lg ring-1 ring-[var(--border-c)] outline-none transition-[opacity,transform] duration-[400ms] {SPRING} motion-reduce:transition-none {}",
-        if is_open {
-            "opacity-100"
-        } else {
-            "pointer-events-none -translate-y-1.5 scale-y-90 opacity-0"
+    let on_key = move |e: KeyboardEvent| {
+        if e.modifiers()
+            .intersects(Modifiers::CONTROL | Modifiers::META)
+        {
+            return;
         }
-    );
+        let at = active().min(n.saturating_sub(1));
+        let typing = !typed().0.is_empty() && typed().1.elapsed() < TYPE_PAUSE;
+        match key_act(&e.key(), at, n, typing) {
+            Act::Move(i) => {
+                e.prevent_default();
+                active.set(i);
+            }
+            Act::Pick => {
+                e.prevent_default();
+                if let Some(v) = values.get(at) {
+                    choose(v.clone());
+                }
+            }
+            Act::Close => {
+                // Esc closes the list only: a form or window around it must not close too.
+                e.prevent_default();
+                e.stop_propagation();
+                open.set(false);
+                focus(btn_el);
+            }
+            Act::Leave => open.set(false),
+            Act::Char(c) => {
+                e.prevent_default();
+                let mut word = if typing { typed().0 } else { String::new() };
+                word.push(c);
+                let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+                if let Some(i) = type_ahead(&refs, &word) {
+                    active.set(i);
+                }
+                typed.set((word, Instant::now()));
+            }
+            Act::None => {}
+        }
+    };
+    let pick_values: Vec<String> = options.iter().map(|o| o.value.clone()).collect();
 
     rsx! {
         div { class: "relative inline-block",
@@ -229,80 +374,22 @@ pub fn Listbox(
                     path { d: "m6 9 6 6 6-6" }
                 }
             }
-            ul {
-                id: "{id}",
-                role: "listbox",
-                class: list_cls,
-                tabindex: "-1",
-                "aria-label": label.clone(),
-                "aria-hidden": (!is_open).to_string(),
-                "aria-activedescendant": if is_open && n > 0 { opt_id(at) } else { String::new() },
-                onmounted: move |e| list_el.set(Some(e.data())),
-                onkeydown: {
-                    move |e: KeyboardEvent| {
-                        if e.modifiers().intersects(Modifiers::CONTROL | Modifiers::META) {
-                            return;
-                        }
-                        let typing = !typed().0.is_empty() && typed().1.elapsed() < TYPE_PAUSE;
-                        match key_act(&e.key(), at, n, typing) {
-                            Act::Move(i) => {
-                                e.prevent_default();
-                                active.set(i);
-                            }
-                            Act::Pick => {
-                                e.prevent_default();
-                                if let Some(v) = values.get(at) {
-                                    choose(v.clone());
-                                }
-                            }
-                            Act::Close => {
-                                e.prevent_default();
-                                open.set(false);
-                                focus(btn_el);
-                            }
-                            Act::Leave => open.set(false),
-                            Act::Char(c) => {
-                                e.prevent_default();
-                                let mut word = if typing { typed().0 } else { String::new() };
-                                word.push(c);
-                                let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-                                if let Some(i) = type_ahead(&refs, &word) {
-                                    active.set(i);
-                                }
-                                typed.set((word, Instant::now()));
-                            }
-                            Act::None => {}
-                        }
+            ListPanel {
+                id: id.clone(),
+                options: options.clone(),
+                active,
+                open: is_open,
+                selected: selected.clone(),
+                label: label.clone(),
+                mark: mark.clone(),
+                end,
+                on_pick: move |i: usize| {
+                    if let Some(v) = pick_values.get(i) {
+                        choose(v.clone());
                     }
                 },
-                // The bar slides to the active row, whether the mouse or the keys put it there.
-                li {
-                    class: format!("pointer-events-none absolute inset-x-1.5 top-1.5 h-8 rounded-lg bg-[var(--hover-bg)] transition-transform duration-[350ms] {SPRING} motion-reduce:transition-none"),
-                    style: "transform: translateY({at * ROW}px)",
-                    "aria-hidden": "true",
-                    role: "presentation",
-                    "data-role": "listbox-bar",
-                }
-                for (i, o) in options.iter().enumerate() {
-                    li {
-                        key: "{o.value}",
-                        id: opt_id(i),
-                        role: "option",
-                        "aria-selected": (i == sel).to_string(),
-                        class: format!(
-                            "relative flex h-8 cursor-pointer items-center whitespace-nowrap rounded-lg px-2.5 text-sm transition-[opacity,transform] duration-[400ms] {SPRING} motion-reduce:transition-none {} {}",
-                            if i == sel { "font-semibold text-[var(--accent-c)]" } else { "font-medium" },
-                            if is_open { "translate-y-0 opacity-100" } else { "-translate-y-1.5 opacity-0" }
-                        ),
-                        style: format!("transition-delay: {}ms", if is_open { i * STAGGER } else { 0 }),
-                        onmouseenter: move |_| active.set(i),
-                        onclick: {
-                            let v = o.value.clone();
-                            move |_| choose(v.clone())
-                        },
-                        Label { text: o.label.clone(), mark: mark.clone() }
-                    }
-                }
+                on_key,
+                on_mounted: move |h| list_el.set(Some(h)),
             }
         }
     }
@@ -329,7 +416,7 @@ mod tests {
                     id: "vw",
                     label: "Chế độ xem",
                     options: opts(),
-                    selected,
+                    selected: (!selected.is_empty()).then_some(selected),
                     on_select: |_| {},
                     data_role: "orders-view",
                     mark,
@@ -368,6 +455,12 @@ mod tests {
             split_match("Tiến độ", "do"),
             ("Tiến ".into(), "độ".into(), String::new())
         );
+        // Decomposed text (letter + combining marks): same spans, the marks stay inside the match.
+        let nfd = "Tie\u{302}\u{301}n d\u{f4}\u{323}"; // "Tiến độ" typed with combining marks
+        assert_eq!(match_span(nfd, "tien"), Some((0, 6)));
+        assert_eq!(match_span("Ngu\u{31b}\u{31b}", "ngu"), Some((0, 5)));
+        assert_eq!(split_match(nfd, "tien").1, "Tie\u{302}\u{301}n");
+        assert_eq!(type_ahead(&[nfd], "tien d"), Some(0));
         assert_eq!(
             split_match("ALL", "zz"),
             ("ALL".into(), String::new(), String::new())
@@ -496,6 +589,29 @@ mod tests {
         // Right-aligned to the trigger, never wider than the window.
         assert!(h.contains("right-0") && h.contains("100vw"), "{h}");
         assert!(html("all", false, "", false).contains("left-0"));
+    }
+
+    /// BG-94: wrap and Tab-picks are switches; the default table is unchanged.
+    #[test]
+    fn bg_94_wrap_and_tab_picks_are_options() {
+        let w = |key: Key, at| key_act_with(&key, at, 3, false, true, true);
+        assert_eq!(w(Key::ArrowDown, 2), Act::Move(0));
+        assert_eq!(w(Key::ArrowUp, 0), Act::Move(2));
+        assert_eq!(w(Key::Tab, 1), Act::Pick);
+        assert_eq!(key_act(&Key::ArrowDown, 2, 3, false), Act::Move(2));
+        assert_eq!(key_act(&Key::Tab, 1, 3, false), Act::Leave);
+    }
+
+    /// BG-95: no selected value: no row is selected and the trigger shows no label; a long list scrolls.
+    #[test]
+    fn bg_95_no_selection_and_a_scrolling_list() {
+        let h = html("", true, "", false);
+        assert!(!h.contains("aria-selected=\"true\""), "{h}");
+        assert!(
+            h.contains("max-h-64") && h.contains("overflow-y-auto"),
+            "{h}"
+        );
+        assert!(!h.contains(">ALL</span>"), "{h}");
     }
 
     /// BG-93: the matched text is bold, also when it matches without marks.

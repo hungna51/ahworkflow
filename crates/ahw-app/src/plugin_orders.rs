@@ -218,7 +218,7 @@ pub fn OrdersBar(found: Found, run: EventHandler<Run>, disabled: bool) -> Elemen
                     id: "orders-view-list",
                     label: t("orders.view"),
                     options: vec![Opt { value: "all".to_owned(), label: "ALL".to_owned() }],
-                    selected: "all",
+                    selected: Some("all".to_owned()),
                     on_select: |_| {},
                     data_role: "orders-view",
                 }
