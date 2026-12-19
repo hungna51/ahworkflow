@@ -5,7 +5,8 @@
 use std::time::Duration;
 
 use ahw_core::plugin_tim::{
-    DEBOUNCE_MS, Hint, HintKind, People, Search, Side, Suggest, at_token, suggest_stdin,
+    DEBOUNCE_MS, Hint, HintKind, People, Search, Side, Suggest, TimInfo, TimNote, at_token,
+    suggest_stdin,
 };
 use dioxus::prelude::*;
 
@@ -20,10 +21,15 @@ const ICON_NOTE: &str = "M4 6h16M4 12h16M4 18h10";
 const CTRL_K: &str = "if (!window.__ahwSearchKey) { window.__ahwSearchKey = true; window.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { const el = document.getElementById('orders-search'); if (el) { e.preventDefault(); el.focus(); el.select(); } } }); }";
 
 /// The value of `value` kept back until it has not changed for [`DEBOUNCE_MS`].
-pub fn use_debounced<T: Clone + PartialEq + 'static>(value: T) -> Signal<T> {
-    let mut out = use_signal(|| value.clone());
+/// `src` is read inside the effect, so a key does not draw again the component that asks.
+pub fn use_debounced<T: Clone + PartialEq + 'static>(
+    src: impl Fn() -> T + Clone + 'static,
+) -> Signal<T> {
+    let init = src.clone();
+    let mut out = use_signal(move || init());
     let mut stamp = use_signal(|| 0u64);
-    use_effect(use_reactive!(|value| {
+    use_effect(move || {
+        let value = src();
         let n = stamp.peek().wrapping_add(1);
         stamp.set(n);
         spawn(async move {
@@ -32,7 +38,7 @@ pub fn use_debounced<T: Clone + PartialEq + 'static>(value: T) -> Signal<T> {
                 out.set(value);
             }
         });
-    }));
+    });
     out
 }
 
@@ -58,6 +64,20 @@ fn kind_label(k: HintKind) -> &'static str {
         HintKind::Checker => t("orders.hint_checker"),
         HintKind::Note => t("orders.hint_note"),
     }
+}
+
+/// The lines under the box about the search that ran: too many matches, the store being built, a
+/// temporary search that cannot find a person (the contract: `tim` of the answer).
+pub fn tim_lines(tim: Option<&TimInfo>, people: bool) -> Vec<String> {
+    let Some(tim) = tim else { return vec![] };
+    tim.notes(people)
+        .into_iter()
+        .map(|n| match n {
+            TimNote::Cut(total) => format!("Có {total} {}", t("orders.tim_cut")),
+            TimNote::Indexing => t("orders.indexing_people").to_owned(),
+            TimNote::TempPeople => t("orders.tim_temp").to_owned(),
+        })
+        .collect()
 }
 
 /// The rows of the hint list: the value, and at the right the field and how many orders have it.
@@ -103,7 +123,7 @@ pub fn people_rows(p: &People) -> Vec<Opt> {
 #[component]
 pub fn SearchBox(source: String, side: Option<SideRun>, search: Signal<Search>) -> Element {
     let mut search = search;
-    let typed = use_debounced(search.read().text.clone());
+    let typed = use_debounced(move || search.read().text.clone());
     let mut focused = use_signal(|| false);
     let mut focus_at = use_signal(|| 0u64);
     let mut dismissed = use_signal(|| false);
@@ -243,6 +263,10 @@ pub fn SearchBox(source: String, side: Option<SideRun>, search: Signal<Search>) 
                             if search.write().backspace() {
                                 e.prevent_default();
                             }
+                            return;
+                        }
+                        // Home and End stay with the input (the caret); only these keys are the list's.
+                        if !matches!(e.key(), Key::ArrowUp | Key::ArrowDown | Key::Enter | Key::Escape | Key::Tab) {
                             return;
                         }
                         match key_act_with(&e.key(), at_row, n, true, true, true) {
@@ -420,5 +444,43 @@ mod tests {
     fn bg_136_ctrl_k_and_the_pause() {
         assert!(CTRL_K.contains("'orders-search'") && CTRL_K.contains("=== 'k'"));
         assert_eq!(DEBOUNCE_MS, 150);
+    }
+
+    /// BG-146: what the plugin said about the search is shown under the box: too many matches, the store
+    /// being built, a temporary search with a person chip; nothing without `tim`.
+    #[test]
+    fn bg_146_tim_lines() {
+        let tim = TimInfo {
+            total: 640,
+            cut: true,
+            temp: true,
+            loading: true,
+        };
+        let lines = tim_lines(Some(&tim), true);
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].starts_with("Có 640 đơn khớp, chỉ hiện 500"));
+        assert_eq!(lines[1], "Đang lập chỉ mục: chưa tìm được theo tên người");
+        assert!(lines[2].contains("chip người"));
+        assert_eq!(tim_lines(Some(&tim), false).len(), 2);
+        assert!(tim_lines(None, true).is_empty());
+        assert!(tim_lines(Some(&TimInfo::default()), true).is_empty());
+    }
+
+    /// BG-147: the hint list is taller and wider than a menu (the sample: rows of 40 px).
+    #[test]
+    fn bg_147_tall_list() {
+        #[allow(non_snake_case)]
+        fn Open() -> Element {
+            let active = use_signal(|| 0usize);
+            rsx! {
+                ListPanel { id: "x", options: hint_rows(&hints(2)), active, open: true, selected: None, enter: true, on_pick: |_| {} }
+            }
+        }
+        let mut dom = VirtualDom::new(Open);
+        dom.rebuild_in_place();
+        let s = dioxus_ssr::render(&dom);
+        assert!(s.contains("h-10") && !s.contains("h-8"));
+        assert!(s.contains("min-w-[min(26rem"));
+        assert!(s.contains("translateY(0px)"));
     }
 }

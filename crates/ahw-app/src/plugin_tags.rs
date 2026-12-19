@@ -45,7 +45,14 @@ pub fn count_text(tags: &Tags, fresh: bool, name: &str) -> String {
 enum Dialog {
     Create(Query),
     Edit(String),
+    /// Deleting a tag the user made: it cannot be got back.
+    Delete(String),
+    /// "Khôi phục tag mặc định" also takes back the names and colours the user changed.
+    Restore,
 }
+
+/// Tab moves the focus round the buttons and the box of the dialog, not out of it.
+const TRAP: &str = "(()=>{const d=document.querySelector('[data-role=orders-tag-dialog]');if(!d)return;const f=[...d.querySelectorAll('input,button:not([disabled])')];const i=f.indexOf(document.activeElement);const n=f[(i+(__SHIFT__?-1:1)+f.length)%f.length];if(n)n.focus();})()";
 
 /// The box that asks for a name and one of the colours of the palette.
 #[component]
@@ -54,20 +61,39 @@ fn TagDialog(
     initial: String,
     color: String,
     palette: Vec<Rgb>,
+    /// With a message the box only asks to confirm (no name, no colours).
+    #[props(default)]
+    message: String,
+    /// Why the plugin refused; the box stays with what was typed.
+    #[props(default)]
+    error: String,
     on_save: EventHandler<(String, String)>,
     on_cancel: EventHandler<()>,
 ) -> Element {
     let mut name = use_signal(|| initial.clone());
     let mut picked = use_signal(|| color.clone());
-    let ok = !name().trim().is_empty() && name().trim().chars().count() <= 40;
+    // A click closes the box only when it began on the backdrop too (a drag out of the box does not).
+    let mut bg_down = use_signal(|| false);
+    let confirm = !message.is_empty();
+    let ok = confirm || (!name().trim().is_empty() && name().trim().chars().count() <= 40);
     rsx! {
         div {
             class: "fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4",
-            onclick: move |_| on_cancel.call(()),
+            onmousedown: move |_| bg_down.set(true),
+            onclick: move |_| {
+                if bg_down() {
+                    on_cancel.call(());
+                }
+                bg_down.set(false);
+            },
             onkeydown: move |e: KeyboardEvent| {
                 if e.key() == Key::Escape {
                     e.stop_propagation();
                     on_cancel.call(());
+                } else if e.key() == Key::Tab {
+                    e.prevent_default();
+                    let shift = e.modifiers().contains(Modifiers::SHIFT);
+                    let _ = document::eval(&TRAP.replace("__SHIFT__", &shift.to_string()));
                 }
             },
             form {
@@ -76,6 +102,7 @@ fn TagDialog(
                 "aria-modal": "true",
                 "aria-label": title.clone(),
                 "data-role": "orders-tag-dialog",
+                onmousedown: move |e| e.stop_propagation(),
                 onclick: move |e| e.stop_propagation(),
                 onsubmit: move |e| {
                     e.prevent_default();
@@ -84,6 +111,13 @@ fn TagDialog(
                     }
                 },
                 h3 { class: "text-base font-semibold", {title.clone()} }
+                if confirm {
+                    p { class: "text-sm", "data-role": "orders-tag-confirm", {message.clone()} }
+                }
+                if !error.is_empty() {
+                    p { class: "text-sm text-[var(--err)]", role: "alert", "data-role": "orders-tag-error", {error.clone()} }
+                }
+                if !confirm {
                 input {
                     r#type: "text",
                     class: "h-9 rounded-lg border border-[var(--border-c)] bg-[var(--bg)] px-2 text-sm outline-none focus:border-[var(--accent-c)]",
@@ -114,6 +148,7 @@ fn TagDialog(
                         }
                     }
                 }
+                }
                 div { class: "flex justify-end gap-2",
                     button {
                         r#type: "button",
@@ -127,7 +162,7 @@ fn TagDialog(
                         class: "h-8 rounded-lg bg-[var(--accent-c)] px-3 text-sm font-semibold text-[var(--accent-fg)] disabled:opacity-50",
                         disabled: !ok,
                         "data-role": "orders-tag-save",
-                        {t("orders.save")}
+                        {if confirm { t("orders.tag_confirm") } else { t("orders.save") }}
                     }
                 }
             }
@@ -166,6 +201,9 @@ pub fn TagRow(
     applied: Query,
     side: Option<SideRun>,
     disabled: bool,
+    /// Goes up when orders were saved: the counts are asked again.
+    #[props(default)]
+    recount: u32,
     on_pick: EventHandler<(Query, Vec<String>)>,
     /// The tags to start with, and counted (tests).
     preset: Option<Tags>,
@@ -182,9 +220,15 @@ pub fn TagRow(
     let trigger: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
     let mut drag: Signal<Option<String>> = use_signal(|| None);
     let mut press = use_signal(|| 0u32);
+    // A long press opened the menu: the click that follows the lifted finger is not a choice of the tag.
+    let mut swallow = use_signal(|| false);
+    // A change of order is on its way to the plugin: another one waits for it.
+    let mut pending = use_signal(|| false);
+    let mut live = use_signal(String::new);
+    let mut add_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
     let has_preset = preset.is_some();
-    use_effect(use_reactive!(|source, view, side| {
-        let _ = bump();
+    use_effect(use_reactive!(|source, view, side, recount| {
+        let _ = (bump(), recount);
         let k = req.peek().wrapping_add(1);
         req.set(k);
         let Some(side) = side else { return };
@@ -210,11 +254,16 @@ pub fn TagRow(
     // are asked again.
     let op = use_callback({
         let (side, source) = (side.clone(), source.clone());
-        move |op: TagOp| {
-            let Some(side) = side.clone() else { return };
+        move |(op, done): (TagOp, Option<Callback<bool>>)| {
+            let Some(side) = side.clone() else {
+                if let Some(d) = done {
+                    d.call(false);
+                }
+                return;
+            };
             let source = source.clone();
             spawn(async move {
-                match side.call("tag", op.stdin(&source)).await {
+                let ok = match side.call("tag", op.stdin(&source)).await {
                     Ok(Side::Tags(mut t)) => {
                         note.set(t.message.clone());
                         if t.counts.is_empty() {
@@ -223,13 +272,63 @@ pub fn TagRow(
                         tags.set(t);
                         let n = bump.peek().wrapping_add(1);
                         bump.set(n);
+                        true
                     }
-                    Ok(_) => {}
-                    Err(e) => note.set(refusal(&e)),
+                    Ok(_) => false,
+                    Err(e) => {
+                        note.set(refusal(&e));
+                        false
+                    }
+                };
+                if let Some(d) = done {
+                    d.call(ok);
                 }
             });
         }
     });
+    // A tag moved: shown in its place at once, then told to the plugin; the focus follows the tag.
+    let reorder_to = use_callback(move |(moved, order): (String, Vec<String>)| {
+        let cur: Vec<String> = tags.peek().tags.iter().map(|t| t.name.clone()).collect();
+        if pending() || order == cur {
+            return;
+        }
+        pending.set(true);
+        let place = order.iter().position(|n| *n == moved).map_or(0, |i| i + 1);
+        live.set(format!("{} {moved} {place}", t("orders.tag_moved")));
+        tags.write().tags.sort_by_key(|t| {
+            order
+                .iter()
+                .position(|n| *n == t.name)
+                .unwrap_or(usize::MAX)
+        });
+        let done = Callback::new(move |_ok: bool| {
+            pending.set(false);
+            let moved = moved.clone();
+            spawn(async move {
+                let found = mounts.peek().get(&moved).cloned();
+                if let Some(e) = found {
+                    let _ = e.set_focus(true).await;
+                }
+            });
+        });
+        op.call((TagOp::Order(order), Some(done)));
+    });
+    let mut dialog_error = use_signal(String::new);
+    // Closing gives the focus back to what opened the box: the tag, or the "+".
+    let close_dialog = move || {
+        let (mut dialog, mut dialog_error) = (dialog, dialog_error);
+        let target = match dialog.peek().clone() {
+            Some(Dialog::Edit(n) | Dialog::Delete(n)) => mounts.peek().get(&n).cloned(),
+            _ => add_btn.peek().clone(),
+        };
+        dialog.set(None);
+        dialog_error.set(String::new());
+        spawn(async move {
+            if let Some(e) = target {
+                let _ = e.set_focus(true).await;
+            }
+        });
+    };
     let shown = tags.read().clone();
     let counted = fresh();
     let sel = shown.selected(&applied);
@@ -252,7 +351,8 @@ pub fn TagRow(
             for tag in shown.tags.iter() {
                 {
                     let name = tag.name.clone();
-                    let on = if name == ALL_TAG { sel.is_empty() } else { sel.contains(&name) };
+                    // "Tất cả" is lit only when nothing at all is filtered.
+                    let on = if name == ALL_TAG { sel.is_empty() && applied.filters_on() == 0 } else { sel.contains(&name) };
                     let is_all = name == ALL_TAG;
                     rsx! {
                         div { key: "{name}", class: "relative",
@@ -276,6 +376,10 @@ pub fn TagRow(
                                 onclick: {
                                     let (name, sel, applied) = (name.clone(), sel.clone(), applied.clone());
                                     move |_| {
+                                        if swallow() {
+                                            swallow.set(false);
+                                            return;
+                                        }
                                         note.set(String::new());
                                         let t = tags.read();
                                         let new = t.toggle(&sel, &name);
@@ -302,14 +406,18 @@ pub fn TagRow(
                                         }
                                         // Alt + an arrow moves the tag, for the ones that do not drag.
                                         let at = names.iter().position(|n| *n == name).unwrap_or(0);
+                                        let arrow = matches!(e.key(), Key::ArrowLeft | Key::ArrowRight);
+                                        if !(e.modifiers().contains(Modifiers::ALT) && arrow) {
+                                            return;
+                                        }
+                                        e.prevent_default();
                                         let onto = match e.key() {
-                                            Key::ArrowLeft if at > 0 => Some(names[at - 1].clone()),
-                                            Key::ArrowRight => Some(names.get(at + 2).cloned().unwrap_or_default()),
+                                            Key::ArrowLeft if at > 0 => names.get(at - 1),
+                                            Key::ArrowRight => names.get(at + 1),
                                             _ => None,
                                         };
-                                        if let (true, false, Some(onto)) = (e.modifiers().contains(Modifiers::ALT), is_all, onto) {
-                                            e.prevent_default();
-                                            op.call(TagOp::Order(reorder(&names, &name, &onto)));
+                                        if let (false, Some(onto)) = (is_all, onto) {
+                                            reorder_to.call((name.clone(), reorder(&names, &name, onto)));
                                         }
                                     }
                                 },
@@ -324,9 +432,7 @@ pub fn TagRow(
                                         e.prevent_default();
                                         if let Some(moved) = drag.take() {
                                             let order = reorder(&names, &moved, &name);
-                                            if order != names {
-                                                op.call(TagOp::Order(order));
-                                            }
+                                            reorder_to.call((moved, order));
                                         }
                                     }
                                 },
@@ -340,6 +446,7 @@ pub fn TagRow(
                                         spawn(async move {
                                             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                                             if *press.peek() == k {
+                                                swallow.set(true);
                                                 open_menu(name, None);
                                             }
                                         });
@@ -358,6 +465,7 @@ pub fn TagRow(
                                     class: "rounded-lg px-1.5 text-xs font-semibold",
                                     style: "background:color-mix(in srgb,var(--tag) 28%,transparent)",
                                     "data-role": "orders-tag-count",
+                                    title: if counted && !shown.counts.get(&name).is_some_and(Option::is_some) { shown.notes.join(" ") },
                                     {count_text(&shown, counted, &name)}
                                 }
                             }
@@ -373,10 +481,15 @@ pub fn TagRow(
                                         selected: None,
                                         open: menu_open,
                                         trigger,
-                                        on_pick: move |v: String| match v.as_str() {
-                                            RENAME => dialog.set(Some(Dialog::Edit(who.clone()))),
-                                            HIDE => op.call(TagOp::Hide { name: who.clone() }),
-                                            _ => op.call(TagOp::Restore),
+                                        on_pick: {
+                                            let built_in = shown.get(&who).is_none_or(|t| t.built_in);
+                                            move |v: String| match v.as_str() {
+                                                RENAME => dialog.set(Some(Dialog::Edit(who.clone()))),
+                                                // A hidden built-in tag comes back with "Khôi phục"; one the user made does not.
+                                                HIDE if built_in => op.call((TagOp::Hide { name: who.clone() }, None)),
+                                                HIDE => dialog.set(Some(Dialog::Delete(who.clone()))),
+                                                _ => dialog.set(Some(Dialog::Restore)),
+                                            }
                                         },
                                     }
                                 }
@@ -392,6 +505,7 @@ pub fn TagRow(
                 "aria-label": t("orders.tag_add"),
                 "data-role": "orders-tag-add",
                 disabled,
+                onmounted: move |e| add_btn.set(Some(e.data())),
                 onclick: {
                     let applied = applied.clone();
                     move |_| match tags.read().createable(&applied) {
@@ -405,43 +519,66 @@ pub fn TagRow(
                 },
                 "+"
             }
-            if !note().is_empty() {
+            // What the plugin said (a refusal, a tag file it could not read).
+            if !note().is_empty() || !shown.notes.is_empty() {
                 p {
                     class: "basis-full text-xs text-[var(--text-muted)]",
                     role: "status",
                     "data-role": "orders-tag-note",
-                    {note()}
+                    {if note().is_empty() { shown.notes.join(" ") } else { note() }}
                 }
             }
+            span { class: "sr-only", role: "status", "aria-live": "polite", "data-role": "orders-tag-live", {live()} }
         }
         if let Some(d) = dialog() {
             TagDialog {
                 title: match &d {
                     Dialog::Create(_) => t("orders.tag_new_title"),
                     Dialog::Edit(_) => t("orders.tag_edit_title"),
+                    Dialog::Delete(_) => t("orders.tag_delete"),
+                    Dialog::Restore => t("orders.tag_restore"),
                 }
                 .to_owned(),
+                message: match &d {
+                    Dialog::Delete(n) => format!("{} «{n}»? {}", t("orders.tag_delete_ask"), t("orders.tag_delete_warn")),
+                    Dialog::Restore => t("orders.tag_restore_ask").to_owned(),
+                    _ => String::new(),
+                },
+                error: if dialog_error().is_empty() { String::new() } else { dialog_error() },
                 initial: match &d {
-                    Dialog::Create(_) => String::new(),
                     Dialog::Edit(n) => n.clone(),
+                    _ => String::new(),
                 },
                 color: match &d {
                     Dialog::Create(_) => shown.palette.first().copied().map(hex).unwrap_or_default(),
                     Dialog::Edit(n) => shown.get(n).and_then(|t| t.color).map(hex).unwrap_or_default(),
+                    _ => String::new(),
                 },
                 palette: shown.palette.clone(),
-                on_cancel: move |()| dialog.set(None),
+                on_cancel: move |()| close_dialog(),
                 on_save: move |(name, color): (String, String)| {
+                    // The box closes when the plugin took it; a refusal (a name in use) leaves it open with the text.
+                    let done = Callback::new(move |ok: bool| {
+                        if ok {
+                            close_dialog();
+                        } else {
+                            dialog_error.set(note());
+                        }
+                    });
                     match dialog() {
-                        Some(Dialog::Create(filter)) => op.call(TagOp::Create { name, color, filter }),
-                        Some(Dialog::Edit(old)) => op.call(TagOp::Edit {
-                            new_name: (name != old).then_some(name),
-                            name: old,
-                            color: Some(color),
-                        }),
+                        Some(Dialog::Create(filter)) => op.call((TagOp::Create { name, color, filter }, Some(done))),
+                        Some(Dialog::Edit(old)) => op.call((
+                            TagOp::Edit {
+                                new_name: (name != old).then_some(name),
+                                name: old,
+                                color: Some(color),
+                            },
+                            Some(done),
+                        )),
+                        Some(Dialog::Delete(name)) => op.call((TagOp::Hide { name }, Some(done))),
+                        Some(Dialog::Restore) => op.call((TagOp::Restore, Some(done))),
                         None => {}
                     }
-                    dialog.set(None);
                 },
             }
         }
@@ -689,5 +826,57 @@ mod tests {
         let s = render("Việc A");
         let save = s.find("data-role=\"orders-tag-save\"").unwrap();
         assert!(!s[s[..save].rfind("<button").unwrap()..save].contains("disabled="));
+    }
+
+    /// BG-148: a box that only confirms: the message and no name or colours; the button says so.
+    #[test]
+    fn bg_148_confirm_dialog() {
+        #[allow(non_snake_case)]
+        fn Dlg() -> Element {
+            rsx! {
+                TagDialog {
+                    title: "Xóa tag".to_owned(),
+                    initial: String::new(),
+                    color: String::new(),
+                    palette: sample().palette,
+                    message: "Xóa tag «A»? Không khôi phục lại được.".to_owned(),
+                    error: "Tên đã có".to_owned(),
+                    on_save: |_| {},
+                    on_cancel: |()| {},
+                }
+            }
+        }
+        let mut dom = VirtualDom::new(Dlg);
+        dom.rebuild_in_place();
+        let s = dioxus_ssr::render(&dom);
+        assert!(
+            s.contains("data-role=\"orders-tag-confirm\"")
+                && s.contains("Không khôi phục lại được.")
+        );
+        assert!(!s.contains("orders-tag-name") && !s.contains("radiogroup"));
+        assert!(s.contains("Đồng ý") && s.contains("data-role=\"orders-tag-error\""));
+        let save = s.find("data-role=\"orders-tag-save\"").unwrap();
+        assert!(
+            !s[s[..save].rfind("<button").unwrap()..save].contains("disabled="),
+            "confirm is not off"
+        );
+    }
+
+    /// BG-149: "Tất cả" is lit only when nothing is filtered; a filter no tag spells keeps it off; the notes
+    /// of the plugin show under the row.
+    #[test]
+    fn bg_149_all_lit_and_notes() {
+        let lit = |s: &str| {
+            let at = s.find("data-tag=\"Tất cả\"").unwrap();
+            s[s[..at].rfind("<button").unwrap()..at].contains("aria-pressed=\"true\"")
+        };
+        assert!(lit(&html(Query::default(), Some(sample()), false)));
+        let other = Query::default().toggle_value("TT", "Zzz");
+        assert!(!lit(&html(other, Some(sample()), false)));
+        let mut t = sample();
+        t.notes = vec!["tag.json hỏng".into()];
+        let s = html(Query::default(), Some(t), false);
+        assert!(s.contains("data-role=\"orders-tag-note\"") && s.contains("tag.json hỏng"));
+        assert!(s.contains("data-role=\"orders-tag-live\"") && s.contains("aria-live=\"polite\""));
     }
 }

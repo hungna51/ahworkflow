@@ -338,6 +338,9 @@ pub fn OrdersScreen(
     rev: u32,
     /// Where the search hints and the tags come from; without it the box and the row stay quiet.
     side: Option<SideRun>,
+    /// Goes up when orders were changed (a save), so the tag counts are asked again.
+    #[props(default)]
+    recount: u32,
 ) -> Element {
     let mut filters_open = use_signal(|| false);
     let mut group_open = use_signal(|| false);
@@ -375,11 +378,15 @@ pub fn OrdersScreen(
     // A query with the view as it is: the plugin runs it from the first page.
     // What was typed in the search box, kept back 150 ms; every run carries it.
     let search: Signal<Search> = use_signal(Default::default);
-    let settled = use_debounced(search());
+    let settled = use_debounced(move || search());
     let mut sent: Signal<Search> = use_signal(Default::default);
     let go = use_callback({
         let o = o.clone();
         move |(view, over, tag): (Option<String>, Option<Query>, Vec<String>)| {
+            // A run while the plugin works is dropped by the panel; `sent` must not say it went out.
+            if disabled {
+                return;
+            }
             let view = view.unwrap_or_else(|| o.view.clone());
             let extra = Extra {
                 tag,
@@ -599,7 +606,16 @@ pub fn OrdersScreen(
             applied: orders.applied.clone(),
             side: side.clone(),
             disabled,
+            recount,
             on_pick: move |(q, tag): (Query, Vec<String>)| go.call((None, Some(q), tag)),
+        }
+        for line in crate::plugin_search::tim_lines(orders.tim.as_ref(), !settled.peek().people.is_empty()) {
+            p {
+                class: "shrink-0 break-words text-xs text-[var(--text-muted)]",
+                role: "status",
+                "data-role": "orders-tim-note",
+                "{line}"
+            }
         }
         for note in orders.notes.iter() {
             p {
@@ -937,5 +953,28 @@ pub(crate) mod tests {
         dom.rebuild_in_place();
         let s = dioxus_ssr::render(&dom);
         assert!(s.contains("Chế độ xem không còn.") && s.contains("Không có gì để hiện."));
+    }
+
+    /// BG-150: the lines about the search of the last run are on the screen.
+    #[test]
+    fn bg_150_tim_notes_on_screen() {
+        let (mut o, more) = sample(Query::default());
+        o.tim = Some(ahw_core::plugin_tim::TimInfo {
+            total: 900,
+            cut: true,
+            ..Default::default()
+        });
+        let mut dom = VirtualDom::new_with_props(
+            Root,
+            P {
+                o,
+                more,
+                busy: false,
+            },
+        );
+        dom.rebuild_in_place();
+        let s = dioxus_ssr::render(&dom);
+        assert!(s.contains("data-role=\"orders-tim-note\"") && s.contains("Có 900 đơn khớp"));
+        assert!(!html(Query::default(), false).contains("orders-tim-note"));
     }
 }
