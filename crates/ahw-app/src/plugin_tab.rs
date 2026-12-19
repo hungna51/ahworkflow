@@ -483,6 +483,25 @@ async fn execute(
         .finish(at, done.unwrap_or_else(|e| Err(e.to_string())));
 }
 
+/// The source and the code (first cell) of the Orders row `id`.
+fn order_row(panel: &Panel, id: &str) -> Option<(String, String)> {
+    let State::Ready(TabView {
+        body: TabBody::Orders(o),
+        ..
+    }) = &panel.state
+    else {
+        return None;
+    };
+    let at = panel.more.row_ids.iter().position(|r| r == id)?;
+    let code = o
+        .rows
+        .get(at)
+        .and_then(|r| r.first())
+        .cloned()
+        .unwrap_or_default();
+    Some((o.source.clone(), code))
+}
+
 /// The last screen of each tab, by "plugin/tab", so coming back to a tab shows it at once while
 /// its command runs again (the screen is replaced when the run ends).
 static SHOWN: std::sync::Mutex<Vec<(String, TabView, More)>> = std::sync::Mutex::new(Vec::new());
@@ -507,6 +526,9 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
     let manager = try_use_context::<Arc<PluginManager>>();
     let files = try_use_context::<crate::files_dock::FilesOpen>();
     let key = format!("{plugin}/{}", command.join(" "));
+    // What a click on a row of the Orders tab needs to open that order's window (G16 item 16).
+    let (tab_dir, tab_cmd) = (dir.clone(), command.clone());
+    let settings = try_use_context::<Arc<ahw_core::settings::SettingsStore>>();
     let mut panel = use_signal(|| {
         let mut p = Panel::new(dir, command);
         if let Some((view, more)) = remembered(&key) {
@@ -560,7 +582,29 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                 },
                 on_run: {
                     let (m, p) = (manager.clone(), plugin.clone());
+                    let (tab_cmd, tab_dir, settings) = (tab_cmd.clone(), tab_dir.clone(), settings.clone());
                     move |click: Run| {
+                        // A row of the Orders tab opens its own window; the table stays usable (G16 item 16.1).
+                        if let (Target::Row(id), true, Some(settings)) =
+                            (&click.target, plugin_bang::is_orders_command(&tab_cmd), settings.clone())
+                        {
+                            let found = order_row(&panel.read(), id);
+                            let Some((source, code)) = found else { return };
+                            let open = crate::order_window::OrderOpen {
+                                plugin: p.clone(),
+                                dir: tab_dir.clone(),
+                                tab: tab_cmd.clone(),
+                                source,
+                                id: id.clone(),
+                                code,
+                                manager: m.clone(),
+                                settings,
+                            };
+                            if let Err(e) = crate::order_window::open(open) {
+                                panel.write().notice = Some(e);
+                            }
+                            return;
+                        }
                         let opens = matches!(click.target, Target::Open { .. });
                         let job = panel.write().start(click);
                         if let Some(job) = job {
