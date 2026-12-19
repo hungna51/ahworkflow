@@ -156,7 +156,7 @@ fn remember(store: &SettingsStore, change: impl FnOnce(&mut Settings)) {
 const DISABLE_OS_MENU: bool = true;
 
 fn desktop_config() -> Config {
-    let cfg = Config::new().with_window(window::main_window());
+    let cfg = window::with_dev_profile(Config::new().with_window(window::main_window()));
     if DISABLE_OS_MENU {
         cfg.with_menu(None)
     } else {
