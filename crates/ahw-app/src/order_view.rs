@@ -37,6 +37,8 @@ pub enum Act {
     Filter(String),
     /// The day the calendar has its cursor on; `slide` says which way the month moved.
     Cursor(NaiveDate, i8),
+    /// The row of the open list the selection bar is on (↑↓ or the mouse).
+    Active(usize),
     Save,
     Close,
     Keep,
@@ -132,7 +134,22 @@ struct Cx<'a> {
     filter: &'a str,
     cursor: Option<NaiveDate>,
     slide: i8,
+    /// The row the selection bar is on in an open list.
+    active: usize,
     on_act: EventHandler<Act>,
+}
+
+/// The bar that slides to the active row with the spring of the lists (A2), one row (32 px) per step.
+fn bar(active: usize) -> Element {
+    rsx! {
+        li {
+            class: format!("{SPRING} pointer-events-none absolute inset-x-0 top-0 h-8 rounded-lg bg-[var(--hover-bg)] transition-transform duration-[350ms] motion-reduce:transition-none"),
+            style: format!("transform:translateY({}px)", active * 32),
+            "aria-hidden": "true",
+            role: "presentation",
+            "data-role": "order-bar",
+        }
+    }
 }
 
 fn fmt_day(d: NaiveDate, f: DateFormat) -> String {
@@ -148,8 +165,10 @@ fn search(
     name: &str,
     enter: Vec<Act>,
     back: Option<Act>,
+    n: usize,
 ) -> Element {
     let on = cx.on_act;
+    let active = cx.active;
     let label = t(placeholder);
     rsx! {
         input {
@@ -169,6 +188,14 @@ fn search(
                         for a in enter.clone() {
                             on.call(a);
                         }
+                    }
+                    Key::ArrowDown if n > 0 => {
+                        e.prevent_default();
+                        on.call(Act::Active((active + 1).min(n - 1)));
+                    }
+                    Key::ArrowUp if n > 0 => {
+                        e.prevent_default();
+                        on.call(Act::Active(active.saturating_sub(1)));
                     }
                     Key::Backspace if empty => {
                         if let Some(a) = back.clone() {
@@ -209,14 +236,19 @@ fn choice_cell(cx: &Cx, f: &Field, locked: bool, dirty: bool) -> Element {
         _ => String::new(),
     };
     let shown: Vec<&FormChoice> = f.choices.iter().filter(|c| fits(c, cx.filter)).collect();
-    let first: Vec<Act> = (shown.first().into_iter())
-        .flat_map(|c| {
-            [
-                Act::Set(name.clone(), FieldValue::Text(c.value.clone())),
-                Act::Open(None),
-            ]
-        })
-        .collect();
+    // Row 0 is "Để trống", then the labels; Enter takes the row the bar is on.
+    let at = cx.active.min(shown.len());
+    let first: Vec<Act> = vec![
+        Act::Set(
+            name.clone(),
+            match at.checked_sub(1) {
+                Some(i) => FieldValue::Text(shown[i].value.clone()),
+                None => FieldValue::Empty,
+            },
+        ),
+        Act::Open(None),
+    ];
+    let n_rows = shown.len() + 1;
     let pick = move |v: String| {
         let value = if v.is_empty() {
             FieldValue::Empty
@@ -246,20 +278,21 @@ fn choice_cell(cx: &Cx, f: &Field, locked: bool, dirty: bool) -> Element {
         }
         if is_open {
             Pop { on_act: on,
-                {search(cx, "order.filter", &f.label, first, None)}
-                ul { role: "listbox", class: "flex max-h-64 flex-col gap-0.5 overflow-y-auto",
-                    li { role: "option", "aria-selected": cur.is_empty().to_string(),
+                {search(cx, "order.filter", &f.label, first, None, n_rows)}
+                ul { role: "listbox", class: "relative flex max-h-64 flex-col overflow-y-auto",
+                    {bar(at)}
+                    li { role: "option", class: "relative", "aria-selected": cur.is_empty().to_string(), onmousemove: move |_| on.call(Act::Active(0)),
                         button {
-                            class: "flex w-full items-center rounded-lg px-2 py-1.5 text-left text-sm text-[var(--text-muted)] hover:bg-[var(--hover-bg)]",
+                            class: "flex h-8 w-full items-center rounded-lg px-2 text-left text-sm text-[var(--text-muted)]",
                             r#type: "button",
                             onclick: { let pick = pick.clone(); move |_| pick(String::new()) },
                             {t("order.blank")}
                         }
                     }
-                    for c in shown {
-                        li { key: "{c.value}", role: "option", "aria-selected": (c.value == cur).to_string(),
+                    for (i, c) in shown.into_iter().enumerate() {
+                        li { key: "{c.value}", role: "option", class: "relative", "aria-selected": (c.value == cur).to_string(), onmousemove: move |_| on.call(Act::Active(i + 1)),
                             button {
-                                class: "flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-[var(--hover-bg)]",
+                                class: "flex h-8 w-full items-center justify-between gap-3 rounded-lg px-2 text-left",
                                 r#type: "button",
                                 onclick: { let (pick, v) = (pick.clone(), c.value.clone()); move |_| pick(v.clone()) },
                                 {choice_pill(f, &c.value)}
@@ -313,7 +346,7 @@ fn multi_cell(cx: &Cx, f: &Field, locked: bool, dirty: bool) -> Element {
         }
         if is_open {
             Pop { on_act: on,
-                {search(cx, "order.filter", &f.label, Vec::new(), last)}
+                {search(cx, "order.filter", &f.label, Vec::new(), last, 0)}
                 // The label grid: a label not chosen has a dashed edge, a chosen one its colour, no tick.
                 div { class: "flex max-h-64 flex-wrap gap-2 overflow-y-auto p-1", role: "listbox", "aria-multiselectable": "true",
                     for c in shown {
@@ -366,7 +399,9 @@ fn person_cell(cx: &Cx, f: &Field, locked: bool, dirty: bool) -> Element {
             }
         }
     };
-    let first: Vec<Act> = match shown.first() {
+    let at = cx.active.min(shown.len().saturating_sub(1));
+    let n_rows = shown.len();
+    let first: Vec<Act> = match shown.get(at) {
         Some(c) if several => vec![Act::Toggle(name.clone(), c.value.clone())],
         Some(c) => vec![
             Act::Set(name.clone(), FieldValue::Many(vec![c.value.clone()])),
@@ -413,18 +448,19 @@ fn person_cell(cx: &Cx, f: &Field, locked: bool, dirty: bool) -> Element {
         if is_open {
             Pop { on_act: on,
                 // Names only, as in the @ list (item 22): no title, no column.
-                {search(cx, "order.enter_person", &f.label, first, None)}
-                ul { role: "listbox", class: "flex max-h-64 flex-col gap-0.5 overflow-y-auto", "data-role": "order-people",
-                    for c in shown {
+                {search(cx, "order.enter_person", &f.label, first, None, n_rows)}
+                ul { role: "listbox", class: "relative flex max-h-64 flex-col overflow-y-auto", "data-role": "order-people",
+                    {bar(at)}
+                    for (i, c) in shown.into_iter().enumerate() {
                         {
                             let on_now = ticked.contains(&c.value);
                             let (v, t2) = (c.value.clone(), ticked.clone());
                             let step = step.clone();
                             let (before, mid, after) = split_match(&c.label, cx.filter);
                             rsx! {
-                                li { key: "{c.value}", role: "option", "aria-selected": on_now.to_string(),
+                                li { key: "{c.value}", role: "option", class: "relative", "aria-selected": on_now.to_string(), onmousemove: move |_| on.call(Act::Active(i)),
                                     button {
-                                        class: "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-[var(--hover-bg)]",
+                                        class: "flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-sm",
                                         r#type: "button",
                                         onclick: move |_| step(v.clone(), t2.clone()),
                                         span { class: "flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-[var(--border-c)] text-[10px] font-semibold", "aria-hidden": "true", {initials(&c.label)} }
@@ -999,6 +1035,11 @@ pub struct ViewProps {
     #[props(default)]
     pub slide: i8,
     #[props(default)]
+    pub active: usize,
+    /// The grey blocks that fade away over the real form just after the load (item 17.3).
+    #[props(default)]
+    pub veil: Option<Vec<(String, Vec<String>)>>,
+    #[props(default)]
     pub restored: String,
     #[props(default)]
     pub announce: String,
@@ -1050,7 +1091,7 @@ pub fn OrderView(p: ViewProps) -> Element {
             }
             div { class: "flex min-h-0 flex-1",
                 div {
-                    class: "min-w-0 flex-1 overflow-y-auto p-6 [container-type:inline-size]",
+                    class: "relative min-w-0 flex-1 overflow-y-auto p-6 [container-type:inline-size]",
                     "aria-busy": busy.to_string(),
                     "data-role": "order-form",
                     h1 { class: "mb-5 text-lg font-bold", {p.title.clone()} }
@@ -1068,7 +1109,7 @@ pub fn OrderView(p: ViewProps) -> Element {
                             }
                         },
                         Load::Ready(doc) => {
-                            let cx = Cx { doc, edit: &p.edit, fmt, open: &p.open, filter: &p.filter, cursor: p.cursor, slide: p.slide, on_act: on };
+                            let cx = Cx { doc, edit: &p.edit, fmt, open: &p.open, filter: &p.filter, cursor: p.cursor, slide: p.slide, active: p.active, on_act: on };
                             // Each cell opens after the one before (item 17.3): its place in the whole form.
                             let starts: Vec<usize> = doc.form.groups.iter().scan(0, |acc, g| { let at = *acc; *acc += g.fields.len(); Some(at) }).collect();
                             rsx! {
@@ -1093,6 +1134,12 @@ pub fn OrderView(p: ViewProps) -> Element {
                                     {attachments(&p.files, &p.uploading, can_files, &p.restored, &display, on)}
                                 }
                             }
+                        }
+                    }
+                    if let Some(seen) = &p.veil {
+                        div { class: "ahw-fadeout pointer-events-none absolute inset-0 overflow-hidden bg-[var(--bg)] p-6", "aria-hidden": "true", "data-role": "order-veil",
+                            h1 { class: "mb-5 text-lg font-bold", {p.title.clone()} }
+                            {skeleton(seen)}
                         }
                     }
                 }
@@ -1193,6 +1240,10 @@ mod tests {
         open: Option<String>,
         #[props(default)]
         status: Option<(bool, String)>,
+        #[props(default)]
+        active: usize,
+        #[props(default)]
+        veil: Option<Vec<(String, Vec<String>)>>,
     }
 
     #[allow(non_snake_case)]
@@ -1206,6 +1257,8 @@ mod tests {
                 ask: h.ask,
                 open: h.open,
                 status: h.status,
+                active: h.active,
+                veil: h.veil,
                 on_act: |_| {},
             }
         }
@@ -1225,6 +1278,8 @@ mod tests {
             ask: false,
             open: None,
             status: None,
+            active: 0,
+            veil: None,
         }
     }
 
@@ -1491,5 +1546,46 @@ mod tests {
         );
         assert!(h.contains("Hôm nay") && h.contains(">Xóa<"), "{h}");
         assert_eq!(h.matches("aria-pressed").count(), 42, "six weeks: {h}");
+    }
+
+    #[test]
+    fn cs_21_the_selection_bar_sits_on_the_active_row_of_a_choice_or_person_list() {
+        // Row 0 is "Để trống", so active 2 is the second label: 2 rows of 32 px down.
+        let h = html(H {
+            open: Some("TT".into()),
+            active: 2,
+            ..ready(true)
+        });
+        assert!(tag(&h, "order-bar").contains("translateY(64px)"), "{h}");
+        let h = html(H {
+            open: Some("NL".into()),
+            active: 1,
+            ..ready(true)
+        });
+        assert!(tag(&h, "order-bar").contains("translateY(32px)"), "{h}");
+        assert!(
+            tag(&h, "order-bar").contains("duration-[350ms]")
+                && tag(&h, "order-bar").contains("motion-reduce:transition-none"),
+            "{h}"
+        );
+    }
+
+    #[test]
+    fn cs_22_grey_blocks_fade_over_the_real_form_after_the_load() {
+        let veil = Some(vec![("OHTA".to_owned(), vec!["Trạng thái".to_owned()])]);
+        let h = html(H {
+            veil,
+            ..ready(true)
+        });
+        assert!(
+            tag(&h, "order-veil").contains("ahw-fadeout") && h.contains("data-kind=\"choice\""),
+            "{h}"
+        );
+        assert!(!html(ready(true)).contains("order-veil"));
+        let css = include_str!("../../../docs/prototype/ohta_teams_rust_preview.html");
+        assert!(
+            css.contains(".ahw-fadeout{animation:none;display:none}"),
+            "reduced motion switches at once"
+        );
     }
 }
