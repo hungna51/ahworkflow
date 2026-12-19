@@ -23,6 +23,8 @@ pub struct Opt {
     pub label: String,
     pub icon: &'static str,
     pub hint: String,
+    /// Letters in a small square where the icon goes (the initials of a person).
+    pub badge: String,
     pub accent: bool,
     pub divider: bool,
 }
@@ -183,6 +185,9 @@ pub fn ListPanel(
     heading: String,
     /// A right click (or the Menu key, with no point) on row `.0`; `.1` is the pointer in window px.
     on_context: Option<EventHandler<(usize, Option<Point>)>>,
+    /// A ↵ at the end of the active row: Enter chooses it (search suggestions).
+    #[props(default)]
+    enter: bool,
 ) -> Element {
     let mut active = active;
     let base = if heading.is_empty() { 0 } else { ROW };
@@ -267,9 +272,16 @@ pub fn ListPanel(
                             h.call((i, Some((p.x, p.y))));
                         }
                     },
-                    if o.icon.is_empty() && o.hint.is_empty() {
+                    if o.icon.is_empty() && o.hint.is_empty() && o.badge.is_empty() && !enter {
                         Label { text: o.label.clone(), mark: mark.clone() }
                     } else {
+                        if !o.badge.is_empty() {
+                            span {
+                                class: "mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--hover-bg)] text-[10px] font-semibold text-[var(--accent-c)]",
+                                "aria-hidden": "true",
+                                "{o.badge}"
+                            }
+                        }
                         if !o.icon.is_empty() {
                             svg {
                                 class: "mr-2 h-4 w-4 shrink-0 text-[var(--text-muted)]",
@@ -285,7 +297,13 @@ pub fn ListPanel(
                         }
                         span { class: "min-w-0 flex-1 truncate", Label { text: o.label.clone(), mark: mark.clone() } }
                         if !o.hint.is_empty() {
-                            span { class: "ml-4 shrink-0 text-xs font-normal text-[var(--text-muted)]", "{o.hint}" }
+                            span {
+                                class: if enter { "ml-4 shrink-0 rounded-lg bg-[var(--hover-bg)] px-2 py-0.5 text-xs font-normal text-[var(--text-muted)]" } else { "ml-4 shrink-0 text-xs font-normal text-[var(--text-muted)]" },
+                                "{o.hint}"
+                            }
+                        }
+                        if enter && i == at {
+                            kbd { class: "ml-2 shrink-0 rounded-lg border border-[var(--border-c)] px-1 text-xs font-normal text-[var(--text-muted)]", "aria-hidden": "true", "↵" }
                         }
                     }
                 }

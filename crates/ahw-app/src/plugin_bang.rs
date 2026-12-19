@@ -5,15 +5,18 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use ahw_core::plugin_bang::{ColDef, Orders, Query, ViewOp, row_keys, run_stdin};
+use ahw_core::plugin_bang::{ColDef, Orders, Query, ViewOp, row_keys};
 use ahw_core::plugin_tab::{FieldKind, More};
+use ahw_core::plugin_tim::{Extra, Search, run_stdin_with};
 use dioxus::prelude::*;
 
 use crate::listbox::{Listbox, Opt, Point, PopList};
 use crate::plugin_bang_filters::FiltersPanel;
 use crate::plugin_orders::{ICON_BTN, SourceTabs, icon};
-use crate::plugin_tab::{Run, Target};
+use crate::plugin_search::{SearchBox, use_debounced};
+use crate::plugin_tab::{Run, SideRun, Target};
 use crate::plugin_table::RichTable;
+use crate::plugin_tags::TagRow;
 use crate::strings::t;
 
 const NONE: &str = "\u{1}none";
@@ -333,6 +336,8 @@ pub fn OrdersScreen(
     /// Goes up with every answer of the plugin, so the folded groups start again with the new rows.
     #[props(default)]
     rev: u32,
+    /// Where the search hints and the tags come from; without it the box and the row stay quiet.
+    side: Option<SideRun>,
 ) -> Element {
     let mut filters_open = use_signal(|| false);
     let mut group_open = use_signal(|| false);
@@ -368,17 +373,34 @@ pub fn OrdersScreen(
 
     let o = orders.clone();
     // A query with the view as it is: the plugin runs it from the first page.
+    // What was typed in the search box, kept back 150 ms; every run carries it.
+    let search: Signal<Search> = use_signal(Default::default);
+    let settled = use_debounced(search());
+    let mut sent: Signal<Search> = use_signal(Default::default);
     let go = use_callback({
         let o = o.clone();
-        move |(view, over): (Option<String>, Option<Query>)| {
+        move |(view, over, tag): (Option<String>, Option<Query>, Vec<String>)| {
             let view = view.unwrap_or_else(|| o.view.clone());
+            let extra = Extra {
+                tag,
+                search: settled.peek().clone(),
+            };
+            sent.set(extra.search.clone());
             run.call(Run {
                 section: None,
-                target: Target::Query(run_stdin(&o.source, &view, over.as_ref())),
+                target: Target::Query(run_stdin_with(&o.source, &view, over.as_ref(), &extra)),
                 values: vec![],
             });
         }
     });
+    // The table follows the search once it settles; a run that waited for the plugin goes out after it.
+    let applied = orders.applied.clone();
+    use_effect(use_reactive!(|disabled, applied| {
+        let now = settled();
+        if !disabled && !now.same_query(&sent.peek()) {
+            go.call((None, Some(applied), vec![]));
+        }
+    }));
     let views = use_callback(move |op: ViewOp| {
         run.call(Run {
             section: None,
@@ -399,12 +421,18 @@ pub fn OrdersScreen(
             on_pick: {
                 let (cur, view, keep) = (orders.source.clone(), orders.view.clone(), orders.applied.clone());
                 move |name: String| {
+                    let (mut search, mut settled) = (search, settled);
                     // The active tab again is a refresh that keeps the view and its filters; another source starts at ALL.
                     let same = name == cur;
                     let stdin = if same {
-                        run_stdin(&name, &view, Some(&keep))
+                        let extra = Extra { tag: vec![], search: settled.peek().clone() };
+                        run_stdin_with(&name, &view, Some(&keep), &extra)
                     } else {
-                        run_stdin(&name, "ALL", None)
+                        // Another source starts with an empty box.
+                        search.set(Search::default());
+                        settled.set(Search::default());
+                        sent.set(Search::default());
+                        run_stdin_with(&name, "ALL", None, &Extra::default())
                     };
                     run.call(Run {
                         section: None,
@@ -435,7 +463,7 @@ pub fn OrdersScreen(
                                 } else {
                                     // A view applies its own triple (also when it is the one showing);
                                     // ALL clears everything.
-                                    go.call((Some(v), None));
+                                    go.call((Some(v), None, vec![]));
                                 }
                             }
                         },
@@ -474,20 +502,7 @@ pub fn OrdersScreen(
                         }
                     }
                 }
-                // Search is A5 (it needs the G15 store): the box is drawn, not wired.
-                div {
-                    role: "search",
-                    class: "flex min-w-0 max-w-md flex-1 items-center gap-2 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2 opacity-60",
-                    input {
-                        r#type: "search",
-                        class: "h-8 min-w-0 flex-1 bg-transparent text-sm outline-none",
-                        placeholder: t("orders.search_hint"),
-                        "aria-label": t("orders.search"),
-                        disabled: true,
-                        "data-role": "orders-search",
-                    }
-                    kbd { class: "shrink-0 rounded-lg border border-[var(--border-c)] px-1.5 text-xs text-[var(--text-muted)]", "aria-hidden": "true", "Ctrl K" }
-                }
+                SearchBox { source: orders.source.clone(), side: side.clone(), search }
             }
             div { class: "ml-auto flex items-center gap-1",
                 div { class: "relative",
@@ -519,10 +534,10 @@ pub fn OrdersScreen(
                             move |v: String| {
                                 if v == NONE {
                                     if !o.applied.group.is_empty() {
-                                        go.call((None, Some(o.applied.no_group())));
+                                        go.call((None, Some(o.applied.no_group()), vec![]));
                                     }
                                 } else {
-                                    go.call((None, Some(o.applied.pick_group(&v))));
+                                    go.call((None, Some(o.applied.pick_group(&v)), vec![]));
                                 }
                             }
                         },
@@ -556,10 +571,10 @@ pub fn OrdersScreen(
                             move |v: String| {
                                 if v == NONE {
                                     if o.applied.sort.is_some() {
-                                        go.call((None, Some(o.applied.no_sort())));
+                                        go.call((None, Some(o.applied.no_sort()), vec![]));
                                     }
                                 } else {
-                                    go.call((None, Some(o.applied.pick_sort(&v))));
+                                    go.call((None, Some(o.applied.pick_sort(&v)), vec![]));
                                 }
                             }
                         },
@@ -577,6 +592,14 @@ pub fn OrdersScreen(
                     on_click: move |()| filters_open.set(!filters_open()),
                 }
             }
+        }
+        TagRow {
+            source: orders.source.clone(),
+            view: orders.view.clone(),
+            applied: orders.applied.clone(),
+            side: side.clone(),
+            disabled,
+            on_pick: move |(q, tag): (Query, Vec<String>)| go.call((None, Some(q), tag)),
         }
         for note in orders.notes.iter() {
             p {
@@ -613,10 +636,10 @@ pub fn OrdersScreen(
                     more: more.clone(),
                     seen: seen().1,
                     disabled,
-                    on_change: move |q: Query| go.call((None, Some(q))),
+                    on_change: move |q: Query| go.call((None, Some(q), vec![])),
                     on_clear: {
                         let q = orders.applied.no_filter();
-                        move |()| go.call((None, Some(q.clone())))
+                        move |()| go.call((None, Some(q.clone()), vec![]))
                     },
                     on_close: move |()| {
                         filters_open.set(false);

@@ -165,6 +165,69 @@ pub fn run_job(manager: Option<&PluginManager>, plugin: &str, job: &Job) -> Resu
         .map_err(|e| e.to_string())
 }
 
+/// Runs a command next to the tab's own (search hints, tags) off the UI thread, without touching the
+/// screen or the busy state (G14 v2 A5).
+#[derive(Clone)]
+pub struct SideRun {
+    plugin: String,
+    dir: PathBuf,
+    command: Vec<String>,
+    manager: Option<Arc<PluginManager>>,
+}
+
+impl PartialEq for SideRun {
+    fn eq(&self, o: &Self) -> bool {
+        let same = match (&self.manager, &o.manager) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        same && (&self.plugin, &self.dir, &self.command) == (&o.plugin, &o.dir, &o.command)
+    }
+}
+
+impl SideRun {
+    pub fn new(
+        manager: Option<Arc<PluginManager>>,
+        plugin: String,
+        dir: PathBuf,
+        command: Vec<String>,
+    ) -> Self {
+        Self {
+            plugin,
+            dir,
+            command,
+            manager,
+        }
+    }
+
+    /// `word` is the last word of the command: `tim-goi-y`, `tim-nguoi`, `tag`.
+    pub async fn call(
+        &self,
+        word: &str,
+        stdin: Value,
+    ) -> Result<ahw_core::plugin_tim::Side, String> {
+        let command = ahw_core::plugin_tim::side_command(&self.command, word)
+            .ok_or_else(|| t("orders.side_none").to_owned())?;
+        let job = Job {
+            dir: self.dir.clone(),
+            command,
+            stdin,
+            timeout: plugin_tab::TIMEOUT,
+            at: 0,
+        };
+        let (manager, plugin) = (self.manager.clone(), self.plugin.clone());
+        let screen =
+            tokio::task::spawn_blocking(move || run_job(manager.as_deref(), &plugin, &job))
+                .await
+                .map_err(|e| e.to_string())??;
+        match screen.view.body {
+            TabBody::Side(s) => Ok(*s),
+            _ => Err(t("orders.side_none").to_owned()),
+        }
+    }
+}
+
 /// One tab's area: which command it runs now (the tab's own at first, then a button's) and what it shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Panel {
@@ -435,7 +498,7 @@ impl Panel {
 }
 
 /// What the plugin said when it refused a query: its message without the exit code in front.
-fn refusal(why: &str) -> String {
+pub(crate) fn refusal(why: &str) -> String {
     match why
         .strip_prefix("exited with code ")
         .and_then(|r| r.split_once(": "))
@@ -507,6 +570,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
     let manager = try_use_context::<Arc<PluginManager>>();
     let files = try_use_context::<crate::files_dock::FilesOpen>();
     let key = format!("{plugin}/{}", command.join(" "));
+    let (dir_side, command_side) = (dir.clone(), command.clone());
     let mut panel = use_signal(|| {
         let mut p = Panel::new(dir, command);
         if let Some((view, more)) = remembered(&key) {
@@ -522,7 +586,11 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
         let (m, p) = (m.clone(), p.clone());
         async move {
             run();
-            let job = panel.write().load();
+            let mut job = panel.write().load();
+            // The first run also lets the plugin refresh its store in the background (G15).
+            if plugin_bang::is_orders_command(&job.command) {
+                job.stdin = ahw_core::plugin_tim::open_stdin();
+            }
             execute(m, p, job, panel).await;
         }
     });
@@ -543,6 +611,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                 notice: now.notice.clone(),
                 edits: now.edits.clone(),
                 rev: now.rev,
+                side: SideRun::new(manager.clone(), plugin.clone(), dir_side.clone(), command_side.clone()),
                 on_retry: move |()| {
                     panel.write().retry();
                     *run.write() += 1;
@@ -851,6 +920,8 @@ pub fn TabArea(
     /// Something done in a form: the section it is in, and what.
     on_form: Option<EventHandler<(Option<usize>, Edit)>>,
     #[props(default)] rev: u32,
+    /// Where the Orders tab asks for search hints and tags.
+    side: Option<SideRun>,
 ) -> Element {
     rsx! {
         section {
@@ -890,7 +961,7 @@ pub fn TabArea(
                             {why}
                         }
                     }
-                    Body { view, on_action, more, busy, on_run, on_open, edits, on_form, rev }
+                    Body { view, on_action, more, busy, on_run, on_open, edits, on_form, rev, side }
                 },
             }
         }
@@ -908,6 +979,7 @@ fn Body(
     #[props(default)] edits: BTreeMap<Option<usize>, FormEdit>,
     on_form: Option<EventHandler<(Option<usize>, Edit)>>,
     #[props(default)] rev: u32,
+    side: Option<SideRun>,
     /// Which section of the screen this is; `None` is the screen itself.
     #[props(default)]
     section: Option<usize>,
@@ -1026,6 +1098,7 @@ fn Body(
                     run: on_run.unwrap_or(noop),
                     disabled,
                     rev,
+                    side,
                 }
             },
             TabBody::Views(_) | TabBody::Side(_) => rsx! {},
@@ -2904,5 +2977,54 @@ mod g8_tests {
             "{h}"
         );
         assert!(h.contains("Tên cột sai") && h.contains("AB-1"));
+    }
+
+    /// BG-144: the Orders tab draws the search box (working, not off) and no row of tags until the plugin
+    /// has given some; a tab that is not the Orders tab has no side commands.
+    #[test]
+    fn bg_144_orders_tab_has_search_and_tags() {
+        let (o, more) = crate::orders_sample::sample(Default::default());
+        #[derive(Props, Clone, PartialEq)]
+        struct P {
+            state: State,
+            more: More,
+        }
+        #[allow(non_snake_case)]
+        fn Root(p: P) -> Element {
+            let run = use_callback(|_: Run| {});
+            rsx! { TabArea { title: "Đơn", state: p.state, more: p.more, on_run: run, on_retry: |()| {}, on_action: |_| {} } }
+        }
+        let state = State::Ready(view(TabBody::Orders(Box::new(o)), vec![], false));
+        let mut dom = VirtualDom::new_with_props(Root, P { state, more });
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert!(h.contains("role=\"combobox\"") && h.contains("placeholder=\"Tìm kiếm\""));
+        assert!(!h.contains("data-role=\"orders-search\" disabled"));
+        assert!(!h.contains("orders-tags"));
+        let side = SideRun::new(
+            None,
+            "p".into(),
+            PathBuf::from("."),
+            cmd(&["x", "tab", "kho"]),
+        );
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let err = rt.block_on(side.call("tag", json!({}))).unwrap_err();
+        assert_eq!(err, t("orders.side_none"));
+        // A plugin that gives `tab don` but is not there: the run fails and says so; nothing panics.
+        let side = SideRun::new(
+            None,
+            "p".into(),
+            PathBuf::from("."),
+            cmd(&["no-such-plugin-exe", "tab", "don"]),
+        );
+        assert!(rt.block_on(side.call("tim-nguoi", json!({}))).is_err());
+        // The first run of the tab also asks the plugin to refresh its store.
+        assert_eq!(
+            ahw_core::plugin_tim::open_stdin(),
+            json!({ "truy_van": { "mo_tab": true } })
+        );
     }
 }
