@@ -797,10 +797,17 @@ fn app() -> Element {
                     order_window::QuitUnsaved {
                         titles: quit_orders(),
                         on_answer: {
-                            let quit_now = quit_now.clone();
+                            let (quit_now, hosts, main_window) = (quit_now.clone(), hosts.clone(), main_window.clone());
                             move |ok: bool| {
                                 quit_orders.set(Vec::new());
-                                if ok {
+                                if !ok {
+                                    return;
+                                }
+                                // Unsaved orders were answered; a running workflow still gets its own question.
+                                if Shutdown::any_busy(&hosts.all()) {
+                                    main_window.set_visible(true);
+                                    quit_ask.set(true);
+                                } else {
                                     quit_now();
                                 }
                             }

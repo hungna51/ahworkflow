@@ -484,7 +484,7 @@ async fn execute(
 }
 
 /// The source and the code (first cell) of the Orders row `id`.
-fn order_row(panel: &Panel, id: &str) -> Option<(String, String)> {
+fn order_row(panel: &Panel, id: &str) -> Option<(String, String, Vec<String>)> {
     let State::Ready(TabView {
         body: TabBody::Orders(o),
         ..
@@ -499,7 +499,8 @@ fn order_row(panel: &Panel, id: &str) -> Option<(String, String)> {
         .and_then(|r| r.first())
         .cloned()
         .unwrap_or_default();
-    Some((o.source.clone(), code))
+    let labels = o.cols.iter().map(|c| c.label.clone()).collect();
+    Some((o.source.clone(), code, labels))
 }
 
 /// The last screen of each tab, by "plugin/tab", so coming back to a tab shows it at once while
@@ -589,7 +590,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                             (&click.target, plugin_bang::is_orders_command(&tab_cmd), settings.clone())
                         {
                             let found = order_row(&panel.read(), id);
-                            let Some((source, code)) = found else { return };
+                            let Some((source, code, labels)) = found else { return };
                             let open = crate::order_window::OrderOpen {
                                 plugin: p.clone(),
                                 dir: tab_dir.clone(),
@@ -597,6 +598,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                                 source,
                                 id: id.clone(),
                                 code,
+                                labels,
                                 manager: m.clone(),
                                 settings,
                             };

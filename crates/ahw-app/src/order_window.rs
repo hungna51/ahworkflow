@@ -45,6 +45,8 @@ pub struct OrderOpen {
     pub id: String,
     /// The code shown in the title while the order loads (the first cell of its row).
     pub code: String,
+    /// The names of the table's columns: the cell names of the grey blocks of a source not opened before.
+    pub labels: Vec<String>,
     pub manager: Option<Arc<PluginManager>>,
     pub settings: Arc<SettingsStore>,
 }
@@ -237,9 +239,16 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
     let source = o.source.clone();
     let mut look = use_signal(|| o.settings.get());
     use_context_provider(|| DisplayCtx(Signal::new(Display::now(&o.settings.get()))));
-    let mut load = use_signal(|| {
-        Load::Loading(SEEN.with(|s| s.borrow().get(&source).cloned().unwrap_or_default()))
-    });
+    let first_layout = {
+        let (source, labels) = (source.clone(), o.labels.clone());
+        move || {
+            SEEN.with(|s| s.borrow().get(&source).cloned())
+                .unwrap_or_else(|| vec![(String::new(), labels.clone())])
+        }
+    };
+    let mut load = use_signal(|| Load::Loading(first_layout()));
+    let mut veil = use_signal(|| None::<Layout>);
+    let mut active = use_signal(|| 0usize);
     let mut edit = use_signal(OrderEdit::default);
     let mut files = use_signal(Files::default);
     let uploading = use_signal(Vec::<String>::new);
@@ -277,9 +286,7 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
     let o2 = o.clone();
     let fill = use_callback(move |()| {
         let o = o2.clone();
-        load.set(Load::Loading(SEEN.with(|s| {
-            s.borrow().get(&o.source).cloned().unwrap_or_default()
-        })));
+        load.set(Load::Loading(first_layout()));
         spawn(async move {
             let (doc, list) = (
                 o.start("doc", json!({}), 150),
@@ -298,7 +305,17 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                         list: list.map(|v| parse_files(&v)).unwrap_or_default(),
                         pending: None,
                     });
+                    let grey = match &*load.peek() {
+                        Load::Loading(g) => g.clone(),
+                        _ => Vec::new(),
+                    };
                     load.set(Load::Ready(Box::new(d)));
+                    // The grey blocks fade away over the real cells for a moment (item 17.3).
+                    veil.set(Some(grey));
+                    spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(450)).await;
+                        veil.set(None);
+                    });
                 }
                 Err(e) => load.set(Load::Failed(e)),
             }
@@ -415,11 +432,16 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
             }
             Act::Open(x) => {
                 open.set(x);
+                active.set(0);
                 filter.set(String::new());
                 cursor.set(None);
                 slide.set(0);
             }
-            Act::Filter(s) => filter.set(s),
+            Act::Filter(s) => {
+                filter.set(s);
+                active.set(0);
+            }
+            Act::Active(i) => active.set(i),
             Act::Cursor(d, s) => {
                 cursor.set(Some(d));
                 slide.set(s);
@@ -589,6 +611,8 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                 filter: filter(),
                 cursor: cursor(),
                 slide: slide(),
+                active: active(),
+                veil: veil(),
                 restored: restored(),
                 announce: announce(),
                 on_act,

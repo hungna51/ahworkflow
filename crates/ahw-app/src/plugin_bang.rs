@@ -634,6 +634,8 @@ pub fn OrdersScreen(
                         more: more.clone(),
                         row_keys: keys,
                         disabled,
+                        // A press on a row opens the order in its own window (G16 item 16.1); `Loaded` takes it.
+                        rows_run: Some(run),
                     }
                 }
             }
