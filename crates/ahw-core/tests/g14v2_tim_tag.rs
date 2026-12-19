@@ -456,7 +456,10 @@ fn bg_137_reorder() {
     let v = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     let all = v(&["Tất cả", "A", "B", "C"]);
     assert_eq!(reorder(&all, "C", "A"), v(&["Tất cả", "C", "A", "B"]));
-    assert_eq!(reorder(&all, "A", "C"), v(&["Tất cả", "B", "A", "C"]));
+    // From the left a drop lands behind the tag (a step right, the last place).
+    assert_eq!(reorder(&all, "A", "C"), v(&["Tất cả", "B", "C", "A"]));
+    assert_eq!(reorder(&all, "A", "B"), v(&["Tất cả", "B", "A", "C"]));
+    assert_eq!(reorder(&all, "A", "Lạ"), all);
     assert_eq!(reorder(&all, "C", "Tất cả"), v(&["Tất cả", "C", "A", "B"]));
     assert_eq!(reorder(&all, "Tất cả", "B"), all);
     assert_eq!(reorder(&all, "B", "B"), all);

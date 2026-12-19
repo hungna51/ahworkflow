@@ -506,17 +506,27 @@ impl Tags {
     }
 }
 
-/// `names` after `moved` is dropped in front of `onto`; "Tất cả" stays first (a drop on it lands after it).
+/// `names` after `moved` is dropped on `onto`: in front of it when it came from the right, behind it when it
+/// came from the left (so a step right works). "Tất cả" stays first (a drop on it lands after it).
 pub fn reorder(names: &[String], moved: &str, onto: &str) -> Vec<String> {
+    let from = names.iter().position(|n| n == moved);
+    let to = names.iter().position(|n| n == onto);
+    let (Some(from), Some(to)) = (from, to) else {
+        return names.to_vec();
+    };
     if moved == ALL_TAG || moved == onto {
         return names.to_vec();
     }
     let mut out: Vec<String> = names.iter().filter(|n| *n != moved).cloned().collect();
-    let at = out
-        .iter()
-        .position(|n| n == onto)
-        .map_or(out.len(), |i| i + usize::from(onto == ALL_TAG));
-    out.insert(at, moved.to_owned());
+    let at = out.iter().position(|n| n == onto).unwrap_or(0);
+    out.insert(
+        if from < to || onto == ALL_TAG {
+            at + 1
+        } else {
+            at
+        },
+        moved.to_owned(),
+    );
     out
 }
 
