@@ -836,6 +836,12 @@ fn Body(
     let plain = (0..view.actions.len()).filter(|i| on_run.is_none() || inputs(*i).is_empty());
     let plain: Vec<usize> = plain.collect();
     let disabled = busy.is_some();
+    let bar = match (&view.body, on_run, section) {
+        (TabBody::Sections(all), Some(run), None) => {
+            crate::plugin_orders::find(all).map(|f| (f, run))
+        }
+        _ => None,
+    };
     let running = |i: usize| {
         (busy.as_ref()).is_some_and(|b| b.section == section && b.target == Target::Action(i))
     };
@@ -987,7 +993,11 @@ fn Body(
                 }
             },
             TabBody::Sections(all) => rsx! {
-                for (k, (s, shots)) in all.iter().zip(parts).enumerate() {
+                // G14 v2 item 1: the Orders tab has source tabs and a toolbar, not its filter section.
+                if let Some((found, run)) = bar.clone() {
+                    crate::plugin_orders::OrdersBar { found, run, disabled }
+                }
+                for (k, (s, shots)) in all.iter().zip(parts).enumerate().filter(|(k, _)| bar.as_ref().is_none_or(|(f, _)| f.filter != *k)) {
                     section { key: "{k}", class: "flex min-w-0 flex-col gap-2", "data-role": "plugin-tab-section",
                         if !s.title.is_empty() {
                             h3 { class: "break-words text-sm font-semibold", {s.title.as_str()} }

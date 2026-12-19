@@ -320,7 +320,7 @@ fn open_link(url: &str) {
 }
 
 const OUTLINE: &str = "border border-transparent";
-const PILL: &str = "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full text-xs";
+const PILL: &str = "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg text-xs";
 
 /// Classes and style of something coloured like a pill: the colour, or the neutral look.
 fn tone(color: Option<Rgb>) -> (String, Option<String>) {
@@ -380,7 +380,7 @@ fn person(name: &str, color: Option<Rgb>) -> Element {
             title: name.to_owned(),
             "data-role": "form-person",
             span {
-                class: "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-current text-[10px] font-semibold",
+                class: "flex h-5 w-5 shrink-0 items-center justify-center rounded-lg border border-current text-[10px] font-semibold",
                 "aria-hidden": "true",
                 {initials(name)}
             }
