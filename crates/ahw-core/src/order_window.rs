@@ -125,6 +125,8 @@ pub struct OrderEdit {
     touched: BTreeMap<String, FieldValue>,
     /// Required cells found empty at the last Save.
     pub missing: BTreeSet<String>,
+    /// What the last `payload` gave out: the values that are being saved.
+    sent: BTreeMap<String, FieldValue>,
 }
 
 impl OrderEdit {
@@ -168,24 +170,26 @@ impl OrderEdit {
         if !self.missing.is_empty() {
             return None;
         }
-        let cells = fields(form)
-            .filter(|f| self.changed(f))
-            .map(|f| (f.name.clone(), json_of(self.value(f))));
+        self.sent = (fields(form).filter(|f| self.changed(f)))
+            .map(|f| (f.name.clone(), self.value(f).clone()))
+            .collect();
+        let cells = self.sent.iter().map(|(n, v)| (n.clone(), json_of(v)));
         Some(Value::Object(cells.collect()))
     }
 
-    /// The saved values become the new starting point (item 19.2). `sent` is what `payload` gave: a cell
-    /// the user typed in again while the save ran is not what was sent, so it stays changed.
-    pub fn commit(&mut self, form: &mut Form, sent: &Value) {
+    /// The values that were sent become the new starting point (item 19.2). A cell the user typed in
+    /// again while the save ran stays changed, against the saved value.
+    pub fn commit(&mut self, form: &mut Form) {
         for f in form.groups.iter_mut().flat_map(|g| g.fields.iter_mut()) {
-            let Some(v) = self.touched.get(&f.name) else {
+            let Some(sent) = self.sent.remove(&f.name) else {
                 continue;
             };
-            if sent.get(&f.name) == Some(&json_of(v)) {
-                f.value = norm(v);
+            if self.touched.get(&f.name) == Some(&sent) {
                 self.touched.remove(&f.name);
             }
+            f.value = norm(&sent);
         }
+        self.sent.clear();
     }
 }
 

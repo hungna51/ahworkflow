@@ -115,8 +115,8 @@ fn cs_03_only_the_cells_the_user_changed_go_to_luu_and_empty_ones_are_null() {
         e.payload(&d.form).unwrap(),
         json!({ "TT": "Y", "NL": null, "HAN": "2026-12-31" })
     );
-    let sent = e.payload(&d.form).unwrap();
-    e.commit(&mut d.form, &sent);
+    e.payload(&d.form).unwrap();
+    e.commit(&mut d.form);
     assert!(
         !e.dirty(&d.form),
         "saved values are the new start (item 19.2)"
@@ -393,11 +393,11 @@ fn cs_12_typing_during_a_save_stays_changed_and_an_old_empty_required_cell_does_
     let mut d = parse_doc(&doc(Some(true)), Path::new(".")).unwrap();
     let mut e = OrderEdit::default();
     e.set("TT", FieldValue::Text("Y".into()));
-    let sent = e.payload(&d.form).unwrap();
+    e.payload(&d.form).unwrap();
     // The user types again while the save runs.
     e.set("TT", FieldValue::Text("Z".into()));
     e.set("HAN", FieldValue::Date("2026-12-31".parse().unwrap()));
-    e.commit(&mut d.form, &sent);
+    e.commit(&mut d.form);
     assert_eq!(
         d.form.groups[0].fields[0].value,
         FieldValue::Text("Y".into())
