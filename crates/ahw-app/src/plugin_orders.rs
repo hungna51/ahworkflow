@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use ahw_core::plugin_tab::{InputDecl, InputKind, Section, TabBody};
 use dioxus::prelude::*;
 
+use crate::listbox::{Listbox, Opt};
 use crate::plugin_tab::{Run, Target};
 use crate::strings::t;
 
@@ -212,15 +213,14 @@ pub fn OrdersBar(found: Found, run: EventHandler<Run>, disabled: bool) -> Elemen
             "aria-label": t("orders.toolbar"),
             "data-role": "orders-toolbar",
             div { class: "flex min-w-[14rem] flex-1 items-center gap-2",
-                button {
-                    r#type: "button",
-                    class: "flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-c)] px-3 text-sm font-medium hover:bg-[var(--hover-bg)]",
-                    title: t("orders.view"),
-                    "aria-haspopup": "listbox",
-                    "aria-expanded": "false",
-                    "data-role": "orders-view",
-                    "ALL"
-                    span { class: "text-xs text-[var(--text-muted)]", "aria-hidden": "true", "▾" }
+                // ALL only for now; the saved views come with A3.
+                Listbox {
+                    id: "orders-view-list",
+                    label: t("orders.view"),
+                    options: vec![Opt { value: "all".to_owned(), label: "ALL".to_owned() }],
+                    selected: Some("all".to_owned()),
+                    on_select: |_| {},
+                    data_role: "orders-view",
                 }
                 form {
                     role: "search",

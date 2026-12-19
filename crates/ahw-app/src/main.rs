@@ -22,6 +22,7 @@ mod inspector;
 mod instance;
 mod job_view;
 mod keep_panel;
+mod listbox;
 mod manual;
 mod model_cost;
 mod models_page;
