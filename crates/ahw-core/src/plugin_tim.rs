@@ -98,9 +98,14 @@ pub enum Side {
     People(People),
 }
 
-fn texts(v: Option<&Value>) -> Vec<String> {
+/// A list of strings; an item that is not a string is a wrong answer, not a silent gap.
+fn texts(v: Option<&Value>, what: &str, at: &str) -> Result<Vec<String>, TabError> {
     (v.and_then(Value::as_array).into_iter().flatten())
-        .filter_map(|s| s.as_str().map(str::to_owned))
+        .map(|s| {
+            s.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| TabError::Shape(format!("{at}an item of `{what}` is not text")))
+        })
         .collect()
 }
 
@@ -118,7 +123,9 @@ fn tag_of(o: &Value, at: &str) -> Result<Tag, TabError> {
                 .find(|r| r.key() == k)
                 .ok_or_else(|| shape("a tag has an unknown `tuong_doi`"))?,
         )),
-        (None, Some(Value::Array(_))) => Some(Filter::Values(texts(o.get("gia_tri")))),
+        (None, Some(Value::Array(_))) => {
+            Some(Filter::Values(texts(o.get("gia_tri"), "gia_tri", at)?))
+        }
         _ => None,
     };
     Ok(Tag {
@@ -139,10 +146,17 @@ pub(crate) fn side(view: &str, obj: &Map<String, Value>, at: &str) -> Result<Sid
     Ok(match view {
         "tim_goi_y" => {
             let mut hints = Vec::new();
-            for h in list("goi_y").take(MAX_HINTS) {
-                let kind = h.get("loai").and_then(Value::as_str).and_then(HintKind::of);
+            for h in list("goi_y") {
+                if hints.len() == MAX_HINTS {
+                    break;
+                }
+                // A kind this version does not know is left out; the rest of the answer stays.
+                let Some(kind) = h.get("loai").and_then(Value::as_str).and_then(HintKind::of)
+                else {
+                    continue;
+                };
                 hints.push(Hint {
-                    kind: kind.ok_or_else(|| shape("a hint has an unknown `loai`"))?,
+                    kind,
                     value: (h.get("gia_tri").and_then(Value::as_str))
                         .ok_or_else(|| shape("a hint has no `gia_tri`"))?
                         .to_owned(),
@@ -172,11 +186,11 @@ pub(crate) fn side(view: &str, obj: &Map<String, Value>, at: &str) -> Result<Sid
             for c in list("bang_mau") {
                 t.palette.extend(color(Some(c), at)?);
             }
-            t.hidden = texts(obj.get("an"));
+            t.hidden = texts(obj.get("an"), "an", at)?;
             t.message = (obj.get("thong_bao").and_then(Value::as_str))
                 .unwrap_or_default()
                 .to_owned();
-            t.notes = texts(obj.get("ghi_chu"));
+            t.notes = texts(obj.get("ghi_chu"), "ghi_chu", at)?;
             for (k, v) in obj
                 .get("dem")
                 .and_then(Value::as_object)

@@ -118,9 +118,19 @@ fn bg_122_reads_the_hints() {
     assert_eq!(s.hints[3].kind, HintKind::Maker);
     assert_eq!(s.hints[1].count, 4);
     assert!(s.loading);
-    // An unknown kind is a wrong answer, not a silent hint.
-    let bad =
-        json!({ "view": "tim_goi_y", "goi_y": [{ "loai": "x", "gia_tri": "a", "so_don": 1 }] });
+    // A kind this version does not know is left out, the others stay.
+    let mixed = json!({ "view": "tim_goi_y", "goi_y": [
+        { "loai": "x", "gia_tri": "a", "so_don": 1 },
+        { "loai": "ma", "gia_tri": "AB-1", "so_don": 2 }
+    ] });
+    let Side::Suggest(m) = side(&mixed) else {
+        panic!("not hints");
+    };
+    assert_eq!(m.hints.len(), 1);
+    assert_eq!(m.hints[0].value, "AB-1");
+    // A value of a tag that is not text is a wrong answer, not a silent gap.
+    let mut bad = tag_answer();
+    bad["tag"][2]["gia_tri"] = json!(["Đang check", 5]);
     assert!(matches!(show(&bad), Err(TabError::Shape(_))));
 }
 
