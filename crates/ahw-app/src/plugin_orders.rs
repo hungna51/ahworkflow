@@ -120,9 +120,9 @@ pub fn step(key: &Key, i: usize, n: usize) -> Option<usize> {
 }
 
 const TAB: &str = "relative rounded-t-lg px-4 py-2 text-sm font-medium hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50";
-const ICON_BTN: &str = "flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-c)] text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]";
+pub(crate) const ICON_BTN: &str = "flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-c)] text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]";
 
-fn icon(d: &'static str) -> Element {
+pub(crate) fn icon(d: &'static str) -> Element {
     rsx! {
         svg {
             class: "h-4 w-4",
@@ -134,6 +134,65 @@ fn icon(d: &'static str) -> Element {
             stroke_linejoin: "round",
             "aria-hidden": "true",
             path { d }
+        }
+    }
+}
+
+/// The row of source tabs (G14 v2 item 1.1): `on_pick` gets the name of the source clicked or moved to.
+#[component]
+pub fn SourceTabs(
+    sources: Vec<String>,
+    current: String,
+    disabled: bool,
+    on_pick: EventHandler<String>,
+) -> Element {
+    let n = sources.len();
+    let focus_now = refocus_take(&current, disabled);
+    let at = sources.iter().position(|s| *s == current).unwrap_or(0);
+    rsx! {
+        div {
+            class: "flex shrink-0 gap-1 border-b border-[var(--border-c)]",
+            role: "tablist",
+            "aria-label": t("orders.sources"),
+            "data-role": "orders-tabs",
+            for (i, name) in sources.iter().cloned().enumerate() {
+                {
+                    let on = i == at;
+                    let go = name.clone();
+                    let mark = if on { "absolute inset-x-2 bottom-0 h-0.5 origin-left scale-x-100 bg-[var(--accent-c)] transition-transform duration-300 ease-[cubic-bezier(.34,1.56,.64,1)] motion-reduce:transition-none" } else { "absolute inset-x-2 bottom-0 h-0.5 origin-left scale-x-0 bg-[var(--accent-c)] transition-transform duration-300 ease-[cubic-bezier(.34,1.56,.64,1)] motion-reduce:transition-none" };
+                    let keys = sources.clone();
+                    rsx! {
+                        button {
+                            key: "{name}",
+                            r#type: "button",
+                            role: "tab",
+                            class: if on { format!("{TAB} text-[var(--text)]") } else { format!("{TAB} text-[var(--text-muted)]") },
+                            "aria-selected": on.to_string(),
+                            tabindex: if on { "0" } else { "-1" },
+                            disabled,
+                            "data-role": "orders-tab",
+                            onmounted: move |e| async move {
+                                if on && focus_now {
+                                    let _ = e.set_focus(true).await;
+                                }
+                            },
+                            onclick: move |_| {
+                                // The active tab again is a refresh: the caller keeps the filters.
+                                on_pick.call(go.clone());
+                            },
+                            onkeydown: move |e: KeyboardEvent| {
+                                if let Some(to) = step(&e.key(), i, n).filter(|to| *to != i) {
+                                    e.prevent_default();
+                                    refocus_set(Some(keys[to].clone()));
+                                    on_pick.call(keys[to].clone());
+                                }
+                            },
+                            {name.clone()}
+                            span { class: mark, "aria-hidden": "true" }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -155,57 +214,15 @@ pub fn OrdersBar(found: Found, run: EventHandler<Run>, disabled: bool) -> Elemen
             });
         })
     };
-    let n = found.sources.len();
-    let focus_now = refocus_take(&found.current, disabled);
-    let at = found
-        .sources
-        .iter()
-        .position(|s| *s == found.current)
-        .unwrap_or(0);
     rsx! {
-        div {
-            class: "flex shrink-0 gap-1 border-b border-[var(--border-c)]",
-            role: "tablist",
-            "aria-label": t("orders.sources"),
-            "data-role": "orders-tabs",
-            for (i, name) in found.sources.iter().cloned().enumerate() {
-                {
-                    let on = i == at;
-                    let go = name.clone();
-                    let mark = if on { "absolute inset-x-2 bottom-0 h-0.5 origin-left scale-x-100 bg-[var(--accent-c)] transition-transform duration-300 ease-[cubic-bezier(.34,1.56,.64,1)] motion-reduce:transition-none" } else { "absolute inset-x-2 bottom-0 h-0.5 origin-left scale-x-0 bg-[var(--accent-c)] transition-transform duration-300 ease-[cubic-bezier(.34,1.56,.64,1)] motion-reduce:transition-none" };
-                    let keys = found.sources.clone();
-                    rsx! {
-                        button {
-                            key: "{name}",
-                            r#type: "button",
-                            role: "tab",
-                            class: if on { format!("{TAB} text-[var(--text)]") } else { format!("{TAB} text-[var(--text-muted)]") },
-                            "aria-selected": on.to_string(),
-                            tabindex: if on { "0" } else { "-1" },
-                            disabled,
-                            "data-role": "orders-tab",
-                            onmounted: move |e| async move {
-                                if on && focus_now {
-                                    let _ = e.set_focus(true).await;
-                                }
-                            },
-                            onclick: move |_| {
-                                // The active tab again is a refresh: it keeps the filters.
-                                send.call((vec![(SOURCE.to_owned(), go.clone())], !on));
-                            },
-                            onkeydown: move |e: KeyboardEvent| {
-                                if let Some(to) = step(&e.key(), i, n).filter(|to| *to != i) {
-                                    e.prevent_default();
-                                    refocus_set(Some(keys[to].clone()));
-                                    send.call((vec![(SOURCE.to_owned(), keys[to].clone())], true));
-                                }
-                            },
-                            {name.clone()}
-                            span { class: mark, "aria-hidden": "true" }
-                        }
-                    }
-                }
-            }
+        SourceTabs {
+            sources: found.sources.clone(),
+            current: found.current.clone(),
+            disabled,
+            on_pick: move |name: String| {
+                let reset = name != found.current;
+                send.call((vec![(SOURCE.to_owned(), name)], reset));
+            },
         }
         div {
             class: "flex shrink-0 flex-wrap items-center gap-2",
@@ -217,7 +234,7 @@ pub fn OrdersBar(found: Found, run: EventHandler<Run>, disabled: bool) -> Elemen
                 Listbox {
                     id: "orders-view-list",
                     label: t("orders.view"),
-                    options: vec![Opt { value: "all".to_owned(), label: "ALL".to_owned() }],
+                    options: vec![Opt { value: "all".to_owned(), label: "ALL".to_owned(), ..Opt::default() }],
                     selected: Some("all".to_owned()),
                     on_select: |_| {},
                     data_role: "orders-view",

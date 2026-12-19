@@ -100,7 +100,6 @@ pub enum Target {
     /// A query of the Orders tab (G14 v2 A3): the whole stdin of the tab's own command.
     Query(Value),
     /// Add, rename or delete a saved view: runs the plugin's view command.
-    #[allow(dead_code)] // built by the toolbar of the next PR
     Views(ViewOp),
 }
 
@@ -933,6 +932,7 @@ fn Body(
             .collect(),
         _ => Vec::new(),
     };
+    let noop = use_callback(|_: Run| {});
     let rows_run = on_run.filter(|_| more.row_action.is_some());
     let inputs = |i: usize| more.inputs.get(i).map_or(&[][..], Vec::as_slice);
     // The buttons without inputs share one row; each button with inputs is a group of its own.
@@ -1018,18 +1018,14 @@ fn Body(
                     p { class: "text-[var(--text-muted)]", {t("plugintab.empty")} }
                 }
             },
-            // G14 v2 A3: the Orders tab as data. This is the table; the toolbar and menus come next.
-            TabBody::Orders(o) if o.rows.is_empty() => rsx! {
-                p { class: "text-[var(--text-muted)]", {t("plugintab.empty")} }
-            },
+            // G14 v2 A3: the Orders tab as data, with its own toolbar and Filters panel.
             TabBody::Orders(o) => rsx! {
-                crate::plugin_table::RichTable {
-                    key: "{rev}",
-                    columns: o.columns.clone(),
-                    rows: o.rows.clone(),
+                crate::plugin_bang::OrdersScreen {
+                    orders: (**o).clone(),
                     more: more.clone(),
-                    row_keys: ahw_core::plugin_bang::row_keys(&more, &o.row_groups),
+                    run: on_run.unwrap_or(noop),
                     disabled,
+                    rev,
                 }
             },
             TabBody::Views(_) => rsx! {},
@@ -2903,7 +2899,8 @@ mod g8_tests {
         dom.rebuild_in_place();
         let h = dioxus_ssr::render(&dom);
         assert!(
-            h.contains("data-rich=\"true\"") && h.contains("data-role=\"plugin-tab-notice\""),
+            h.contains("data-role=\"orders-toolbar\"")
+                && h.contains("data-role=\"plugin-tab-notice\""),
             "{h}"
         );
         assert!(h.contains("Tên cột sai") && h.contains("AB-1"));
