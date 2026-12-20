@@ -591,7 +591,13 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("orders.toolbar", "Thanh công cụ của danh sách đơn"),
     ("orders.view", "Chế độ xem"),
     ("orders.search", "Tìm đơn"),
-    ("orders.search_hint", "Tìm kiếm"),
+    ("orders.search_hint", "Tìm trong danh sách…"),
+    ("orders.search_ph", "Tìm kiếm"),
+    (
+        "orders.values_failed",
+        "Không lấy được giá trị của cột, Filters dùng các dòng đang tải:",
+    ),
+    ("orders.view_keeps", "Sẽ lưu cùng chế độ xem:"),
     (
         "orders.side_none",
         "Plugin này không có lệnh tìm kiếm hoặc tag.",
@@ -657,6 +663,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("orders.no_group", "Bỏ nhóm"),
     ("orders.level", "cấp"),
     ("orders.sort_pick", "Chọn cột để sắp xếp"),
+    ("orders.sort_h", "Chọn cột để sắp xếp"),
     ("orders.no_sort", "Bỏ sắp xếp"),
     ("orders.view_add", "+ Thêm chế độ xem"),
     ("orders.view_add_title", "Thêm chế độ xem"),

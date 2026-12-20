@@ -285,11 +285,12 @@ fn NameDialog(
                     }
                 },
                 h3 { class: "text-base font-semibold", {title.clone()} }
+                label { class: "-mb-1.5 text-xs text-[var(--text-muted)]", r#for: "orders-view-name", {t("orders.view_name")} }
                 input {
                     r#type: "text",
+                    id: "orders-view-name",
                     class: "h-9 rounded-lg border border-[var(--border-c)] bg-[var(--bg)] px-2 text-sm outline-none focus:border-[var(--accent-c)]",
                     placeholder: t("orders.view_new"),
-                    "aria-label": t("orders.view_name"),
                     maxlength: "80",
                     value: name(),
                     "data-role": "orders-view-name",
@@ -299,9 +300,12 @@ fn NameDialog(
                     oninput: move |e| name.set(e.value()),
                 }
                 if !lines.is_empty() {
-                    ul { class: "flex flex-col gap-0.5 text-xs text-[var(--text-muted)]", "data-role": "orders-view-summary",
-                        for l in lines.iter() {
-                            li { "{l}" }
+                    div { class: "flex flex-col gap-1 rounded-lg bg-[var(--bg)] p-3 text-sm",
+                        p { class: "text-[var(--text-muted)]", {t("orders.view_keeps")} }
+                        ul { class: "flex flex-col gap-0.5", "data-role": "orders-view-summary",
+                            for l in lines.iter() {
+                                li { "{l}" }
+                            }
                         }
                     }
                 }
@@ -370,6 +374,23 @@ pub fn OrdersScreen(
                         all.push(v);
                     }
                 }
+            }
+        }));
+    }
+
+    // Opening Filters asks the plugin for the values of each column over the whole list, one at a time.
+    {
+        let pend = crate::plugin_bang_filters::pending_values(&orders);
+        use_effect(use_reactive!(|disabled, pend| {
+            if filters_open()
+                && !disabled
+                && let Some(col) = pend
+            {
+                run.call(Run {
+                    section: None,
+                    target: Target::Values(col),
+                    values: vec![],
+                });
             }
         }));
     }
@@ -568,6 +589,7 @@ pub fn OrdersScreen(
                     PopList {
                         id: "orders-sort-list",
                         label: t("orders.sort_pick"),
+                        heading: t("orders.sort_h"),
                         options: sort_options(&orders),
                         selected: orders.applied.sort.as_ref().map(|s| s.col.clone()),
                         open: sort_open,
@@ -625,7 +647,7 @@ pub fn OrdersScreen(
                 "{note}"
             }
         }
-        div { class: "flex min-h-0 min-w-0 items-start gap-3",
+        div { class: "relative flex min-h-0 min-w-0 items-start gap-3",
             div { class: "flex min-w-0 flex-1 flex-col gap-2",
                 div { class: "flex shrink-0 items-baseline gap-2",
                     h3 { class: "text-sm font-semibold", {t("orders.list")} }
@@ -976,5 +998,17 @@ pub(crate) mod tests {
         let s = dioxus_ssr::render(&dom);
         assert!(s.contains("data-role=\"orders-tim-note\"") && s.contains("Có 900 đơn khớp"));
         assert!(!html(Query::default(), false).contains("orders-tim-note"));
+    }
+
+    /// A4: the Add dialog has a visible name label and says what the view keeps; the search box says "Tìm kiếm"
+    /// next to a magnifier.
+    #[test]
+    fn a4_02_dialog_label_and_search_hint() {
+        let s = dialog("");
+        assert!(s.contains("for=\"orders-view-name\"") && s.contains("Tên chế độ xem"));
+        assert!(s.contains("Sẽ lưu cùng chế độ xem:"));
+        let s = html(Query::default(), false);
+        assert!(s.contains("placeholder=\"Tìm kiếm\""));
+        assert!(!s.contains("Tìm trong danh sách"));
     }
 }

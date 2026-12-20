@@ -228,7 +228,7 @@ pub fn SearchBox(source: String, side: Option<SideRun>, search: Signal<Search>) 
                     r#type: "text",
                     role: "combobox",
                     class: "h-8 min-w-0 flex-1 bg-transparent text-sm outline-none focus-visible:outline-none",
-                    placeholder: if people.is_empty() { t("orders.search_hint") } else { "" },
+                    placeholder: if people.is_empty() { t("orders.search_ph") } else { "" },
                     "aria-label": t("orders.search"),
                     "aria-expanded": open.to_string(),
                     "aria-controls": "orders-search-list",
