@@ -443,19 +443,12 @@ pub fn OrdersScreen(
         });
     });
     {
-        let (src, view, keep) = (
-            orders.source.clone(),
-            orders.view.clone(),
-            orders.applied.clone(),
-        );
+        let keep = orders.applied.clone();
         let seen = refreshed();
         use_effect(use_reactive!(|seen| {
             if seen > 0 {
-                run.call(Run {
-                    section: None,
-                    target: Target::Query(run_stdin(&src, &view, Some(&keep))),
-                    values: vec![],
-                });
+                // The same view and filters; the search box is carried by `go`.
+                go.call((None, Some(keep.clone()), vec![]));
             }
         }));
     }
