@@ -112,6 +112,7 @@ pub(crate) fn sample(applied: Query) -> (Orders, More) {
         notes: vec![],
         tim: None,
         col_values: Default::default(),
+        search_ids: None,
     };
     (o, more)
 }

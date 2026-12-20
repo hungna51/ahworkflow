@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use ahw_core::plugin_settings::ProcessEnv;
 use ahw_core::plugin_tab::{
-    Cell, GroupRow, MAX_ROWS, Pill, Rgb, Screen, TabBody, TabError, run_screen,
+    Cell, GroupRow, MAX_RICH_ROWS, Pill, Rgb, Screen, TabBody, TabError, run_screen,
 };
 use serde_json::{Value, json};
 
@@ -359,8 +359,8 @@ fn bg_16_a_secret_is_hidden_in_labels_names_and_group_labels() {
 }
 
 #[test]
-fn bg_17_group_rows_count_toward_the_500_rows() {
-    let mut rows: Vec<Value> = (0..597)
+fn bg_17_group_rows_count_toward_the_2000_rows() {
+    let mut rows: Vec<Value> = (0..2097)
         .map(|i| json!({ "id": i.to_string(), "cells": ["a"], "color": "#000000" }))
         .collect();
     for at in [0, 200, 400] {
@@ -371,14 +371,14 @@ fn bg_17_group_rows_count_toward_the_500_rows() {
     }
     let s = ok(&table(&["A"], json!(rows)));
     assert!(s.view.truncated);
-    assert_eq!(rows_of(&s).len(), MAX_ROWS);
+    assert_eq!(rows_of(&s).len(), MAX_RICH_ROWS);
     for n in [
         s.more.row_ids.len(),
         s.more.cells.len(),
         s.more.row_color.len(),
         s.more.group.len(),
     ] {
-        assert_eq!(n, MAX_ROWS);
+        assert_eq!(n, MAX_RICH_ROWS);
     }
 }
 

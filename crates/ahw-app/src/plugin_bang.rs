@@ -2,16 +2,17 @@
 //! draws the source tabs, the toolbar (view selector, Group, Sort, Filters) and the table, and turns every
 //! click into the next query: it runs at once, on SharePoint, from the first page (G14 item 1.5).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use ahw_core::plugin_bang::{ColDef, Orders, Query, ViewOp, row_keys};
+use ahw_core::plugin_bang::{ColDef, Edited, Orders, Query, ViewOp, row_keys};
 use ahw_core::plugin_tab::{FieldKind, More};
 use ahw_core::plugin_tim::{Extra, Search, run_stdin_with};
 use dioxus::prelude::*;
 
 use crate::listbox::{Listbox, Opt, Point, PopList};
 use crate::plugin_bang_filters::FiltersPanel;
+use crate::plugin_chon::{EditDialog, Pick};
 use crate::plugin_orders::{ICON_BTN, SourceTabs, icon};
 use crate::plugin_search::{SearchBox, use_debounced};
 use crate::plugin_tab::{Run, SideRun, Target};
@@ -28,6 +29,7 @@ const ICON_GROUP: &str = "M3 6h18M3 12h12M3 18h6";
 const ICON_SORT: &str = "M8 4v16M4 16l4 4 4-4M16 20V4M12 8l4-4 4 4";
 const ICON_FILTER: &str = "M3 5h18l-7 8v6l-4 2v-8z";
 const ICON_OFF: &str = "M18 6 6 18M6 6l12 12";
+const ICON_EDIT: &str = "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z";
 
 /// The line icon of a column kind (G14 item 6: text, person, choice, date, number).
 pub fn kind_icon(kind: FieldKind) -> &'static str {
@@ -330,6 +332,15 @@ fn NameDialog(
     }
 }
 
+/// The tags the table was run with, when they were for the source on screen.
+pub fn tags_now(last: &(String, Vec<String>), source: &str) -> Vec<String> {
+    if last.0 == source {
+        last.1.clone()
+    } else {
+        vec![]
+    }
+}
+
 /// The Orders tab: source tabs, toolbar, table and the Filters panel.
 #[component]
 pub fn OrdersScreen(
@@ -345,8 +356,43 @@ pub fn OrdersScreen(
     /// Goes up when orders were changed (a save), so the tag counts are asked again.
     #[props(default)]
     recount: u32,
+    /// A page is loading under the rows.
+    #[props(default)]
+    loading: bool,
+    /// "Sửa N đơn" runs; what the plugin said about the last one, and why a run failed.
+    #[props(default)]
+    editing: bool,
+    #[props(default)] edited: Option<Edited>,
+    #[props(default)] notice: Option<String>,
+    /// A page failed: no more pages by themselves; "Thử lại" asks again.
+    #[props(default)]
+    page_failed: bool,
 ) -> Element {
     let mut filters_open = use_signal(|| false);
+    // The orders chosen (G14 item 14): they stay through a new page, a sort or a group, and go when a filter hides them.
+    let pick = Pick {
+        ids: use_signal(BTreeSet::new),
+        anchor: use_signal(|| None),
+    };
+    let mut menu: Signal<Option<Point>> = use_signal(|| None);
+    let mut menu_open = use_signal(|| false);
+    let menu_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
+    let mut edit_open = use_signal(|| false);
+    // The orders of the box are fixed when it opens; what the plugin answered shows in it until it closes.
+    let mut edit_ids: Signal<Vec<String>> = use_signal(Vec::new);
+    let mut shown_edit: Signal<Option<Edited>> = use_signal(|| None);
+    {
+        let ids = more.row_ids.clone();
+        let n = orders.rows.len();
+        use_effect(use_reactive!(|ids, n| {
+            let _ = n;
+            let mut p = pick;
+            let have: std::collections::HashSet<&String> = ids.iter().collect();
+            if !p.ids.peek().iter().all(|i| have.contains(i)) {
+                p.ids.write().retain(|i| have.contains(i));
+            }
+        }));
+    }
     let mut group_open = use_signal(|| false);
     let mut sort_open = use_signal(|| false);
     let g_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
@@ -401,6 +447,8 @@ pub fn OrdersScreen(
     let search: Signal<Search> = use_signal(Default::default);
     let settled = use_debounced(move || search.read().clone());
     let mut sent: Signal<Search> = use_signal(Default::default);
+    // The tags of the last run and the source they were for: a refresh (a save, a write) keeps them.
+    let mut cur_tag: Signal<(String, Vec<String>)> = use_signal(Default::default);
     let go = use_callback({
         let o = o.clone();
         move |(view, over, tag): (Option<String>, Option<Query>, Vec<String>)| {
@@ -409,6 +457,7 @@ pub fn OrdersScreen(
                 return;
             }
             let view = view.unwrap_or_else(|| o.view.clone());
+            cur_tag.set((o.source.clone(), tag.clone()));
             let extra = Extra {
                 tag,
                 search: settled.peek().clone(),
@@ -444,16 +493,19 @@ pub fn OrdersScreen(
     });
     {
         let keep = orders.applied.clone();
+        let src = orders.source.clone();
         let seen = refreshed();
         use_effect(use_reactive!(|seen| {
             if seen > 0 {
                 // The same view and filters; the search box is carried by `go`.
-                go.call((None, Some(keep.clone()), vec![]));
+                go.call((None, Some(keep.clone()), tags_now(&cur_tag.peek(), &src)));
             }
         }));
     }
     // The table follows the search once it settles; a run that waited for the plugin goes out after it.
     let applied = orders.applied.clone();
+    let applied_now = applied.clone();
+    let src_now = orders.source.clone();
     use_effect(use_reactive!(|disabled, applied| {
         let now = settled();
         if !disabled && !now.same_query(&sent.peek()) {
@@ -467,7 +519,54 @@ pub fn OrdersScreen(
             values: vec![],
         });
     });
+    // The next page: asked for when the table is scrolled near the bottom, and at once when it does not fill its frame.
+    let next = use_callback(move |()| {
+        run.call(Run {
+            section: None,
+            target: Target::Page,
+            values: vec![],
+        });
+    });
+    {
+        let (has_more, n) = (orders.has_more, orders.rows.len());
+        let paused = edit_open() || page_failed;
+        use_effect(use_reactive!(|has_more, n, disabled, paused| {
+            if has_more && n > 0 && !disabled && !paused {
+                spawn(async move {
+                    let short = document::eval("const e = document.querySelector('[data-role=plugin-tab-scroll]'); return !e || e.scrollHeight <= e.clientHeight + 4;")
+                        .join::<bool>()
+                        .await
+                        .unwrap_or(false);
+                    if short {
+                        next.call(());
+                    }
+                });
+            }
+        }));
+    }
+    {
+        // A write came back: the first page is read again; the box closes unless some order was refused.
+        use_effect(use_reactive!(|edited| {
+            if let Some(e) = edited
+                && *edit_open.peek()
+            {
+                if e.failed.is_empty() && !e.unsure {
+                    edit_open.set(false);
+                } else if !e.failed.is_empty() {
+                    // A second Save writes only the orders that were refused.
+                    edit_ids.set(e.failed.iter().map(|(id, _)| id.clone()).collect());
+                }
+                shown_edit.set(Some(e));
+                go.call((
+                    None,
+                    Some(applied_now.clone()),
+                    tags_now(&cur_tag.peek(), &src_now),
+                ));
+            }
+        }));
+    }
     let keys = row_keys(&more, &orders.row_groups);
+    let more_ids = more.row_ids.clone();
     let total = orders
         .total
         .map(|n| format!("{} / {n}", data_rows(&orders, &more)));
@@ -696,6 +795,13 @@ pub fn OrdersScreen(
                         more: more.clone(),
                         row_keys: keys,
                         disabled,
+                        pick,
+                        loading,
+                        on_end: (orders.has_more && !page_failed && !edit_open()).then_some(next),
+                        on_menu: move |(_, at): (String, Option<Point>)| {
+                            menu.set(at);
+                            menu_open.set(true);
+                        },
                         // A press on a row opens the order in its own window (G16 item 16.1); `Loaded` takes it.
                         rows_run: Some(run),
                     }
@@ -721,6 +827,66 @@ pub fn OrdersScreen(
                         });
                     },
                 }
+            }
+        }
+        if let Some(at) = menu() {
+            div {
+                class: "fixed",
+                style: format!("left:{}px;top:{}px", at.0, at.1),
+                PopList {
+                    id: "orders-row-menu",
+                    label: t("orders.row_menu"),
+                    options: vec![Opt { value: "edit".into(), label: t("orders.edit").into(), icon: ICON_EDIT, ..Opt::default() }],
+                    selected: None,
+                    open: menu_open,
+                    trigger: menu_btn,
+                    on_pick: move |_: String| {
+                        let chosen = pick.ids.peek();
+                        let mut seen = BTreeSet::new();
+                        edit_ids.set(
+                            (more_ids.iter())
+                                .filter(|i| chosen.contains(*i) && seen.insert((*i).clone()))
+                                .cloned()
+                                .collect(),
+                        );
+                        shown_edit.set(None);
+                        // One order opens its own window (G16), as a press on its row does.
+                        let one = edit_ids.peek().first().cloned().filter(|_| edit_ids.peek().len() == 1);
+                        match one {
+                            Some(id) => run.call(Run { section: None, target: Target::Row(id), values: vec![] }),
+                            None => edit_open.set(true),
+                        }
+                    },
+                }
+            }
+        }
+        if edit_open() {
+            EditDialog {
+                orders: orders.clone(),
+                more: more.clone(),
+                ids: edit_ids(),
+                busy: disabled,
+                edited: shown_edit(),
+                notice: notice.clone(),
+                on_save: move |stdin: serde_json::Value| {
+                    run.call(Run { section: None, target: Target::EditMany(stdin), values: vec![] });
+                },
+                on_close: move |()| {
+                    // The answer of a write that runs shows only when the box is open.
+                    if !editing {
+                        edit_open.set(false);
+                        shown_edit.set(None);
+                    }
+                },
+            }
+        }
+        if page_failed {
+            button {
+                r#type: "button",
+                class: "h-8 shrink-0 self-start rounded-lg border border-[var(--border-c)] px-3 text-sm hover:bg-[var(--hover-bg)]",
+                "data-role": "orders-page-retry",
+                onclick: move |_| next.call(()),
+                {t("orders.retry")}
             }
         }
         if let Some(d) = dialog() {
@@ -759,6 +925,15 @@ pub(crate) mod tests {
     use super::*;
     use crate::orders_sample::sample;
     use ahw_core::plugin_bang::Rel;
+
+    /// BG-153: a refresh after a save keeps the tags of the last run, for the source on screen only.
+    #[test]
+    fn bg_153_a_refresh_keeps_the_tags() {
+        let last = ("Đơn hàng".to_owned(), vec!["Quá hạn".to_owned()]);
+        assert_eq!(tags_now(&last, "Đơn hàng"), ["Quá hạn"]);
+        assert!(tags_now(&last, "Báo giá").is_empty());
+        assert!(tags_now(&Default::default(), "Đơn hàng").is_empty());
+    }
 
     #[derive(Props, Clone, PartialEq)]
     struct P {
