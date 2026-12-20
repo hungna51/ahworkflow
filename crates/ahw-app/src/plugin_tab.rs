@@ -661,6 +661,13 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
     // What a click on a row of the Orders tab needs to open that order's window (G16 item 16).
     let (tab_dir, tab_cmd) = (dir.clone(), command.clone());
     let settings = try_use_context::<Arc<ahw_core::settings::SettingsStore>>();
+    let ai = try_use_context::<crate::run::Hosts>()
+        .zip(try_use_context::<ahw_core::context::Context>())
+        .map(|(hosts, ctx)| crate::order_ai::AiEnv {
+            hosts,
+            ctx,
+            root: crate::data_dir().join("workflows"),
+        });
     let (dir_side, command_side) = (dir.clone(), command.clone());
     let mut panel = use_signal(|| {
         let mut p = Panel::new(dir, command);
@@ -721,6 +728,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                 on_run: {
                     let (m, p) = (manager.clone(), plugin.clone());
                     let (tab_cmd, tab_dir, settings) = (tab_cmd.clone(), tab_dir.clone(), settings.clone());
+                    let ai = ai.clone();
                     move |click: Run| {
                         // A row of the Orders tab opens its own window; the table stays usable (G16 item 16.1).
                         if let (Target::Row(id), true, Some(settings)) =
@@ -737,6 +745,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                                 code,
                                 labels,
                                 manager: m.clone(),
+                                ai: ai.clone(),
                                 settings,
                             };
                             if let Err(e) = crate::order_window::open(open) {

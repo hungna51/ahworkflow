@@ -1152,6 +1152,12 @@ pub fn OrderView(p: ViewProps) -> Element {
                     class: "hidden w-[360px] shrink-0 flex-col gap-4 border-l border-[var(--border-c)] bg-[var(--surface)] p-4 min-[1000px]:flex",
                     "aria-label": t("order.chat"),
                     "data-role": "chat-slot",
+                    // G17 A10: the plugin-declared `job` frame (the AI tab).
+                    if let Load::Ready(d) = &p.load {
+                        for tab in d.tabs.iter().filter(|x| x.frame == "job") {
+                            crate::order_ai::AiTab { key: "{tab.name}", ma_don: tab.ma_don.clone(), label: tab.label.clone() }
+                        }
+                    }
                     if busy {
                         for (i, w) in [("w-2/3", "w-1/3"), ("w-5/6", "w-1/2"), ("w-3/4", "w-1/4")].iter().enumerate() {
                             div { key: "{i}", class: "flex gap-2",
