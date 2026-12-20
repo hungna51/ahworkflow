@@ -257,6 +257,8 @@ pub struct Panel {
     pub follow: Option<Run>,
     /// The answer of the last "Sửa N đơn"; cleared when the next one starts.
     pub edited: Option<ahw_core::plugin_bang::Edited>,
+    /// Goes up when orders were written, so the tag counts are asked again.
+    pub recount: u32,
     /// The stdin that made the screen: the next page repeats it with the cursor.
     last: Option<Value>,
     /// The stdin of the query that runs now; it becomes `last` when the screen comes.
@@ -278,6 +280,7 @@ impl Panel {
             rev: 0,
             follow: None,
             edited: None,
+            recount: 0,
             last: None,
             sent: None,
             seq: 0,
@@ -485,6 +488,7 @@ impl Panel {
             (Ok(screen), _) if matches!(screen.view.body, TabBody::Edited(_)) => {
                 if let TabBody::Edited(e) = screen.view.body {
                     self.edited = Some(*e);
+                    self.recount += 1;
                     self.notice = None;
                 }
             }
@@ -744,6 +748,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                 busy: now.busy.clone(),
                 notice: now.notice.clone(),
                 edited: now.edited.clone(),
+                recount: now.recount,
                 edits: now.edits.clone(),
                 rev: now.rev,
                 side: SideRun::new(manager.clone(), plugin.clone(), dir_side.clone(), command_side.clone()),
@@ -1048,6 +1053,7 @@ pub fn TabArea(
     /// The answer of the last "Sửa N đơn" (G14 v2 A6).
     #[props(default)]
     edited: Option<ahw_core::plugin_bang::Edited>,
+    #[props(default)] recount: u32,
     /// With it, a button sends its inputs here; without it, a button calls `on_action`.
     on_run: Option<EventHandler<Run>>,
     /// A click on an attached file that has a path.
@@ -1099,7 +1105,7 @@ pub fn TabArea(
                             {why}
                         }
                     }
-                    Body { view, on_action, more, busy, on_run, on_open, edits, on_form, rev, side, edited, notice: notice.clone() }
+                    Body { view, on_action, more, busy, on_run, on_open, edits, on_form, rev, side, edited, recount, notice: notice.clone() }
                 },
             }
         }
@@ -1119,6 +1125,7 @@ fn Body(
     #[props(default)] rev: u32,
     side: Option<SideRun>,
     #[props(default)] edited: Option<ahw_core::plugin_bang::Edited>,
+    #[props(default)] recount: u32,
     #[props(default)] notice: Option<String>,
     /// Which section of the screen this is; `None` is the screen itself.
     #[props(default)]
@@ -1242,6 +1249,7 @@ fn Body(
                     loading: busy.as_ref().is_some_and(|b| b.target == Target::Page),
                     editing: busy.as_ref().is_some_and(|b| matches!(b.target, Target::EditMany(_))),
                     edited,
+                    recount,
                     notice,
                 }
             },
