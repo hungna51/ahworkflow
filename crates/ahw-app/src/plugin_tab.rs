@@ -101,6 +101,8 @@ pub enum Target {
     Query(Value),
     /// Add, rename or delete a saved view: runs the plugin's view command.
     Views(ViewOp),
+    /// The distinct values of a column of the source on the screen, for Filters.
+    Values(String),
 }
 
 /// The form of the screen itself, or of one of its sections.
@@ -163,6 +165,69 @@ pub fn run_job(manager: Option<&PluginManager>, plugin: &str, job: &Job) -> Resu
     };
     plugin_tab::run_screen(&job.dir, &job.command, &job.stdin, &env, job.timeout)
         .map_err(|e| e.to_string())
+}
+
+/// Runs a command next to the tab's own (search hints, tags) off the UI thread, without touching the
+/// screen or the busy state (G14 v2 A5).
+#[derive(Clone)]
+pub struct SideRun {
+    plugin: String,
+    dir: PathBuf,
+    command: Vec<String>,
+    manager: Option<Arc<PluginManager>>,
+}
+
+impl PartialEq for SideRun {
+    fn eq(&self, o: &Self) -> bool {
+        let same = match (&self.manager, &o.manager) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        same && (&self.plugin, &self.dir, &self.command) == (&o.plugin, &o.dir, &o.command)
+    }
+}
+
+impl SideRun {
+    pub fn new(
+        manager: Option<Arc<PluginManager>>,
+        plugin: String,
+        dir: PathBuf,
+        command: Vec<String>,
+    ) -> Self {
+        Self {
+            plugin,
+            dir,
+            command,
+            manager,
+        }
+    }
+
+    /// `word` is the last word of the command: `tim-goi-y`, `tim-nguoi`, `tag`.
+    pub async fn call(
+        &self,
+        word: &str,
+        stdin: Value,
+    ) -> Result<ahw_core::plugin_tim::Side, String> {
+        let command = ahw_core::plugin_tim::side_command(&self.command, word)
+            .ok_or_else(|| t("orders.side_none").to_owned())?;
+        let job = Job {
+            dir: self.dir.clone(),
+            command,
+            stdin,
+            timeout: plugin_tab::TIMEOUT,
+            at: 0,
+        };
+        let (manager, plugin) = (self.manager.clone(), self.plugin.clone());
+        let screen =
+            tokio::task::spawn_blocking(move || run_job(manager.as_deref(), &plugin, &job))
+                .await
+                .map_err(|e| e.to_string())??;
+        match screen.view.body {
+            TabBody::Side(s) => Ok(*s),
+            _ => Err(t("orders.side_none").to_owned()),
+        }
+    }
 }
 
 /// One tab's area: which command it runs now (the tab's own at first, then a button's) and what it shows.
@@ -289,6 +354,20 @@ impl Panel {
                     None,
                 )
             }
+            Target::Values(col) => {
+                let State::Ready(TabView {
+                    body: TabBody::Orders(o),
+                    ..
+                }) = &self.state
+                else {
+                    return None;
+                };
+                (
+                    self.now.clone(),
+                    plugin_bang::values_stdin(&o.source, col),
+                    None,
+                )
+            }
             Target::Open { field, file } => {
                 let form = form_in(&self.state, run.section)?;
                 let field = form
@@ -347,7 +426,34 @@ impl Panel {
             (Ok(screen), ran) if matches!(screen.view.body, TabBody::Views(_)) => {
                 self.views_done(screen, ran);
             }
-            (Ok(screen), _) => {
+            // The column is the one that was asked for, not the `cot` of the answer: a wrong or empty `cot`
+            // must still settle the question, or Filters would ask it again for ever.
+            (Ok(screen), ran) if matches!(screen.view.body, TabBody::Values(_)) => {
+                if let Some(Run {
+                    target: Target::Values(col),
+                    ..
+                }) = ran
+                {
+                    let TabBody::Values(v) = screen.view.body else {
+                        return;
+                    };
+                    let values = if v.col == col { v.values } else { vec![] };
+                    self.values_done(col, values);
+                }
+            }
+            (Ok(mut screen), _) => {
+                // The values Filters asked for stay while the screen is of the same source.
+                if let (
+                    State::Ready(TabView {
+                        body: TabBody::Orders(old),
+                        ..
+                    }),
+                    TabBody::Orders(new),
+                ) = (&mut self.state, &mut screen.view.body)
+                    && old.source == new.source
+                {
+                    new.col_values = std::mem::take(&mut old.col_values);
+                }
                 // An Orders screen over an Orders screen keeps the toolbar and its open panels (G14 v2 A3).
                 let keep = matches!(
                     (&self.state, &screen.view.body),
@@ -366,6 +472,19 @@ impl Panel {
                 self.shown += u32::from(!keep);
                 self.rev += 1;
             }
+            // A plugin without `gia_tri_cot` leaves the panel on the values of the loaded rows; the reason is
+            // logged and said in a note.
+            (
+                Err(why),
+                Some(Run {
+                    target: Target::Values(col),
+                    ..
+                }),
+            ) => {
+                eprintln!("gia_tri_cot `{col}`: {why}");
+                self.values_done(col.clone(), vec![]);
+                self.notice = Some(format!("{} {col}", t("orders.values_failed")));
+            }
             (Err(why), Some(run)) => {
                 self.notice = Some(match run.target {
                     // The plugin's own words (Vietnamese) say what is wrong with a query.
@@ -374,6 +493,18 @@ impl Panel {
                 });
             }
             (Err(why), None) => self.state = State::Failed(why),
+        }
+    }
+
+    /// The values of a column came (empty when the plugin has none to give): kept for Filters.
+    fn values_done(&mut self, col: String, values: Vec<String>) {
+        if let State::Ready(TabView {
+            body: TabBody::Orders(o),
+            ..
+        }) = &mut self.state
+        {
+            o.col_values.insert(col, values);
+            self.rev += 1;
         }
     }
 
@@ -435,7 +566,7 @@ impl Panel {
 }
 
 /// What the plugin said when it refused a query: its message without the exit code in front.
-fn refusal(why: &str) -> String {
+pub(crate) fn refusal(why: &str) -> String {
     match why
         .strip_prefix("exited with code ")
         .and_then(|r| r.split_once(": "))
@@ -507,6 +638,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
     let manager = try_use_context::<Arc<PluginManager>>();
     let files = try_use_context::<crate::files_dock::FilesOpen>();
     let key = format!("{plugin}/{}", command.join(" "));
+    let (dir_side, command_side) = (dir.clone(), command.clone());
     let mut panel = use_signal(|| {
         let mut p = Panel::new(dir, command);
         if let Some((view, more)) = remembered(&key) {
@@ -522,7 +654,11 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
         let (m, p) = (m.clone(), p.clone());
         async move {
             run();
-            let job = panel.write().load();
+            let mut job = panel.write().load();
+            // The first run also lets the plugin refresh its store in the background (G15).
+            if plugin_bang::is_orders_command(&job.command) {
+                job.stdin = ahw_core::plugin_tim::open_stdin();
+            }
             execute(m, p, job, panel).await;
         }
     });
@@ -543,6 +679,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                 notice: now.notice.clone(),
                 edits: now.edits.clone(),
                 rev: now.rev,
+                side: SideRun::new(manager.clone(), plugin.clone(), dir_side.clone(), command_side.clone()),
                 on_retry: move |()| {
                     panel.write().retry();
                     *run.write() += 1;
@@ -851,6 +988,8 @@ pub fn TabArea(
     /// Something done in a form: the section it is in, and what.
     on_form: Option<EventHandler<(Option<usize>, Edit)>>,
     #[props(default)] rev: u32,
+    /// Where the Orders tab asks for search hints and tags.
+    side: Option<SideRun>,
 ) -> Element {
     rsx! {
         section {
@@ -890,7 +1029,7 @@ pub fn TabArea(
                             {why}
                         }
                     }
-                    Body { view, on_action, more, busy, on_run, on_open, edits, on_form, rev }
+                    Body { view, on_action, more, busy, on_run, on_open, edits, on_form, rev, side }
                 },
             }
         }
@@ -908,6 +1047,7 @@ fn Body(
     #[props(default)] edits: BTreeMap<Option<usize>, FormEdit>,
     on_form: Option<EventHandler<(Option<usize>, Edit)>>,
     #[props(default)] rev: u32,
+    side: Option<SideRun>,
     /// Which section of the screen this is; `None` is the screen itself.
     #[props(default)]
     section: Option<usize>,
@@ -1026,9 +1166,10 @@ fn Body(
                     run: on_run.unwrap_or(noop),
                     disabled,
                     rev,
+                    side,
                 }
             },
-            TabBody::Views(_) => rsx! {},
+            TabBody::Views(_) | TabBody::Values(_) | TabBody::Side(_) => rsx! {},
             TabBody::List(items) => rsx! {
                 ul { class: "flex flex-col gap-1", "data-role": "plugin-tab-list",
                     for item in items.iter() {
@@ -2904,5 +3045,112 @@ mod g8_tests {
             "{h}"
         );
         assert!(h.contains("Tên cột sai") && h.contains("AB-1"));
+    }
+
+    /// BG-144: the Orders tab draws the search box (working, not off) and no row of tags until the plugin
+    /// has given some; a tab that is not the Orders tab has no side commands.
+    #[test]
+    fn bg_144_orders_tab_has_search_and_tags() {
+        let (o, more) = crate::orders_sample::sample(Default::default());
+        #[derive(Props, Clone, PartialEq)]
+        struct P {
+            state: State,
+            more: More,
+        }
+        #[allow(non_snake_case)]
+        fn Root(p: P) -> Element {
+            let run = use_callback(|_: Run| {});
+            rsx! { TabArea { title: "Đơn", state: p.state, more: p.more, on_run: run, on_retry: |()| {}, on_action: |_| {} } }
+        }
+        let state = State::Ready(view(TabBody::Orders(Box::new(o)), vec![], false));
+        let mut dom = VirtualDom::new_with_props(Root, P { state, more });
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert!(h.contains("role=\"combobox\"") && h.contains("placeholder=\"Tìm kiếm\""));
+        assert!(!h.contains("data-role=\"orders-search\" disabled"));
+        assert!(!h.contains("orders-tags"));
+        let side = SideRun::new(
+            None,
+            "p".into(),
+            PathBuf::from("."),
+            cmd(&["x", "tab", "kho"]),
+        );
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let err = rt.block_on(side.call("tag", json!({}))).unwrap_err();
+        assert_eq!(err, t("orders.side_none"));
+        // A plugin that gives `tab don` but is not there: the run fails and says so; nothing panics.
+        let side = SideRun::new(
+            None,
+            "p".into(),
+            PathBuf::from("."),
+            cmd(&["no-such-plugin-exe", "tab", "don"]),
+        );
+        assert!(rt.block_on(side.call("tim-nguoi", json!({}))).is_err());
+        // The first run of the tab also asks the plugin to refresh its store.
+        assert_eq!(
+            ahw_core::plugin_tim::open_stdin(),
+            json!({ "truy_van": { "mo_tab": true } })
+        );
+    }
+
+    /// A4: the answer settles the column that was asked for, whatever its `cot` says; an error settles it too
+    /// (with a note), so Filters never asks again.
+    #[test]
+    fn a4_03_a_values_answer_settles_the_column_asked() {
+        let ask = |p: &mut Panel, col: &str| {
+            p.start(Run {
+                section: None,
+                target: Target::Values(col.into()),
+                values: vec![],
+            })
+            .unwrap()
+        };
+        let answer = |col: &str| Screen {
+            view: view(
+                TabBody::Values(ahw_core::plugin_bang::ColValues {
+                    col: col.into(),
+                    values: vec!["x".into()],
+                }),
+                vec![],
+                false,
+            ),
+            more: More::default(),
+        };
+        let pending = |p: &Panel| {
+            let State::Ready(TabView {
+                body: TabBody::Orders(o),
+                ..
+            }) = &p.state
+            else {
+                panic!("{:?}", p.state)
+            };
+            crate::plugin_bang_filters::pending_values(o)
+        };
+        let mut p = orders_panel();
+        let first = pending(&p).expect("a shown column has no values yet");
+        // A wrong `cot`, then an empty one: the asked column is settled with no values.
+        for wrong in ["otro", ""] {
+            let job = ask(&mut p, &first);
+            p.finish(job.at, Ok(answer(wrong)));
+            assert_ne!(pending(&p).as_deref(), Some(first.as_str()));
+            let State::Ready(TabView {
+                body: TabBody::Orders(o),
+                ..
+            }) = &p.state
+            else {
+                panic!()
+            };
+            assert!(o.col_values[&first].is_empty() && !o.col_values.contains_key(wrong));
+        }
+        // An error settles the next one and leaves a note.
+        if let Some(next) = pending(&p) {
+            let job = ask(&mut p, &next);
+            p.finish(job.at, Err("lỗi".into()));
+            assert_ne!(pending(&p).as_deref(), Some(next.as_str()));
+            assert!(p.notice.is_some());
+        }
     }
 }
