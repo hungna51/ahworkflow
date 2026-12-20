@@ -18,6 +18,7 @@ pub mod history;
 pub mod host;
 mod listen;
 pub mod model;
+pub mod order_chat;
 pub mod order_window;
 pub mod plugin;
 pub mod plugin_bang;
