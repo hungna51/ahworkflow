@@ -331,14 +331,6 @@ pub fn AiTab(ma_don: String, label: String) -> Element {
     let live = matches!(status, AiStatus::Running | AiStatus::Waiting);
     rsx! {
         div { class: "flex min-h-0 flex-1 flex-col gap-3", "data-role": "ai-tab", "data-ma-don": "{ma_don}",
-            div { class: "flex items-center gap-2",
-                span { class: "inline-flex items-center gap-1 rounded-lg border border-[var(--accent-c)] px-3 py-1 text-xs font-semibold", "data-role": "ai-tab-label",
-                    {label.clone()}
-                    if status == AiStatus::Waiting {
-                        span { class: "h-2 w-2 animate-pulse rounded-full bg-[var(--warn)] motion-reduce:animate-none", "data-role": "ai-dot" }
-                    }
-                }
-            }
             div { class: "flex items-start justify-between gap-2",
                 div { class: "flex flex-col",
                     h2 { class: "text-sm font-bold", "data-role": "ai-title", {title} }

@@ -76,7 +76,7 @@ impl OrderOpen {
     }
 
     /// Starts `lenh` off the UI thread.
-    fn start(
+    pub(crate) fn start(
         &self,
         lenh: &'static str,
         extra: Value,
@@ -95,7 +95,12 @@ impl OrderOpen {
         })
     }
 
-    async fn call(&self, lenh: &'static str, extra: Value, secs: u64) -> Result<Value, String> {
+    pub(crate) async fn call(
+        &self,
+        lenh: &'static str,
+        extra: Value,
+        secs: u64,
+    ) -> Result<Value, String> {
         self.start(lenh, extra, secs)
             .await
             .map_err(|e| e.to_string())?
@@ -689,6 +694,7 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                 veil: veil(),
                 restored: restored(),
                 announce: announce(),
+                chat: Some(o.clone()),
                 on_act,
             }
         }

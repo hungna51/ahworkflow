@@ -1047,7 +1047,19 @@ pub struct ViewProps {
     pub restored: String,
     #[props(default)]
     pub announce: String,
+    /// The order whose chat column (A8) fills the 360 px slot; `None` leaves the slot to the grey blocks.
+    #[props(default)]
+    pub chat: Option<crate::order_window::OrderOpen>,
     pub on_act: EventHandler<Act>,
+}
+
+/// The code the thread buttons carry: "Re: <code>".
+fn chat_code(load: &Load, o: &crate::order_window::OrderOpen) -> String {
+    match load {
+        Load::Ready(d) if !d.code.is_empty() => d.code.clone(),
+        _ if !o.code.is_empty() => o.code.clone(),
+        _ => o.id.clone(),
+    }
 }
 
 /// The whole window: title bar, form (or the grey blocks), the chat column's place, and the footer.
@@ -1057,6 +1069,11 @@ pub fn OrderView(p: ViewProps) -> Element {
     let display = use_display();
     let fmt = display.date;
     let busy = matches!(p.load, Load::Loading(_));
+    let mut ai_on = use_signal(|| false);
+    let ai_tab = match &p.load {
+        Load::Ready(d) => d.tabs.iter().find(|x| x.frame == "job"),
+        _ => None,
+    };
     let (editable, dirty, can_files) = match &p.load {
         Load::Ready(d) => (d.can_edit, p.edit.dirty(&d.form), d.can_edit),
         _ => (false, false, false),
@@ -1152,13 +1169,19 @@ pub fn OrderView(p: ViewProps) -> Element {
                     class: "hidden w-[360px] shrink-0 flex-col gap-4 border-l border-[var(--border-c)] bg-[var(--surface)] p-4 min-[1000px]:flex",
                     "aria-label": t("order.chat"),
                     "data-role": "chat-slot",
-                    // G17 A10: the plugin-declared `job` frame (the AI tab).
-                    if let Load::Ready(d) = &p.load {
-                        for tab in d.tabs.iter().filter(|x| x.frame == "job") {
-                            crate::order_ai::AiTab { key: "{tab.name}", ma_don: tab.ma_don.clone(), label: tab.label.clone() }
+                    // G17 A10: the plugin-declared `job` frame is a tab beside the chat.
+                    if let Some(tab) = ai_tab {
+                        div { class: "flex shrink-0 gap-2", role: "tablist", "data-role": "col-tabs",
+                            button { class: if ai_on() { "rounded-lg border border-[var(--border-c)] px-3 py-1 text-xs font-semibold" } else { "rounded-lg border border-[var(--accent-c)] px-3 py-1 text-xs font-semibold" }, role: "tab", "aria-selected": (!ai_on()).to_string(), "data-role": "col-tab-chat", onclick: move |_| ai_on.set(false), {t("order.chat")} }
+                            button { class: if ai_on() { "rounded-lg border border-[var(--accent-c)] px-3 py-1 text-xs font-semibold" } else { "rounded-lg border border-[var(--border-c)] px-3 py-1 text-xs font-semibold" }, role: "tab", "aria-selected": ai_on().to_string(), "data-role": "col-tab-ai", onclick: move |_| ai_on.set(true), {tab.label.clone()} }
                         }
                     }
-                    if busy {
+                    if let (true, Some(tab)) = (ai_on(), ai_tab) {
+                        crate::order_ai::AiTab { key: "{tab.name}", ma_don: tab.ma_don.clone(), label: tab.label.clone() }
+                    } else {
+                    if let Some(o) = &p.chat {
+                        crate::order_chat::ChatPane { o: o.clone(), code: chat_code(&p.load, o) }
+                    } else if busy {
                         for (i, w) in [("w-2/3", "w-1/3"), ("w-5/6", "w-1/2"), ("w-3/4", "w-1/4")].iter().enumerate() {
                             div { key: "{i}", class: "flex gap-2",
                                 div { class: "ahw-skel h-9 w-9 shrink-0" }
@@ -1168,6 +1191,7 @@ pub fn OrderView(p: ViewProps) -> Element {
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
