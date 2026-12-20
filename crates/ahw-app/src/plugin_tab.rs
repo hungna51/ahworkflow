@@ -3117,10 +3117,10 @@ mod g8_tests {
         let job = page(&mut p).unwrap();
         assert_eq!(job.stdin["truy_van"]["con_tro"], json!("c1"));
         assert_eq!(job.stdin["truy_van"]["che_do_xem"], json!("ALL"));
-        p.finish(
-            job.at,
-            Ok(orders_screen(|o| (o.has_more, o.cursor) = (false, None))),
-        );
+        let mut next = orders_screen(|o| (o.has_more, o.cursor) = (false, None));
+        // The orders of the next page are others; a repeated one would be left out.
+        next.more.row_ids.iter_mut().for_each(|i| i.push_str("-p2"));
+        p.finish(job.at, Ok(next));
         assert_eq!(p.more.row_ids.len(), 2 * n);
         assert_eq!(p.rev, rev, "the table stays");
         assert!(page(&mut p).is_none());
