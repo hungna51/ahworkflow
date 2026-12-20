@@ -23,7 +23,10 @@ use ahw_core::{plugin, registry};
 
 const USAGE: &str = "usage:
   ahw validate <workflow>
-  ahw trigger <workflow> <block> [--text <text>] [--file <path>]
+  ahw trigger <workflow> <block> [--text <text>] [--file <path>] [--ma-don <order>]
+  ahw pause-don <workflow> <order>   (the order's job stops at its next block)
+  ahw resume-don <workflow> <order>
+  ahw don <workflow> <order>         (prints state/don/<order>.json)
   ahw step <workflow>
   ahw run <workflow>
   ahw pause <workflow> <block>
@@ -97,6 +100,22 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
             .and_then(|e| e.resume(block))
             .map(|()| println!("resumed: {block}"))
             .map_err(|e| e.to_string()),
+        [cmd, wf, don] if cmd == "pause-don" => open_engine(Path::new(wf))
+            .and_then(|e| e.pause_don(don))
+            .map(|()| println!("paused: {don}"))
+            .map_err(|e| e.to_string()),
+        [cmd, wf, don] if cmd == "resume-don" => open_engine(Path::new(wf))
+            .and_then(|e| e.resume_don(don))
+            .map(|()| println!("resumed: {don}"))
+            .map_err(|e| e.to_string()),
+        // Prints the order's state file; a Claude Code run polls this between steps.
+        [cmd, wf, don] if cmd == "don" => match ahw_core::engine::don_in(Path::new(wf), don) {
+            Ok(Some(st)) => serde_json::to_string(&st)
+                .map(|s| println!("{s}"))
+                .map_err(|e| e.to_string()),
+            Ok(None) => Err(format!("no job for order `{don}`")),
+            Err(e) => Err(e.to_string()),
+        },
         [cmd, wf] if cmd == "status" => {
             let wf = Path::new(wf);
             Workflow::load(wf).map_err(|e| e.to_string()).map(|_| {
@@ -141,18 +160,22 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
                 _ => e.to_string(),
             }),
         [cmd, wf, block, opts @ ..] if cmd == "trigger" => {
-            let (mut text, mut file) = (None, None);
+            let (mut text, mut file, mut don) = (None, None, None);
             let mut opts = opts.iter();
             while let Some(flag) = opts.next() {
                 let slot = match flag.as_str() {
                     "--text" => &mut text,
                     "--file" => &mut file,
+                    "--ma-don" => &mut don,
                     _ => return None,
                 };
                 *slot = Some(opts.next()?.as_str());
             }
             open_engine(Path::new(wf))
-                .and_then(|e| e.trigger(block, text, file.map(Path::new)))
+                .and_then(|e| match don {
+                    Some(d) => e.trigger_don(block, text, file.map(Path::new), d),
+                    None => e.trigger(block, text, file.map(Path::new)),
+                })
                 .map(|job| println!("{job}"))
                 .map_err(|e| e.to_string())
         }

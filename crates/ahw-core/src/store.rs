@@ -166,7 +166,12 @@ impl Queue {
 
     /// Moves the front job to inflight; returns its id and data.
     pub fn take(&self) -> io::Result<Option<(String, Vec<u8>)>> {
-        let Some((seq, job, path)) = self.entries()?.into_iter().next() else {
+        self.take_where(|_| true)
+    }
+
+    /// Like `take`, for the first queued job `ok` accepts.
+    pub fn take_where(&self, ok: impl Fn(&str) -> bool) -> io::Result<Option<(String, Vec<u8>)>> {
+        let Some((seq, job, path)) = self.entries()?.into_iter().find(|e| ok(&e.1)) else {
             return Ok(None);
         };
         let inflight = self.inflight_path(seq, &job);
