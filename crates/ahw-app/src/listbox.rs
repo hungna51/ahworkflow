@@ -23,12 +23,16 @@ pub struct Opt {
     pub label: String,
     pub icon: &'static str,
     pub hint: String,
+    /// Letters in a small square where the icon goes (the initials of a person).
+    pub badge: String,
     pub accent: bool,
     pub divider: bool,
 }
 
 /// Row height in px; the selection bar moves by this step.
 const ROW: usize = 32;
+/// Row height of the search hints.
+const ROW_TALL: usize = 40;
 /// Gap between rows entering, in ms.
 const STAGGER: usize = 35;
 /// A pause longer than this starts a new type-ahead word.
@@ -183,9 +187,14 @@ pub fn ListPanel(
     heading: String,
     /// A right click (or the Menu key, with no point) on row `.0`; `.1` is the pointer in window px.
     on_context: Option<EventHandler<(usize, Option<Point>)>>,
+    /// A ↵ at the end of the active row: Enter chooses it (search suggestions).
+    #[props(default)]
+    enter: bool,
 ) -> Element {
     let mut active = active;
-    let base = if heading.is_empty() { 0 } else { ROW };
+    // The search hints are taller (40 px) and wider than a menu, as in the sample.
+    let row = if enter { ROW_TALL } else { ROW };
+    let base = if heading.is_empty() { 0 } else { row };
     let n = options.len();
     let at = active().min(n.saturating_sub(1));
     let opt_id = |i: usize| format!("{id}-opt-{i}");
@@ -198,9 +207,15 @@ pub fn ListPanel(
             ));
         }
     }));
+    let hcls = if enter { "h-10" } else { "h-8" };
+    let wide = if enter {
+        "min-w-[min(26rem,calc(100vw-2rem))] max-w-[min(30rem,calc(100vw-1rem))]"
+    } else {
+        "min-w-full max-w-[min(20rem,calc(100vw-1rem))]"
+    };
     let place = if end { "right-0" } else { "left-0" };
     let cls = format!(
-        "absolute {place} top-full z-40 mt-2 max-h-64 min-w-full w-max max-w-[min(20rem,calc(100vw-1rem))] origin-top overflow-y-auto rounded-lg bg-[var(--surface)] p-1.5 shadow-lg ring-1 ring-[var(--border-c)] outline-none transition-[opacity,transform] duration-[400ms] {SPRING} motion-reduce:transition-none {}",
+        "absolute {place} top-full z-40 mt-2 max-h-64 {wide} w-max origin-top overflow-y-auto rounded-lg bg-[var(--surface)] p-1.5 shadow-lg ring-1 ring-[var(--border-c)] outline-none transition-[opacity,transform] duration-[400ms] {SPRING} motion-reduce:transition-none {}",
         if open {
             "opacity-100"
         } else {
@@ -228,15 +243,15 @@ pub fn ListPanel(
             },
             // The bar slides to the active row, whether the mouse or the keys put it there.
             li {
-                class: format!("pointer-events-none absolute inset-x-1.5 top-1.5 h-8 rounded-lg bg-[var(--hover-bg)] transition-transform duration-[350ms] {SPRING} motion-reduce:transition-none"),
-                style: "transform: translateY({base + at * ROW}px)",
+                class: format!("pointer-events-none absolute inset-x-1.5 top-1.5 {hcls} rounded-lg bg-[var(--hover-bg)] transition-transform duration-[350ms] {SPRING} motion-reduce:transition-none"),
+                style: "transform: translateY({base + at * row}px)",
                 "aria-hidden": "true",
                 role: "presentation",
                 "data-role": "listbox-bar",
             }
             if !heading.is_empty() {
                 li {
-                    class: "relative flex h-8 items-center px-2.5 text-xs font-semibold text-[var(--text-muted)]",
+                    class: format!("relative flex {hcls} items-center px-2.5 text-xs font-semibold text-[var(--text-muted)]"),
                     role: "presentation",
                     "data-role": "listbox-heading",
                     "{heading}"
@@ -249,7 +264,7 @@ pub fn ListPanel(
                     role: "option",
                     "aria-selected": (selected.as_deref() == Some(o.value.as_str())).to_string(),
                     class: format!(
-                        "relative flex h-8 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-lg px-2.5 text-sm transition-[opacity,transform] duration-[400ms] {SPRING} motion-reduce:transition-none {} {}",
+                        "relative flex {hcls} shrink-0 cursor-pointer items-center whitespace-nowrap rounded-lg px-2.5 text-sm transition-[opacity,transform] duration-[400ms] {SPRING} motion-reduce:transition-none {} {}",
                         if selected.as_deref() == Some(o.value.as_str()) || o.accent { "font-semibold text-[var(--accent-c)]" } else { "font-medium" },
                         if open { "translate-y-0 opacity-100" } else { "-translate-y-1.5 opacity-0" }
                     ) + if o.divider { " shadow-[inset_0_1px_0_var(--border-c)]" } else { "" },
@@ -267,9 +282,16 @@ pub fn ListPanel(
                             h.call((i, Some((p.x, p.y))));
                         }
                     },
-                    if o.icon.is_empty() && o.hint.is_empty() {
+                    if o.icon.is_empty() && o.hint.is_empty() && o.badge.is_empty() && !enter {
                         Label { text: o.label.clone(), mark: mark.clone() }
                     } else {
+                        if !o.badge.is_empty() {
+                            span {
+                                class: "mr-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--hover-bg)] text-[10px] font-semibold text-[var(--accent-c)]",
+                                "aria-hidden": "true",
+                                "{o.badge}"
+                            }
+                        }
                         if !o.icon.is_empty() {
                             svg {
                                 class: "mr-2 h-4 w-4 shrink-0 text-[var(--text-muted)]",
@@ -285,7 +307,13 @@ pub fn ListPanel(
                         }
                         span { class: "min-w-0 flex-1 truncate", Label { text: o.label.clone(), mark: mark.clone() } }
                         if !o.hint.is_empty() {
-                            span { class: "ml-4 shrink-0 text-xs font-normal text-[var(--text-muted)]", "{o.hint}" }
+                            span {
+                                class: if enter { "ml-4 shrink-0 rounded-lg bg-[var(--hover-bg)] px-2 py-0.5 text-xs font-normal text-[var(--text-muted)]" } else { "ml-4 shrink-0 text-xs font-normal text-[var(--text-muted)]" },
+                                "{o.hint}"
+                            }
+                        }
+                        if enter && i == at {
+                            kbd { class: "ml-2 shrink-0 rounded-lg border border-[var(--border-c)] px-1 text-xs font-normal text-[var(--text-muted)]", "aria-hidden": "true", "↵" }
                         }
                     }
                 }
