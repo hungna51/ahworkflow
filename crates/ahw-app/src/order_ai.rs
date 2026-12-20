@@ -241,7 +241,7 @@ fn act(env: &AiEnv, snap: &Snap, ma_don: &str, what: Do) -> Result<(), String> {
                 Ok(()) | Err(HostError::Running) => {}
                 Err(x) => return Err(e(x)),
             }
-            host.trigger_don(&w.block, None, None, ma_don)
+            host.trigger_don(&w.block, Some(ma_don), None, ma_don)
                 .map(drop)
                 .map_err(e)
         }
