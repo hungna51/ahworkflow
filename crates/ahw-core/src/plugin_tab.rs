@@ -87,6 +87,8 @@ pub enum TabBody {
     Views(Box<crate::plugin_bang::Views>),
     /// The answer of a search or tag command of the Orders tab (G14 v2 A5).
     Side(Box<crate::plugin_tim::Side>),
+    /// The distinct values of one column, for Filters.
+    Values(crate::plugin_bang::ColValues),
 }
 
 /// A colour of a form, read from `#rrggbb`.
@@ -699,6 +701,7 @@ pub(crate) fn part(v: &Value, plugin_dir: &Path, at: &str, top: bool) -> Result<
         "tag_ds" | "tim_goi_y" | "tim_nguoi" if top => {
             TabBody::Side(Box::new(crate::plugin_tim::side(view, obj, at)?))
         }
+        "gia_tri_cot" if top => TabBody::Values(crate::plugin_bang::col_values(obj)),
         other => return Err(shape(format!("unknown view `{other}`"))),
     };
     let mut actions = Vec::new();

@@ -111,6 +111,7 @@ pub(crate) fn sample(applied: Query) -> (Orders, More) {
         total: Some(183),
         notes: vec![],
         tim: None,
+        col_values: Default::default(),
     };
     (o, more)
 }
