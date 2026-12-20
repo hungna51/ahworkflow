@@ -54,6 +54,19 @@ pub struct OrderDoc {
     pub note: Option<String>,
     /// Names of the `person` columns that take several people.
     pub many: BTreeSet<String>,
+    /// The extra tabs the plugin declared in `tab` (G17 item 24).
+    pub tabs: Vec<DocTab>,
+}
+
+/// One entry of the doc's `tab`: a frame AHW fills itself, the plugin only says where it goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocTab {
+    pub name: String,
+    pub label: String,
+    /// `job`: the order's job (the only frame AHW fills so far).
+    pub frame: String,
+    /// The key the frame finds its data by; the order's code when the plugin left it empty.
+    pub ma_don: String,
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -75,16 +88,29 @@ pub fn parse_doc(v: &Value, plugin_dir: &Path) -> Result<OrderDoc, String> {
         .flatten()
         .find_map(|n| n.as_str().filter(|s| !s.is_empty()).map(str::to_owned));
     let don = v.get("don").cloned().unwrap_or_default();
+    let code = text(&don, "ma").to_owned();
+    let tabs = (v.get("tab").and_then(Value::as_array).into_iter().flatten())
+        .filter(|t| !text(t, "ten").is_empty() && !text(t, "khung").is_empty())
+        .map(|t| DocTab {
+            name: text(t, "ten").to_owned(),
+            label: text(t, "nhan").to_owned(),
+            frame: text(t, "khung").to_owned(),
+            ma_don: Some(text(t, "ma_don"))
+                .filter(|m| !m.is_empty())
+                .map_or(code.clone(), str::to_owned),
+        })
+        .collect();
     Ok(OrderDoc {
         id: match &don["id"] {
             Value::Number(n) => n.to_string(),
             other => other.as_str().unwrap_or_default().to_owned(),
         },
-        code: text(&don, "ma").to_owned(),
+        code,
         form,
         can_edit,
         note,
         many,
+        tabs,
     })
 }
 

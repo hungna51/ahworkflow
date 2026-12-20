@@ -48,6 +48,8 @@ pub struct OrderOpen {
     /// The names of the table's columns: the cell names of the grey blocks of a source not opened before.
     pub labels: Vec<String>,
     pub manager: Option<Arc<PluginManager>>,
+    /// How the AI tab reaches the workflows (G17 item 24); `None` draws no AI tab.
+    pub ai: Option<crate::order_ai::AiEnv>,
     pub settings: Arc<SettingsStore>,
 }
 
@@ -290,6 +292,7 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
     let source = o.source.clone();
     let mut look = use_signal(|| o.settings.get());
     use_context_provider(|| DisplayCtx(Signal::new(Display::now(&o.settings.get()))));
+    use_context_provider(|| crate::order_ai::AiCtx(o.ai.clone()));
     let first_layout = {
         let (source, labels) = (source.clone(), o.labels.clone());
         move || {
