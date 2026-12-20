@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ahw_core::catalog;
-use ahw_core::engine::{BlockState, Pending, don_in, pending_in};
+use ahw_core::engine::{
+    BlockState, EngineError, Pending, check_ma_don, don_in, job_alive_in, pending_in,
+};
 use ahw_core::host::HostError;
 use ahw_core::report::{self, JobReport};
 use dioxus::prelude::*;
@@ -57,6 +59,8 @@ pub struct Step {
     pub state: StepState,
     /// The prompt of an approval this step waits for.
     pub ask: Option<String>,
+    /// The job (root or child) the approval belongs to.
+    pub ask_job: String,
     pub error: Option<String>,
 }
 
@@ -76,6 +80,8 @@ pub struct Snap {
     pub status: AiStatus,
     pub steps: Vec<Step>,
     pub workflows: Vec<Wf>,
+    /// The workflow of the job and its start block, to run the order again.
+    pub again: Option<Wf>,
 }
 
 fn flat(r: &JobReport, passed: &mut Vec<String>, waiting: &mut Vec<(String, BlockState)>) {
@@ -90,10 +96,10 @@ fn flat(r: &JobReport, passed: &mut Vec<String>, waiting: &mut Vec<(String, Bloc
 /// job waits at (block, prompt), `title` the block's display name.
 pub fn analyze(
     paused: bool,
-    ended: bool,
+    alive: bool,
     passed: &[String],
     waiting: &[(String, BlockState)],
-    asks: &[(String, String)],
+    asks: &[(String, String, String)],
     title: impl Fn(&str) -> String,
 ) -> (AiStatus, Vec<Step>) {
     let mut steps: Vec<Step> = Vec::new();
@@ -103,14 +109,20 @@ pub fn analyze(
         }
     }
     for (b, st) in waiting {
-        let ask = asks.iter().find(|a| &a.0 == b).map(|a| a.1.clone());
+        let ask = asks.iter().find(|a| &a.0 == b);
         let (state, error) = match st {
             _ if ask.is_some() => (StepState::Waiting, None),
             BlockState::PausedError { error } => (StepState::Failed, Some(error.clone())),
             _ => (StepState::Running, None),
         };
         steps.retain(|s| &s.block != b);
-        steps.push(step(b, state, ask, error, &title));
+        steps.push(step(
+            b,
+            state,
+            ask.map(|a| (a.1.clone(), a.2.clone())),
+            error,
+            &title,
+        ));
     }
     let has = |s: StepState| steps.iter().any(|x| x.state == s);
     let status = if has(StepState::Waiting) {
@@ -119,10 +131,14 @@ pub fn analyze(
         AiStatus::Failed
     } else if paused {
         AiStatus::Paused
-    } else if ended && waiting.is_empty() && !passed.is_empty() {
-        AiStatus::Done
-    } else {
+    } else if alive {
         AiStatus::Running
+    } else if passed.is_empty() {
+        // Left every queue without passing a block: cancelled or lost.
+        AiStatus::Paused
+    } else {
+        // shortcut: a job cancelled after some steps also reads Done, the log has no "done" event; upgrade with one.
+        AiStatus::Done
     };
     (status, steps)
 }
@@ -130,15 +146,17 @@ pub fn analyze(
 fn step(
     b: &str,
     state: StepState,
-    ask: Option<String>,
+    ask: Option<(String, String)>,
     error: Option<String>,
     title: &impl Fn(&str) -> String,
 ) -> Step {
+    let (ask_job, ask) = ask.unzip();
     Step {
         block: b.to_owned(),
         title: title(b),
         state,
         ask,
+        ask_job: ask_job.unwrap_or_default(),
         error,
     }
 }
@@ -154,11 +172,14 @@ fn start_block(wf: &ahw_core::model::Workflow) -> Option<String> {
 }
 
 /// Reads the whole picture of order `ma_don` from disk; blocking.
-pub fn read(root: &Path, ma_don: &str) -> Snap {
-    let list = catalog::list(root).unwrap_or_default();
+/// A failed read is an error, not "no job": the caller keeps what it showed before.
+pub fn read(root: &Path, ma_don: &str) -> Result<Snap, String> {
+    check_ma_don(ma_don).map_err(|e| e.to_string())?;
+    let list = catalog::list(root).map_err(|e| e.to_string())?;
     let mut workflows = Vec::new();
-    for e in list.iter().filter(|e| e.error.is_none()) {
-        if let Ok(Some(st)) = don_in(&e.dir, ma_don) {
+    for e in list.iter() {
+        // The state file is read even when the workflow itself does not open.
+        if let Some(st) = don_in(&e.dir, ma_don).map_err(|x| x.to_string())? {
             let wf = catalog::open(&e.dir).ok();
             let title = |b: &str| {
                 wf.as_ref()
@@ -177,28 +198,33 @@ pub fn read(root: &Path, ma_don: &str) -> Snap {
             if let Ok(r) = report::job(&e.dir, &st.job) {
                 flat(&r, &mut passed, &mut waiting);
             }
-            let asks: Vec<(String, String)> = pending_in(&e.dir)
-                .unwrap_or_default()
+            let asks: Vec<(String, String, String)> = pending_in(&e.dir)
+                .map_err(|x| x.to_string())?
                 .into_iter()
                 .filter(|p: &Pending| p.job.split('.').next() == Some(st.job.as_str()))
-                .map(|p| (p.block, p.prompt))
+                .map(|p| (p.block, p.job, p.prompt))
                 .collect();
-            // A job that passed a block with a wire out is on its way, though no event says where yet.
-            let ended = passed.last().is_some_and(|l| {
-                wf.as_ref().is_some_and(|w| {
-                    !w.wires
-                        .iter()
-                        .any(|x| x.from.split('.').next() == Some(l.as_str()))
-                })
+            let alive = match &wf {
+                Some(w) => job_alive_in(&e.dir, w, &st.job).map_err(|x| x.to_string())?,
+                None => true,
+            };
+            let again = wf.as_ref().and_then(start_block).map(|block| Wf {
+                name: e.name.clone(),
+                dir: e.dir.clone(),
+                block,
             });
-            let (status, steps) = analyze(st.paused, ended, &passed, &waiting, &asks, title);
-            return Snap {
+            let (status, steps) = analyze(st.paused, alive, &passed, &waiting, &asks, title);
+            return Ok(Snap {
                 dir: Some(e.dir.clone()),
                 job: st.job,
                 status,
                 steps,
                 workflows,
-            };
+                again,
+            });
+        }
+        if e.error.is_some() {
+            continue;
         }
         if let Some(block) = catalog::open(&e.dir).ok().as_ref().and_then(start_block) {
             workflows.push(Wf {
@@ -208,13 +234,14 @@ pub fn read(root: &Path, ma_don: &str) -> Snap {
             });
         }
     }
-    Snap {
+    Ok(Snap {
         dir: None,
         job: String::new(),
         status: AiStatus::None,
         steps: Vec::new(),
         workflows,
-    }
+        again: None,
+    })
 }
 
 /// What a button does.
@@ -223,7 +250,8 @@ enum Do {
     Start(Wf),
     Pause,
     Resume,
-    Approve(String, bool),
+    /// block, job, yes
+    Approve(String, String, bool),
 }
 
 fn act(env: &AiEnv, snap: &Snap, ma_don: &str, what: Do) -> Result<(), String> {
@@ -233,7 +261,11 @@ fn act(env: &AiEnv, snap: &Snap, ma_don: &str, what: Do) -> Result<(), String> {
         _ => return Err(t("order.ai.err_none").to_owned()),
     };
     let host = env.hosts.get(&dir, env.ctx.clone());
-    let e = |e: HostError| e.to_string();
+    let e = |e: HostError| match e {
+        HostError::Engine(EngineError::NotWaiting { .. }) => t("order.ai.err_stale").to_owned(),
+        HostError::Engine(EngineError::DonHasJob(_)) => t("order.ai.err_has_job").to_owned(),
+        e => e.to_string(),
+    };
     match what {
         Do::Start(w) => {
             // The engine must run for the job to move; one already running is fine.
@@ -247,11 +279,11 @@ fn act(env: &AiEnv, snap: &Snap, ma_don: &str, what: Do) -> Result<(), String> {
         }
         Do::Pause => host.pause_don(ma_don).map_err(e),
         Do::Resume => host.resume_don(ma_don).map_err(e),
-        Do::Approve(block, yes) => {
+        Do::Approve(block, job, yes) => {
             if yes {
-                host.approve(&block, &snap.job).map_err(e)
+                host.approve(&block, &job).map_err(e)
             } else {
-                host.reject(&block, &snap.job, None).map_err(e)
+                host.reject(&block, &job, None).map_err(e)
             }
         }
     }
@@ -283,21 +315,39 @@ pub fn AiTab(ma_don: String, label: String) -> Element {
     let mut note = use_signal(|| None::<String>);
     let mut pick = use_signal(|| 0usize);
     let mut busy = use_signal(|| false);
+    let mut rerr = use_signal(|| None::<String>);
     // Every 2 s while the window lives: the future ends with the component.
     let poll = {
         let (env, ma) = (env.clone(), ma_don.clone());
         move || {
             let (env, ma) = (env.clone(), ma.clone());
             async move {
+                let mut fails = 0u32;
                 loop {
                     let (root, ma) = (env.root.clone(), ma.clone());
-                    if let Ok(s) = tokio::task::spawn_blocking(move || read(&root, &ma)).await
-                        && snap.peek().as_ref() != Some(&s)
-                    {
-                        snap.set(Some(s));
-                        *tick.write() += 1;
+                    match tokio::task::spawn_blocking(move || read(&root, &ma)).await {
+                        Ok(Ok(s)) => {
+                            fails = 0;
+                            rerr.set(None);
+                            if snap.peek().as_ref() != Some(&s) {
+                                snap.set(Some(s));
+                                *tick.write() += 1;
+                            }
+                        }
+                        // A read that failed keeps the screen; only a lasting failure says so.
+                        Ok(Err(e)) => {
+                            fails += 1;
+                            if fails >= 3 {
+                                rerr.set(Some(e));
+                            }
+                        }
+                        Err(_) => {}
                     }
-                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    let calm = matches!(
+                        snap.peek().as_ref().map(|s| s.status),
+                        None | Some(AiStatus::None | AiStatus::Done)
+                    );
+                    tokio::time::sleep(Duration::from_secs(if calm { 5 } else { 2 })).await;
                 }
             }
         }
@@ -306,9 +356,14 @@ pub fn AiTab(ma_don: String, label: String) -> Element {
     let run = {
         let (env, ma) = (env.clone(), ma_don.clone());
         move |what: Do| {
+            // Two quick clicks must not run two actions: the flag is set before the next click.
+            if *busy.peek() {
+                return;
+            }
             let Some(s) = snap.peek().clone() else { return };
             let (env, ma) = (env.clone(), ma.clone());
             busy.set(true);
+            note.set(None);
             spawn(async move {
                 let (e2, m2, s2) = (env.clone(), ma.clone(), s.clone());
                 let r = tokio::task::spawn_blocking(move || act(&e2, &s2, &m2, what)).await;
@@ -318,7 +373,7 @@ pub fn AiTab(ma_don: String, label: String) -> Element {
                     Err(e) => Some(e.to_string()),
                 });
                 let root = env.root.clone();
-                if let Ok(s) = tokio::task::spawn_blocking(move || read(&root, &ma)).await {
+                if let Ok(Ok(s)) = tokio::task::spawn_blocking(move || read(&root, &ma)).await {
                     snap.set(Some(s));
                     *tick.write() += 1;
                 }
@@ -350,6 +405,9 @@ pub fn AiTab(ma_don: String, label: String) -> Element {
                     role: "status", "aria-live": "polite", "data-role": "ai-status", "data-status": "{status:?}",
                     {t(status_key(status))}
                 }
+            }
+            if let Some(n) = rerr() {
+                p { class: "text-xs text-[var(--err)]", role: "alert", "data-role": "ai-read-error", {t("order.ai.read_err")} " " {n} }
             }
             if let Some(n) = note() {
                 p { class: "text-xs text-[var(--err)]", role: "alert", "data-role": "ai-note", {n} }
@@ -412,12 +470,12 @@ pub fn AiTab(ma_don: String, label: String) -> Element {
                                         div { class: "flex gap-2",
                                             button {
                                                 class: BTN_ON, r#type: "button", disabled: busy(), "data-role": "ai-yes",
-                                                onclick: { let (mut run, b) = (run.clone(), st.block.clone()); move |_| run(Do::Approve(b.clone(), true)) },
+                                                onclick: { let (mut run, b, j) = (run.clone(), st.block.clone(), st.ask_job.clone()); move |_| run(Do::Approve(b.clone(), j.clone(), true)) },
                                                 {t("order.ai.yes")}
                                             }
                                             button {
                                                 class: BTN, r#type: "button", disabled: busy(), "data-role": "ai-no",
-                                                onclick: { let (mut run, b) = (run.clone(), st.block.clone()); move |_| run(Do::Approve(b.clone(), false)) },
+                                                onclick: { let (mut run, b, j) = (run.clone(), st.block.clone(), st.ask_job.clone()); move |_| run(Do::Approve(b.clone(), j.clone(), false)) },
                                                 {t("order.ai.no")}
                                             }
                                         }
@@ -434,6 +492,9 @@ pub fn AiTab(ma_don: String, label: String) -> Element {
                     if status == AiStatus::Paused {
                         button { class: BTN_ON, r#type: "button", disabled: busy(), "data-role": "ai-resume", onclick: { let mut run = run.clone(); move |_| run(Do::Resume) }, {t("order.ai.resume")} }
                     }
+                }
+                if let (AiStatus::Done, Some(w)) = (status, cur.as_ref().and_then(|c| c.again.clone())) {
+                    button { class: BTN, r#type: "button", disabled: busy(), "data-role": "ai-again", onclick: { let mut run = run.clone(); move |_| run(Do::Start(w.clone())) }, {t("order.ai.again")} }
                 }
                 if status == AiStatus::Done {
                     p { class: "text-sm text-[var(--ok)]", "data-role": "ai-done", {t("order.ai.done_note")} }
@@ -464,41 +525,43 @@ mod tests {
     fn aj_10_status_reads_from_the_job_and_the_state_file() {
         let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let st = |paused,
+                  alive,
                   passed: &[&str],
                   waiting: &[(String, BlockState)],
-                  asks: &[(String, String)]| {
-            analyze(paused, true, &p(passed), waiting, asks, name).0
+                  asks: &[(String, String, String)]| {
+            analyze(paused, alive, &p(passed), waiting, asks, name).0
         };
-        assert_eq!(st(false, &["a"], &[run()], &[]), AiStatus::Running);
+        assert_eq!(st(false, true, &["a"], &[run()], &[]), AiStatus::Running);
+        assert_eq!(st(false, true, &[], &[], &[]), AiStatus::Running, "queued");
+        assert_eq!(st(true, true, &["a"], &[run()], &[]), AiStatus::Paused);
+        assert_eq!(st(false, false, &["a", "b"], &[], &[]), AiStatus::Done);
         assert_eq!(
-            st(false, &[], &[], &[]),
+            st(false, true, &["a"], &[], &[]),
             AiStatus::Running,
-            "queued, no log yet"
+            "another branch is still alive"
         );
-        assert_eq!(st(true, &["a"], &[run()], &[]), AiStatus::Paused);
-        assert_eq!(st(false, &["a", "b"], &[], &[]), AiStatus::Done);
         assert_eq!(
-            analyze(false, false, &p(&["a"]), &[], &[], name).0,
-            AiStatus::Running,
-            "a wire leads on"
+            st(false, false, &[], &[], &[]),
+            AiStatus::Paused,
+            "gone without a step"
         );
         let bad = [(
             "b".to_owned(),
             BlockState::PausedError { error: "x".into() },
         )];
-        assert_eq!(st(false, &["a"], &bad, &[]), AiStatus::Failed);
-        let ask = [("b".to_owned(), "ok?".to_owned())];
+        assert_eq!(st(false, true, &["a"], &bad, &[]), AiStatus::Failed);
+        let ask = [("b".to_owned(), "j.1".to_owned(), "ok?".to_owned())];
         let (s, steps) = analyze(true, true, &p(&["a"]), &[run()], &ask, name);
         assert_eq!(s, AiStatus::Waiting, "a question wins over a pause");
         assert_eq!(steps[1].ask.as_deref(), Some("ok?"));
+        assert_eq!(steps[1].ask_job, "j.1", "the answer goes to the child job");
         assert_eq!(
             (steps[0].title.as_str(), steps[0].state),
             ("A", StepState::Done)
         );
     }
 
-    #[test]
-    fn aj_10_a_job_found_by_its_order_and_an_order_without_one() {
+    fn setup() -> (tempfile::TempDir, std::path::PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
         let wf = tmp.path().join("w");
         std::fs::create_dir_all(&wf).unwrap();
@@ -507,7 +570,14 @@ mod tests {
             r#"{"schema_version":1,"name":"Làm đơn","blocks":[{"id":"src","kind":"manual_input","outputs":[{"name":"text","type":"json"}]}],"wires":[]}"#,
         )
         .unwrap();
-        let none = read(tmp.path(), "126165");
+        (tmp, wf)
+    }
+
+    #[test]
+    fn aj_10_a_job_found_by_its_order_and_an_order_without_one() {
+        let (tmp, wf) = setup();
+        let rd = |m: &str| read(tmp.path(), m).unwrap();
+        let none = rd("126165");
         assert_eq!((none.status, none.dir.is_some()), (AiStatus::None, false));
         assert_eq!(none.workflows.len(), 1);
         assert_eq!(none.workflows[0].block, "src");
@@ -515,12 +585,27 @@ mod tests {
         let job = engine
             .trigger_don("src", Some("x"), None, "126165")
             .unwrap();
-        let got = read(tmp.path(), "126165");
-        assert_eq!((got.status, got.job), (AiStatus::Running, job));
+        let got = rd("126165");
+        assert_eq!((got.status, got.job.clone()), (AiStatus::Running, job));
         engine.pause_don("126165").unwrap();
-        assert_eq!(read(tmp.path(), "126165").status, AiStatus::Paused);
+        assert_eq!(rd("126165").status, AiStatus::Paused);
         engine.resume_don("126165").unwrap();
-        assert_eq!(read(tmp.path(), "126165").status, AiStatus::Running);
-        assert_eq!(read(tmp.path(), "other").status, AiStatus::None);
+        assert_eq!(rd("126165").status, AiStatus::Running);
+        assert_eq!(rd("other").status, AiStatus::None);
+        // The job runs its one block and leaves every queue: done, and it can run again.
+        engine.step().unwrap();
+        let done = rd("126165");
+        assert_eq!(done.status, AiStatus::Done);
+        assert_eq!(done.again.map(|w| w.block).as_deref(), Some("src"));
+    }
+
+    #[test]
+    fn aj_10_a_failed_read_is_an_error_not_an_order_without_a_job() {
+        let (tmp, wf) = setup();
+        assert!(read(tmp.path(), "a/b").is_err(), "a bad order code");
+        std::fs::create_dir_all(wf.join("state/don")).unwrap();
+        std::fs::write(wf.join("state/don/126165.json"), "{ half").unwrap();
+        assert!(read(tmp.path(), "126165").is_err(), "a torn state file");
+        assert!(read(tmp.path(), "other").is_ok());
     }
 }

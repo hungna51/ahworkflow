@@ -776,6 +776,13 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("order.ai.log", "Chi tiết job"),
     ("order.ai.done_note", "Job hoàn tất"),
     ("order.ai.err_none", "Đơn chưa có job"),
+    (
+        "order.ai.err_stale",
+        "Câu hỏi đã được trả lời hoặc không còn nữa.",
+    ),
+    ("order.ai.err_has_job", "Đơn này đã có job đang chạy."),
+    ("order.ai.read_err", "Không đọc được trạng thái job:"),
+    ("order.ai.again", "Chạy lại"),
     ("chat.placeholder", "Reply in thread"),
     ("chat.hint", "Enter gửi · @ nhắc tên · kéo thả tệp"),
     ("chat.attach", "Đính kèm tệp"),

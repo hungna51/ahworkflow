@@ -37,7 +37,7 @@ pub fn don_in(dir: &Path, ma_don: &str) -> Result<Option<DonState>, EngineError>
 }
 
 /// A `ma_don` becomes a file name on any platform, Windows included. Checked before any write.
-fn check(ma_don: &str) -> Result<(), EngineError> {
+pub fn check_ma_don(ma_don: &str) -> Result<(), EngineError> {
     let stem = ma_don.split('.').next().unwrap_or("").to_ascii_uppercase();
     let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         || ((stem.starts_with("COM") || stem.starts_with("LPT"))
@@ -54,6 +54,24 @@ fn check(ma_don: &str) -> Result<(), EngineError> {
         return Err(EngineError::BadDon(ma_don.to_owned()));
     }
     Ok(())
+}
+
+/// Whether `job` or a child of it is still somewhere in the workflow `wf` in `dir`: in a queue, in
+/// flight, waiting for an approval or parked for a plugin. Read from disk, so a viewer needs no engine.
+pub fn job_alive_in(
+    dir: &Path,
+    wf: &crate::model::Workflow,
+    job: &str,
+) -> Result<bool, EngineError> {
+    let mine = |id: &str| id.split('.').next() == Some(job);
+    for b in &wf.blocks {
+        let q = Queue::open(dir, &b.id)?;
+        if q.jobs()?.iter().any(|j| mine(j)) || q.inflight()?.iter().any(|j| mine(j)) {
+            return Ok(true);
+        }
+    }
+    Ok(super::pending_in(dir)?.iter().any(|p| mine(&p.job))
+        || super::parked_in(dir).iter().any(|p| mine(&p.job)))
 }
 
 /// Held while one `trigger_don` runs for an order; a lock older than a minute is a crash's.
@@ -105,7 +123,7 @@ impl Engine {
         file_in: Option<&Path>,
         ma_don: &str,
     ) -> Result<String, EngineError> {
-        check(ma_don)?;
+        check_ma_don(ma_don)?;
         let _lock = DonLock::take(&self.dir, ma_don)?;
         if let Some(old) = don_in(&self.dir, ma_don)? {
             if self.is_alive(&old.job)? {
@@ -154,7 +172,7 @@ impl Engine {
     }
 
     fn set_paused(&self, ma_don: &str, paused: bool) -> Result<(), EngineError> {
-        check(ma_don)?;
+        check_ma_don(ma_don)?;
         let mut st =
             don_in(&self.dir, ma_don)?.ok_or_else(|| EngineError::UnknownDon(ma_don.to_owned()))?;
         st.paused = paused;

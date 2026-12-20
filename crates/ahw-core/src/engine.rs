@@ -30,7 +30,7 @@ mod listening;
 mod parking;
 mod sourcing;
 
-pub use don::{DonState, don_in};
+pub use don::{DonState, check_ma_don, don_in, job_alive_in};
 pub use parking::{ParkedJob, parked_in};
 
 /// Text and json ports hold a value in `<port>/value.json`; every other port
