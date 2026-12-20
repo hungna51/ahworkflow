@@ -8,7 +8,9 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::plugin_tab::{FieldKind, MAX_CHOICES, MAX_FIELDS, More, Pill, TabError, part, rgb_of};
+use crate::plugin_tab::{
+    FieldKind, MAX_CHOICES, MAX_FIELDS, MAX_RICH_ROWS, More, Pill, TabError, part, rgb_of,
+};
 
 /// A date filter that moves with the day (`tuong_doi` of the contract).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,6 +271,8 @@ pub struct Orders {
     pub tim: Option<crate::plugin_tim::TimInfo>,
     /// The distinct values of a column over the whole list (`gia_tri_cot`), asked when Filters opens.
     pub col_values: BTreeMap<String, Vec<String>>,
+    /// `tim.ids`: the orders a search used, in rank; the next page sends them back instead of `tim`.
+    pub search_ids: Option<Vec<String>>,
 }
 
 /// The answer of `truy_van.gia_tri_cot`: the distinct values of one column.
@@ -328,6 +332,109 @@ impl Orders {
         let label = &self.col(name)?.label;
         self.columns.iter().position(|c| c == label)
     }
+
+    /// Adds the next page below the rows kept (the plugin continues a group without a new group row).
+    /// Past [`MAX_RICH_ROWS`] the first rows are dropped; the number dropped is returned (G14 v2 item 12.4).
+    pub fn append(&mut self, more: &mut More, page: Orders, page_more: More) -> usize {
+        // A page by position can repeat an order the rows before already have: it is left out.
+        let key = |groups: &[String], id: &str| format!("{}\u{1f}{id}", groups.join("\u{1e}"));
+        let mut have: BTreeSet<String> = (0..self.rows.len())
+            .filter(|&i| !more.row_ids.get(i).is_none_or(String::is_empty))
+            .map(|i| {
+                let g = self.row_groups.get(i).map_or(&[][..], Vec::as_slice);
+                key(g, &more.row_ids[i])
+            })
+            .collect();
+        for (i, row) in page.rows.into_iter().enumerate() {
+            let id = page_more.row_ids.get(i).cloned().unwrap_or_default();
+            let groups = page.row_groups.get(i).cloned().unwrap_or_default();
+            if !id.is_empty() && !have.insert(key(&groups, &id)) {
+                continue;
+            }
+            self.rows.push(row);
+            self.row_groups.push(groups);
+            more.row_ids.push(id);
+            more.cells
+                .push(page_more.cells.get(i).cloned().unwrap_or_default());
+            more.row_color
+                .push(page_more.row_color.get(i).copied().flatten());
+            more.group.push(page_more.group.get(i).cloned().flatten());
+        }
+        self.has_more = page.has_more;
+        self.cursor = page.cursor;
+        self.total = page.total.or(self.total);
+        let drop = self.rows.len().saturating_sub(MAX_RICH_ROWS);
+        if drop > 0 {
+            self.rows.drain(..drop);
+            self.row_groups.drain(..drop.min(self.row_groups.len()));
+            more.row_ids.drain(..drop.min(more.row_ids.len()));
+            more.cells.drain(..drop.min(more.cells.len()));
+            more.row_color.drain(..drop.min(more.row_color.len()));
+            more.group.drain(..drop.min(more.group.len()));
+        }
+        drop
+    }
+}
+
+/// The answer of `tab sua-nhieu`: the orders written, and each one that was not with the reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edited {
+    pub done: Vec<String>,
+    pub failed: Vec<(String, String)>,
+    /// The command did not answer (time out, error): some orders may have been written.
+    pub unsure: bool,
+}
+
+pub(crate) fn edited(obj: &serde_json::Map<String, Value>) -> Edited {
+    let id = |v: &Value| match v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    Edited {
+        unsure: false,
+        done: (obj
+            .get("da_sua")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten())
+        .map(id)
+        .collect(),
+        failed: (obj
+            .get("loi")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten())
+        .map(|e| {
+            let why = e.get("ly_do").and_then(Value::as_str).unwrap_or_default();
+            (e.get("id").map(id).unwrap_or_default(), why.to_owned())
+        })
+        .collect(),
+    }
+}
+
+/// The stdin of `tab sua-nhieu`: the orders and only the columns the user touched (`null` clears).
+pub fn many_stdin(source: &str, ids: &[String], values: &Value) -> Value {
+    json!({ "inputs": { "nguon": source }, "ids": ids, "o": values })
+}
+
+/// The command that writes several orders, next to the tab's own: `tab sua-nhieu`.
+pub fn many_command(command: &[String]) -> Option<Vec<String>> {
+    crate::plugin_tim::side_command(command, "sua-nhieu")
+}
+
+/// The next page of the query that ran: the same stdin with the cursor the last page gave.
+/// After a search, `ids` (the ranked orders of the first page) go in place of `tim`.
+pub fn page_stdin(last: &Value, cursor: &str, ids: Option<&[String]>) -> Value {
+    let mut v = last.clone();
+    if let Some(q) = v.get_mut("truy_van").and_then(Value::as_object_mut) {
+        q.remove("mo_tab");
+        if let Some(ids) = ids {
+            q.remove("tim");
+            q.insert("ids".to_owned(), json!(ids));
+        }
+        q.insert("con_tro".to_owned(), json!(cursor));
+    }
+    v
 }
 
 fn kind_of(s: &str) -> Option<FieldKind> {
@@ -480,6 +587,13 @@ pub(crate) fn orders(
             .get("tim")
             .and_then(crate::plugin_tim::TimInfo::from_json),
         col_values: BTreeMap::new(),
+        search_ids: (obj.get("tim").and_then(|t| t.get("ids")))
+            .and_then(Value::as_array)
+            .map(|a| {
+                (a.iter())
+                    .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
+                    .collect()
+            }),
     };
     Ok((orders, p.more, p.truncated))
 }

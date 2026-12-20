@@ -15,6 +15,8 @@ use crate::plugin_settings::ProcessEnv;
 pub const TIMEOUT: Duration = Duration::from_secs(30);
 /// Rows (or list items) kept; the rest are cut and `truncated` says so.
 pub const MAX_ROWS: usize = 500;
+/// Rows kept by a rich table, and by the Orders tab as pages are loaded (G14 v2 item 12.4).
+pub const MAX_RICH_ROWS: usize = 2000;
 /// Bytes of text kept in a `text` view.
 pub const MAX_TEXT: usize = 1 << 20;
 // shortcut: the whole stdout is read into memory before the check; over this it is refused. Stream it if a plugin needs more.
@@ -89,6 +91,8 @@ pub enum TabBody {
     Side(Box<crate::plugin_tim::Side>),
     /// The distinct values of one column, for Filters.
     Values(crate::plugin_bang::ColValues),
+    /// The answer of `tab sua-nhieu` (G14 v2 A6).
+    Edited(Box<crate::plugin_bang::Edited>),
 }
 
 /// A colour of a form, read from `#rrggbb`.
@@ -598,14 +602,6 @@ pub(crate) fn part(v: &Value, plugin_dir: &Path, at: &str, top: bool) -> Result<
                 more.row_color.push(color);
                 more.group.push(None);
             }
-            if out.len() > MAX_ROWS {
-                out.truncate(MAX_ROWS);
-                more.row_ids.truncate(MAX_ROWS);
-                more.cells.truncate(MAX_ROWS);
-                more.row_color.truncate(MAX_ROWS);
-                more.group.truncate(MAX_ROWS);
-                truncated = true;
-            }
             // A table with nothing rich reads as a G8 table (item 5).
             let rich = obj.get("rich") == Some(&Value::Bool(true));
             let plain = !rich
@@ -616,6 +612,16 @@ pub(crate) fn part(v: &Value, plugin_dir: &Path, at: &str, top: bool) -> Result<
                 more.cells.clear();
                 more.row_color.clear();
                 more.group.clear();
+            }
+            // A plain table keeps 500 rows; a rich one 2000 (G14 v2 item 12.4).
+            let cap = if plain { MAX_ROWS } else { MAX_RICH_ROWS };
+            if out.len() > cap {
+                out.truncate(cap);
+                more.row_ids.truncate(cap);
+                more.cells.truncate(cap);
+                more.row_color.truncate(cap);
+                more.group.truncate(cap);
+                truncated = true;
             }
             // A command that is not the plugin's is left out, as a button's is.
             more.row_action = (obj.get("row_action")).and_then(|a| command_of(a, plugin_dir));
@@ -707,6 +713,7 @@ pub(crate) fn part(v: &Value, plugin_dir: &Path, at: &str, top: bool) -> Result<
             truncated |= cut;
             TabBody::Orders(Box::new(o))
         }
+        "sua_nhieu" if top => TabBody::Edited(Box::new(crate::plugin_bang::edited(obj))),
         "che_do_xem_ds" if top => TabBody::Views(Box::new(crate::plugin_bang::views(obj, at)?)),
         "tag_ds" | "tim_goi_y" | "tim_nguoi" if top => {
             TabBody::Side(Box::new(crate::plugin_tim::side(view, obj, at)?))
