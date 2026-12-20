@@ -437,6 +437,18 @@ pub fn run_screen(
     env: &ProcessEnv,
     timeout: Duration,
 ) -> Result<Screen, TabError> {
+    let value = run_json(plugin_dir, command, stdin, env, timeout)?;
+    parse(&value, plugin_dir)
+}
+
+/// [`run_screen`] up to the JSON: what a command that is not a screen prints (G16 `cua-so-don`).
+pub fn run_json(
+    plugin_dir: &Path,
+    command: &[String],
+    stdin: &Value,
+    env: &ProcessEnv,
+    timeout: Duration,
+) -> Result<Value, TabError> {
     let (program, args) = command
         .split_first()
         .ok_or_else(|| TabError::Start("the tab has no command".into()))?;
@@ -474,9 +486,7 @@ pub fn run_screen(
             MAX_STDOUT >> 20
         )));
     }
-    let value: Value =
-        serde_json::from_str(&stdout).map_err(|e| TabError::NotJson(e.to_string()))?;
-    parse(&value, plugin_dir)
+    serde_json::from_str(&stdout).map_err(|e| TabError::NotJson(e.to_string()))
 }
 
 fn parse(v: &Value, plugin_dir: &Path) -> Result<Screen, TabError> {
@@ -734,6 +744,18 @@ type Obj = serde_json::Map<String, Value>;
 /// A `form`, checked: each field has a name of its own, a known kind and a value that fits it
 /// (G13 items 1, 2, 14, 15, 25, 27, 31). A wrong field refuses the screen and is named.
 fn form(obj: &Obj, plugin_dir: &Path, at: &str) -> Result<Form, TabError> {
+    form_with(obj, plugin_dir, at, false)
+}
+
+/// The `groups` of an answer that is not a screen, read like a form's; `can_edit` lets a field that
+/// says `editable` be edited without a `save` command (G16: the order window saves with `luu`).
+pub fn form_of_groups(groups: &Value, plugin_dir: &Path, can_edit: bool) -> Result<Form, TabError> {
+    let mut obj = Obj::new();
+    obj.insert("groups".into(), groups.clone());
+    form_with(&obj, plugin_dir, "", can_edit)
+}
+
+fn form_with(obj: &Obj, plugin_dir: &Path, at: &str, can_edit: bool) -> Result<Form, TabError> {
     let shape = |m: String| TabError::Shape(format!("{at}{m}"));
     let text = |o: &Obj, key: &str| {
         o.get(key)
@@ -808,7 +830,8 @@ fn form(obj: &Obj, plugin_dir: &Path, at: &str) -> Result<Form, TabError> {
                 break 'groups;
             }
             let at = format!("{at}groups[{g}].fields[{i}]");
-            let field = field(f, &at, plugin_dir, save.is_some(), &mut truncated)?;
+            let can_save = can_edit || save.is_some();
+            let field = field(f, &at, plugin_dir, can_save, &mut truncated)?;
             if !names.insert(field.name.clone()) {
                 return Err(TabError::Shape(format!(
                     "{at}: the name `{}` is used twice",
