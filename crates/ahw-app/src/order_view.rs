@@ -1604,7 +1604,7 @@ mod tests {
             h[h[..at].rfind("<div").unwrap()..at].to_owned()
         };
         assert!(
-            cell("PT").contains("z-30") && !cell("CY").contains("z-30"),
+            cell("PT").contains("z-30") && !cell("CC").contains("z-30"),
             "{h}"
         );
     }
