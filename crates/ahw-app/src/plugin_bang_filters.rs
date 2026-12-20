@@ -56,13 +56,17 @@ fn row_values(o: &Orders, more: &More, col: &str) -> Vec<String> {
     out
 }
 
-/// The values of a column in the loaded rows, then the ones seen before in this source.
+/// The values of a column: what the plugin listed over the whole list (`gia_tri_cot`), or, when it did not,
+/// the loaded rows and then the ones seen before in this source.
 fn merged(
     o: &Orders,
     more: &More,
     c: &ColDef,
     seen: &BTreeMap<String, Vec<String>>,
 ) -> Vec<String> {
+    if let Some(all) = o.col_values.get(&c.name).filter(|v| !v.is_empty()) {
+        return all.clone();
+    }
     let mut v = row_values(o, more, &c.name);
     for s in seen.get(&c.name).into_iter().flatten() {
         if !v.contains(s) {
@@ -116,6 +120,20 @@ pub fn values_of(
         out.extend(missing);
     }
     out
+}
+
+/// The first column whose values over the whole list Filters has not asked for yet (not a choice: its
+/// labels come with the column; only the columns the table shows, so a list with dozens of system columns
+/// does not start dozens of plugin runs).
+pub fn pending_values(o: &Orders) -> Option<String> {
+    (o.cols.iter())
+        .find(|c| {
+            !matches!(c.kind, FieldKind::Choice | FieldKind::MultiChoice)
+                && filterable(c)
+                && o.shown_at(&c.name).is_some()
+                && !o.col_values.contains_key(&c.name)
+        })
+        .map(|c| c.name.clone())
 }
 
 /// A column the panel has a section for: the long text has no filter (G14 item 7.2).
@@ -185,7 +203,7 @@ pub fn FiltersPanel(
     let names: Vec<String> = cols.iter().map(|c| c.name.clone()).collect();
     rsx! {
         aside {
-            class: "flex max-h-[calc(100vh-14rem)] w-72 shrink-0 flex-col overflow-y-auto rounded-lg border border-[var(--border-c)] bg-[var(--surface)]",
+            class: "flex max-h-[calc(100vh-14rem)] w-72 shrink-0 flex-col overflow-y-auto rounded-lg border border-[var(--border-c)] bg-[var(--surface)] max-sm:absolute max-sm:right-0 max-sm:top-0 max-sm:z-20 max-sm:max-w-full max-sm:shadow-lg",
             "aria-label": t("orders.filters"),
             "data-role": "orders-filters-panel",
             onkeydown: move |e: KeyboardEvent| {
@@ -499,5 +517,30 @@ mod tests {
         let s = render(o, more);
         assert!(s.contains("Giá trị 5") && !s.contains("Giá trị 6"));
         assert!(s.contains("See all (7)"));
+    }
+
+    /// A4: what the plugin listed over the whole list (`gia_tri_cot`) replaces the loaded rows' values; a column
+    /// without an answer falls back to them; a column that has no answer yet is asked for.
+    #[test]
+    fn a4_01_values_over_the_whole_list() {
+        let (mut o, more) = sample(Query::default());
+        let nl = o.col("NL").unwrap().clone();
+        let loaded = values_of(&o, &more, &nl, &Default::default());
+        assert!(loaded.iter().any(|v| v.value == "An Bình"));
+        assert!(pending_values(&o).is_some());
+        o.col_values
+            .insert("NL".into(), vec!["Zed Xa".into(), "Yến Ya".into()]);
+        let all: Vec<String> = values_of(&o, &more, &nl, &Default::default())
+            .into_iter()
+            .map(|v| v.value)
+            .collect();
+        assert_eq!(all, ["@Me", "Zed Xa", "Yến Ya"]);
+        // An empty answer (a plugin without `gia_tri_cot`) keeps the fallback and is not asked again.
+        o.col_values.insert("NL".into(), vec![]);
+        assert_eq!(values_of(&o, &more, &nl, &Default::default()), loaded);
+        for c in o.cols.clone() {
+            o.col_values.entry(c.name).or_default();
+        }
+        assert_eq!(pending_values(&o), None);
     }
 }

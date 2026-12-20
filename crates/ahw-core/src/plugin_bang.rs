@@ -265,6 +265,43 @@ pub struct Orders {
     pub cursor: Option<String>,
     pub total: Option<u64>,
     pub notes: Vec<String>,
+    /// What the plugin said about the search of this run (G14 v2 A5).
+    pub tim: Option<crate::plugin_tim::TimInfo>,
+    /// The distinct values of a column over the whole list (`gia_tri_cot`), asked when Filters opens.
+    pub col_values: BTreeMap<String, Vec<String>>,
+}
+
+/// The answer of `truy_van.gia_tri_cot`: the distinct values of one column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColValues {
+    pub col: String,
+    pub values: Vec<String>,
+}
+
+/// The stdin that asks the plugin for the distinct values of a column of a source.
+pub fn values_stdin(source: &str, col: &str) -> Value {
+    json!({ "inputs": { "nguon": source }, "truy_van": { "gia_tri_cot": col } })
+}
+
+/// Reads `view: "gia_tri_cot"`; the blank value is left out (the panel has no row for it).
+pub fn col_values(obj: &serde_json::Map<String, Value>) -> ColValues {
+    let text = |k: &str| {
+        let v = obj.get(k).and_then(Value::as_str);
+        v.unwrap_or_default().to_owned()
+    };
+    let values = (obj
+        .get("gia_tri")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten())
+    .filter_map(|v| v.get("gia_tri").and_then(Value::as_str))
+    .filter(|v| !v.trim().is_empty())
+    .map(str::to_owned)
+    .collect();
+    ColValues {
+        col: text("cot"),
+        values,
+    }
 }
 
 /// The answer of `tab che-do-xem-luu`.
@@ -401,7 +438,15 @@ pub(crate) fn orders(
     .map(|r| strings(r.get("nhom")))
     .collect();
     let source = (obj.get("nguon").and_then(Value::as_str)).unwrap_or_default();
-    let mut sources = strings(obj.get("nguon_ds"));
+    // `nguon_ds` is `[{ten, ten_hien}]`; a plain list of names is read too.
+    let mut sources: Vec<String> = (obj
+        .get("nguon_ds")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten())
+    .filter_map(|s| s.as_str().or_else(|| s.get("ten").and_then(Value::as_str)))
+    .map(str::to_owned)
+    .collect();
     if !source.is_empty() && !sources.iter().any(|s| s == source) {
         sources.push(source.to_owned());
     }
@@ -431,6 +476,10 @@ pub(crate) fn orders(
             .map(str::to_owned),
         total: obj.get("tong").and_then(Value::as_u64),
         notes: strings(obj.get("ghi_chu")),
+        tim: obj
+            .get("tim")
+            .and_then(crate::plugin_tim::TimInfo::from_json),
+        col_values: BTreeMap::new(),
     };
     Ok((orders, p.more, p.truncated))
 }

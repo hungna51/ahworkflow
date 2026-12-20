@@ -252,6 +252,11 @@
 .ahw-fadeout{animation:none;display:none}
 }
 </style>
+    /* G14 v2 A5: a chip of the search box pops in (item 5.5); off under reduced motion. */
+    @keyframes ahw-pop { 0% { transform: scale(.8); } 60% { transform: scale(1.08); } 100% { transform: scale(1); } }
+    .ahw-pop { animation: ahw-pop .3s cubic-bezier(.34, 1.45, .64, 1); }
+    @media (prefers-reduced-motion: reduce) { .ahw-pop { animation: none; } }
+  </style>
 </head>
 <body class="antialiased">
   <div id="app" class="theme-dark min-h-screen flex flex-col text-sm bg-[var(--bg)] text-[var(--text)]">
