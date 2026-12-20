@@ -176,7 +176,7 @@ impl Engine {
         ) {
             return Ok(None);
         }
-        Ok(q.take()?.map(|(job, _)| job))
+        Ok(self.take_free(q)?.map(|(job, _)| job))
     }
 
     /// Tells the app-wide ceiling how many jobs of `plugin` run here; `stopped` clears it.

@@ -332,6 +332,15 @@ fn NameDialog(
     }
 }
 
+/// The tags the table was run with, when they were for the source on screen.
+pub fn tags_now(last: &(String, Vec<String>), source: &str) -> Vec<String> {
+    if last.0 == source {
+        last.1.clone()
+    } else {
+        vec![]
+    }
+}
+
 /// The Orders tab: source tabs, toolbar, table and the Filters panel.
 #[component]
 pub fn OrdersScreen(
@@ -438,6 +447,8 @@ pub fn OrdersScreen(
     let search: Signal<Search> = use_signal(Default::default);
     let settled = use_debounced(move || search.read().clone());
     let mut sent: Signal<Search> = use_signal(Default::default);
+    // The tags of the last run and the source they were for: a refresh (a save, a write) keeps them.
+    let mut cur_tag: Signal<(String, Vec<String>)> = use_signal(Default::default);
     let go = use_callback({
         let o = o.clone();
         move |(view, over, tag): (Option<String>, Option<Query>, Vec<String>)| {
@@ -446,6 +457,7 @@ pub fn OrdersScreen(
                 return;
             }
             let view = view.unwrap_or_else(|| o.view.clone());
+            cur_tag.set((o.source.clone(), tag.clone()));
             let extra = Extra {
                 tag,
                 search: settled.peek().clone(),
@@ -458,9 +470,42 @@ pub fn OrdersScreen(
             });
         }
     });
+    // An order saved in its own window (G16 item 16.4): the table asks again, keeping its view and filters.
+    let mut refreshed = use_signal(|| 0u32);
+    let mut shown_source = use_signal(|| orders.source.clone());
+    if *shown_source.peek() != orders.source {
+        shown_source.set(orders.source.clone());
+    }
+    use_hook(|| {
+        let mut rx = crate::order_window::subscribe();
+        spawn(async move {
+            // Only a save in this source refreshes this table; a lag may have missed one, so it refreshes too.
+            loop {
+                match rx.recv().await {
+                    Ok(saved) if saved.source != *shown_source.peek() => {}
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        *refreshed.write() += 1;
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+    });
+    {
+        let keep = orders.applied.clone();
+        let src = orders.source.clone();
+        let seen = refreshed();
+        use_effect(use_reactive!(|seen| {
+            if seen > 0 {
+                // The same view and filters; the search box is carried by `go`.
+                go.call((None, Some(keep.clone()), tags_now(&cur_tag.peek(), &src)));
+            }
+        }));
+    }
     // The table follows the search once it settles; a run that waited for the plugin goes out after it.
     let applied = orders.applied.clone();
     let applied_now = applied.clone();
+    let src_now = orders.source.clone();
     use_effect(use_reactive!(|disabled, applied| {
         let now = settled();
         if !disabled && !now.same_query(&sent.peek()) {
@@ -512,7 +557,11 @@ pub fn OrdersScreen(
                     edit_ids.set(e.failed.iter().map(|(id, _)| id.clone()).collect());
                 }
                 shown_edit.set(Some(e));
-                go.call((None, Some(applied_now.clone()), vec![]));
+                go.call((
+                    None,
+                    Some(applied_now.clone()),
+                    tags_now(&cur_tag.peek(), &src_now),
+                ));
             }
         }));
     }
@@ -753,6 +802,8 @@ pub fn OrdersScreen(
                             menu.set(at);
                             menu_open.set(true);
                         },
+                        // A press on a row opens the order in its own window (G16 item 16.1); `Loaded` takes it.
+                        rows_run: Some(run),
                     }
                 }
             }
@@ -799,7 +850,12 @@ pub fn OrdersScreen(
                                 .collect(),
                         );
                         shown_edit.set(None);
-                        edit_open.set(true);
+                        // One order opens its own window (G16), as a press on its row does.
+                        let one = edit_ids.peek().first().cloned().filter(|_| edit_ids.peek().len() == 1);
+                        match one {
+                            Some(id) => run.call(Run { section: None, target: Target::Row(id), values: vec![] }),
+                            None => edit_open.set(true),
+                        }
                     },
                 }
             }
@@ -869,6 +925,15 @@ pub(crate) mod tests {
     use super::*;
     use crate::orders_sample::sample;
     use ahw_core::plugin_bang::Rel;
+
+    /// BG-153: a refresh after a save keeps the tags of the last run, for the source on screen only.
+    #[test]
+    fn bg_153_a_refresh_keeps_the_tags() {
+        let last = ("Đơn hàng".to_owned(), vec!["Quá hạn".to_owned()]);
+        assert_eq!(tags_now(&last, "Đơn hàng"), ["Quá hạn"]);
+        assert!(tags_now(&last, "Báo giá").is_empty());
+        assert!(tags_now(&Default::default(), "Đơn hàng").is_empty());
+    }
 
     #[derive(Props, Clone, PartialEq)]
     struct P {

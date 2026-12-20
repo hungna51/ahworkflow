@@ -467,7 +467,13 @@ fn data_row(
                                     click(&ch.on_screen, &mut p, &id, e.modifiers().shift());
                                 }
                             })}
-                            span { class: "min-w-0 truncate", {if text.is_empty() { id.clone() } else { text.clone() }} }
+                            if press.is_some() {
+                                button { class: "min-w-0 truncate rounded-lg text-left disabled:opacity-50", r#type: "button", disabled,
+                                    {if text.is_empty() { id.clone() } else { text.clone() }}
+                                }
+                            } else {
+                                span { class: "min-w-0 truncate", {if text.is_empty() { id.clone() } else { text.clone() }} }
+                            }
                         }
                     } else if c == 0 && press.is_some() {
                         button { class: "rounded-lg text-left disabled:opacity-50", r#type: "button", disabled,

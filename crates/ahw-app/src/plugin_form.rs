@@ -10,7 +10,6 @@ use dioxus::prelude::*;
 use serde_json::Value;
 
 use crate::display::use_display;
-use crate::files_menu::{FileShell, SystemShell};
 use crate::plugin_tab::{BTN, INPUT, Run, Target};
 use crate::strings::t;
 
@@ -292,7 +291,7 @@ pub fn pill_colors(bg: Rgb) -> (Rgb, Border) {
     (fg, border)
 }
 
-fn hex(c: Rgb) -> String {
+pub(crate) fn hex(c: Rgb) -> String {
     format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
 }
 
@@ -360,7 +359,7 @@ pub(crate) fn pill(label: &str, color: Option<Rgb>) -> Element {
 }
 
 /// Up to two capitals: the first letters of the first and the last word.
-fn initials(name: &str) -> String {
+pub(crate) fn initials(name: &str) -> String {
     let mut words = name.split_whitespace();
     let first = words.next().and_then(|w| w.chars().next());
     let last = words.last().and_then(|w| w.chars().next());
@@ -371,7 +370,7 @@ fn initials(name: &str) -> String {
         .collect()
 }
 
-fn person(name: &str, color: Option<Rgb>) -> Element {
+pub(crate) fn person(name: &str, color: Option<Rgb>) -> Element {
     let (class, style) = tone(color);
     rsx! {
         span {
@@ -409,7 +408,7 @@ fn date(d: chrono::NaiveDate, f: DateFormat) -> String {
     }
 }
 
-fn icon(i: FormIcon) -> Element {
+pub(crate) fn icon(i: FormIcon) -> Element {
     let paths: &[&str] = match i {
         FormIcon::Text => &["M5 6h14M12 6v12M9 18h6"],
         FormIcon::Multiline => &["M4 6h16M4 10h16M4 14h16M4 18h9"],
@@ -553,7 +552,7 @@ fn value_of(f: &Field, fmt: DateFormat, opener: Option<Opener>) -> Element {
     }
 }
 
-fn kind_name(k: FieldKind) -> &'static str {
+pub(crate) fn kind_name(k: FieldKind) -> &'static str {
     match k {
         FieldKind::Text => "text",
         FieldKind::Multiline => "multiline",
@@ -691,12 +690,8 @@ pub fn FormView(
     on_run: Option<EventHandler<Run>>,
 ) -> Element {
     let fmt = use_display().date;
-    let mut copied = use_signal(|| false);
-    let header = form.header.clone();
-    let name = (header.as_ref())
-        .map(|h| h.title.clone())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| t("form.label").to_owned());
+    // G16 item 18.2: no banner and no red bar; the form is only its fields.
+    let name = t("form.label").to_owned();
     let live = on_edit.filter(|_| form.save.is_some());
     let off = busy.is_some();
     let any_open = edit.any_open();
@@ -732,45 +727,6 @@ pub fn FormView(
                     on_edit.call(what);
                 }
             },
-            if let Some(h) = header {
-                {
-                    let (class, style) = match h.color {
-                        Some(c) => ("", Some(format!("background-color:{};color:{}", hex(c), hex(pill_colors(c).0)))),
-                        None => ("bg-[var(--accent-c)] text-[var(--accent-fg)]", None),
-                    };
-                    rsx! {
-                        div {
-                            class: format!("flex flex-wrap items-start justify-between gap-3 px-4 py-3 {class}"),
-                            style,
-                            "data-role": "form-header",
-                            div { class: "flex min-w-0 flex-col gap-0.5",
-                                if !h.subtitle.is_empty() {
-                                    p { class: "break-words text-xs opacity-90", {h.subtitle.clone()} }
-                                }
-                                h3 { class: "break-words text-xl font-semibold", {h.title.clone()} }
-                            }
-                            if let Some(link) = h.link {
-                                div { class: "flex flex-col items-end gap-1",
-                                    button {
-                                        class: "rounded border border-current px-2 py-1 text-xs font-medium",
-                                        r#type: "button",
-                                        "aria-label": t("form.copy_link"),
-                                        "data-role": "form-copy-link",
-                                        onclick: move |_| {
-                                            SystemShell.copy(&link);
-                                            copied.set(true);
-                                        },
-                                        {t("form.copy_link")}
-                                    }
-                                    if copied() {
-                                        span { class: "text-xs", role: "status", {t("form.copied")} }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
             if let (Some(on_edit), true) = (live, can_any) {
                 div { class: "flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-c)] px-4 py-2", "data-role": "form-toolbar",
                     button {
@@ -968,29 +924,25 @@ mod tests {
         html.matches(what).count()
     }
 
+    // G16 item 18.2 (A7): was "the header has subtitle, title and colour or the accent"; the banner is gone.
     #[test]
-    fn bm_20_the_header_has_subtitle_title_and_colour_or_the_accent() {
+    fn bm_20_the_header_is_never_drawn() {
         let mut f = form_of(vec![]);
         f.header = Some(FormHeader {
             title: "ĐH-001".into(),
             subtitle: "Đơn hàng".into(),
             color: Some(rgb("#112233")),
-            link: None,
+            link: Some("https://example.com/item/1".into()),
         });
-        let h = html(f.clone());
-        assert!(h.contains("data-role=\"form-header\""), "{h}");
-        assert!(h.contains("background-color:#112233"), "{h}");
-        let (sub, title) = (
-            h.find(">Đơn hàng<").expect("sub"),
-            h.find(">ĐH-001<").expect("t"),
-        );
-        assert!(sub < title, "subtitle above title: {h}");
-        f.header.as_mut().expect("h").color = None;
-        let h = html(f.clone());
-        assert!(h.contains("bg-[var(--accent-c)]"), "{h}");
-        assert!(!h.contains("background-color"), "{h}");
-        f.header = None;
-        assert!(!html(f).contains("form-header"));
+        let h = html(f);
+        for gone in [
+            "form-header",
+            "ĐH-001",
+            "Đơn hàng",
+            "background-color:#112233",
+        ] {
+            assert!(!h.contains(gone), "{gone}: {h}");
+        }
     }
 
     #[test]
@@ -1242,8 +1194,9 @@ mod tests {
         }
     }
 
+    // G16 item 18.2 (A7): was "the copy link button exists only with a link"; the banner that held it is gone.
     #[test]
-    fn bm_30_the_copy_link_button_exists_only_with_a_link() {
+    fn bm_30_there_is_no_copy_link_button_even_with_a_link() {
         let mut f = form_of(vec![]);
         f.header = Some(FormHeader {
             title: "T".into(),
@@ -1251,13 +1204,11 @@ mod tests {
             color: None,
             link: Some("https://example.com/item/1".into()),
         });
-        let h = html(f.clone());
-        assert!(h.contains("aria-label=\"Sao chép liên kết\""), "{h}");
-        crate::a11y::assert_controls_named(&h);
-        f.header.as_mut().expect("h").link = None;
         let h = html(f);
-        assert!(!h.contains("Sao chép liên kết"), "{h}");
-        assert!(!h.contains("<button"), "{h}");
+        assert!(
+            !h.contains("Sao chép liên kết") && !h.contains("<button"),
+            "{h}"
+        );
     }
 
     #[test]

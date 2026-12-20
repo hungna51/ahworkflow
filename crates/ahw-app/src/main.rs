@@ -26,6 +26,8 @@ mod listbox;
 mod manual;
 mod model_cost;
 mod models_page;
+mod order_view;
+mod order_window;
 #[cfg(test)]
 mod orders_sample;
 mod palette;
@@ -157,7 +159,7 @@ fn remember(store: &SettingsStore, change: impl FnOnce(&mut Settings)) {
 const DISABLE_OS_MENU: bool = true;
 
 fn desktop_config() -> Config {
-    let cfg = Config::new().with_window(window::main_window());
+    let cfg = window::with_dev_profile(Config::new().with_window(window::main_window()));
     if DISABLE_OS_MENU {
         cfg.with_menu(None)
     } else {
@@ -278,6 +280,8 @@ fn app() -> Element {
     let hosts = use_context_provider(run::Hosts::default);
     let closing = use_signal(|| false);
     let mut quit_ask = use_signal(|| false);
+    // Order windows with unsaved changes found when the user chose Thoát (G16 item 16.4).
+    let mut quit_orders = use_signal(Vec::<String>::new);
     let main_window = dioxus::desktop::window();
     // The window's X (and Alt+F4) only hide it: the app keeps running in the system tray and
     // only "Thoát" in the tray menu quits it (tray.rs).
@@ -298,6 +302,7 @@ fn app() -> Element {
                 remember(&store, |s| s.window = Some(at));
             }
             let Some(stops) = Shutdown::begin(&hosts.all()) else {
+                order_window::close_all();
                 main_window.set_close_behavior(WindowCloseBehaviour::WindowCloses);
                 main_window.close();
                 return;
@@ -310,6 +315,7 @@ fn app() -> Element {
                 while !stops.may_exit(since.elapsed()) {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
+                order_window::close_all();
                 main.set_close_behavior(WindowCloseBehaviour::WindowCloses);
                 main.close();
             });
@@ -322,7 +328,14 @@ fn app() -> Element {
         let quit_now = quit_now.clone();
         move || {
             let mut quit_ask = quit_ask;
-            if Shutdown::any_busy(&hosts.all()) {
+            let mut quit_orders = quit_orders;
+            let unsaved = order_window::unsaved();
+            if !unsaved.is_empty() {
+                main_window.set_visible(true);
+                main_window.set_minimized(false);
+                main_window.set_focus();
+                quit_orders.set(unsaved);
+            } else if Shutdown::any_busy(&hosts.all()) {
                 main_window.set_visible(true);
                 main_window.set_minimized(false);
                 main_window.set_focus();
@@ -784,6 +797,27 @@ fn app() -> Element {
             overlay: rsx! {
                 if closing() {
                     run::ClosingNotice {}
+                }
+                if !quit_orders().is_empty() && !closing() {
+                    order_window::QuitUnsaved {
+                        titles: quit_orders(),
+                        on_answer: {
+                            let (quit_now, hosts, main_window) = (quit_now.clone(), hosts.clone(), main_window.clone());
+                            move |ok: bool| {
+                                quit_orders.set(Vec::new());
+                                if !ok {
+                                    return;
+                                }
+                                // Unsaved orders were answered; a running workflow still gets its own question.
+                                if Shutdown::any_busy(&hosts.all()) {
+                                    main_window.set_visible(true);
+                                    quit_ask.set(true);
+                                } else {
+                                    quit_now();
+                                }
+                            }
+                        },
+                    }
                 }
                 if quit_ask() && !closing() {
                     tray::QuitBox {
