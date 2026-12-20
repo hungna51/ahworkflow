@@ -378,7 +378,7 @@ pub fn OrdersScreen(
     // A query with the view as it is: the plugin runs it from the first page.
     // What was typed in the search box, kept back 150 ms; every run carries it.
     let search: Signal<Search> = use_signal(Default::default);
-    let settled = use_debounced(move || search());
+    let settled = use_debounced(move || search.read().clone());
     let mut sent: Signal<Search> = use_signal(Default::default);
     let go = use_callback({
         let o = o.clone();

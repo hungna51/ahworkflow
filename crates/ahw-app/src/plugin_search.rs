@@ -26,7 +26,7 @@ pub fn use_debounced<T: Clone + PartialEq + 'static>(
     src: impl Fn() -> T + Clone + 'static,
 ) -> Signal<T> {
     let init = src.clone();
-    let mut out = use_signal(move || init());
+    let mut out = use_signal(init);
     let mut stamp = use_signal(|| 0u64);
     use_effect(move || {
         let value = src();
