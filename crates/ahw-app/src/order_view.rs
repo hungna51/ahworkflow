@@ -757,7 +757,7 @@ fn cell(cx: &Cx, f: &Field, delay: usize) -> Element {
     }
 }
 
-const GRID: &str = "grid grid-cols-1 gap-x-4 gap-y-4 [@container(min-width:520px)]:grid-cols-2 [@container(min-width:780px)]:grid-cols-3 [@container(min-width:1000px)]:grid-cols-4";
+const GRID: &str = "grid grid-cols-1 gap-x-4 gap-y-4 [@container(min-width:520px)]:grid-cols-2 [@container(min-width:780px)]:grid-cols-3 [@container(min-width:990px)]:grid-cols-4";
 
 fn skeleton(seen: &[(String, Vec<String>)]) -> Element {
     let blank: Vec<(String, Vec<String>)> = vec![(String::new(), vec![String::new(); 8]); 2];
