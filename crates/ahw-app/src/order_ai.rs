@@ -90,6 +90,7 @@ fn flat(r: &JobReport, passed: &mut Vec<String>, waiting: &mut Vec<(String, Bloc
 /// job waits at (block, prompt), `title` the block's display name.
 pub fn analyze(
     paused: bool,
+    ended: bool,
     passed: &[String],
     waiting: &[(String, BlockState)],
     asks: &[(String, String)],
@@ -118,7 +119,7 @@ pub fn analyze(
         AiStatus::Failed
     } else if paused {
         AiStatus::Paused
-    } else if waiting.is_empty() && !passed.is_empty() {
+    } else if ended && waiting.is_empty() && !passed.is_empty() {
         AiStatus::Done
     } else {
         AiStatus::Running
@@ -182,7 +183,15 @@ pub fn read(root: &Path, ma_don: &str) -> Snap {
                 .filter(|p: &Pending| p.job.split('.').next() == Some(st.job.as_str()))
                 .map(|p| (p.block, p.prompt))
                 .collect();
-            let (status, steps) = analyze(st.paused, &passed, &waiting, &asks, title);
+            // A job that passed a block with a wire out is on its way, though no event says where yet.
+            let ended = passed.last().is_some_and(|l| {
+                wf.as_ref().is_some_and(|w| {
+                    !w.wires
+                        .iter()
+                        .any(|x| x.from.split('.').next() == Some(l.as_str()))
+                })
+            });
+            let (status, steps) = analyze(st.paused, ended, &passed, &waiting, &asks, title);
             return Snap {
                 dir: Some(e.dir.clone()),
                 job: st.job,
@@ -458,7 +467,7 @@ mod tests {
                   passed: &[&str],
                   waiting: &[(String, BlockState)],
                   asks: &[(String, String)]| {
-            analyze(paused, &p(passed), waiting, asks, name).0
+            analyze(paused, true, &p(passed), waiting, asks, name).0
         };
         assert_eq!(st(false, &["a"], &[run()], &[]), AiStatus::Running);
         assert_eq!(
@@ -468,13 +477,18 @@ mod tests {
         );
         assert_eq!(st(true, &["a"], &[run()], &[]), AiStatus::Paused);
         assert_eq!(st(false, &["a", "b"], &[], &[]), AiStatus::Done);
+        assert_eq!(
+            analyze(false, false, &p(&["a"]), &[], &[], name).0,
+            AiStatus::Running,
+            "a wire leads on"
+        );
         let bad = [(
             "b".to_owned(),
             BlockState::PausedError { error: "x".into() },
         )];
         assert_eq!(st(false, &["a"], &bad, &[]), AiStatus::Failed);
         let ask = [("b".to_owned(), "ok?".to_owned())];
-        let (s, steps) = analyze(true, &p(&["a"]), &[run()], &ask, name);
+        let (s, steps) = analyze(true, true, &p(&["a"]), &[run()], &ask, name);
         assert_eq!(s, AiStatus::Waiting, "a question wins over a pause");
         assert_eq!(steps[1].ask.as_deref(), Some("ok?"));
         assert_eq!(
