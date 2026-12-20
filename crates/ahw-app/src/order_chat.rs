@@ -729,6 +729,12 @@ fn sweep_temp() {
     }
 }
 
+/// Whether the thread goes to its newest message whatever the reader was doing: a new thread, the first
+/// read, or one more message that is the reader's own. Someone else's message only follows a reader at the end.
+fn scrolls_down(old: (usize, usize), new: (usize, usize), last_mine: bool) -> bool {
+    old.1 != new.1 || (old.0 == 0 && new.0 > 0) || (new.0 > old.0 && last_mine)
+}
+
 fn picks_of(paths: Vec<PathBuf>) -> (Vec<Pick>, Vec<String>) {
     let mut said = Vec::new();
     let mut found = Vec::new();
@@ -959,8 +965,7 @@ pub fn ChatPane(o: OrderOpen, code: String) -> Element {
         let (old_count, old_a) = *seen.peek();
         // Scrolls down for a new thread, the first read, or the reader's own message; a message from
         // someone else only when the reader is already at the end (the check in the script).
-        let changed =
-            old_a != a || (old_count == 0 && count > 0) || (count > old_count && last_mine);
+        let changed = scrolls_down((old_count, old_a), (count, a), last_mine);
         if (old_count, old_a) != (count, a) {
             seen.set((count, a));
         }
@@ -1314,6 +1319,19 @@ pub fn ChatPane(o: OrderOpen, code: String) -> Element {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_thread_scrolls_down_only_for_a_new_thread_the_first_read_or_an_own_message() {
+        use super::scrolls_down;
+        assert!(scrolls_down((0, usize::MAX), (5, 0), false));
+        assert!(scrolls_down((5, 0), (5, 1), false));
+        assert!(scrolls_down((5, 0), (6, 0), true));
+        assert!(
+            !scrolls_down((5, 0), (6, 0), false),
+            "a reader of old messages stays"
+        );
+        assert!(!scrolls_down((5, 0), (5, 0), true));
+    }
+
     use super::*;
     use ahw_core::order_chat::Thread;
 
