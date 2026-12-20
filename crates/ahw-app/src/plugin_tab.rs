@@ -1096,7 +1096,7 @@ fn Body(
                     rev,
                 }
             },
-            TabBody::Views(_) | TabBody::Values(_) => rsx! {},
+            TabBody::Views(_) | TabBody::Values(_) | TabBody::Side(_) => rsx! {},
             TabBody::List(items) => rsx! {
                 ul { class: "flex flex-col gap-1", "data-role": "plugin-tab-list",
                     for item in items.iter() {

@@ -265,6 +265,8 @@ pub struct Orders {
     pub cursor: Option<String>,
     pub total: Option<u64>,
     pub notes: Vec<String>,
+    /// What the plugin said about the search of this run (G14 v2 A5).
+    pub tim: Option<crate::plugin_tim::TimInfo>,
     /// The distinct values of a column over the whole list (`gia_tri_cot`), asked when Filters opens.
     pub col_values: BTreeMap<String, Vec<String>>,
 }
@@ -474,6 +476,9 @@ pub(crate) fn orders(
             .map(str::to_owned),
         total: obj.get("tong").and_then(Value::as_u64),
         notes: strings(obj.get("ghi_chu")),
+        tim: obj
+            .get("tim")
+            .and_then(crate::plugin_tim::TimInfo::from_json),
         col_values: BTreeMap::new(),
     };
     Ok((orders, p.more, p.truncated))
