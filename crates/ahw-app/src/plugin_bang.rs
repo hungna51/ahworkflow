@@ -355,6 +355,9 @@ pub fn OrdersScreen(
     editing: bool,
     #[props(default)] edited: Option<Edited>,
     #[props(default)] notice: Option<String>,
+    /// A page failed: no more pages by themselves; "Thử lại" asks again.
+    #[props(default)]
+    page_failed: bool,
 ) -> Element {
     let mut filters_open = use_signal(|| false);
     // The orders chosen (G14 item 14): they stay through a new page, a sort or a group, and go when a filter hides them.
@@ -366,14 +369,18 @@ pub fn OrdersScreen(
     let mut menu_open = use_signal(|| false);
     let menu_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
     let mut edit_open = use_signal(|| false);
+    // The orders of the box are fixed when it opens; what the plugin answered shows in it until it closes.
+    let mut edit_ids: Signal<Vec<String>> = use_signal(Vec::new);
+    let mut shown_edit: Signal<Option<Edited>> = use_signal(|| None);
     {
         let ids = more.row_ids.clone();
         let n = orders.rows.len();
         use_effect(use_reactive!(|ids, n| {
             let _ = n;
             let mut p = pick;
-            if !p.ids.peek().iter().all(|i| ids.contains(i)) {
-                p.ids.write().retain(|i| ids.contains(i));
+            let have: std::collections::HashSet<&String> = ids.iter().collect();
+            if !p.ids.peek().iter().all(|i| have.contains(i)) {
+                p.ids.write().retain(|i| have.contains(i));
             }
         }));
     }
@@ -477,8 +484,9 @@ pub fn OrdersScreen(
     });
     {
         let (has_more, n) = (orders.has_more, orders.rows.len());
-        use_effect(use_reactive!(|has_more, n, disabled| {
-            if has_more && n > 0 && !disabled {
+        let paused = edit_open() || page_failed;
+        use_effect(use_reactive!(|has_more, n, disabled, paused| {
+            if has_more && n > 0 && !disabled && !paused {
                 spawn(async move {
                     let short = document::eval("const e = document.querySelector('[data-role=plugin-tab-scroll]'); return !e || e.scrollHeight <= e.clientHeight + 4;")
                         .join::<bool>()
@@ -494,15 +502,22 @@ pub fn OrdersScreen(
     {
         // A write came back: the first page is read again; the box closes unless some order was refused.
         use_effect(use_reactive!(|edited| {
-            if edited.is_some() && *edit_open.peek() {
-                if edited.as_ref().is_some_and(|e| e.failed.is_empty()) {
+            if let Some(e) = edited
+                && *edit_open.peek()
+            {
+                if e.failed.is_empty() && !e.unsure {
                     edit_open.set(false);
+                } else if !e.failed.is_empty() {
+                    // A second Save writes only the orders that were refused.
+                    edit_ids.set(e.failed.iter().map(|(id, _)| id.clone()).collect());
                 }
+                shown_edit.set(Some(e));
                 go.call((None, Some(applied_now.clone()), vec![]));
             }
         }));
     }
     let keys = row_keys(&more, &orders.row_groups);
+    let more_ids = more.row_ids.clone();
     let total = orders
         .total
         .map(|n| format!("{} / {n}", data_rows(&orders, &more)));
@@ -733,7 +748,7 @@ pub fn OrdersScreen(
                         disabled,
                         pick,
                         loading,
-                        on_end: orders.has_more.then_some(next),
+                        on_end: (orders.has_more && !page_failed && !edit_open()).then_some(next),
                         on_menu: move |(_, at): (String, Option<Point>)| {
                             menu.set(at);
                             menu_open.set(true);
@@ -774,7 +789,18 @@ pub fn OrdersScreen(
                     selected: None,
                     open: menu_open,
                     trigger: menu_btn,
-                    on_pick: move |_: String| edit_open.set(true),
+                    on_pick: move |_: String| {
+                        let chosen = pick.ids.peek();
+                        let mut seen = BTreeSet::new();
+                        edit_ids.set(
+                            (more_ids.iter())
+                                .filter(|i| chosen.contains(*i) && seen.insert((*i).clone()))
+                                .cloned()
+                                .collect(),
+                        );
+                        shown_edit.set(None);
+                        edit_open.set(true);
+                    },
                 }
             }
         }
@@ -782,21 +808,29 @@ pub fn OrdersScreen(
             EditDialog {
                 orders: orders.clone(),
                 more: more.clone(),
-                ids: {
-                    let chosen = pick.ids.read();
-                    let mut seen = BTreeSet::new();
-                    (more.row_ids.iter())
-                        .filter(|i| chosen.contains(*i) && seen.insert((*i).clone()))
-                        .cloned()
-                        .collect::<Vec<_>>()
-                },
-                busy: editing,
-                edited: edited.clone(),
+                ids: edit_ids(),
+                busy: disabled,
+                edited: shown_edit(),
                 notice: notice.clone(),
                 on_save: move |stdin: serde_json::Value| {
                     run.call(Run { section: None, target: Target::EditMany(stdin), values: vec![] });
                 },
-                on_close: move |()| edit_open.set(false),
+                on_close: move |()| {
+                    // The answer of a write that runs shows only when the box is open.
+                    if !editing {
+                        edit_open.set(false);
+                        shown_edit.set(None);
+                    }
+                },
+            }
+        }
+        if page_failed {
+            button {
+                r#type: "button",
+                class: "h-8 shrink-0 self-start rounded-lg border border-[var(--border-c)] px-3 text-sm hover:bg-[var(--hover-bg)]",
+                "data-role": "orders-page-retry",
+                onclick: move |_| next.call(()),
+                {t("orders.retry")}
             }
         }
         if let Some(d) = dialog() {

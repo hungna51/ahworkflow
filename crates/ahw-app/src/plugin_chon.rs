@@ -171,7 +171,13 @@ pub fn edit_form(o: &Orders, more: &More, ids: &[String]) -> Form {
                     .collect(),
                 editable: true,
                 required: false,
-                placeholder: if mixed { t("orders.many") } else { "—" }.to_owned(),
+                // A many-choice column that differs replaces the whole set of every order when touched.
+                placeholder: match (mixed, c.kind) {
+                    (true, FieldKind::MultiChoice) => t("orders.many_set"),
+                    (true, _) => t("orders.many"),
+                    _ => "—",
+                }
+                .to_owned(),
                 icon: icon_of(c.kind),
                 open: None,
             })
@@ -271,11 +277,15 @@ pub fn EditDialog(
                     }
                 }
                 if let Some(why) = notice {
-                    p { class: "break-words text-sm text-[var(--err)]", role: "alert", "data-role": "orders-edit-error", "{why}" }
+                    p { class: "break-words text-sm text-[var(--err)]", "data-role": "orders-edit-error", "{why}" }
                 }
                 if let Some(e) = edited {
                     div { class: "flex flex-col gap-1 text-sm", role: "status", "data-role": "orders-edit-result",
-                        p { {t("orders.edit_done").replace("{n}", &e.done.len().to_string())} }
+                        if e.unsure {
+                            p { {t("orders.edit_unsure")} }
+                        } else {
+                            p { {t("orders.edit_done").replace("{n}", &e.done.len().to_string())} }
+                        }
                         if !e.failed.is_empty() {
                             p { class: "font-semibold", {t("orders.edit_failed")} }
                             ul { class: "flex flex-col gap-0.5 text-[var(--text-muted)]",

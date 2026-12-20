@@ -147,3 +147,14 @@ fn bg_134_edit_many_answer() {
     assert_eq!(e.done, ["12"]);
     assert_eq!(e.failed, [("15".to_owned(), "Không có quyền".to_owned())]);
 }
+
+/// BG-136: an order that comes twice (the cursor is by position) is kept once; the same order in another group stays.
+#[test]
+fn bg_136_append_skips_repeated_orders() {
+    let (mut o, mut more) = page(0, 100, Some("c1"));
+    let (next, next_more) = page(90, 20, None);
+    o.append(&mut more, *next, next_more);
+    assert_eq!(o.rows.len(), 110);
+    assert_eq!(more.row_ids.last().map(String::as_str), Some("109"));
+    assert_eq!(more.row_ids.len(), 110);
+}

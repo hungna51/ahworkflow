@@ -4,6 +4,7 @@
 //! `plugin_tab.rs` as before (G14 item 5).
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use ahw_core::plugin_tab::{Cell, GroupRow, More, Pill, Rgb};
 use dioxus::prelude::*;
@@ -213,7 +214,7 @@ pub fn RichTable(
     let shown = visible_rows(&more.group, &folded.read());
     let span = columns.len().max(1);
     // The orders on screen, in order: what a Shift-click and the circle of the header work on.
-    let on_screen: Vec<String> = (0..rows.len())
+    let on_screen: Rc<[String]> = (0..rows.len())
         .filter(|&r| {
             shown.get(r).copied().unwrap_or(true) && more.group.get(r).is_none_or(Option::is_none)
         })
@@ -301,7 +302,7 @@ struct Choose {
     pick: Pick,
     /// Some order is chosen: every row shows its circle.
     any: bool,
-    on_screen: Vec<String>,
+    on_screen: Rc<[String]>,
     on_menu: Option<EventHandler<(String, Option<Point>)>>,
 }
 

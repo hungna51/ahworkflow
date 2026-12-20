@@ -336,12 +336,30 @@ impl Orders {
     /// Adds the next page below the rows kept (the plugin continues a group without a new group row).
     /// Past [`MAX_RICH_ROWS`] the first rows are dropped; the number dropped is returned (G14 v2 item 12.4).
     pub fn append(&mut self, more: &mut More, page: Orders, page_more: More) -> usize {
-        self.rows.extend(page.rows);
-        self.row_groups.extend(page.row_groups);
-        more.row_ids.extend(page_more.row_ids);
-        more.cells.extend(page_more.cells);
-        more.row_color.extend(page_more.row_color);
-        more.group.extend(page_more.group);
+        // A page by position can repeat an order the rows before already have: it is left out.
+        let key = |groups: &[String], id: &str| format!("{}\u{1f}{id}", groups.join("\u{1e}"));
+        let mut have: BTreeSet<String> = (0..self.rows.len())
+            .filter(|&i| !more.row_ids.get(i).is_none_or(String::is_empty))
+            .map(|i| {
+                let g = self.row_groups.get(i).map_or(&[][..], Vec::as_slice);
+                key(g, &more.row_ids[i])
+            })
+            .collect();
+        for (i, row) in page.rows.into_iter().enumerate() {
+            let id = page_more.row_ids.get(i).cloned().unwrap_or_default();
+            let groups = page.row_groups.get(i).cloned().unwrap_or_default();
+            if !id.is_empty() && !have.insert(key(&groups, &id)) {
+                continue;
+            }
+            self.rows.push(row);
+            self.row_groups.push(groups);
+            more.row_ids.push(id);
+            more.cells
+                .push(page_more.cells.get(i).cloned().unwrap_or_default());
+            more.row_color
+                .push(page_more.row_color.get(i).copied().flatten());
+            more.group.push(page_more.group.get(i).cloned().flatten());
+        }
         self.has_more = page.has_more;
         self.cursor = page.cursor;
         self.total = page.total.or(self.total);
@@ -349,7 +367,7 @@ impl Orders {
         if drop > 0 {
             self.rows.drain(..drop);
             self.row_groups.drain(..drop.min(self.row_groups.len()));
-            more.row_ids.drain(..drop);
+            more.row_ids.drain(..drop.min(more.row_ids.len()));
             more.cells.drain(..drop.min(more.cells.len()));
             more.row_color.drain(..drop.min(more.row_color.len()));
             more.group.drain(..drop.min(more.group.len()));
@@ -363,6 +381,8 @@ impl Orders {
 pub struct Edited {
     pub done: Vec<String>,
     pub failed: Vec<(String, String)>,
+    /// The command did not answer (time out, error): some orders may have been written.
+    pub unsure: bool,
 }
 
 pub(crate) fn edited(obj: &serde_json::Map<String, Value>) -> Edited {
@@ -371,6 +391,7 @@ pub(crate) fn edited(obj: &serde_json::Map<String, Value>) -> Edited {
         other => other.to_string(),
     };
     Edited {
+        unsure: false,
         done: (obj
             .get("da_sua")
             .and_then(Value::as_array)

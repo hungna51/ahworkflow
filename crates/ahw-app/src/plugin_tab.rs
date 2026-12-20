@@ -85,6 +85,9 @@ fn exec(run: &Runner, dir: &Path, command: &[String]) -> State {
     }
 }
 
+/// Longest `tab sua-nhieu` may run (it writes up to 500 orders).
+const EDIT_MANY_TIMEOUT: Duration = Duration::from_secs(300);
+
 /// What a click runs: a button, a row of a table, or what a form does (G13).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Target {
@@ -259,6 +262,8 @@ pub struct Panel {
     pub edited: Option<ahw_core::plugin_bang::Edited>,
     /// Goes up when orders were written, so the tag counts are asked again.
     pub recount: u32,
+    /// A page failed: the table does not ask again by itself until "Thử lại" or a new query.
+    pub page_failed: bool,
     /// The stdin that made the screen: the next page repeats it with the cursor.
     last: Option<Value>,
     /// The stdin of the query that runs now; it becomes `last` when the screen comes.
@@ -281,6 +286,7 @@ impl Panel {
             follow: None,
             edited: None,
             recount: 0,
+            page_failed: false,
             last: None,
             sent: None,
             seq: 0,
@@ -357,10 +363,12 @@ impl Panel {
                 )
             }
             Target::Query(stdin) => {
+                self.page_failed = false;
                 self.sent = Some(stdin.clone());
                 (self.now.clone(), stdin.clone(), None)
             }
             Target::Page => {
+                self.page_failed = false;
                 let State::Ready(TabView {
                     body: TabBody::Orders(o),
                     ..
@@ -375,7 +383,12 @@ impl Panel {
             }
             Target::EditMany(stdin) => {
                 self.edited = None;
-                (plugin_bang::many_command(&self.now)?, stdin.clone(), None)
+                // 500 orders: permissions 8 at a time, batches of 20, and waits for throttling (contract).
+                (
+                    plugin_bang::many_command(&self.now)?,
+                    stdin.clone(),
+                    Some(EDIT_MANY_TIMEOUT),
+                )
             }
             Target::Views(op) => {
                 let State::Ready(TabView {
@@ -538,6 +551,20 @@ impl Panel {
                 self.notice = Some(format!("{} {col}", t("orders.values_failed")));
             }
             (Err(why), Some(run)) => {
+                match run.target {
+                    Target::Page => self.page_failed = true,
+                    Target::Query(_) => self.sent = None,
+                    // Some orders may have been written before it stopped: the box says so and the table is read again.
+                    Target::EditMany(_) => {
+                        self.recount += 1;
+                        self.edited = Some(ahw_core::plugin_bang::Edited {
+                            done: vec![],
+                            failed: vec![],
+                            unsure: true,
+                        });
+                    }
+                    _ => {}
+                }
                 self.notice = Some(match run.target {
                     // The plugin's own words (Vietnamese) say what is wrong with a query.
                     Target::Query(_) | Target::Views(_) | Target::Page | Target::EditMany(_) => {
@@ -749,6 +776,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                 notice: now.notice.clone(),
                 edited: now.edited.clone(),
                 recount: now.recount,
+                page_failed: now.page_failed,
                 edits: now.edits.clone(),
                 rev: now.rev,
                 side: SideRun::new(manager.clone(), plugin.clone(), dir_side.clone(), command_side.clone()),
@@ -1054,6 +1082,7 @@ pub fn TabArea(
     #[props(default)]
     edited: Option<ahw_core::plugin_bang::Edited>,
     #[props(default)] recount: u32,
+    #[props(default)] page_failed: bool,
     /// With it, a button sends its inputs here; without it, a button calls `on_action`.
     on_run: Option<EventHandler<Run>>,
     /// A click on an attached file that has a path.
@@ -1105,7 +1134,7 @@ pub fn TabArea(
                             {why}
                         }
                     }
-                    Body { view, on_action, more, busy, on_run, on_open, edits, on_form, rev, side, edited, recount, notice: notice.clone() }
+                    Body { view, on_action, more, busy, on_run, on_open, edits, on_form, rev, side, edited, recount, page_failed, notice: notice.clone() }
                 },
             }
         }
@@ -1126,6 +1155,7 @@ fn Body(
     side: Option<SideRun>,
     #[props(default)] edited: Option<ahw_core::plugin_bang::Edited>,
     #[props(default)] recount: u32,
+    #[props(default)] page_failed: bool,
     #[props(default)] notice: Option<String>,
     /// Which section of the screen this is; `None` is the screen itself.
     #[props(default)]
@@ -1250,6 +1280,7 @@ fn Body(
                     editing: busy.as_ref().is_some_and(|b| matches!(b.target, Target::EditMany(_))),
                     edited,
                     recount,
+                    page_failed,
                     notice,
                 }
             },
@@ -3059,6 +3090,7 @@ mod g8_tests {
                 TabBody::Edited(Box::new(ahw_core::plugin_bang::Edited {
                     done: vec!["1".into()],
                     failed: vec![],
+                    unsure: false,
                 })),
                 vec![],
                 false,
@@ -3071,6 +3103,45 @@ mod g8_tests {
             Some(vec!["1".to_owned()])
         );
         assert_eq!(p.more.row_ids.len(), 2 * n, "the screen stays");
+    }
+
+    /// BG-152: a page that fails is not asked again by itself until a new query or a retry; an order write has a
+    /// long time limit, and when it does not answer the box is told that some orders may be written.
+    #[test]
+    fn bg_152_page_failure_and_edit_many_timeout() {
+        let mut p = Panel::new(PathBuf::from("."), cmd(&["teams-plugin.exe", "tab", "don"]));
+        let job = p.load();
+        p.finish(
+            job.at,
+            Ok(orders_screen(|o| {
+                (o.has_more, o.cursor) = (true, Some("c1".into()))
+            })),
+        );
+        let page = Run {
+            section: None,
+            target: Target::Page,
+            values: vec![],
+        };
+        let job = p.start(page.clone()).unwrap();
+        p.finish(job.at, Err("boom".into()));
+        assert!(p.page_failed);
+        let job = p.start(page).unwrap();
+        assert!(!p.page_failed, "a retry clears it");
+        p.finish(job.at, Err("boom".into()));
+        let job = p.start(query_run(json!({ "truy_van": {} }))).unwrap();
+        assert!(!p.page_failed, "a new query clears it");
+        p.finish(job.at, Err("x".into()));
+        let edit = Run {
+            section: None,
+            target: Target::EditMany(json!({})),
+            values: vec![],
+        };
+        let job = p.start(edit).unwrap();
+        assert_eq!(job.timeout, EDIT_MANY_TIMEOUT);
+        let before = p.recount;
+        p.finish(job.at, Err("timeout".into()));
+        assert!(p.edited.as_ref().is_some_and(|e| e.unsure));
+        assert_eq!(p.recount, before + 1);
     }
 
     /// BG-116: the saved views of the answer replace the list; the screen stays; Save selects the new view;

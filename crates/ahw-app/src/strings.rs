@@ -681,6 +681,12 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("orders.edit", "Edit"),
     ("orders.edit_title", "Sửa {n} đơn"),
     ("orders.many", "Nhiều giá trị"),
+    ("orders.many_set", "Nhiều giá trị (chọn sẽ thay toàn bộ)"),
+    (
+        "orders.edit_unsure",
+        "Lệnh không trả lời kịp: một phần đơn có thể đã được sửa. Đang đọc lại bảng.",
+    ),
+    ("orders.retry", "Thử lại"),
     ("orders.edit_max", "Chọn tối đa 500 đơn một lần."),
     ("orders.edit_none", "Bảng không có cột nào sửa được ở đây."),
     ("orders.edit_done", "Đã sửa {n} đơn."),
