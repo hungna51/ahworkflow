@@ -101,6 +101,8 @@ pub struct Engine {
     aborted: AtomicBool,
     /// The plugin ceilings when the context has no app-wide `plugin.limits`.
     own_limits: Arc<crate::plugin_limits::PluginLimits>,
+    /// Job -> its `ma_don`, read once from `runs/<job>/ma_don` (see `engine/don.rs`).
+    don_of: Mutex<HashMap<String, Option<String>>>,
 }
 
 /// A job waiting at an `approval` block (`state/waiting/<block>/<job>.json`).
@@ -178,6 +180,7 @@ impl Engine {
             delivery: Mutex::new(()),
             aborted: AtomicBool::new(false),
             own_limits: Arc::default(),
+            don_of: Mutex::default(),
         })
     }
 
@@ -242,19 +245,38 @@ impl Engine {
     ) -> Result<String, EngineError> {
         let job = ulid::Ulid::generate().to_string();
         self.pin_revision(&job, self.current().revision)?;
-        if let Some(m) = ma_don {
-            self.bind_don(&job, m)?;
+        let made = (|| {
+            // Before the job is queued, so a pause holds it from its first block.
+            if let Some(m) = ma_don {
+                write_atomic(
+                    &self.dir.join("runs").join(&job).join("ma_don"),
+                    m.as_bytes(),
+                )?;
+            }
+            let inbox = self.workspace(block, &job).join("in");
+            fs::create_dir_all(&inbox)?;
+            if let Some(t) = text {
+                fs::create_dir_all(inbox.join("text"))?;
+                write_atomic(&inbox.join("text").join(VALUE), &serde_json::to_vec(t)?)?;
+            }
+            for f in files {
+                copy_into(f, &inbox.join("file"))?;
+            }
+            self.enqueue(block, &job)?;
+            // After it: a state file never points at a job that was not queued.
+            if let Some(m) = ma_don
+                && let Err(e) = self.bind_don(&job, m)
+            {
+                let _ = self.queue(block)?.remove(&job);
+                return Err(e);
+            }
+            Ok(())
+        })();
+        if let Err(e) = made {
+            let _ = fs::remove_dir_all(self.dir.join("runs").join(&job));
+            let _ = fs::remove_dir_all(self.workspace(block, &job));
+            return Err(e);
         }
-        let inbox = self.workspace(block, &job).join("in");
-        fs::create_dir_all(&inbox)?;
-        if let Some(t) = text {
-            fs::create_dir_all(inbox.join("text"))?;
-            write_atomic(&inbox.join("text").join(VALUE), &serde_json::to_vec(t)?)?;
-        }
-        for f in files {
-            copy_into(f, &inbox.join("file"))?;
-        }
-        self.enqueue(block, &job)?;
         Ok(job)
     }
 

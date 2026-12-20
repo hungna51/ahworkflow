@@ -195,6 +195,17 @@ impl Host {
         Ok(self.engine()?.trigger_files(block, text, files)?)
     }
 
+    /// Starts the job of order `ma_don` at `block`; fails while the order's job is alive.
+    pub fn trigger_don(
+        &self,
+        block: &str,
+        text: Option<&str>,
+        file: Option<&Path>,
+        ma_don: &str,
+    ) -> Result<String, HostError> {
+        Ok(self.engine()?.trigger_don(block, text, file, ma_don)?)
+    }
+
     /// Jobs waiting at `approval` blocks.
     pub fn pending(&self) -> Result<Vec<Pending>, HostError> {
         Ok(self.engine()?.pending()?)
