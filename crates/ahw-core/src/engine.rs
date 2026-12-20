@@ -25,10 +25,12 @@ use crate::types::PortTypes;
 use tokio::task::JoinSet;
 
 pub mod calling;
+mod don;
 mod listening;
 mod parking;
 mod sourcing;
 
+pub use don::{DonState, don_in};
 pub use parking::{ParkedJob, parked_in};
 
 /// Text and json ports hold a value in `<port>/value.json`; every other port
@@ -73,6 +75,12 @@ pub enum EngineError {
     UnknownBlock(String),
     #[error("job `{0}` does not exist")]
     UnknownJob(String),
+    #[error("`{0}` is not a usable ma_don")]
+    BadDon(String),
+    #[error("order `{0}` has a job already: pause or resume it")]
+    DonHasJob(String),
+    #[error("no job for order `{0}`")]
+    UnknownDon(String),
     #[error("job `{job}` is not waiting for approval at block `{block}`")]
     NotWaiting { block: String, job: String },
     #[error("block `{block}`: {message}")]
@@ -93,6 +101,8 @@ pub struct Engine {
     aborted: AtomicBool,
     /// The plugin ceilings when the context has no app-wide `plugin.limits`.
     own_limits: Arc<crate::plugin_limits::PluginLimits>,
+    /// Job -> its `ma_don`, read once from `runs/<job>/ma_don` (see `engine/don.rs`).
+    don_of: Mutex<HashMap<String, Option<String>>>,
 }
 
 /// A job waiting at an `approval` block (`state/waiting/<block>/<job>.json`).
@@ -170,6 +180,7 @@ impl Engine {
             delivery: Mutex::new(()),
             aborted: AtomicBool::new(false),
             own_limits: Arc::default(),
+            don_of: Mutex::default(),
         })
     }
 
@@ -181,11 +192,21 @@ impl Engine {
         text: Option<&str>,
         file: Option<&Path>,
     ) -> Result<String, EngineError> {
+        self.trigger_with(block, text, file, None)
+    }
+
+    fn trigger_with(
+        &self,
+        block: &str,
+        text: Option<&str>,
+        file: Option<&Path>,
+        ma_don: Option<&str>,
+    ) -> Result<String, EngineError> {
         let wf = self.current();
         let b = (wf.blocks.iter().find(|b| b.id == block))
             .ok_or_else(|| EngineError::UnknownBlock(block.to_owned()))?;
         self.refuse_source(b)?;
-        self.new_job(block, text, file.as_slice())
+        self.new_job(block, text, file.as_slice(), ma_don)
     }
 
     /// Creates jobs at `block` from a text and any number of files, as the
@@ -207,11 +228,11 @@ impl Engine {
             .and_then(Value::as_str)
             == Some("all");
         if all || files.is_empty() {
-            return Ok(vec![self.new_job(block, text, files)?]);
+            return Ok(vec![self.new_job(block, text, files, None)?]);
         }
         files
             .iter()
-            .map(|f| self.new_job(block, text, std::slice::from_ref(f)))
+            .map(|f| self.new_job(block, text, std::slice::from_ref(f), None))
             .collect()
     }
 
@@ -220,19 +241,42 @@ impl Engine {
         block: &str,
         text: Option<&str>,
         files: &[&Path],
+        ma_don: Option<&str>,
     ) -> Result<String, EngineError> {
         let job = ulid::Ulid::generate().to_string();
         self.pin_revision(&job, self.current().revision)?;
-        let inbox = self.workspace(block, &job).join("in");
-        fs::create_dir_all(&inbox)?;
-        if let Some(t) = text {
-            fs::create_dir_all(inbox.join("text"))?;
-            write_atomic(&inbox.join("text").join(VALUE), &serde_json::to_vec(t)?)?;
+        let made = (|| {
+            // Before the job is queued, so a pause holds it from its first block.
+            if let Some(m) = ma_don {
+                write_atomic(
+                    &self.dir.join("runs").join(&job).join("ma_don"),
+                    m.as_bytes(),
+                )?;
+            }
+            let inbox = self.workspace(block, &job).join("in");
+            fs::create_dir_all(&inbox)?;
+            if let Some(t) = text {
+                fs::create_dir_all(inbox.join("text"))?;
+                write_atomic(&inbox.join("text").join(VALUE), &serde_json::to_vec(t)?)?;
+            }
+            for f in files {
+                copy_into(f, &inbox.join("file"))?;
+            }
+            self.enqueue(block, &job)?;
+            // After it: a state file never points at a job that was not queued.
+            if let Some(m) = ma_don
+                && let Err(e) = self.bind_don(&job, m)
+            {
+                let _ = self.queue(block)?.remove(&job);
+                return Err(e);
+            }
+            Ok(())
+        })();
+        if let Err(e) = made {
+            let _ = fs::remove_dir_all(self.dir.join("runs").join(&job));
+            let _ = fs::remove_dir_all(self.workspace(block, &job));
+            return Err(e);
         }
-        for f in files {
-            copy_into(f, &inbox.join("file"))?;
-        }
-        self.enqueue(block, &job)?;
         Ok(job)
     }
 
@@ -441,7 +485,7 @@ impl Engine {
             while open && (source.is_some() || running.len() < limit) {
                 let taken = match &source {
                     Some(plugin) => self.take_at_source(now, plugin, &q)?,
-                    None => q.take()?.map(|(job, _)| job),
+                    None => self.take_free(&q)?.map(|(job, _)| job),
                 };
                 let Some(job) = taken else { break };
                 // A person decides it; parking takes no worker slot.
@@ -538,7 +582,7 @@ impl Engine {
 
     fn run_job(&self, b: &Block) -> Result<(), EngineError> {
         let q = self.queue(&b.id)?;
-        let Some((job, _)) = q.take()? else {
+        let Some((job, _)) = self.take_free(&q)? else {
             return Ok(());
         };
         if b.kind == "approval" {
