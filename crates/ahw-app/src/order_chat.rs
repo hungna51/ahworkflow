@@ -12,6 +12,7 @@ use ahw_core::order_chat::{
 };
 use ahw_core::order_window::{name_color, size_text};
 use chrono::Timelike;
+use dioxus::html::HasFileData;
 use dioxus::prelude::*;
 use serde_json::{Value, json};
 
@@ -482,7 +483,7 @@ pub fn ChatView(p: ChatProps) -> Element {
             ondragleave: move |_| on.call(Ca::Over(false)),
             ondrop: move |e| {
                 e.prevent_default();
-                on.call(Ca::Drop(e.data_transfer().files().iter().map(|f| f.path()).collect()));
+                on.call(Ca::Drop(e.files().iter().map(|f| f.path()).collect()));
             },
             if threads >= 2 {
                 div { class: "flex shrink-0 gap-2", role: "tablist", "aria-label": t("order.chat"), "data-role": "chat-threads",
@@ -728,6 +729,12 @@ fn sweep_temp() {
     }
 }
 
+/// Whether the thread goes to its newest message whatever the reader was doing: a new thread, the first
+/// read, or one more message that is the reader's own. Someone else's message only follows a reader at the end.
+fn scrolls_down(old: (usize, usize), new: (usize, usize), last_mine: bool) -> bool {
+    old.1 != new.1 || (old.0 == 0 && new.0 > 0) || (new.0 > old.0 && last_mine)
+}
+
 fn picks_of(paths: Vec<PathBuf>) -> (Vec<Pick>, Vec<String>) {
     let mut said = Vec::new();
     let mut found = Vec::new();
@@ -945,20 +952,27 @@ pub fn ChatPane(o: OrderOpen, code: String) -> Element {
             }
         }
     });
-    // The newest message comes into view when there is one more or the thread changed, or when the
-    // reader is already at the end; a reader of older messages is left where they are.
+    // The newest message comes into view when the thread changed, on the first read, after the reader's own
+    // message, or when the reader was already at the end before it grew (the scroll listener keeps that); a reader of older messages is left where they are.
     use_effect(move || {
         let a = active();
-        let count = match &*load.read() {
-            ChatLoad::Ready(c) => c.threads.get(a).map_or(0, |t| t.msgs.len()),
-            _ => 0,
+        let (count, last_mine) = match &*load.read() {
+            ChatLoad::Ready(c) => c.threads.get(a).map_or((0, false), |t| {
+                (t.msgs.len(), t.msgs.last().is_some_and(|m| m.mine))
+            }),
+            _ => (0, false),
         };
-        let changed = *seen.peek() != (count, a);
-        if changed {
+        let (old_count, old_a) = *seen.peek();
+        // Scrolls down for a new thread, the first read, or the reader's own message; a message from
+        // someone else only when the reader is already at the end (the check in the script).
+        let changed = scrolls_down((old_count, old_a), (count, a), last_mine);
+        if (old_count, old_a) != (count, a) {
             seen.set((count, a));
         }
         let _ = document::eval(&format!(
-            "const e=document.getElementById('chat-scroll'); if(e && ({changed} || e.scrollHeight-e.scrollTop-e.clientHeight<80)) {{ e.scrollTop=e.scrollHeight }}"
+            "const e=document.getElementById('chat-scroll'); if(e) {{ \
+             if(!e.dataset.watch) {{ e.dataset.watch='1'; e.addEventListener('scroll',()=>{{ e.dataset.end=String(e.scrollHeight-e.scrollTop-e.clientHeight<80) }}) }} \
+             if({changed} || e.dataset.end!=='false') {{ e.scrollTop=e.scrollHeight; e.dataset.end='true' }} }}"
         ));
     });
     // Ctrl+V of a file or a screenshot: the web view gives bytes, they wait as a temp file (item 23.1).
@@ -1305,6 +1319,19 @@ pub fn ChatPane(o: OrderOpen, code: String) -> Element {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_thread_scrolls_down_only_for_a_new_thread_the_first_read_or_an_own_message() {
+        use super::scrolls_down;
+        assert!(scrolls_down((0, usize::MAX), (5, 0), false));
+        assert!(scrolls_down((5, 0), (5, 1), false));
+        assert!(scrolls_down((5, 0), (6, 0), true));
+        assert!(
+            !scrolls_down((5, 0), (6, 0), false),
+            "a reader of old messages stays"
+        );
+        assert!(!scrolls_down((5, 0), (5, 0), true));
+    }
+
     use super::*;
     use ahw_core::order_chat::Thread;
 
