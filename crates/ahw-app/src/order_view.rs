@@ -1604,7 +1604,7 @@ mod tests {
         ) else {
             return;
         };
-        let read = |p: &std::ffi::OsStr| -> Value {
+        let read = |p: &std::ffi::OsStr| -> serde_json::Value {
             serde_json::from_str(
                 std::fs::read_to_string(p)
                     .expect("file")
