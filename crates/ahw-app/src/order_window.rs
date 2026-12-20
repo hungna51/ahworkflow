@@ -144,6 +144,17 @@ pub fn unsaved() -> Vec<String> {
     WINDOWS.with(|w| w.borrow().unsaved())
 }
 
+/// Closes every order window for good when the app quits; they only hide on close, so one left
+/// open would keep the process alive after the main window is gone.
+pub fn close_all() {
+    HANDLES.with(|h| {
+        for h in h.borrow().values() {
+            h.win.set_close_behavior(WindowCloseBehaviour::WindowCloses);
+            h.win.close();
+        }
+    });
+}
+
 /// Opens the window of the order, or brings the one it has to the front.
 pub fn open(o: OrderOpen) -> Result<(), String> {
     let key = o.key();
@@ -527,14 +538,17 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                 });
             }
             Act::Close => {
-                if ask() {
-                    return;
-                }
                 if flag {
-                    win2.set_visible(true);
-                    win2.set_minimized(false);
                     ask.set(true);
-                } else {
+                    // The OS close hides the window right after this handler, so it is shown again a moment later.
+                    let w = win2.clone();
+                    spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        w.set_visible(true);
+                        w.set_minimized(false);
+                        w.set_focus();
+                    });
+                } else if !ask() {
                     shut.call(());
                 }
             }

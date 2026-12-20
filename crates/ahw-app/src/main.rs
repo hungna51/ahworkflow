@@ -299,6 +299,7 @@ fn app() -> Element {
                 remember(&store, |s| s.window = Some(at));
             }
             let Some(stops) = Shutdown::begin(&hosts.all()) else {
+                order_window::close_all();
                 main_window.set_close_behavior(WindowCloseBehaviour::WindowCloses);
                 main_window.close();
                 return;
@@ -311,6 +312,7 @@ fn app() -> Element {
                 while !stops.may_exit(since.elapsed()) {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
+                order_window::close_all();
                 main.set_close_behavior(WindowCloseBehaviour::WindowCloses);
                 main.close();
             });
