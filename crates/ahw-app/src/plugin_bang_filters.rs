@@ -123,12 +123,14 @@ pub fn values_of(
 }
 
 /// The first column whose values over the whole list Filters has not asked for yet (not a choice: its
-/// labels come with the column).
+/// labels come with the column; only the columns the table shows, so a list with dozens of system columns
+/// does not start dozens of plugin runs).
 pub fn pending_values(o: &Orders) -> Option<String> {
     (o.cols.iter())
         .find(|c| {
             !matches!(c.kind, FieldKind::Choice | FieldKind::MultiChoice)
                 && filterable(c)
+                && o.shown_at(&c.name).is_some()
                 && !o.col_values.contains_key(&c.name)
         })
         .map(|c| c.name.clone())

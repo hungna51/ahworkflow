@@ -593,6 +593,10 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("orders.search", "Tìm đơn"),
     ("orders.search_hint", "Tìm trong danh sách…"),
     ("orders.search_ph", "Tìm kiếm"),
+    (
+        "orders.values_failed",
+        "Không lấy được giá trị của cột, Filters dùng các dòng đang tải:",
+    ),
     ("orders.view_keeps", "Sẽ lưu cùng chế độ xem:"),
     ("orders.group", "Nhóm theo"),
     ("orders.sort", "Sắp xếp"),

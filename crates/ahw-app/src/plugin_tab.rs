@@ -363,9 +363,19 @@ impl Panel {
             (Ok(screen), ran) if matches!(screen.view.body, TabBody::Views(_)) => {
                 self.views_done(screen, ran);
             }
-            (Ok(screen), _) if matches!(screen.view.body, TabBody::Values(_)) => {
-                if let TabBody::Values(v) = screen.view.body {
-                    self.values_done(v.col, v.values);
+            // The column is the one that was asked for, not the `cot` of the answer: a wrong or empty `cot`
+            // must still settle the question, or Filters would ask it again for ever.
+            (Ok(screen), ran) if matches!(screen.view.body, TabBody::Values(_)) => {
+                if let Some(Run {
+                    target: Target::Values(col),
+                    ..
+                }) = ran
+                {
+                    let TabBody::Values(v) = screen.view.body else {
+                        return;
+                    };
+                    let values = if v.col == col { v.values } else { vec![] };
+                    self.values_done(col, values);
                 }
             }
             (Ok(mut screen), _) => {
@@ -399,18 +409,23 @@ impl Panel {
                 self.shown += u32::from(!keep);
                 self.rev += 1;
             }
-            // A plugin without `gia_tri_cot` leaves the panel on the values of the loaded rows.
+            // A plugin without `gia_tri_cot` leaves the panel on the values of the loaded rows; the reason is
+            // logged and said in a note.
             (
-                Err(_),
+                Err(why),
                 Some(Run {
                     target: Target::Values(col),
                     ..
                 }),
-            ) => self.values_done(col, vec![]),
+            ) => {
+                eprintln!("gia_tri_cot `{col}`: {why}");
+                self.values_done(col.clone(), vec![]);
+                self.notice = Some(format!("{} {col}", t("orders.values_failed")));
+            }
             (Err(why), Some(run)) => {
                 self.notice = Some(match run.target {
                     // The plugin's own words (Vietnamese) say what is wrong with a query.
-                    Target::Query(_) | Target::Views(_) | Target::Values(_) => refusal(&why),
+                    Target::Query(_) | Target::Views(_) => refusal(&why),
                     _ => format!("{} {why}", t("plugintab.error")),
                 });
             }
@@ -2957,5 +2972,63 @@ mod g8_tests {
             "{h}"
         );
         assert!(h.contains("Tên cột sai") && h.contains("AB-1"));
+    }
+
+    /// A4: the answer settles the column that was asked for, whatever its `cot` says; an error settles it too
+    /// (with a note), so Filters never asks again.
+    #[test]
+    fn a4_03_a_values_answer_settles_the_column_asked() {
+        let ask = |p: &mut Panel, col: &str| {
+            p.start(Run {
+                section: None,
+                target: Target::Values(col.into()),
+                values: vec![],
+            })
+            .unwrap()
+        };
+        let answer = |col: &str| Screen {
+            view: view(
+                TabBody::Values(ahw_core::plugin_bang::ColValues {
+                    col: col.into(),
+                    values: vec!["x".into()],
+                }),
+                vec![],
+                false,
+            ),
+            more: More::default(),
+        };
+        let pending = |p: &Panel| {
+            let State::Ready(TabView {
+                body: TabBody::Orders(o),
+                ..
+            }) = &p.state
+            else {
+                panic!("{:?}", p.state)
+            };
+            crate::plugin_bang_filters::pending_values(o)
+        };
+        let mut p = orders_panel();
+        let first = pending(&p).expect("a shown column has no values yet");
+        // A wrong `cot`, then an empty one: the asked column is settled with no values.
+        for wrong in ["otro", ""] {
+            let job = ask(&mut p, &first);
+            p.finish(job.at, Ok(answer(wrong)));
+            assert_ne!(pending(&p).as_deref(), Some(first.as_str()));
+            let State::Ready(TabView {
+                body: TabBody::Orders(o),
+                ..
+            }) = &p.state
+            else {
+                panic!()
+            };
+            assert!(o.col_values[&first].is_empty() && !o.col_values.contains_key(wrong));
+        }
+        // An error settles the next one and leaves a note.
+        if let Some(next) = pending(&p) {
+            let job = ask(&mut p, &next);
+            p.finish(job.at, Err("lỗi".into()));
+            assert_ne!(pending(&p).as_deref(), Some(next.as_str()));
+            assert!(p.notice.is_some());
+        }
     }
 }
