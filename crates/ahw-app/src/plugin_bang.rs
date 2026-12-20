@@ -5,15 +5,18 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use ahw_core::plugin_bang::{ColDef, Orders, Query, ViewOp, row_keys, run_stdin};
+use ahw_core::plugin_bang::{ColDef, Orders, Query, ViewOp, row_keys};
 use ahw_core::plugin_tab::{FieldKind, More};
+use ahw_core::plugin_tim::{Extra, Search, run_stdin_with};
 use dioxus::prelude::*;
 
 use crate::listbox::{Listbox, Opt, Point, PopList};
 use crate::plugin_bang_filters::FiltersPanel;
 use crate::plugin_orders::{ICON_BTN, SourceTabs, icon};
-use crate::plugin_tab::{Run, Target};
+use crate::plugin_search::{SearchBox, use_debounced};
+use crate::plugin_tab::{Run, SideRun, Target};
 use crate::plugin_table::RichTable;
+use crate::plugin_tags::TagRow;
 use crate::strings::t;
 
 const NONE: &str = "\u{1}none";
@@ -337,6 +340,11 @@ pub fn OrdersScreen(
     /// Goes up with every answer of the plugin, so the folded groups start again with the new rows.
     #[props(default)]
     rev: u32,
+    /// Where the search hints and the tags come from; without it the box and the row stay quiet.
+    side: Option<SideRun>,
+    /// Goes up when orders were changed (a save), so the tag counts are asked again.
+    #[props(default)]
+    recount: u32,
 ) -> Element {
     let mut filters_open = use_signal(|| false);
     let mut group_open = use_signal(|| false);
@@ -389,17 +397,38 @@ pub fn OrdersScreen(
 
     let o = orders.clone();
     // A query with the view as it is: the plugin runs it from the first page.
+    // What was typed in the search box, kept back 150 ms; every run carries it.
+    let search: Signal<Search> = use_signal(Default::default);
+    let settled = use_debounced(move || search.read().clone());
+    let mut sent: Signal<Search> = use_signal(Default::default);
     let go = use_callback({
         let o = o.clone();
-        move |(view, over): (Option<String>, Option<Query>)| {
+        move |(view, over, tag): (Option<String>, Option<Query>, Vec<String>)| {
+            // A run while the plugin works is dropped by the panel; `sent` must not say it went out.
+            if disabled {
+                return;
+            }
             let view = view.unwrap_or_else(|| o.view.clone());
+            let extra = Extra {
+                tag,
+                search: settled.peek().clone(),
+            };
+            sent.set(extra.search.clone());
             run.call(Run {
                 section: None,
-                target: Target::Query(run_stdin(&o.source, &view, over.as_ref())),
+                target: Target::Query(run_stdin_with(&o.source, &view, over.as_ref(), &extra)),
                 values: vec![],
             });
         }
     });
+    // The table follows the search once it settles; a run that waited for the plugin goes out after it.
+    let applied = orders.applied.clone();
+    use_effect(use_reactive!(|disabled, applied| {
+        let now = settled();
+        if !disabled && !now.same_query(&sent.peek()) {
+            go.call((None, Some(applied), vec![]));
+        }
+    }));
     let views = use_callback(move |op: ViewOp| {
         run.call(Run {
             section: None,
@@ -420,12 +449,18 @@ pub fn OrdersScreen(
             on_pick: {
                 let (cur, view, keep) = (orders.source.clone(), orders.view.clone(), orders.applied.clone());
                 move |name: String| {
+                    let (mut search, mut settled) = (search, settled);
                     // The active tab again is a refresh that keeps the view and its filters; another source starts at ALL.
                     let same = name == cur;
                     let stdin = if same {
-                        run_stdin(&name, &view, Some(&keep))
+                        let extra = Extra { tag: vec![], search: settled.peek().clone() };
+                        run_stdin_with(&name, &view, Some(&keep), &extra)
                     } else {
-                        run_stdin(&name, "ALL", None)
+                        // Another source starts with an empty box.
+                        search.set(Search::default());
+                        settled.set(Search::default());
+                        sent.set(Search::default());
+                        run_stdin_with(&name, "ALL", None, &Extra::default())
                     };
                     run.call(Run {
                         section: None,
@@ -456,7 +491,7 @@ pub fn OrdersScreen(
                                 } else {
                                     // A view applies its own triple (also when it is the one showing);
                                     // ALL clears everything.
-                                    go.call((Some(v), None));
+                                    go.call((Some(v), None, vec![]));
                                 }
                             }
                         },
@@ -495,21 +530,7 @@ pub fn OrdersScreen(
                         }
                     }
                 }
-                // Search is A5 (it needs the G15 store): the box is drawn, not wired.
-                div {
-                    role: "search",
-                    class: "flex min-w-0 max-w-md flex-1 items-center gap-2 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2 opacity-60",
-                    {icon("M21 21l-4.3-4.3M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z")}
-                    input {
-                        r#type: "search",
-                        class: "h-8 min-w-0 flex-1 bg-transparent text-sm outline-none",
-                        placeholder: t("orders.search_ph"),
-                        "aria-label": t("orders.search"),
-                        disabled: true,
-                        "data-role": "orders-search",
-                    }
-                    kbd { class: "shrink-0 rounded-lg border border-[var(--border-c)] px-1.5 text-xs text-[var(--text-muted)]", "aria-hidden": "true", "Ctrl K" }
-                }
+                SearchBox { source: orders.source.clone(), side: side.clone(), search }
             }
             div { class: "ml-auto flex items-center gap-1",
                 div { class: "relative",
@@ -541,10 +562,10 @@ pub fn OrdersScreen(
                             move |v: String| {
                                 if v == NONE {
                                     if !o.applied.group.is_empty() {
-                                        go.call((None, Some(o.applied.no_group())));
+                                        go.call((None, Some(o.applied.no_group()), vec![]));
                                     }
                                 } else {
-                                    go.call((None, Some(o.applied.pick_group(&v))));
+                                    go.call((None, Some(o.applied.pick_group(&v)), vec![]));
                                 }
                             }
                         },
@@ -579,10 +600,10 @@ pub fn OrdersScreen(
                             move |v: String| {
                                 if v == NONE {
                                     if o.applied.sort.is_some() {
-                                        go.call((None, Some(o.applied.no_sort())));
+                                        go.call((None, Some(o.applied.no_sort()), vec![]));
                                     }
                                 } else {
-                                    go.call((None, Some(o.applied.pick_sort(&v))));
+                                    go.call((None, Some(o.applied.pick_sort(&v)), vec![]));
                                 }
                             }
                         },
@@ -599,6 +620,23 @@ pub fn OrdersScreen(
                     trigger: f_btn,
                     on_click: move |()| filters_open.set(!filters_open()),
                 }
+            }
+        }
+        TagRow {
+            source: orders.source.clone(),
+            view: orders.view.clone(),
+            applied: orders.applied.clone(),
+            side: side.clone(),
+            disabled,
+            recount,
+            on_pick: move |(q, tag): (Query, Vec<String>)| go.call((None, Some(q), tag)),
+        }
+        for line in crate::plugin_search::tim_lines(orders.tim.as_ref(), !settled.peek().people.is_empty()) {
+            p {
+                class: "shrink-0 break-words text-xs text-[var(--text-muted)]",
+                role: "status",
+                "data-role": "orders-tim-note",
+                "{line}"
             }
         }
         for note in orders.notes.iter() {
@@ -636,10 +674,10 @@ pub fn OrdersScreen(
                     more: more.clone(),
                     seen: seen().1,
                     disabled,
-                    on_change: move |q: Query| go.call((None, Some(q))),
+                    on_change: move |q: Query| go.call((None, Some(q), vec![])),
                     on_clear: {
                         let q = orders.applied.no_filter();
-                        move |()| go.call((None, Some(q.clone())))
+                        move |()| go.call((None, Some(q.clone()), vec![]))
                     },
                     on_close: move |()| {
                         filters_open.set(false);
@@ -937,6 +975,29 @@ pub(crate) mod tests {
         dom.rebuild_in_place();
         let s = dioxus_ssr::render(&dom);
         assert!(s.contains("Chế độ xem không còn.") && s.contains("Không có gì để hiện."));
+    }
+
+    /// BG-150: the lines about the search of the last run are on the screen.
+    #[test]
+    fn bg_150_tim_notes_on_screen() {
+        let (mut o, more) = sample(Query::default());
+        o.tim = Some(ahw_core::plugin_tim::TimInfo {
+            total: 900,
+            cut: true,
+            ..Default::default()
+        });
+        let mut dom = VirtualDom::new_with_props(
+            Root,
+            P {
+                o,
+                more,
+                busy: false,
+            },
+        );
+        dom.rebuild_in_place();
+        let s = dioxus_ssr::render(&dom);
+        assert!(s.contains("data-role=\"orders-tim-note\"") && s.contains("Có 900 đơn khớp"));
+        assert!(!html(Query::default(), false).contains("orders-tim-note"));
     }
 
     /// A4: the Add dialog has a visible name label and says what the view keeps; the search box says "Tìm kiếm"
