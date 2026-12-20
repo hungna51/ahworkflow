@@ -421,6 +421,37 @@ pub fn OrdersScreen(
             });
         }
     });
+    // An order saved in its own window (G16 item 16.4): the table asks again, keeping its view and filters.
+    let mut refreshed = use_signal(|| 0u32);
+    let mut shown_source = use_signal(|| orders.source.clone());
+    if *shown_source.peek() != orders.source {
+        shown_source.set(orders.source.clone());
+    }
+    use_hook(|| {
+        let mut rx = crate::order_window::subscribe();
+        spawn(async move {
+            // Only a save in this source refreshes this table; a lag may have missed one, so it refreshes too.
+            loop {
+                match rx.recv().await {
+                    Ok(saved) if saved.source != *shown_source.peek() => {}
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        *refreshed.write() += 1;
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+    });
+    {
+        let keep = orders.applied.clone();
+        let seen = refreshed();
+        use_effect(use_reactive!(|seen| {
+            if seen > 0 {
+                // The same view and filters; the search box is carried by `go`.
+                go.call((None, Some(keep.clone()), vec![]));
+            }
+        }));
+    }
     // The table follows the search once it settles; a run that waited for the plugin goes out after it.
     let applied = orders.applied.clone();
     use_effect(use_reactive!(|disabled, applied| {
@@ -665,6 +696,8 @@ pub fn OrdersScreen(
                         more: more.clone(),
                         row_keys: keys,
                         disabled,
+                        // A press on a row opens the order in its own window (G16 item 16.1); `Loaded` takes it.
+                        rows_run: Some(run),
                     }
                 }
             }

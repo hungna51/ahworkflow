@@ -90,6 +90,21 @@ fn area(m: MonitorHandle) -> WindowState {
     }
 }
 
+/// Debug builds only: `AHW_WEBVIEW_DIR` gives the WebView2 profile of a capture run its own folder, so
+/// `--remote-debugging-port` is honoured (it is not for the shared default profile).
+pub fn with_dev_profile(cfg: dioxus::desktop::Config) -> dioxus::desktop::Config {
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("AHW_WEBVIEW_DIR") {
+        return cfg.with_data_directory(dir);
+    }
+    cfg
+}
+
+/// The primary monitor of `window`, for fitting a new window to the screen.
+pub fn primary_area(window: &Window) -> Option<WindowState> {
+    window.primary_monitor().map(area)
+}
+
 /// Puts the main window back where it was last closed (G2 V37).
 pub fn restore(window: &Window, saved: WindowState) {
     let monitors: Vec<_> = window.available_monitors().map(area).collect();
