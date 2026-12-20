@@ -26,6 +26,8 @@ mod listbox;
 mod manual;
 mod model_cost;
 mod models_page;
+#[allow(dead_code)] // used by order_window.rs in the next PR of the stack
+mod order_view;
 #[cfg(test)]
 mod orders_sample;
 mod palette;
