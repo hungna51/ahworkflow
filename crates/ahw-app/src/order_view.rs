@@ -1596,7 +1596,7 @@ mod tests {
     #[test]
     fn cs_23_the_cell_with_an_open_list_is_lifted_above_the_next_cells() {
         let h = html(H {
-            open: Some("PT".into()),
+            open: Some("TT".into()),
             ..ready(true)
         });
         let cell = |name: &str| {
@@ -1604,7 +1604,7 @@ mod tests {
             h[h[..at].rfind("<div").unwrap()..at].to_owned()
         };
         assert!(
-            cell("PT").contains("z-30") && !cell("CC").contains("z-30"),
+            cell("TT").contains("z-30") && !cell("CC").contains("z-30"),
             "{h}"
         );
     }
