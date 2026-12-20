@@ -26,6 +26,7 @@ mod listbox;
 mod manual;
 mod model_cost;
 mod models_page;
+mod order_chat;
 mod order_view;
 mod order_window;
 #[cfg(test)]
