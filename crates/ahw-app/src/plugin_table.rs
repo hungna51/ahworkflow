@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 use ahw_core::plugin_tab::{Cell, GroupRow, More, Pill, Rgb};
 use dioxus::prelude::*;
 
+use crate::listbox::Point;
+use crate::plugin_chon::{Pick, Tri, click, click_all, tri};
 use crate::plugin_form::{contrast, pill};
 use crate::plugin_tab::{Run, Target};
 use crate::strings::t;
@@ -194,16 +196,55 @@ pub fn RichTable(
     /// A key for each row (G14 item 6.5: a data row by its group and `ID`); empty keys the rows by place.
     #[props(default)]
     row_keys: Vec<String>,
+    /// Choosing orders (G14 v2 item 14); a table without it has no circles.
+    #[props(default)]
+    pick: Option<Pick>,
+    /// A right click on a row, or the Menu key on its circle: the row and where the menu opens.
+    #[props(default)]
+    on_menu: Option<EventHandler<(String, Option<Point>)>>,
+    /// The pages come as the table scrolls: called near the bottom while there are more.
+    #[props(default)]
+    on_end: Option<EventHandler<()>>,
+    /// "Đang tải…" under the last row.
+    #[props(default)]
+    loading: bool,
 ) -> Element {
     let folded = use_signal(|| folded);
     let shown = visible_rows(&more.group, &folded.read());
     let span = columns.len().max(1);
+    // The orders on screen, in order: what a Shift-click and the circle of the header work on.
+    let on_screen: Vec<String> = (0..rows.len())
+        .filter(|&r| {
+            shown.get(r).copied().unwrap_or(true) && more.group.get(r).is_none_or(Option::is_none)
+        })
+        .filter_map(|r| more.row_ids.get(r).filter(|i| !i.is_empty()).cloned())
+        .collect();
+    let chosen = pick.map(|p| p.ids.read().clone()).unwrap_or_default();
+    let any = !chosen.is_empty();
+    let head = tri(&on_screen, &chosen);
     rsx! {
         div {
             class: "max-w-full min-w-0 shrink-0 overflow-x-auto overflow-y-auto max-h-[calc(100vh-14rem)] rounded-lg border border-[var(--border-c)] bg-[var(--surface)]",
             "data-role": "plugin-tab-scroll",
             "data-rich": "true",
             tabindex: "0",
+            onscroll: move |e| {
+                if let Some(on_end) = on_end
+                    && crate::status::at_bottom(e.scroll_top(), e.scroll_height(), e.client_height())
+                {
+                    on_end.call(());
+                }
+            },
+            onkeydown: move |e| {
+                if let Some(mut p) = pick
+                    && e.key() == Key::Escape
+                    && !p.ids.peek().is_empty()
+                {
+                    e.stop_propagation();
+                    p.ids.set(Default::default());
+                    p.anchor.set(None);
+                }
+            },
             table { class: "w-full border-collapse text-left text-sm", "data-role": "plugin-tab-table",
                 thead {
                     tr {
@@ -213,7 +254,20 @@ pub fn RichTable(
                                 style: (c == 0).then_some("background-color:var(--surface)"),
                                 scope: "col",
                                 title: name.clone(),
-                                {name.clone()}
+                                if c == 0 && let Some(p) = pick {
+                                    span { class: "flex items-center gap-2",
+                                        {circle(head, true, "orders-select-all", t("orders.select_all"), {
+                                            let on_screen = on_screen.clone();
+                                            move |_| {
+                                                let mut p = p;
+                                                click_all(&on_screen, &mut p);
+                                            }
+                                        })}
+                                        {name.clone()}
+                                    }
+                                } else {
+                                    {name.clone()}
+                                }
                             }
                         }
                     }
@@ -225,13 +279,58 @@ pub fn RichTable(
                                 if let Some(Some(g)) = more.group.get(r) {
                                     {group_row(r, g, span, folded)}
                                 } else {
-                                    {data_row(r, row, &more, section, disabled, rows_run)}
+                                    {data_row(r, row, &more, section, disabled, rows_run, pick.map(|p| Choose { pick: p, any, on_screen: on_screen.clone(), on_menu }))}
                                 }
                             }
                         }
                     }
                 }
             }
+            if loading {
+                p { class: "px-3 py-2 text-xs text-[var(--text-muted)]", role: "status", "data-role": "orders-loading-more",
+                    {t("plugintab.loading")}
+                }
+            }
+        }
+    }
+}
+
+/// What a data row needs to be chosen.
+#[derive(Clone)]
+struct Choose {
+    pick: Pick,
+    /// Some order is chosen: every row shows its circle.
+    any: bool,
+    on_screen: Vec<String>,
+    on_menu: Option<EventHandler<(String, Option<Point>)>>,
+}
+
+/// The round check box: empty, ticked, or a dash when only some are.
+fn circle(
+    state: Tri,
+    show: bool,
+    role: &'static str,
+    label: &str,
+    on: impl FnMut(MouseEvent) + 'static,
+) -> Element {
+    let mut on = on;
+    rsx! {
+        button {
+            r#type: "button",
+            role: "checkbox",
+            "aria-checked": match state { Tri::All => "true", Tri::Some => "mixed", Tri::None => "false" },
+            "aria-label": label.to_owned(),
+            "data-role": role,
+            class: format!(
+                "flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[10px] leading-none focus-visible:opacity-100 {} {}",
+                if state == Tri::None { "border-[var(--text-muted)]" } else { "border-[var(--accent-c)] bg-[var(--accent-c)] text-[var(--accent-fg)]" },
+                if show { "opacity-100" } else { "opacity-0 group-hover:opacity-100" },
+            ),
+            onclick: move |e| {
+                e.stop_propagation();
+                on(e);
+            },
+            {match state { Tri::All => "✓", Tri::Some => "–", Tri::None => "" }}
         }
     }
 }
@@ -273,16 +372,78 @@ fn data_row(
     section: Option<usize>,
     disabled: bool,
     rows_run: Option<EventHandler<Run>>,
+    choose: Option<Choose>,
 ) -> Element {
-    let background = row_background(more.row_color.get(r).copied().flatten());
+    let mut background = row_background(more.row_color.get(r).copied().flatten());
     let id = more.row_ids.get(r).filter(|id| !id.is_empty()).cloned();
     let press = rows_run.zip(id.clone());
     let cells = more.cells.get(r);
+    let on = choose
+        .as_ref()
+        .zip(id.as_ref())
+        .is_some_and(|(c, id)| c.pick.ids.read().contains(id));
+    // Always set, so that a row that stops being chosen loses the tint (the webview keeps the old property otherwise).
+    background.push_str(if on {
+        ";background-image:linear-gradient(color-mix(in srgb, var(--accent-c) 16%, transparent), color-mix(in srgb, var(--accent-c) 16%, transparent))"
+    } else if choose.is_some() {
+        ";background-image:none"
+    } else {
+        ""
+    });
+    let accent = choose.is_some().then_some(if on {
+        "box-shadow:inset 3px 0 0 var(--accent-c)"
+    } else {
+        "box-shadow:none"
+    });
     rsx! {
         tr {
-            class: if press.is_some() { "cursor-pointer hover:brightness-95" } else { "" },
+            class: format!("group {}", if press.is_some() { "cursor-pointer hover:brightness-95" } else { "" }),
             style: background.clone(),
             "data-row": id.clone(),
+            "data-selected": on.then_some("true"),
+            onkeydown: {
+                let (choose, id) = (choose.clone(), id.clone());
+                move |e: KeyboardEvent| {
+                    let menu_key = e.key() == Key::ContextMenu
+                        || (e.key() == Key::F10 && e.modifiers().shift());
+                    if let (true, Some(c), Some(id)) = (menu_key, &choose, &id) {
+                        e.prevent_default();
+                        let (mut p, id, menu) = (c.pick, id.clone(), c.on_menu);
+                        if !p.ids.peek().contains(&id) {
+                            p.ids.set(std::iter::once(id.clone()).collect());
+                            p.anchor.set(Some(id.clone()));
+                        }
+                        // The keyboard has no pointer: the menu opens under the circle.
+                        spawn(async move {
+                            let (x, y) = document::eval("const r = document.activeElement.getBoundingClientRect(); return [r.left, r.bottom];")
+                                .join::<(f64, f64)>()
+                                .await
+                                .unwrap_or_default();
+                            if let Some(menu) = menu {
+                                menu.call((id, Some((x, y))));
+                            }
+                        });
+                    }
+                }
+            },
+            oncontextmenu: {
+                let (choose, id) = (choose.clone(), id.clone());
+                move |e: MouseEvent| {
+                    if let (Some(c), Some(id)) = (&choose, &id) {
+                        e.prevent_default();
+                        let mut p = c.pick;
+                        // A row outside the chosen ones becomes the only one chosen; inside, the choice stays.
+                        if !p.ids.peek().contains(id) {
+                            p.ids.set(std::iter::once(id.clone()).collect());
+                            p.anchor.set(Some(id.clone()));
+                        }
+                        if let Some(menu) = c.on_menu {
+                            let at = e.client_coordinates();
+                            menu.call((id.clone(), Some((at.x, at.y))));
+                        }
+                    }
+                }
+            },
             onclick: {
                 let press = press.clone();
                 move |_| {
@@ -294,9 +455,20 @@ fn data_row(
             for (c, text) in row.iter().enumerate() {
                 td {
                     class: if c == 0 { format!("{CELL} {STICKY}") } else { CELL.to_owned() },
-                    style: (c == 0).then(|| background.clone()),
+                    style: (c == 0).then(|| match accent { Some(a) => format!("{background};{a}"), None => background.clone() }),
                     title: text.clone(),
-                    if c == 0 && press.is_some() {
+                    if c == 0 && let Some((ch, id)) = choose.as_ref().zip(id.as_ref()) {
+                        span { class: "flex items-center gap-2",
+                            {circle(if on { Tri::All } else { Tri::None }, ch.any, "orders-select", t("orders.select_row"), {
+                                let (ch, id) = (ch.clone(), id.clone());
+                                move |e: MouseEvent| {
+                                    let mut p = ch.pick;
+                                    click(&ch.on_screen, &mut p, &id, e.modifiers().shift());
+                                }
+                            })}
+                            span { class: "min-w-0 truncate", {if text.is_empty() { id.clone() } else { text.clone() }} }
+                        }
+                    } else if c == 0 && press.is_some() {
                         button { class: "rounded-lg text-left disabled:opacity-50", r#type: "button", disabled,
                             {if text.is_empty() { id.clone().unwrap_or_default() } else { text.clone() }}
                         }
@@ -811,5 +983,78 @@ mod tests {
                 "{class}"
             );
         }
+    }
+
+    #[derive(Props, Clone, PartialEq)]
+    struct PickP {
+        rows: Vec<Vec<String>>,
+        more: More,
+        chosen: Vec<String>,
+        loading: bool,
+    }
+
+    #[allow(non_snake_case)]
+    fn PickRoot(p: PickP) -> Element {
+        let pick = Pick {
+            ids: use_signal(|| p.chosen.iter().cloned().collect()),
+            anchor: use_signal(|| None),
+        };
+        rsx! {
+            RichTable {
+                columns: vec!["Mã".to_owned(), "Trạng thái".to_owned(), "Người".to_owned()],
+                rows: p.rows,
+                more: p.more,
+                pick,
+                loading: p.loading,
+            }
+        }
+    }
+
+    fn render_pick(chosen: &[&str], loading: bool) -> String {
+        let (rows, more) = build(vec![
+            Spec::Row("1", vec![txt("A-1"), txt("x"), txt("y")], None),
+            Spec::Row("2", vec![txt("A-2"), txt("x"), txt("y")], None),
+            Spec::Row("3", vec![txt("A-3"), txt("x"), txt("y")], None),
+        ]);
+        let mut dom = VirtualDom::new_with_props(
+            PickRoot,
+            PickP {
+                rows,
+                more,
+                chosen: chosen.iter().map(|s| (*s).to_owned()).collect(),
+                loading,
+            },
+        );
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    /// BG-151: every data row has a round check box, hidden until the row is hovered, and shown on every row
+    /// once something is chosen; the header one is mixed when only some are chosen; a chosen row is marked;
+    /// "Đang tải…" shows under the rows while a page loads.
+    #[test]
+    fn bg_151_circles_and_loading() {
+        let h = render_pick(&[], false);
+        assert_eq!(h.matches("data-role=\"orders-select\"").count(), 3, "{h}");
+        assert!(h.contains("opacity-0 group-hover:opacity-100"), "{h}");
+        assert!(h.contains("aria-checked=\"false\""), "{h}");
+        assert!(
+            !h.contains("data-selected") && !h.contains("orders-loading-more"),
+            "{h}"
+        );
+        let h = render_pick(&["2"], true);
+        assert_eq!(h.matches("data-selected=\"true\"").count(), 1, "{h}");
+        assert!(h.contains("aria-checked=\"mixed\""), "the header: {h}");
+        assert!(
+            !h.contains("opacity-0 group-hover:opacity-100"),
+            "every circle shows: {h}"
+        );
+        assert!(
+            h.contains("orders-loading-more") && h.contains("Đang tải…"),
+            "{h}"
+        );
+        let h = render_pick(&["1", "2", "3"], false);
+        assert_eq!(h.matches("data-selected=\"true\"").count(), 3, "{h}");
+        assert!(h.contains("data-role=\"orders-select-all\""), "{h}");
     }
 }

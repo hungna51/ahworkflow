@@ -103,6 +103,10 @@ pub enum Target {
     Views(ViewOp),
     /// The distinct values of a column of the source on the screen, for Filters.
     Values(String),
+    /// The next page of the Orders tab: the query of the screen with the cursor it gave (G14 v2 A6).
+    Page,
+    /// Write the columns the user touched on several orders: the stdin of `tab sua-nhieu`.
+    EditMany(Value),
 }
 
 /// The form of the screen itself, or of one of its sections.
@@ -251,6 +255,12 @@ pub struct Panel {
     pub rev: u32,
     /// A run to start when the one that ended asks for it: a view deleted while it was the one showing.
     pub follow: Option<Run>,
+    /// The answer of the last "Sửa N đơn"; cleared when the next one starts.
+    pub edited: Option<ahw_core::plugin_bang::Edited>,
+    /// The stdin that made the screen: the next page repeats it with the cursor.
+    last: Option<Value>,
+    /// The stdin of the query that runs now; it becomes `last` when the screen comes.
+    sent: Option<Value>,
     seq: u32,
 }
 
@@ -267,6 +277,9 @@ impl Panel {
             shown: 0,
             rev: 0,
             follow: None,
+            edited: None,
+            last: None,
+            sent: None,
             seq: 0,
         }
     }
@@ -291,6 +304,7 @@ impl Panel {
         } else {
             json!({})
         };
+        self.sent = Some(stdin.clone());
         self.job_of(self.now.clone(), stdin, plugin_tab::TIMEOUT)
     }
 
@@ -339,7 +353,27 @@ impl Panel {
                     None,
                 )
             }
-            Target::Query(stdin) => (self.now.clone(), stdin.clone(), None),
+            Target::Query(stdin) => {
+                self.sent = Some(stdin.clone());
+                (self.now.clone(), stdin.clone(), None)
+            }
+            Target::Page => {
+                let State::Ready(TabView {
+                    body: TabBody::Orders(o),
+                    ..
+                }) = &self.state
+                else {
+                    return None;
+                };
+                let cursor = o.cursor.as_deref().filter(|_| o.has_more)?;
+                let stdin =
+                    plugin_bang::page_stdin(self.last.as_ref()?, cursor, o.search_ids.as_deref());
+                (self.now.clone(), stdin, None)
+            }
+            Target::EditMany(stdin) => {
+                self.edited = None;
+                (plugin_bang::many_command(&self.now)?, stdin.clone(), None)
+            }
             Target::Views(op) => {
                 let State::Ready(TabView {
                     body: TabBody::Orders(o),
@@ -441,6 +475,19 @@ impl Panel {
                     self.values_done(col, values);
                 }
             }
+            (
+                Ok(screen),
+                Some(Run {
+                    target: Target::Page,
+                    ..
+                }),
+            ) => self.page_done(screen),
+            (Ok(screen), _) if matches!(screen.view.body, TabBody::Edited(_)) => {
+                if let TabBody::Edited(e) = screen.view.body {
+                    self.edited = Some(*e);
+                    self.notice = None;
+                }
+            }
             (Ok(mut screen), _) => {
                 // The values Filters asked for stay while the screen is of the same source.
                 if let (
@@ -454,6 +501,7 @@ impl Panel {
                 {
                     new.col_values = std::mem::take(&mut old.col_values);
                 }
+                self.last = self.sent.take();
                 // An Orders screen over an Orders screen keeps the toolbar and its open panels (G14 v2 A3).
                 let keep = matches!(
                     (&self.state, &screen.view.body),
@@ -488,7 +536,9 @@ impl Panel {
             (Err(why), Some(run)) => {
                 self.notice = Some(match run.target {
                     // The plugin's own words (Vietnamese) say what is wrong with a query.
-                    Target::Query(_) | Target::Views(_) => refusal(&why),
+                    Target::Query(_) | Target::Views(_) | Target::Page | Target::EditMany(_) => {
+                        refusal(&why)
+                    }
                     _ => format!("{} {why}", t("plugintab.error")),
                 });
             }
@@ -506,6 +556,22 @@ impl Panel {
             o.col_values.insert(col, values);
             self.rev += 1;
         }
+    }
+
+    /// The next page of the Orders screen: its rows go under the ones shown; the table is not built again.
+    fn page_done(&mut self, screen: Screen) {
+        let TabBody::Orders(page) = screen.view.body else {
+            return;
+        };
+        let State::Ready(TabView {
+            body: TabBody::Orders(o),
+            ..
+        }) = &mut self.state
+        else {
+            return;
+        };
+        o.append(&mut self.more, *page, screen.more);
+        self.notice = None;
     }
 
     /// The saved views changed: the list of the Orders screen is replaced and the screen stays.
@@ -677,6 +743,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                 more: now.more.clone(),
                 busy: now.busy.clone(),
                 notice: now.notice.clone(),
+                edited: now.edited.clone(),
                 edits: now.edits.clone(),
                 rev: now.rev,
                 side: SideRun::new(manager.clone(), plugin.clone(), dir_side.clone(), command_side.clone()),
@@ -978,6 +1045,9 @@ pub fn TabArea(
     more: More,
     #[props(default)] busy: Option<Run>,
     #[props(default)] notice: Option<String>,
+    /// The answer of the last "Sửa N đơn" (G14 v2 A6).
+    #[props(default)]
+    edited: Option<ahw_core::plugin_bang::Edited>,
     /// With it, a button sends its inputs here; without it, a button calls `on_action`.
     on_run: Option<EventHandler<Run>>,
     /// A click on an attached file that has a path.
@@ -1021,7 +1091,7 @@ pub fn TabArea(
                     }
                 },
                 State::Ready(view) => rsx! {
-                    if let Some(why) = notice {
+                    if let Some(why) = notice.clone() {
                         p {
                             class: "break-words rounded-lg border border-[var(--err)] bg-[var(--surface)] p-3",
                             role: "alert",
@@ -1029,7 +1099,7 @@ pub fn TabArea(
                             {why}
                         }
                     }
-                    Body { view, on_action, more, busy, on_run, on_open, edits, on_form, rev, side }
+                    Body { view, on_action, more, busy, on_run, on_open, edits, on_form, rev, side, edited, notice: notice.clone() }
                 },
             }
         }
@@ -1048,6 +1118,8 @@ fn Body(
     on_form: Option<EventHandler<(Option<usize>, Edit)>>,
     #[props(default)] rev: u32,
     side: Option<SideRun>,
+    #[props(default)] edited: Option<ahw_core::plugin_bang::Edited>,
+    #[props(default)] notice: Option<String>,
     /// Which section of the screen this is; `None` is the screen itself.
     #[props(default)]
     section: Option<usize>,
@@ -1167,9 +1239,13 @@ fn Body(
                     disabled,
                     rev,
                     side,
+                    loading: busy.as_ref().is_some_and(|b| b.target == Target::Page),
+                    editing: busy.as_ref().is_some_and(|b| matches!(b.target, Target::EditMany(_))),
+                    edited,
+                    notice,
                 }
             },
-            TabBody::Views(_) | TabBody::Values(_) | TabBody::Side(_) => rsx! {},
+            TabBody::Views(_) | TabBody::Values(_) | TabBody::Side(_) | TabBody::Edited(_) => rsx! {},
             TabBody::List(items) => rsx! {
                 ul { class: "flex flex-col gap-1", "data-role": "plugin-tab-list",
                     for item in items.iter() {
@@ -2925,6 +3001,68 @@ mod g8_tests {
         };
         p.finish(job.at, Ok(text));
         assert_eq!(p.shown, shown + 1);
+    }
+
+    /// BG-150: a page asks with the query that made the screen and the cursor, only while there is more; its rows
+    /// go under the ones shown and the table is not built again; "Sửa N đơn" runs `sua-nhieu` and keeps the answer.
+    #[test]
+    fn bg_150_pages_and_edit_many() {
+        let mut p = Panel::new(PathBuf::from("."), cmd(&["teams-plugin.exe", "tab", "don"]));
+        let job = p.load();
+        p.finish(job.at, Ok(orders_screen(|o| o.has_more = false)));
+        let page = |p: &mut Panel| {
+            p.start(Run {
+                section: None,
+                target: Target::Page,
+                values: vec![],
+            })
+        };
+        assert!(page(&mut p).is_none(), "nothing more to load");
+        let stdin =
+            json!({ "inputs": { "nguon": "Đơn hàng" }, "truy_van": { "che_do_xem": "ALL" } });
+        let job = p.start(query_run(stdin)).unwrap();
+        p.finish(
+            job.at,
+            Ok(orders_screen(|o| {
+                (o.has_more, o.cursor) = (true, Some("c1".into()))
+            })),
+        );
+        let n = p.more.row_ids.len();
+        let rev = p.rev;
+        let job = page(&mut p).unwrap();
+        assert_eq!(job.stdin["truy_van"]["con_tro"], json!("c1"));
+        assert_eq!(job.stdin["truy_van"]["che_do_xem"], json!("ALL"));
+        p.finish(
+            job.at,
+            Ok(orders_screen(|o| (o.has_more, o.cursor) = (false, None))),
+        );
+        assert_eq!(p.more.row_ids.len(), 2 * n);
+        assert_eq!(p.rev, rev, "the table stays");
+        assert!(page(&mut p).is_none());
+        let edit = Run {
+            section: None,
+            target: Target::EditMany(json!({ "ids": ["1"], "o": { "TT": ["A"] } })),
+            values: vec![],
+        };
+        let job = p.start(edit).unwrap();
+        assert_eq!(job.command, cmd(&["teams-plugin.exe", "tab", "sua-nhieu"]));
+        let done = Screen {
+            view: view(
+                TabBody::Edited(Box::new(ahw_core::plugin_bang::Edited {
+                    done: vec!["1".into()],
+                    failed: vec![],
+                })),
+                vec![],
+                false,
+            ),
+            more: More::default(),
+        };
+        p.finish(job.at, Ok(done));
+        assert_eq!(
+            p.edited.as_ref().map(|e| e.done.clone()),
+            Some(vec!["1".to_owned()])
+        );
+        assert_eq!(p.more.row_ids.len(), 2 * n, "the screen stays");
     }
 
     /// BG-116: the saved views of the answer replace the list; the screen stays; Save selects the new view;

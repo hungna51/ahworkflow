@@ -2,16 +2,17 @@
 //! draws the source tabs, the toolbar (view selector, Group, Sort, Filters) and the table, and turns every
 //! click into the next query: it runs at once, on SharePoint, from the first page (G14 item 1.5).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use ahw_core::plugin_bang::{ColDef, Orders, Query, ViewOp, row_keys};
+use ahw_core::plugin_bang::{ColDef, Edited, Orders, Query, ViewOp, row_keys};
 use ahw_core::plugin_tab::{FieldKind, More};
 use ahw_core::plugin_tim::{Extra, Search, run_stdin_with};
 use dioxus::prelude::*;
 
 use crate::listbox::{Listbox, Opt, Point, PopList};
 use crate::plugin_bang_filters::FiltersPanel;
+use crate::plugin_chon::{EditDialog, Pick};
 use crate::plugin_orders::{ICON_BTN, SourceTabs, icon};
 use crate::plugin_search::{SearchBox, use_debounced};
 use crate::plugin_tab::{Run, SideRun, Target};
@@ -28,6 +29,7 @@ const ICON_GROUP: &str = "M3 6h18M3 12h12M3 18h6";
 const ICON_SORT: &str = "M8 4v16M4 16l4 4 4-4M16 20V4M12 8l4-4 4 4";
 const ICON_FILTER: &str = "M3 5h18l-7 8v6l-4 2v-8z";
 const ICON_OFF: &str = "M18 6 6 18M6 6l12 12";
+const ICON_EDIT: &str = "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z";
 
 /// The line icon of a column kind (G14 item 6: text, person, choice, date, number).
 pub fn kind_icon(kind: FieldKind) -> &'static str {
@@ -345,8 +347,36 @@ pub fn OrdersScreen(
     /// Goes up when orders were changed (a save), so the tag counts are asked again.
     #[props(default)]
     recount: u32,
+    /// A page is loading under the rows.
+    #[props(default)]
+    loading: bool,
+    /// "Sửa N đơn" runs; what the plugin said about the last one, and why a run failed.
+    #[props(default)]
+    editing: bool,
+    #[props(default)] edited: Option<Edited>,
+    #[props(default)] notice: Option<String>,
 ) -> Element {
     let mut filters_open = use_signal(|| false);
+    // The orders chosen (G14 item 14): they stay through a new page, a sort or a group, and go when a filter hides them.
+    let pick = Pick {
+        ids: use_signal(BTreeSet::new),
+        anchor: use_signal(|| None),
+    };
+    let mut menu: Signal<Option<Point>> = use_signal(|| None);
+    let mut menu_open = use_signal(|| false);
+    let menu_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
+    let mut edit_open = use_signal(|| false);
+    {
+        let ids = more.row_ids.clone();
+        let n = orders.rows.len();
+        use_effect(use_reactive!(|ids, n| {
+            let _ = n;
+            let mut p = pick;
+            if !p.ids.peek().iter().all(|i| ids.contains(i)) {
+                p.ids.write().retain(|i| ids.contains(i));
+            }
+        }));
+    }
     let mut group_open = use_signal(|| false);
     let mut sort_open = use_signal(|| false);
     let g_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
@@ -423,6 +453,7 @@ pub fn OrdersScreen(
     });
     // The table follows the search once it settles; a run that waited for the plugin goes out after it.
     let applied = orders.applied.clone();
+    let applied_now = applied.clone();
     use_effect(use_reactive!(|disabled, applied| {
         let now = settled();
         if !disabled && !now.same_query(&sent.peek()) {
@@ -436,6 +467,41 @@ pub fn OrdersScreen(
             values: vec![],
         });
     });
+    // The next page: asked for when the table is scrolled near the bottom, and at once when it does not fill its frame.
+    let next = use_callback(move |()| {
+        run.call(Run {
+            section: None,
+            target: Target::Page,
+            values: vec![],
+        });
+    });
+    {
+        let (has_more, n) = (orders.has_more, orders.rows.len());
+        use_effect(use_reactive!(|has_more, n, disabled| {
+            if has_more && n > 0 && !disabled {
+                spawn(async move {
+                    let short = document::eval("const e = document.querySelector('[data-role=plugin-tab-scroll]'); return !e || e.scrollHeight <= e.clientHeight + 4;")
+                        .join::<bool>()
+                        .await
+                        .unwrap_or(false);
+                    if short {
+                        next.call(());
+                    }
+                });
+            }
+        }));
+    }
+    {
+        // A write came back: the first page is read again; the box closes unless some order was refused.
+        use_effect(use_reactive!(|edited| {
+            if edited.is_some() && *edit_open.peek() {
+                if edited.as_ref().is_some_and(|e| e.failed.is_empty()) {
+                    edit_open.set(false);
+                }
+                go.call((None, Some(applied_now.clone()), vec![]));
+            }
+        }));
+    }
     let keys = row_keys(&more, &orders.row_groups);
     let total = orders
         .total
@@ -665,6 +731,13 @@ pub fn OrdersScreen(
                         more: more.clone(),
                         row_keys: keys,
                         disabled,
+                        pick,
+                        loading,
+                        on_end: orders.has_more.then_some(next),
+                        on_menu: move |(_, at): (String, Option<Point>)| {
+                            menu.set(at);
+                            menu_open.set(true);
+                        },
                     }
                 }
             }
@@ -688,6 +761,42 @@ pub fn OrdersScreen(
                         });
                     },
                 }
+            }
+        }
+        if let Some(at) = menu() {
+            div {
+                class: "fixed",
+                style: format!("left:{}px;top:{}px", at.0, at.1),
+                PopList {
+                    id: "orders-row-menu",
+                    label: t("orders.row_menu"),
+                    options: vec![Opt { value: "edit".into(), label: t("orders.edit").into(), icon: ICON_EDIT, ..Opt::default() }],
+                    selected: None,
+                    open: menu_open,
+                    trigger: menu_btn,
+                    on_pick: move |_: String| edit_open.set(true),
+                }
+            }
+        }
+        if edit_open() {
+            EditDialog {
+                orders: orders.clone(),
+                more: more.clone(),
+                ids: {
+                    let chosen = pick.ids.read();
+                    let mut seen = BTreeSet::new();
+                    (more.row_ids.iter())
+                        .filter(|i| chosen.contains(*i) && seen.insert((*i).clone()))
+                        .cloned()
+                        .collect::<Vec<_>>()
+                },
+                busy: editing,
+                edited: edited.clone(),
+                notice: notice.clone(),
+                on_save: move |stdin: serde_json::Value| {
+                    run.call(Run { section: None, target: Target::EditMany(stdin), values: vec![] });
+                },
+                on_close: move |()| edit_open.set(false),
             }
         }
         if let Some(d) = dialog() {
