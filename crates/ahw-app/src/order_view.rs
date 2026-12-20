@@ -723,6 +723,8 @@ fn cell(cx: &Cx, f: &Field, delay: usize) -> Element {
     let locked = !cx.doc.can_edit || !f.editable;
     let dirty = cx.edit.changed(f);
     let wide = matches!(f.kind, FieldKind::Multiline);
+    // The cell with a list open paints above the cells after it (each has its own stacking context).
+    let lifted = cx.open.as_deref() == Some(f.name.as_str());
     let body = match f.kind {
         FieldKind::Choice => choice_cell(cx, f, locked, dirty),
         FieldKind::MultiChoice => multi_cell(cx, f, locked, dirty),
@@ -732,7 +734,7 @@ fn cell(cx: &Cx, f: &Field, delay: usize) -> Element {
     };
     rsx! {
         div {
-            class: format!("ahw-reveal relative flex min-w-0 flex-col gap-1.5 {}", if wide { "row-span-2" } else { "" }),
+            class: format!("ahw-reveal relative flex min-w-0 flex-col gap-1.5 {} {}", if wide { "row-span-2" } else { "" }, if lifted { "z-30" } else { "" }),
             style: format!("animation-delay:{}ms", delay * 35),
             "data-field": f.name.clone(),
             "data-kind": kind_name(f.kind),
@@ -755,7 +757,7 @@ fn cell(cx: &Cx, f: &Field, delay: usize) -> Element {
     }
 }
 
-const GRID: &str = "grid grid-cols-1 gap-x-4 gap-y-4 [@container(min-width:560px)]:grid-cols-2 [@container(min-width:840px)]:grid-cols-3 [@container(min-width:1100px)]:grid-cols-4";
+const GRID: &str = "grid grid-cols-1 gap-x-4 gap-y-4 [@container(min-width:520px)]:grid-cols-2 [@container(min-width:780px)]:grid-cols-3 [@container(min-width:1000px)]:grid-cols-4";
 
 fn skeleton(seen: &[(String, Vec<String>)]) -> Element {
     let blank: Vec<(String, Vec<String>)> = vec![(String::new(), vec![String::new(); 8]); 2];
@@ -1588,6 +1590,22 @@ mod tests {
         assert!(
             css.contains(".ahw-fadeout{animation:none;display:none}"),
             "reduced motion switches at once"
+        );
+    }
+
+    #[test]
+    fn cs_23_the_cell_with_an_open_list_is_lifted_above_the_next_cells() {
+        let h = html(H {
+            open: Some("PT".into()),
+            ..ready(true)
+        });
+        let cell = |name: &str| {
+            let at = h.find(&format!("data-field=\"{name}\"")).unwrap();
+            h[h[..at].rfind("<div").unwrap()..at].to_owned()
+        };
+        assert!(
+            cell("PT").contains("z-30") && !cell("CY").contains("z-30"),
+            "{h}"
         );
     }
 
