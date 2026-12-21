@@ -27,15 +27,24 @@ pub struct Row {
     pub job: String,
     /// A job waiting for approval (as against a block paused on an error).
     pub awaiting: bool,
+    /// Optional heading for plugin notifications (avoids showing "Plugin không nạp được").
+    pub title: Option<String>,
 }
 
 impl Row {
     /// The row for a `BlockPaused`, `AwaitingApproval`, or `PluginNotify` event of `workflow`; other events give none.
     pub fn paused(ev: &Event, workflow: Option<(PathBuf, String)>) -> Option<Self> {
-        let (error, awaiting) = match &ev.kind {
-            EventKind::BlockPaused { error } => (error.clone(), false),
-            EventKind::AwaitingApproval { prompt } => (waiting_text(prompt), true),
-            EventKind::PluginNotify { message, .. } => (message.clone(), false),
+        let (error, awaiting, title) = match &ev.kind {
+            EventKind::BlockPaused { error } => (error.clone(), false, None),
+            EventKind::AwaitingApproval { prompt } => (waiting_text(prompt), true, None),
+            EventKind::PluginNotify { plugin, message } => {
+                let heading = if plugin == "teams" {
+                    "Thông báo Teams".to_owned()
+                } else {
+                    format!("Thông báo · {plugin}")
+                };
+                (message.clone(), false, Some(heading))
+            }
             _ => return None,
         };
         Some(Self {
@@ -46,6 +55,7 @@ impl Row {
             read: false,
             job: ev.job.clone(),
             awaiting,
+            title,
         })
     }
 
@@ -63,6 +73,7 @@ impl Row {
             read: false,
             job: String::new(),
             awaiting: false,
+            title: None,
         }
     }
 }
@@ -99,6 +110,7 @@ impl Bell {
                     read: false,
                     job: p.job,
                     awaiting: true,
+                    title: None,
                 };
                 found.push((p.since_ms, row));
             }
@@ -284,7 +296,13 @@ pub fn BellMenu(
                                     },
                                     span {
                                         class: "u074-av",
-                                        style: if r.awaiting { "--u074-tone: var(--warn)" } else { "--u074-tone: var(--err)" },
+                                        style: if r.awaiting {
+                                            "--u074-tone: var(--warn)"
+                                        } else if r.title.is_some() {
+                                            "--u074-tone: var(--accent-c)"
+                                        } else {
+                                            "--u074-tone: var(--err)"
+                                        },
                                         "aria-hidden": "true",
                                         if r.awaiting {
                                             svg { width: "16", height: "16", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round",
@@ -292,6 +310,10 @@ pub fn BellMenu(
                                                 path { d: "M12 7v5l3 2" }
                                             }
                                             em { "?" }
+                                        } else if r.title.is_some() {
+                                            svg { width: "16", height: "16", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round",
+                                                path { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" }
+                                            }
                                         } else {
                                             svg { width: "16", height: "16", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round",
                                                 circle { cx: "12", cy: "12", r: "9" }
@@ -303,9 +325,10 @@ pub fn BellMenu(
                                     }
                                     span { class: "u074-tx",
                                         b {
-                                            match &r.workflow {
-                                                Some((_, name)) => rsx! { "{name} · {r.block}" },
-                                                None => rsx! { {t("bell.plugin")} },
+                                            match (&r.title, &r.workflow) {
+                                                (Some(heading), _) => rsx! { "{heading}" },
+                                                (None, Some((_, name))) => rsx! { "{name} · {r.block}" },
+                                                (None, None) => rsx! { {t("bell.plugin")} },
                                             }
                                         }
                                         small { "{clock_in(r.time_ms, &zone)} · {r.reason}" }
