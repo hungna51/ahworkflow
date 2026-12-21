@@ -951,6 +951,7 @@ mod tests {
                 tools: Vec::new(),
                 settings: Vec::new(),
                 tabs: Vec::new(),
+                file_menus: Vec::new(),
                 commands: Vec::new(),
                 listen: None,
             },

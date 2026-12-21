@@ -3,7 +3,7 @@
 //! It draws a `TabBody::Table` whose `More` carries the rich parts; any other table is drawn by
 //! `plugin_tab.rs` as before (G14 item 5).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use ahw_core::plugin_tab::{Cell, GroupRow, More, Pill, Rgb};
@@ -82,17 +82,28 @@ fn hex(c: Rgb) -> String {
     format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
 }
 
-/// The background of a row of colour `color`, for both themes at once: the theme sets which of
-/// the two shares counts (`--wl` and `--wd`, one of them 1 and the other 0).
+/// The background of a row of colour `color`: exact chosen colour with readable foreground text.
 fn row_background(color: Option<Rgb>) -> String {
     match color {
         None => "background-color:var(--surface)".into(),
-        Some(c) => format!(
-            "--tint-l:{}%;--tint-d:{}%;background-color:color-mix(in srgb, {} calc(var(--tint-l) * var(--wl) + var(--tint-d) * var(--wd)), var(--surface))",
-            row_tint_pct(c, Look::Light),
-            row_tint_pct(c, Look::Dark),
-            hex(c)
-        ),
+        Some(c) => {
+            let dark_fg = Rgb {
+                r: 0x11,
+                g: 0x18,
+                b: 0x27,
+            };
+            let light_fg = Rgb {
+                r: 0xf3,
+                g: 0xf4,
+                b: 0xf6,
+            };
+            let fg = if contrast(dark_fg, c) >= contrast(light_fg, c) {
+                "#111827"
+            } else {
+                "#f3f4f6"
+            };
+            format!("background-color:{};color:{fg}", hex(c))
+        }
     }
 }
 
@@ -183,6 +194,44 @@ fn cell_body(cell: Option<&Cell>, text: &str) -> Element {
     }
 }
 
+pub const ZOOM_MIN: u16 = 60;
+pub const ZOOM_MAX: u16 = 150;
+pub const ZOOM_STEP: u16 = 10;
+pub const ZOOM_DEFAULT: u16 = 100;
+
+/// Rounds and clamps a table zoom percentage to `[ZOOM_MIN, ZOOM_MAX]`.
+pub fn clamp_zoom(v: u16) -> u16 {
+    let rounded = ((v + ZOOM_STEP / 2) / ZOOM_STEP) * ZOOM_STEP;
+    rounded.clamp(ZOOM_MIN, ZOOM_MAX)
+}
+
+fn zoom_path() -> std::path::PathBuf {
+    crate::data_dir().join("orders-zoom.json")
+}
+
+/// Loads saved zoom percentages per order source from `orders-zoom.json`.
+pub fn load_zooms() -> BTreeMap<String, u16> {
+    let Ok(s) = std::fs::read_to_string(zoom_path()) else {
+        return BTreeMap::new();
+    };
+    serde_json::from_str::<BTreeMap<String, u16>>(&s)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(k, v)| (k, clamp_zoom(v)))
+        .collect()
+}
+
+/// Saves zoom percentages per order source to `orders-zoom.json` (best effort).
+pub fn save_zooms(map: &BTreeMap<String, u16>) {
+    let path = zoom_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(map) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
 #[component]
 pub fn RichTable(
     columns: Vec<String>,
@@ -209,6 +258,15 @@ pub fn RichTable(
     /// "Đang tải…" under the last row.
     #[props(default)]
     loading: bool,
+    /// Shrink to fit the remaining height of a bounded flex column (the Orders tab).
+    #[props(default)]
+    fill: bool,
+    /// Table zoom percentage (60..=150, default 100).
+    #[props(default = 100)]
+    zoom: u16,
+    /// Called when the user zooms with Ctrl+wheel or Ctrl+`-`/`+`/`0`.
+    #[props(default)]
+    on_zoom: Option<EventHandler<u16>>,
 ) -> Element {
     let folded = use_signal(|| folded);
     let shown = visible_rows(&more.group, &folded.read());
@@ -225,7 +283,11 @@ pub fn RichTable(
     let head = tri(&on_screen, &chosen);
     rsx! {
         div {
-            class: "max-w-full min-w-0 shrink-0 overflow-x-auto overflow-y-auto max-h-[calc(100vh-14rem)] rounded-lg border border-[var(--border-c)] bg-[var(--surface)]",
+            class: if fill {
+                "max-w-full min-h-0 min-w-0 overflow-x-auto overflow-y-auto rounded-lg border border-[var(--border-c)] bg-[var(--surface)]"
+            } else {
+                "max-w-full min-w-0 shrink-0 overflow-x-auto overflow-y-auto max-h-[calc(100vh-14rem)] rounded-lg border border-[var(--border-c)] bg-[var(--surface)]"
+            },
             "data-role": "plugin-tab-scroll",
             "data-rich": "true",
             tabindex: "0",
@@ -236,7 +298,47 @@ pub fn RichTable(
                     on_end.call(());
                 }
             },
+            onwheel: move |e: WheelEvent| {
+                if e.modifiers().ctrl()
+                    && let Some(on_zoom) = on_zoom
+                {
+                    let dy = e.delta().strip_units().y;
+                    if dy < 0.0 {
+                        e.prevent_default();
+                        on_zoom.call(clamp_zoom(zoom.saturating_add(ZOOM_STEP)));
+                    } else if dy > 0.0 {
+                        e.prevent_default();
+                        on_zoom.call(clamp_zoom(zoom.saturating_sub(ZOOM_STEP)));
+                    }
+                }
+            },
             onkeydown: move |e| {
+                if e.modifiers().ctrl()
+                    && let Some(on_zoom) = on_zoom
+                    && let Key::Character(c) = e.key()
+                {
+                    match c.as_str() {
+                        "-" | "_" => {
+                            e.prevent_default();
+                            e.stop_propagation();
+                            on_zoom.call(clamp_zoom(zoom.saturating_sub(ZOOM_STEP)));
+                            return;
+                        }
+                        "+" | "=" => {
+                            e.prevent_default();
+                            e.stop_propagation();
+                            on_zoom.call(clamp_zoom(zoom.saturating_add(ZOOM_STEP)));
+                            return;
+                        }
+                        "0" => {
+                            e.prevent_default();
+                            e.stop_propagation();
+                            on_zoom.call(ZOOM_DEFAULT);
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
                 if let Some(mut p) = pick
                     && e.key() == Key::Escape
                     && !p.ids.peek().is_empty()
@@ -246,7 +348,10 @@ pub fn RichTable(
                     p.anchor.set(None);
                 }
             },
-            table { class: "w-full border-collapse text-left text-sm", "data-role": "plugin-tab-table",
+            table {
+                class: "w-full border-collapse text-left text-sm",
+                style: (zoom != ZOOM_DEFAULT).then(|| format!("zoom:{zoom}%")),
+                "data-role": "plugin-tab-table",
                 thead {
                     tr {
                         for (c, name) in columns.iter().enumerate() {
