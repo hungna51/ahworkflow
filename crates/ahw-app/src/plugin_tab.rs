@@ -3000,7 +3000,8 @@ mod g8_tests {
             .iter()
             .map(|n| ahw_core::plugin_bang::ViewDef {
                 name: (*n).into(),
-                built_in: ["ALL", "Tiến độ"].contains(n),
+                built_in: *n == "ALL",
+                default: false,
                 query: Default::default(),
             })
             .collect();

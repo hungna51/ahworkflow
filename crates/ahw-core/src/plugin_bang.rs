@@ -241,11 +241,12 @@ pub struct ColDef {
     pub choices: Vec<Pill>,
 }
 
-/// A view of the selector: `ALL`, `Tiến độ` (`built_in`), then the saved ones.
+/// A view of the selector: `ALL` (`built_in`), then the saved ones.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ViewDef {
     pub name: String,
     pub built_in: bool,
+    pub default: bool,
     pub query: Query,
 }
 
@@ -506,6 +507,7 @@ fn views_of(v: Option<&Value>, at: &str) -> Result<Vec<ViewDef>, TabError> {
         out.push(ViewDef {
             name: name.to_owned(),
             built_in: o.get("co_san").and_then(Value::as_bool).unwrap_or(false),
+            default: o.get("mac_dinh").and_then(Value::as_bool).unwrap_or(false),
             query,
         });
     }
@@ -628,12 +630,15 @@ pub fn run_stdin(source: &str, view: &str, over: Option<&Query>) -> Value {
     json!({ "inputs": { "nguon": source }, "truy_van": q })
 }
 
-/// What the Add, Rename and Delete of a saved view send to `tab che-do-xem-luu`.
+/// What view management commands send to `tab che-do-xem-luu`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ViewOp {
     Save { name: String, query: Query },
+    Overwrite { name: String, query: Query },
     Rename { name: String, new: String },
     Delete { name: String },
+    SetDefault { name: String },
+    ClearDefault,
 }
 
 impl ViewOp {
@@ -645,6 +650,11 @@ impl ViewOp {
                 v["ten"] = json!(name);
                 v["truy_van"] = query.to_json();
             }
+            ViewOp::Overwrite { name, query } => {
+                v["thao_tac"] = json!("ghi_de");
+                v["ten"] = json!(name);
+                v["truy_van"] = query.to_json();
+            }
             ViewOp::Rename { name, new } => {
                 v["thao_tac"] = json!("doi_ten");
                 v["ten"] = json!(name);
@@ -653,6 +663,13 @@ impl ViewOp {
             ViewOp::Delete { name } => {
                 v["thao_tac"] = json!("xoa");
                 v["ten"] = json!(name);
+            }
+            ViewOp::SetDefault { name } => {
+                v["thao_tac"] = json!("mac_dinh");
+                v["ten"] = json!(name);
+            }
+            ViewOp::ClearDefault => {
+                v["thao_tac"] = json!("bo_mac_dinh");
             }
         }
         v
