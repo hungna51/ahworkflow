@@ -85,6 +85,10 @@ pub struct ModelOptions {
     /// the id (`["--resume", "{session}", "--fork-session"]`). Empty: no way to go on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resume_args: Vec<String>,
+    /// Longest one call to this model may take, in seconds; empty is the app default (120). A `cli`
+    /// model runs a whole agent loop per call, so it may need much longer. At most 3600.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_timeout_s: Option<u64>,
     /// The field of the CLI's json answer that holds the session id; empty is `session_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_field: Option<String>,
@@ -106,6 +110,7 @@ impl Default for ModelOptions {
             price_cache_write_1h: None,
             cache_ttl_min: None,
             resume_args: Vec::new(),
+            call_timeout_s: None,
             session_field: None,
         }
     }
