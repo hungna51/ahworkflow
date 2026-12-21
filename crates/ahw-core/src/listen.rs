@@ -34,6 +34,8 @@ struct Log {
     secrets: Vec<String>,
     /// The newest lines; the lock also keeps two writers from mixing in the file.
     tail: Mutex<VecDeque<String>>,
+    /// The log file kept open with its size, so a line costs one write, not an open.
+    file: Mutex<Option<(fs::File, usize)>>,
 }
 
 impl Log {
@@ -54,17 +56,28 @@ impl Log {
     /// `shortcut:` a full file is cut to its newest half, so it holds between 0.5 and
     /// 1 MB rather than exactly the last 1 MB; keep a ring if the exact size matters.
     fn append(&self, bytes: &[u8]) -> io::Result<()> {
-        let old = fs::metadata(&self.path).map_or(0, |m| m.len() as usize);
-        if old + bytes.len() > LOG_LIMIT {
+        let mut slot = self.file.lock().unwrap_or_else(PoisonError::into_inner);
+        let (file, size) = match &mut *slot {
+            Some(open) => open,
+            empty => {
+                let file = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&self.path)?;
+                let size = fs::metadata(&self.path).map_or(0, |m| m.len() as usize);
+                empty.insert((file, size))
+            }
+        };
+        if *size + bytes.len() > LOG_LIMIT {
             let mut all = fs::read(&self.path).unwrap_or_default();
             all.extend_from_slice(bytes);
+            // The handle is reopened on the next line, so it follows the rewritten file.
+            *slot = None;
             return fs::write(&self.path, &all[all.len().saturating_sub(LOG_LIMIT / 2)..]);
         }
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
-        file.write_all(bytes)
+        file.write_all(bytes)?;
+        *size += bytes.len();
+        Ok(())
     }
 
     fn tail(&self) -> String {
@@ -160,6 +173,7 @@ impl Listener {
             path: log.to_owned(),
             secrets: env.secrets,
             tail: Mutex::new(VecDeque::new()),
+            file: Mutex::new(None),
         });
         let mut pipe = child.stdin.take().expect("stdin is piped");
         let (out, outbox) = mpsc::sync_channel::<String>(OUTBOX);
@@ -248,6 +262,7 @@ mod tests {
             path: tmp.path().join("p.log"),
             secrets: vec!["s3cret".to_owned()],
             tail: Mutex::new(VecDeque::new()),
+            file: Mutex::new(None),
         };
         log.write("token s3cret here\n");
         for _ in 0..40 {
@@ -267,6 +282,7 @@ mod tests {
             path: tmp.path().join("p.log"),
             secrets: Vec::new(),
             tail: Mutex::new(VecDeque::new()),
+            file: Mutex::new(None),
         };
         let long = "y".repeat(2 << 20);
         let input = format!("not json\n[1]\n{long}\n\n{{\"job\":1}}\n{{\"a\":2}}");
