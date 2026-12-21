@@ -476,6 +476,46 @@ pub fn OrdersScreen(
             }
         }));
     }
+    // Periodic background runner while the Orders tab is open (checks every 60s).
+    {
+        let has_side = side.is_some();
+        let mut last_run: Signal<std::collections::BTreeMap<String, std::time::Instant>> =
+            use_signal(Default::default);
+        use_hook(move || {
+            if !has_side {
+                return;
+            }
+            spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    if auto_busy() {
+                        continue;
+                    }
+                    let due: Vec<String> = {
+                        let now = std::time::Instant::now();
+                        let lr = last_run.peek();
+                        auto_rules()
+                            .into_iter()
+                            .filter(|r| {
+                                r.bat
+                                    && lr.get(&r.ten).is_none_or(|t| {
+                                        now.duration_since(*t).as_secs()
+                                            >= u64::from(r.chu_ky_phut.max(1)) * 60
+                                    })
+                            })
+                            .map(|r| r.ten)
+                            .collect()
+                    };
+                    if let Some(name) = due.into_iter().next() {
+                        last_run
+                            .write()
+                            .insert(name.clone(), std::time::Instant::now());
+                        auto_run.call(ahw_core::plugin_auto::AutoOp::Run { name });
+                    }
+                }
+            });
+        });
+    }
     let mut zooms = use_signal(crate::plugin_table::load_zooms);
     let zoom_now = zooms
         .read()
