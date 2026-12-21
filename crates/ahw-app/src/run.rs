@@ -95,6 +95,17 @@ pub fn block_chip(kind: &str, state: &BlockState, queued: usize, inflight: usize
         .or_else(|| (kind == "approval" && inflight > 0).then_some(Chip::Awaiting(inflight)))
 }
 
+/// What a job waiting for its plugin shows: "Đang chờ:" and the plugin's reason, or the
+/// name of the module when the plugin gave none (G7 item 30).
+pub fn waiting_text(reason: &str, module: &str) -> String {
+    let why = if reason.trim().is_empty() {
+        module
+    } else {
+        reason
+    };
+    format!("{} {why}", t("status.parked"))
+}
+
 /// Resumes (`on`) or pauses block `id` through the host, then reads the state back,
 /// so the UI shows what the host did, not what was asked (V31-01, V31-03).
 pub fn switch_block(host: &Host, dir: &Path, id: &str, on: bool) -> Result<BlockState, String> {

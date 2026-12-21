@@ -53,8 +53,14 @@ pub fn job(wf_dir: &Path, job: &str) -> io::Result<JobReport> {
             | EventKind::AiToolCall { .. }
             | EventKind::AiToolResult { .. }
             | EventKind::AiFinal { .. }
+            | EventKind::AiKeep { .. }
+            | EventKind::AiCache { .. }
+            | EventKind::AiCliCost { .. }
             | EventKind::Resumed { .. }
-            | EventKind::ListenerExited { .. } => {}
+            | EventKind::CalledWorkflow { .. }
+            | EventKind::CalledBy { .. }
+            | EventKind::ListenerExited { .. }
+            | EventKind::PluginNotify { .. } => {}
         }
     }
     let waiting = waiting
@@ -79,11 +85,11 @@ pub fn job(wf_dir: &Path, job: &str) -> io::Result<JobReport> {
 /// One line per job, then its child jobs (`<job>.<n>`) indented below it.
 pub fn render(wf_dir: &Path, job: &str) -> io::Result<String> {
     let mut out = String::new();
-    write_job(&self::job(wf_dir, job)?, 0, &mut out);
+    write_job(wf_dir, &self::job(wf_dir, job)?, 0, &mut out);
     Ok(out)
 }
 
-fn write_job(r: &JobReport, depth: usize, out: &mut String) {
+fn write_job(wf_dir: &Path, r: &JobReport, depth: usize, out: &mut String) {
     let passed = if r.passed.is_empty() {
         "nothing yet".to_owned()
     } else {
@@ -105,8 +111,20 @@ fn write_job(r: &JobReport, depth: usize, out: &mut String) {
     };
     let pad = "  ".repeat(depth);
     out.push_str(&format!("{pad}{}: passed {passed}; {now}\n", r.job));
+    // The calls between workflows (G11 item 18), one line each.
+    for e in events::read(wf_dir, &r.job).unwrap_or_default() {
+        match e.kind {
+            EventKind::CalledWorkflow { target_workflow, target_block, target_job } => out.push_str(&format!(
+                "{pad}  called workflow `{target_workflow}` at `{target_block}`, job {target_job}\n"
+            )),
+            EventKind::CalledBy { caller_workflow, caller_block, caller_job } => out.push_str(&format!(
+                "{pad}  called by workflow `{caller_workflow}` at `{caller_block}`, job {caller_job}\n"
+            )),
+            _ => {}
+        }
+    }
     for child in &r.children {
-        write_job(child, depth + 1, out);
+        write_job(wf_dir, child, depth + 1, out);
     }
 }
 

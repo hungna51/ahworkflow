@@ -68,6 +68,7 @@ impl Host {
         let ctx = Context::new();
         let mut regs = registry::register_builtins(&ctx).map_err(EngineError::from)?;
         regs.push(registry::register_approval(&ctx).map_err(EngineError::from)?);
+        regs.push(registry::register_run_workflow(&ctx).map_err(EngineError::from)?);
         Ok(Self {
             _regs: regs,
             ..Self::new(dir, ctx)
@@ -173,6 +174,16 @@ impl Host {
         Ok(self.engine()?.resume(block)?)
     }
 
+    /// Stops the job of order `ma_don` at its next block; a running engine obeys it.
+    pub fn pause_don(&self, ma_don: &str) -> Result<(), HostError> {
+        Ok(self.engine()?.pause_don(ma_don)?)
+    }
+
+    /// Lets the job of order `ma_don` go on.
+    pub fn resume_don(&self, ma_don: &str) -> Result<(), HostError> {
+        Ok(self.engine()?.resume_don(ma_don)?)
+    }
+
     /// Creates the jobs of a trigger at `block` as its `files_per_job` says;
     /// returns their ids. A running engine picks them up.
     pub fn trigger(
@@ -182,6 +193,17 @@ impl Host {
         files: &[&Path],
     ) -> Result<Vec<String>, HostError> {
         Ok(self.engine()?.trigger_files(block, text, files)?)
+    }
+
+    /// Starts the job of order `ma_don` at `block`; fails while the order's job is alive.
+    pub fn trigger_don(
+        &self,
+        block: &str,
+        text: Option<&str>,
+        file: Option<&Path>,
+        ma_don: &str,
+    ) -> Result<String, HostError> {
+        Ok(self.engine()?.trigger_don(block, text, file, ma_don)?)
     }
 
     /// Jobs waiting at `approval` blocks.

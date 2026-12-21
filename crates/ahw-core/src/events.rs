@@ -64,14 +64,53 @@ pub enum EventKind {
     },
     /// The model answered without asking for a tool, after `steps` calls.
     AiFinal { steps: u64 },
+    /// The numbers of the call just logged, split by how the provider bills them (G12 item 26),
+    /// with the cache prices (USD per million tokens) used. Written after an `AiCall` of a
+    /// module that keeps, or whose answer reported cache numbers.
+    AiCache {
+        input: u64,
+        cache_write: u64,
+        /// The part of `cache_write` written for one hour.
+        cache_write_1h: u64,
+        cache_read: u64,
+        output: u64,
+        price_cache_read: f64,
+        price_cache_write_5m: f64,
+        price_cache_write_1h: f64,
+    },
+    /// The money of a `cli` turn as the CLI reports it (the rise of `total_cost_usd`), written
+    /// after the `AiCache` of the call; the cost report takes it for the price of the call.
+    AiCliCost { usd: f64 },
+    /// What a job did with a kept conversation (G12). `action`: `resume`, `fresh`, `off` or
+    /// `end`; `reason` is a code, empty for `resume` (`ai::keep::keep_text` words it).
+    AiKeep {
+        action: String,
+        key: String,
+        turns: u64,
+        reason: String,
+    },
     /// The listener of `plugin` ended while the engine ran (or could not start); the
     /// plugin's blocks paused with `error`. `job` and `block` are empty (G7).
     ListenerExited { plugin: String, error: String },
+    /// The listener of `plugin` sent a notification message for the bell.
+    PluginNotify { plugin: String, message: String },
     /// The job waits at this block until its plugin's listener resumes it (G7).
     AwaitingPlugin { reason: String },
     /// The plugin's listener resumed the job. `rerun`: the block runs it again from the
     /// start (it had asked to wait with exit code 75); else it goes on from a wait block.
     Resumed { rerun: bool },
+    /// A `run_workflow` module made a job in another workflow (G11); logged at the caller.
+    CalledWorkflow {
+        target_workflow: String,
+        target_block: String,
+        target_job: String,
+    },
+    /// The job was made by a `run_workflow` module of another workflow; logged at the target.
+    CalledBy {
+        caller_workflow: String,
+        caller_block: String,
+        caller_job: String,
+    },
 }
 
 /// One line of `events.jsonl`.

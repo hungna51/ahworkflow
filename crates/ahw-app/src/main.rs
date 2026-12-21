@@ -9,6 +9,7 @@ mod approval;
 mod assistant;
 mod assistant_page;
 mod bell;
+mod call_panel;
 mod canvas;
 mod config_form;
 mod dialogs;
@@ -16,14 +17,33 @@ mod display;
 mod files_dock;
 mod files_menu;
 mod files_model;
+mod files_open;
 mod inspector;
 mod instance;
 mod job_view;
+mod keep_panel;
+mod listbox;
 mod manual;
 mod model_cost;
 mod models_page;
+mod order_ai;
+mod order_chat;
+mod order_view;
+mod order_window;
+#[cfg(test)]
+mod orders_sample;
 mod palette;
+mod plugin_auto;
+mod plugin_bang;
+mod plugin_bang_filters;
+mod plugin_chon;
+mod plugin_form;
+mod plugin_mau;
+mod plugin_orders;
+mod plugin_search;
 mod plugin_tab;
+mod plugin_table;
+mod plugin_tags;
 mod plugins_page;
 mod run;
 mod settings;
@@ -143,13 +163,17 @@ fn remember(store: &SettingsStore, change: impl FnOnce(&mut Settings)) {
 const DISABLE_OS_MENU: bool = true;
 
 fn desktop_config() -> Config {
-    let cfg = Config::new().with_window(window::main_window());
+    let cfg = window::with_dev_profile(Config::new().with_window(window::main_window()));
     if DISABLE_OS_MENU {
         cfg.with_menu(None)
     } else {
         cfg
     }
 }
+
+/// Set when the app quits: the thread that keeps caches warm writes its last lines and ends
+/// (G12 item 36).
+static KEEPWARM_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn main() {
     let port_file = data_dir().join("instance.port");
@@ -170,20 +194,45 @@ fn main() {
         // shortcut: printed only, until the notification bell (V33) can show it.
         eprintln!("settings.json: {e}");
     }
+    let settings = Arc::new(settings);
     let ctx = Context::new();
     // Kept alive for the whole run: dropping a registration unregisters its block type.
     let _builtins = registry::register_builtins(&ctx).expect("built-in kinds are unique");
     let _approval = registry::register_approval(&ctx).expect("built-in kinds are unique");
+    let _run_workflow = registry::register_run_workflow(&ctx).expect("built-in kinds are unique");
     // The `ai` block (G4) with the models, skills and limits it reads from the data folder.
     let _ai = registry::register_ai(&ctx).expect("built-in kinds are unique");
+    let _end = registry::register_end_conversation(&ctx).expect("built-in kinds are unique");
     let _ping = ahw_core::ai::provide_ping(&ctx);
     let _limits = ahw_core::ai::limits::provide(&ctx);
+    // One ceiling per listening plugin for every workflow the app runs (G7).
+    let _plugin_limits = ahw_core::plugin_limits::provide(&ctx);
     let _skills = ahw_core::ai::skill::provide(&ctx, &data_dir().join("skills"));
     let _models = ahw_core::ai::models::provide(&ctx, &data_dir().join("models.json"));
     let _secrets = ahw_core::secrets::provide(&ctx, ahw_core::secrets::default_store());
     // Every command of this window, and the assistant's later, is written here.
     let _actions =
         ahw_core::actions::provide(&ctx, ahw_core::actions::ActionLog::open(&data_dir()));
+    // The pings that keep the cache of a kept conversation warm (G12 K11): this app only.
+    let warm_settings = settings.clone();
+    let keepwarm = Arc::new(
+        ahw_core::ai::keepwarm::Keepwarm::new(&ctx, || {
+            let entries = catalog::list(&workflows_dir()).unwrap_or_default();
+            entries.into_iter().map(|e| e.dir).collect()
+        })
+        .with_max_from(move || warm_settings.get().keepwarm_max as usize),
+    );
+    let _keepwarm = ctx.provide("ai.keepwarm", Arc::clone(&keepwarm));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&stop);
+    let watcher = ahw_core::ai::keepwarm::spawn(keepwarm, &ctx, Arc::clone(&stop));
+    std::thread::spawn(move || {
+        while !KEEPWARM_STOP.load(std::sync::atomic::Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = watcher.join();
+    });
     // Holds every plugin's registrations: it lives in the app context for the whole run.
     let plugins = Arc::new(PluginManager::new(ctx.clone(), &data_dir()));
     let plugin_errors = plugins
@@ -196,7 +245,7 @@ fn main() {
         .collect();
     dioxus::LaunchBuilder::desktop()
         .with_cfg(desktop_config())
-        .with_context(Arc::new(settings))
+        .with_context(settings)
         .with_context(ctx)
         .with_context(plugins)
         .with_context(palette::PluginErrors(plugin_errors))
@@ -235,6 +284,8 @@ fn app() -> Element {
     let hosts = use_context_provider(run::Hosts::default);
     let closing = use_signal(|| false);
     let mut quit_ask = use_signal(|| false);
+    // Order windows with unsaved changes found when the user chose Thoát (G16 item 16.4).
+    let mut quit_orders = use_signal(Vec::<String>::new);
     let main_window = dioxus::desktop::window();
     // The window's X (and Alt+F4) only hide it: the app keeps running in the system tray and
     // only "Thoát" in the tray menu quits it (tray.rs).
@@ -250,10 +301,12 @@ fn app() -> Element {
             if closing() {
                 return;
             }
+            KEEPWARM_STOP.store(true, std::sync::atomic::Ordering::Relaxed);
             if let Some(at) = window::current(&main_window) {
                 remember(&store, |s| s.window = Some(at));
             }
             let Some(stops) = Shutdown::begin(&hosts.all()) else {
+                order_window::close_all();
                 main_window.set_close_behavior(WindowCloseBehaviour::WindowCloses);
                 main_window.close();
                 return;
@@ -266,6 +319,7 @@ fn app() -> Element {
                 while !stops.may_exit(since.elapsed()) {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
+                order_window::close_all();
                 main.set_close_behavior(WindowCloseBehaviour::WindowCloses);
                 main.close();
             });
@@ -278,7 +332,14 @@ fn app() -> Element {
         let quit_now = quit_now.clone();
         move || {
             let mut quit_ask = quit_ask;
-            if Shutdown::any_busy(&hosts.all()) {
+            let mut quit_orders = quit_orders;
+            let unsaved = order_window::unsaved();
+            if !unsaved.is_empty() {
+                main_window.set_visible(true);
+                main_window.set_minimized(false);
+                main_window.set_focus();
+                quit_orders.set(unsaved);
+            } else if Shutdown::any_busy(&hosts.all()) {
                 main_window.set_visible(true);
                 main_window.set_minimized(false);
                 main_window.set_focus();
@@ -353,6 +414,9 @@ fn app() -> Element {
         b.remind_waiting(&waiting);
         b
     });
+    use_context_provider(|| bell::BellHandle(bell));
+    let order_tpl = use_signal(|| None::<order_window::OrderOpen>);
+    use_context_provider(|| bell::OrderTemplate(order_tpl));
     // Updates (G6): look once when the app opens; the page's buttons drive the rest.
     let updater = use_hook(|| {
         Arc::new(std::sync::Mutex::new(update::Updater::new(
@@ -569,6 +633,15 @@ fn app() -> Element {
             files_dock::answer(&mut request, &mut files.write(), &files_dock::RealFs);
         }
     });
+    // An attached file of a plugin tab: the dock opens it in a tab.
+    let mut files_open = use_context_provider(|| files_dock::FilesOpen(Signal::new(None))).0;
+    use_effect(move || {
+        if files_open.read().is_some()
+            && let Some(path) = files_open.take()
+        {
+            files.write().open_path(&path, &files_dock::RealFs);
+        }
+    });
     let escapes = use_context_provider(|| EscapePress(Signal::new(0)));
     let modals = use_context_provider(OpenModals::default);
     let modal_escapes = use_context_provider(|| ModalEscape(Signal::new(0)));
@@ -678,6 +751,15 @@ fn app() -> Element {
             accent: look.read().accent.clone(),
             bell: bell(),
             on_bell: move |i| {
+                if let Some((source, id, code)) = bell.write().open_order(i) {
+                    if let Some(mut open) = order_tpl() {
+                        open.source = source;
+                        open.id = id;
+                        open.code = code;
+                        let _ = order_window::open(open);
+                    }
+                    return;
+                }
                 if let Some((dir, block)) = bell.write().open(i) {
                     show_tab(tabs, view, settings_open, dir.clone());
                     focus.set(Some((dir, block)));
@@ -731,6 +813,27 @@ fn app() -> Element {
             overlay: rsx! {
                 if closing() {
                     run::ClosingNotice {}
+                }
+                if !quit_orders().is_empty() && !closing() {
+                    order_window::QuitUnsaved {
+                        titles: quit_orders(),
+                        on_answer: {
+                            let (quit_now, hosts, main_window) = (quit_now.clone(), hosts.clone(), main_window.clone());
+                            move |ok: bool| {
+                                quit_orders.set(Vec::new());
+                                if !ok {
+                                    return;
+                                }
+                                // Unsaved orders were answered; a running workflow still gets its own question.
+                                if Shutdown::any_busy(&hosts.all()) {
+                                    main_window.set_visible(true);
+                                    quit_ask.set(true);
+                                } else {
+                                    quit_now();
+                                }
+                            }
+                        },
+                    }
                 }
                 if quit_ask() && !closing() {
                     tray::QuitBox {

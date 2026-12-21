@@ -17,7 +17,7 @@ use crate::events::{Event, EventKind};
 use crate::guard;
 use crate::history::History;
 use crate::model::{Block, ModelError, Port, Position, Wire, Workflow};
-use crate::plugins::{InstallError, Keys, PluginManager, Usage};
+use crate::plugins::{InstallError, Keys, PluginManager, ReplaceReport, Usage};
 use crate::registry::{self, BlockType, ConfigField, FieldError};
 use crate::retention::{self, Done, Plan, Remover};
 use crate::secrets::{Secret, SecretError, SecretStore, key_name};
@@ -406,8 +406,10 @@ impl Editor {
                 let extra = matches!(block.kind.as_str(), "process" | "ai")
                     .then(registry::retry_field)
                     .filter(|_| !ty.config.contains_key("retry"));
+                let keep_key = (block.kind == "ai").then(registry::keep_key_field);
                 let given: Vec<_> = (ty.fields().into_iter())
                     .chain(extra)
+                    .chain(keep_key)
                     .filter(|f| map.contains_key(&f.key))
                     .map(|f| ConfigField {
                         required: false,
@@ -415,6 +417,9 @@ impl Editor {
                     })
                     .collect();
                 registry::validate_config(&given, map)?;
+                if block.kind == "ai" {
+                    registry::validate_keep(map)?;
+                }
                 Edit::SetBlockConfig { id, config }
             }
             Command::Connect { from, to } => Edit::Connect {
@@ -825,6 +830,46 @@ pub fn install_plugin_as(
     result
 }
 
+fn replace_target(src: &Path) -> String {
+    crate::plugins::target_id(src).map_or_else(|| "plugin".to_owned(), |id| format!("plugin/{id}"))
+}
+
+/// Records a failed `replace_plugin` preview attempt so `actions user` follows spec item 37.
+pub fn record_replace_error(ctx: &Context, by: Actor, src: &Path, err: &InstallError) {
+    let target = replace_target(src);
+    let res: Result<(), &InstallError> = Err(err);
+    note_by(ctx, by, ("replace_plugin", &target, "cài đè plugin"), &res);
+}
+
+/// Replaces (or installs if absent) the plugin at `src` (G9); logged as `replace_plugin`.
+pub fn replace_plugin_as(
+    ctx: &Context,
+    by: Actor,
+    manager: &PluginManager,
+    remover: &dyn Remover,
+    keys: &dyn Keys,
+    src: &Path,
+) -> Result<ReplaceReport, InstallError> {
+    let zip = src
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    let result = if zip {
+        manager.replace_zip(src, remover, keys)
+    } else {
+        manager.replace_dir(src, remover, keys)
+    };
+    let target = result
+        .as_ref()
+        .map_or_else(|_| replace_target(src), |r| format!("plugin/{}", r.info.id));
+    note_by(
+        ctx,
+        by,
+        ("replace_plugin", &target, "cài đè plugin"),
+        &result,
+    );
+    result
+}
+
 /// Removes plugin `id` into `remover` and deletes its keys; logged as `remove_plugin`.
 pub fn remove_plugin_as(
     ctx: &Context,
@@ -893,4 +938,25 @@ pub fn set_plugin_setting_as(
         &result,
     );
     result
+}
+
+/// The kept conversations of the workflow in `wf_dir` (G12 item 46, 48): what the Inspector and
+/// `ahw conversations <workflow> list` show. These two functions are the common layer for
+/// seeing and deleting them, like `add_model` for models.
+pub fn list_conversations(wf_dir: &Path, now_ms: u64) -> Vec<crate::ai::keep::Info> {
+    crate::ai::keep::list(wf_dir, now_ms)
+}
+
+/// Deletes the conversation of (`module`, `key`), or every one of the module when `key` is
+/// `None`; a warm-keeping stops with `deleted`. How many files went.
+pub fn delete_conversation(
+    wf_dir: &Path,
+    module: &str,
+    key: Option<&str>,
+    now_ms: u64,
+) -> std::io::Result<usize> {
+    match key {
+        Some(k) => crate::ai::keep::delete(wf_dir, module, k, now_ms).map(usize::from),
+        None => crate::ai::keep::delete_all(wf_dir, module, now_ms),
+    }
 }

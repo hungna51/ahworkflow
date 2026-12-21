@@ -542,8 +542,13 @@ mod tests {
     #[test]
     fn a26_03_the_model_and_api_page_is_named_and_in_order() {
         let mut m = ahw_core::ai::models::blank();
-        (m.id, m.name) = ("m1".into(), "Model Một".into());
+        (m.id, m.name, m.endpoint) = (
+            "m1".into(),
+            "Model Một".into(),
+            "https://api.openai.com/v1".into(),
+        );
         let view = crate::models_page::ModelsView {
+            saved_models: vec![m.clone()],
             models: vec![m],
             editing: Some("m1".into()),
             ..Default::default()
@@ -557,10 +562,16 @@ mod tests {
             &[
                 "settings-nav",
                 "settings-close",
-                "model-new",
+                "provider-select",
+                "provider-key-input",
+                "fetch-models",
                 "model-test",
                 "model-edit",
                 "model-remove",
+                "model-new",
+                "advanced-toggle",
+                "models-cancel",
+                "models-apply",
             ],
         );
     }
@@ -769,7 +780,11 @@ mod tests {
         use ahw_core::command::{KeySource, KeyStatus};
 
         let mut m = ahw_core::ai::models::blank();
-        (m.id, m.name) = ("m1".into(), "Model Một".into());
+        (m.id, m.name, m.endpoint) = (
+            "m1".into(),
+            "Model Một".into(),
+            "https://api.openai.com/v1".into(),
+        );
         let view = crate::models_page::ModelsView {
             keys: vec![(
                 "m1".into(),
@@ -784,9 +799,9 @@ mod tests {
                 affected: vec![],
                 has_key: true,
             }),
-            key_box: Some("m1".into()),
             ask_reveal: Some("m1".into()),
             ask_delete_key: Some("m1".into()),
+            saved_models: vec![m.clone()],
             models: vec![m],
             ..Default::default()
         };
@@ -796,27 +811,30 @@ mod tests {
             &[
                 "settings-nav",
                 "settings-close",
-                "model-new",
+                "provider-select",
+                "key-help",
+                "provider-key-input",
+                "key-reveal",
+                "key-delete",
+                "key-reveal-ok",
+                "key-reveal-cancel",
+                "key-delete-ok",
+                "key-delete-cancel",
+                "fetch-models",
                 "model-confirm-ok",
                 "model-confirm-cancel",
                 "model-test",
                 "model-edit",
                 "model-remove",
-                "key-set",
-                "key-reveal",
-                "key-delete",
-                "key-input",
-                "key-save",
-                "key-cancel",
-                "key-reveal-ok",
-                "key-reveal-cancel",
-                "key-delete-ok",
-                "key-delete-cancel",
+                "model-new",
+                "advanced-toggle",
+                "models-cancel",
+                "models-apply",
             ],
         );
         assert_dialogs_named(&h);
         // The box a key is typed in always covers the text, and the browser keeps it to itself.
-        let (at, tag) = element(&h, "key-input");
+        let (at, tag) = element(&h, "provider-key-input");
         assert_eq!(tag, "input");
         let open = h[..at].rfind('<').unwrap();
         let input = &h[open..tag_end(&h, open)];
@@ -991,6 +1009,38 @@ mod tests {
                 "plugin-install",
                 "plugin-remove-cancel",
                 "plugin-remove-ok",
+            ],
+        );
+    }
+
+    #[test]
+    fn pl28_35_replace_card_is_named_and_keyboard_reachable() {
+        use crate::plugins_page::Step;
+        let (_data, m) = plugin_p();
+        let rows = plugin_rows();
+        let info = m.info("p").unwrap();
+        let preview = ahw_core::plugins::ReplacePreview {
+            info,
+            already_installed: true,
+            old_version: Some("1.0.0".into()),
+            removed_blocks: vec!["kp_old".into()],
+            removed_tools: vec!["t_old".into()],
+            removed_usage: Default::default(),
+            settings: Default::default(),
+        };
+        let step = Step::Replace {
+            from: "p".into(),
+            preview,
+        };
+        let h = render(PluginsFrame, PluginsFrameProps { rows, step });
+        assert_keyboard_reachable(
+            &h,
+            &[
+                "plugin-switch",
+                "plugin-path",
+                "plugin-install",
+                "plugin-replace-cancel",
+                "plugin-replace-ok",
             ],
         );
     }
@@ -1323,4 +1373,334 @@ fn ad37_the_controls_of_many_chats_are_named_ordered_and_say_their_state_in_word
         })
         .collect();
     assert!(at.windows(2).all(|w| w[0] < w[1]), "{order:?} {at:?}");
+}
+
+/// G7 L5, LN-38: the new controls have a name and are reached by keyboard. The limit box of
+/// a source block (LN-33) and the resume button of a block paused by a dead listener (LN-35)
+/// are checked with `assert_controls_named` in their own tests.
+#[cfg(test)]
+mod g7_tests {
+    use super::*;
+    use dioxus::prelude::*;
+
+    #[test]
+    fn ln_38_the_ceiling_box_of_a_plugin_page_is_named_and_in_tab_order() {
+        #[allow(non_snake_case)]
+        fn Frame() -> Element {
+            rsx! {
+                crate::plugins_page::PluginListenView { running: vec!["don-hang".to_owned()], ceiling: 3usize, on_ceiling: |_| {} }
+            }
+        }
+        let mut dom = VirtualDom::new(Frame);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert_controls_named(&h);
+        let at = h
+            .find("data-role=\"plugin-ceiling\"")
+            .expect("the ceiling box");
+        let tag =
+            &h[h[..at].rfind("<input").unwrap()..tag_end(&h, h[..at].rfind("<input").unwrap())];
+        assert_eq!(
+            attr(tag, "tabindex"),
+            None,
+            "an input is in tab order by itself"
+        );
+        assert_eq!(attr(tag, "disabled"), None);
+        // Named by the label around it.
+        let label = &h[h[..at].rfind("<label").unwrap()..at];
+        assert!(label.contains("Số job chạy cùng lúc tối đa"), "{label}");
+    }
+}
+
+/// G8 B3, TB-30 (docs/specs/G8-tab-plugin-nhap-va-hien-thi/tests.md).
+#[cfg(test)]
+mod g8_tests {
+    use super::unnamed_controls;
+    use crate::plugin_tab::{State, TabArea};
+    use crate::strings::t;
+    use ahw_core::plugin_tab::{Action, Choice, InputDecl, InputKind, More, TabBody, TabView};
+    use dioxus::prelude::*;
+
+    #[allow(non_snake_case)]
+    fn Frame() -> Element {
+        let decl = |name: &str, kind: InputKind| InputDecl {
+            name: name.into(),
+            label: format!("Ô {name}"),
+            kind,
+            default: String::new(),
+            required: false,
+        };
+        let one = Choice {
+            value: "a".into(),
+            label: "A".into(),
+        };
+        let view = TabView {
+            body: TabBody::Text("x".into()),
+            actions: vec![Action {
+                label: "Gửi".into(),
+                command: vec!["p".into()],
+            }],
+            truncated: false,
+        };
+        let more = More {
+            inputs: vec![vec![
+                decl("chu", InputKind::Text),
+                decl("dai", InputKind::Multiline),
+                decl("chon", InputKind::Choice(vec![one])),
+                decl("ngay", InputKind::Date),
+                decl("tep", InputKind::File),
+            ]],
+            timeouts: vec![None],
+            ..More::default()
+        };
+        rsx! {
+            TabArea {
+                title: "Tab P",
+                state: State::Ready(view),
+                more,
+                on_retry: |()| {},
+                on_action: |_| {},
+                on_run: |_| {},
+            }
+        }
+    }
+
+    #[test]
+    fn tb_30_inputs_are_named_and_tab_walks_the_inputs_then_the_button() {
+        let mut dom = VirtualDom::new(Frame);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert_eq!(unnamed_controls(&h), Vec::<String>::new(), "{h}");
+        assert!(
+            !h.contains("tabindex=\"1") && !h.contains("tabindex=\"-1"),
+            "{h}"
+        );
+        let at = |what: &str| h.find(what).unwrap_or_else(|| panic!("no {what} in {h}"));
+        let order = [
+            at("name=\"chu\""),
+            at("name=\"dai\""),
+            at("name=\"chon\""),
+            at("name=\"ngay\""),
+            at("data-role=\"plugin-tab-pick\""),
+            at("type=\"submit\""),
+        ];
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+        // The pick button says which input it is for.
+        let pick = &h[h[..order[4]].rfind('<').unwrap()..];
+        assert!(pick[..pick.find('>').unwrap()].contains("Ô tep"), "{pick}");
+        for key in [
+            "plugintab.running",
+            "plugintab.none",
+            "plugintab.nochoice",
+            "plugintab.pick",
+            "plugintab.clear",
+            "plugintab.nofile",
+            "plugintab.err.required",
+            "plugintab.err.date",
+            "plugintab.err.choice",
+        ] {
+            assert!(!t(key).is_empty() && t(key) != key, "{key}");
+            assert!(!t(key).to_lowercase().contains("khối"), "{key}");
+        }
+    }
+
+    /// TB-40: a `sections` screen with the four kinds, a row to press, an attached file and inputs.
+    #[allow(non_snake_case)]
+    fn Sections() -> Element {
+        use ahw_core::plugin_tab::{Attachment, ListItem, Message, Section};
+        let section = |title: &str, body: TabBody, more: More| Section {
+            title: title.into(),
+            body,
+            actions: vec![],
+            more,
+        };
+        let table = TabBody::Table {
+            columns: vec!["Mã".into()],
+            rows: vec![vec!["AB-7".into()], vec![String::new()]],
+        };
+        let rows = More {
+            row_ids: vec!["7".into(), "8".into()],
+            row_action: Some(vec!["p".into()]),
+            ..More::default()
+        };
+        let thread = TabBody::Thread(vec![Message {
+            text: "đã nhận".into(),
+            files: vec![Attachment {
+                name: "bv.dxf".into(),
+                path: Some("C:/don/bv.dxf".into()),
+            }],
+            ..Message::default()
+        }]);
+        let mut talk = section("Trao đổi", thread, More::default());
+        talk.actions = vec![Action {
+            label: "Gửi".into(),
+            command: vec!["p".into()],
+        }];
+        talk.more.inputs = vec![vec![InputDecl {
+            name: "noi_dung".into(),
+            label: "Nội dung".into(),
+            kind: InputKind::Multiline,
+            default: String::new(),
+            required: true,
+        }]];
+        talk.more.timeouts = vec![None];
+        let item = ListItem {
+            title: "một".into(),
+            subtitle: String::new(),
+        };
+        let view = TabView {
+            body: TabBody::Sections(vec![
+                section("Đơn", table, rows),
+                section("Việc", TabBody::List(vec![item]), More::default()),
+                section("Ghi chú", TabBody::Text("x".into()), More::default()),
+                talk,
+            ]),
+            actions: vec![],
+            truncated: false,
+        };
+        rsx! {
+            TabArea {
+                title: "Tab P",
+                state: State::Ready(view),
+                on_retry: |()| {},
+                on_action: |_| {},
+                on_run: |_| {},
+                on_open: |_| {},
+            }
+        }
+    }
+
+    #[test]
+    fn tb_40_every_control_of_a_sections_screen_is_named_and_in_reading_order() {
+        let mut dom = VirtualDom::new(Sections);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert_eq!(unnamed_controls(&h), Vec::<String>::new(), "{h}");
+        assert!(
+            !h.contains("tabindex=\"1") && !h.contains("tabindex=\"-1"),
+            "{h}"
+        );
+        let at = |what: &str| h.find(what).unwrap_or_else(|| panic!("no {what} in {h}"));
+        let order = [
+            at("data-row=\"7\""),
+            at("data-row=\"8\""),
+            at("data-role=\"plugin-tab-file-open\""),
+            at("name=\"noi_dung\""),
+            at("type=\"submit\""),
+        ];
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+        // A row whose first cell is empty still has a button with a name.
+        let second = &h[order[1]..];
+        assert!(
+            second[..second.find("</button>").unwrap()].ends_with(">8"),
+            "{h}"
+        );
+    }
+
+    /// KH-87: the controls G12 added have names and are reached in the order they are shown.
+    #[test]
+    fn kh87_the_keep_controls_are_named_and_in_tab_order() {
+        use crate::a11y::assert_controls_named;
+        use crate::keep_panel::{ConfirmBox, EndForm, KeepPanel};
+        use ahw_core::model::{Block, Position};
+        use serde_json::json;
+        use std::path::PathBuf;
+
+        let block = |kind: &str, config: serde_json::Value| Block {
+            id: "b1".into(),
+            kind: kind.into(),
+            title: String::new(),
+            description: String::new(),
+            position: Position { x: 0.0, y: 0.0 },
+            inputs: vec![],
+            outputs: vec![],
+            config,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let doc = json!({ "schema_version": 1, "blocks": [
+            { "id": "b1", "kind": "ai", "config": {} }], "wires": [] });
+        std::fs::write(dir.path().join("workflow.json"), doc.to_string()).unwrap();
+        let conv = json!({ "key": "D-1", "model": "m1", "tools_hash": "", "keep_hours": 8,
+                           "updated_ms": 1, "last_job": "J", "turns": [] });
+        let path = ahw_core::ai::keep::conversation_path(dir.path(), "b1", "D-1");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, conv.to_string()).unwrap();
+
+        #[component]
+        fn All(dir: PathBuf, ai: Block, end: Block) -> Element {
+            rsx! {
+                KeepPanel { dir: dir.clone(), block: ai, now: 2_u64 }
+                ConfirmBox { question: "Xóa mọi hội thoại module này đang giữ?", on_yes: |_| {}, on_no: |_| {} }
+                EndForm { dir, block: end, on_config: |_| {} }
+                crate::settings::KeepwarmMaxField { settings: ahw_core::settings::Settings::default(), on_change: |_| {} }
+                crate::models_page::CacheCell { label: "Giá đọc đệm", role: "model-price-cache-read", value: "0.3", on_change: |_| {} }
+                crate::models_page::CacheCell { label: "Giá ghi đệm 5 phút", role: "model-price-cache-write-5m", value: "", on_change: |_| {} }
+                crate::models_page::CacheCell { label: "Giá ghi đệm 1 giờ", role: "model-price-cache-write-1h", value: "", on_change: |_| {} }
+            }
+        }
+        let props = AllProps {
+            dir: dir.path().to_owned(),
+            ai: block("ai", json!({})),
+            end: block("end_conversation", json!({ "target": "b1", "key": "k" })),
+        };
+        let mut dom = VirtualDom::new_with_props(All, props);
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
+        assert_controls_named(&html);
+        assert!(
+            !html.contains(r#"tabindex="-1""#),
+            "a control left out of the Tab order"
+        );
+        assert!(
+            !html.contains(r#"tabindex="1""#) && !html.contains(r#"tabindex="2""#),
+            "Tab order is the page order"
+        );
+        // The order of the controls is the order they are drawn: delete, delete all, confirm...
+        let at = |role: &str| {
+            html.find(&format!(r#"data-role="{role}""#))
+                .unwrap_or_else(|| panic!("{role}"))
+        };
+        assert!(at("keep-delete") < at("keep-delete-all"));
+        assert!(at("keep-delete-all") < at("keep-confirm-yes"));
+        assert!(at("keep-confirm-yes") < at("keep-confirm-no"));
+        assert!(at("keep-confirm-no") < at("end-target"));
+        assert!(at("end-target") < at("end-key"));
+    }
+
+    /// KH-88: the words say "module", and what G12 drew uses the colours of the theme and no
+    /// fixed width.
+    #[test]
+    fn kh88_new_words_say_module_and_the_new_classes_follow_the_theme() {
+        for (key, text) in crate::strings::STRINGS {
+            let mine = [
+                "keep.",
+                "cost.col_cache",
+                "cost.keepwarm",
+                "models.price_cache",
+                "models.cache_ttl",
+                "settings.keepwarm",
+                "kind.end_conversation",
+            ];
+            if mine.iter().any(|m| key.starts_with(m)) {
+                assert!(!text.to_lowercase().contains("khối"), "{key}");
+            }
+        }
+        let source = include_str!("keep_panel.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        assert!(!production.contains("style:"), "no inline style");
+        let hex = production.split('#').skip(1).any(|rest| {
+            let digits: String = rest.chars().take_while(char::is_ascii_hexdigit).collect();
+            matches!(digits.len(), 3 | 6 | 8) && !rest.starts_with("[")
+        });
+        assert!(!hex, "a colour that is not a variable of the theme");
+        for token in production.split(|c: char| c == '"' || c.is_whitespace()) {
+            if let Some(px) = token
+                .strip_prefix("w-[")
+                .or_else(|| token.strip_prefix("min-w-["))
+            {
+                let n: String = px.chars().take_while(char::is_ascii_digit).collect();
+                assert!(n.parse::<u32>().unwrap_or(0) <= 375, "{token}");
+            }
+        }
+    }
 }

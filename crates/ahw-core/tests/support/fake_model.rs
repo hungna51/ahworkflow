@@ -61,6 +61,14 @@ pub struct Step {
     pub tokens_in: u64,
     #[serde(default)]
     pub tokens_out: u64,
+    /// Cache numbers reported in `usage` (G12); zero reports nothing.
+    #[serde(default)]
+    pub cache_read: u64,
+    #[serde(default)]
+    pub cache_write: u64,
+    /// The part of `cache_write` written for one hour (`anthropic` only).
+    #[serde(default)]
+    pub cache_write_1h: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -296,7 +304,25 @@ fn respond(req: &Recorded, step: &Step, n: usize) -> (u16, Vec<(String, String)>
             "usage": { "input_tokens": step.tokens_in, "output_tokens": step.tokens_out }
         })
     };
+    let mut body = body;
+    add_cache_usage(&mut body["usage"], openai, step);
     (200, vec![], body.to_string())
+}
+
+/// The cache numbers of `step` in `usage`, named as each provider names them; nothing when all
+/// are zero, so a step that does not set them answers as it always did.
+fn add_cache_usage(usage: &mut Value, openai: bool, step: &Step) {
+    if step.cache_read + step.cache_write + step.cache_write_1h == 0 {
+        return;
+    }
+    if openai {
+        usage["prompt_tokens_details"] =
+            json!({ "cached_tokens": step.cache_read, "cache_write_tokens": step.cache_write });
+    } else {
+        usage["cache_read_input_tokens"] = json!(step.cache_read);
+        usage["cache_creation_input_tokens"] = json!(step.cache_write);
+        usage["cache_creation"] = json!({ "ephemeral_1h_input_tokens": step.cache_write_1h });
+    }
 }
 
 fn reason(status: u16) -> &'static str {

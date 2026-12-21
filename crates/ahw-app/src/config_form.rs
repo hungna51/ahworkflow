@@ -175,6 +175,9 @@ pub fn ConfigForm(
         .iter()
         .any(|m| m.id == chosen && m.kind == ModelKind::Cli);
     let options: Vec<(String, String)> = models.into_iter().map(|m| (m.id, m.name)).collect();
+    // With "Giữ hội thoại" off the other cells of it have nothing to do (G12 item 1).
+    let keep_off = fields.iter().any(|f| f.key == "keep")
+        && !config.get("keep").and_then(Value::as_bool).unwrap_or(false);
     rsx! {
         div { class: "flex flex-col gap-3", "data-role": "config-form",
             h3 { class: "text-xs font-semibold text-[var(--text-muted)]", {t("config.title")} }
@@ -194,7 +197,8 @@ pub fn ConfigForm(
                     FieldRow {
                         key: "{block_id}/{f.key}",
                         block_id: block_id.clone(),
-                        off: cli && matches!(f.key.as_str(), "skills" | "tools" | "allow_irreversible"),
+                        off: (cli && matches!(f.key.as_str(), "skills" | "tools" | "allow_irreversible"))
+                            || (keep_off && matches!(f.key.as_str(), "keep_key" | "keep_hours" | "keepwarm" | "keepwarm_cap_usd" | "keepwarm_breakeven")),
                         models: options.clone(),
                         field: f,
                         value,
@@ -305,6 +309,7 @@ fn FieldRow(
                         input {
                             r#type: "checkbox",
                             role: "switch",
+                            disabled: off,
                             id: "{id}",
                             "data-role": "config-input",
                             checked: value.as_bool().unwrap_or(false),
@@ -355,6 +360,8 @@ fn FieldRow(
                                 class: input,
                                 r#type: if other == FieldKind::Number { "number" } else { "text" },
                                 step: "any",
+                                min: if field.key == "keep_hours" { Some("1") } else { None },
+                                max: if field.key == "keep_hours" { Some("72") } else { None },
                                 id: "{id}",
                                 disabled: off,
                                 "data-role": "config-input",
@@ -641,5 +648,131 @@ mod tests {
         let kind = |k: &str| fields.iter().find(|f| f.key == k).unwrap().kind.clone();
         assert_eq!(kind("retries"), FieldKind::Number);
         assert_eq!(kind("loud"), FieldKind::Bool);
+    }
+}
+
+/// G7 L5, LN-33 (docs/specs/G7-tien-trinh-nghe-cua-plugin/tests.md).
+#[cfg(test)]
+mod g7_tests {
+    use super::*;
+    use ahw_core::command::{Command, Editor};
+    use ahw_core::model::Position;
+    use ahw_core::registry;
+    use ahw_core::types::PortTypes;
+    use serde_json::json;
+
+    const G7_PLUGIN: &str = r#"
+    [listen]
+    command = ["nghe.exe", "listen"]
+    
+    [[block]]
+    kind = "ln-nguon"
+    source = true
+    outputs = [{ name = "don", type = "json" }]
+    config = { nguon = "N1", so = 5, bat = true }
+    
+    [[block]]
+    kind = "ln-cho"
+    wait = true
+    inputs = [{ name = "in", type = "json" }]
+    outputs = [{ name = "out", type = "json" }]
+    
+    [[block]]
+    kind = "ln-thuong"
+    command = ["x"]
+    inputs = [{ name = "in", type = "json" }]
+    "#;
+
+    /// The listening test plugin, loaded into `ctx` from a temp folder.
+    fn plugin(ctx: &Context) -> (tempfile::TempDir, Vec<ahw_core::context::Registration>) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("p");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("plugin.toml"), G7_PLUGIN).unwrap();
+        let regs = ahw_core::plugin::load_info(ctx, &dir).unwrap().regs;
+        (tmp, regs)
+    }
+
+    #[component]
+    fn Page(fields: Vec<ConfigField>, config: Value) -> Element {
+        rsx! { ConfigForm { block_id: "n1", fields, config, on_config: |_| {} } }
+    }
+
+    fn row(html: &str, key: &str) -> String {
+        let at = html
+            .find(&format!("data-key=\"{key}\""))
+            .unwrap_or_else(|| panic!("no row {key}"));
+        let rest = &html[at..];
+        let end = rest[1..]
+            .find("data-role=\"config-field\"")
+            .map_or(rest.len(), |n| n + 1);
+        rest[..end].to_owned()
+    }
+
+    #[test]
+    fn ln_33_a_source_block_has_the_limit_box_and_a_box_per_declared_key() {
+        let ctx = Context::new();
+        let (_tmp, _regs) = plugin(&ctx);
+        let ty = registry::get(&ctx, "ln-nguon").unwrap();
+        let fields = form_fields(Some(&ty), &json!({}));
+        let kind_of = |key: &str| fields.iter().find(|f| f.key == key).map(|f| f.kind.clone());
+        let limit = fields.iter().find(|f| f.key == "max_in_flight").unwrap();
+        assert_eq!(limit.label, "Số job chạy cùng lúc tối đa");
+        assert_eq!(limit.kind, FieldKind::Number);
+        assert_eq!(kind_of("nguon"), Some(FieldKind::Text));
+        assert_eq!(kind_of("so"), Some(FieldKind::Number));
+        assert_eq!(kind_of("bat"), Some(FieldKind::Bool));
+        assert_eq!(kind_of("command"), None, "a source block runs no command");
+
+        let config = json!({ "max_in_flight": 1, "nguon": "N1", "so": 5, "bat": true });
+        let mut dom = VirtualDom::new_with_props(Page, PageProps { fields, config });
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        let limit = row(&h, "max_in_flight");
+        assert!(
+            limit.contains("Số job chạy cùng lúc tối đa") && limit.contains("type=\"number\""),
+            "{limit}"
+        );
+        assert!(row(&h, "nguon").contains("type=\"text\""));
+        assert!(row(&h, "so").contains("type=\"number\""));
+        assert!(row(&h, "bat").contains("type=\"checkbox\""));
+        crate::a11y::assert_controls_named(&h);
+    }
+
+    #[test]
+    fn ln_33_changing_one_box_writes_that_key_and_is_one_undo_step() {
+        let ctx = Context::new();
+        let (_plugin, _regs) = plugin(&ctx);
+        let tmp = tempfile::tempdir().unwrap();
+        let flow = json!({ "schema_version": 1, "blocks": [], "wires": [] });
+        std::fs::write(tmp.path().join("workflow.json"), flow.to_string()).unwrap();
+        let mut ed = Editor::open(tmp.path(), ctx.clone(), PortTypes::default()).unwrap();
+        let position = Position { x: 0.0, y: 0.0 };
+        ed.apply(Command::AddBlock {
+            kind: "ln-nguon".to_owned(),
+            position,
+        })
+        .unwrap();
+        let id = ed.workflow().blocks[0].id.clone();
+
+        let ty = registry::get(&ctx, "ln-nguon").unwrap();
+        let fields = form_fields(Some(&ty), &ed.workflow().blocks[0].config);
+        let so = fields.iter().find(|f| f.key == "so").unwrap();
+        let value = parse_text(so, "9", false).unwrap();
+        let whole = with_key(&ed.workflow().blocks[0].config, "so", value);
+        ed.apply(Command::SetBlockConfig { id, config: whole })
+            .unwrap();
+        let config = &ed.workflow().blocks[0].config;
+        assert_eq!(
+            (&config["so"], &config["nguon"], &config["max_in_flight"]),
+            (&json!(9), &json!("N1"), &json!(1))
+        );
+        assert!(ed.undo().unwrap());
+        assert_eq!(ed.workflow().blocks[0].config["so"], json!(5));
+        assert_eq!(
+            ed.workflow().blocks.len(),
+            1,
+            "one step: the block itself stays"
+        );
     }
 }

@@ -133,3 +133,36 @@ for args, code in ((['pr', 'checks', '268'], 1), (['issue', 'view', '1', '--json
     assert os.path.exists(m.halt_path()), f'exit {code} on {args[:2]} must write the halt file'
 print('ok: pr checks exit 8 (pending) succeeds; other failures still halt')
 PYEOF
+
+# Regression: `gh pr checks` exits 1 with "no [required ]checks reported" on stderr when a PR has no CI checks.
+# That means "no CI", not a failure or outage: the read succeeds without halting (returning [] for --json).
+# Exit 1 with any other message on `pr checks`, or "no checks reported" on another command, still halts.
+SB_GITHUB_HALT_FILE="$T/no-checks-halt.json" "$PY" - "$HERE" <<'PYEOF'
+import importlib.util, os, subprocess, sys
+spec = importlib.util.spec_from_file_location('ghr', sys.argv[1] + '/super-board-github-read.py')
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+os.environ['SB_GITHUB_RETRY_DELAY'] = '0'
+MSG = "no checks reported on the 'chore/issue-485' branch\n"
+m.subprocess.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout='', stderr=MSG)
+out, val = m.read(['pr', 'checks', '486'], 'json')
+assert out == MSG and val is None, f'unexpected no-checks output: {out!r}, {val!r}'
+assert not os.path.exists(m.halt_path()), 'no-checks on pr checks wrote the halt file'
+out, val = m.read(['pr', 'checks', '486', '--json', 'name,state'], 'json')
+assert out == '[]\n' and val == [], f'unexpected --json no-checks output: {out!r}, {val!r}'
+assert not os.path.exists(m.halt_path()), 'no-checks --json on pr checks wrote the halt file'
+REQ_MSG = "no required checks reported on the 'chore/issue-485' branch\n"
+m.subprocess.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout='', stderr=REQ_MSG)
+out, _ = m.read(['pr', 'checks', '486', '--required'], 'json')
+assert out == REQ_MSG, f'unexpected no-required-checks output: {out!r}'
+assert not os.path.exists(m.halt_path()), 'no-required-checks on pr checks wrote the halt file'
+for args, stderr in ((['pr', 'checks', '486'], 'check failed'), (['issue', 'view', '1', '--json', 'number'], MSG)):
+    m.subprocess.run = lambda cmd, err=stderr, **kw: subprocess.CompletedProcess(cmd, 1, stdout='', stderr=err)
+    if os.path.exists(m.halt_path()): os.remove(m.halt_path())
+    try:
+        m.read(args, 'json')
+        raise SystemExit(f'FAIL: exit 1 ({stderr!r}) on {args[:2]} should still halt')
+    except m.ReadHalted:
+        pass
+    assert os.path.exists(m.halt_path()), f'exit 1 ({stderr!r}) on {args[:2]} must write the halt file'
+print('ok: pr checks with no checks reported succeeds; other failures still halt')
+PYEOF

@@ -108,6 +108,36 @@ pub fn register_approval(ctx: &Context) -> Result<Registration, DuplicateKind> {
     )
 }
 
+/// Registers the `run_workflow` block type (G11): a job at it makes a job at a module of another
+/// workflow and goes on. Apart from `register_builtins` for the same reason as `approval`.
+pub fn register_run_workflow(ctx: &Context) -> Result<Registration, DuplicateKind> {
+    let weak = ctx.downgrade();
+    register(
+        ctx,
+        BlockType {
+            kind: "run_workflow".to_owned(),
+            inputs: vec![Port::new("data", "json"), Port::new("files", "file")],
+            outputs: vec![Port::new("out", "json")],
+            config: json!({
+                "workflow": "",
+                "block": "",
+                "data_port": "",
+                "files_port": "",
+                "max_depth": crate::engine::calling::MAX_DEPTH,
+            })
+            .as_object()
+            .cloned()
+            .unwrap_or_default(),
+            run: Arc::new(move |input| {
+                let ctx = weak
+                    .upgrade()
+                    .ok_or_else(|| "the host is gone".to_owned())?;
+                crate::engine::calling::run(&ctx, input)
+            }),
+        },
+    )
+}
+
 /// Registers the `ai` block type (G4 T8): one `in`, one `out`, run by the agent loop of `ai`.
 pub fn register_ai(ctx: &Context) -> Result<Registration, DuplicateKind> {
     register(
@@ -125,11 +155,35 @@ pub fn register_ai(ctx: &Context) -> Result<Registration, DuplicateKind> {
                 "max_steps": 20,
                 "timeout_s": 600,
                 "retry": 0,
+                "keep": false,
+                "keep_hours": 8,
+                "keepwarm": false,
+                "keepwarm_cap_usd": 0.5,
+                "keepwarm_breakeven": true,
             })
             .as_object()
             .cloned()
             .unwrap_or_default(),
             run: crate::ai::runner(ctx),
+        },
+    )
+}
+
+/// Registers the `end_conversation` block type (G12 item 52): one `in`, one `out`, config `target`
+/// (an `ai` block of the workflow) and `key`. Kept apart from `register_builtins`, which the
+/// locked tests count; it goes where `register_ai` goes.
+pub fn register_end_conversation(ctx: &Context) -> Result<Registration, DuplicateKind> {
+    register(
+        ctx,
+        BlockType {
+            kind: "end_conversation".to_owned(),
+            inputs: vec![Port::new("in", "json")],
+            outputs: vec![Port::new("out", "json")],
+            config: json!({ "target": null, "key": null })
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+            run: crate::ai::end::runner(ctx),
         },
     )
 }
@@ -452,6 +506,25 @@ impl BlockType {
 // shortcut: described by key, so every type (plugins too) shares one meaning
 // per key; store fields per type once a plugin declares its own.
 fn describe<'a>(block: &str, key: &'a str, default: &Value) -> (&'a str, &'a str, FieldKind) {
+    if block == "end_conversation" {
+        match key {
+            "target" => {
+                return (
+                    "Module AI đích",
+                    "Module ai của workflow này có hội thoại cần kết thúc",
+                    FieldKind::Text,
+                );
+            }
+            "key" => {
+                return (
+                    "Khóa hội thoại",
+                    "Khóa của hội thoại cần kết thúc; dùng được {{in.tên-cổng}}",
+                    FieldKind::Text,
+                );
+            }
+            _ => {}
+        }
+    }
     if block == "ai" {
         // Keys the `ai` block means differently from the others, or only it has.
         match key {
@@ -489,6 +562,48 @@ fn describe<'a>(block: &str, key: &'a str, default: &Value) -> (&'a str, &'a str
                     "Số bước tối đa",
                     "Quá số bước này khối báo lỗi",
                     FieldKind::Number,
+                );
+            }
+            "keep" => {
+                return (
+                    "Giữ hội thoại",
+                    "Job có cùng khóa nối tiếp hội thoại của nhau; tắt thì mỗi job bắt đầu từ đầu",
+                    FieldKind::Bool,
+                );
+            }
+            "keep_key" => {
+                return (
+                    "Khóa hội thoại",
+                    "Job có cùng khóa nối tiếp hội thoại của nhau. Để trống thì mỗi job bắt đầu từ đầu.",
+                    FieldKind::Text,
+                );
+            }
+            "keep_hours" => {
+                return (
+                    "Giữ trong (giờ)",
+                    "Số nguyên từ 1 đến 72; tính từ lượt gần nhất",
+                    FieldKind::Number,
+                );
+            }
+            "keepwarm" => {
+                return (
+                    "Giữ ấm",
+                    "Gửi ping định kỳ để bộ nhớ đệm không nguội trong lúc chờ; chỉ có tác dụng khi Giữ hội thoại bật",
+                    FieldKind::Bool,
+                );
+            }
+            "keepwarm_cap_usd" => {
+                return (
+                    "Trần chi phí ping (USD)",
+                    "Một lần giữ ấm dừng khi tiền ping sắp vượt mức này; 0 là không ping",
+                    FieldKind::Number,
+                );
+            }
+            "keepwarm_breakeven" => {
+                return (
+                    "Dừng khi giữ ấm không còn rẻ hơn ghi lại",
+                    "Bật thì lần giữ ấm dừng khi tiền ping sắp vượt giá một lần ghi lại bộ nhớ đệm nguội",
+                    FieldKind::Bool,
                 );
             }
             _ => {}
@@ -536,6 +651,11 @@ fn describe<'a>(block: &str, key: &'a str, default: &Value) -> (&'a str, &'a str
             "Thử chạy lại khối chừng này lần nếu gặp lỗi",
             FieldKind::Number,
         ),
+        "max_in_flight" => (
+            "Số job chạy cùng lúc tối đa",
+            "Job tạo tại module này chờ trong hàng đợi khi đã có chừng này job đang chạy",
+            FieldKind::Number,
+        ),
         "expr" => (
             "Biểu thức điều kiện",
             "Biểu thức CEL trên `data` và `files`; đúng thì ra cổng true",
@@ -574,6 +694,34 @@ pub fn retry_field() -> ConfigField {
         kind,
         default: json!(0),
         required: false,
+    }
+}
+
+/// The `keep_key` cell of an `ai` block (G12 item 2). It is kept out of `BlockType::config`
+/// because the engine refuses a config value that is empty, and an empty key is allowed.
+pub fn keep_key_field() -> ConfigField {
+    let (label, help, kind) = describe("ai", "keep_key", &Value::Null);
+    ConfigField {
+        key: "keep_key".to_owned(),
+        label: label.to_owned(),
+        help: help.to_owned(),
+        kind,
+        default: json!(""),
+        required: false,
+    }
+}
+
+/// `keep_hours` of an `ai` block is a whole number from 1 to 72 (G12 item 4).
+pub fn validate_keep(config: &Map<String, Value>) -> Result<(), FieldError> {
+    let Some(hours) = config.get("keep_hours").filter(|v| !v.is_null()) else {
+        return Ok(());
+    };
+    match hours.as_u64() {
+        Some(1..=72) => Ok(()),
+        _ => Err(FieldError {
+            key: "keep_hours".to_owned(),
+            reason: "must be a whole number from 1 to 72".to_owned(),
+        }),
     }
 }
 

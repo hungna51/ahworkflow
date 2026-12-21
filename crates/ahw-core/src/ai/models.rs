@@ -4,6 +4,7 @@
 //! never the key (spec 2). The file is read on each call, so a block that runs
 //! after an edit sees the edit, and written atomically like `settings.json`.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,119 @@ use crate::context::{Context, Registration};
 use crate::model::Workflow;
 use crate::registry::{ConfigField, FieldKind};
 use crate::store::write_atomic;
+
+/// Retry policy for HTTP model calls (Advanced settings).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RetryPolicy {
+    /// Default engine behavior (429 Retry-After in-call; other errors use block retry).
+    #[default]
+    Default,
+    /// Retries transient HTTP/network failures (429, 500, 502, 503, 529) inside the call.
+    Transient,
+    /// Retries any non-2xx HTTP/network failure inside the call until deadline.
+    AllErrors,
+}
+
+/// One selectable reasoning effort level and the API value sent to the provider.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReasoningLevel {
+    pub level: String,
+    pub api_value: String,
+}
+
+pub fn default_reasoning_levels() -> Vec<ReasoningLevel> {
+    ["low", "medium", "high"]
+        .into_iter()
+        .map(|s| ReasoningLevel {
+            level: s.to_owned(),
+            api_value: s.to_owned(),
+        })
+        .collect()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Extended per-model options stored in `models-options.json` next to `models.json`,
+/// keeping [`ModelDef`] backward-compatible.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelOptions {
+    #[serde(default)]
+    pub max_output_tokens: Option<u64>,
+    #[serde(default = "default_true")]
+    pub input_text: bool,
+    #[serde(default)]
+    pub input_image: bool,
+    #[serde(default)]
+    pub reasoning_enabled: bool,
+    #[serde(default = "default_reasoning_levels")]
+    pub reasoning_levels: Vec<ReasoningLevel>,
+    #[serde(default)]
+    pub reasoning_level: Option<String>,
+    #[serde(default)]
+    pub cli_pass_model: bool,
+    #[serde(default)]
+    pub retry_policy: RetryPolicy,
+    /// Cache prices, USD per million tokens (G12 item 27); empty is the input price.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_cache_read: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_cache_write_5m: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_cache_write_1h: Option<f64>,
+    /// How long the provider keeps the cache, in minutes; empty is not known (plan K12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_ttl_min: Option<u64>,
+    /// How a `cli` model goes on in a session (G12 item 40): its arguments, with `{session}` for
+    /// the id (`["--resume", "{session}", "--fork-session"]`). Empty: no way to go on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resume_args: Vec<String>,
+    /// The field of the CLI's json answer that holds the session id; empty is `session_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_field: Option<String>,
+}
+
+impl Default for ModelOptions {
+    fn default() -> Self {
+        Self {
+            max_output_tokens: None,
+            input_text: true,
+            input_image: false,
+            reasoning_enabled: false,
+            reasoning_levels: default_reasoning_levels(),
+            reasoning_level: None,
+            cli_pass_model: false,
+            retry_policy: RetryPolicy::Default,
+            price_cache_read: None,
+            price_cache_write_5m: None,
+            price_cache_write_1h: None,
+            cache_ttl_min: None,
+            resume_args: Vec::new(),
+            session_field: None,
+        }
+    }
+}
+
+/// The three cache prices of a model, filled in (G12 item 27).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CachePrices {
+    pub read: f64,
+    pub write_5m: f64,
+    pub write_1h: f64,
+}
+
+impl ModelOptions {
+    /// An empty price is `price_in`.
+    pub fn cache_prices(&self, price_in: f64) -> CachePrices {
+        CachePrices {
+            read: self.price_cache_read.unwrap_or(price_in),
+            write_5m: self.price_cache_write_5m.unwrap_or(price_in),
+            write_1h: self.price_cache_write_1h.unwrap_or(price_in),
+        }
+    }
+}
 
 /// Where a model is reached (spec Q1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,6 +303,33 @@ impl Models {
         }
         let bytes = serde_json::to_vec_pretty(list).map_err(|e| io(e.into()))?;
         write_atomic(&self.path, &bytes).map_err(io)
+    }
+
+    pub fn options_path(&self) -> PathBuf {
+        self.path.with_file_name("models-options.json")
+    }
+
+    /// Reads `models-options.json`; missing or unreadable file falls back to empty defaults.
+    pub fn load_options(&self) -> BTreeMap<String, ModelOptions> {
+        let p = self.options_path();
+        fs::read(&p)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    /// Writes `models-options.json` atomically next to `models.json`.
+    pub fn save_options(&self, map: &BTreeMap<String, ModelOptions>) -> Result<(), ModelsError> {
+        let p = self.options_path();
+        let io = |source| ModelsError::Io {
+            path: p.clone(),
+            source,
+        };
+        if let Some(dir) = p.parent() {
+            fs::create_dir_all(dir).map_err(io)?;
+        }
+        let bytes = serde_json::to_vec_pretty(map).map_err(|e| io(e.into()))?;
+        write_atomic(&p, &bytes).map_err(io)
     }
 }
 

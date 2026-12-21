@@ -45,10 +45,19 @@ impl Group {
             "manual_input" | "folder_watch" => Self::Input,
             "if" | "split" | "merge" => Self::Flow,
             "approval" => Self::Approval,
-            "ai" => Self::Ai,
-            "write_files" => Self::Output,
+            "ai" | "end_conversation" => Self::Ai,
+            "write_files" | "run_workflow" => Self::Output,
             _ => Self::Tool,
         }
+    }
+
+    /// [`Group::of`] as the app draws it: a plugin's source block makes jobs, so it sits
+    /// with the inputs (G7 item 28). Reads the app's [`Context`]; without one it is `of`.
+    pub fn shown(kind: &str) -> Self {
+        let source = try_consume_context::<Context>()
+            .and_then(|ctx| ahw_core::plugin::block_meta(&ctx, kind))
+            .is_some_and(|m| m.source);
+        if source { Self::Input } else { Self::of(kind) }
     }
 
     pub fn label(self) -> &'static str {
@@ -130,7 +139,7 @@ pub fn palette(kinds: &[String], mut dragging: Option<Dragging>) -> Element {
             "aria-label": t("palette.label"),
             "data-role": "palette",
             {GROUPS.iter().map(|&g| {
-                let items: Vec<&String> = kinds.iter().filter(|k| Group::of(k) == g).collect();
+                let items: Vec<&String> = kinds.iter().filter(|k| Group::shown(k) == g).collect();
                 if items.is_empty() {
                     return rsx! {};
                 }
@@ -272,6 +281,23 @@ mod tests {
             );
         }
         assert!(html.contains(&kind_label("manual_input")));
+    }
+
+    #[test]
+    fn rw_25_run_workflow_sits_in_the_output_group_as_goi_workflow() {
+        let ctx = Context::new();
+        let _regs = registry::register_builtins(&ctx).unwrap();
+        let _approval = registry::register_approval(&ctx).unwrap();
+        let _call = registry::register_run_workflow(&ctx).unwrap();
+        assert_eq!(Group::of("run_workflow"), Group::Output);
+        assert_eq!(kind_label("run_workflow"), "Gọi workflow");
+        let html = html(registry::kinds(&ctx));
+        let output = groups(&html)
+            .into_iter()
+            .find(|(c, _)| c == "#06b6d4")
+            .unwrap();
+        assert_eq!(output.1, ["run_workflow", "write_files"]);
+        assert!(html.contains("Gọi workflow"));
     }
 
     #[test]
@@ -604,5 +630,123 @@ mod tests {
         let zooms_after_canvas =
             dom.in_scope(ScopeId::APP, || (consume_context::<Signal<usize>>())());
         assert_eq!(zooms_after_canvas, 1, "wheel on canvas still zooms");
+    }
+}
+
+/// G7 L5, LN-32 (docs/specs/G7-tien-trinh-nghe-cua-plugin/tests.md).
+#[cfg(test)]
+mod g7_tests {
+    use super::*;
+
+    const G7_PLUGIN: &str = r#"
+    [listen]
+    command = ["nghe.exe", "listen"]
+    
+    [[block]]
+    kind = "ln-nguon"
+    source = true
+    outputs = [{ name = "don", type = "json" }]
+    config = { nguon = "N1", so = 5, bat = true }
+    
+    [[block]]
+    kind = "ln-cho"
+    wait = true
+    inputs = [{ name = "in", type = "json" }]
+    outputs = [{ name = "out", type = "json" }]
+    
+    [[block]]
+    kind = "ln-thuong"
+    command = ["x"]
+    inputs = [{ name = "in", type = "json" }]
+    "#;
+
+    /// Renders what `app` builds, inside a runtime.
+    fn ssr(app: impl Fn() -> Element + 'static) -> String {
+        #[derive(Clone)]
+        struct App(std::rc::Rc<dyn Fn() -> Element>);
+        impl PartialEq for App {
+            fn eq(&self, other: &Self) -> bool {
+                std::rc::Rc::ptr_eq(&self.0, &other.0)
+            }
+        }
+        #[allow(non_snake_case)]
+        fn Root(app: App) -> Element {
+            (app.0)()
+        }
+        let mut dom = VirtualDom::new_with_props(Root, App(std::rc::Rc::new(app)));
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    /// The listening test plugin, loaded into `ctx` from a temp folder.
+    fn plugin(ctx: &Context) -> (tempfile::TempDir, Vec<ahw_core::context::Registration>) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("p");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("plugin.toml"), G7_PLUGIN).unwrap();
+        let regs = ahw_core::plugin::load_info(ctx, &dir).unwrap().regs;
+        (tmp, regs)
+    }
+
+    #[test]
+    fn ln_32_a_source_block_of_a_plugin_is_in_the_input_group() {
+        let ctx = Context::new();
+        let _builtins = registry::register_builtins(&ctx).unwrap();
+        let (_tmp, _regs) = plugin(&ctx);
+        let kinds = registry::kinds(&ctx);
+        let html = ssr(move || {
+            use_context_provider(|| ctx.clone());
+            palette(&kinds, None)
+        });
+        let group_of = |kind: &str| {
+            let at = html
+                .find(&format!("data-kind=\"{kind}\""))
+                .unwrap_or_else(|| panic!("no {kind}"));
+            let head = html[..at].rfind("data-role=\"palette-group\"").unwrap();
+            let color = &html[head..at];
+            GROUPS
+                .iter()
+                .copied()
+                .find(|g| color.contains(&format!("data-color=\"{}\"", g.color())))
+                .unwrap()
+        };
+        assert_eq!(group_of("ln-nguon"), Group::Input);
+        assert_eq!(group_of("manual_input"), Group::Input);
+        assert_eq!(
+            group_of("ln-thuong"),
+            Group::Tool,
+            "an ordinary block stays where it was"
+        );
+        assert_eq!(group_of("ln-cho"), Group::Tool);
+    }
+
+    #[test]
+    fn ln_32_no_new_text_says_khoi() {
+        let keys = [
+            "plugins.listen",
+            "plugins.listen_note",
+            "plugins.listen_line",
+            "plugins.listen_running",
+            "plugins.listen_idle",
+            "plugins.ceiling",
+            "plugins.ceiling_help",
+            "plugins.ceiling_bad",
+            "status.parked",
+            "status.parked_title",
+            "status.ev_listener_exited",
+            "status.ev_awaiting_plugin",
+            "status.ev_resumed",
+        ];
+        for key in keys {
+            let text = t(key);
+            assert_ne!(text, key, "{key} has no text");
+            assert!(!text.to_lowercase().contains("khối"), "{key}: {text}");
+        }
+        let ctx = Context::new();
+        let (_tmp, _regs) = plugin(&ctx);
+        for f in registry::get(&ctx, "ln-nguon").unwrap().fields() {
+            let text = format!("{} {}", f.label, f.help).to_lowercase();
+            assert!(!text.contains("khối"), "{text}");
+        }
     }
 }

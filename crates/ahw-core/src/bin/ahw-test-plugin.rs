@@ -20,7 +20,9 @@
 //!             each value reversed; `fail` prints them on stderr and exits 1
 //!   argv ...  outputs = { "argv": <the arguments after `argv`>, "env": <$AHW_T or null> }
 //!   tab <json>      print <json> as it is (a plugin tab's reply)
+//!   tab-file <f>    print the file <f> of the working directory (a view too long for a command line)
 //!   tab-argv ...    a text view that shows the arguments after `tab-argv`
+//!   tab-echo        a text view whose text is the JSON `{ stdin, settings, argv }` it got (G8)
 //!   tab-rows <n>    a table view with n rows
 //!   tab-text <n>    a text view of n letters
 //!   cli <m>   a G4 `cli` model: stdin is plain text (see `cli`)
@@ -48,6 +50,11 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     if args.first().map(String::as_str) == Some("cli") {
+        if let Some(mode @ ("session" | "session-gone" | "no-session")) =
+            args.get(1).map(String::as_str)
+        {
+            return cli_session(mode, &args, &stdin);
+        }
         return cli(args.get(1).map(String::as_str), &stdin);
     }
     let request: serde_json::Value = match serde_json::from_str(&stdin) {
@@ -134,6 +141,20 @@ fn main() -> ExitCode {
         }
         "tab" => {
             println!("{}", args.get(1).map_or("", String::as_str));
+            return ExitCode::SUCCESS;
+        }
+        "tab-echo" => {
+            let settings: serde_json::Map<_, _> = settings().map(|(k, v)| (k, v.into())).collect();
+            let seen = serde_json::json!({ "stdin": request, "settings": settings, "argv": args });
+            println!(
+                "{}",
+                serde_json::json!({ "view": "text", "text": seen.to_string() })
+            );
+            return ExitCode::SUCCESS;
+        }
+        "tab-file" => {
+            let name = args.get(1).map_or("", String::as_str);
+            println!("{}", std::fs::read_to_string(name).unwrap_or_default());
             return ExitCode::SUCCESS;
         }
         "tab-argv" => {
@@ -253,6 +274,74 @@ fn cli(mode: Option<&str>, prompt: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// A fake CLI that keeps sessions (G12 tests): `cli <mode> <dir> [flags]`. `dir` holds the
+/// fake store: `sessions/s-<n>` is made for each answer, `calls.jsonl` gets a line per run with
+/// the arguments, the stdin and the time in and out, and `replies.jsonl` (optional) one json
+/// per run to say `usage`, `total_cost_usd`, `delay_ms` and `fail`. Modes: `session` answers
+/// with a `session_id`; `session-gone` fails when asked to `--resume`; `no-session` never
+/// says a `session_id`.
+fn cli_session(mode: &str, args: &[String], prompt: &str) -> ExitCode {
+    use std::io::Write;
+    let now = || {
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        since.map_or(0, |d| d.as_millis() as u64)
+    };
+    let dir = std::path::PathBuf::from(args.get(2).map_or(".", String::as_str));
+    let start = now();
+    let calls = dir.join("calls.jsonl");
+    let done = std::fs::read_to_string(&calls).map_or(0, |t| t.lines().count());
+    let reply = std::fs::read_to_string(dir.join("replies.jsonl"))
+        .ok()
+        .and_then(|t| t.lines().nth(done).map(str::to_owned))
+        .and_then(|l| serde_json::from_str::<serde_json::Value>(&l).ok())
+        .unwrap_or_default();
+    let resume = args
+        .iter()
+        .position(|a| a == "--resume")
+        .and_then(|i| args.get(i + 1));
+    if let Some(ms) = reply["delay_ms"].as_u64() {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+    let record = |gone: bool| {
+        let line = serde_json::json!({ "args": args, "stdin": prompt, "resume": resume,
+            "start_ms": start, "end_ms": now(), "gone": gone });
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&calls)
+        {
+            let _ = writeln!(f, "{line}");
+        }
+    };
+    if mode == "session-gone" && resume.is_some() {
+        record(true);
+        eprintln!("ahw-test-plugin: no such session");
+        return ExitCode::FAILURE;
+    }
+    let sessions = dir.join("sessions");
+    let made = std::fs::read_dir(&sessions).map_or(0, |d| d.count());
+    let id = format!("s-{}", made + 1);
+    let _ = std::fs::create_dir_all(sessions.join(&id));
+    let usage = if reply["usage"].is_null() {
+        serde_json::json!({ "input_tokens": 11, "output_tokens": 7 })
+    } else {
+        reply["usage"].clone()
+    };
+    let mut out = serde_json::json!({ "type": "result", "result": format!("ok-{}", done + 1), "usage": usage });
+    if mode != "no-session" {
+        out["session_id"] = serde_json::json!(id);
+    }
+    if !reply["total_cost_usd"].is_null() {
+        out["total_cost_usd"] = reply["total_cost_usd"].clone();
+    }
+    println!("{out}");
+    record(false);
+    if reply["fail"] == true {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
 /// The `AHW_SETTING_*` variables this process got (G5b P4).
 fn settings() -> impl Iterator<Item = (String, String)> {
     std::env::vars().filter(|(k, _)| k.starts_with("AHW_SETTING_"))
@@ -263,6 +352,18 @@ fn settings() -> impl Iterator<Item = (String, String)> {
 fn tool(mode: Option<&str>, args: &serde_json::Value) -> ExitCode {
     match mode.unwrap_or("echo") {
         "echo" => println!("{}", serde_json::json!({ "result": args })),
+        // `tool read-file`: the text of the file at `path` (G12 test of masked secrets).
+        "read-file" => {
+            let path = args["inputs"]["path"].as_str().unwrap_or_default();
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            println!("{}", serde_json::json!({ "result": text }));
+        }
+        // `tool big`: a result of `bytes` characters (G12 tests of a long conversation).
+        "big" => {
+            let bytes = args["inputs"]["bytes"].as_u64().unwrap_or(0);
+            let result = "x".repeat(bytes as usize);
+            println!("{}", serde_json::json!({ "result": result }));
+        }
         "fail" => {
             println!("{}", serde_json::json!({ "error": "planned tool failure" }));
             eprintln!("ahw-test-plugin: planned tool failure");

@@ -1,0 +1,124 @@
+[
+  {
+    "max_tokens": 8192,
+    "messages": [
+      {
+        "content": "hỏi: một",
+        "role": "user"
+      }
+    ],
+    "model": "model-test",
+    "tools": [
+      {
+        "description": "echoes",
+        "input_schema": {
+          "type": "object"
+        },
+        "name": "read"
+      }
+    ]
+  },
+  {
+    "max_tokens": 8192,
+    "messages": [
+      {
+        "content": "hỏi: một",
+        "role": "user"
+      },
+      {
+        "content": [
+          {
+            "id": "toolu_1",
+            "input": {
+              "x": 1
+            },
+            "name": "read",
+            "type": "tool_use"
+          }
+        ],
+        "role": "assistant"
+      },
+      {
+        "content": [
+          {
+            "content": "{\"x\":1}",
+            "tool_use_id": "toolu_1",
+            "type": "tool_result"
+          }
+        ],
+        "role": "user"
+      }
+    ],
+    "model": "model-test",
+    "tools": [
+      {
+        "description": "echoes",
+        "input_schema": {
+          "type": "object"
+        },
+        "name": "read"
+      }
+    ]
+  },
+  {
+    "max_tokens": 8192,
+    "messages": [
+      {
+        "content": "hỏi: hai",
+        "role": "user"
+      }
+    ],
+    "model": "model-test",
+    "tools": [
+      {
+        "description": "echoes",
+        "input_schema": {
+          "type": "object"
+        },
+        "name": "read"
+      }
+    ]
+  },
+  {
+    "max_tokens": 8192,
+    "messages": [
+      {
+        "content": "hỏi: hai",
+        "role": "user"
+      },
+      {
+        "content": [
+          {
+            "id": "toolu_3",
+            "input": {
+              "x": 1
+            },
+            "name": "read",
+            "type": "tool_use"
+          }
+        ],
+        "role": "assistant"
+      },
+      {
+        "content": [
+          {
+            "content": "{\"x\":1}",
+            "tool_use_id": "toolu_3",
+            "type": "tool_result"
+          }
+        ],
+        "role": "user"
+      }
+    ],
+    "model": "model-test",
+    "tools": [
+      {
+        "description": "echoes",
+        "input_schema": {
+          "type": "object"
+        },
+        "name": "read"
+      }
+    ]
+  }
+]

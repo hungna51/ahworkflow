@@ -2,7 +2,7 @@
 //! description, type and code, and is resized by dragging its left edge. Its
 //! status tab is [`crate::status`] (V28).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ahw_core::context::Context;
 use ahw_core::model::Block;
@@ -162,7 +162,17 @@ pub fn Inspector(
                                 if let Some(plugin) = off {
                                     PluginOff { key: "{b.id}", plugin }
                                 }
-                                {config_form(ctx.as_ref(), &b, on_config)}
+                                if b.kind == "run_workflow" {
+                                    {call_form(&dir, &b, on_config)}
+                                } else {
+                                    {config_form(ctx.as_ref(), &b, on_config)}
+                                }
+                                if b.kind == "ai" {
+                                    crate::keep_panel::KeepPanel { key: "{b.id}", dir: dir.clone(), block: b.clone() }
+                                }
+                                if b.kind == "end_conversation" {
+                                    crate::keep_panel::EndForm { key: "{b.id}", dir: dir.clone(), block: b.clone(), on_config }
+                                }
                             }
                         }
                     },
@@ -220,6 +230,19 @@ fn PluginOff(plugin: String) -> Element {
 }
 
 /// The config form of `b`, from its registered type; nothing for a block with no config.
+/// The panel of a `run_workflow` module: its own boxes in place of the plain config form.
+fn call_form(dir: &Path, b: &Block, on_config: EventHandler<(String, Value)>) -> Element {
+    let id = b.id.clone();
+    rsx! {
+        crate::call_panel::CallPanel {
+            key: "{b.id}",
+            dir: dir.to_owned(),
+            config: b.config.clone(),
+            on_config: move |config| on_config.call((id.clone(), config)),
+        }
+    }
+}
+
 fn config_form(
     ctx: Option<&Context>,
     b: &Block,
@@ -227,11 +250,18 @@ fn config_form(
 ) -> Element {
     let ty = ctx.and_then(|c| registry::get(c, &b.kind));
     let mut fields = form_fields(ty.as_deref(), &b.config);
+    if b.kind == "end_conversation" {
+        return rsx! {};
+    }
     if ty.is_some()
         && matches!(b.kind.as_str(), "ai" | "process")
         && !fields.iter().any(|f| f.key == "retry")
     {
         fields.push(registry::retry_field());
+    }
+    // The key of a kept conversation may be empty, so it is not in the type's defaults (G12).
+    if ty.is_some() && b.kind == "ai" && !fields.iter().any(|f| f.key == "keep_key") {
+        fields.push(registry::keep_key_field());
     }
     if fields.is_empty() {
         return rsx! {};
@@ -245,7 +275,8 @@ fn config_form(
 
 /// The group chip in the palette colour of the block's group, then the block's name.
 fn heading(b: &Block) -> Element {
-    let group = Group::of(&b.kind);
+    // As the card shows it: a plugin's source block is an input (G7 item 28).
+    let group = Group::shown(&b.kind);
     let name = if b.title.is_empty() {
         kind_label(&b.kind)
     } else {
@@ -938,5 +969,99 @@ mod tests {
         .unwrap();
         assert_eq!(wf.blocks[0].config["retry"], json!(2));
         assert_eq!(wf.blocks[1].config["retry"], json!(2));
+    }
+}
+
+#[cfg(test)]
+mod g12_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[component]
+    fn Form(config: Value) -> Element {
+        use_context_provider(|| {
+            let ctx = Context::new();
+            std::mem::forget(registry::register_builtins(&ctx).unwrap());
+            std::mem::forget(registry::register_ai(&ctx).unwrap());
+            ctx
+        });
+        let block = Block {
+            id: "ai1".into(),
+            kind: "ai".into(),
+            title: String::new(),
+            description: String::new(),
+            position: ahw_core::model::Position { x: 0.0, y: 0.0 },
+            inputs: vec![],
+            outputs: vec![],
+            config,
+        };
+        rsx! { Inspector { dir: PathBuf::new(), block: Some(block), width: 360, on_width: |_| {}, on_rename: |_| {}, on_config: |_| {} } }
+    }
+
+    fn render(config: Value) -> String {
+        let mut dom = VirtualDom::new_with_props(Form, FormProps { config });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    /// The text of the field `key` of the form: from its `data-key` to the next field.
+    fn field(h: &str, key: &str) -> String {
+        let at = h
+            .find(&format!("data-key=\"{key}\""))
+            .unwrap_or_else(|| panic!("no {key}"));
+        let end = h[at + 1..]
+            .find("data-role=\"config-field\"")
+            .map_or(h.len(), |n| at + 1 + n);
+        h[at..end].to_owned()
+    }
+
+    const CELLS: [&str; 5] = [
+        "keep_key",
+        "keep_hours",
+        "keepwarm",
+        "keepwarm_cap_usd",
+        "keepwarm_breakeven",
+    ];
+
+    /// KH-81: the cells of the keep part of an `ai` module, with their words.
+    #[test]
+    fn kh81_the_ai_module_has_the_six_cells_of_keeping() {
+        let base = json!({ "model": "", "prompt": "p" });
+        let off = render(base.clone());
+        for (key, label) in [
+            ("keep", "Giữ hội thoại"),
+            ("keep_key", "Khóa hội thoại"),
+            ("keep_hours", "Giữ trong (giờ)"),
+            ("keepwarm", "Giữ ấm"),
+            ("keepwarm_cap_usd", "Trần chi phí ping (USD)"),
+            (
+                "keepwarm_breakeven",
+                "Dừng khi giữ ấm không còn rẻ hơn ghi lại",
+            ),
+        ] {
+            let f = field(&off, key);
+            assert!(f.contains(label), "{key}: {f}");
+        }
+        assert!(field(&off, "keep_key").contains(
+            "Job có cùng khóa nối tiếp hội thoại của nhau. Để trống thì mỗi job bắt đầu từ đầu."
+        ));
+        let hours = field(&off, "keep_hours");
+        assert!(
+            hours.contains("min=\"1\"") && hours.contains("max=\"72\""),
+            "{hours}"
+        );
+        assert!(!field(&off, "keep").contains("disabled="));
+        for key in CELLS {
+            assert!(
+                field(&off, key).contains("disabled="),
+                "{key} is off while keeping is"
+            );
+        }
+        let mut on = base;
+        on["keep"] = json!(true);
+        let on = render(on);
+        for key in CELLS {
+            assert!(!field(&on, key).contains("disabled="), "{key}");
+        }
     }
 }

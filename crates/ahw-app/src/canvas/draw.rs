@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use ahw_core::catalog;
 use ahw_core::command::{Command, CommandError, Editor};
 use ahw_core::context::Context;
-use ahw_core::engine::BlockState;
+use ahw_core::engine::{BlockState, ParkedJob, parked_in};
 use ahw_core::model::{Block, ModelError, Port, Position, Wire, Workflow};
 use ahw_core::settings::{self, SettingsStore, View as SavedView};
 use ahw_core::snapshot::{self, BlockStatus};
@@ -27,7 +27,7 @@ use super::geometry::{
 use crate::bell::{Focus, focus_for};
 use crate::inspector::{Inspector, Selected, save_width};
 use crate::palette::{AddDrawer, Dragging, Group, drop_command};
-use crate::run::{Chip, PaneHost, block_chip, switch_block};
+use crate::run::{Chip, PaneHost, block_chip, switch_block, waiting_text};
 use crate::state::{UiState, close_on_escape};
 use crate::strings::{kind_label, t, type_label};
 
@@ -765,6 +765,10 @@ impl BlockStates {
     }
 }
 
+/// The jobs of the open workflow that wait for a plugin, read with the block states.
+#[derive(Clone, Copy)]
+pub struct ParkedJobs(pub Signal<Vec<ParkedJob>>);
+
 /// Flips the switch of a block, by id (V31-01).
 #[derive(Clone, Copy)]
 struct Switch(Callback<String>);
@@ -823,6 +827,26 @@ fn chip_mark(chip: Chip) -> Element {
     }
 }
 
+/// The chip of a block whose jobs wait for its plugin: "Đang chờ:" with the reason of the
+/// oldest one, and how many more wait (G7 item 30). Not an error, so it has the approval colour.
+fn waiting_mark(text: &str, more: usize) -> Element {
+    let mut text: String = text.chars().take(36).collect();
+    if more > 0 {
+        text.push_str(&format!(" (+{more})"));
+    }
+    // Drawn inside the card on the note row: above the card it covered the ports of the card above.
+    let inner = BLOCK_WIDTH - 28.0;
+    let text = fit(&text, inner, 10.0);
+    let width = (12.0 + 6.0 * text.chars().count() as f64).min(BLOCK_WIDTH - 16.0);
+    let color = Group::Approval.color();
+    rsx! {
+        g { "data-role": "block-chip", "data-chip": "waiting",
+            rect { x: "8", y: "40", width: "{width}", height: "14", rx: "7", style: "fill:{color}" }
+            text { x: "14", y: "50.5", font_size: "10", font_weight: "600", style: "fill:var(--accent-fg)", {text} }
+        }
+    }
+}
+
 /// The name of the model an `ai` block uses, "Chưa chọn model" when it has none, and the stored
 /// id when the list no longer holds it.
 fn model_note(b: &Block) -> String {
@@ -841,6 +865,9 @@ fn model_note(b: &Block) -> String {
 fn block_note(b: &Block, kind: &str) -> String {
     if b.kind == "ai" {
         return model_note(b);
+    }
+    if b.kind == "run_workflow" {
+        return crate::call_panel::note_of(&b.config);
     }
     if !b.title.is_empty() {
         return kind.to_owned();
@@ -875,6 +902,9 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
         });
     let chip = block_chip(&b.kind, &state, queued, inflight);
     let failed = matches!(chip, Some(Chip::Error(_)));
+    let parked: Vec<ParkedJob> = try_consume_context::<ParkedJobs>()
+        .map(|p| (p.0.read().iter().filter(|j| j.block == b.id).cloned()).collect())
+        .unwrap_or_default();
     let flip = try_consume_context::<Switch>()
         .filter(|_| movable)
         .map(|s| s.0);
@@ -886,11 +916,13 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
         format!("{name} ({kind})")
     };
     let running = state == BlockState::Running;
-    let group = Group::of(&b.kind);
+    let group = Group::shown(&b.kind);
     let group_label = group.label().to_uppercase();
     let pill_w = 10.0 + 6.5 * group_label.chars().count() as f64;
     let kind_x = 12.0 + pill_w + 6.0;
     let note = block_note(b, &kind);
+    // The waiting chip takes the note row (see `waiting_mark`).
+    let show_note = chip.is_some() || parked.is_empty();
     let cursor = if movable { "cursor:move" } else { "" };
     rsx! {
         g {
@@ -977,6 +1009,8 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
             {switch_mark(&b.id, w, running, flip)}
             if let Some(c) = chip {
                 {chip_mark(c)}
+            } else if let Some(first) = parked.first() {
+                {waiting_mark(&waiting_text(&first.reason, &name), parked.len() - 1)}
             }
             text {
                 x: "12",
@@ -987,13 +1021,15 @@ fn block_card(b: &Block, view: View, movable: bool) -> Element {
                 "data-role": "block-name",
                 {fit(&name, w - 24.0, 12.0)}
             }
-            text {
-                x: "12",
-                y: "50",
-                font_size: "11",
-                style: "fill:var(--text-muted)",
-                "data-role": "block-note",
-                {fit(&note, w - 24.0, 11.0)}
+            if show_note {
+                text {
+                    x: "12",
+                    y: "50",
+                    font_size: "11",
+                    style: "fill:var(--text-muted)",
+                    "data-role": "block-note",
+                    {fit(&note, w - 24.0, 11.0)}
+                }
             }
             {b.inputs.iter().enumerate().map(|(i, p)| port_mark(&b.id, start, p, Side::Input, i, movable))}
             {b.outputs.iter().enumerate().map(|(i, p)| port_mark(&b.id, start, p, Side::Output, i, movable))}
@@ -1417,13 +1453,15 @@ pub fn WorkflowCanvas(
     let mut states = use_context_provider(|| {
         BlockStates(Signal::new(snapshot::blocks(&dir).unwrap_or_default()))
     });
+    let mut parked = use_context_provider(|| ParkedJobs(Signal::new(parked_in(&dir))));
     let ui = try_use_context::<Signal<UiState>>();
-    // Any engine event can move a queue or pause a block.
+    // Any engine event can move a queue, pause a block, or park a job.
     use_effect(move || {
         if let Some(ui) = ui {
             ui.read();
         }
         states.reload(&path.peek());
+        parked.0.set(parked_in(&path.peek()));
     });
     let pane_host = try_use_context::<PaneHost>();
     let flip = use_callback(move |id: String| {
@@ -4680,5 +4718,48 @@ mod tests {
             crate::strings::t("config.no_model")
         );
         assert_eq!(text_of(card(&h, "c"), "block-note"), "gone");
+    }
+}
+
+/// G7 L5, LN-34: the chip of a block card whose jobs wait for the plugin.
+#[cfg(test)]
+mod g7_tests {
+    use super::*;
+
+    #[test]
+    fn ln_34_the_card_chip_says_waiting_with_the_reason() {
+        #[allow(non_snake_case)]
+        fn Mark() -> Element {
+            rsx! { svg { {waiting_mark(&waiting_text("chờ check trả lời", "m"), 2)} } }
+        }
+        let mut dom = VirtualDom::new(Mark);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert!(h.contains("data-chip=\"waiting\""), "{h}");
+        assert!(h.contains("Đang chờ: chờ check trả lời (+2)"), "{h}");
+    }
+
+    /// The waiting chip stays inside its own card, so it never covers the ports of the card
+    /// above, however long the reason.
+    #[test]
+    fn the_waiting_chip_stays_inside_the_card() {
+        #[allow(non_snake_case)]
+        fn Mark() -> Element {
+            let long = "x".repeat(80);
+            rsx! { svg { {waiting_mark(&waiting_text(&long, "m"), 12)} } }
+        }
+        let mut dom = VirtualDom::new(Mark);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        let rect = &h[h.find("<rect").expect("rect")..];
+        let num = |name: &str| -> f64 {
+            let at = rect.find(&format!("{name}=\"")).expect(name) + name.len() + 2;
+            rect[at..rect[at..].find('"').unwrap() + at]
+                .parse()
+                .unwrap()
+        };
+        assert!(num("y") >= 0.0, "{h}");
+        assert!(num("x") + num("width") <= BLOCK_WIDTH, "{h}");
+        assert!(num("y") + num("height") <= 56.0, "{h}");
     }
 }

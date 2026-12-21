@@ -135,7 +135,7 @@ impl Engine {
         Ok((l, waits))
     }
 
-    /// One line from the listener: `job` or `resume`; any other type is noted and dropped.
+    /// One line from the listener: `job`, `resume`, or `notify`; any other type is noted and dropped.
     fn on_line(
         &self,
         plugin: &str,
@@ -150,11 +150,46 @@ impl Engine {
         if let Some(resume) = line.get("resume") {
             return self.on_resume(plugin, &listen.dir, l, resume, waits);
         }
+        if let Some(notify) = line.get("notify") {
+            return self.on_notify(plugin, l, notify);
+        }
         let kind = line.as_object().and_then(|o| o.keys().next());
         l.note(&format!(
             "ignored a line of unknown type `{}`",
             kind.map_or("", String::as_str)
         ));
+    }
+
+    /// A `notify` line: emits a [`EventKind::PluginNotify`] event for the notification bell.
+    fn on_notify(&self, plugin: &str, l: &Listener, spec: &Value) {
+        let message = spec["message"].as_str().unwrap_or_default().trim();
+        if message.is_empty() {
+            l.note("ignored a notify without `message`");
+            return;
+        }
+        let mut job = spec["job"].as_str().unwrap_or_default().to_owned();
+        let mut block = spec["block"].as_str().unwrap_or_default().to_owned();
+        let kind = EventKind::PluginNotify {
+            plugin: plugin.to_owned(),
+            message: message.to_owned(),
+        };
+        if job.is_empty()
+            && let Some(key) = spec["key"].as_str()
+            && let Some(((b, j), _)) = self
+                .parked_of(plugin)
+                .into_iter()
+                .find(|(_, p)| p.key == key)
+        {
+            block = b;
+            job = j;
+        }
+        if !job.is_empty() && self.dir.join("runs").join(&job).is_dir() {
+            if let Err(e) = self.emit(&job, &block, kind) {
+                l.note(&format!("could not record notify for job {job}: {e}"));
+            }
+        } else {
+            self.ctx.emit(&Event::now(job, block, kind));
+        }
     }
 
     /// Keeps the listener of `plugin` running while the plugin is enabled and has a block
@@ -228,6 +263,11 @@ impl Engine {
                 }
                 self.halt(&plugin, reason);
             }
+            self.limits()
+                .set_listening(&self.dir, &plugin, live.is_some());
+            // Kept current even while no job of ours waits to leave: other engines of the
+            // app are held back by what this one reports (plan K9).
+            self.report_running(&plugin, stopping);
             if stopping {
                 return Ok(());
             }

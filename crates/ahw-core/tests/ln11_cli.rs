@@ -60,3 +60,59 @@ fn ln_19_ahw_trigger_at_a_source_block_is_refused() {
     let queued = std::fs::read_dir(rig.wf().join("state/queues/n1"));
     assert_eq!(queued.map_or(0, Iterator::count), 0);
 }
+
+#[test]
+fn ln_37_ahw_plugin_install_names_the_listen_command_as_kept_running() {
+    let rig = ListenRig::new(&listen_toml(&scripted()), &[], one());
+    // Installed from a copy: the rig's own plugin folder is already in the data folder.
+    let src = rig.tmp.path().join("nguon").join("q");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::copy(
+        rig.plugin_dir().join("plugin.toml"),
+        src.join("plugin.toml"),
+    )
+    .unwrap();
+    let toml = std::fs::read_to_string(src.join("plugin.toml")).unwrap();
+    // Other kinds than plugin `p`, which holds these already.
+    std::fs::write(src.join("plugin.toml"), toml.replace("\"ln-", "\"lq-")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ahw"))
+        .args(["plugin", "install"])
+        .arg(&src)
+        .env("AHW_DATA_DIR", rig.tmp.path())
+        .env("AHW_SECRETS", "memory")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        out.status.success(),
+        "{text} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let listen = text
+        .lines()
+        .find(|l| l.starts_with("runs\tlisten"))
+        .expect(&text);
+    assert!(listen.contains("script.jsonl"), "{listen}");
+    assert!(listen.contains("kept running while a workflow"), "{listen}");
+    let block = text
+        .lines()
+        .find(|l| l.starts_with("runs\tblock"))
+        .expect(&text);
+    assert!(!block.contains("kept running"), "{block}");
+}
+
+#[test]
+fn ln_39_ahw_status_lists_the_jobs_waiting_for_a_plugin() {
+    let rig = ListenRig::through(&[], "ln-cho", json!({}));
+    rig.host.start().unwrap();
+    let job = rig.park("x");
+    rig.host.stop().unwrap();
+    let out = ahw(&rig, "status").stdout(Stdio::piped()).output().unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        text.trim(),
+        format!("waiting\tm\t{job}\tm"),
+        "block, job, reason"
+    );
+}

@@ -1,6 +1,6 @@
 # G7: Tiến trình nghe của plugin (bước 1 và 2)
 
-Trạng thái: **bước 8 (Implement); bộ test khóa ngày 2026-12-15.** Plan ở `plan.md`, kết quả soát ở `checklist.md`, việc ở `tasks.md`, test ở `tests.md`. Các điều 36 đến 52 thêm từ bước soát.
+Trạng thái: **bước 9 (Converge) xong ngày 2026-12-16; kết quả và nợ ở `converge.md`.** Bộ test khóa ngày 2026-12-15. Plan ở `plan.md`, kết quả soát ở `checklist.md`, việc ở `tasks.md`, test ở `tests.md`. Các điều 36 đến 52 thêm từ bước soát.
 
 Nguồn: PO yêu cầu trong chat ngày 15/12/2026 khi làm plugin Teams: đơn mới trên Teams tự chạy workflow; workflow dừng chờ người check trả lời rồi chạy tiếp; job tự chạy tiếp sau khi đăng nhập lại; giới hạn số job chạy cùng lúc. Spec của plugin ở repo `hungna51/ahw-plugin-teams`, tệp `specs/plugin-teams.md`, các mục KH4, KH5, KH8.
 

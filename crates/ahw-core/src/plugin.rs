@@ -192,6 +192,20 @@ fn run_process_keys(
 /// cancel of `workspace` ([`kill_under`]) or running past `timeout` kills it and
 /// its tree; that is the `Err` of the status. The outer `Err` is a failed start.
 #[allow(clippy::type_complexity)]
+/// A plugin program is a console program and AHW has no console: without this flag Windows
+/// opens an empty console window for every run.
+pub(crate) fn hidden(program: impl AsRef<OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    c
+}
+
 pub(crate) fn run_child<K: AsRef<OsStr>, V: AsRef<OsStr>>(
     program: &str,
     args: &[String],
@@ -200,7 +214,7 @@ pub(crate) fn run_child<K: AsRef<OsStr>, V: AsRef<OsStr>>(
     stdin: String,
     timeout: Duration,
 ) -> Result<(Result<ExitStatus, String>, String, String), String> {
-    let mut child = Command::new(program)
+    let mut child = hidden(program)
         .args(args)
         .envs(envs)
         .current_dir(workspace)
@@ -385,7 +399,7 @@ pub(crate) fn bind_to_job(_: &Child) {}
 /// exit keeps the pipes open.
 pub(crate) fn kill_tree(child: &mut Child) {
     #[cfg(windows)]
-    let _ = Command::new("taskkill")
+    let _ = hidden("taskkill")
         .args(["/T", "/F", "/PID", &child.id().to_string()])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -564,6 +578,18 @@ pub struct TabDecl {
     pub name: String,
     pub title: String,
     pub command: Vec<String>,
+    /// Where the tab is shown: the left bar (default) or the plugin's settings page.
+    #[serde(default)]
+    pub place: TabPlace,
+}
+
+/// `place` of a `[[tab]]`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TabPlace {
+    #[default]
+    Sidebar,
+    Settings,
 }
 
 #[derive(Default, Deserialize)]
@@ -818,6 +844,10 @@ pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError
                 if !b.env.is_empty() {
                     config.insert("env".to_owned(), Value::Object(b.env));
                 }
+            }
+            if b.source {
+                // How many of its jobs run at once (G7 item 23); the engine reads it.
+                config.insert("max_in_flight".to_owned(), json!(1));
             }
             let mut keys: Vec<String> = b.config.keys().cloned().collect();
             keys.sort_unstable();

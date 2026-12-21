@@ -202,6 +202,8 @@ pub enum Edit {
     Offset(Option<i32>),
     DateFmt(DateFormat),
     AutoUpdate(bool),
+    /// Most conversations kept warm at once (G12 item 35); at least 1.
+    KeepwarmMax(u32),
 }
 
 impl Edit {
@@ -214,6 +216,7 @@ impl Edit {
             Edit::Offset(m) => s.utc_offset_min = m,
             Edit::DateFmt(f) => s.date_format = f,
             Edit::AutoUpdate(on) => s.auto_check_updates = on,
+            Edit::KeepwarmMax(n) => s.keepwarm_max = n,
         }
     }
 }
@@ -229,6 +232,8 @@ pub enum Page {
     Update,
     /// Follows `ALL` in the page bar, with a page per plugin that has settings.
     Plugins,
+    /// Follows `ALL` outside `Page::ALL`: per-extension external open rules (G10).
+    Files,
 }
 
 impl Page {
@@ -252,6 +257,7 @@ impl Page {
             Page::Assistant => "assistant",
             Page::Update => "update",
             Page::Plugins => "plugins",
+            Page::Files => "files",
         }
     }
 
@@ -265,6 +271,7 @@ impl Page {
             Page::Assistant => t("settings.assistant"),
             Page::Update => t("settings.update"),
             Page::Plugins => t("settings.plugins"),
+            Page::Files => t("settings.files"),
         }
     }
 }
@@ -304,6 +311,20 @@ pub fn SettingsView(
             ctx,
         )
     });
+    let mut cli_scanned = use_signal(|| false);
+    use_effect(move || {
+        if page() == Page::Models && !*cli_scanned.peek() {
+            cli_scanned.set(true);
+            spawn(async move {
+                let clis = tokio::task::spawn_blocking(ahw_core::ai::provider::scan_local_clis)
+                    .await
+                    .ok();
+                if let Some(clis) = clis {
+                    models.write().finish_cli_scan(clis);
+                }
+            });
+        }
+    });
     let changer = store.clone();
     rsx! {
         SettingsFrame {
@@ -323,14 +344,38 @@ pub fn SettingsView(
                 ModelAction::Test(id) => {
                     let job = models.read().test_job(&id);
                     if let Some(job) = job {
+                        let job_id = job.id.clone();
                         models.write().view.testing = Some(id);
                         spawn(async move {
-                            let done = tokio::task::spawn_blocking(move || (job.id.clone(), job.run())).await;
-                            if let Ok((id, result)) = done {
-                                models.write().finish_test(&id, result);
-                            }
+                            let done = tokio::task::spawn_blocking(move || job.run()).await;
+                            let result = match done {
+                                Ok(r) => r,
+                                Err(e) => ahw_core::ai::models::ConnectResult::Failed(e.to_string()),
+                            };
+                            models.write().finish_test(&job_id, result);
                         });
                     }
+                }
+                ModelAction::FetchModels => {
+                    let job = models.read().fetch_job();
+                    if let Some(job) = job {
+                        models.write().view.fetching = true;
+                        models.write().view.error = None;
+                        spawn(async move {
+                            let done = tokio::task::spawn_blocking(move || job.run()).await;
+                            finish_fetch_join(&mut models.write(), done.map_err(|e| e.to_string()));
+                        });
+                    }
+                }
+                ModelAction::ScanLocalClis => {
+                    spawn(async move {
+                        if let Ok(clis) =
+                            tokio::task::spawn_blocking(ahw_core::ai::provider::scan_local_clis)
+                                .await
+                        {
+                            models.write().finish_cli_scan(clis);
+                        }
+                    });
                 }
                 // A shown key covers itself again; `tick` ignores a timer a newer reveal outlived.
                 ModelAction::ConfirmReveal => {
@@ -359,6 +404,18 @@ pub fn SettingsView(
             on_close,
         }
     }
+}
+
+/// Finishes a background `FetchJob`, clearing `fetching` even when the worker task panicked.
+fn finish_fetch_join(
+    ctl: &mut ModelsController,
+    done: Result<Result<Vec<String>, String>, String>,
+) {
+    let result = match done {
+        Ok(r) => r,
+        Err(err) => Err(format!("{}: {err}", t("models.fetch_panicked"))),
+    };
+    ctl.finish_fetch(result);
 }
 
 /// Thin 16x16 line icon matching the main shell navigation (`currentColor` follows the theme).
@@ -419,6 +476,10 @@ fn page_icon(page: Page) -> Element {
         Page::Update => nav_icon(rsx! {
             path { d: "M21 12a9 9 0 1 1-3-6.7L21 8" }
             path { d: "M21 3v5h-5" }
+        }),
+        Page::Files => nav_icon(rsx! {
+            path { d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" }
+            path { d: "M14 2v6h6" }
         }),
     }
 }
@@ -491,6 +552,19 @@ pub fn SettingsFrame(
                             span { class: "truncate", {Page::Plugins.label()} }
                         }
                     }
+                    li {
+                        button {
+                            class: if page == Page::Files && plugin.is_none() { current } else { item },
+                            r#type: "button",
+                            "aria-current": (page == Page::Files && plugin.is_none()).then_some("page"),
+                            "data-role": "settings-nav-files",
+                            onclick: move |_| {
+                                on_select.call(Page::Files);
+                            },
+                            {page_icon(Page::Files)}
+                            span { class: "truncate", {Page::Files.label()} }
+                        }
+                    }
                     for (id, title) in plugin_pages.clone() {
                         li { key: "{id}",
                             button {
@@ -526,7 +600,10 @@ pub fn SettingsFrame(
                     Page::Appearance => rsx! { AppearancePage { settings, on_change } },
                     Page::Language => rsx! { LanguagePage { settings, on_change } },
                     Page::Storage => rsx! { crate::storage_page::StoragePage { settings } },
-                    Page::Models => rsx! { ModelsPage { view: models, on_action: on_model } },
+                    Page::Models => rsx! {
+                        ModelsPage { view: models, on_action: on_model }
+                        KeepwarmMaxField { settings, on_change }
+                    },
                     Page::Actions => rsx! { ActionsPage {} },
                     Page::Assistant => rsx! { crate::assistant_page::AssistantPage {} },
                     Page::Update => rsx! { crate::update::UpdatePage { settings, on_change } },
@@ -534,6 +611,7 @@ pub fn SettingsFrame(
                         Some(id) => rsx! { PluginSettingsPage { key: "{id}", id: id.clone() } },
                         None => rsx! { PluginsPage {} },
                     },
+                    Page::Files => rsx! { crate::files_open::FilesSettingsPage { settings } },
                 }
             }
         }
@@ -648,6 +726,42 @@ fn ThemeIcon(dark: bool) -> Element {
             } else {
                 circle { cx: "12", cy: "12", r: "4" }
                 path { d: "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" }
+            }
+        }
+    }
+}
+
+/// What a person types in the box of conversations kept warm: a whole number from 1 up.
+fn parse_keepwarm_max(text: &str) -> Option<u32> {
+    text.trim().parse::<u32>().ok().filter(|n| *n >= 1)
+}
+
+/// The box "Số hội thoại giữ ấm cùng lúc" (G12 item 35); a bad value is refused and says so.
+#[component]
+pub(crate) fn KeepwarmMaxField(settings: Settings, on_change: EventHandler<Edit>) -> Element {
+    let mut bad = use_signal(|| false);
+    rsx! {
+        div { class: "border-t border-[var(--border-c)] pt-4", "data-role": "keepwarm-max",
+            label { class: "block",
+                {t("settings.keepwarm_max")}
+                input {
+                    class: "mt-1 block w-24 rounded border border-[var(--border-c)] bg-[var(--surface)] px-2 py-1.5",
+                    r#type: "number",
+                    min: "1",
+                    "data-role": "keepwarm-max-input",
+                    value: "{settings.keepwarm_max}",
+                    "aria-invalid": if bad() { "true" } else { "false" },
+                    onchange: move |e| match parse_keepwarm_max(&e.value()) {
+                        Some(n) => {
+                            bad.set(false);
+                            on_change.call(Edit::KeepwarmMax(n));
+                        }
+                        None => bad.set(true),
+                    },
+                }
+            }
+            if bad() {
+                p { class: "mt-1 text-[var(--err)]", role: "alert", "data-role": "keepwarm-max-error", {t("settings.keepwarm_max_bad")} }
             }
         }
     }
@@ -1297,7 +1411,7 @@ mod tests {
             name: format!("Model {id}"),
             kind: ModelKind::OpenAi,
             model_id: "gpt-x".to_owned(),
-            endpoint: String::new(),
+            endpoint: "https://api.openai.com/v1".to_owned(),
             key_env: key_env.to_owned(),
             price_in: 2.5,
             price_out: 10.0,
@@ -1357,35 +1471,79 @@ mod tests {
     }
 
     #[test]
-    fn a20_01_the_page_lists_models_and_builds_the_new_model_form_from_field_kinds() {
+    fn a20_01_the_page_lists_models_and_shows_provider_key_picker_and_advanced_panel() {
         let mut f = fixture();
-        f.ctl.act(ModelAction::New);
+        f.ctl.act(ModelAction::ToggleAdd);
+        f.ctl.act(ModelAction::ToggleAdvanced);
+        f.ctl.act(ModelAction::Edit("m1".to_owned()));
         let h = models_html(f.ctl.view.clone());
         assert!(h.contains("data-role=\"settings-page-models\""));
         assert_eq!(h.matches("data-role=\"model-card\"").count(), 3);
         for name in ["Model m1", "Model m2", "Model m3"] {
             assert!(h.contains(name), "{name}");
         }
-        // One control per field: a choice for the kind, number boxes for prices and limits.
-        let form = &h[h.find("data-role=\"model-draft\"").unwrap()..];
-        for key in [
-            "id",
-            "name",
-            "kind",
-            "model_id",
-            "endpoint",
-            "key_env",
-            "price_in",
-            "price_out",
-            "context_tokens",
-            "max_parallel",
+        for role in [
+            "provider-select",
+            "provider-key-input",
+            "key-env-status",
+            "fetch-models",
+            "model-picker",
+            "catalog-pick",
+            "custom-model-input",
+            "model-edit-form",
+            "model-id-input",
+            "model-name-input",
+            "model-context",
+            "model-max-output",
+            "model-price-in",
+            "model-price-out",
+            "model-parallel",
+            "advanced-panel",
+            "adv-endpoint",
+            "adv-key-env",
+            "adv-context",
+            "adv-parallel",
+            "models-cancel",
+            "models-apply",
         ] {
-            assert!(form.contains(&format!("data-key=\"{key}\"")), "{key}");
+            assert!(h.contains(&format!("data-role=\"{role}\"")), "{role}");
         }
-        assert!(form.contains("<select") && form.contains("value=\"anthropic\""));
-        assert_eq!(form.matches("type=\"number\"").count(), 4);
+        let edit_from = &h[h.find("data-role=\"model-edit-form\"").unwrap()..];
+        let edit_form = &edit_from[..edit_from.find("</li>").unwrap()];
+        // 3 -> 7: G12 adds four number fields to the edit form (PO allowed this change on 16/12/2026).
+        assert_eq!(edit_form.matches("type=\"number\"").count(), 7);
+        for role in [
+            "model-price-cache-read",
+            "model-price-cache-write-5m",
+            "model-price-cache-write-1h",
+            "model-cache-ttl",
+        ] {
+            assert!(
+                edit_form.contains(&format!("data-role=\"{role}\"")),
+                "{role}"
+            );
+        }
         // Only the name of the key variable is on the page, never a key.
         assert!(h.contains("AHW_KEY") && !h.contains("sk-secret"));
+        assert!(h.contains("<select") && h.contains("value=\"anthropic\""));
+        // A custom provider also offers the kind selector.
+        f.ctl
+            .act(ModelAction::SelectProvider("custom-openai".into()));
+        if !f.ctl.view.advanced_open {
+            f.ctl.act(ModelAction::ToggleAdvanced);
+        }
+        let h_custom = models_html(f.ctl.view.clone());
+        assert!(h_custom.contains("data-role=\"adv-kind\""));
+        assert!(h_custom.contains("value=\"openai\"") && h_custom.contains("value=\"cli\""));
+    }
+
+    #[test]
+    fn fetch_models_clears_fetching_when_worker_panics() {
+        let mut f = fixture();
+        f.ctl.view.fetching = true;
+        finish_fetch_join(&mut f.ctl, Err("task panicked".into()));
+        assert!(!f.ctl.view.fetching);
+        assert!(f.ctl.view.error.is_some());
     }
 
     #[test]
@@ -1424,28 +1582,38 @@ mod tests {
     fn a20_03_add_edit_and_undo_go_through_the_command_layer() {
         let mut f = fixture();
         let file = f.dir.path().join("models.json");
+        let before = std::fs::read(&file).unwrap();
         let count = |f: &Fixture| f.ctl.view.models.len();
-        f.ctl.act(ModelAction::New);
-        // An incomplete draft is refused and shown; nothing is written.
-        f.ctl.act(ModelAction::AddDraft);
-        assert!(f.ctl.view.error.is_some() && count(&f) == 3 && f.ctl.view.draft.is_some());
-        let draft = to_value(&model("m4", "AHW_KEY"));
-        f.ctl.act(ModelAction::Draft(draft));
-        f.ctl.act(ModelAction::AddDraft);
-        assert!(f.ctl.view.error.is_none() && f.ctl.view.draft.is_none() && count(&f) == 4);
+        // An empty custom id is refused and nothing is written.
+        f.ctl.act(ModelAction::ToggleAdd);
+        f.ctl.act(ModelAction::AddCustomModel("   ".into()));
+        assert!(f.ctl.view.error.is_some() && count(&f) == 3 && f.ctl.view.add_open);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
 
-        let cheaper = ModelDef {
-            price_in: 0.5,
-            ..model("m4", "AHW_KEY")
-        };
+        // An edited model missing its display name is refused on Apply and nothing is written.
+        let mut incomplete = f.ctl.view.models[0].clone();
+        incomplete.name = "   ".into();
+        f.ctl.act(ModelAction::Update(to_value(&incomplete)));
+        f.ctl.act(ModelAction::Apply);
+        assert!(f.ctl.view.error.is_some());
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        f.ctl.act(ModelAction::Cancel);
+
+        f.ctl.act(ModelAction::AddCustomModel("gpt-x".into()));
+        f.ctl.act(ModelAction::Apply);
+        assert!(f.ctl.view.error.is_none() && !f.ctl.view.add_open && count(&f) == 4);
+
+        let mut cheaper = f.ctl.view.models[3].clone();
+        cheaper.price_in = 0.5;
         f.ctl.act(ModelAction::Update(to_value(&cheaper)));
+        f.ctl.act(ModelAction::Apply);
         let on_disk: Vec<ModelDef> =
             serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         assert_eq!(on_disk[3], cheaper);
 
-        // Each change is one undo step: the update first, then the add.
+        // Each applied change is one undo step: the update first, then the add.
         f.ctl.undo();
-        assert_eq!(f.ctl.view.models[3], model("m4", "AHW_KEY"));
+        assert_eq!(f.ctl.view.models[3].price_in, 0.0);
         f.ctl.undo();
         assert_eq!(count(&f), 3);
         assert!(!f.ctl.can_undo());
@@ -1499,7 +1667,8 @@ mod tests {
     #[test]
     fn a20_04_every_control_of_the_models_page_has_a_name() {
         let mut f = fixture();
-        f.ctl.act(ModelAction::New);
+        f.ctl.act(ModelAction::ToggleAdd);
+        f.ctl.act(ModelAction::ToggleAdvanced);
         f.ctl.act(ModelAction::Edit("m1".to_owned()));
         f.ctl.act(ModelAction::AskRemove("m1".to_owned()));
         crate::a11y::assert_controls_named(&models_html(f.ctl.view.clone()));
@@ -1610,5 +1779,44 @@ mod tests {
         }
         assert_eq!(h.matches("role=\"slider\"").count(), 2);
         assert!(h.contains("aria-label=\"Mã màu HEX\""));
+    }
+}
+
+#[cfg(test)]
+mod g12_tests {
+    use super::*;
+
+    /// KH-66: the box has 3 by default, a good number is saved, a bad one is refused.
+    #[test]
+    fn kh66_the_keepwarm_box_takes_a_whole_number_from_1() {
+        assert_eq!(Settings::default().keepwarm_max, 3);
+        assert_eq!(parse_keepwarm_max(" 1 "), Some(1));
+        for bad in ["0", "", "x", "-1", "1.5"] {
+            assert_eq!(parse_keepwarm_max(bad), None, "{bad}");
+        }
+        let mut s = Settings::default();
+        Edit::KeepwarmMax(1).apply(&mut s);
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["keepwarm_max"], 1);
+    }
+
+    #[test]
+    fn kh66_the_box_is_on_the_models_page() {
+        #[component]
+        fn Frame(settings: Settings) -> Element {
+            rsx! { KeepwarmMaxField { settings, on_change: |_| {} } }
+        }
+        let mut dom = VirtualDom::new_with_props(
+            Frame,
+            FrameProps {
+                settings: Settings::default(),
+            },
+        );
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert!(
+            h.contains("Số hội thoại giữ ấm cùng lúc") && h.contains("value=\"3\""),
+            "{h}"
+        );
     }
 }

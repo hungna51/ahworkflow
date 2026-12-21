@@ -27,6 +27,34 @@ pub fn env_name(key: &str) -> String {
     format!("AHW_SETTING_{}", key.to_uppercase())
 }
 
+/// The reserved key of a listening plugin's ceiling in `settings.json` (G7 plan K15). The
+/// dot keeps it apart from every declared key, and it never becomes an `AHW_SETTING_*`.
+pub const CEILING_KEY: &str = "ahw.max_in_flight";
+/// The ceiling of a plugin that has none saved (G7 spec item 25).
+pub const DEFAULT_CEILING: usize = 3;
+
+/// A limit as the user set it: a whole number from 1; anything else counts as 1 (G7
+/// spec item 47).
+pub fn limit_of(value: &Value) -> usize {
+    value.as_u64().map_or(1, |n| n.max(1) as usize)
+}
+
+/// How many jobs from the plugin's source blocks may run at once, over every workflow.
+pub fn ceiling(plugin_dir: &Path) -> usize {
+    saved(plugin_dir)
+        .get(CEILING_KEY)
+        .map_or(DEFAULT_CEILING, limit_of)
+}
+
+/// Saves the plugin's ceiling.
+pub fn set_ceiling(plugin_dir: &Path, ceiling: usize) -> Result<(), String> {
+    let mut all = saved(plugin_dir);
+    all.insert(CEILING_KEY.to_owned(), ceiling.max(1).into());
+    let text = serde_json::to_string_pretty(&all).expect("a json map serializes");
+    write_atomic(&plugin_dir.join(FILE), text.as_bytes())
+        .map_err(|e| format!("không ghi được {FILE}: {e}"))
+}
+
 fn plugin_id(plugin_dir: &Path) -> String {
     plugin_dir
         .file_name()
@@ -118,6 +146,112 @@ fn check(d: &SettingDecl, value: &Value) -> Result<(), String> {
         SettingKind::Choice => format!("`{key}` phải là một trong: {}", d.choices.join(", ")),
         _ => format!("`{key}` phải là chữ"),
     })
+}
+
+/// Settings changes reported when replacing a plugin with a new manifest.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SettingsChanges {
+    pub reset_settings: Vec<String>,
+    pub removed_secrets: Vec<String>,
+}
+
+/// Computes which saved settings will be reset and which old secret keys will be deleted
+/// without modifying `settings.json` or reading/modifying the key store.
+pub fn preview_reconcile(
+    plugin_dir: &Path,
+    old_decls: Option<&[SettingDecl]>,
+    new_decls: &[SettingDecl],
+) -> SettingsChanges {
+    let mut removed_secrets = Vec::new();
+    if let Some(old) = old_decls {
+        for d in old.iter().filter(|d| d.kind == SettingKind::Secret) {
+            let kept = new_decls
+                .iter()
+                .find(|n| n.key == d.key)
+                .is_some_and(|n| n.kind == SettingKind::Secret);
+            if !kept {
+                removed_secrets.push(d.key.clone());
+            }
+        }
+    }
+    removed_secrets.sort();
+
+    let mut reset_settings = Vec::new();
+    for (k, v) in saved(plugin_dir) {
+        if k == CEILING_KEY {
+            continue;
+        }
+        if let Some(decl) = new_decls.iter().find(|n| n.key == k)
+            && (decl.kind == SettingKind::Secret || check(decl, &v).is_err())
+        {
+            reset_settings.push(k);
+        }
+    }
+    reset_settings.sort();
+
+    SettingsChanges {
+        reset_settings,
+        removed_secrets,
+    }
+}
+
+/// Result of applying [`reconcile`] after a replace has already swapped the folders.
+/// Partial cleanup failures are recorded instead of aborting registration.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReconcileOutcome {
+    pub changes: SettingsChanges,
+    /// Secret keys whose deletion failed; kept so a future replace or remove can retry.
+    pub failed_secrets: Vec<String>,
+    /// Human-readable warnings for unfinished cleanup steps (never contains secret values).
+    pub warnings: Vec<String>,
+}
+
+/// Applies [`preview_reconcile`] to `settings.json` and `keys` after a replace succeeds.
+/// Never touches [`CEILING_KEY`] and never reads secret values. Continues past individual
+/// failures so the already-installed new plugin remains usable.
+pub fn reconcile(
+    plugin_dir: &Path,
+    id: &str,
+    old_decls: Option<&[SettingDecl]>,
+    new_decls: &[SettingDecl],
+    keys: &dyn crate::plugins::Keys,
+    pending_secrets: &[String],
+) -> ReconcileOutcome {
+    let changes = preview_reconcile(plugin_dir, old_decls, new_decls);
+    let mut to_delete = changes.removed_secrets.clone();
+    for k in pending_secrets {
+        let reused_as_secret = new_decls
+            .iter()
+            .any(|n| n.key == *k && n.kind == SettingKind::Secret);
+        if !reused_as_secret && !to_delete.contains(k) {
+            to_delete.push(k.clone());
+        }
+    }
+    to_delete.sort();
+
+    let mut failed_secrets = Vec::new();
+    let mut warnings = Vec::new();
+    for k in to_delete {
+        if let Err(e) = keys.delete(&secret_name(id, &k)) {
+            warnings.push(format!("could not delete removed secret `{k}`: {e}"));
+            failed_secrets.push(k);
+        }
+    }
+    if !changes.reset_settings.is_empty() {
+        let mut all = saved(plugin_dir);
+        for k in &changes.reset_settings {
+            all.remove(k);
+        }
+        let text = serde_json::to_string_pretty(&all).expect("a json map serializes");
+        if let Err(e) = write_atomic(&plugin_dir.join(FILE), text.as_bytes()) {
+            warnings.push(format!("could not update `{FILE}`: {e}"));
+        }
+    }
+    ReconcileOutcome {
+        changes,
+        failed_secrets,
+        warnings,
+    }
 }
 
 /// What a plugin process gets from the plugin's settings. No `Debug`: it holds secrets.

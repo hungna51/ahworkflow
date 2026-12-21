@@ -47,6 +47,11 @@ impl Redactor {
         r
     }
 
+    /// The keys this holds, as text.
+    pub fn secrets(&self) -> Vec<String> {
+        self.keys.iter().map(|k| k.iter().collect()).collect()
+    }
+
     /// An empty key is ignored; longer keys are tried first.
     pub fn add(&mut self, key: &str) {
         if key.is_empty() {

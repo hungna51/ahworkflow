@@ -1,0 +1,19 @@
+# Checklist G11 (bước 4)
+
+Soát `spec.md` (điều 1 đến 46, N1 đến N6, 10 câu bước 2 và 3 điểm AI tự điền còn lại) và `plan.md` đủ và rõ chưa. Soát bởi AI ngày 2026-12-16 (chờ QA/PO duyệt bước 4 trước khi qua bước 5/7). Mục này thuần soát tài liệu, không sửa mã hay test.
+
+- [x] Làm gì nói rõ được: thêm module dựng sẵn `run_workflow` ("Gọi workflow", nhóm "Đầu ra") với 2 cổng vào (`data`, `files`) và 1 cổng ra (`out`); gọi sang workflow khác hoặc chính nó; truyền JSON + chép nhiều tệp sang cổng chỉ định của module đích; vào được mọi loại module kể cả module nguồn của plugin; job gọi đi tiếp ngay không chờ; chặn vòng vô hạn bằng đếm `call_depth` (mặc định 20); từ chối thiếu cổng vào (điều 42) và từ chối đích nằm giữa `split`–`merge(gather)` (điều 43).
+- [x] Mười câu đã chốt bước 2 và sáu điểm AI tự điền (ba điểm đã nhận ở bước 2: điều 42, 43, 44; ba điểm để chốt cùng bước 3: điều 6, 7, 24/46) đều có chỗ rõ trong `plan.md`.
+- [x] Không có phần giả: không chờ kết quả job được gọi, không hủy dây chuyền, không tự bật workflow đích đang dừng, không nối vòng trong cùng một workflow, không truyền tham chiếu tệp không chép, không gọi ra ngoài thư mục dữ liệu, không báo `ack`/`done` giả cho tiến trình nghe (đều ghi rõ ở "Ngoài phạm vi").
+- [x] Mỗi điều đo được: đọc hàng đợi, `runs/<job>/call_depth`, `runs/<job>/origin.json`, `workspaces/<target>/<job>/in/`, `out.json`, `events.jsonl` hai chiều, số job đang chạy so với `max_in_flight` và trần plugin, test `ahw trigger` giữ nguyên từ chối ở module nguồn, test `a11y` + theme sáng/tối + 375 px, và workflow mẫu trong `examples/`.
+- [x] Ràng buộc test khóa (N1) giữ trọn: `register_run_workflow(&ctx)` tách khỏi `register_builtins` để không đổi số lượng bộ G1; giữ nguyên `BlockType`; giữ nguyên `Engine::trigger`, `trigger_files`, `refuse_source` và định dạng tệp `revision` của V8.
+- [x] An toàn đồng thời và crash recovery (N2, N3, điều 31, 32): không lấy `EngineLock` của workflow đích; `Queue::push` dùng tên tệp `<seq>_<job>.json` qua `write_atomic` nên hai tiến trình đẩy song song không ghi đè mất tệp (`store.rs:158-247`); `dispatch.json` + thứ tự ghi xong mọi dữ liệu trước khi `enqueue` bảo đảm chết giữa chừng không tạo job dở dang và chạy lại không tạo job trùng; lỗi trước khi ghi `dispatched: true` không khóa lần thử lại sau khi sửa cấu hình.
+- [x] Ranh giới bảo mật / dữ liệu sạch: tên thư mục workflow đích kiểm tra không chứa `/`, `\`, `..`; tệp sang workflow đích được chép độc lập bằng `copy_into` (điều 10); lõi không chứa từ riêng của Teams hay đơn hàng (N5); không ghi gì vào workflow đích ngoài tạo job mới (N6).
+- [x] Quy tắc chữ giao diện và trợ năng (điều 39): chữ mới trong `strings.rs`, tiếng Việt, dùng `"module"` (không dùng `"khối"`), có tên truy cập và đi được bằng bàn phím.
+- [x] Phân rã đúng thứ tự PR (< 1500 dòng/PR): PR 1 (lõi `model.rs`, `registry.rs`, `engine/calling.rs`, `events.rs`), PR 2 (giao diện `ahw-app` & `ahw` CLI), PR 3 (workflow mẫu & converge).
+- [ ] **Chưa rõ, để lại cho bước 7:** câu chữ chính xác của các thông báo lỗi chi tiết (thiếu cổng vào, nằm giữa `split`–`merge(gather)`, quá `max_depth`, sai kiểu `text`), chữ trong bảng thuộc tính/canvas, và giá trị hằng đại diện "Chính workflow này" (ví dụ `"__self__"`). Spec nêu đúng nội dung phải có; bước 7 khóa câu chữ bằng test.
+- [ ] **Chưa kiểm được trước khi làm PR 2 (`ahw-app` & CLI):** cách `inspector.rs` / `config_form.rs` lấy `workflows_root` cho `catalog::list`, cấu trúc cụ thể của `bin/ahw.rs` phần thêm/sửa `config` của `run_workflow` (điều 38), và `catalog.rs` xử lý tên thư mục workflow có khoảng trắng hay nhiều cấp không (đều đã ghi ở mục `"Rủi ro & Chưa biết"` của `plan.md`).
+
+## Lệch giữa spec và plan sau khi soát
+
+- Không có. Toàn bộ điều 1 đến 46 và N1 đến N6 đã gắn vào 3 PR dự kiến ở `plan.md`; ba điểm AI tự điền còn lại trong spec (điều 6, điều 7, điều 24/46) đã tách mục riêng xin PO xác nhận chốt cùng bước 3/4.

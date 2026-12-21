@@ -72,6 +72,15 @@ pub(crate) fn provide_env(ctx: &Context, name: &str, env: Arc<PluginEnv>) -> Reg
     ctx.provide(&format!("{ENV_PREFIX}{name}"), env)
 }
 
+/// The values of the secret settings of every plugin that has a tool, to be hidden (G12 item 22).
+pub(crate) fn plugin_secrets(ctx: &Context) -> Vec<String> {
+    let envs = ctx.service_keys(ENV_PREFIX).into_iter();
+    let envs = envs.filter_map(|k| ctx.service::<Arc<PluginEnv>>(&k));
+    envs.filter_map(|env| env.resolve().ok())
+        .flat_map(|e| e.secrets)
+        .collect()
+}
+
 pub fn get(ctx: &Context, name: &str) -> Option<Arc<ToolDef>> {
     ctx.service(&format!("{KEY_PREFIX}{name}"))
 }
@@ -94,6 +103,20 @@ pub fn call(
     grant: &Grant,
     workspace: &Path,
     job: &str,
+) -> Result<Value, String> {
+    call_hiding(ctx, name, args, grant, workspace, job, &[])
+}
+
+/// [`call`] that also hides each of `secrets` in what the tool prints, so the key of a model
+/// does not reach `run.log` through a tool that echoes it (G12 item 22).
+pub fn call_hiding(
+    ctx: &Context,
+    name: &str,
+    args: &Value,
+    grant: &Grant,
+    workspace: &Path,
+    job: &str,
+    secrets: &[String],
 ) -> Result<Value, String> {
     let def = get(ctx, name).ok_or_else(|| format!("không có công cụ `{name}`"))?;
     let listed = |list: &[String]| list.iter().any(|t| t == name);
@@ -119,10 +142,11 @@ pub fn call(
         config: &config,
         inputs,
     };
-    let settings = match ctx.service::<Arc<PluginEnv>>(&format!("{ENV_PREFIX}{name}")) {
+    let mut settings = match ctx.service::<Arc<PluginEnv>>(&format!("{ENV_PREFIX}{name}")) {
         Some(env) => env.resolve()?,
         None => ProcessEnv::default(),
     };
+    settings.secrets.extend(secrets.iter().cloned());
     let mut out = plugin::run_process_with(&input, &settings)?;
     if let Some(error) = out.remove("error") {
         return Err(error

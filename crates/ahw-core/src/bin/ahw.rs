@@ -6,31 +6,39 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use ahw_core::actions::{self, ActionLog, Filter};
+use ahw_core::ai::keep::Clock;
 use ahw_core::ai::models::{self, ModelDef, ModelKind, Models};
 use ahw_core::ai::{limits, skill};
 use ahw_core::command::{
     Editor, KeySource, add_model_as, delete_key_as, install_plugin_as, key_status, list_models,
-    purge_as, remove_model_and_key_as, remove_plugin_as, set_key_as, set_plugin_enabled_as,
+    purge_as, record_replace_error, remove_model_and_key_as, remove_plugin_as, replace_plugin_as,
+    set_key_as, set_plugin_enabled_as,
 };
 use ahw_core::context::{Context, Registration};
 use ahw_core::engine::{Actor, Engine, EngineError};
 use ahw_core::model::Workflow;
-use ahw_core::plugins::{PluginManager, Status as PluginStatus, StoreKeys};
+use ahw_core::plugins::{PluginManager, ReplaceReport, Status as PluginStatus, StoreKeys};
 use ahw_core::types::PortTypes;
 use ahw_core::{plugin, registry};
 
 const USAGE: &str = "usage:
   ahw validate <workflow>
-  ahw trigger <workflow> <block> [--text <text>] [--file <path>]
+  ahw trigger <workflow> <block> [--text <text>] [--file <path>] [--ma-don <order>]
+  ahw pause-don <workflow> <order>   (the order's job stops at its next block)
+  ahw resume-don <workflow> <order>
+  ahw don <workflow> <order>         (prints state/don/<order>.json)
   ahw step <workflow>
   ahw run <workflow>
   ahw pause <workflow> <block>
   ahw resume <workflow> <block>
   ahw job <workflow> <job>
   ahw pending <workflow>
+  ahw status <workflow>            (jobs waiting for a plugin: block, job, reason)
   ahw approve <workflow> <block> <job>
   ahw reject <workflow> <block> <job> [--reason <text>]
   ahw cancel <workflow> <job>
+  ahw conversations <workflow> [list]      (the kept conversations of the workflow)
+  ahw conversations <workflow> delete <module> <key|--all>
   ahw model list
   ahw model add <id> <name> <openai|anthropic|cli> <model-id> [--endpoint <url>] [--key-env <name>]
                 [--price-in <usd>] [--price-out <usd>] [--context <tokens>] [--parallel <n>]
@@ -46,7 +54,7 @@ const USAGE: &str = "usage:
   ahw assistant chats [--all]      (newest first, 50 unless --all)
   ahw assistant draft <chat> --merge|--discard
   ahw plugin list
-  ahw plugin install <folder|file.zip>     (lists the programs the plugin will run)
+  ahw plugin install <folder|file.zip> [--replace] [--yes]   (lists the programs the plugin will run)
   ahw plugin remove <id> [--yes]           (without --yes it only says what is used)
   ahw plugin enable <id>
   ahw plugin disable <id>
@@ -92,6 +100,30 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
             .and_then(|e| e.resume(block))
             .map(|()| println!("resumed: {block}"))
             .map_err(|e| e.to_string()),
+        [cmd, wf, don] if cmd == "pause-don" => open_engine(Path::new(wf))
+            .and_then(|e| e.pause_don(don))
+            .map(|()| println!("paused: {don}"))
+            .map_err(|e| e.to_string()),
+        [cmd, wf, don] if cmd == "resume-don" => open_engine(Path::new(wf))
+            .and_then(|e| e.resume_don(don))
+            .map(|()| println!("resumed: {don}"))
+            .map_err(|e| e.to_string()),
+        // Prints the order's state file; a Claude Code run polls this between steps.
+        [cmd, wf, don] if cmd == "don" => match ahw_core::engine::don_in(Path::new(wf), don) {
+            Ok(Some(st)) => serde_json::to_string(&st)
+                .map(|s| println!("{s}"))
+                .map_err(|e| e.to_string()),
+            Ok(None) => Err(format!("no job for order `{don}`")),
+            Err(e) => Err(e.to_string()),
+        },
+        [cmd, wf] if cmd == "status" => {
+            let wf = Path::new(wf);
+            Workflow::load(wf).map_err(|e| e.to_string()).map(|_| {
+                for p in ahw_core::engine::parked_in(wf) {
+                    println!("waiting\t{}\t{}\t{}", p.block, p.job, p.reason);
+                }
+            })
+        }
         [cmd, wf] if cmd == "pending" => open_engine(Path::new(wf))
             .and_then(|e| e.pending())
             .map(|list| {
@@ -115,6 +147,8 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
                 .map(|()| println!("rejected: {job}"))
                 .map_err(|e| e.to_string())
         }
+        [cmd, wf] if cmd == "conversations" => conversations(Path::new(wf), &[]),
+        [cmd, wf, rest @ ..] if cmd == "conversations" => conversations(Path::new(wf), rest),
         [cmd, wf, job] if cmd == "cancel" => open_engine(Path::new(wf))
             .and_then(|e| e.cancel(job))
             .map(|n| println!("cancelled: {job} ({n})"))
@@ -126,18 +160,22 @@ fn run(args: &[String]) -> Option<Result<(), String>> {
                 _ => e.to_string(),
             }),
         [cmd, wf, block, opts @ ..] if cmd == "trigger" => {
-            let (mut text, mut file) = (None, None);
+            let (mut text, mut file, mut don) = (None, None, None);
             let mut opts = opts.iter();
             while let Some(flag) = opts.next() {
                 let slot = match flag.as_str() {
                     "--text" => &mut text,
                     "--file" => &mut file,
+                    "--ma-don" => &mut don,
                     _ => return None,
                 };
                 *slot = Some(opts.next()?.as_str());
             }
             open_engine(Path::new(wf))
-                .and_then(|e| e.trigger(block, text, file.map(Path::new)))
+                .and_then(|e| match don {
+                    Some(d) => e.trigger_don(block, text, file.map(Path::new), d),
+                    None => e.trigger(block, text, file.map(Path::new)),
+                })
                 .map(|job| println!("{job}"))
                 .map_err(|e| e.to_string())
         }
@@ -212,7 +250,9 @@ fn plugin(sub: &str, rest: &[String]) -> Option<Result<(), String>> {
     // The built-in kinds first, so a plugin that clashes with one is refused as in the app.
     let _builtins = registry::register_builtins(&ctx);
     let _approval = registry::register_approval(&ctx);
+    let _run_workflow = registry::register_run_workflow(&ctx);
     let _ai = registry::register_ai(&ctx);
+    let _end = registry::register_end_conversation(&ctx);
     let _secrets = ahw_core::secrets::provide(&ctx, ahw_core::secrets::default_store());
     let _log = actions::provide(&ctx, ActionLog::open(&data));
     let manager = PluginManager::new(ctx.clone(), &data);
@@ -231,14 +271,79 @@ fn plugin(sub: &str, rest: &[String]) -> Option<Result<(), String>> {
             }
             Ok(())
         }
-        ("install", [src]) => install_plugin_as(&ctx, Actor::User, &manager, Path::new(src))
-            .map(|id| {
-                println!("installed {id}");
-                for c in manager.info(&id).map(|i| i.commands).unwrap_or_default() {
-                    println!("runs\t{}\t{}\t{}", c.of, c.name, c.line);
+        ("install", rest) => {
+            let (src, replace, yes) = parse_install_args(rest)?;
+            let src_path = Path::new(src);
+            if !replace {
+                return Some(
+                    install_plugin_as(&ctx, Actor::User, &manager, src_path)
+                        .map(|id| {
+                            println!("installed {id}");
+                            print_plugin_commands(&manager, &id);
+                        })
+                        .map_err(|e| e.to_string()),
+                );
+            }
+            let zip = src_path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+            let preview = if zip {
+                manager.preview_replace_zip(src_path)
+            } else {
+                manager.preview_replace_dir(src_path)
+            };
+            let preview = match preview {
+                Ok(p) => p,
+                Err(e) => {
+                    record_replace_error(&ctx, Actor::User, src_path, &e);
+                    return Some(Err(e.to_string()));
                 }
-            })
-            .map_err(|e| e.to_string()),
+            };
+            if preview.already_installed && preview.removed_usage.blocks > 0 && !yes {
+                println!(
+                    "replacing {} drops block(s) [{}] used by {} blocks in {} workflows: {}",
+                    preview.info.id,
+                    preview.removed_blocks.join(", "),
+                    preview.removed_usage.blocks,
+                    preview.removed_usage.workflows.len(),
+                    preview.removed_usage.workflows.join(", "),
+                );
+                println!("nothing was replaced; add --yes to continue");
+                return Some(Ok(()));
+            }
+            let remover = cli_remover();
+            let keys = StoreKeys(ahw_core::secrets::store(&ctx));
+            replace_plugin_as(&ctx, Actor::User, &manager, &*remover, &keys, src_path)
+                .map(|rep| {
+                    if rep.replaced {
+                        let old_v = rep.old_version.as_deref().unwrap_or("error");
+                        println!(
+                            "replaced {}\t{} -> {}",
+                            rep.info.id, old_v, rep.info.version
+                        );
+                    } else {
+                        println!("installed {}", rep.info.id);
+                    }
+                    print_plugin_commands(&manager, &rep.info.id);
+                    if !rep.removed_blocks.is_empty() {
+                        println!("removed blocks\t{}", rep.removed_blocks.join(", "));
+                    }
+                    if !rep.removed_tools.is_empty() {
+                        println!("removed tools\t{}", rep.removed_tools.join(", "));
+                    }
+                    if !rep.settings.reset_settings.is_empty() {
+                        println!("reset settings\t{}", rep.settings.reset_settings.join(", "));
+                    }
+                    let deleted_secrets = deleted_secret_names(&rep);
+                    if !deleted_secrets.is_empty() {
+                        println!("removed secrets\t{}", deleted_secrets.join(", "));
+                    }
+                    for w in &rep.warnings {
+                        println!("warning\t{w}");
+                    }
+                })
+                .map_err(|e| e.to_string())
+        }
         ("remove", [id, flag @ ..]) if flag.iter().all(|a| a == "--yes") && flag.len() <= 1 => {
             let usage = manager.usage(id);
             println!(
@@ -269,6 +374,56 @@ fn plugin(sub: &str, rest: &[String]) -> Option<Result<(), String>> {
         }
         _ => return None,
     })
+}
+
+fn parse_install_args(rest: &[String]) -> Option<(&str, bool, bool)> {
+    let (mut src, mut replace, mut yes) = (None, false, false);
+    for a in rest {
+        match a.as_str() {
+            "--replace" if !replace => replace = true,
+            "--yes" if !yes => yes = true,
+            s if s.starts_with('-') => return None,
+            s if src.is_none() => src = Some(s),
+            _ => return None,
+        }
+    }
+    let src = src?;
+    if yes && !replace {
+        return None;
+    }
+    Some((src, replace, yes))
+}
+
+fn print_plugin_commands(manager: &PluginManager, id: &str) {
+    for c in manager.info(id).map(|i| i.commands).unwrap_or_default() {
+        // The listener is not run once per job like the rest (G7 item 33).
+        let note = if c.of == "listen" {
+            "\t(kept running while a workflow that uses the plugin runs)"
+        } else {
+            ""
+        };
+        println!("runs\t{}\t{}\t{}{note}", c.of, c.name, c.line);
+    }
+}
+
+fn cli_remover() -> Box<dyn ahw_core::retention::Remover> {
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("AHW_TRASH_DIR").filter(|v| !v.is_empty()) {
+        struct DirRemover(PathBuf);
+        impl ahw_core::retention::Remover for DirRemover {
+            fn remove(&self, path: &Path) -> std::io::Result<()> {
+                std::fs::create_dir_all(&self.0)?;
+                let name = path.file_name().unwrap_or_default();
+                let dest = self.0.join(name);
+                if dest.is_dir() {
+                    std::fs::remove_dir_all(&dest)?;
+                }
+                std::fs::rename(path, &dest)
+            }
+        }
+        return Box::new(DirRemover(PathBuf::from(dir)));
+    }
+    Box::new(ahw_core::retention::TrashRemover)
 }
 
 /// The tools of a chat without a window: no workflow tab to open, an `Editor` per workflow.
@@ -550,9 +705,12 @@ fn open_engine(wf: &Path) -> Result<Engine, EngineError> {
     let ctx = Context::new();
     let mut regs = registry::register_builtins(&ctx)?;
     regs.push(registry::register_approval(&ctx)?);
+    regs.push(registry::register_run_workflow(&ctx)?);
     regs.push(registry::register_ai(&ctx)?);
+    regs.push(registry::register_end_conversation(&ctx)?);
     regs.push(ahw_core::ai::provide_ping(&ctx));
     regs.push(limits::provide(&ctx));
+    regs.push(ahw_core::plugin_limits::provide(&ctx));
     regs.push(skill::provide(&ctx, &data.join("skills")));
     regs.push(models::provide(&ctx, &data.join("models.json")));
     regs.push(ahw_core::secrets::provide(
@@ -685,6 +843,55 @@ fn key(sub: &str, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `ahw conversations <workflow> [list | delete <module> <key|--all>]` (G12 item 48).
+fn conversations(wf: &Path, args: &[String]) -> Result<(), String> {
+    let now = ahw_core::ai::keep::SystemClock.now_ms();
+    match args {
+        [] => list_conversations(wf, now),
+        [sub] if sub == "list" => list_conversations(wf, now),
+        [sub, module, which] if sub == "delete" => {
+            let key = (which != "--all").then_some(which.as_str());
+            let found = ahw_core::command::list_conversations(wf, now)
+                .iter()
+                .filter(|i| i.module == *module && key.is_none_or(|k| i.key == k))
+                .count();
+            if found == 0 {
+                return Err(format!(
+                    "không có hội thoại nào của module `{module}` khớp `{which}`"
+                ));
+            }
+            let n = ahw_core::command::delete_conversation(wf, module, key, now)
+                .map_err(|e| e.to_string())?;
+            println!("đã xóa {n} hội thoại của module {module}");
+            Ok(())
+        }
+        _ => Err(
+            "dùng: ahw conversations <workflow> [list | delete <module> <khóa|--all>]".to_owned(),
+        ),
+    }
+}
+
+fn list_conversations(wf: &Path, now: u64) -> Result<(), String> {
+    for i in ahw_core::command::list_conversations(wf, now) {
+        let warm = if i.warm {
+            "đang giữ ấm".to_owned()
+        } else {
+            format!("không giữ ấm {}", i.reason)
+        };
+        println!(
+            "{}\t{}\t{} lượt\tcòn {} phút\t{}\t{} ping\t{:.4} USD",
+            i.module,
+            i.key,
+            i.turns,
+            i.left_ms / 60_000,
+            warm.trim_end(),
+            i.pings,
+            i.spent_usd
+        );
+    }
+    Ok(())
+}
+
 /// `block` is a block id, or `--all` for every `ai` block; the model must be listed.
 fn assign(wf: &Path, block: &str, model: &str) -> Result<(), String> {
     let known = list_models(&models()).map_err(|e| e.to_string())?;
@@ -714,4 +921,51 @@ fn run_forever(wf: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     rt.block_on(Arc::new(engine).run(Arc::new(AtomicBool::new(false))))
         .map_err(|e| e.to_string())
+}
+
+fn deleted_secret_names(rep: &ReplaceReport) -> Vec<&str> {
+    rep.settings
+        .removed_secrets
+        .iter()
+        .map(String::as_str)
+        .filter(|k| !rep.failed_secrets.iter().any(|f| f == k))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::deleted_secret_names;
+    use ahw_core::plugin::PluginInfo;
+    use ahw_core::plugin_settings::SettingsChanges;
+    use ahw_core::plugins::{ReplaceReport, Usage};
+
+    #[test]
+    fn removed_secrets_line_excludes_keys_with_delete_warnings() {
+        let rep = ReplaceReport {
+            info: PluginInfo {
+                id: "p".into(),
+                title: "P".into(),
+                version: "2.0.0".into(),
+                description: String::new(),
+                blocks: Vec::new(),
+                tools: Vec::new(),
+                settings: Vec::new(),
+                tabs: Vec::new(),
+                commands: Vec::new(),
+                listen: None,
+            },
+            replaced: true,
+            old_version: Some("1.0.0".into()),
+            removed_blocks: Vec::new(),
+            removed_tools: Vec::new(),
+            removed_usage: Usage::default(),
+            settings: SettingsChanges {
+                reset_settings: Vec::new(),
+                removed_secrets: vec!["k".into(), "k_ok".into()],
+            },
+            warnings: vec!["could not delete removed secret `k`: keyring locked".into()],
+            failed_secrets: vec!["k".into()],
+        };
+        assert_eq!(deleted_secret_names(&rep), vec!["k_ok"]);
+    }
 }
