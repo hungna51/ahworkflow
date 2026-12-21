@@ -59,7 +59,8 @@ pub fn job(wf_dir: &Path, job: &str) -> io::Result<JobReport> {
             | EventKind::Resumed { .. }
             | EventKind::CalledWorkflow { .. }
             | EventKind::CalledBy { .. }
-            | EventKind::ListenerExited { .. } => {}
+            | EventKind::ListenerExited { .. }
+            | EventKind::PluginNotify { .. } => {}
         }
     }
     let waiting = waiting
