@@ -629,6 +629,18 @@ impl Panel {
                     values: vec![],
                 });
             }
+            Some(Target::Views(ViewOp::SetRules { name, .. })) if o.view == name => {
+                // Re-run query so the plugin computes row colours for the updated rules (spec 3.2 deviation).
+                self.follow = Some(Run {
+                    section: None,
+                    target: Target::Query(plugin_bang::run_stdin(
+                        &o.source,
+                        &o.view,
+                        Some(&o.applied),
+                    )),
+                    values: vec![],
+                });
+            }
             _ => {}
         }
         self.notice = None;
@@ -3003,6 +3015,7 @@ mod g8_tests {
                 built_in: *n == "ALL",
                 default: false,
                 query: Default::default(),
+                rules: vec![],
             })
             .collect();
         Screen {
@@ -3039,6 +3052,7 @@ mod g8_tests {
         let save = ViewOp::Save {
             name: "Việc gấp".into(),
             query: Default::default(),
+            rules: vec![],
         };
         let job = p
             .start(Run {
@@ -3214,6 +3228,7 @@ mod g8_tests {
             .start(run(ViewOp::Save {
                 name: "Mới".into(),
                 query: Default::default(),
+                rules: vec![],
             }))
             .unwrap();
         p.finish(
