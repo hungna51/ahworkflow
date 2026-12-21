@@ -248,6 +248,7 @@ pub struct ViewDef {
     pub built_in: bool,
     pub default: bool,
     pub query: Query,
+    pub rules: Vec<crate::plugin_mau::Rule>,
 }
 
 /// The screen `bang_don`: the table itself is the `Table` of the screen and the rich parts are in its `More`.
@@ -509,6 +510,7 @@ fn views_of(v: Option<&Value>, at: &str) -> Result<Vec<ViewDef>, TabError> {
             built_in: o.get("co_san").and_then(Value::as_bool).unwrap_or(false),
             default: o.get("mac_dinh").and_then(Value::as_bool).unwrap_or(false),
             query,
+            rules: crate::plugin_mau::rules_from_json(o.get("mau")),
         });
     }
     Ok(out)
@@ -633,22 +635,43 @@ pub fn run_stdin(source: &str, view: &str, over: Option<&Query>) -> Value {
 /// What view management commands send to `tab che-do-xem-luu`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ViewOp {
-    Save { name: String, query: Query },
-    Overwrite { name: String, query: Query },
-    Rename { name: String, new: String },
-    Delete { name: String },
-    SetDefault { name: String },
+    Save {
+        name: String,
+        query: Query,
+        rules: Vec<crate::plugin_mau::Rule>,
+    },
+    Overwrite {
+        name: String,
+        query: Query,
+    },
+    Rename {
+        name: String,
+        new: String,
+    },
+    Delete {
+        name: String,
+    },
+    SetDefault {
+        name: String,
+    },
     ClearDefault,
+    SetRules {
+        name: String,
+        rules: Vec<crate::plugin_mau::Rule>,
+    },
 }
 
 impl ViewOp {
     pub fn stdin(&self, source: &str) -> Value {
         let mut v = json!({ "inputs": { "nguon": source } });
         match self {
-            ViewOp::Save { name, query } => {
+            ViewOp::Save { name, query, rules } => {
                 v["thao_tac"] = json!("luu");
                 v["ten"] = json!(name);
                 v["truy_van"] = query.to_json();
+                if !rules.is_empty() {
+                    v["mau"] = crate::plugin_mau::rules_to_json(rules);
+                }
             }
             ViewOp::Overwrite { name, query } => {
                 v["thao_tac"] = json!("ghi_de");
@@ -670,6 +693,11 @@ impl ViewOp {
             }
             ViewOp::ClearDefault => {
                 v["thao_tac"] = json!("bo_mac_dinh");
+            }
+            ViewOp::SetRules { name, rules } => {
+                v["thao_tac"] = json!("mau_ghi");
+                v["ten"] = json!(name);
+                v["mau"] = crate::plugin_mau::rules_to_json(rules);
             }
         }
         v

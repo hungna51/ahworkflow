@@ -32,6 +32,7 @@ const SAVE_NEW: &str = "save_new";
 const ICON_GROUP: &str = "M3 6h18M3 12h12M3 18h6";
 const ICON_SORT: &str = "M8 4v16M4 16l4 4 4-4M16 20V4M12 8l4-4 4 4";
 const ICON_FILTER: &str = "M3 5h18l-7 8v6l-4 2v-8z";
+const ICON_PALETTE: &str = "M12 3a9 9 0 0 0 0 18h1.5a2.5 2.5 0 0 0 0-5H12a1 1 0 0 1-1-1 1 1 0 0 1 1-1h2a7 7 0 0 0 0-11zM7.5 11.5h.01M9.5 7.5h.01M14.5 7.5h.01M16.5 11.5h.01";
 const ICON_OFF: &str = "M18 6 6 18M6 6l12 12";
 const ICON_EDIT: &str = "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z";
 
@@ -431,6 +432,7 @@ pub fn OrdersScreen(
     page_failed: bool,
 ) -> Element {
     let mut filters_open = use_signal(|| false);
+    let mut colors_open = use_signal(|| false);
     // The orders chosen (G14 item 14): they stay through a new page, a sort or a group, and go when a filter hides them.
     let pick = Pick {
         ids: use_signal(BTreeSet::new),
@@ -460,6 +462,7 @@ pub fn OrdersScreen(
     let g_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
     let s_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
     let f_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
+    let c_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
     let view_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
     let mut dialog: Signal<Option<Dialog>> = use_signal(|| None);
     let mut ctx: Signal<Option<(String, Option<Point>)>> = use_signal(|| None);
@@ -813,7 +816,35 @@ pub fn OrdersScreen(
                     expanded: filters_open(),
                     disabled: false,
                     trigger: f_btn,
-                    on_click: move |()| filters_open.set(!filters_open()),
+                    on_click: move |()| {
+                        let next = !filters_open();
+                        filters_open.set(next);
+                        if next {
+                            colors_open.set(false);
+                        }
+                    },
+                }
+                ToolButton {
+                    title: t("orders.colors").to_owned(),
+                    path: ICON_PALETTE,
+                    on: colors_open()
+                        || orders
+                            .views
+                            .iter()
+                            .find(|v| v.name == orders.view)
+                            .is_some_and(|v| !v.rules.is_empty()),
+                    data_role: "orders-colors",
+                    popup: false,
+                    expanded: colors_open(),
+                    disabled: false,
+                    trigger: c_btn,
+                    on_click: move |()| {
+                        let next = !colors_open();
+                        colors_open.set(next);
+                        if next {
+                            filters_open.set(false);
+                        }
+                    },
                 }
             }
         }
@@ -887,6 +918,36 @@ pub fn OrdersScreen(
                         filters_open.set(false);
                         spawn(async move {
                             if let Some(e) = f_btn() {
+                                let _ = e.set_focus(true).await;
+                            }
+                        });
+                    },
+                }
+            }
+            if colors_open() {
+                crate::plugin_mau::ColorPanel {
+                    view_name: orders.view.clone(),
+                    cols: orders.cols.clone(),
+                    rules: orders
+                        .views
+                        .iter()
+                        .find(|v| v.name == orders.view)
+                        .map_or_else(Vec::new, |v| v.rules.clone()),
+                    seen: seen().1,
+                    disabled,
+                    on_save: {
+                        let vname = orders.view.clone();
+                        move |rules| {
+                            views.call(ViewOp::SetRules {
+                                name: vname.clone(),
+                                rules,
+                            });
+                        }
+                    },
+                    on_close: move |()| {
+                        colors_open.set(false);
+                        spawn(async move {
+                            if let Some(e) = c_btn() {
                                 let _ = e.set_focus(true).await;
                             }
                         });
@@ -972,10 +1033,15 @@ pub fn OrdersScreen(
                 on_cancel: move |()| dialog.set(None),
                 on_save: {
                     let q = orders.applied.clone();
+                    let cur_rules = orders
+                        .views
+                        .iter()
+                        .find(|v| v.name == orders.view)
+                        .map_or_else(Vec::new, |v| v.rules.clone());
                     move |name: String| {
                         match dialog() {
                             Some(Dialog::Rename(old)) => views.call(ViewOp::Rename { name: old, new: name }),
-                            _ => views.call(ViewOp::Save { name, query: q.clone() }),
+                            _ => views.call(ViewOp::Save { name, query: q.clone(), rules: cur_rules.clone() }),
                         }
                         dialog.set(None);
                     }
