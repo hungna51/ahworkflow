@@ -33,6 +33,7 @@ const ICON_GROUP: &str = "M3 6h18M3 12h12M3 18h6";
 const ICON_SORT: &str = "M8 4v16M4 16l4 4 4-4M16 20V4M12 8l4-4 4 4";
 const ICON_FILTER: &str = "M3 5h18l-7 8v6l-4 2v-8z";
 const ICON_PALETTE: &str = "M12 3a9 9 0 0 0 0 18h1.5a2.5 2.5 0 0 0 0-5H12a1 1 0 0 1-1-1 1 1 0 0 1 1-1h2a7 7 0 0 0 0-11zM7.5 11.5h.01M9.5 7.5h.01M14.5 7.5h.01M16.5 11.5h.01";
+const ICON_BOLT: &str = "M13 2 3 14h8l-1 8 10-12h-8z";
 const ICON_OFF: &str = "M18 6 6 18M6 6l12 12";
 const ICON_EDIT: &str = "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z";
 
@@ -433,6 +434,67 @@ pub fn OrdersScreen(
 ) -> Element {
     let mut filters_open = use_signal(|| false);
     let mut colors_open = use_signal(|| false);
+    let mut auto_open = use_signal(|| false);
+    let mut auto_rules: Signal<Vec<ahw_core::plugin_auto::AutoRule>> = use_signal(Vec::new);
+    let mut auto_notice: Signal<Option<String>> = use_signal(|| None);
+    let mut auto_busy = use_signal(|| false);
+    let auto_side = side.clone();
+    let auto_source = orders.source.clone();
+    let auto_run = use_callback(move |op: ahw_core::plugin_auto::AutoOp| {
+        let Some(s) = auto_side.clone() else {
+            return;
+        };
+        let src = auto_source.clone();
+        auto_busy.set(true);
+        spawn(async move {
+            match s.call("auto", op.stdin(&src)).await {
+                Ok(ahw_core::plugin_tim::Side::Auto(reply)) => {
+                    auto_rules.set(reply.rules);
+                    let mut parts = Vec::new();
+                    if !reply.message.is_empty() {
+                        parts.push(reply.message);
+                    }
+                    parts.extend(reply.notes);
+                    parts.extend(reply.notifications);
+                    auto_notice.set((!parts.is_empty()).then(|| parts.join(" · ")));
+                }
+                Ok(_) => {}
+                Err(e) => auto_notice.set(Some(e)),
+            }
+            auto_busy.set(false);
+        });
+    });
+    // Load Auto rules for the current source whenever the source changes or the panel opens.
+    {
+        let src = orders.source.clone();
+        let opened = auto_open();
+        let has_side = side.is_some();
+        use_effect(use_reactive!(|src, opened| {
+            let _ = (src, opened);
+            if has_side && opened {
+                auto_run.call(ahw_core::plugin_auto::AutoOp::List);
+            }
+        }));
+    }
+    let mut zooms = use_signal(crate::plugin_table::load_zooms);
+    let zoom_now = zooms
+        .read()
+        .get(&orders.source)
+        .copied()
+        .unwrap_or(crate::plugin_table::ZOOM_DEFAULT);
+    let set_zoom = {
+        let src = orders.source.clone();
+        EventHandler::new(move |next: u16| {
+            let clamped = crate::plugin_table::clamp_zoom(next);
+            let mut map = zooms.write();
+            if clamped == crate::plugin_table::ZOOM_DEFAULT {
+                map.remove(&src);
+            } else {
+                map.insert(src.clone(), clamped);
+            }
+            crate::plugin_table::save_zooms(&map);
+        })
+    };
     // The orders chosen (G14 item 14): they stay through a new page, a sort or a group, and go when a filter hides them.
     let pick = Pick {
         ids: use_signal(BTreeSet::new),
@@ -463,6 +525,7 @@ pub fn OrdersScreen(
     let s_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
     let f_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
     let c_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
+    let a_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
     let view_btn: Signal<Option<Rc<MountedData>>> = use_signal(|| None);
     let mut dialog: Signal<Option<Dialog>> = use_signal(|| None);
     let mut ctx: Signal<Option<(String, Option<Point>)>> = use_signal(|| None);
@@ -701,8 +764,9 @@ pub fn OrdersScreen(
                     }
                     if let Some((name, at)) = ctx() {
                         div {
-                            class: if at.is_some() { "fixed" } else { "absolute left-0 top-full" },
-                            style: at.map(|(x, y)| format!("left:{x}px;top:{y}px")),
+                            key: "{name}",
+                            class: if at.is_some() { "fixed z-50" } else { "absolute left-0 top-full z-50" },
+                            style: at.map(|(x, y)| format!("left:min({x}px,calc(100vw - 16.5rem));top:{y}px")),
                             PopList {
                                 id: "orders-view-menu",
                                 label: t("orders.view_menu"),
@@ -821,6 +885,7 @@ pub fn OrdersScreen(
                         filters_open.set(next);
                         if next {
                             colors_open.set(false);
+                            auto_open.set(false);
                         }
                     },
                 }
@@ -843,6 +908,25 @@ pub fn OrdersScreen(
                         colors_open.set(next);
                         if next {
                             filters_open.set(false);
+                            auto_open.set(false);
+                        }
+                    },
+                }
+                ToolButton {
+                    title: t("orders.auto").to_owned(),
+                    path: ICON_BOLT,
+                    on: auto_open() || auto_rules().iter().any(|r| r.bat),
+                    data_role: "orders-auto",
+                    popup: false,
+                    expanded: auto_open(),
+                    disabled: false,
+                    trigger: a_btn,
+                    on_click: move |()| {
+                        let next = !auto_open();
+                        auto_open.set(next);
+                        if next {
+                            filters_open.set(false);
+                            colors_open.set(false);
                         }
                     },
                 }
@@ -873,12 +957,46 @@ pub fn OrdersScreen(
                 "{note}"
             }
         }
-        div { class: "relative flex min-h-0 min-w-0 items-start gap-3",
-            div { class: "flex min-w-0 flex-1 flex-col gap-2",
-                div { class: "flex shrink-0 items-baseline gap-2",
-                    h3 { class: "text-sm font-semibold", {t("orders.list")} }
-                    if let Some(n) = total {
-                        span { class: "text-xs text-[var(--text-muted)]", "data-role": "orders-total", "{n}" }
+        div { class: "relative flex min-h-0 min-w-0 flex-1 items-start gap-3",
+            div { class: "flex min-h-0 min-w-0 flex-1 flex-col gap-2", style: "max-height:100%",
+                div { class: "flex shrink-0 items-center justify-between gap-2",
+                    div { class: "flex items-baseline gap-2",
+                        h3 { class: "text-sm font-semibold", {t("orders.list")} }
+                        if let Some(n) = total {
+                            span { class: "text-xs text-[var(--text-muted)]", "data-role": "orders-total", "{n}" }
+                        }
+                    }
+                    div {
+                        class: "flex items-center gap-0.5 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-0.5 py-0.5 text-xs",
+                        role: "group",
+                        "aria-label": "Thu phóng bảng đơn",
+                        "data-role": "orders-zoom",
+                        button {
+                            r#type: "button",
+                            class: "flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--hover-bg)] disabled:opacity-40",
+                            title: "Thu nhỏ (Ctrl+-)",
+                            "aria-label": "Thu nhỏ",
+                            disabled: zoom_now <= crate::plugin_table::ZOOM_MIN,
+                            onclick: move |_| set_zoom.call(zoom_now.saturating_sub(crate::plugin_table::ZOOM_STEP)),
+                            "−"
+                        }
+                        button {
+                            r#type: "button",
+                            class: "h-6 min-w-[3rem] rounded px-1.5 font-medium tabular-nums hover:bg-[var(--hover-bg)]",
+                            title: "Đặt lại 100% (Ctrl+0)",
+                            "aria-label": "Đặt lại 100%",
+                            onclick: move |_| set_zoom.call(crate::plugin_table::ZOOM_DEFAULT),
+                            "{zoom_now}%"
+                        }
+                        button {
+                            r#type: "button",
+                            class: "flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--hover-bg)] disabled:opacity-40",
+                            title: "Phóng to (Ctrl++)",
+                            "aria-label": "Phóng to",
+                            disabled: zoom_now >= crate::plugin_table::ZOOM_MAX,
+                            onclick: move |_| set_zoom.call(zoom_now.saturating_add(crate::plugin_table::ZOOM_STEP)),
+                            "+"
+                        }
                     }
                 }
                 if orders.rows.is_empty() {
@@ -893,6 +1011,9 @@ pub fn OrdersScreen(
                         disabled,
                         pick,
                         loading,
+                        fill: true,
+                        zoom: zoom_now,
+                        on_zoom: set_zoom,
                         on_end: (orders.has_more && !page_failed && !edit_open()).then_some(next),
                         on_menu: move |(_, at): (String, Option<Point>)| {
                             menu.set(at);
@@ -948,6 +1069,25 @@ pub fn OrdersScreen(
                         colors_open.set(false);
                         spawn(async move {
                             if let Some(e) = c_btn() {
+                                let _ = e.set_focus(true).await;
+                            }
+                        });
+                    },
+                }
+            }
+            if auto_open() {
+                crate::plugin_auto::AutoPanel {
+                    source: orders.source.clone(),
+                    cols: orders.cols.clone(),
+                    workflows: Vec::new(),
+                    rules: auto_rules(),
+                    notice: auto_notice(),
+                    busy: auto_busy(),
+                    on_op: move |op| auto_run.call(op),
+                    on_close: move |()| {
+                        auto_open.set(false);
+                        spawn(async move {
+                            if let Some(e) = a_btn() {
                                 let _ = e.set_focus(true).await;
                             }
                         });

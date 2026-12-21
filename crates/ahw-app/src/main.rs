@@ -33,6 +33,7 @@ mod order_window;
 #[cfg(test)]
 mod orders_sample;
 mod palette;
+mod plugin_auto;
 mod plugin_bang;
 mod plugin_bang_filters;
 mod plugin_chon;

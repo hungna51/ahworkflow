@@ -715,7 +715,7 @@ pub(crate) fn part(v: &Value, plugin_dir: &Path, at: &str, top: bool) -> Result<
         }
         "sua_nhieu" if top => TabBody::Edited(Box::new(crate::plugin_bang::edited(obj))),
         "che_do_xem_ds" if top => TabBody::Views(Box::new(crate::plugin_bang::views(obj, at)?)),
-        "tag_ds" | "tim_goi_y" | "tim_nguoi" if top => {
+        "tag_ds" | "tim_goi_y" | "tim_nguoi" | "auto_ds" if top => {
             TabBody::Side(Box::new(crate::plugin_tim::side(view, obj, at)?))
         }
         "gia_tri_cot" if top => TabBody::Values(crate::plugin_bang::col_values(obj)),

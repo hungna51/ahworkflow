@@ -21,6 +21,7 @@ pub mod model;
 pub mod order_chat;
 pub mod order_window;
 pub mod plugin;
+pub mod plugin_auto;
 pub mod plugin_bang;
 pub mod plugin_limits;
 pub mod plugin_mau;

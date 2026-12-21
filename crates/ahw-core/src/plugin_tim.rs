@@ -96,6 +96,7 @@ pub enum Side {
     Tags(Tags),
     Suggest(Suggest),
     People(People),
+    Auto(crate::plugin_auto::AutoReply),
 }
 
 /// A list of strings; an item that is not a string is a wrong answer, not a silent gap.
@@ -178,6 +179,20 @@ pub(crate) fn side(view: &str, obj: &Map<String, Value>, at: &str) -> Result<Sid
                 })
                 .collect(),
         }),
+        "auto_ds" => {
+            let mut reply = crate::plugin_auto::AutoReply {
+                rules: list("auto")
+                    .filter_map(crate::plugin_auto::AutoRule::from_json)
+                    .collect(),
+                message: (obj.get("thong_bao").and_then(Value::as_str))
+                    .unwrap_or_default()
+                    .to_owned(),
+                notes: texts(obj.get("ghi_chu"), "ghi_chu", at)?,
+                notifications: texts(obj.get("thong_bao_app"), "thong_bao_app", at)?,
+            };
+            let _ = &mut reply;
+            Side::Auto(reply)
+        }
         _ => {
             let mut t = Tags::default();
             for (i, o) in list("tag").enumerate() {
