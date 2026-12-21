@@ -498,7 +498,9 @@ pub fn OrdersScreen(
         use_effect(use_reactive!(|seen| {
             if seen > 0 {
                 // The same view and filters; the search box is carried by `go`.
-                go.call((None, Some(keep.clone()), tags_now(&cur_tag.peek(), &src)));
+                // The tags are taken before the call: `go` writes `cur_tag`, a borrow held across it panics.
+                let tags = tags_now(&cur_tag.peek(), &src);
+                go.call((None, Some(keep.clone()), tags));
             }
         }));
     }
@@ -557,11 +559,8 @@ pub fn OrdersScreen(
                     edit_ids.set(e.failed.iter().map(|(id, _)| id.clone()).collect());
                 }
                 shown_edit.set(Some(e));
-                go.call((
-                    None,
-                    Some(applied_now.clone()),
-                    tags_now(&cur_tag.peek(), &src_now),
-                ));
+                let tags = tags_now(&cur_tag.peek(), &src_now);
+                go.call((None, Some(applied_now.clone()), tags));
             }
         }));
     }
