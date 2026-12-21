@@ -21,6 +21,53 @@ pub enum Icon {
     Folder,
     Copy,
     OpenWith,
+    Check,
+    Done,
+    Cap,
+    Csv,
+    Tool,
+}
+
+impl Icon {
+    pub fn from_name(name: Option<&str>) -> Self {
+        match name.map(str::trim) {
+            Some("folder") => Self::Folder,
+            Some("copy") => Self::Copy,
+            Some("open_with") => Self::OpenWith,
+            Some("check") => Self::Check,
+            Some("done") => Self::Done,
+            Some("cap") => Self::Cap,
+            Some("csv") => Self::Csv,
+            _ => Self::Tool,
+        }
+    }
+}
+
+/// One line in the Files context menu: either a built-in item or a plugin `[[file_menu]]` item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    Builtin(MenuItem),
+    Plugin(ahw_core::plugin::PluginFileMenu),
+}
+
+/// All built-in and enabled-plugin items for a file or folder, in display order.
+pub fn entries_for(plugins: &[ahw_core::plugin::PluginFileMenu], is_dir: bool) -> Vec<Entry> {
+    use ahw_core::plugin::FileMenuTarget;
+    let mut out: Vec<Entry> = for_entry(&items(), is_dir)
+        .into_iter()
+        .map(Entry::Builtin)
+        .collect();
+    let skip = if is_dir {
+        FileMenuTarget::File
+    } else {
+        FileMenuTarget::Dir
+    };
+    for fm in plugins {
+        if fm.on != skip {
+            out.push(Entry::Plugin(fm.clone()));
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

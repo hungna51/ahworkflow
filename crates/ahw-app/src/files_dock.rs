@@ -403,6 +403,8 @@ pub enum Cmd {
     Menu(Option<MenuAt>),
     /// The item of the menu with this id, for this line.
     MenuRun(&'static str, PathBuf),
+    /// A plugin `[[file_menu]]` item, for this line (`rel`, `is_dir`).
+    MenuRunPlugin(ahw_core::plugin::PluginFileMenu, PathBuf, bool),
 }
 
 /// What a double click on a line of kind `kind` does: only a file has one.
@@ -451,6 +453,8 @@ pub fn FilesDock() -> Element {
     let rules = try_use_context::<Arc<SettingsStore>>()
         .map(|s| s.get().file_open_rules)
         .unwrap_or_default();
+    let plugins = try_use_context::<Arc<ahw_core::plugins::PluginManager>>();
+    let plugin_menus = plugins.as_ref().map(|m| m.file_menus()).unwrap_or_default();
     let view_rules = rules.clone();
     crate::state::close_on_escape(plus);
     let act = move |cmd: Cmd| {
@@ -475,6 +479,34 @@ pub fn FilesDock() -> Element {
                 model
                     .write()
                     .run_menu(id, &rel, &crate::files_menu::SystemShell);
+                focus_line(Some(&rel));
+            }
+            Cmd::MenuRunPlugin(fm, rel, is_dir) => {
+                let full_path = model.peek().root_path().join(&rel);
+                if !crate::files_dock::plain(&rel) || !full_path.exists() {
+                    model.write().tree.notice = Some(t("files.no_data").to_owned());
+                } else {
+                    let env = plugins
+                        .as_ref()
+                        .and_then(|m| m.process_env(&fm.plugin_id).ok())
+                        .unwrap_or_default();
+                    let label = fm.title.clone();
+                    model.write().tree.notice = Some(format!("Đang chạy: {label}..."));
+                    let mut notice_model = model;
+                    spawn(async move {
+                        let res = tokio::task::spawn_blocking(move || {
+                            ahw_core::plugin::run_file_menu(&fm, &full_path, is_dir, &env)
+                        })
+                        .await;
+                        let msg = match res {
+                            Ok(Ok(m)) if !m.is_empty() => m,
+                            Ok(Ok(_)) => format!("Đã chạy: {label}"),
+                            Ok(Err(e)) => format!("{label}: {e}"),
+                            Err(e) => format!("{label}: {e}"),
+                        };
+                        notice_model.write().tree.notice = Some(msg);
+                    });
+                }
                 focus_line(Some(&rel));
             }
             Cmd::DoubleClick(rel) => {
@@ -537,7 +569,7 @@ pub fn FilesDock() -> Element {
         }
     };
 
-    rsx! { DockView { model: model(), plus_open: plus(), menu: menu(), rules: view_rules, on: act } }
+    rsx! { DockView { model: model(), plus_open: plus(), menu: menu(), rules: view_rules, plugin_menus, on: act } }
 }
 
 /// The small icon buttons of the bars, as in the prototype.
@@ -587,6 +619,9 @@ pub fn DockView(
     /// The open rules of Settings (G10); empty draws the dock as before.
     #[props(default)]
     rules: Vec<FileOpenRule>,
+    /// Context-menu actions declared by enabled plugins (`[[file_menu]]`).
+    #[props(default)]
+    plugin_menus: Vec<ahw_core::plugin::PluginFileMenu>,
     #[props(default)] on: EventHandler<Cmd>,
 ) -> Element {
     // The item of the line's menu the keyboard is on.
@@ -652,7 +687,7 @@ pub fn DockView(
                 ul {
                     class: "fixed z-50 min-w-44 rounded-md border border-[var(--border-c)] bg-[var(--surface)] p-1 text-sm shadow-lg",
                     // Kept inside the window when the pointer is near its right or bottom edge.
-                    style: "left:min({at.x}px, calc(100vw - 12rem));top:min({at.y}px, calc(100vh - 6rem))",
+                    style: "left:min({at.x}px, calc(100vw - 12rem));top:min({at.y}px, calc(100vh - 14rem))",
                     role: "menu",
                     "aria-label": t("files.menu").replace("{name}", &at.rel.file_name().unwrap_or_default().to_string_lossy()),
                     "data-role": "files-menu",
@@ -662,7 +697,7 @@ pub fn DockView(
                     },
                     onkeydown: {
                         let rel = at.rel.clone();
-                        let count = crate::files_menu::for_entry(&crate::files_menu::items(), at.is_dir).len();
+                        let count = crate::files_menu::entries_for(&plugin_menus, at.is_dir).len();
                         move |e: KeyboardEvent| {
                             e.stop_propagation();
                             let key = e.key().to_string();
@@ -677,33 +712,102 @@ pub fn DockView(
                             }
                         }
                     },
-                    for item in crate::files_menu::for_entry(&crate::files_menu::items(), at.is_dir) {
-                        li { role: "none",
-                            button {
-                                class: "flex w-full items-center gap-2.5 rounded px-2.5 py-1.5 text-left hover:bg-[var(--hover-bg)] focus:bg-[var(--hover-bg)] focus:outline-none",
-                                r#type: "button",
-                                role: "menuitem",
-                                tabindex: "-1",
-                                "data-item": item.id,
-                                onclick: {
-                                    let rel = at.rel.clone();
-                                    move |_| on.call(Cmd::MenuRun(item.id, rel.clone()))
-                                },
-                                svg { class: "h-4 w-4 shrink-0 text-[var(--text-muted)]", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "1.8", "aria-hidden": "true",
-                                    match item.icon {
-                                        crate::files_menu::Icon::Folder => rsx! { path { d: "M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z" } },
-                                        crate::files_menu::Icon::Copy => rsx! {
-                                            rect { x: "9", y: "9", width: "11", height: "11", rx: "2" }
-                                            path { d: "M5 15V6a2 2 0 0 1 2-2h9" }
-                                        },
-                                        crate::files_menu::Icon::OpenWith => rsx! {
-                                            path { d: "M14 4h6v6" }
-                                            path { d: "M20 4l-9 9" }
-                                            path { d: "M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" }
-                                        },
-                                    }
+                    {
+                        let entries = crate::files_menu::entries_for(&plugin_menus, at.is_dir);
+                        let has_builtin = entries.iter().any(|e| matches!(e, crate::files_menu::Entry::Builtin(_)));
+                        let first_plugin = entries.iter().position(|e| matches!(e, crate::files_menu::Entry::Plugin(_)));
+                        rsx! {
+                            for (idx, entry) in entries.into_iter().enumerate() {
+                                if has_builtin && first_plugin == Some(idx) {
+                                    li { role: "separator", class: "my-1 border-t border-[var(--border-c)]" }
                                 }
-                                span { {t(item.label)} }
+                                match entry {
+                                    crate::files_menu::Entry::Builtin(item) => rsx! {
+                                        li { role: "none",
+                                            button {
+                                                class: "flex w-full items-center gap-2.5 rounded px-2.5 py-1.5 text-left hover:bg-[var(--hover-bg)] focus:bg-[var(--hover-bg)] focus:outline-none",
+                                                r#type: "button",
+                                                role: "menuitem",
+                                                tabindex: "-1",
+                                                "data-item": item.id,
+                                                onclick: {
+                                                    let rel = at.rel.clone();
+                                                    move |_| on.call(Cmd::MenuRun(item.id, rel.clone()))
+                                                },
+                                                svg { class: "h-4 w-4 shrink-0 text-[var(--text-muted)]", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "1.8", "aria-hidden": "true",
+                                                    match item.icon {
+                                                        crate::files_menu::Icon::Folder => rsx! { path { d: "M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z" } },
+                                                        crate::files_menu::Icon::Copy => rsx! {
+                                                            rect { x: "9", y: "9", width: "11", height: "11", rx: "2" }
+                                                            path { d: "M5 15V6a2 2 0 0 1 2-2h9" }
+                                                        },
+                                                        crate::files_menu::Icon::OpenWith => rsx! {
+                                                            path { d: "M14 4h6v6" }
+                                                            path { d: "M20 4l-9 9" }
+                                                            path { d: "M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" }
+                                                        },
+                                                        _ => rsx! {},
+                                                    }
+                                                }
+                                                span { {t(item.label)} }
+                                            }
+                                        }
+                                    },
+                                    crate::files_menu::Entry::Plugin(fm) => rsx! {
+                                        li { role: "none",
+                                            button {
+                                                class: "flex w-full items-center gap-2.5 rounded px-2.5 py-1.5 text-left hover:bg-[var(--hover-bg)] focus:bg-[var(--hover-bg)] focus:outline-none",
+                                                r#type: "button",
+                                                role: "menuitem",
+                                                tabindex: "-1",
+                                                "data-item": fm.id(),
+                                                onclick: {
+                                                    let rel = at.rel.clone();
+                                                    let is_dir = at.is_dir;
+                                                    let fm = fm.clone();
+                                                    move |_| on.call(Cmd::MenuRunPlugin(fm.clone(), rel.clone(), is_dir))
+                                                },
+                                                svg { class: "h-4 w-4 shrink-0 text-[var(--text-muted)]", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "1.8", "aria-hidden": "true",
+                                                    match crate::files_menu::Icon::from_name(fm.icon.as_deref()) {
+                                                        crate::files_menu::Icon::Check => rsx! {
+                                                            path { d: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" }
+                                                            circle { cx: "12", cy: "12", r: "3" }
+                                                        },
+                                                        crate::files_menu::Icon::Done => rsx! {
+                                                            path { d: "M12 3v12" }
+                                                            path { d: "m8 11 4 4 4-4" }
+                                                            path { d: "M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" }
+                                                        },
+                                                        crate::files_menu::Icon::Cap => rsx! {
+                                                            path { d: "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" }
+                                                        },
+                                                        crate::files_menu::Icon::Csv => rsx! {
+                                                            path { d: "M3 3v18h18" }
+                                                            path { d: "M7 16v-4" }
+                                                            path { d: "M12 16V8" }
+                                                            path { d: "M17 16v-7" }
+                                                        },
+                                                        crate::files_menu::Icon::Folder => rsx! { path { d: "M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z" } },
+                                                        crate::files_menu::Icon::Copy => rsx! {
+                                                            rect { x: "9", y: "9", width: "11", height: "11", rx: "2" }
+                                                            path { d: "M5 15V6a2 2 0 0 1 2-2h9" }
+                                                        },
+                                                        crate::files_menu::Icon::OpenWith => rsx! {
+                                                            path { d: "M14 4h6v6" }
+                                                            path { d: "M20 4l-9 9" }
+                                                            path { d: "M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" }
+                                                        },
+                                                        crate::files_menu::Icon::Tool => rsx! {
+                                                            circle { cx: "12", cy: "12", r: "3" }
+                                                            path { d: "M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12" }
+                                                        },
+                                                    }
+                                                }
+                                                span { {fm.title.clone()} }
+                                            }
+                                        }
+                                    },
+                                }
                             }
                         }
                     }
