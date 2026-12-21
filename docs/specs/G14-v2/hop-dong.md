@@ -127,7 +127,26 @@ Kiểu ô và mẫu danh sách chọn do `kieu` quyết định, **không ghi c�
   "truy_van": { "nhom": [], "sap_xep": null, "loc": { "TT": ["A"] } } }
 ```
 
-`thao_tac`: `ds` (chỉ liệt kê), `luu` (`ten`, `truy_van`), `ghi_de` (`ten`, `truy_van`), `doi_ten` (`ten`, `ten_moi`), `xoa` (`ten`), `mac_dinh` (`ten`), `bo_mac_dinh`. Trả `{view: "che_do_xem_ds", nguon, ds_che_do_xem, thong_bao}`. Lỗi: thoát mã 1, stderr tiếng Việt. `ALL` không đổi tên, không xóa, không ghi đè; đặt `mac_dinh` là `ALL` hoặc gọi `bo_mac_dinh` đều xóa khóa mặc định. Đổi tên chế độ đang mặc định thì giữ mặc định theo tên mới; xóa chế độ đang mặc định thì mặc định về `ALL`. Bộ ba của `luu` và `ghi_de` được kiểm bằng đúng bộ đọc của truy vấn (cột có thật, giá trị đúng dạng) nên chế độ xem sai không được lưu. Lệnh này không ghi gì lên SharePoint.
+`thao_tac`: `ds` (chỉ liệt kê), `luu` (`ten`, `truy_van`, `mau?`), `ghi_de` (`ten`, `truy_van`), `mau_ghi` (`ten`, `mau`), `doi_ten` (`ten`, `ten_moi`), `xoa` (`ten`), `mac_dinh` (`ten`), `bo_mac_dinh`. Trả `{view: "che_do_xem_ds", nguon, ds_che_do_xem, thong_bao}`. Lỗi: thoát mã 1, stderr tiếng Việt. `ALL` không đổi tên, không xóa, không ghi đè; đặt `mac_dinh` là `ALL` hoặc gọi `bo_mac_dinh` đều xóa khóa mặc định. Đổi tên chế độ đang mặc định thì giữ mặc định theo tên mới; xóa chế độ đang mặc định thì mặc định về `ALL`. Bộ ba của `luu` và `ghi_de` được kiểm bằng đúng bộ đọc của truy vấn (cột có thật, giá trị đúng dạng) nên chế độ xem sai không được lưu. Lệnh này không ghi gì lên SharePoint.
+
+## Quy tắc màu dòng
+
+- Mỗi chế độ xem (kể cả `ALL`) lưu tối đa **10** quy tắc màu trên máy trong `che-do-xem.json` (`DaLuu.mau`, riêng `ALL` ở `mau_all: { <list_id>: [...] }`), theo `docs/specs/mau-dong-theo-che-do-xem/spec.md`.
+- Mỗi phần tử `ds_che_do_xem` có thêm `mau: [{ "cot", "dieu_kien", "gia_tri", "mau", "khong_con"?: true }]`.
+- `dieu_kien`: `truoc_hom_nay`, `sau_hom_nay` (cột ngày `date`/`datetime`); `bang`, `chua` (cột `text`, `multiline`, `choice`, `multichoice`, `person`). `mau` là `#RRGGBB` (chuẩn hóa chữ hoa).
+- Khi chế độ đang chạy có từ 1 quy tắc trở lên, plugin lấy màu quy tắc đầu tiên thỏa (không thỏa thì không tô màu; bỏ qua định dạng dòng của SharePoint). Cột của quy tắc đang hoạt động được plugin thêm vào `ViewFields` dù không nằm trong `cot_hien`.
+- Cột của quy tắc không còn trong danh sách: bỏ qua khi tô và kèm `khong_con: true` trong `ds_che_do_xem[].mau`.
+- `mau_ghi` (`ten`, `mau`) thay toàn bộ danh sách quy tắc sau khi kiểm; sai (quá 10, cột không có, điều kiện sai kiểu, thiếu giá trị cho `bang`/`chua`, hex sai) thì báo lỗi tiếng Việt và không ghi gì. `luu` nhận thêm `mau` tùy chọn để chép quy tắc khi "Lưu thành chế độ mới…".
+- Đổi tên/xóa chế độ xem thì quy tắc đi theo/xóa theo. Tệp `che-do-xem.json` hỏng thì không ghi đè, tab báo `ghi_chu` và dùng màu SharePoint.
+
+## Quy tắc tự động (Auto)
+
+Lệnh: `teams-plugin tab auto [nguon]`. Lưu trên máy tại `auto-rules.json` (tách riêng khỏi `che-do-xem.json`), theo `docs/specs/auto-quy-tac-bang-don/spec.md`.
+
+`thao_tac`: `ds`, `kiem`, `them`, `sua`, `bat`, `xoa`, `chay_thu`, `chay`.
+- Quy tắc thêm mới luôn bắt đầu ở trạng thái `bat: false`.
+- `chay_thu` đánh giá điều kiện và trả `du_kien`, không ghi SharePoint, không gửi tin, không gọi workflow, không ghi dấu `da_xu_ly`.
+- `chay` thực thi `cap_nhat_cot` (hỗ trợ `@today`), trả `thong_bao_app` và `workflow_goi` để app xử lý thông báo và gọi workflow có sẵn; tự tạm dừng sau 3 lần lỗi liên tiếp; giữ 50 lần chạy gần nhất trong `lich_su`.
 
 ## Tìm kiếm (B5, G15)
 

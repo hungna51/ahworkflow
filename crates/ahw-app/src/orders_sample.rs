@@ -31,6 +31,7 @@ fn view(name: &str, built_in: bool) -> ViewDef {
         built_in,
         default: false,
         query: Query::default(),
+        rules: vec![],
     }
 }
 

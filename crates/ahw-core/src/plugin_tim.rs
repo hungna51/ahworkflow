@@ -92,10 +92,20 @@ pub struct Tags {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotifyItem {
+    pub source: String,
+    pub message: String,
+    pub order_id: String,
+    pub order_code: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Side {
     Tags(Tags),
     Suggest(Suggest),
     People(People),
+    Auto(crate::plugin_auto::AutoReply),
+    Notify(Vec<NotifyItem>),
 }
 
 /// A list of strings; an item that is not a string is a wrong answer, not a silent gap.
@@ -178,6 +188,53 @@ pub(crate) fn side(view: &str, obj: &Map<String, Value>, at: &str) -> Result<Sid
                 })
                 .collect(),
         }),
+        "auto_ds" => {
+            let mut reply = crate::plugin_auto::AutoReply {
+                rules: list("auto")
+                    .filter_map(crate::plugin_auto::AutoRule::from_json)
+                    .collect(),
+                message: (obj.get("thong_bao").and_then(Value::as_str))
+                    .unwrap_or_default()
+                    .to_owned(),
+                notes: texts(obj.get("ghi_chu"), "ghi_chu", at)?,
+                notifications: texts(obj.get("thong_bao_app"), "thong_bao_app", at)?,
+            };
+            let _ = &mut reply;
+            Side::Auto(reply)
+        }
+        "thong_bao" => Side::Notify(
+            list("thong_bao")
+                .filter_map(|o| {
+                    let message = o
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())?
+                        .to_owned();
+                    let source = o
+                        .get("nguon")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let order_id = o
+                        .get("don_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let order_code = o
+                        .get("don_ma")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    Some(NotifyItem {
+                        source,
+                        message,
+                        order_id,
+                        order_code,
+                    })
+                })
+                .collect(),
+        ),
         _ => {
             let mut t = Tags::default();
             for (i, o) in list("tag").enumerate() {

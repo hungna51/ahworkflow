@@ -426,6 +426,7 @@ pub fn Listbox(
     };
     let pick_values: Vec<String> = options.iter().map(|o| o.value.clone()).collect();
     let ctx_values = pick_values.clone();
+    let selected_ctx = selected.clone();
 
     rsx! {
         div { class: "relative inline-block",
@@ -447,6 +448,14 @@ pub fn Listbox(
                     if matches!(e.key(), Key::ArrowDown | Key::ArrowUp) {
                         e.prevent_default();
                         show();
+                    }
+                },
+                oncontextmenu: move |e: MouseEvent| {
+                    if let (Some(h), Some(v)) = (on_context, selected_ctx.clone()) {
+                        e.prevent_default();
+                        open.set(false);
+                        let p = e.client_coordinates();
+                        h.call((v, Some((p.x, p.y))));
                     }
                 },
                 span { "{current}" }
@@ -485,7 +494,6 @@ pub fn Listbox(
                     let vs = ctx_values.clone();
                     EventHandler::new(move |(i, at): (usize, Option<Point>)| {
                         if let Some(v) = vs.get(i) {
-                            open.set(false);
                             h.call((v.clone(), at));
                         }
                     })

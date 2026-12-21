@@ -33,10 +33,12 @@ mod order_window;
 #[cfg(test)]
 mod orders_sample;
 mod palette;
+mod plugin_auto;
 mod plugin_bang;
 mod plugin_bang_filters;
 mod plugin_chon;
 mod plugin_form;
+mod plugin_mau;
 mod plugin_orders;
 mod plugin_search;
 mod plugin_tab;
@@ -412,6 +414,9 @@ fn app() -> Element {
         b.remind_waiting(&waiting);
         b
     });
+    use_context_provider(|| bell::BellHandle(bell));
+    let order_tpl = use_signal(|| None::<order_window::OrderOpen>);
+    use_context_provider(|| bell::OrderTemplate(order_tpl));
     // Updates (G6): look once when the app opens; the page's buttons drive the rest.
     let updater = use_hook(|| {
         Arc::new(std::sync::Mutex::new(update::Updater::new(
@@ -746,6 +751,15 @@ fn app() -> Element {
             accent: look.read().accent.clone(),
             bell: bell(),
             on_bell: move |i| {
+                if let Some((source, id, code)) = bell.write().open_order(i) {
+                    if let Some(mut open) = order_tpl() {
+                        open.source = source;
+                        open.id = id;
+                        open.code = code;
+                        let _ = order_window::open(open);
+                    }
+                    return;
+                }
                 if let Some((dir, block)) = bell.write().open(i) {
                     show_tab(tabs, view, settings_open, dir.clone());
                     focus.set(Some((dir, block)));

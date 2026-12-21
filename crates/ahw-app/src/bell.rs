@@ -27,15 +27,34 @@ pub struct Row {
     pub job: String,
     /// A job waiting for approval (as against a block paused on an error).
     pub awaiting: bool,
+    /// Optional heading for plugin notifications (avoids showing "Plugin không nạp được").
+    pub title: Option<String>,
+    /// Optional `(source, id, code)` link to open an order detail window on click.
+    pub order: Option<(String, String, String)>,
 }
+
+/// Shared bell handle in Dioxus context so tabs can push notifications with order links.
+#[derive(Clone, Copy)]
+pub struct BellHandle(pub Signal<Bell>);
+
+/// Template `OrderOpen` supplied by the Orders tab so clicking a bell row can open the order.
+#[derive(Clone, Copy)]
+pub struct OrderTemplate(pub Signal<Option<crate::order_window::OrderOpen>>);
 
 impl Row {
     /// The row for a `BlockPaused`, `AwaitingApproval`, or `PluginNotify` event of `workflow`; other events give none.
     pub fn paused(ev: &Event, workflow: Option<(PathBuf, String)>) -> Option<Self> {
-        let (error, awaiting) = match &ev.kind {
-            EventKind::BlockPaused { error } => (error.clone(), false),
-            EventKind::AwaitingApproval { prompt } => (waiting_text(prompt), true),
-            EventKind::PluginNotify { message, .. } => (message.clone(), false),
+        let (error, awaiting, title) = match &ev.kind {
+            EventKind::BlockPaused { error } => (error.clone(), false, None),
+            EventKind::AwaitingApproval { prompt } => (waiting_text(prompt), true, None),
+            EventKind::PluginNotify { plugin, message } => {
+                let heading = if plugin == "teams" {
+                    "Thông báo Teams".to_owned()
+                } else {
+                    format!("Thông báo · {plugin}")
+                };
+                (message.clone(), false, Some(heading))
+            }
             _ => return None,
         };
         Some(Self {
@@ -46,7 +65,34 @@ impl Row {
             read: false,
             job: ev.job.clone(),
             awaiting,
+            title,
+            order: None,
         })
+    }
+
+    /// A notification row from a plugin with an optional order window link.
+    pub fn plugin_notify(
+        plugin: &str,
+        message: String,
+        order: Option<(String, String, String)>,
+        time_ms: u64,
+    ) -> Self {
+        let heading = if plugin == "teams" {
+            "Thông báo Teams".to_owned()
+        } else {
+            format!("Thông báo · {plugin}")
+        };
+        Self {
+            workflow: None,
+            block: String::new(),
+            reason: message,
+            time_ms,
+            read: false,
+            job: String::new(),
+            awaiting: false,
+            title: Some(heading),
+            order,
+        }
     }
 
     /// A plain message that points at no workflow (a plugin error, a new version).
@@ -63,6 +109,8 @@ impl Row {
             read: false,
             job: String::new(),
             awaiting: false,
+            title: None,
+            order: None,
         }
     }
 }
@@ -99,6 +147,8 @@ impl Bell {
                     read: false,
                     job: p.job,
                     awaiting: true,
+                    title: None,
+                    order: None,
                 };
                 found.push((p.since_ms, row));
             }
@@ -116,6 +166,13 @@ impl Bell {
 
     pub fn unread(&self) -> usize {
         self.rows.iter().filter(|r| !r.read).count()
+    }
+
+    /// Marks row `i` read and returns its order link `(source, id, code)` if it points to an order.
+    pub fn open_order(&mut self, i: usize) -> Option<(String, String, String)> {
+        let row = self.rows.get_mut(i)?;
+        row.read = true;
+        row.order.clone()
     }
 
     /// Marks row `i` read and returns the workflow folder and block it points at.
@@ -284,7 +341,13 @@ pub fn BellMenu(
                                     },
                                     span {
                                         class: "u074-av",
-                                        style: if r.awaiting { "--u074-tone: var(--warn)" } else { "--u074-tone: var(--err)" },
+                                        style: if r.awaiting {
+                                            "--u074-tone: var(--warn)"
+                                        } else if r.title.is_some() {
+                                            "--u074-tone: var(--accent-c)"
+                                        } else {
+                                            "--u074-tone: var(--err)"
+                                        },
                                         "aria-hidden": "true",
                                         if r.awaiting {
                                             svg { width: "16", height: "16", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round",
@@ -292,6 +355,10 @@ pub fn BellMenu(
                                                 path { d: "M12 7v5l3 2" }
                                             }
                                             em { "?" }
+                                        } else if r.title.is_some() {
+                                            svg { width: "16", height: "16", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round",
+                                                path { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" }
+                                            }
                                         } else {
                                             svg { width: "16", height: "16", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round",
                                                 circle { cx: "12", cy: "12", r: "9" }
@@ -303,9 +370,10 @@ pub fn BellMenu(
                                     }
                                     span { class: "u074-tx",
                                         b {
-                                            match &r.workflow {
-                                                Some((_, name)) => rsx! { "{name} · {r.block}" },
-                                                None => rsx! { {t("bell.plugin")} },
+                                            match (&r.title, &r.workflow) {
+                                                (Some(heading), _) => rsx! { "{heading}" },
+                                                (None, Some((_, name))) => rsx! { "{name} · {r.block}" },
+                                                (None, None) => rsx! { {t("bell.plugin")} },
                                             }
                                         }
                                         small { "{clock_in(r.time_ms, &zone)} · {r.reason}" }
