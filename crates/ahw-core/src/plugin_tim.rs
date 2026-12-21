@@ -92,12 +92,20 @@ pub struct Tags {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotifyItem {
+    pub source: String,
+    pub message: String,
+    pub order_id: String,
+    pub order_code: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Side {
     Tags(Tags),
     Suggest(Suggest),
     People(People),
     Auto(crate::plugin_auto::AutoReply),
-    Notify(Vec<String>),
+    Notify(Vec<NotifyItem>),
 }
 
 /// A list of strings; an item that is not a string is a wrong answer, not a silent gap.
@@ -197,11 +205,33 @@ pub(crate) fn side(view: &str, obj: &Map<String, Value>, at: &str) -> Result<Sid
         "thong_bao" => Side::Notify(
             list("thong_bao")
                 .filter_map(|o| {
-                    o.get("message")
+                    let message = o
+                        .get("message")
                         .and_then(Value::as_str)
                         .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
+                        .filter(|s| !s.is_empty())?
+                        .to_owned();
+                    let source = o
+                        .get("nguon")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let order_id = o
+                        .get("don_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let order_code = o
+                        .get("don_ma")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    Some(NotifyItem {
+                        source,
+                        message,
+                        order_id,
+                        order_code,
+                    })
                 })
                 .collect(),
         ),

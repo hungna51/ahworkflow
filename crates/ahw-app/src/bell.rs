@@ -29,7 +29,17 @@ pub struct Row {
     pub awaiting: bool,
     /// Optional heading for plugin notifications (avoids showing "Plugin không nạp được").
     pub title: Option<String>,
+    /// Optional `(source, id, code)` link to open an order detail window on click.
+    pub order: Option<(String, String, String)>,
 }
+
+/// Shared bell handle in Dioxus context so tabs can push notifications with order links.
+#[derive(Clone, Copy)]
+pub struct BellHandle(pub Signal<Bell>);
+
+/// Template `OrderOpen` supplied by the Orders tab so clicking a bell row can open the order.
+#[derive(Clone, Copy)]
+pub struct OrderTemplate(pub Signal<Option<crate::order_window::OrderOpen>>);
 
 impl Row {
     /// The row for a `BlockPaused`, `AwaitingApproval`, or `PluginNotify` event of `workflow`; other events give none.
@@ -56,7 +66,33 @@ impl Row {
             job: ev.job.clone(),
             awaiting,
             title,
+            order: None,
         })
+    }
+
+    /// A notification row from a plugin with an optional order window link.
+    pub fn plugin_notify(
+        plugin: &str,
+        message: String,
+        order: Option<(String, String, String)>,
+        time_ms: u64,
+    ) -> Self {
+        let heading = if plugin == "teams" {
+            "Thông báo Teams".to_owned()
+        } else {
+            format!("Thông báo · {plugin}")
+        };
+        Self {
+            workflow: None,
+            block: String::new(),
+            reason: message,
+            time_ms,
+            read: false,
+            job: String::new(),
+            awaiting: false,
+            title: Some(heading),
+            order,
+        }
     }
 
     /// A plain message that points at no workflow (a plugin error, a new version).
@@ -74,6 +110,7 @@ impl Row {
             job: String::new(),
             awaiting: false,
             title: None,
+            order: None,
         }
     }
 }
@@ -111,6 +148,7 @@ impl Bell {
                     job: p.job,
                     awaiting: true,
                     title: None,
+                    order: None,
                 };
                 found.push((p.since_ms, row));
             }
@@ -128,6 +166,13 @@ impl Bell {
 
     pub fn unread(&self) -> usize {
         self.rows.iter().filter(|r| !r.read).count()
+    }
+
+    /// Marks row `i` read and returns its order link `(source, id, code)` if it points to an order.
+    pub fn open_order(&mut self, i: usize) -> Option<(String, String, String)> {
+        let row = self.rows.get_mut(i)?;
+        row.read = true;
+        row.order.clone()
     }
 
     /// Marks row `i` read and returns the workflow folder and block it points at.

@@ -802,6 +802,28 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
         }
     });
     let now = panel.read().clone();
+    // Register a template OrderOpen so clicking a Teams bell notification opens that order window.
+    if let (true, Some(settings), Some(mut order_tpl)) = (
+        plugin_bang::is_orders_command(&tab_cmd),
+        settings.clone(),
+        try_use_context::<crate::bell::OrderTemplate>(),
+    ) {
+        let next = crate::order_window::OrderOpen {
+            plugin: plugin.clone(),
+            dir: tab_dir.clone(),
+            tab: tab_cmd.clone(),
+            source: String::new(),
+            id: String::new(),
+            code: String::new(),
+            labels: Vec::new(),
+            manager: manager.clone(),
+            ai: ai.clone(),
+            settings,
+        };
+        if order_tpl.0.peek().as_ref() != Some(&next) {
+            order_tpl.0.set(Some(next));
+        }
+    }
     // Each new screen is kept for the next visit.
     if let State::Ready(view) = &now.state {
         remember(&key, view, &now.more);
@@ -1163,9 +1185,14 @@ pub fn TabArea(
     /// Where the Orders tab asks for search hints and tags.
     side: Option<SideRun>,
 ) -> Element {
+    let orders = matches!(&state, State::Ready(v) if matches!(v.body, TabBody::Orders(_)));
     rsx! {
         section {
-            class: "flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-4",
+            class: if orders {
+                "flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden p-4"
+            } else {
+                "flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-4"
+            },
             "aria-label": title.clone(),
             "data-role": "plugin-tab",
             // `shrink-0`: in a column that scrolls, a child that hides its overflow would be squeezed to
@@ -1195,7 +1222,7 @@ pub fn TabArea(
                 State::Ready(view) => rsx! {
                     if let Some(why) = notice.clone() {
                         p {
-                            class: "break-words rounded-lg border border-[var(--err)] bg-[var(--surface)] p-3",
+                            class: "shrink-0 break-words rounded-lg border border-[var(--err)] bg-[var(--surface)] p-3",
                             role: "alert",
                             "data-role": "plugin-tab-notice",
                             {why}

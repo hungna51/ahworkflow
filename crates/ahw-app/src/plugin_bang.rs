@@ -519,7 +519,7 @@ pub fn OrdersScreen(
     // Periodic channel notification poller: enabled by default for all sources in Orders tab.
     {
         let notify_side = side.clone();
-        let ctx = consume_context::<ahw_core::context::Context>();
+        let bell_handle = try_use_context::<crate::bell::BellHandle>();
         use_hook(move || {
             let Some(s) = notify_side.clone() else {
                 return;
@@ -527,17 +527,24 @@ pub fn OrdersScreen(
             spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                 loop {
-                    if let Ok(ahw_core::plugin_tim::Side::Notify(msgs)) =
+                    if let Ok(ahw_core::plugin_tim::Side::Notify(items)) =
                         s.call("thong-bao", serde_json::json!({})).await
+                        && let Some(mut bh) = bell_handle
                     {
-                        for message in msgs {
-                            ctx.emit(&ahw_core::events::Event::now(
-                                "",
-                                "",
-                                ahw_core::events::EventKind::PluginNotify {
-                                    plugin: "teams".into(),
-                                    message,
-                                },
+                        let now_ms = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+                        for item in items {
+                            let order = (!item.order_id.is_empty()).then_some((
+                                item.source,
+                                item.order_id,
+                                item.order_code,
+                            ));
+                            bh.0.write().push(crate::bell::Row::plugin_notify(
+                                "teams",
+                                item.message,
+                                order,
+                                now_ms,
                             ));
                         }
                     }
