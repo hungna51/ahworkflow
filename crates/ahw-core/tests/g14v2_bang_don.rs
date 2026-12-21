@@ -262,11 +262,35 @@ fn bg_100_stdin() {
     let save = ViewOp::Save {
         name: "Việc gấp".into(),
         query: q,
+        rules: vec![],
     }
     .stdin("Đơn hàng");
     assert_eq!(save["thao_tac"], "luu");
     assert_eq!(save["ten"], "Việc gấp");
     assert_eq!(save["truy_van"]["loc"], json!({ "TT": ["A"] }));
+    assert!(save.get("mau").is_none());
+    let rule = ahw_core::plugin_mau::Rule {
+        column: "TT".into(),
+        condition: "bang".into(),
+        value: "A".into(),
+        color: "#F4B6B6".into(),
+        missing: false,
+    };
+    let save_rules = ViewOp::Save {
+        name: "Có màu".into(),
+        query: Query::default(),
+        rules: vec![rule.clone()],
+    }
+    .stdin("Đơn hàng");
+    assert_eq!(save_rules["mau"][0]["cot"], "TT");
+    let set_rules = ViewOp::SetRules {
+        name: "ALL".into(),
+        rules: vec![rule],
+    }
+    .stdin("Đơn hàng");
+    assert_eq!(set_rules["thao_tac"], "mau_ghi");
+    assert_eq!(set_rules["ten"], "ALL");
+    assert_eq!(set_rules["mau"][0]["mau"], "#F4B6B6");
     let rename = ViewOp::Rename {
         name: "a".into(),
         new: "b".into(),
@@ -318,12 +342,29 @@ fn cd_01_views_of_reads_default_flag_and_accepts_older_plugin() {
     assert!(!o.views[0].default);
     assert!(o.views[1].default);
 
-    // Older plugin without `mac_dinh`: defaults to `false`.
+    // Older plugin without `mac_dinh` or `mau`: defaults to `false` and empty rules.
     p["ds_che_do_xem"] = json!([
         { "ten": "ALL", "co_san": true, "ba": { "nhom": [], "sap_xep": null, "loc": {} } },
     ]);
     let (o, _) = orders(&p);
     assert!(!o.views[0].default);
+    assert!(o.views[0].rules.is_empty());
+
+    // Rules array is parsed including `khong_con`.
+    p["ds_che_do_xem"] = json!([
+        {
+            "ten": "ALL",
+            "co_san": true,
+            "mac_dinh": true,
+            "ba": { "nhom": [], "sap_xep": null, "loc": {} },
+            "mau": [
+                { "cot": "TT", "dieu_kien": "bang", "gia_tri": "A", "mau": "#F4B6B6", "khong_con": true }
+            ]
+        },
+    ]);
+    let (o, _) = orders(&p);
+    assert_eq!(o.views[0].rules.len(), 1);
+    assert!(o.views[0].rules[0].missing);
 }
 
 /// BG-101: one `ID` in two groups gives two different row keys; a repeated key is numbered.
