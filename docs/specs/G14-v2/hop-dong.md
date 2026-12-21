@@ -32,7 +32,7 @@ Hai kiểu trả lời, chọn theo stdin:
 | Khóa | Ý nghĩa |
 |---|---|
 | `inputs.nguon` | Tên nguồn (như cũ). Bỏ trống thì nguồn đầu. |
-| `che_do_xem` | `ALL` (mặc định), `Tiến độ`, hoặc tên chế độ xem đã lưu. Tên không còn thì dùng `ALL` và ghi vào `ghi_chu`. |
+| `che_do_xem` | `ALL` hoặc tên chế độ xem đã lưu. Vắng thì dùng **chế độ mặc định** của danh sách (`ALL` khi chưa đặt). Tên không còn thì dùng chế độ mặc định của danh sách (nếu mặc định cũng không còn/lỗi thì `ALL`) và ghi vào `ghi_chu`. |
 | `nhom` | Tối đa **2 cấp**, mỗi phần tử `{cot}` (tên trong của cột). Cột trùng hoặc quá 2 cấp: lỗi. |
 | `sap_xep` | `{cot, giam}` hoặc `null`. Một cột. Cột cũng là cột nhóm thì chỉnh chiều của nhóm đó. |
 | `loc` | Đối tượng `{<cột>: giá trị}`. Giá trị là **danh sách** (HOẶC trong một cột; giữa các cột là VÀ; tối đa 50 giá trị mỗi cột) hoặc `{"tuong_doi": …}`. |
@@ -67,7 +67,7 @@ Lọc, nhóm, sắp xếp chạy **trên SharePoint** (CAML `ViewXml` trong `Ren
   "nguon": "Đơn hàng",
   "che_do_xem": "ALL",
   "ap_dung": { "nhom": [], "sap_xep": null, "loc": {} },
-  "ds_che_do_xem": [ { "ten": "ALL", "co_san": true, "ba": { "nhom": [], "sap_xep": null, "loc": {} } } ],
+  "ds_che_do_xem": [ { "ten": "ALL", "co_san": true, "mac_dinh": true, "ba": { "nhom": [], "sap_xep": null, "loc": {} } } ],
   "cot": [ { "ten": "TT", "ten_hien": "Trạng thái", "kieu": "choice", "nhieu": false,
              "lua_chon": [ { "gia_tri": "Đang check", "mau": "#F2C94C" } ] } ],
   "cot_hien": ["LinkTitle", "TT", "HAN"],
@@ -115,9 +115,10 @@ Kiểu ô và mẫu danh sách chọn do `kieu` quyết định, **không ghi c�
 
 ## Chế độ xem
 
-- Có sẵn **`ALL`** (không nhóm, không sắp xếp, không lọc; trang đầu là 100 đơn mới nhất) và **`Tiến độ`** = nhóm một cấp theo cột có **vai `han`** của nguồn (cột hạn hoàn thành của nguồn; không có tên cột nào ghi cứng). Nguồn chưa gán vai `han` thì chọn Tiến độ báo lỗi nêu vai thiếu.
-- Chế độ xem đã lưu = tên + `{nhom, sap_xep, loc}`, lưu **trên máy** theo danh sách (`che-do-xem.json` trong thư mục dữ liệu của plugin). Tệp này **tách** khỏi `views.json` của chế độ xem cũ. Tên không trùng (bỏ dấu, không phân biệt hoa thường) với `ALL`, `Tiến độ` và chế độ xem khác; 1 đến 80 ký tự.
-- Tệp lưu hỏng: tab báo trong `ghi_chu`, tệp giữ nguyên, không bị ghi đè.
+- Chỉ có sẵn **`ALL`** (không nhóm, không sắp xếp, không lọc; trang đầu là 100 đơn mới nhất). Chế độ dựng sẵn `Tiến độ` đã bỏ (xem `docs/specs/che-do-xem-mac-dinh/spec.md`); tên `Tiến độ` giờ đặt được cho chế độ đã lưu.
+- Chế độ xem đã lưu = tên + `{nhom, sap_xep, loc}`, lưu **trên máy** theo danh sách (`che-do-xem.json` trong thư mục dữ liệu của plugin), kèm `mac_dinh: { <list_id>: <tên chế độ> }` (vắng khóa = `ALL`). Tệp này **tách** khỏi `views.json` của chế độ xem cũ. Tên không trùng (bỏ dấu, không phân biệt hoa thường) với `ALL` và chế độ xem khác; 1 đến 80 ký tự.
+- Mỗi phần tử trong `ds_che_do_xem` có thêm `mac_dinh: true | false` (luôn đúng một phần tử `true`).
+- Tệp lưu hỏng: tab báo trong `ghi_chu`, tệp giữ nguyên, không bị ghi đè bởi bất kỳ thao tác ghi nào.
 
 ### Lệnh `teams-plugin tab che-do-xem-luu [nguon]`
 
@@ -126,7 +127,7 @@ Kiểu ô và mẫu danh sách chọn do `kieu` quyết định, **không ghi c�
   "truy_van": { "nhom": [], "sap_xep": null, "loc": { "TT": ["A"] } } }
 ```
 
-`thao_tac`: `ds` (chỉ liệt kê), `luu` (`ten`, `truy_van`), `doi_ten` (`ten`, `ten_moi`), `xoa` (`ten`). Trả `{view: "che_do_xem_ds", nguon, ds_che_do_xem, thong_bao}`. Lỗi: thoát mã 1, stderr tiếng Việt. `ALL` và `Tiến độ` không đổi tên, không xóa. Bộ ba của `luu` được kiểm bằng đúng bộ đọc của truy vấn (cột có thật, giá trị đúng dạng) nên chế độ xem sai không được lưu. Lệnh này không ghi gì lên SharePoint.
+`thao_tac`: `ds` (chỉ liệt kê), `luu` (`ten`, `truy_van`), `ghi_de` (`ten`, `truy_van`), `doi_ten` (`ten`, `ten_moi`), `xoa` (`ten`), `mac_dinh` (`ten`), `bo_mac_dinh`. Trả `{view: "che_do_xem_ds", nguon, ds_che_do_xem, thong_bao}`. Lỗi: thoát mã 1, stderr tiếng Việt. `ALL` không đổi tên, không xóa, không ghi đè; đặt `mac_dinh` là `ALL` hoặc gọi `bo_mac_dinh` đều xóa khóa mặc định. Đổi tên chế độ đang mặc định thì giữ mặc định theo tên mới; xóa chế độ đang mặc định thì mặc định về `ALL`. Bộ ba của `luu` và `ghi_de` được kiểm bằng đúng bộ đọc của truy vấn (cột có thật, giá trị đúng dạng) nên chế độ xem sai không được lưu. Lệnh này không ghi gì lên SharePoint.
 
 ## Tìm kiếm (B5, G15)
 

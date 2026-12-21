@@ -29,6 +29,7 @@ fn view(name: &str, built_in: bool) -> ViewDef {
     ViewDef {
         name: name.into(),
         built_in,
+        default: false,
         query: Query::default(),
     }
 }

@@ -24,6 +24,10 @@ const NONE: &str = "\u{1}none";
 const ADD: &str = "\u{1}add";
 const RENAME: &str = "rename";
 const DELETE: &str = "delete";
+const SET_DEFAULT: &str = "set_default";
+const CLEAR_DEFAULT: &str = "clear_default";
+const OVERWRITE: &str = "overwrite";
+const SAVE_NEW: &str = "save_new";
 
 const ICON_GROUP: &str = "M3 6h18M3 12h12M3 18h6";
 const ICON_SORT: &str = "M8 4v16M4 16l4 4 4-4M16 20V4M12 8l4-4 4 4";
@@ -172,18 +176,23 @@ pub fn data_rows(o: &Orders, more: &More) -> usize {
         .count()
 }
 
-/// The rows of the view selector: ALL, Tiến độ, the saved views, then "+ Thêm chế độ xem" under a rule.
+/// The rows of the view selector: ALL, the saved views, then "+ Thêm chế độ xem" under a rule.
 pub fn view_options(o: &Orders) -> Vec<Opt> {
     let mut v: Vec<Opt> = (o.views.iter())
-        .map(|w| Opt {
-            hint: if w.name == o.view {
-                "✓".to_owned()
-            } else {
-                String::new()
-            },
-            value: w.name.clone(),
-            label: w.name.clone(),
-            ..Opt::default()
+        .map(|w| {
+            let mut parts = Vec::new();
+            if w.default {
+                parts.push(t("orders.view_default"));
+            }
+            if w.name == o.view {
+                parts.push("✓");
+            }
+            Opt {
+                hint: parts.join(" · "),
+                value: w.name.clone(),
+                label: w.name.clone(),
+                ..Opt::default()
+            }
         })
         .collect();
     if v.is_empty() {
@@ -205,9 +214,62 @@ pub fn view_options(o: &Orders) -> Vec<Opt> {
     v
 }
 
-/// A saved view can be renamed or deleted; ALL and Tiến độ cannot.
+/// A saved view can be renamed, deleted or overwritten; ALL cannot.
+#[cfg(test)]
 fn saved(o: &Orders, name: &str) -> bool {
     o.views.iter().any(|w| w.name == name && !w.built_in)
+}
+
+/// Context menu items for a view row in the selector (spec `che-do-xem-mac-dinh` 2.1, 2.4, 4.1-4.3).
+pub fn view_menu_options(o: &Orders, name: &str) -> Vec<Opt> {
+    if name == ADD {
+        return Vec::new();
+    }
+    let Some(w) = o.views.iter().find(|v| v.name == name) else {
+        return Vec::new();
+    };
+    let mut opts = Vec::new();
+    if !w.default {
+        opts.push(Opt {
+            value: SET_DEFAULT.into(),
+            label: t("orders.view_set_default").into(),
+            ..Opt::default()
+        });
+    } else if !w.built_in {
+        opts.push(Opt {
+            value: CLEAR_DEFAULT.into(),
+            label: t("orders.view_clear_default").into(),
+            ..Opt::default()
+        });
+    }
+    if o.view == name && o.applied != w.query {
+        if w.built_in {
+            opts.push(Opt {
+                value: SAVE_NEW.into(),
+                label: t("orders.view_save_new").into(),
+                ..Opt::default()
+            });
+        } else {
+            opts.push(Opt {
+                value: OVERWRITE.into(),
+                label: t("orders.view_overwrite").into(),
+                ..Opt::default()
+            });
+        }
+    }
+    if !w.built_in {
+        opts.push(Opt {
+            value: RENAME.into(),
+            label: t("orders.view_rename").into(),
+            ..Opt::default()
+        });
+        opts.push(Opt {
+            value: DELETE.into(),
+            label: t("orders.view_delete").into(),
+            ..Opt::default()
+        });
+    }
+    opts
 }
 
 #[component]
@@ -628,7 +690,7 @@ pub fn OrdersScreen(
                         on_context: {
                             let o = orders.clone();
                             move |(v, at): (String, Option<Point>)| {
-                                if saved(&o, &v) {
+                                if !view_menu_options(&o, &v).is_empty() {
                                     ctx.set(Some((v, at)));
                                     ctx_open.set(true);
                                 }
@@ -642,18 +704,22 @@ pub fn OrdersScreen(
                             PopList {
                                 id: "orders-view-menu",
                                 label: t("orders.view_menu"),
-                                options: vec![
-                                    Opt { value: RENAME.into(), label: t("orders.view_rename").into(), ..Opt::default() },
-                                    Opt { value: DELETE.into(), label: t("orders.view_delete").into(), ..Opt::default() },
-                                ],
+                                options: view_menu_options(&orders, &name),
                                 selected: None,
                                 open: ctx_open,
                                 trigger: view_btn,
-                                on_pick: move |v: String| {
-                                    if v == RENAME {
-                                        dialog.set(Some(Dialog::Rename(name.clone())));
-                                    } else {
-                                        views.call(ViewOp::Delete { name: name.clone() });
+                                on_pick: {
+                                    let applied = orders.applied.clone();
+                                    move |v: String| match v.as_str() {
+                                        SET_DEFAULT => views.call(ViewOp::SetDefault { name: name.clone() }),
+                                        CLEAR_DEFAULT => views.call(ViewOp::ClearDefault),
+                                        OVERWRITE => views.call(ViewOp::Overwrite {
+                                            name: name.clone(),
+                                            query: applied.clone(),
+                                        }),
+                                        SAVE_NEW => dialog.set(Some(Dialog::Add)),
+                                        RENAME => dialog.set(Some(Dialog::Rename(name.clone()))),
+                                        _ => views.call(ViewOp::Delete { name: name.clone() }),
                                     }
                                 },
                             }
@@ -1058,27 +1124,83 @@ pub(crate) mod tests {
         assert!(s.matches("disabled").count() >= 5);
     }
 
-    /// BG-107: the view selector: ALL, Tiến độ, the saved views, then "+ Thêm chế độ xem" in accent colour under a rule;
-    /// the running view has a tick; only a saved view has a menu.
+    /// BG-107 (updated per spec `che-do-xem-mac-dinh` 1.1, 1.2, 2.4): the view selector lists ALL,
+    /// the saved views (no built-in `Tiến độ`), then "+ Thêm chế độ xem" in accent colour under a rule;
+    /// the running view has a tick; the default view carries "Mặc định"; only a saved view is renameable/deletable.
     #[test]
     fn bg_107_view_selector() {
         let (mut o, _) = sample(Query::default());
+        o.views.retain(|x| x.name != "Tiến độ");
+        o.views[1].default = true;
         o.view = "Việc gấp".into();
         let v = view_options(&o);
         let names: Vec<&str> = v.iter().map(|x| x.label.as_str()).collect();
-        assert_eq!(names, ["ALL", "Tiến độ", "Việc gấp", "+ Thêm chế độ xem"]);
-        assert_eq!(v[2].hint, "✓");
-        assert!(v[..2].iter().all(|x| x.hint.is_empty() && !x.divider));
+        assert_eq!(names, ["ALL", "Việc gấp", "+ Thêm chế độ xem"]);
+        assert!(
+            v[1].hint.contains("✓") && v[1].hint.contains("Mặc định"),
+            "{}",
+            v[1].hint
+        );
+        assert!(v[0].hint.is_empty() && !v[0].divider);
         let add = v.last().unwrap();
         assert!(add.accent && add.divider);
-        assert!(
-            saved(&o, "Việc gấp") && !saved(&o, "ALL") && !saved(&o, "Tiến độ") && !saved(&o, "lạ")
-        );
+        assert!(saved(&o, "Việc gấp") && !saved(&o, "ALL") && !saved(&o, "lạ"));
         // An older plugin that lists no view: the running one is shown.
         o.views.clear();
         assert_eq!(view_options(&o)[0].label, "Việc gấp");
         let s = html(Query::default(), false);
         assert!(s.contains("data-role=\"orders-view\"") && s.contains("ALL"));
+    }
+
+    #[test]
+    fn cd_01_view_context_menu_items() {
+        let (mut o, _) = sample(Query::default());
+        o.views.retain(|x| x.name != "Tiến độ");
+        o.views[0].default = true;
+        o.view = "ALL".into();
+
+        let vals = |o: &Orders, name: &str| -> Vec<String> {
+            view_menu_options(o, name)
+                .into_iter()
+                .map(|x| x.value)
+                .collect()
+        };
+
+        // `+ Thêm chế độ xem` never opens a menu.
+        assert!(vals(&o, ADD).is_empty());
+
+        // Active ALL, default, unchanged: no menu actions needed.
+        assert!(vals(&o, "ALL").is_empty());
+
+        // Active ALL, changed triple: offers save-as-new.
+        o.applied = Query::default().toggle_value("TT", "A");
+        assert_eq!(vals(&o, "ALL"), [SAVE_NEW]);
+
+        // Inactive saved non-default view: SetDefault, Rename, Delete.
+        assert_eq!(vals(&o, "Việc gấp"), [SET_DEFAULT, RENAME, DELETE]);
+
+        // Active saved non-default view, unchanged: SetDefault, Rename, Delete.
+        o.view = "Việc gấp".into();
+        o.applied = Query::default();
+        assert_eq!(vals(&o, "Việc gấp"), [SET_DEFAULT, RENAME, DELETE]);
+
+        // Active saved non-default view, changed triple: adds Overwrite.
+        o.applied = Query::default().pick_group("TT");
+        assert_eq!(
+            vals(&o, "Việc gấp"),
+            [SET_DEFAULT, OVERWRITE, RENAME, DELETE]
+        );
+
+        // Active saved default view, changed triple: ClearDefault, Overwrite, Rename, Delete.
+        o.views[0].default = false;
+        o.views[1].default = true;
+        assert_eq!(
+            vals(&o, "Việc gấp"),
+            [CLEAR_DEFAULT, OVERWRITE, RENAME, DELETE]
+        );
+
+        // ALL when not default and not active: offers SetDefault only.
+        assert_eq!(vals(&o, "ALL"), [SET_DEFAULT]);
     }
 
     /// BG-108: the summary of the Add dialog lists the group, the sort and the filtered columns.

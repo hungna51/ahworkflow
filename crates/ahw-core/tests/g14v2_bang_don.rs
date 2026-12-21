@@ -278,6 +278,24 @@ fn bg_100_stdin() {
     );
     let del = ViewOp::Delete { name: "a".into() }.stdin("Đơn hàng");
     assert_eq!(del["thao_tac"], "xoa");
+    let set_def = ViewOp::SetDefault {
+        name: "Việc gấp".into(),
+    }
+    .stdin("Đơn hàng");
+    assert_eq!(
+        (&set_def["thao_tac"], &set_def["ten"]),
+        (&json!("mac_dinh"), &json!("Việc gấp"))
+    );
+    let clear_def = ViewOp::ClearDefault.stdin("Đơn hàng");
+    assert_eq!(clear_def["thao_tac"], "bo_mac_dinh");
+    let overwrite = ViewOp::Overwrite {
+        name: "Việc gấp".into(),
+        query: Query::default().toggle_value("TT", "B"),
+    }
+    .stdin("Đơn hàng");
+    assert_eq!(overwrite["thao_tac"], "ghi_de");
+    assert_eq!(overwrite["ten"], "Việc gấp");
+    assert_eq!(overwrite["truy_van"]["loc"], json!({ "TT": ["B"] }));
     let own = ["teams-plugin.exe", "tab", "don"]
         .map(str::to_owned)
         .to_vec();
@@ -287,6 +305,25 @@ fn bg_100_stdin() {
         .map(str::to_owned)
         .to_vec();
     assert!(!is_orders_command(&other) && views_command(&other).is_none());
+}
+
+#[test]
+fn cd_01_views_of_reads_default_flag_and_accepts_older_plugin() {
+    let mut p = page();
+    p["ds_che_do_xem"] = json!([
+        { "ten": "ALL", "co_san": true, "mac_dinh": false, "ba": { "nhom": [], "sap_xep": null, "loc": {} } },
+        { "ten": "Việc gấp", "co_san": false, "mac_dinh": true, "ba": { "nhom": [], "sap_xep": null, "loc": {} } },
+    ]);
+    let (o, _) = orders(&p);
+    assert!(!o.views[0].default);
+    assert!(o.views[1].default);
+
+    // Older plugin without `mac_dinh`: defaults to `false`.
+    p["ds_che_do_xem"] = json!([
+        { "ten": "ALL", "co_san": true, "ba": { "nhom": [], "sap_xep": null, "loc": {} } },
+    ]);
+    let (o, _) = orders(&p);
+    assert!(!o.views[0].default);
 }
 
 /// BG-101: one `ID` in two groups gives two different row keys; a repeated key is numbered.
