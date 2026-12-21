@@ -118,7 +118,9 @@ const SUMMARY_LEAD: &str = "Tóm tắt phần đầu của hội thoại này:\n
 impl SavedMessage {
     pub fn from_message(m: &Message) -> Self {
         match m {
-            Message::User(text) => Self::User { text: text.clone() },
+            Message::User(text) | Message::UserParts { text, .. } => {
+                Self::User { text: text.clone() }
+            }
             Message::Assistant { text, tool_calls } => Self::Assistant {
                 text: text.clone(),
                 tool_calls: (tool_calls.iter())

@@ -181,7 +181,7 @@ fn ad19_the_cut_is_at_a_user_message_keeps_16_percent_and_never_splits_a_tool_pa
                 calls.extend(tool_calls.iter().map(|c| c.id.clone()))
             }
             Message::Tool { id, .. } => assert!(calls.contains(id), "{id} lost its call"),
-            Message::User(_) => {}
+            Message::User(_) | Message::UserParts { .. } => {}
         }
     }
     // What is kept is at most 16% of the window (chars / 4).
