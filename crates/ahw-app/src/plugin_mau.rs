@@ -7,6 +7,7 @@ use ahw_core::plugin_mau::{
     MAX_RULES, PALETTE, Rule, condition_label, conditions_for, move_rule, move_to_top, needs_value,
     validate_draft,
 };
+use ahw_core::plugin_tab::FieldKind;
 use dioxus::prelude::*;
 use std::collections::BTreeMap;
 
@@ -272,6 +273,10 @@ pub fn ColorPanel(
                     let cur_col = cols.iter().find(|c| c.name == d.column);
                     let conds = cur_col.map_or(&[][..], |c| conditions_for(&c.kind));
                     let show_val = needs_value(&d.condition);
+                    let choice_opts: Vec<String> = cur_col
+                        .filter(|c| matches!(c.kind, FieldKind::Choice | FieldKind::MultiChoice))
+                        .map(|c| c.choices.iter().map(|p| p.label.clone()).collect())
+                        .unwrap_or_default();
                     let suggestions = seen.get(&d.column).cloned().unwrap_or_default();
                     let cols_save = cols.clone();
                     let rules_save = rules.clone();
@@ -325,34 +330,54 @@ pub fn ColorPanel(
                             if show_val {
                                 label { class: "flex flex-col gap-1 text-xs",
                                     span { class: "text-[var(--text-muted)]", {t("orders.colors_val")} }
-                                    input {
-                                        r#type: "text",
-                                        class: "h-8 rounded-md border border-[var(--border-c)] bg-[var(--surface)] px-2 text-xs",
-                                        value: "{d.value}",
-                                        oninput: move |e: Event<FormData>| {
-                                            if let Some(cur) = draft.write().as_mut() {
-                                                cur.value = e.value();
-                                                cur.error = None;
+                                    if !choice_opts.is_empty() {
+                                        select {
+                                            class: "h-8 rounded-md border border-[var(--border-c)] bg-[var(--surface)] px-2 text-xs",
+                                            value: "{d.value}",
+                                            onchange: move |e: Event<FormData>| {
+                                                if let Some(cur) = draft.write().as_mut() {
+                                                    cur.value = e.value();
+                                                    cur.error = None;
+                                                }
+                                            },
+                                            option { value: "", "-- Chọn --" }
+                                            if !d.value.is_empty() && !choice_opts.iter().any(|c| c == &d.value) {
+                                                option { value: "{d.value}", "{d.value}" }
                                             }
-                                        },
-                                    }
-                                    if !suggestions.is_empty() {
-                                        div { class: "flex flex-wrap gap-1 pt-1",
-                                            for s in suggestions.iter().take(6) {
-                                                {
-                                                    let sv = s.clone();
-                                                    rsx! {
-                                                        button {
-                                                            key: "{sv}",
-                                                            r#type: "button",
-                                                            class: "rounded border border-[var(--border-c)] px-1.5 py-0.5 text-[11px] hover:bg-[var(--hover-bg)]",
-                                                            onclick: move |_| {
-                                                                if let Some(cur) = draft.write().as_mut() {
-                                                                    cur.value = sv.clone();
-                                                                    cur.error = None;
-                                                                }
-                                                            },
-                                                            "{s}"
+                                            for opt in choice_opts.iter() {
+                                                option { key: "{opt}", value: "{opt}", "{opt}" }
+                                            }
+                                        }
+                                    } else {
+                                        input {
+                                            r#type: "text",
+                                            class: "h-8 rounded-md border border-[var(--border-c)] bg-[var(--surface)] px-2 text-xs",
+                                            value: "{d.value}",
+                                            oninput: move |e: Event<FormData>| {
+                                                if let Some(cur) = draft.write().as_mut() {
+                                                    cur.value = e.value();
+                                                    cur.error = None;
+                                                }
+                                            },
+                                        }
+                                        if !suggestions.is_empty() {
+                                            div { class: "flex flex-wrap gap-1 pt-1",
+                                                for s in suggestions.iter().take(6) {
+                                                    {
+                                                        let sv = s.clone();
+                                                        rsx! {
+                                                            button {
+                                                                key: "{sv}",
+                                                                r#type: "button",
+                                                                class: "rounded border border-[var(--border-c)] px-1.5 py-0.5 text-[11px] hover:bg-[var(--hover-bg)]",
+                                                                onclick: move |_| {
+                                                                    if let Some(cur) = draft.write().as_mut() {
+                                                                        cur.value = sv.clone();
+                                                                        cur.error = None;
+                                                                    }
+                                                                },
+                                                                "{s}"
+                                                            }
                                                         }
                                                     }
                                                 }
