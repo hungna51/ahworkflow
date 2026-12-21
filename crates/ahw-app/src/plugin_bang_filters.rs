@@ -203,7 +203,8 @@ pub fn FiltersPanel(
     let names: Vec<String> = cols.iter().map(|c| c.name.clone()).collect();
     rsx! {
         aside {
-            class: "flex max-h-[calc(100vh-14rem)] w-72 shrink-0 flex-col overflow-y-auto rounded-lg border border-[var(--border-c)] bg-[var(--surface)] max-sm:absolute max-sm:right-0 max-sm:top-0 max-sm:z-20 max-sm:max-w-full max-sm:shadow-lg",
+            class: "flex min-h-0 w-72 shrink-0 flex-col overflow-y-auto rounded-lg border border-[var(--border-c)] bg-[var(--surface)] max-sm:absolute max-sm:right-0 max-sm:top-0 max-sm:z-20 max-sm:max-w-full max-sm:shadow-lg",
+            style: "max-height:100%",
             "aria-label": t("orders.filters"),
             "data-role": "orders-filters-panel",
             onkeydown: move |e: KeyboardEvent| {
