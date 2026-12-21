@@ -516,6 +516,36 @@ pub fn OrdersScreen(
             });
         });
     }
+    // Periodic channel notification poller: enabled by default for all sources in Orders tab.
+    {
+        let notify_side = side.clone();
+        let ctx = consume_context::<ahw_core::context::Context>();
+        use_hook(move || {
+            let Some(s) = notify_side.clone() else {
+                return;
+            };
+            spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                loop {
+                    if let Ok(ahw_core::plugin_tim::Side::Notify(msgs)) =
+                        s.call("thong-bao", serde_json::json!({})).await
+                    {
+                        for message in msgs {
+                            ctx.emit(&ahw_core::events::Event::now(
+                                "",
+                                "",
+                                ahw_core::events::EventKind::PluginNotify {
+                                    plugin: "teams".into(),
+                                    message,
+                                },
+                            ));
+                        }
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(45)).await;
+                }
+            });
+        });
+    }
     let mut zooms = use_signal(crate::plugin_table::load_zooms);
     let zoom_now = zooms
         .read()

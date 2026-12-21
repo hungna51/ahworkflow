@@ -97,6 +97,7 @@ pub enum Side {
     Suggest(Suggest),
     People(People),
     Auto(crate::plugin_auto::AutoReply),
+    Notify(Vec<String>),
 }
 
 /// A list of strings; an item that is not a string is a wrong answer, not a silent gap.
@@ -193,6 +194,17 @@ pub(crate) fn side(view: &str, obj: &Map<String, Value>, at: &str) -> Result<Sid
             let _ = &mut reply;
             Side::Auto(reply)
         }
+        "thong_bao" => Side::Notify(
+            list("thong_bao")
+                .filter_map(|o| {
+                    o.get("message")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                })
+                .collect(),
+        ),
         _ => {
             let mut t = Tags::default();
             for (i, o) in list("tag").enumerate() {
