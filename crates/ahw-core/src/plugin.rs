@@ -483,6 +483,8 @@ pub struct PluginInfo {
     pub tools: Vec<String>,
     pub settings: Vec<SettingDecl>,
     pub tabs: Vec<TabDecl>,
+    /// Actions the plugin adds to the Files dock right-click menu.
+    pub file_menus: Vec<FileMenuDecl>,
     /// Every program the plugin can run, as declared (before a relative one is looked up).
     pub commands: Vec<PluginCommand>,
     /// `[listen].command` as declared: the program kept running while a workflow that
@@ -583,6 +585,114 @@ pub struct TabDecl {
     pub place: TabPlace,
 }
 
+/// Which entries in the Files dock show a plugin `[[file_menu]]` item.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileMenuTarget {
+    File,
+    Dir,
+    #[default]
+    Both,
+}
+
+/// One `[[file_menu]]`: a context-menu action the plugin adds to the Files dock.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FileMenuDecl {
+    pub name: String,
+    pub title: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub on: FileMenuTarget,
+    pub command: Vec<String>,
+}
+
+/// A resolved `[[file_menu]]` item from an enabled plugin, ready to render or execute.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginFileMenu {
+    pub plugin_id: String,
+    pub name: String,
+    pub title: String,
+    pub icon: Option<String>,
+    pub on: FileMenuTarget,
+    pub command: Vec<String>,
+    pub plugin_dir: PathBuf,
+}
+
+impl PluginFileMenu {
+    /// Menu id unique across all plugins: `<plugin_id>.<name>`.
+    pub fn id(&self) -> String {
+        format!("{}.{}", self.plugin_id, self.name)
+    }
+}
+
+/// Runs a plugin's `[[file_menu]]` action for `path`. Passes `{ "path", "is_dir", "name", "action" }`
+/// on stdin and returns the child's status message (JSON `message` field, or trimmed stdout).
+pub fn run_file_menu(
+    item: &PluginFileMenu,
+    path: &Path,
+    is_dir: bool,
+    env: &ProcessEnv,
+) -> Result<String, String> {
+    let (program, args) = item
+        .command
+        .split_first()
+        .ok_or_else(|| format!("file_menu `{}` has an empty command", item.id()))?;
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .current_dir(&item.plugin_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (k, v) in &env.vars {
+        cmd.env(k, v);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("failed to run `{program}`: {e}"))?;
+    let payload = json!({
+        "path": path.to_string_lossy(),
+        "is_dir": is_dir,
+        "name": path.file_name().unwrap_or_default().to_string_lossy(),
+        "action": item.name,
+    });
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(payload.to_string().as_bytes());
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("failed to wait for `{program}`: {e}"))?;
+    let hide = |text: String| {
+        env.secrets
+            .iter()
+            .filter(|s| !s.is_empty())
+            .fold(text, |t, s| t.replace(s.as_str(), "***"))
+    };
+    let stdout = hide(String::from_utf8_lossy(&out.stdout).trim().to_owned());
+    let stderr = hide(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+    if !out.status.success() {
+        let detail = if !stderr.is_empty() {
+            stderr
+        } else if !stdout.is_empty() {
+            stdout
+        } else {
+            format!("exit {}", out.status)
+        };
+        return Err(detail);
+    }
+    let message = serde_json::from_str::<Value>(&stdout)
+        .ok()
+        .and_then(|v| v.get("message").and_then(Value::as_str).map(str::to_owned))
+        .unwrap_or(stdout);
+    Ok(message)
+}
+
 /// `place` of a `[[tab]]`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -625,6 +735,9 @@ struct Manifest {
     setting: Vec<SettingDecl>,
     #[serde(default)]
     tab: Vec<TabDecl>,
+    /// Actions added to the Files dock context menu.
+    #[serde(default)]
+    file_menu: Vec<FileMenuDecl>,
     /// Tools an `ai` block may call (G4).
     #[serde(default)]
     tool: Vec<ToolDef>,
@@ -771,6 +884,12 @@ pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError
                 .iter()
                 .map(|t| command("tab", &t.name, &t.command)),
         )
+        .chain(
+            manifest
+                .file_menu
+                .iter()
+                .map(|m| command("file_menu", &m.name, &m.command)),
+        )
         .collect();
     let info = PluginInfo {
         title: if manifest.plugin.title.is_empty() {
@@ -785,6 +904,7 @@ pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError
         tools: manifest.tool.iter().map(|t| t.name.clone()).collect(),
         settings: manifest.setting,
         tabs: manifest.tab,
+        file_menus: manifest.file_menu,
         commands,
         listen: manifest.listen.as_ref().map(|l| l.command.clone()),
     };
@@ -948,6 +1068,23 @@ fn check_declared(m: &Manifest, path: &Path) -> Result<(), PluginError> {
         }
         if m.tab[..i].iter().any(|o| o.name == t.name) {
             return Err(bad(format!("tab `{}` is declared twice", t.name)));
+        }
+    }
+    for (i, fm) in m.file_menu.iter().enumerate() {
+        if fm.name.trim().is_empty() {
+            return Err(bad("`file_menu` has an empty `name`".to_owned()));
+        }
+        if fm.title.trim().is_empty() {
+            return Err(bad(format!("file_menu `{}` has an empty `title`", fm.name)));
+        }
+        if fm.command.is_empty() {
+            return Err(bad(format!(
+                "file_menu `{}` has an empty `command`",
+                fm.name
+            )));
+        }
+        if m.file_menu[..i].iter().any(|o| o.name == fm.name) {
+            return Err(bad(format!("file_menu `{}` is declared twice", fm.name)));
         }
     }
     Ok(())

@@ -365,6 +365,37 @@ impl PluginManager {
         self.lock().entries.iter().map(|e| e.info.clone()).collect()
     }
 
+    /// Every `[[file_menu]]` item from enabled plugins, with relative commands resolved against
+    /// each plugin folder.
+    pub fn file_menus(&self) -> Vec<plugin::PluginFileMenu> {
+        let inner = self.lock();
+        let mut out = Vec::new();
+        for e in inner.entries.iter().filter(|e| e.enabled) {
+            let dir = self.plugins_dir.join(&e.info.id);
+            for fm in &e.info.file_menus {
+                let mut command = fm.command.clone();
+                for (i, part) in command.iter_mut().enumerate() {
+                    let local = dir.join(&*part);
+                    if Path::new(part).is_relative()
+                        && (i == 0 && local.exists() || local.is_file())
+                    {
+                        *part = local.to_string_lossy().into_owned();
+                    }
+                }
+                out.push(plugin::PluginFileMenu {
+                    plugin_id: e.info.id.clone(),
+                    name: fm.name.clone(),
+                    title: fm.title.clone(),
+                    icon: fm.icon.clone(),
+                    on: fm.on,
+                    command,
+                    plugin_dir: dir.clone(),
+                });
+            }
+        }
+        out
+    }
+
     /// The settings of plugin `id` as its processes get them (`AHW_SETTING_*`), read now, with
     /// the secret values to hide. A plugin that declares none, or is not there, gets nothing.
     pub fn process_env(&self, id: &str) -> Result<crate::plugin_settings::ProcessEnv, String> {
