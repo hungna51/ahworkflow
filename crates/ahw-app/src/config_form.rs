@@ -9,7 +9,7 @@ use serde_json::{Map, Number, Value};
 use ahw_core::ai::models::{ModelKind, Models};
 use ahw_core::context::Context;
 
-use crate::dialogs::pick_path;
+use crate::dialogs::pick_path_async;
 use crate::strings::t;
 
 /// The fields to show for a block of type `ty`. A key the type does not describe (a plugin's)
@@ -286,11 +286,14 @@ fn FieldRow(
     let (f, stored5) = (field.clone(), stored);
     let kind = field.kind.clone();
     let pick = move |_| {
-        if let FieldKind::Path(path_kind) = f.kind
-            && let Some(p) = pick_path(path_kind)
-        {
-            let r = parse_text(&f, &p.to_string_lossy(), false);
-            submit(r, &stored5, draft, error, on_commit);
+        if let FieldKind::Path(path_kind) = f.kind {
+            let (f, stored5) = (f.clone(), stored5.clone());
+            spawn(async move {
+                if let Some(p) = pick_path_async(path_kind).await {
+                    let r = parse_text(&f, &p.to_string_lossy(), false);
+                    submit(r, &stored5, draft, error, on_commit);
+                }
+            });
         }
     };
     let bad = problem.is_some();

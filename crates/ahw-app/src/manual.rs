@@ -113,9 +113,15 @@ pub fn ManualInput(block: String) -> Element {
             div { class: "flex flex-wrap gap-2",
                 button { class: button, r#type: "button", "data-role": "manual-pick",
                     onclick: move |_| {
-                        if let Some(picked) = rfd::FileDialog::new().set_title(t("manual.pick")).pick_files() {
-                            add(picked);
-                        }
+                        spawn(async move {
+                            if let Some(picked) = rfd::AsyncFileDialog::new()
+                                .set_title(t("manual.pick"))
+                                .pick_files()
+                                .await
+                            {
+                                add(picked.into_iter().map(|h| h.path().to_path_buf()).collect());
+                            }
+                        });
                     },
                     {t("manual.pick")}
                 }

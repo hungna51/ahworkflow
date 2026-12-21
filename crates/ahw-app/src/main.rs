@@ -57,7 +57,7 @@ use tokio::sync::Notify;
 
 use ahw_core::{catalog, registry};
 use bell::{Bell, Focus, Row};
-use dialogs::{Dialog, DialogBox, Done, SystemPicker};
+use dialogs::{Dialog, DialogBox, Done};
 use shell::{Shell, follow_settings};
 use state::{Bridge, EscapePress, FRAME, ModalEscape, OpenModals, UiState, View};
 use tabs::{Tabs, Workspace};
@@ -151,7 +151,32 @@ fn desktop_config() -> Config {
     }
 }
 
+fn install_panic_log() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let log_path = data_dir().join("crash.log");
+        let bt = std::backtrace::Backtrace::force_capture();
+        let entry = format!(
+            "=== panic ({:?}) ===\n{info}\n{bt}\n",
+            std::time::SystemTime::now()
+        );
+        if let Some(parent) = log_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+        {
+            use std::io::Write;
+            let _ = f.write_all(entry.as_bytes());
+        }
+        default_hook(info);
+    }));
+}
+
 fn main() {
+    install_panic_log();
     let port_file = data_dir().join("instance.port");
     if instance::ask_running(&port_file) {
         return;
@@ -649,21 +674,32 @@ fn app() -> Element {
             name: String::new(),
         }))
     };
+    let mut import_picking = use_signal(|| false);
     let import = move |()| {
-        notice.set(None);
-        match dialogs::import(&workflows_dir(), &SystemPicker) {
-            Ok(None) => {}
-            Ok(Some(done)) => {
-                entries.set(load_catalog());
-                show_tab(tabs, view, settings_open, done.dir);
-                notice.set(done.notice);
-            }
-            Err(e) => {
-                // The notice lives in the workflow page, so it must be the one showing.
-                view.set(View::Workflow);
-                notice.set(Some(e));
-            }
+        if *import_picking.peek() {
+            return;
         }
+        notice.set(None);
+        import_picking.set(true);
+        // Open the native dialog off the WebView2 UI thread so Win32 modal pumping never
+        // re-enters Dioxus's Callback::call RefCell borrow.
+        spawn(async move {
+            let picked = dialogs::pick_folder_async(strings::t("import.title")).await;
+            import_picking.set(false);
+            let Some(src) = picked else { return };
+            match dialogs::import_from(&workflows_dir(), &src) {
+                Ok(done) => {
+                    entries.set(load_catalog());
+                    show_tab(tabs, view, settings_open, done.dir);
+                    notice.set(done.notice);
+                }
+                Err(e) => {
+                    // The notice lives in the workflow page, so it must be the one showing.
+                    view.set(View::Workflow);
+                    notice.set(Some(e));
+                }
+            }
+        });
     };
     let answer = move |ok: bool| {
         let Some(d) = dialog() else { return };

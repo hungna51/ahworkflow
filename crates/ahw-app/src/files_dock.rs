@@ -423,6 +423,7 @@ pub fn FilesDock() -> Element {
     };
     let mut plus = use_signal(|| false);
     let mut menu = use_signal(|| None::<MenuAt>);
+    let mut picking = use_signal(|| false);
     crate::state::close_on_escape(plus);
     let act = move |cmd: Cmd| {
         plus.set(matches!(cmd, Cmd::Plus(true)));
@@ -444,11 +445,27 @@ pub fn FilesDock() -> Element {
             Cmd::CloseTab(i) => model.write().close_tab(i),
             Cmd::PickRoot(i) => model.write().pick_root(i, &RealFs),
             Cmd::AddRoot => {
-                let picked = rfd::FileDialog::new()
-                    .set_title(t("files.pick_root"))
-                    .pick_folder();
-                model.write().add_root(picked, &RealFs);
+                // Reset the <select> off "add" right away and open the folder dialog off the
+                // WebView2 UI thread; a synchronous modal dialog inside `onchange` can crash
+                // WebView2 on Windows.
                 sync_root_picker(model.peek().root_index());
+                if *picking.peek() {
+                    return;
+                }
+                picking.set(true);
+                let title = t("files.pick_root");
+                spawn(async move {
+                    let picked = rfd::AsyncFileDialog::new()
+                        .set_title(title)
+                        .pick_folder()
+                        .await
+                        .map(|h| h.path().to_path_buf());
+                    picking.set(false);
+                    if picked.is_some() {
+                        model.write().add_root(picked, &RealFs);
+                        sync_root_picker(model.peek().root_index());
+                    }
+                });
             }
             Cmd::RemoveRoot => {
                 model.write().remove_root(&RealFs);

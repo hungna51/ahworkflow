@@ -523,9 +523,11 @@ fn Form(
             running,
             on_edit: move |(i, v): (usize, String)| fields.write().set(i, &v),
             on_pick: move |i: usize| {
-                if let Some(path) = crate::dialogs::pick_path(PathKind::File) {
-                    fields.write().set(i, &path.to_string_lossy());
-                }
+                spawn(async move {
+                    if let Some(path) = crate::dialogs::pick_path_async(PathKind::File).await {
+                        fields.write().set(i, &path.to_string_lossy());
+                    }
+                });
             },
             on_submit: move |()| {
                 let values = fields.write().submit(&sent);

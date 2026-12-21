@@ -30,28 +30,29 @@ pub enum Done {
 }
 
 /// Chooses a folder; tests pass a fake.
+#[cfg(test)]
 pub trait PickFolder {
     fn pick_folder(&self) -> Option<PathBuf>;
 }
 
-/// The system folder dialog.
-pub struct SystemPicker;
-
-impl PickFolder for SystemPicker {
-    fn pick_folder(&self) -> Option<PathBuf> {
-        rfd::FileDialog::new()
-            .set_title(t("import.title"))
-            .pick_folder()
-    }
+/// The system dialog for a config path: a folder or a file, run off the WebView2 UI thread so
+/// Win32 modal message pumping never re-enters a Dioxus event callback.
+pub async fn pick_path_async(kind: PathKind) -> Option<PathBuf> {
+    let dialog = rfd::AsyncFileDialog::new();
+    let picked = match kind {
+        PathKind::Dir => dialog.set_title(t("config.pick_dir")).pick_folder().await,
+        PathKind::File => dialog.set_title(t("config.pick_file")).pick_file().await,
+    };
+    picked.map(|h| h.path().to_path_buf())
 }
 
-/// The system dialog for a config path: a folder or a file.
-pub fn pick_path(kind: PathKind) -> Option<PathBuf> {
-    let dialog = rfd::FileDialog::new();
-    match kind {
-        PathKind::Dir => dialog.set_title(t("config.pick_dir")).pick_folder(),
-        PathKind::File => dialog.set_title(t("config.pick_file")).pick_file(),
-    }
+/// The system folder picker with `title`, run off the WebView2 UI thread.
+pub async fn pick_folder_async(title: &str) -> Option<PathBuf> {
+    rfd::AsyncFileDialog::new()
+        .set_title(title)
+        .pick_folder()
+        .await
+        .map(|h| h.path().to_path_buf())
 }
 
 /// A workflow name the user may type: not empty, no character Windows forbids.
@@ -107,17 +108,23 @@ pub struct Imported {
     pub notice: Option<String>,
 }
 
-/// Asks for a folder and copies its workflow into `root`. `Ok(None)` when the user cancels.
-pub fn import(root: &Path, picker: &dyn PickFolder) -> Result<Option<Imported>, String> {
-    let Some(src) = picker.pick_folder() else {
-        return Ok(None);
-    };
-    let dir = catalog::import(root, &src).map_err(reason)?;
+/// Copies the workflow in `src` into `root`.
+pub fn import_from(root: &Path, src: &Path) -> Result<Imported, String> {
+    let dir = catalog::import(root, src).map_err(reason)?;
     let notice = (dir.file_name() != src.file_name()).then(|| {
         let name = dir.file_name().unwrap_or_default().to_string_lossy();
         format!("{} {name}", t("import.renamed"))
     });
-    Ok(Some(Imported { dir, notice }))
+    Ok(Imported { dir, notice })
+}
+
+/// Asks for a folder and copies its workflow into `root`. `Ok(None)` when the user cancels.
+#[cfg(test)]
+pub fn import(root: &Path, picker: &dyn PickFolder) -> Result<Option<Imported>, String> {
+    let Some(src) = picker.pick_folder() else {
+        return Ok(None);
+    };
+    import_from(root, &src).map(Some)
 }
 
 /// The open dialog: a name field for create and rename, a question for delete.

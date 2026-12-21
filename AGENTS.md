@@ -52,6 +52,7 @@ AI làm cả 9 bước. Người chỉ duyệt 5 bước (1, 2, 3, 4, 7): dừng
 - CI vẫn chạy `cargo test --workspace`; không tắt, không bỏ qua, không sửa test cho code qua. Test chập chờn (`qa_lowering_concurrency_applies_to_new_takes`, `qa_concurrent_failures_keep_the_queue_order`, `t13_02`) thì chạy lại job lỗi.
 - Bản app để PO thử: `D:\dev\ahworkflow\target\release\ahw-app.exe`; dữ liệu thử `D:\dev\ahw-test` (đặt `$env:USERPROFILE='D:\dev\ahw-test'` trước khi chạy). Không bao giờ ghi khóa API thật vào file hay lệnh.
 - Gộp PR `staging` sang `main` bằng "Create a merge commit", không squash: squash làm hai nhánh tách lịch sử và PR lại báo xung đột.
+- Sau khi commit, đẩy nhánh và mở PR (đặc biệt sau khi gộp vào `main`), build lại bản chính `D:\dev\ahworkflow\target\release\ahw-app.exe` (`cargo build --release -p ahw-app`; đóng `ahw-app` đang chạy nếu bị khóa file) để bản chạy luôn khớp code mới nhất.
 
 <!-- super-board:begin v3.1.2 (managed; edits inside are overwritten on upgrade) -->
 ## Super Board
