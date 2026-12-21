@@ -59,9 +59,23 @@ pub struct Request {
     pub timeout: Duration,
 }
 
+/// An inline base64-encoded image attached to a [`Message::UserParts`] turn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImagePart {
+    /// MIME type, e.g. `"image/png"`, `"image/jpeg"`.
+    pub media_type: String,
+    /// Base64-encoded image bytes without a `data:` prefix.
+    pub data: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     User(String),
+    /// A user message carrying text together with one or more inline images (vision).
+    UserParts {
+        text: String,
+        images: Vec<ImagePart>,
+    },
     /// A reply the model gave earlier, with the tools it asked for.
     Assistant {
         text: String,
@@ -275,6 +289,25 @@ impl OpenAi {
         }
         messages.extend(req.messages.iter().map(|m| match m {
             Message::User(text) => json!({ "role": "user", "content": text }),
+            Message::UserParts { text, images } => {
+                if images.is_empty() {
+                    json!({ "role": "user", "content": text })
+                } else {
+                    let mut parts: Vec<Value> = Vec::with_capacity(images.len() + 1);
+                    if !text.is_empty() {
+                        parts.push(json!({ "type": "text", "text": text }));
+                    }
+                    for img in images {
+                        parts.push(json!({
+                            "type": "image_url",
+                            "image_url": {
+                                "url": format!("data:{};base64,{}", img.media_type, img.data)
+                            }
+                        }));
+                    }
+                    json!({ "role": "user", "content": parts })
+                }
+            }
             Message::Assistant { text, tool_calls } => {
                 let mut m = json!({ "role": "assistant", "content": text });
                 if !tool_calls.is_empty() {
@@ -433,6 +466,27 @@ impl Anthropic {
             built.push(messages.len());
             match m {
                 Message::User(text) => messages.push(json!({ "role": "user", "content": text })),
+                Message::UserParts { text, images } => {
+                    if images.is_empty() {
+                        messages.push(json!({ "role": "user", "content": text }));
+                    } else {
+                        let mut content: Vec<Value> = Vec::with_capacity(images.len() + 1);
+                        for img in images {
+                            content.push(json!({
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": img.media_type,
+                                    "data": img.data,
+                                }
+                            }));
+                        }
+                        if !text.is_empty() {
+                            content.push(json!({ "type": "text", "text": text }));
+                        }
+                        messages.push(json!({ "role": "user", "content": content }));
+                    }
+                }
                 Message::Assistant { text, tool_calls } => {
                     let mut content: Vec<Value> = Vec::new();
                     if !text.is_empty() || tool_calls.is_empty() {
@@ -761,7 +815,9 @@ impl Cli {
     fn exec(&self, req: &Request, resume: Option<&str>) -> Result<String, ProviderError> {
         let mut prompt: Vec<&str> = vec![&req.system];
         prompt.extend(req.messages.iter().map(|m| match m {
-            Message::User(text) | Message::Assistant { text, .. } => text.as_str(),
+            Message::User(text)
+            | Message::UserParts { text, .. }
+            | Message::Assistant { text, .. } => text.as_str(),
             Message::Tool { content, .. } => content.as_str(),
         }));
         prompt.retain(|p| !p.is_empty());
@@ -1813,5 +1869,85 @@ mod tests {
                 "status {status} must not be retried"
             );
         }
+    }
+
+    #[test]
+    fn openai_and_anthropic_encode_user_parts_with_images() {
+        let def = ModelDef {
+            id: "test".into(),
+            name: "test".into(),
+            kind: ModelKind::OpenAi,
+            model_id: "gpt-4o".into(),
+            endpoint: "https://example.invalid/v1".into(),
+            key_env: "TEST_KEY".into(),
+            price_in: 0.0,
+            price_out: 0.0,
+            context_tokens: 128_000,
+            max_parallel: 1,
+        };
+        let req = Request {
+            system: "sys".into(),
+            messages: vec![Message::UserParts {
+                text: "Read drawing".into(),
+                images: vec![ImagePart {
+                    media_type: "image/png".into(),
+                    data: "QUJD".into(),
+                }],
+            }],
+            tools: vec![],
+            timeout: Duration::from_secs(5),
+        };
+        let oa = OpenAi::with_key(&def, None).body(&req);
+        assert_eq!(
+            oa["messages"][1]["content"],
+            json!([
+                { "type": "text", "text": "Read drawing" },
+                { "type": "image_url", "image_url": { "url": "data:image/png;base64,QUJD" } }
+            ])
+        );
+        let ant = Anthropic::with_key(&def, Some(Secret::new("k".into())))
+            .unwrap()
+            .body(&req);
+        assert_eq!(
+            ant["messages"][0]["content"],
+            json!([
+                {
+                    "type": "image",
+                    "source": { "type": "base64", "media_type": "image/png", "data": "QUJD" }
+                },
+                { "type": "text", "text": "Read drawing" }
+            ])
+        );
+    }
+
+    #[test]
+    fn user_parts_without_images_send_plain_string() {
+        let def = ModelDef {
+            id: "test".into(),
+            name: "test".into(),
+            kind: ModelKind::OpenAi,
+            model_id: "gpt-4o".into(),
+            endpoint: "https://example.invalid/v1".into(),
+            key_env: "TEST_KEY".into(),
+            price_in: 0.0,
+            price_out: 0.0,
+            context_tokens: 128_000,
+            max_parallel: 1,
+        };
+        let req = Request {
+            system: String::new(),
+            messages: vec![Message::UserParts {
+                text: "only text".into(),
+                images: vec![],
+            }],
+            tools: vec![],
+            timeout: Duration::from_secs(5),
+        };
+        let oa = OpenAi::with_key(&def, None).body(&req);
+        assert_eq!(oa["messages"][0]["content"], json!("only text"));
+        let ant = Anthropic::with_key(&def, Some(Secret::new("k".into())))
+            .unwrap()
+            .body(&req);
+        assert_eq!(ant["messages"][0]["content"], json!("only text"));
     }
 }
