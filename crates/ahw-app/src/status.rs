@@ -225,6 +225,9 @@ fn event_text(kind: &EventKind) -> String {
         EventKind::ListenerExited { plugin, error } => {
             format!("{} {plugin}: {error}", t("status.ev_listener_exited"))
         }
+        EventKind::PluginNotify { plugin, message } => {
+            format!("{} {plugin}: {message}", t("status.ev_plugin_notify"))
+        }
     }
 }
 

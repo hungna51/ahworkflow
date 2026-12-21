@@ -92,6 +92,8 @@ pub enum EventKind {
     /// The listener of `plugin` ended while the engine ran (or could not start); the
     /// plugin's blocks paused with `error`. `job` and `block` are empty (G7).
     ListenerExited { plugin: String, error: String },
+    /// The listener of `plugin` sent a notification message for the bell.
+    PluginNotify { plugin: String, message: String },
     /// The job waits at this block until its plugin's listener resumes it (G7).
     AwaitingPlugin { reason: String },
     /// The plugin's listener resumed the job. `rerun`: the block runs it again from the

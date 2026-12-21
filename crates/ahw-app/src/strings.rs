@@ -1250,6 +1250,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
         "status.ev_listener_exited",
         "tiến trình nghe đã thoát, plugin",
     ),
+    ("status.ev_plugin_notify", "thông báo từ plugin"),
     ("status.ev_awaiting_plugin", "đang chờ:"),
     ("status.ev_resumed", "plugin cho chạy tiếp"),
     ("status.ev_called_workflow", "Đã gọi workflow"),
