@@ -30,11 +30,12 @@ pub struct Row {
 }
 
 impl Row {
-    /// The row for a `BlockPaused` or `AwaitingApproval` event of `workflow`; other events give none.
+    /// The row for a `BlockPaused`, `AwaitingApproval`, or `PluginNotify` event of `workflow`; other events give none.
     pub fn paused(ev: &Event, workflow: Option<(PathBuf, String)>) -> Option<Self> {
         let (error, awaiting) = match &ev.kind {
             EventKind::BlockPaused { error } => (error.clone(), false),
             EventKind::AwaitingApproval { prompt } => (waiting_text(prompt), true),
+            EventKind::PluginNotify { message, .. } => (message.clone(), false),
             _ => return None,
         };
         Some(Self {
@@ -139,7 +140,9 @@ impl Bell {
 pub fn workflow_of(dirs: &[PathBuf], ev: &Event) -> Option<PathBuf> {
     if !matches!(
         ev.kind,
-        EventKind::BlockPaused { .. } | EventKind::AwaitingApproval { .. }
+        EventKind::BlockPaused { .. }
+            | EventKind::AwaitingApproval { .. }
+            | EventKind::PluginNotify { .. }
     ) {
         return None;
     }
@@ -710,5 +713,23 @@ mod g3_tests {
         assert!(h.contains("data-role=\"bell-tab-all\""));
         assert!(h.contains("data-role=\"bell-tab-unread\""));
         assert!(h.contains("u074-row read"));
+    }
+
+    #[test]
+    fn plugin_notify_creates_unread_bell_row() {
+        let ev = Event::now(
+            "j1",
+            "c1",
+            EventKind::PluginNotify {
+                plugin: "teams".into(),
+                message: "Đơn AB-7: tin nhắn mới".into(),
+            },
+        );
+        let row = Row::paused(&ev, Some((PathBuf::from("wf"), "WF".into()))).expect("row");
+        assert!(!row.read);
+        assert!(!row.awaiting);
+        assert_eq!(row.block, "c1");
+        assert_eq!(row.job, "j1");
+        assert_eq!(row.reason, "Đơn AB-7: tin nhắn mới");
     }
 }

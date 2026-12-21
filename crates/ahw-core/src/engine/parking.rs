@@ -100,7 +100,7 @@ impl Engine {
     }
 
     /// Every job parked at a block of `plugin` in the workflow now.
-    fn parked_of(&self, plugin: &str) -> BTreeMap<(String, String), Parked> {
+    pub(super) fn parked_of(&self, plugin: &str) -> BTreeMap<(String, String), Parked> {
         let wf = self.current();
         let ours = wf
             .blocks
