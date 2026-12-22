@@ -301,7 +301,7 @@ fn is_https(url: &str) -> bool {
         .is_some_and(|rest| !rest.trim().is_empty())
 }
 
-fn open_link(url: &str) {
+pub(crate) fn open_link(url: &str) {
     if !is_https(url) {
         return;
     }
