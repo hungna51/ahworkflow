@@ -23,6 +23,7 @@ pub mod order_window;
 pub mod plugin;
 pub mod plugin_auto;
 pub mod plugin_bang;
+pub mod plugin_kho;
 pub mod plugin_limits;
 pub mod plugin_mau;
 pub mod plugin_settings;

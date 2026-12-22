@@ -85,6 +85,8 @@ pub enum TabBody {
     Form(Form),
     /// The Orders tab as data (G14 v2 A3): its rows are in the `More` of the screen.
     Orders(Box<crate::plugin_bang::Orders>),
+    /// The knowledge store of a plugin (G18c).
+    Kho(Box<crate::plugin_kho::Kho>),
     /// The saved views the plugin lists after Add, Rename or Delete.
     Views(Box<crate::plugin_bang::Views>),
     /// The answer of a search or tag command of the Orders tab (G14 v2 A5).
@@ -713,6 +715,7 @@ pub(crate) fn part(v: &Value, plugin_dir: &Path, at: &str, top: bool) -> Result<
             truncated |= cut;
             TabBody::Orders(Box::new(o))
         }
+        "kho_tri_thuc" if top => TabBody::Kho(Box::new(crate::plugin_kho::kho(obj, at)?)),
         "sua_nhieu" if top => TabBody::Edited(Box::new(crate::plugin_bang::edited(obj))),
         "che_do_xem_ds" if top => TabBody::Views(Box::new(crate::plugin_bang::views(obj, at)?)),
         "tag_ds" | "tim_goi_y" | "tim_nguoi" | "auto_ds" | "thong_bao" if top => {
