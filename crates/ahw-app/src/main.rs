@@ -402,9 +402,15 @@ fn app() -> Element {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-        let mut b = Bell::default();
+        let mut b = Bell::load_file(&data_dir().join("notifications.json"), now);
         for e in consume_context::<palette::PluginErrors>().0 {
-            b.push(Row::plugin_error(e, now));
+            let dup = b
+                .rows
+                .iter()
+                .any(|r| !r.read && r.workflow.is_none() && r.title.is_none() && r.reason == e);
+            if !dup {
+                b.push(Row::plugin_error(e, now));
+            }
         }
         // Jobs that were waiting for approval when the app last closed (G3 Q9).
         let waiting: Vec<_> = load_catalog()
@@ -413,6 +419,53 @@ fn app() -> Element {
             .collect();
         b.remind_waiting(&waiting);
         b
+    });
+    let bell_path = data_dir().join("notifications.json");
+    let mut toasts = use_signal(Vec::<bell::ToastItem>::new);
+    let mut toast_seq = use_signal(|| 0u64);
+    let mut last_seen_top = use_signal(|| {
+        bell.peek()
+            .rows
+            .front()
+            .map(|r| (r.time_ms, r.reason.clone()))
+    });
+    use_effect(move || {
+        let snap = bell();
+        let path = bell_path.clone();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        let save_snap = snap.clone();
+        let _ = std::thread::spawn(move || save_snap.save_file(&path, now));
+        if let Some(front) = snap.rows.front() {
+            let key = (front.time_ms, front.reason.clone());
+            let prev = last_seen_top.peek().clone();
+            if Some(&key) != prev.as_ref() {
+                last_seen_top.set(Some(key));
+                if !front.read {
+                    let next_id = *toast_seq.peek() + 1;
+                    toast_seq.set(next_id);
+                    let row = front.clone();
+                    let os_title = if row.is_tag() {
+                        format!("{} · Tag", row.heading())
+                    } else {
+                        row.heading()
+                    };
+                    bell::show_os_toast(&os_title, &row.reason);
+                    let mut list = toasts.write();
+                    list.push(bell::ToastItem { id: next_id, row });
+                    if list.len() > 3 {
+                        let extra = list.len() - 3;
+                        list.drain(..extra);
+                    }
+                    drop(list);
+                    spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+                        toasts.write().retain(|t| t.id != next_id);
+                    });
+                }
+            }
+        }
     });
     use_context_provider(|| bell::BellHandle(bell));
     let order_tpl = use_signal(|| None::<order_window::OrderOpen>);
@@ -847,6 +900,35 @@ fn app() -> Element {
                             }
                         },
                     }
+                }
+                bell::BellToasts {
+                    items: toasts(),
+                    on_open: move |item: bell::ToastItem| {
+                        toasts.write().retain(|t| t.id != item.id);
+                        let mut b = bell.write();
+                        if let Some(idx) = b
+                            .rows
+                            .iter()
+                            .position(|r| r.time_ms == item.row.time_ms && r.reason == item.row.reason)
+                        {
+                            if let Some((source, id, code)) = b.open_order(idx) {
+                                drop(b);
+                                if let Some(mut open) = order_tpl() {
+                                    open.source = source;
+                                    open.id = id;
+                                    open.code = code;
+                                    let _ = order_window::open(open);
+                                }
+                            } else if let Some((dir, block)) = b.open(idx) {
+                                drop(b);
+                                show_tab(tabs, view, settings_open, dir.clone());
+                                focus.set(Some((dir, block)));
+                            }
+                        }
+                    },
+                    on_dismiss: move |id| {
+                        toasts.write().retain(|t| t.id != id);
+                    },
                 }
                 assistant::AssistantLayer {
                     workflow: tabs

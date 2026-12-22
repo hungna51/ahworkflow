@@ -97,6 +97,7 @@ pub struct NotifyItem {
     pub message: String,
     pub order_id: String,
     pub order_code: String,
+    pub tagged: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,11 +227,13 @@ pub(crate) fn side(view: &str, obj: &Map<String, Value>, at: &str) -> Result<Sid
                         .and_then(Value::as_str)
                         .unwrap_or_default()
                         .to_owned();
+                    let tagged = o.get("co_tag").and_then(Value::as_bool).unwrap_or(false);
                     Some(NotifyItem {
                         source,
                         message,
                         order_id,
                         order_code,
+                        tagged,
                     })
                 })
                 .collect(),

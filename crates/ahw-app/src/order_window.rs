@@ -367,6 +367,12 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                         _ => Vec::new(),
                     };
                     load.set(Load::Ready(Box::new(d)));
+                    // Keep the main orders table in sync if this order changed externally on SharePoint.
+                    let _ = bus().send(Saved {
+                        plugin: o.plugin.clone(),
+                        source: o.source.clone(),
+                        id: o.id.clone(),
+                    });
                     // The grey blocks fade away over the real cells for a moment (item 17.3).
                     veil.set(Some(grey));
                     spawn(async move {
