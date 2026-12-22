@@ -1348,7 +1348,8 @@ pub fn ChatPane(
             let got = o
                 .call("chat-doc", json!({}), 150)
                 .await
-                .and_then(|v| parse_chat(&v));
+                .and_then(|v| parse_chat(&v))
+                .map(Chat::with_both_tabs);
             *reading.write() -= 1;
             if *generation.peek() != mine {
                 return;

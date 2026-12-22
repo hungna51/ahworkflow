@@ -36,6 +36,31 @@ pub struct Thread {
     pub msgs: Vec<Msg>,
 }
 
+impl Chat {
+    /// Adds an empty thread for each of VN / JP the order has none in, so that both tabs always show.
+    pub fn with_both_tabs(mut self) -> Self {
+        for code in ["VN", "JP"] {
+            if !(self.threads.iter()).any(|t| channel_code(&t.channel) == Some(code)) {
+                self.threads.push(Thread {
+                    channel: code.to_owned(),
+                    ..Thread::default()
+                });
+            }
+        }
+        sort_by_channel(&mut self.threads);
+        self
+    }
+}
+
+/// VN first, then JP, then the threads without a known channel in the order they came.
+fn sort_by_channel(threads: &mut [Thread]) {
+    threads.sort_by_key(|t| match channel_code(&t.channel) {
+        Some("VN") => 0,
+        Some("JP") => 1,
+        _ => 2,
+    });
+}
+
 /// Normalizes a raw channel label (`vung` / `ten_kenh` / `kenh`) to `"VN"` or `"JP"` when recognized.
 pub fn channel_code(raw: &str) -> Option<&'static str> {
     let up = raw.trim().to_ascii_uppercase();
@@ -163,33 +188,7 @@ pub fn parse_chat(v: &Value) -> Result<Chat, String> {
             }
         })
         .collect();
-    if !threads
-        .iter()
-        .any(|t| channel_code(&t.channel) == Some("VN"))
-    {
-        threads.push(Thread {
-            id: String::new(),
-            channel: "VN".to_owned(),
-            channel_name: String::new(),
-            msgs: Vec::new(),
-        });
-    }
-    if !threads
-        .iter()
-        .any(|t| channel_code(&t.channel) == Some("JP"))
-    {
-        threads.push(Thread {
-            id: String::new(),
-            channel: "JP".to_owned(),
-            channel_name: String::new(),
-            msgs: Vec::new(),
-        });
-    }
-    threads.sort_by_key(|t| match channel_code(&t.channel) {
-        Some("VN") => 0,
-        Some("JP") => 1,
-        _ => 2,
-    });
+    sort_by_channel(&mut threads);
     Ok(Chat {
         kinds: if kinds.is_empty() {
             DEFAULT_KINDS.map(str::to_owned).to_vec()
@@ -410,4 +409,32 @@ pub fn unbase64(s: &str) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tabs(v: &Value) -> Vec<(String, String)> {
+        let c = parse_chat(v).unwrap().with_both_tabs();
+        c.threads.into_iter().map(|t| (t.channel, t.id)).collect()
+    }
+
+    #[test]
+    fn both_tabs_show_vn_first_and_the_missing_one_is_empty() {
+        let tab = |c: &str, id: &str| (c.to_owned(), id.to_owned());
+        assert_eq!(
+            tabs(&json!({ "chuoi": [] })),
+            [tab("VN", ""), tab("JP", "")]
+        );
+        assert_eq!(
+            tabs(&json!({ "chuoi": [{ "id": "j", "vung": "JP" }] })),
+            [tab("VN", ""), tab("JP", "j")]
+        );
+        assert_eq!(
+            tabs(&json!({ "chuoi": [{ "id": "j", "vung": "JP" }, { "id": "v", "vung": "VN" }] })),
+            [tab("VN", "v"), tab("JP", "j")]
+        );
+    }
 }
