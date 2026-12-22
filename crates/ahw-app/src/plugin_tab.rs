@@ -519,7 +519,8 @@ impl Panel {
                     new.col_values = std::mem::take(&mut old.col_values);
                 }
                 self.last = self.sent.take();
-                // An Orders screen over an Orders screen keeps the toolbar and its open panels (G14 v2 A3).
+                // An Orders screen over an Orders screen keeps the toolbar and its open panels (G14 v2 A3);
+                // the knowledge store keeps its panel and what is typed in it (G18c).
                 let keep = matches!(
                     (&self.state, &screen.view.body),
                     (
@@ -528,6 +529,12 @@ impl Panel {
                             ..
                         }),
                         TabBody::Orders(_)
+                    ) | (
+                        State::Ready(TabView {
+                            body: TabBody::Kho(_),
+                            ..
+                        }),
+                        TabBody::Kho(_)
                     )
                 );
                 self.state = State::Ready(screen.view);
@@ -843,6 +850,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                 page_failed: now.page_failed,
                 edits: now.edits.clone(),
                 rev: now.rev,
+                kho: ahw_core::plugin_kho::is_kho_command(&command_side),
                 side: SideRun::new(manager.clone(), plugin.clone(), dir_side.clone(), command_side.clone()),
                 on_retry: move |()| {
                     panel.write().retry();
@@ -1184,8 +1192,47 @@ pub fn TabArea(
     #[props(default)] rev: u32,
     /// Where the Orders tab asks for search hints and tags.
     side: Option<SideRun>,
+    /// The knowledge store tab: it draws its own loading and lost states (G18c).
+    #[props(default)]
+    kho: bool,
 ) -> Element {
     let orders = matches!(&state, State::Ready(v) if matches!(v.body, TabBody::Orders(_)));
+    let noop = use_callback(|_: Run| {});
+    let store = match &state {
+        State::Loading if kho => Some((None, None)),
+        State::Failed(why) if kho => Some((None, Some(refusal(why)))),
+        State::Ready(TabView {
+            body: TabBody::Kho(k),
+            ..
+        }) => Some(((Some((**k).clone())), None)),
+        _ => None,
+    };
+    if let Some((data, lost)) = store {
+        return rsx! {
+            section {
+                class: "flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden p-4",
+                "aria-label": title.clone(),
+                "data-role": "plugin-tab",
+                if let Some(why) = notice {
+                    p {
+                        class: "shrink-0 break-words rounded-lg border border-[var(--err)] bg-[var(--surface)] p-3",
+                        role: "alert",
+                        "data-role": "plugin-tab-notice",
+                        {why}
+                    }
+                }
+                crate::plugin_kho::KhoScreen {
+                    title: title.clone(),
+                    kho: data,
+                    lost,
+                    run: on_run.unwrap_or(noop),
+                    on_retry,
+                    disabled: busy.is_some(),
+                    rev,
+                }
+            }
+        };
+    }
     rsx! {
         section {
             class: if orders {
@@ -1378,7 +1425,12 @@ fn Body(
                     notice,
                 }
             },
-            TabBody::Views(_) | TabBody::Values(_) | TabBody::Side(_) | TabBody::Edited(_) => rsx! {},
+            // `TabArea` draws the knowledge store itself.
+            TabBody::Kho(_)
+            | TabBody::Views(_)
+            | TabBody::Values(_)
+            | TabBody::Side(_)
+            | TabBody::Edited(_) => rsx! {},
             TabBody::List(items) => rsx! {
                 ul { class: "flex flex-col gap-1", "data-role": "plugin-tab-list",
                     for item in items.iter() {
@@ -1573,6 +1625,48 @@ mod tests {
 
     fn cmd(args: &[&str]) -> Vec<String> {
         args.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// G18c: an answer of the knowledge store over the one on the screen keeps its panel; a run that
+    /// fails says so above it and keeps the data.
+    #[test]
+    fn a_new_answer_of_the_knowledge_store_keeps_the_screen() {
+        let screen = |ban: i64| Screen {
+            view: view(
+                TabBody::Kho(Box::new(ahw_core::plugin_kho::Kho {
+                    ban,
+                    ..Default::default()
+                })),
+                vec![],
+                false,
+            ),
+            more: More::default(),
+        };
+        let change = || Run {
+            section: None,
+            target: Target::Query(json!({ "lenh": {} })),
+            values: vec![],
+        };
+        let own = cmd(&["x.exe", "tab", "kho-tri-thuc"]);
+        let mut p = Panel::new(PathBuf::from("."), own.clone());
+        let first = p.load();
+        assert_eq!(first.stdin, json!({}));
+        p.finish(first.at, Ok(screen(1)));
+        let shown = p.shown;
+        let job = p.start(change()).unwrap();
+        assert_eq!((&job.command, &job.stdin), (&own, &json!({ "lenh": {} })));
+        p.finish(job.at, Ok(screen(2)));
+        assert_eq!((p.shown, p.rev), (shown, 2));
+        let job = p.start(change()).unwrap();
+        p.finish(
+            job.at,
+            Err("exited with code 1: Không tới được máy chủ".into()),
+        );
+        assert_eq!(p.notice.as_deref(), Some("Không tới được máy chủ"));
+        assert!(
+            matches!(&p.state, State::Ready(v) if matches!(&v.body, TabBody::Kho(k) if k.ban == 2))
+        );
+        assert_eq!(p.rev, 2);
     }
 
     /// Coming back to a tab shows its last screen at once, not "Đang tải…"; a tab never shown
