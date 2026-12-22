@@ -104,6 +104,7 @@
     button, a[href], select, summary, input[type="checkbox"] { cursor: pointer; }
     button:disabled { cursor: not-allowed; opacity: 0.45; }
     :focus-visible { outline: 2px solid var(--accent-c); outline-offset: 2px; }
+    #chat-input:focus-visible { outline: none; }
     /* Dense mouse layout stays compact; touch screens get 44px targets (R-03). */
     @media (pointer: coarse) {
       button, select, summary, [role="tab"], [role="menuitem"],
@@ -244,3 +245,29 @@
 .ahw-leave{animation:none;display:none}
 .ahw-fadeout{animation:none;display:none}
 }
+/* Microsoft Teams-style image lightbox for order chat. */
+.ahw-lb{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;background:rgba(16,16,18,.96);color:#fff;outline:none}
+.ahw-lb-bar{display:flex;height:48px;flex-shrink:0;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid rgba(255,255,255,.1);background:rgba(20,20,22,.92);padding:0 12px}
+.ahw-lb-btn{display:flex;width:32px;height:32px;flex-shrink:0;align-items:center;justify-content:center;border-radius:6px;color:rgba(255,255,255,.86);background:transparent;border:none;transition:background .15s,color .15s}
+.ahw-lb-btn:hover{background:rgba(255,255,255,.15);color:#fff}
+.ahw-lb-btn:focus-visible{outline:2px solid rgba(255,255,255,.75);outline-offset:1px}
+.ahw-lb-back{border:1px solid rgba(255,255,255,.28)}
+.ahw-lb-sub{font-size:12px;color:rgba(255,255,255,.65)}
+.ahw-lb-pct{height:32px;border-radius:6px;padding:0 8px;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;color:rgba(255,255,255,.86);background:transparent;border:none}
+.ahw-lb-pct:hover{background:rgba(255,255,255,.15);color:#fff}
+.ahw-lb-sep{width:1px;height:16px;margin:0 4px;background:rgba(255,255,255,.2)}
+.ahw-lb-stage{position:relative;display:flex;min-height:0;flex:1;align-items:center;justify-content:center;overflow:hidden;user-select:none}
+.ahw-lb-stage.is-zoom-in{cursor:zoom-in}
+.ahw-lb-stage.is-grab{cursor:grab}
+.ahw-lb-stage.is-grabbing{cursor:grabbing}
+.ahw-lb-img{max-height:calc(100vh - 148px);max-width:calc(100vw - 96px);border-radius:4px;object-fit:contain;transition:transform 75ms ease-out}
+.ahw-lb-nav{position:absolute;top:50%;transform:translateY(-50%);z-index:2;display:flex;width:44px;height:44px;align-items:center;justify-content:center;border-radius:9999px;background:rgba(0,0,0,.55);color:rgba(255,255,255,.92);border:none;transition:background .15s,color .15s}
+.ahw-lb-nav:hover{background:rgba(0,0,0,.82);color:#fff}
+.ahw-lb-nav:focus-visible{outline:2px solid rgba(255,255,255,.75)}
+.ahw-lb-prev{left:16px}
+.ahw-lb-next{right:16px}
+.ahw-lb-strip{display:flex;height:80px;flex-shrink:0;align-items:center;justify-content:center;gap:8px;overflow-x:auto;border-top:1px solid rgba(255,255,255,.1);background:rgba(20,20,22,.92);padding:0 16px}
+.ahw-lb-thumb{width:64px;height:56px;flex-shrink:0;overflow:hidden;border-radius:6px;border:1px solid rgba(255,255,255,.2);opacity:.55;padding:0;background:#111;transition:opacity .15s,border-color .15s,box-shadow .15s}
+.ahw-lb-thumb:hover{opacity:.9}
+.ahw-lb-thumb.is-active{border-color:#fff;box-shadow:0 0 0 1px #fff;opacity:1}
+.ahw-lb-thumb img{width:100%;height:100%;object-fit:cover;display:block}

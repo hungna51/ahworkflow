@@ -1070,6 +1070,7 @@ pub fn OrderView(p: ViewProps) -> Element {
     let fmt = display.date;
     let busy = matches!(p.load, Load::Loading(_));
     let mut ai_on = use_signal(|| false);
+    let mut refresh_seq = use_signal(|| 0u32);
     let ai_tab = match &p.load {
         Load::Ready(d) => d.tabs.iter().find(|x| x.frame == "job"),
         _ => None,
@@ -1105,6 +1106,18 @@ pub fn OrderView(p: ViewProps) -> Element {
                     class: "flex shrink-0 items-center gap-1",
                     onmousedown: |e: MouseEvent| e.stop_propagation(),
                     ondoubleclick: |e: MouseEvent| e.stop_propagation(),
+                    button {
+                        class: "flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
+                        r#type: "button",
+                        title: "Làm mới trò chuyện",
+                        "aria-label": "Làm mới trò chuyện",
+                        "data-role": "chat-refresh",
+                        onclick: move |_| *refresh_seq.write() += 1,
+                        svg { class: "h-4 w-4", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
+                            path { d: "M21 12a9 9 0 1 1-2.64-6.36L21 8" }
+                            path { d: "M21 3v5h-5" }
+                        }
+                    }
                     {win_button("win.minimize", "win-minimize", "hover:bg-[var(--hover-bg)] hover:text-[var(--text)]", "M5 12h14", Act::Minimize, on)}
                     {win_button("win.maximize", "win-maximize", "hover:bg-[var(--hover-bg)] hover:text-[var(--text)]", "M6 6h12v12H6z", Act::Maximize, on)}
                     {win_button("win.close", "win-close", "hover:bg-[var(--err)] hover:text-white", "M18 6 6 18M6 6l12 12", Act::Close, on)}
@@ -1176,22 +1189,25 @@ pub fn OrderView(p: ViewProps) -> Element {
                             button { class: if ai_on() { "rounded-lg border border-[var(--accent-c)] px-3 py-1 text-xs font-semibold" } else { "rounded-lg border border-[var(--border-c)] px-3 py-1 text-xs font-semibold" }, role: "tab", "aria-selected": ai_on().to_string(), "data-role": "col-tab-ai", onclick: move |_| ai_on.set(true), {tab.label.clone()} }
                         }
                     }
-                    if let (true, Some(tab)) = (ai_on(), ai_tab) {
-                        crate::order_ai::AiTab { key: "{tab.name}", ma_don: tab.ma_don.clone(), label: tab.label.clone() }
-                    } else {
-                    if let Some(o) = &p.chat {
-                        crate::order_chat::ChatPane { o: o.clone(), code: chat_code(&p.load, o) }
-                    } else if busy {
-                        for (i, w) in [("w-2/3", "w-1/3"), ("w-5/6", "w-1/2"), ("w-3/4", "w-1/4")].iter().enumerate() {
-                            div { key: "{i}", class: "flex gap-2",
-                                div { class: "ahw-skel h-9 w-9 shrink-0" }
-                                div { class: "flex flex-1 flex-col gap-1.5 pt-1",
-                                    div { class: format!("ahw-skel h-3 {}", w.0) }
-                                    div { class: format!("ahw-skel h-3 {}", w.1) }
+                    if let Some(tab) = ai_tab {
+                        div { class: if ai_on() { "flex min-h-0 flex-1 flex-col" } else { "hidden" },
+                            crate::order_ai::AiTab { key: "{tab.name}", ma_don: tab.ma_don.clone(), label: tab.label.clone() }
+                        }
+                    }
+                    div { class: if ai_on() && ai_tab.is_some() { "hidden" } else { "flex min-h-0 flex-1 flex-col" },
+                        if let Some(o) = &p.chat {
+                            crate::order_chat::ChatPane { o: o.clone(), code: chat_code(&p.load, o), refresh_seq: Some(refresh_seq.into()) }
+                        } else if busy {
+                            for (i, w) in [("w-2/3", "w-1/3"), ("w-5/6", "w-1/2"), ("w-3/4", "w-1/4")].iter().enumerate() {
+                                div { key: "{i}", class: "flex gap-2",
+                                    div { class: "ahw-skel h-9 w-9 shrink-0" }
+                                    div { class: "flex flex-1 flex-col gap-1.5 pt-1",
+                                        div { class: format!("ahw-skel h-3 {}", w.0) }
+                                        div { class: format!("ahw-skel h-3 {}", w.1) }
+                                    }
                                 }
                             }
                         }
-                    }
                     }
                 }
             }

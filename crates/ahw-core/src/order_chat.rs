@@ -29,18 +29,20 @@ pub struct Chat {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Thread {
     pub id: String,
-    /// Optional channel marker from `chat-doc` (`kenh`), e.g. `"VN"` / `"JP"`.
+    /// Optional channel marker from `chat-doc` (`vung` / `ten_kenh` / `kenh`), e.g. `"VN"` / `"JP"`.
     pub channel: String,
+    /// Display name of the Teams channel (`ten_kenh`), when returned by the plugin.
+    pub channel_name: String,
     pub msgs: Vec<Msg>,
 }
 
-/// Normalizes a raw channel label (`kenh`) to `"VN"` or `"JP"` when recognized.
+/// Normalizes a raw channel label (`vung` / `ten_kenh` / `kenh`) to `"VN"` or `"JP"` when recognized.
 pub fn channel_code(raw: &str) -> Option<&'static str> {
     let up = raw.trim().to_ascii_uppercase();
-    if up == "VN" || raw.contains("注文書") || up.ends_with("-VN") {
-        Some("VN")
-    } else if up == "JP" || raw.contains("受注") || up.ends_with("-JP") {
+    if up == "JP" || up.ends_with("-JP") || raw.contains("受注") || raw.trim() == "注文書" {
         Some("JP")
+    } else if up == "VN" || up.ends_with("-VN") || raw.contains("新規") || up.contains("OFT") {
+        Some("VN")
     } else {
         None
     }
@@ -142,20 +144,46 @@ pub fn parse_chat(v: &Value) -> Result<Chat, String> {
     let mut threads: Vec<Thread> = list
         .iter()
         .take(2)
-        .map(|c| Thread {
-            id: text(c, "id").to_owned(),
-            channel: text(c, "kenh").to_owned(),
-            msgs: (c.get("tin").and_then(Value::as_array).into_iter().flatten())
-                .map(msg)
-                .collect(),
+        .map(|c| {
+            let ten_kenh = text(c, "ten_kenh");
+            let vung = text(c, "vung");
+            let kenh = text(c, "kenh");
+            let channel = [vung, ten_kenh, kenh]
+                .into_iter()
+                .find(|s| channel_code(s).is_some())
+                .unwrap_or_default()
+                .to_owned();
+            Thread {
+                id: text(c, "id").to_owned(),
+                channel,
+                channel_name: ten_kenh.to_owned(),
+                msgs: (c.get("tin").and_then(Value::as_array).into_iter().flatten())
+                    .map(msg)
+                    .collect(),
+            }
         })
         .collect();
-    // Legacy `chat-doc` responses omit `kenh`: two threads list JP before VN; a single thread is VN.
-    if threads.len() == 2 && threads.iter().all(|t| channel_code(&t.channel).is_none()) {
-        threads[0].channel = "JP".to_owned();
-        threads[1].channel = "VN".to_owned();
-    } else if threads.len() == 1 && channel_code(&threads[0].channel).is_none() {
-        threads[0].channel = "VN".to_owned();
+    if !threads
+        .iter()
+        .any(|t| channel_code(&t.channel) == Some("VN"))
+    {
+        threads.push(Thread {
+            id: String::new(),
+            channel: "VN".to_owned(),
+            channel_name: String::new(),
+            msgs: Vec::new(),
+        });
+    }
+    if !threads
+        .iter()
+        .any(|t| channel_code(&t.channel) == Some("JP"))
+    {
+        threads.push(Thread {
+            id: String::new(),
+            channel: "JP".to_owned(),
+            channel_name: String::new(),
+            msgs: Vec::new(),
+        });
     }
     threads.sort_by_key(|t| match channel_code(&t.channel) {
         Some("VN") => 0,
