@@ -1,0 +1,2040 @@
+//! G18c: the knowledge store tab of a plugin, laid out like the approved sample
+//! (`docs/specs/G18c-kho-tri-thuc/mau.html`): six lists, one panel to add or change an entry, and an
+//! undo right after each change. The panel sits beside the list when the area is 860 px wide or more
+//! and covers it below that.
+
+use ahw_core::format::{Display, fmt_date, fmt_datetime};
+use ahw_core::plugin_kho::{
+    Company, Kho, Material, Relation, Rule, Word, change_stdin, company, fold,
+};
+use dioxus::prelude::*;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+use crate::plugin_tab::{Run, Target};
+use crate::strings::t;
+
+const BOX: &str = "h-8 w-full min-w-0 rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-2.5 placeholder:text-[var(--text-muted)] aria-[invalid=true]:border-[var(--err)]";
+const AREA: &str = "min-h-36 w-full min-w-0 resize-y rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-2.5 py-1.5 placeholder:text-[var(--text-muted)] aria-[invalid=true]:border-[var(--err)]";
+const BTN: &str = "h-8 shrink-0 whitespace-nowrap rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-3 font-semibold hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50";
+const MAIN: &str = "h-8 shrink-0 whitespace-nowrap rounded-lg border border-[var(--accent-c)] bg-[var(--accent-c)] px-3 font-semibold text-[var(--accent-fg)] hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50";
+const SMALL: &str = "h-7 shrink-0 whitespace-nowrap rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-2 text-xs font-semibold hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50";
+const NOTE: &str = "text-xs text-[var(--text-muted)]";
+const LABEL: &str = "text-xs font-semibold";
+const CARD: &str = "rounded-lg border border-[var(--border-c)] bg-[var(--bg)] px-3 py-2";
+/// Columns that matter less leave a narrow area.
+const MINOR: &str = "hidden [@container(min-width:860px)]:table-cell";
+
+const KINDS: [(&str, &str); 4] = [
+    ("SS", "kho.kind_ss"),
+    ("SUS", "kho.kind_sus"),
+    ("AL", "kho.kind_al"),
+    ("BON", "kho.kind_bon"),
+];
+const RELS: [(&str, &str); 2] = [("lap_lai", "kho.rel_repeat"), ("tham_khao", "kho.rel_ref")];
+const GROUPS: [(&str, &str); 7] = [
+    ("ten", "kho.group_ten"),
+    ("vl", "kho.group_vl"),
+    ("uon", "kho.group_uon"),
+    ("lo", "kho.group_lo"),
+    ("bv", "kho.group_bv"),
+    ("gia", "kho.group_gia"),
+    ("khac", "kho.group_khac"),
+];
+const MATERIALS: &str = "kho-ds-vat-lieu";
+const COMPANIES: &str = "kho-ds-cong-ty";
+/// Most plates one lookup shows.
+const PLATES: u32 = 200;
+
+/// The label of `value` in one of the lists above; the value itself when the list lacks it.
+fn label_of(list: &[(&'static str, &'static str)], value: &str) -> String {
+    let found = list.iter().find(|(v, _)| *v == value);
+    found.map_or_else(|| value.to_owned(), |(_, key)| t(key).to_owned())
+}
+
+/// The plugin writes its history in lower case.
+fn sentence(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Words,
+    Materials,
+    Companies,
+    Relations,
+    Plates,
+    History,
+}
+
+const TABS: [Tab; 6] = [
+    Tab::Words,
+    Tab::Materials,
+    Tab::Companies,
+    Tab::Relations,
+    Tab::Plates,
+    Tab::History,
+];
+
+struct Col {
+    key: &'static str,
+    num: bool,
+    minor: bool,
+}
+
+const fn col(key: &'static str) -> Col {
+    Col {
+        key,
+        num: false,
+        minor: false,
+    }
+}
+
+const fn num(key: &'static str) -> Col {
+    Col {
+        key,
+        num: true,
+        minor: false,
+    }
+}
+
+const fn minor(c: Col) -> Col {
+    Col { minor: true, ..c }
+}
+
+impl Tab {
+    fn id(self) -> &'static str {
+        match self {
+            Tab::Words => "kho-tab-la",
+            Tab::Materials => "kho-tab-vl",
+            Tab::Companies => "kho-tab-kh",
+            Tab::Relations => "kho-tab-qh",
+            Tab::Plates => "kho-tab-tra",
+            Tab::History => "kho-tab-su",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        t(match self {
+            Tab::Words => "kho.words",
+            Tab::Materials => "kho.materials",
+            Tab::Companies => "kho.companies",
+            Tab::Relations => "kho.relations",
+            Tab::Plates => "kho.plates",
+            Tab::History => "kho.history",
+        })
+    }
+
+    fn about(self) -> &'static str {
+        t(match self {
+            Tab::Words => "kho.words_about",
+            Tab::Materials => "kho.materials_about",
+            Tab::Companies => "kho.companies_about",
+            Tab::Relations => "kho.relations_about",
+            Tab::Plates => "kho.plates_about",
+            Tab::History => "kho.history_about",
+        })
+    }
+
+    /// Title and text of an empty list.
+    fn empty(self) -> (&'static str, &'static str) {
+        let (a, b) = match self {
+            Tab::Words => ("kho.words_none", "kho.words_none_why"),
+            Tab::Materials => ("kho.materials_none", "kho.materials_none_why"),
+            Tab::Companies => ("kho.companies_none", "kho.companies_none_why"),
+            Tab::Relations => ("kho.relations_none", "kho.relations_none_why"),
+            Tab::Plates => ("kho.plates_none", "kho.plates_none_why"),
+            Tab::History => ("kho.history_none", "kho.history_none_why"),
+        };
+        (t(a), t(b))
+    }
+
+    fn search(self) -> Option<&'static str> {
+        match self {
+            Tab::Words => Some(t("kho.words_find")),
+            Tab::Materials => Some(t("kho.materials_find")),
+            Tab::Companies => Some(t("kho.companies_find")),
+            Tab::Relations => Some(t("kho.relations_find")),
+            Tab::Plates | Tab::History => None,
+        }
+    }
+
+    fn add(self) -> Option<&'static str> {
+        match self {
+            Tab::Materials => Some(t("kho.material_add")),
+            Tab::Companies => Some(t("kho.company_add")),
+            Tab::Relations => Some(t("kho.relation_add")),
+            _ => None,
+        }
+    }
+
+    fn cols(self) -> &'static [Col] {
+        const WORDS: &[Col] = &[
+            col("kho.c_written"),
+            num("kho.c_plates"),
+            minor(col("kho.c_orders")),
+            col("kho.c_do"),
+        ];
+        const MATERIALS: &[Col] = &[
+            col("kho.c_name"),
+            minor(col("kho.c_grade")),
+            minor(col("kho.c_kind")),
+            col("kho.c_thick"),
+            col("kho.c_alias"),
+            num("kho.c_plates"),
+        ];
+        const COMPANIES: &[Col] = &[
+            col("kho.c_company"),
+            minor(col("kho.c_level")),
+            num("kho.c_rules"),
+            minor(col("kho.c_merged")),
+            num("kho.c_order_count"),
+        ];
+        const RELATIONS: &[Col] = &[
+            col("kho.c_order"),
+            col("kho.c_origin"),
+            col("kho.c_type"),
+            minor(col("kho.c_note")),
+            col("kho.c_state"),
+        ];
+        const PLATES: &[Col] = &[
+            col("kho.c_order"),
+            col("kho.c_plate"),
+            col("kho.c_material"),
+            num("kho.c_t"),
+            minor(num("kho.c_qty")),
+            minor(col("kho.c_customer")),
+            col("kho.c_warning"),
+        ];
+        const HISTORY: &[Col] = &[
+            num("kho.c_version"),
+            col("kho.c_when"),
+            minor(col("kho.c_machine")),
+            col("kho.c_change"),
+        ];
+        match self {
+            Tab::Words => WORDS,
+            Tab::Materials => MATERIALS,
+            Tab::Companies => COMPANIES,
+            Tab::Relations => RELATIONS,
+            Tab::Plates => PLATES,
+            Tab::History => HISTORY,
+        }
+    }
+
+    /// How many entries, and whether they wait for a person.
+    fn count(self, k: &Kho) -> Option<(usize, bool)> {
+        match self {
+            Tab::Words => Some((k.tu_la.len(), true)),
+            Tab::Materials => Some((k.vat_lieu.len(), false)),
+            Tab::Companies => Some((k.cong_ty.len(), false)),
+            Tab::Relations => Some((k.quan_he.iter().filter(|r| waits(r)).count(), true)),
+            Tab::Plates | Tab::History => None,
+        }
+    }
+}
+
+/// Read by the machine, and its original order is here to compare with.
+fn waits(r: &Relation) -> bool {
+    r.trang_thai == "may_doc" && r.tinh_trang_goc == "co"
+}
+
+/// Colour class and words of a relation's state.
+fn state_of(r: &Relation) -> (&'static str, &'static str) {
+    const WARN: &str = "text-[var(--warn)]";
+    match (r.trang_thai.as_str(), r.tinh_trang_goc.as_str()) {
+        ("da_xac_nhan", _) => ("text-[var(--ok)]", t("kho.st_ok")),
+        ("da_bac", _) => ("", t("kho.st_no")),
+        (_, "co") => (WARN, t("kho.st_wait")),
+        (_, "chua_ro") => (WARN, t("kho.st_many")),
+        _ => (WARN, t("kho.st_missing")),
+    }
+}
+
+/// `900208`, or `900208, T-1` when the relation is about one plate.
+fn with_plate(order: &str, plate: &str) -> String {
+    match plate {
+        "" => order.to_owned(),
+        p => format!("{order}, {p}"),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Cell {
+    Text(String),
+    Muted(String),
+    Tags(Vec<String>),
+    /// Opens the entry; `true` for a level 2 customer, which is indented.
+    Name(String, bool),
+    State(&'static str, String),
+    /// The standard name, and the text of the CSV when it is another one.
+    Material(String, Option<String>),
+    /// The button of an unknown word.
+    Handle,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Line {
+    /// What a click opens.
+    open: Option<String>,
+    cells: Vec<Cell>,
+}
+
+/// The rows of a list, with only those that hold `find`.
+fn lines(k: &Kho, tab: Tab, find: &str, display: &Display) -> Vec<Line> {
+    let find = fold(find);
+    let has = |s: &str| find.is_empty() || fold(s).contains(&find);
+    let text = |s: &str| Cell::Text(s.to_owned());
+    let n = |n: i64| Cell::Text(n.to_string());
+    match tab {
+        Tab::Words => (k.tu_la.iter().filter(|w| has(&w.cach_viet)))
+            .map(|w| Line {
+                open: Some(w.cach_viet.clone()),
+                cells: vec![
+                    Cell::Name(w.cach_viet.clone(), false),
+                    n(w.so_tam),
+                    Cell::Tags(w.don_vi_du.clone()),
+                    Cell::Handle,
+                ],
+            })
+            .collect(),
+        Tab::Materials => (k.vat_lieu.iter())
+            .filter(|m| {
+                has(&m.ten) || m.mac.as_deref().is_some_and(has) || m.bi_danh.iter().any(|b| has(b))
+            })
+            .map(|m| Line {
+                open: Some(m.ten.clone()),
+                cells: vec![
+                    Cell::Name(m.ten.clone(), false),
+                    text(m.mac.as_deref().unwrap_or_default()),
+                    text(m.loai.as_deref().unwrap_or_default()),
+                    match m.do_day.as_deref().unwrap_or_default() {
+                        "" => Cell::Muted(t("kho.not_yet").into()),
+                        d => Cell::Muted(d.to_owned()),
+                    },
+                    Cell::Tags(m.bi_danh.clone()),
+                    n(m.so_tam),
+                ],
+            })
+            .collect(),
+        Tab::Companies => {
+            let hit = |c: &Company| {
+                has(&c.ten)
+                    || c.gop.iter().any(|g| has(g))
+                    || c.quy_chuan.iter().any(|q| has(&q.noi_dung))
+            };
+            // A level 1 stays above a level 2 that was found.
+            let shown = k
+                .cong_ty
+                .iter()
+                .filter(|c| hit(c) || k.above(c).is_some_and(hit) || k.under(c).any(hit));
+            shown
+                .map(|c| Line {
+                    open: Some(c.id()),
+                    cells: vec![
+                        Cell::Name(c.ten.clone(), c.cap_1.is_some()),
+                        text(level(c)),
+                        match c.quy_chuan.len() {
+                            0 => Cell::Muted("0".into()),
+                            q => text(&q.to_string()),
+                        },
+                        Cell::Tags(c.gop.clone()),
+                        n(c.so_don),
+                    ],
+                })
+                .collect()
+        }
+        Tab::Relations => (k.quan_he.iter().filter(|r| has(&r.ma) || has(&r.ma_goc)))
+            .map(|r| {
+                let (tone, words) = state_of(r);
+                Line {
+                    open: Some(r.id()),
+                    cells: vec![
+                        Cell::Name(with_plate(&r.ma, &r.ten_tam), false),
+                        Cell::Text(with_plate(&r.ma_goc, &r.ten_tam_goc)),
+                        Cell::Text(label_of(&RELS, &r.loai)),
+                        text(r.chu_y.as_deref().unwrap_or_default()),
+                        Cell::State(tone, words.to_owned()),
+                    ],
+                }
+            })
+            .collect(),
+        Tab::Plates => (k.tam.iter().flatten())
+            .map(|p| {
+                let raw = p.vat_lieu.clone().unwrap_or_default();
+                let material = match &p.vat_lieu_chuan {
+                    Some(m) => Cell::Material(m.clone(), (*m != raw).then_some(raw)),
+                    None => Cell::Text(raw),
+                };
+                let customer = [p.khach.as_deref(), p.khach_2.as_deref()];
+                Line {
+                    open: None,
+                    cells: vec![
+                        text(&p.ma),
+                        text(&p.ten),
+                        material,
+                        Cell::Text(
+                            (p.do_day.as_ref())
+                                .and_then(|d| d.as_f64())
+                                .map(|d| d.to_string())
+                                .unwrap_or_default(),
+                        ),
+                        Cell::Text(p.so_luong.map(|d| d.to_string()).unwrap_or_default()),
+                        Cell::Text(
+                            customer
+                                .into_iter()
+                                .flatten()
+                                .collect::<Vec<_>>()
+                                .join(" › "),
+                        ),
+                        Cell::State("text-[var(--warn)]", p.canh_bao.join("; ")),
+                    ],
+                }
+            })
+            .collect(),
+        Tab::History => (k.lich_su.iter())
+            .map(|c| Line {
+                open: None,
+                cells: vec![
+                    n(c.ban),
+                    Cell::Text(
+                        c.at_ms()
+                            .map_or_else(|| c.luc.clone(), |ms| fmt_datetime(ms, display)),
+                    ),
+                    text(&c.may),
+                    Cell::Text(sentence(&c.viec)),
+                ],
+            })
+            .collect(),
+    }
+}
+
+fn level(c: &Company) -> &'static str {
+    t(if c.cap_1.is_some() {
+        "kho.level_2"
+    } else {
+        "kho.level_1"
+    })
+}
+
+/// `1.5 2 3` as numbers; `None` when one of them is no positive number.
+fn thicknesses(s: &str) -> Option<Vec<f64>> {
+    let mut all = (s.split_whitespace())
+        .map(|w| w.parse::<f64>().ok().filter(|d| d.is_finite() && *d > 0.0))
+        .collect::<Option<Vec<_>>>()?;
+    all.sort_by(f64::total_cmp);
+    Some(all)
+}
+
+/// The leading `SUS304`-like part of a spelling, a first guess the person can change.
+fn grade(s: &str) -> String {
+    let end = s.find(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+    match end.unwrap_or(s.len()) {
+        0 => s.to_owned(),
+        n => s[..n].to_owned(),
+    }
+}
+
+/// What the lookup asks for. Empty boxes ask for nothing.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Look {
+    material: String,
+    from: String,
+    to: String,
+    company: String,
+}
+
+impl Look {
+    /// `None` while a thickness is not a number yet.
+    fn filter(&self) -> Option<Value> {
+        let mm = |s: &str| match s.trim() {
+            "" => Some(None),
+            s => s.parse::<f64>().ok().filter(|d| d.is_finite()).map(Some),
+        };
+        let mut f = json!({ "gioi_han": PLATES });
+        let (from, to) = (mm(&self.from)?, mm(&self.to)?);
+        if from.is_some() || to.is_some() {
+            f["do_day"] = json!({ "tu": from, "den": to });
+        }
+        if !self.material.trim().is_empty() {
+            f["vat_lieu"] = json!([self.material.trim()]);
+        }
+        if !self.company.trim().is_empty() {
+            f["khach"] = self.company.trim().into();
+        }
+        Some(f)
+    }
+}
+
+/// What the panel shows.
+#[derive(Debug, Clone, PartialEq)]
+enum Open {
+    Entry(String),
+    New,
+    /// A standard of the company `.0`: a new one, or the one with this id.
+    Rule(String, Option<i64>),
+}
+
+/// A change on its way: the answer count when it was sent, and what the panel shows once it is made.
+#[derive(Clone, PartialEq)]
+struct Sent {
+    rev: u32,
+    then: Option<Open>,
+}
+
+/// A change a panel asks for: the plugin's tool, its arguments, what to show after it.
+type Act = (&'static str, Value, Option<Open>);
+
+/// A box and what is wrong with it.
+type Wrong = Option<(&'static str, String)>;
+
+fn focus(selector: &str) {
+    let selector = Value::from(selector).to_string();
+    let _ = document::eval(&format!(
+        "requestAnimationFrame(() => document.querySelector({selector})?.focus())"
+    ));
+}
+
+/// The button of the row that opened a panel; the list itself when that row is gone.
+fn focus_row(id: &str) {
+    // A JSON string is a CSS string too: both escape quotes and backslashes the same way.
+    let row = Value::from(format!("[data-k={}] button", Value::from(id))).to_string();
+    let _ = document::eval(&format!(
+        "requestAnimationFrame(() => (document.querySelector({row}) ?? document.querySelector('#kho-khung'))?.focus())"
+    ));
+}
+
+#[component]
+pub fn KhoScreen(
+    title: String,
+    /// `None` while the first answer is on its way, or when it did not come (`lost`).
+    kho: Option<Kho>,
+    lost: Option<String>,
+    run: EventHandler<Run>,
+    on_retry: EventHandler<()>,
+    disabled: bool,
+    /// Goes up with every answer of the plugin.
+    #[props(default)]
+    rev: u32,
+) -> Element {
+    let display = crate::display::use_display();
+    let mut tab = use_signal(|| Tab::Words);
+    let mut open: Signal<Option<Open>> = use_signal(|| None);
+    let mut find = use_signal(String::new);
+    let mut look = use_signal(Look::default);
+    // The lookup the plates on the screen belong to.
+    let mut looked: Signal<Option<Value>> = use_signal(|| None);
+    let mut sent: Signal<Option<Sent>> = use_signal(|| None);
+    let mut refused: Signal<Option<String>> = use_signal(|| None);
+    let mut undo: Signal<Option<(i64, String)>> = use_signal(|| None);
+
+    let query = use_callback(move |stdin: Value| {
+        run.call(Run {
+            section: None,
+            target: Target::Query(stdin),
+            values: vec![],
+        });
+    });
+    let act = use_callback(move |(tool, args, then): Act| {
+        refused.set(None);
+        undo.set(None);
+        sent.set(Some(Sent { rev, then }));
+        query.call(change_stdin(tool, args, looked.peek().clone()));
+    });
+
+    // The answer of a change: made, the panel moves on; refused, it stays with what was typed.
+    let said = kho.as_ref().map(|k| (k.loi.clone(), k.xong.clone()));
+    use_effect(use_reactive!(|(rev, disabled, said)| {
+        if disabled {
+            return;
+        }
+        let Some(s) = sent.take() else { return };
+        // The run failed: the tab says why above the lists.
+        if s.rev == rev {
+            return;
+        }
+        let (loi, xong) = said.unwrap_or_default();
+        if loi.is_some() {
+            refused.set(loi);
+            return;
+        }
+        if s.then != *open.peek() {
+            focus(if s.then.is_some() {
+                "#kho-ben-ten"
+            } else {
+                "#kho-khung"
+            });
+        }
+        open.set(s.then);
+        if let Some(d) = xong {
+            let ban = d.ban;
+            undo.set(Some((ban, sentence(&d.viec))));
+            spawn(async move {
+                tokio::time::sleep(Duration::from_secs(8)).await;
+                if undo.peek().as_ref().is_some_and(|u| u.0 == ban) {
+                    undo.set(None);
+                }
+            });
+        }
+    }));
+
+    // The lookup follows the boxes, a moment after the last key.
+    let wanted = (tab() == Tab::Plates).then(|| look().filter()).flatten();
+    let ready = kho.is_some() && !disabled;
+    use_effect(use_reactive!(|(wanted, ready)| {
+        let Some(f) = wanted.filter(|f| ready && looked.peek().as_ref() != Some(f)) else {
+            return;
+        };
+        spawn(async move {
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            let now = look.peek().filter();
+            if *tab.peek() == Tab::Plates
+                && now.as_ref() == Some(&f)
+                && looked.peek().as_ref() != Some(&f)
+            {
+                looked.set(Some(f.clone()));
+                query.call(json!({ "tra": f }));
+            }
+        });
+    }));
+
+    let go = use_callback(move |to: Tab| {
+        tab.set(to);
+        open.set(None);
+        refused.set(None);
+        find.set(String::new());
+        focus(&format!("#{}", to.id()));
+    });
+    let show = use_callback(move |what: Open| {
+        let first = match &what {
+            Open::Entry(_) => "#kho-ben-ten",
+            Open::New | Open::Rule(..) => "#kho-ben [data-o]",
+        };
+        open.set(Some(what));
+        refused.set(None);
+        focus(first);
+    });
+    // Closing goes one step back: from a standard to its company, else to the list.
+    let close = use_callback(move |()| {
+        refused.set(None);
+        let was = open.take();
+        match was {
+            Some(Open::Rule(c, _)) => {
+                open.set(Some(Open::Entry(c)));
+                focus("#kho-ben-ten");
+            }
+            Some(Open::Entry(id)) => focus_row(&id),
+            _ => focus("#kho-khung"),
+        }
+    });
+
+    let at = tab();
+    let waiting = kho.is_none() && lost.is_none();
+    let rows = (kho.as_ref()).map(|k| lines(k, at, &find.read(), &display));
+    let filtered = !find.read().is_empty() || (at == Tab::Plates && look() != Look::default());
+    let picked = match &*open.read() {
+        Some(Open::Entry(id) | Open::Rule(id, _)) => Some(id.clone()),
+        _ => None,
+    };
+    let peers = kho.as_ref().map(|k| {
+        let this = picked.as_ref().and_then(|id| k.company(id));
+        let level = this.and_then(|c| c.cap_1.clone());
+        (k.cong_ty.iter())
+            .filter(|c| c.cap_1 == level && Some(c.id()) != picked)
+            .map(|c| c.ten.clone())
+            .collect::<Vec<_>>()
+    });
+    rsx! {
+        div {
+            class: "relative flex min-h-0 min-w-0 flex-1 flex-col gap-3 text-[13px] [container-type:inline-size]",
+            "data-role": "kho",
+            div { class: "flex shrink-0 items-baseline gap-3",
+                h2 { class: "truncate text-base font-semibold", {title} }
+                if let Some(k) = kho.as_ref().filter(|k| k.ban > 0) {
+                    span { class: "ml-auto text-xs text-[var(--text-muted)]", {t("kho.version")} " {k.ban}" }
+                }
+            }
+            div {
+                class: "flex shrink-0 gap-0.5 overflow-x-auto border-b border-[var(--border-c)]",
+                role: "tablist",
+                "aria-label": t("kho.parts"),
+                for (i, one) in TABS.into_iter().enumerate() {
+                    button {
+                        id: one.id(),
+                        class: if one == at {
+                            "shrink-0 whitespace-nowrap border-b-2 border-[var(--accent-c)] px-3 py-2 font-semibold text-[var(--text)] focus-visible:outline-offset-[-2px]"
+                        } else {
+                            "shrink-0 whitespace-nowrap border-b-2 border-transparent px-3 py-2 font-semibold text-[var(--text-muted)] hover:text-[var(--text)] focus-visible:outline-offset-[-2px]"
+                        },
+                        r#type: "button",
+                        role: "tab",
+                        "aria-selected": (one == at).to_string(),
+                        tabindex: if one == at { "0" } else { "-1" },
+                        onclick: move |_| go.call(one),
+                        onkeydown: move |e: KeyboardEvent| {
+                            let step = match e.key() {
+                                Key::ArrowRight => 1,
+                                Key::ArrowLeft => TABS.len() - 1,
+                                _ => return,
+                            };
+                            e.prevent_default();
+                            go.call(TABS[(i + step) % TABS.len()]);
+                        },
+                        {one.title()}
+                        if let Some((n, todo)) = kho.as_ref().and_then(|k| one.count(k)) {
+                            span {
+                                class: if todo && n > 0 {
+                                    "ml-1.5 inline-block min-w-5 rounded-md bg-[var(--warn)] px-1.5 text-center text-[11.5px] tabular-nums text-[var(--surface)]"
+                                } else {
+                                    "ml-1.5 inline-block min-w-5 rounded-md bg-[var(--hover-bg)] px-1.5 text-center text-[11.5px] tabular-nums text-[var(--text)]"
+                                },
+                                "{n}"
+                            }
+                        }
+                    }
+                }
+            }
+            datalist { id: MATERIALS,
+                for m in kho.iter().flat_map(|k| &k.vat_lieu) {
+                    option { key: "{m.ten}", value: m.ten.clone() }
+                }
+            }
+            datalist { id: COMPANIES,
+                for c in peers.into_iter().flatten() {
+                    option { key: "{c}", value: c.clone() }
+                }
+            }
+            div { class: "flex min-h-0 flex-1 gap-4",
+                if let Some(why) = lost {
+                    div { class: "flex min-w-0 flex-1 rounded-lg border border-[var(--border-c)] bg-[var(--surface)]",
+                        div { class: "w-full px-5 py-12 text-center", role: "alert", "data-role": "plugin-tab-error",
+                            h3 { class: "font-semibold", {t("kho.lost")} }
+                            p { class: "mx-auto mb-3.5 mt-1 max-w-[46ch] text-[var(--text-muted)]", {t("kho.lost_why")} }
+                            p { class: "mx-auto mb-3.5 max-w-[60ch] break-words text-xs text-[var(--text-muted)]", {why} }
+                            button { class: MAIN, r#type: "button", "data-role": "plugin-tab-retry", onclick: move |_| on_retry.call(()), {t("plugintab.retry")} }
+                        }
+                    }
+                } else {
+                    section {
+                        class: "flex min-w-0 flex-1 flex-col gap-2.5",
+                        role: "tabpanel",
+                        "aria-labelledby": at.id(),
+                        p { class: NOTE, {at.about()} }
+                        div { class: "flex flex-wrap items-end gap-2",
+                            if let Some(hint) = at.search() {
+                                input {
+                                    class: format!("{BOX} [@container(min-width:860px)]:w-[260px]"),
+                                    r#type: "search",
+                                    "data-role": "kho-tim",
+                                    "aria-label": hint,
+                                    placeholder: hint,
+                                    value: find(),
+                                    oninput: move |e| find.set(e.value()),
+                                }
+                            }
+                            if at == Tab::Plates {
+                                LookBox { label: t("kho.c_material"), value: look().material, hint: "SUS304", list: MATERIALS,
+                                    on_input: move |v| look.write().material = v }
+                                LookBox { label: t("kho.from"), value: look().from, narrow: true,
+                                    on_input: move |v| look.write().from = v }
+                                LookBox { label: t("kho.to"), value: look().to, narrow: true,
+                                    on_input: move |v| look.write().to = v }
+                                LookBox { label: t("kho.c_customer"), value: look().company, hint: t("kho.part_of_name"),
+                                    on_input: move |v| look.write().company = v }
+                            }
+                            if let Some(words) = at.add().filter(|_| !waiting) {
+                                button {
+                                    class: format!("{MAIN} [@container(min-width:860px)]:ml-auto"),
+                                    r#type: "button",
+                                    "data-role": "kho-them",
+                                    onclick: move |_| show.call(Open::New),
+                                    {words}
+                                }
+                            }
+                        }
+                        div {
+                            id: "kho-khung",
+                            class: "min-h-0 flex-1 overflow-auto rounded-lg border border-[var(--border-c)] bg-[var(--surface)]",
+                            tabindex: "0",
+                            "aria-label": t("kho.list"),
+                            match rows {
+                                Some(rows) if rows.is_empty() => rsx! {
+                                    Nothing {
+                                        tab: at,
+                                        filtered,
+                                        loading: at == Tab::Plates && kho.as_ref().is_some_and(|k| k.tam.is_none()),
+                                        on_clear: move |()| { find.set(String::new()); look.set(Look::default()); },
+                                        on_add: move |()| show.call(Open::New),
+                                    }
+                                },
+                                rows => rsx! {
+                                    Rows { tab: at, rows, picked: picked.clone(), on_open: move |id| show.call(Open::Entry(id)) }
+                                },
+                            }
+                        }
+                        if at == Tab::Plates && kho.as_ref().is_some_and(|k| k.cat_bot == Some(true)) {
+                            p { class: NOTE, role: "status", {t("kho.cut")} }
+                        }
+                    }
+                }
+                if let (Some(k), Some(what)) = (kho.clone(), open()) {
+                    Side {
+                        // Another entry is another panel: its boxes start from that entry. A new version
+                        // of the same entry keeps what is being typed.
+                        key: "{what:?}",
+                        kho: k,
+                        tab: at,
+                        what,
+                        refused: refused(),
+                        disabled,
+                        display,
+                        act,
+                        show,
+                        close,
+                    }
+                }
+            }
+            if let Some((ban, what)) = undo() {
+                div {
+                    class: "absolute inset-x-3 top-12 z-30 flex items-center justify-between gap-3.5 rounded-lg bg-[var(--text)] py-2 pl-4 pr-2.5 text-[var(--bg)] [@container(min-width:860px)]:inset-x-auto [@container(min-width:860px)]:bottom-5 [@container(min-width:860px)]:left-1/2 [@container(min-width:860px)]:top-auto [@container(min-width:860px)]:-translate-x-1/2",
+                    role: "status",
+                    "data-role": "kho-bao",
+                    span { class: "line-clamp-2 min-w-0 break-words", {what} }
+                    button {
+                        class: "shrink-0 whitespace-nowrap rounded-md border border-current px-2.5 py-0.5 font-semibold disabled:opacity-50",
+                        r#type: "button",
+                        "data-role": "kho-hoan-tac",
+                        disabled,
+                        onclick: move |_| act.call(("tu-vung", json!({ "hanh_dong": "hoan-tac", "ban": ban }), open.peek().clone())),
+                        {t("kho.undo")}
+                    }
+                }
+            }
+            // A refused undo has no panel to say it in.
+            if let Some(why) = refused().filter(|_| open.read().is_none()) {
+                p { class: "shrink-0 text-[var(--err)]", role: "alert", {why} }
+            }
+        }
+    }
+}
+
+#[component]
+fn LookBox(
+    label: &'static str,
+    value: String,
+    #[props(default)] hint: &'static str,
+    #[props(default)] list: Option<&'static str>,
+    #[props(default)] narrow: bool,
+    on_input: EventHandler<String>,
+) -> Element {
+    rsx! {
+        label { class: if narrow { "flex min-w-0 flex-[1_1_40%] flex-col gap-1 [@container(min-width:860px)]:w-20 [@container(min-width:860px)]:flex-none" } else { "flex min-w-0 flex-[1_1_40%] flex-col gap-1 [@container(min-width:860px)]:w-48 [@container(min-width:860px)]:flex-none" },
+            span { class: LABEL, {label} }
+            input {
+                class: BOX,
+                inputmode: if narrow { "decimal" } else { "text" },
+                autocomplete: "off",
+                placeholder: hint,
+                list,
+                value,
+                oninput: move |e| on_input.call(e.value()),
+            }
+        }
+    }
+}
+
+#[component]
+fn Nothing(
+    tab: Tab,
+    filtered: bool,
+    loading: bool,
+    on_clear: EventHandler<()>,
+    on_add: EventHandler<()>,
+) -> Element {
+    let (title, why) = tab.empty();
+    if loading {
+        return rsx! {
+            p { class: "px-5 py-12 text-center text-[var(--text-muted)]", role: "status", {t("plugintab.loading")} }
+        };
+    }
+    rsx! {
+        div { class: "px-5 py-12 text-center", "data-role": "kho-trong",
+            h3 { class: "font-semibold", {if filtered { t("kho.no_match") } else { title }} }
+            p { class: "mx-auto mb-3.5 mt-1 max-w-[46ch] text-[var(--text-muted)]", {if filtered { t("kho.no_match_why") } else { why }} }
+            if filtered {
+                button { class: BTN, r#type: "button", onclick: move |_| on_clear.call(()), {t("kho.clear")} }
+            } else if let Some(words) = tab.add() {
+                button { class: MAIN, r#type: "button", onclick: move |_| on_add.call(()), {words} }
+            }
+        }
+    }
+}
+
+/// The table; without `rows`, its loading shape.
+#[component]
+fn Rows(
+    tab: Tab,
+    rows: Option<Vec<Line>>,
+    picked: Option<String>,
+    on_open: EventHandler<String>,
+) -> Element {
+    let cols = tab.cols();
+    let busy = rows.is_none().to_string();
+    let head = |c: &Col| {
+        let num = if c.num { "text-right" } else { "text-left" };
+        let hide = if c.minor { MINOR } else { "" };
+        format!(
+            "sticky top-0 whitespace-nowrap bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--text-muted)] shadow-[inset_0_-1px_0_var(--border-c)] {num} {hide}"
+        )
+    };
+    let cell = |c: &Col| {
+        let num = if c.num { "text-right tabular-nums" } else { "" };
+        let hide = if c.minor { MINOR } else { "" };
+        format!("border-t border-[var(--border-c)] px-3 py-1.5 align-middle {num} {hide}")
+    };
+    rsx! {
+        table { class: "w-full border-collapse", "data-role": "kho-bang", "aria-busy": busy,
+            thead {
+                tr {
+                    for c in cols {
+                        th { class: head(c), scope: "col", {t(c.key)} }
+                    }
+                }
+            }
+            tbody {
+                if let Some(all) = rows {
+                    for (r, line) in all.into_iter().enumerate() {
+                        Row { key: "{r}", line, classes: cols.iter().map(cell).collect::<Vec<_>>(), picked: picked.clone(), on_open }
+                    }
+                } else {
+                    for r in 0..8 {
+                        tr { key: "{r}",
+                            for c in cols {
+                                td { class: cell(c),
+                                    i { class: "block h-3 rounded bg-[var(--hover-bg)]" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn Row(
+    line: Line,
+    classes: Vec<String>,
+    picked: Option<String>,
+    on_open: EventHandler<String>,
+) -> Element {
+    let id = line.open;
+    let class = match &id {
+        Some(i) if picked.as_ref() == Some(i) => "cursor-pointer bg-[var(--hover-bg)]",
+        Some(_) => "cursor-pointer hover:bg-[var(--hover-bg)]",
+        None => "",
+    };
+    rsx! {
+        // The mouse presses anywhere; the keyboard presses the button of the name, whose click comes up here.
+        tr {
+            class,
+            "data-k": id.clone(),
+            onclick: move |_| if let Some(id) = id.clone() { on_open.call(id) },
+            for (cell, class) in line.cells.into_iter().zip(classes) {
+                td { class,
+                    match cell {
+                        Cell::Text(s) => rsx! { {s} },
+                        Cell::Muted(s) => rsx! { span { class: "text-[var(--text-muted)]", {s} } },
+                        Cell::State(tone, s) => rsx! { span { class: format!("whitespace-nowrap font-semibold {tone}"), {s} } },
+                        Cell::Tags(all) => rsx! {
+                            for s in all {
+                                span { class: "my-px mr-1 inline-block whitespace-nowrap rounded-md border border-[var(--border-c)] bg-[var(--bg)] px-2", {s} }
+                            }
+                        },
+                        Cell::Name(s, child) => rsx! {
+                            button { class: if child { "ml-5 py-0.5 text-left font-semibold hover:underline" } else { "py-0.5 text-left font-semibold hover:underline" }, r#type: "button", {s} }
+                        },
+                        Cell::Material(s, raw) => rsx! {
+                            {s}
+                            if let Some(raw) = raw {
+                                span { class: "text-[var(--text-muted)]", " (CSV: {raw})" }
+                            }
+                        },
+                        Cell::Handle => rsx! { button { class: SMALL, r#type: "button", {t("kho.handle")} } },
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- The panel ----
+
+#[component]
+fn Side(
+    kho: Kho,
+    tab: Tab,
+    what: Open,
+    refused: Option<String>,
+    disabled: bool,
+    display: Display,
+    act: Callback<Act>,
+    show: Callback<Open>,
+    close: Callback<()>,
+) -> Element {
+    match (tab, what) {
+        (Tab::Words, Open::Entry(id)) => {
+            let word = kho.tu_la.iter().find(|w| w.cach_viet == id).cloned();
+            rsx! { if let Some(word) = word { WordPanel { word, kho, refused, disabled, act, close } } }
+        }
+        (Tab::Materials, Open::New) => {
+            rsx! { MaterialPanel { material: None, kho, refused, disabled, act, close } }
+        }
+        (Tab::Materials, Open::Entry(id)) => {
+            let material = kho.vat_lieu.iter().find(|m| m.ten == id).cloned();
+            rsx! { if material.is_some() { MaterialPanel { material, kho, refused, disabled, act, close } } }
+        }
+        (Tab::Companies, Open::New) => {
+            rsx! { CompanyNew { kho, refused, disabled, act, close } }
+        }
+        (Tab::Companies, Open::Entry(id)) => {
+            let this = kho.company(&id).cloned();
+            rsx! { if let Some(this) = this { CompanyPanel { this, kho, refused, disabled, display, act, show, close } } }
+        }
+        (Tab::Companies, Open::Rule(id, rule)) => {
+            let this = kho.company(&id).cloned();
+            rsx! { if let Some(this) = this { RulePanel { this, rule, refused, disabled, act, close } } }
+        }
+        (Tab::Relations, Open::New) => {
+            rsx! { RelationNew { kho, refused, disabled, act, close } }
+        }
+        (Tab::Relations, Open::Entry(id)) => {
+            let this = kho.quan_he.iter().find(|r| r.id() == id).cloned();
+            rsx! { if let Some(this) = this { RelationPanel { this, refused, disabled, act, close } } }
+        }
+        _ => rsx! {},
+    }
+}
+
+/// The frame: title, scrolling body, buttons. Escape closes it.
+#[component]
+fn Panel(
+    title: String,
+    #[props(default)] wide: bool,
+    refused: Option<String>,
+    close: Callback<()>,
+    children: Element,
+    foot: Element,
+) -> Element {
+    rsx! {
+        aside {
+            id: "kho-ben",
+            class: if wide {
+                "absolute inset-0 z-20 flex min-h-0 flex-col bg-[var(--surface)] [@container(min-width:860px)]:static [@container(min-width:860px)]:w-[460px] [@container(min-width:860px)]:shrink-0 [@container(min-width:860px)]:rounded-lg [@container(min-width:860px)]:border [@container(min-width:860px)]:border-[var(--border-c)]"
+            } else {
+                "absolute inset-0 z-20 flex min-h-0 flex-col bg-[var(--surface)] [@container(min-width:860px)]:static [@container(min-width:860px)]:w-[370px] [@container(min-width:860px)]:shrink-0 [@container(min-width:860px)]:rounded-lg [@container(min-width:860px)]:border [@container(min-width:860px)]:border-[var(--border-c)]"
+            },
+            "aria-label": title.clone(),
+            "data-role": "kho-ben",
+            onkeydown: move |e: KeyboardEvent| {
+                if e.key() == Key::Escape {
+                    e.stop_propagation();
+                    close.call(());
+                }
+            },
+            header { class: "flex items-center gap-2 border-b border-[var(--border-c)] px-3.5 py-3",
+                h2 { id: "kho-ben-ten", class: "min-w-0 break-words text-sm font-semibold", tabindex: "-1", {title.clone()} }
+                button { class: format!("ml-auto {SMALL}"), r#type: "button", onclick: move |_| close.call(()), {t("kho.close")} }
+            }
+            div { class: "flex min-h-0 flex-1 flex-col gap-3.5 overflow-auto p-3.5", {children} }
+            if let Some(why) = refused {
+                p { class: "px-3.5 pb-2 text-[var(--err)]", role: "alert", "data-role": "kho-loi", {why} }
+            }
+            footer { class: "flex justify-end gap-2 border-t border-[var(--border-c)] px-3.5 py-3", {foot} }
+        }
+    }
+}
+
+/// Hủy and the button that sends.
+#[component]
+fn Foot(words: &'static str, disabled: bool, close: Callback<()>, save: Callback<()>) -> Element {
+    rsx! {
+        button { class: BTN, r#type: "button", onclick: move |_| close.call(()), {t("kho.cancel")} }
+        button { class: MAIN, r#type: "button", "data-role": "kho-luu", disabled, onclick: move |_| save.call(()), {words} }
+    }
+}
+
+/// A named text box. Enter sends the form it is in.
+#[component]
+fn Field(
+    id: &'static str,
+    label: &'static str,
+    value: Signal<String>,
+    wrong: Signal<Wrong>,
+    #[props(default)] hint: &'static str,
+    #[props(default)] list: Option<&'static str>,
+    #[props(default)] decimal: bool,
+    #[props(default)] fixed: bool,
+    #[props(default)] tall: bool,
+    on_enter: Option<Callback<()>>,
+) -> Element {
+    let (mut value, mut wrong) = (value, wrong);
+    let bad = (wrong.read().as_ref())
+        .filter(|w| w.0 == id)
+        .map(|w| w.1.clone());
+    // The reason goes away with the text it was about.
+    let marked = bad.is_some();
+    let typed = use_callback(move |v: String| {
+        value.set(v);
+        if marked {
+            wrong.set(None);
+        }
+    });
+    let note = format!("{id}-loi");
+    let described = bad.as_ref().map(|_| note.clone());
+    rsx! {
+        div { class: "flex min-w-0 flex-col gap-1",
+            label { class: LABEL, r#for: id, {label} }
+            if tall {
+                textarea {
+                    class: AREA,
+    "data-o": "true",
+                    id,
+                    rows: "6",
+                    placeholder: hint,
+                    "aria-invalid": bad.is_some().to_string(),
+                    "aria-describedby": described,
+                    value: value(),
+                    oninput: move |e| typed.call(e.value()),
+                }
+            } else {
+                input {
+                    class: BOX,
+    "data-o": "true",
+                    id,
+                    r#type: "text",
+                    inputmode: if decimal { "decimal" } else { "text" },
+                    autocomplete: "off",
+                    placeholder: hint,
+                    list,
+                    readonly: fixed,
+                    "aria-invalid": bad.is_some().to_string(),
+                    "aria-describedby": described,
+                    value: value(),
+                    oninput: move |e| typed.call(e.value()),
+                    onkeydown: move |e: KeyboardEvent| {
+                        if let (Key::Enter, false, Some(f)) = (e.key(), e.is_composing(), on_enter) {
+                            f.call(());
+                        }
+                    },
+                }
+            }
+            if let Some(why) = bad {
+                span { id: note, class: "text-xs text-[var(--err)]", role: "alert", {why} }
+            }
+        }
+    }
+}
+
+#[component]
+fn Choice(
+    id: &'static str,
+    label: &'static str,
+    value: Signal<String>,
+    /// Value and words of each choice.
+    options: Vec<(String, String)>,
+) -> Element {
+    let mut value = value;
+    rsx! {
+        div { class: "flex min-w-0 flex-col gap-1",
+            label { class: LABEL, r#for: id, {label} }
+            select {
+                class: BOX,
+    "data-o": "true",
+                id,
+                onchange: move |e| value.set(e.value()),
+                for (v, words) in options {
+                    option { key: "{v}", value: v.clone(), selected: v == *value.read(), {words} }
+                }
+            }
+        }
+    }
+}
+
+fn choices(list: &[(&'static str, &'static str)]) -> Vec<(String, String)> {
+    (list.iter())
+        .map(|(v, key)| ((*v).to_owned(), t(key).to_owned()))
+        .collect()
+}
+
+/// Marks a box as wrong and moves there.
+fn say(mut wrong: Signal<Wrong>, id: &'static str, why: impl Into<String>) {
+    wrong.set(Some((id, why.into())));
+    focus(&format!("#{id}"));
+}
+
+/// The boxes of a material.
+#[derive(Clone, Copy, PartialEq)]
+struct Draft {
+    name: Signal<String>,
+    grade: Signal<String>,
+    kind: Signal<String>,
+    thick: Signal<String>,
+}
+
+fn use_draft(m: Material) -> Draft {
+    Draft {
+        name: use_signal(|| m.ten),
+        grade: use_signal(|| m.mac.unwrap_or_default()),
+        kind: use_signal(|| m.loai.unwrap_or_default()),
+        thick: use_signal(|| m.do_day.unwrap_or_default()),
+    }
+}
+
+impl Draft {
+    /// The arguments to send, or `None` with the bad box marked. `new`: the name must be free.
+    fn read(&self, k: &Kho, new: bool, wrong: Signal<Wrong>) -> Option<Value> {
+        let name = self.name.peek().trim().to_owned();
+        if name.is_empty() {
+            say(wrong, "kho-ten", t("kho.need_material"));
+            return None;
+        }
+        if let Some(m) = k.material(&name).filter(|_| new) {
+            say(wrong, "kho-ten", format!("{} {}", t("kho.exists"), m.ten));
+            return None;
+        }
+        let Some(thick) = thicknesses(&self.thick.peek()) else {
+            say(wrong, "kho-day", t("kho.bad_thick"));
+            return None;
+        };
+        let mut v = json!({ "ten": name, "do_day": thick });
+        for (key, s) in [("mac", self.grade), ("loai", self.kind)] {
+            let s = s.peek().trim().to_owned();
+            if !s.is_empty() {
+                v[key] = s.into();
+            }
+        }
+        Some(v)
+    }
+}
+
+#[component]
+fn MaterialFields(draft: Draft, wrong: Signal<Wrong>, fixed: bool, save: Callback<()>) -> Element {
+    let mut kinds = choices(&KINDS);
+    // A kind from the catalog that this list does not know stays as it is.
+    let own = use_hook(|| draft.kind.peek().clone());
+    if !KINDS.iter().any(|(v, _)| *v == own) {
+        let words = if own.is_empty() {
+            t("kho.not_yet").to_owned()
+        } else {
+            own.clone()
+        };
+        kinds.insert(0, (own, words));
+    }
+    rsx! {
+        Field { id: "kho-ten", label: t("kho.c_name"), value: draft.name, wrong, fixed, on_enter: save }
+        Field { id: "kho-mac", label: t("kho.c_grade"), value: draft.grade, wrong, hint: t("kho.grade_hint"), on_enter: save }
+        Choice { id: "kho-loai", label: t("kho.c_kind"), value: draft.kind, options: kinds }
+        Field { id: "kho-day", label: t("kho.thick"), value: draft.thick, wrong, hint: "1.5 2 3", decimal: true, on_enter: save }
+    }
+}
+
+#[component]
+fn WordPanel(
+    word: Word,
+    kho: Kho,
+    refused: Option<String>,
+    disabled: bool,
+    act: Callback<Act>,
+    close: Callback<()>,
+) -> Element {
+    let mut kind = use_signal(|| "bi-danh");
+    let mut right = use_signal(String::new);
+    let mut wrong: Signal<Wrong> = use_signal(|| None);
+    let draft = use_draft(Material {
+        ten: word.cach_viet.clone(),
+        mac: Some(grade(&word.cach_viet)),
+        loai: Some("SS".into()),
+        ..Material::default()
+    });
+    let known = kho.material(&right.read()).map(|m| m.ten.clone());
+    let after = match (kind(), &known) {
+        ("moi", _) => format!("{} {} {}", t("kho.after"), word.so_tam, t("kho.after_new")),
+        (_, Some(m)) => format!(
+            "{} {} {} «{m}». {}",
+            t("kho.after"),
+            word.so_tam,
+            t("kho.after_to"),
+            t("kho.after_raw")
+        ),
+        _ => t("kho.after_pick").to_owned(),
+    };
+    let save = {
+        let (word, kho) = (word.cach_viet.clone(), kho.clone());
+        use_callback(move |()| {
+            if kind() == "moi" {
+                if let Some(mut v) = draft.read(&kho, true, wrong) {
+                    v["hanh_dong"] = "muc-moi".into();
+                    v["cach_viet"] = word.as_str().into();
+                    act.call(("tu-vung", v, None));
+                }
+                return;
+            }
+            match kho.material(&right.peek()) {
+                Some(m) => act.call((
+                    "tu-vung",
+                    json!({ "hanh_dong": "bi-danh", "cach_viet": word, "la": m.ten, "chu_sai": kind() == "sai" }),
+                    None,
+                )),
+                None if right.peek().trim().is_empty() => say(wrong, "kho-dung", t("kho.need_right")),
+                None => say(wrong, "kho-dung", t("kho.no_right")),
+            }
+        })
+    };
+    rsx! {
+        Panel {
+            title: word.cach_viet.clone(),
+            refused,
+            close,
+            foot: rsx! { Foot { words: t("kho.save"), disabled, close, save } },
+            p { class: NOTE, "{word.so_tam} " {t("kho.word_used")} " " {word.don_vi_du.join(", ")} }
+            fieldset { class: "min-w-0",
+                legend { class: LABEL, {t("kho.word_what")} }
+                for (value, key) in [("bi-danh", "kho.word_alias"), ("sai", "kho.word_typo"), ("moi", "kho.word_new")] {
+                    label { key: "{value}", class: "flex cursor-pointer items-start gap-2 py-1.5",
+                        input { class: "mt-1", "data-o": "true", r#type: "radio", name: "kho-la", value, checked: kind() == value, onchange: move |_| kind.set(value) }
+                        span { {t(key)} }
+                    }
+                }
+            }
+            if kind() == "moi" {
+                MaterialFields { draft, wrong, fixed: false, save }
+            } else {
+                div { class: "flex min-w-0 flex-col gap-1", "data-role": "kho-gan-giong",
+                    h3 { class: LABEL, {t("kho.close_names")} }
+                    if word.goi_y.is_empty() {
+                        p { class: NOTE, {t("kho.close_none")} }
+                    }
+                    ul {
+                        for g in word.goi_y.iter().cloned() {
+                            li { key: "{g.ten}", class: "flex items-center gap-2 border-t border-[var(--border-c)] py-1.5 first:border-t-0",
+                                div { class: "min-w-0 break-words",
+                                    {g.ten.clone()}
+                                    p { class: NOTE, {g.ly_do} }
+                                }
+                                button {
+                                    class: format!("ml-auto {SMALL} aria-pressed:border-[var(--accent-c)] aria-pressed:text-[var(--accent-c)]"),
+                                    r#type: "button",
+                                    "aria-pressed": (known.as_ref() == Some(&g.ten)).to_string(),
+                                    "aria-label": "{t(\"kho.pick\")} {g.ten}",
+                                    // Fills the box only: the person still presses Lưu.
+                                    onclick: move |_| {
+                                        right.set(g.ten.clone());
+                                        wrong.set(None);
+                                    },
+                                    {t(if known.as_ref() == Some(&g.ten) { "kho.picked" } else { "kho.pick" })}
+                                }
+                            }
+                        }
+                    }
+                }
+                Field { id: "kho-dung", label: t("kho.right"), value: right, wrong, hint: t("kho.type_to_find"), list: MATERIALS, on_enter: save }
+            }
+            p { class: CARD, role: "status", {after} }
+        }
+    }
+}
+
+#[component]
+fn MaterialPanel(
+    /// `None` adds one.
+    material: Option<Material>,
+    kho: Kho,
+    refused: Option<String>,
+    disabled: bool,
+    act: Callback<Act>,
+    close: Callback<()>,
+) -> Element {
+    let new = material.is_none();
+    let this = material.unwrap_or_else(|| Material {
+        loai: Some("SS".into()),
+        ..Material::default()
+    });
+    let wrong: Signal<Wrong> = use_signal(|| None);
+    let mut alias = use_signal(String::new);
+    // Emptied once the spelling is in the list: a refusal leaves what was typed.
+    let known = this.bi_danh.len();
+    use_effect(use_reactive!(|known| {
+        let _ = known;
+        alias.set(String::new());
+    }));
+    let draft = use_draft(this.clone());
+    let stay = Some(Open::Entry(this.ten.clone()));
+    let save = {
+        let kho = kho.clone();
+        use_callback(move |()| {
+            if let Some(mut v) = draft.read(&kho, new, wrong) {
+                v["hanh_dong"] = if new { "muc-moi" } else { "sua" }.into();
+                act.call(("tu-vung", v, None));
+            }
+        })
+    };
+    let add = {
+        let (stay, name) = (stay.clone(), this.ten.clone());
+        use_callback(move |()| {
+            let v = alias.peek().trim().to_owned();
+            if v.is_empty() {
+                return say(wrong, "kho-khac", t("kho.need_alias"));
+            }
+            if let Some(m) = kho.material(&v) {
+                return say(wrong, "kho-khac", format!("{} {}", t("kho.belongs"), m.ten));
+            }
+            act.call((
+                "tu-vung",
+                json!({ "hanh_dong": "bi-danh", "cach_viet": v, "la": name }),
+                stay.clone(),
+            ));
+        })
+    };
+    let words = t(if new { "kho.material_add" } else { "kho.save" });
+    rsx! {
+        Panel {
+            title: if new { t("kho.material_add").to_owned() } else { this.ten.clone() },
+            refused,
+            close,
+            foot: rsx! { Foot { words, disabled, close, save } },
+            MaterialFields { draft, wrong, fixed: !new, save }
+            if !new {
+                div { class: "flex min-w-0 flex-col gap-1",
+                    h3 { class: LABEL, {t("kho.c_alias")} }
+                    Names {
+                        names: this.bi_danh.clone(),
+                        none: t("kho.not_yet"),
+                        button: t("kho.remove"),
+                        disabled,
+                        on_press: move |v: String| act.call(("tu-vung", json!({ "hanh_dong": "bo-bi-danh", "cach_viet": v }), stay.clone())),
+                    }
+                    div { class: "flex items-end gap-2",
+                        div { class: "min-w-0 flex-1",
+                            Field { id: "kho-khac", label: t("kho.alias_add"), value: alias, wrong, on_enter: add }
+                        }
+                        button { class: BTN, r#type: "button", disabled, onclick: move |_| add.call(()), {t("kho.add")} }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Short names, each with one button.
+#[component]
+fn Names(
+    names: Vec<String>,
+    none: &'static str,
+    button: &'static str,
+    disabled: bool,
+    on_press: EventHandler<String>,
+) -> Element {
+    rsx! {
+        ul {
+            if names.is_empty() {
+                li { class: "py-1.5 text-[var(--text-muted)]", {none} }
+            }
+            for name in names {
+                li { key: "{name}", class: "flex items-center gap-2 border-t border-[var(--border-c)] py-1.5 first:border-t-0",
+                    span { class: "min-w-0 break-words", {name.clone()} }
+                    button {
+                        class: format!("ml-auto {SMALL}"),
+                        r#type: "button",
+                        "aria-label": "{button} {name}",
+                        disabled,
+                        onclick: move |_| on_press.call(name.clone()),
+                        {button}
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn CompanyNew(
+    kho: Kho,
+    refused: Option<String>,
+    disabled: bool,
+    act: Callback<Act>,
+    close: Callback<()>,
+) -> Element {
+    let name = use_signal(String::new);
+    let up = use_signal(String::new);
+    let wrong: Signal<Wrong> = use_signal(|| None);
+    let mut options = vec![(String::new(), t("kho.is_level_1").to_owned())];
+    options.extend(
+        (kho.cong_ty.iter().filter(|c| c.cap_1.is_none()))
+            .map(|c| (c.ten.clone(), format!("{} {}", t("kho.level_2_of"), c.ten))),
+    );
+    let save = use_callback(move |()| {
+        let ten = name.peek().trim().to_owned();
+        if ten.is_empty() {
+            return say(wrong, "kho-cty", t("kho.need_company"));
+        }
+        let cap_1 = Some(up.peek().clone()).filter(|u| !u.is_empty());
+        let this = Company {
+            ten: ten.clone(),
+            cap_1,
+            ..Company::default()
+        };
+        let taken = (kho.cong_ty.iter()).any(|c| {
+            c.cap_1 == this.cap_1 && (c.gop.iter().chain([&c.ten])).any(|n| fold(n) == fold(&ten))
+        });
+        if taken {
+            return say(wrong, "kho-cty", t("kho.company_exists"));
+        }
+        // Next the user writes its standards.
+        let v = json!({ "hanh_dong": "them", "cong_ty": this.peer(&ten) });
+        act.call(("cong-ty", v, Some(Open::Entry(this.id()))));
+    });
+    rsx! {
+        Panel {
+            title: t("kho.company_add"),
+            refused,
+            close,
+            foot: rsx! { Foot { words: t("kho.company_add"), disabled, close, save } },
+            Field { id: "kho-cty", label: t("kho.company_name"), value: name, wrong, hint: t("kho.company_hint"), on_enter: save }
+            Choice { id: "kho-cha", label: t("kho.company_up"), value: up, options }
+            p { class: NOTE, {t("kho.company_next")} }
+        }
+    }
+}
+
+/// `2026-12-01` in the date order of the app.
+fn day(s: &str, display: &Display) -> String {
+    let ms = ahw_core::plugin_kho::Change {
+        luc: format!("{s}T00:00:00Z"),
+        ..Default::default()
+    }
+    .at_ms();
+    // A day has no time zone.
+    let plain = Display {
+        offset_min: 0,
+        ..*display
+    };
+    ms.map_or_else(|| s.to_owned(), |ms| fmt_date(ms, &plain))
+}
+
+#[component]
+fn CompanyPanel(
+    this: Company,
+    kho: Kho,
+    refused: Option<String>,
+    disabled: bool,
+    display: Display,
+    act: Callback<Act>,
+    show: Callback<Open>,
+    close: Callback<()>,
+) -> Element {
+    let mut merge = use_signal(String::new);
+    let merged = this.gop.len();
+    use_effect(use_reactive!(|merged| {
+        let _ = merged;
+        merge.set(String::new());
+    }));
+    let wrong: Signal<Wrong> = use_signal(|| None);
+    let id = this.id();
+    let stay = Some(Open::Entry(id.clone()));
+    let up = kho.above(&this).cloned();
+    let under: Vec<Company> = kho.under(&this).cloned().collect();
+    let save = {
+        let (this, stay) = (this.clone(), stay.clone());
+        use_callback(move |()| {
+            let typed = merge.peek().trim().to_owned();
+            match kho.peer(&this, &typed) {
+                None => say(wrong, "kho-gop", t("kho.no_peer")),
+                Some(c) if c.ten == this.ten => say(wrong, "kho-gop", t("kho.same_company")),
+                Some(c) => {
+                    let v = json!({ "hanh_dong": "gop", "tu": this.peer(&c.ten), "vao": this.peer(&this.ten) });
+                    act.call(("cong-ty", v, stay.clone()));
+                }
+            }
+        })
+    };
+    let (peer, back) = (this.clone(), stay.clone());
+    let new_rule = id.clone();
+    rsx! {
+        Panel {
+            title: this.ten.clone(),
+            wide: true,
+            refused,
+            close,
+            foot: rsx! { Foot { words: t("kho.merge"), disabled, close, save } },
+            p { class: NOTE,
+                match &this.cap_1 {
+                    Some(c) => format!("{} {c}, {} {}", t("kho.level_2_of"), this.so_don, t("kho.orders")),
+                    None => format!("{}, {} {}", t("kho.level_1"), this.so_don, t("kho.orders")),
+                }
+            }
+            section { "data-role": "kho-quy-chuan",
+                div { class: "mb-1 flex items-center justify-between gap-2",
+                    h3 { class: "font-semibold", {t("kho.own_rules")} }
+                    button { class: SMALL, r#type: "button", "data-role": "kho-them-quy-chuan", onclick: move |_| show.call(Open::Rule(new_rule.clone(), None)), {t("kho.rule_add")} }
+                }
+                if this.quy_chuan.is_empty() {
+                    p { class: NOTE, {t("kho.no_rules")} }
+                }
+                for q in this.quy_chuan.iter().cloned() {
+                    RuleCard { key: "{q.id}",
+                        note: format!("{}, {} {}", q.can_cu, t("kho.rule_day"), day(&q.ngay, &display)),
+                        rule: q.clone(),
+                        div { class: "flex shrink-0 gap-1.5",
+                            button {
+                                class: SMALL,
+                                r#type: "button",
+                                "aria-label": "{t(\"kho.edit\")} {label_of(&GROUPS, &q.nhom)}",
+                                onclick: {
+                                    let id = id.clone();
+                                    move |_| show.call(Open::Rule(id.clone(), Some(q.id)))
+                                },
+                                {t("kho.edit")}
+                            }
+                            button {
+                                class: SMALL,
+                                r#type: "button",
+                                "aria-label": "{t(\"kho.remove\")} {label_of(&GROUPS, &q.nhom)}",
+                                disabled,
+                                onclick: {
+                                    let stay = stay.clone();
+                                    move |_| act.call(("cong-ty", json!({ "hanh_dong": "bo-quy-chuan", "id": q.id }), stay.clone()))
+                                },
+                                {t("kho.remove")}
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(up) = up.filter(|u| !u.quy_chuan.is_empty()) {
+                section { "data-role": "kho-cap-1",
+                    h3 { class: "font-semibold", {t("kho.from_level_1")} }
+                    p { class: "mb-1 text-xs text-[var(--text-muted)]", {t("kho.level_2_wins")} }
+                    for q in up.quy_chuan {
+                        RuleCard { key: "{q.id}", note: format!("{}, {}", t("kho.by_level_1"), q.can_cu), rule: q }
+                    }
+                }
+            }
+            if this.cap_1.is_none() {
+                div { class: "flex flex-col gap-1",
+                    h3 { class: LABEL, {t("kho.level_2_list")} }
+                    ul {
+                        if under.is_empty() {
+                            li { class: "py-1.5 text-[var(--text-muted)]", {t("kho.not_yet")} }
+                        }
+                        for c in under {
+                            li { key: "{c.ten}", class: "flex items-center gap-2 border-t border-[var(--border-c)] py-1.5 first:border-t-0",
+                                span { class: "min-w-0 break-words", {c.ten.clone()} }
+                                span { class: NOTE, "{c.quy_chuan.len()} " {t("kho.rules")} }
+                                button { class: format!("ml-auto {SMALL}"), r#type: "button", "aria-label": "{t(\"kho.open\")} {c.ten}", onclick: move |_| show.call(Open::Entry(c.id())), {t("kho.open")} }
+                            }
+                        }
+                    }
+                }
+            }
+            div { class: "flex flex-col gap-1",
+                h3 { class: LABEL, {t("kho.c_merged")} }
+                Names {
+                    names: this.gop.clone(),
+                    none: t("kho.none_merged"),
+                    button: t("kho.split"),
+                    disabled,
+                    on_press: move |g: String| act.call(("cong-ty", json!({ "hanh_dong": "tach", "cong_ty": peer.peer(&g) }), back.clone())),
+                }
+            }
+            Field { id: "kho-gop", label: t("kho.merge_label"), value: merge, wrong, hint: t("kho.merge_hint"), list: COMPANIES, on_enter: save }
+            p { class: NOTE, {t("kho.merge_note")} }
+        }
+    }
+}
+
+#[component]
+fn RuleCard(rule: Rule, note: String, children: Element) -> Element {
+    rsx! {
+        article { class: "border-t border-[var(--border-c)] py-2.5",
+            h4 { class: "mb-0.5 text-xs font-semibold text-[var(--text-muted)]", {label_of(&GROUPS, &rule.nhom)} }
+            p { class: "whitespace-pre-wrap break-words", {rule.noi_dung} }
+            div { class: "mt-1.5 flex items-center justify-between gap-1.5",
+                span { class: "min-w-0 break-words text-xs text-[var(--text-muted)]", {note} }
+                {children}
+            }
+        }
+    }
+}
+
+#[component]
+fn RulePanel(
+    this: Company,
+    /// `None` adds one.
+    rule: Option<i64>,
+    refused: Option<String>,
+    disabled: bool,
+    act: Callback<Act>,
+    close: Callback<()>,
+) -> Element {
+    let old = (this.quy_chuan.iter().find(|q| Some(q.id) == rule)).cloned();
+    let start = old.unwrap_or_else(|| Rule {
+        nhom: "ten".into(),
+        ..Rule::default()
+    });
+    let group = use_signal(|| start.nhom);
+    let text = use_signal(|| start.noi_dung);
+    let reason = use_signal(|| start.can_cu);
+    let wrong: Signal<Wrong> = use_signal(|| None);
+    let save = {
+        let this = this.clone();
+        use_callback(move |()| {
+            let (nd, cc) = (
+                text.peek().trim().to_owned(),
+                reason.peek().trim().to_owned(),
+            );
+            if nd.is_empty() {
+                return say(wrong, "kho-nd", t("kho.need_rule"));
+            }
+            if cc.is_empty() {
+                return say(wrong, "kho-can", t("kho.need_reason"));
+            }
+            let mut v = json!({ "nhom": group.peek().clone(), "noi_dung": nd, "can_cu": cc });
+            match rule {
+                Some(id) => {
+                    v["hanh_dong"] = "sua-quy-chuan".into();
+                    v["id"] = id.into();
+                }
+                None => {
+                    v["hanh_dong"] = "them-quy-chuan".into();
+                    v["cong_ty"] = company(&this.ten, this.cap_1.as_deref());
+                }
+            }
+            act.call(("cong-ty", v, Some(Open::Entry(this.id()))));
+        })
+    };
+    rsx! {
+        Panel {
+            title: t(if rule.is_some() { "kho.rule_edit" } else { "kho.rule_add" }),
+            wide: true,
+            refused,
+            close,
+            foot: rsx! {
+                button { class: BTN, r#type: "button", onclick: move |_| close.call(()), {t("kho.back")} }
+                button { class: MAIN, r#type: "button", "data-role": "kho-luu", disabled, onclick: move |_| save.call(()), {t("kho.rule_save")} }
+            },
+            p { class: CARD,
+                {t("kho.rule_for")} " "
+                b { {this.ten.clone()} }
+                match &this.cap_1 {
+                    Some(c) => format!(" ({} {c}), {}", t("kho.level_2_of").to_lowercase(), t("kho.rule_for_2")),
+                    None => format!(" ({}), {}", t("kho.level_1").to_lowercase(), t("kho.rule_for_1")),
+                }
+            }
+            Choice { id: "kho-nhom", label: t("kho.group"), value: group, options: choices(&GROUPS) }
+            Field { id: "kho-nd", label: t("kho.rule_text"), value: text, wrong, hint: t("kho.rule_hint"), tall: true }
+            Field { id: "kho-can", label: t("kho.reason"), value: reason, wrong, hint: t("kho.reason_hint"), on_enter: save }
+        }
+    }
+}
+
+#[component]
+fn RelationNew(
+    kho: Kho,
+    refused: Option<String>,
+    disabled: bool,
+    act: Callback<Act>,
+    close: Callback<()>,
+) -> Element {
+    let order = use_signal(String::new);
+    let origin = use_signal(String::new);
+    let kind = use_signal(|| "lap_lai".to_owned());
+    let wrong: Signal<Wrong> = use_signal(|| None);
+    let save = use_callback(move |()| {
+        let (ma, goc) = (
+            order.peek().trim().to_owned(),
+            origin.peek().trim().to_owned(),
+        );
+        if ma.is_empty() {
+            return say(wrong, "kho-don", t("kho.need_order"));
+        }
+        if goc.is_empty() {
+            return say(wrong, "kho-goc", t("kho.need_origin"));
+        }
+        if goc == ma {
+            return say(wrong, "kho-goc", t("kho.same_order"));
+        }
+        if (kho.quan_he.iter()).any(|r| r.ma == ma && r.ma_goc == goc && r.ten_tam.is_empty()) {
+            return say(wrong, "kho-goc", t("kho.relation_exists"));
+        }
+        let v = json!({ "hanh_dong": "xac-nhan", "ma": ma, "ma_goc": goc, "loai": kind.peek().clone() });
+        act.call(("quan-he", v, None));
+    });
+    rsx! {
+        Panel {
+            title: t("kho.relation_add"),
+            refused,
+            close,
+            foot: rsx! { Foot { words: t("kho.relation_add"), disabled, close, save } },
+            Field { id: "kho-don", label: t("kho.new_order"), value: order, wrong, hint: t("kho.order_hint"), on_enter: save }
+            Field { id: "kho-goc", label: t("kho.c_origin"), value: origin, wrong, hint: t("kho.origin_hint"), on_enter: save }
+            Choice { id: "kho-kieu", label: t("kho.c_type"), value: kind, options: choices(&RELS) }
+            p { class: NOTE, {t("kho.relation_note")} }
+        }
+    }
+}
+
+#[component]
+fn RelationPanel(
+    this: Relation,
+    refused: Option<String>,
+    disabled: bool,
+    act: Callback<Act>,
+    close: Callback<()>,
+) -> Element {
+    let kind = use_signal(|| this.loai.clone());
+    let (tone, words) = state_of(&this);
+    let decide = {
+        let this = this.clone();
+        use_callback(move |what: &'static str| {
+            let v = json!({
+                "hanh_dong": what, "id_don": this.id_don, "ma_goc": this.ma_goc, "ten_tam": this.ten_tam,
+                "ten_tam_goc": this.ten_tam_goc, "loai": kind.peek().clone(),
+            });
+            act.call(("quan-he", v, None));
+        })
+    };
+    rsx! {
+        Panel {
+            title: format!(
+                "{} {} {}",
+                with_plate(&this.ma, &this.ten_tam),
+                t("kho.from_order"),
+                with_plate(&this.ma_goc, &this.ten_tam_goc),
+            ),
+            refused,
+            close,
+            foot: rsx! {
+                button { class: BTN, r#type: "button", disabled: disabled || this.trang_thai == "da_bac", onclick: move |_| decide.call("bac"), {t("kho.reject")} }
+                button { class: MAIN, r#type: "button", "data-role": "kho-luu", disabled: disabled || this.trang_thai == "da_xac_nhan", onclick: move |_| decide.call("xac-nhan"), {t("kho.confirm")} }
+            },
+            p {
+                span { class: format!("font-semibold {tone}"), {words} }
+                if let Some(who) = this.may.as_ref().filter(|m| !m.is_empty()) {
+                    span { class: NOTE, " " {t("kho.by")} " {who}" }
+                }
+            }
+            p { class: CARD, {t("kho.c_note")} ": " {this.chu_y.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| t("kho.by_hand").into())} }
+            Choice { id: "kho-kieu", label: t("kho.c_type"), value: kind, options: choices(&RELS) }
+            if this.tinh_trang_goc == "chua_thay" {
+                p { class: NOTE, {t("kho.origin_later")} }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::a11y::assert_controls_named;
+    use ahw_core::format::DateFormat;
+
+    const UTC: Display = Display {
+        offset_min: 0,
+        date: DateFormat::Dmy,
+    };
+
+    /// Invented data: two level 1 customers, one level 2, two standards.
+    fn kho() -> Kho {
+        let rule = |id: i64, text: &str| json!({ "id": id, "nhom": "uon", "noi_dung": text, "can_cu": "đơn 900112", "ngay": "2026-12-01", "may": "may-01" });
+        serde_json::from_value(json!({
+            "ban": 12,
+            "tu_la": [{ "cach_viet": "SUS304 No1", "so_tam": 41, "don_vi_du": ["900112"], "goi_y": [{ "ten": "SUS304 No.1", "ly_do": "Chỉ khác dấu hoặc khoảng trắng" }] }],
+            "vat_lieu": [{ "ten": "SUS304 No.1", "mac": "SUS304", "loai": "SUS", "do_day": "3 4", "bi_danh": ["SUS304 No,1"], "so_tam": 9 }],
+            "cong_ty": [
+                { "ten": "Khách A", "gop": ["Khách A (株)"], "so_don": 3, "quy_chuan": [rule(1, "V lớn hơn")] },
+                { "ten": "Cuối", "cap_1": "Khách A", "so_don": 1, "quy_chuan": [rule(2, "theo Job No")] },
+                { "ten": "Khách B", "so_don": 0, "quy_chuan": [] }],
+            "quan_he": [
+                { "id_don": 7, "ma": "900208", "ma_goc": "900112", "loai": "lap_lai", "trang_thai": "may_doc", "tinh_trang_goc": "co", "chu_y": "リピート900112" },
+                { "id_don": 8, "ma": "900163", "ma_goc": "880020", "loai": "tham_khao", "trang_thai": "may_doc", "tinh_trang_goc": "chua_thay" }],
+            "tam": [{ "ma": "900112", "ten": "T-1", "vat_lieu": "SUS304 No,1", "vat_lieu_chuan": "SUS304 No.1", "do_day": 9.0, "so_luong": 2, "khach": "Khách A", "khach_2": "Cuối", "canh_bao": ["độ dày lạ"] }],
+            "lich_su": [{ "ban": 12, "luc": "2026-12-22T09:14:00Z", "may": "may-01", "viec": "thêm công ty" }]
+        }))
+        .unwrap()
+    }
+
+    #[component]
+    fn Whole(kho: Option<Kho>, lost: Option<String>) -> Element {
+        rsx! { KhoScreen { title: "Kho tri thức", kho, lost, run: |_| {}, on_retry: |()| {}, disabled: false } }
+    }
+
+    #[component]
+    fn One(tab: Tab, what: Open, refused: Option<String>) -> Element {
+        let act = use_callback(|_: Act| {});
+        let show = use_callback(|_: Open| {});
+        let close = use_callback(|()| {});
+        rsx! { Side { kho: kho(), tab, what, refused, disabled: false, display: UTC, act, show, close } }
+    }
+
+    fn whole(kho: Option<Kho>, lost: Option<&str>) -> String {
+        let lost = lost.map(str::to_owned);
+        let mut dom = VirtualDom::new_with_props(Whole, WholeProps { kho, lost });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    fn side(tab: Tab, what: Open, refused: Option<&str>) -> String {
+        let refused = refused.map(str::to_owned);
+        let mut dom = VirtualDom::new_with_props(One, OneProps { tab, what, refused });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    fn names(tab: Tab, find: &str) -> Vec<String> {
+        (lines(&kho(), tab, find, &UTC).into_iter())
+            .filter_map(|l| l.open)
+            .collect()
+    }
+
+    #[test]
+    fn loading_empty_and_lost_are_three_screens() {
+        let h = whole(None, None);
+        assert!(
+            h.contains("aria-busy=\"true\"") && !h.contains("role=\"alert\""),
+            "{h}"
+        );
+        let h = whole(None, Some("https://may-chu.test"));
+        assert!(
+            h.contains(t("kho.lost")) && h.contains(t("plugintab.retry")),
+            "{h}"
+        );
+        assert!(!h.contains("<table"), "{h}");
+        let h = whole(Some(Kho::default()), None);
+        assert!(h.contains(t("kho.words_none_why")), "{h}");
+        for tab in TABS {
+            assert!(h.contains(tab.title()), "{h}");
+        }
+        assert_controls_named(&h);
+    }
+
+    #[test]
+    fn a_search_reads_the_standards_and_keeps_the_parent() {
+        assert_eq!(
+            names(Tab::Companies, ""),
+            ["Khách A", "Khách A › Cuối", "Khách B"]
+        );
+        assert_eq!(
+            names(Tab::Companies, "job no"),
+            ["Khách A", "Khách A › Cuối"]
+        );
+        assert_eq!(names(Tab::Companies, "khách b"), ["Khách B"]);
+        assert_eq!(names(Tab::Materials, "ＳＵＳ304 no,1"), ["SUS304 No.1"]);
+        assert!(names(Tab::Relations, "123").is_empty());
+    }
+
+    #[test]
+    fn only_relations_that_can_be_decided_are_counted() {
+        assert_eq!(Tab::Relations.count(&kho()), Some((1, true)));
+        let states: Vec<_> = kho().quan_he.iter().map(|r| state_of(r).1).collect();
+        assert_eq!(states, [t("kho.st_wait"), t("kho.st_missing")]);
+    }
+
+    #[test]
+    fn a_plate_shows_the_standard_name_and_the_text_of_the_csv() {
+        let l = &lines(&kho(), Tab::Plates, "", &UTC)[0];
+        let m = Cell::Material("SUS304 No.1".into(), Some("SUS304 No,1".into()));
+        assert_eq!(l.cells[2], m);
+        assert_eq!(l.cells[3], Cell::Text("9".into()));
+        assert_eq!(l.cells[5], Cell::Text("Khách A › Cuối".into()));
+        let h = &lines(&kho(), Tab::History, "", &UTC)[0];
+        assert_eq!(h.cells[1], Cell::Text("22/12/2026 09:14:00".into()));
+        assert_eq!(h.cells[3], Cell::Text("Thêm công ty".into()));
+    }
+
+    #[test]
+    fn a_level_2_customer_shows_its_own_standards_and_those_of_level_1() {
+        let h = side(Tab::Companies, Open::Entry("Khách A › Cuối".into()), None);
+        let (own, up) = (h.find("theo Job No").unwrap(), h.find("V lớn hơn").unwrap());
+        assert!(own < up && h.contains(t("kho.level_2_wins")), "{h}");
+        assert!(h.contains("01/12/2026"), "{h}");
+        let h = side(Tab::Companies, Open::Entry("Khách A".into()), None);
+        assert!(
+            !h.contains("theo Job No") && h.contains(t("kho.level_2_list")),
+            "{h}"
+        );
+        assert!(
+            h.contains("Khách A (株)") && h.contains(t("kho.split")),
+            "{h}"
+        );
+    }
+
+    #[test]
+    fn every_control_of_every_panel_is_named_and_a_refusal_is_said_in_it() {
+        let all = [
+            (Tab::Words, Open::Entry("SUS304 No1".into())),
+            (Tab::Materials, Open::New),
+            (Tab::Materials, Open::Entry("SUS304 No.1".into())),
+            (Tab::Companies, Open::New),
+            (Tab::Companies, Open::Entry("Khách A".into())),
+            (Tab::Companies, Open::Rule("Khách A".into(), None)),
+            (Tab::Companies, Open::Rule("Khách A".into(), Some(1))),
+            (Tab::Relations, Open::New),
+            (Tab::Relations, Open::Entry(kho().quan_he[0].id())),
+        ];
+        for (tab, what) in all {
+            let h = side(tab, what.clone(), Some("Kho từ chối."));
+            assert!(h.contains("data-role=\"kho-loi\""), "{what:?} {h}");
+            assert_controls_named(&h);
+        }
+        let h = side(Tab::Companies, Open::Rule("Khách A".into(), Some(1)), None);
+        assert!(
+            h.contains("V lớn hơn") && h.contains(t("kho.rule_edit")),
+            "{h}"
+        );
+        // Gone from the store meanwhile: no panel, no crash.
+        assert!(!side(Tab::Companies, Open::Entry("Khác".into()), None).contains("<aside"));
+    }
+
+    #[test]
+    fn close_names_are_shown_with_their_reason_and_none_is_picked() {
+        let word = || Open::Entry("SUS304 No1".into());
+        let h = side(Tab::Words, word(), None);
+        assert!(h.contains("Chỉ khác dấu hoặc khoảng trắng"), "{h}");
+        assert!(
+            h.contains("aria-pressed=\"false\"") && !h.contains("aria-pressed=\"true\""),
+            "{h}"
+        );
+        assert!(h.contains(t("kho.after_pick")), "{h}");
+        assert!(!h.contains(t("kho.close_none")), "{h}");
+    }
+
+    #[test]
+    fn the_lookup_asks_only_for_what_is_typed() {
+        let l = |m: &str, from: &str, to: &str| Look {
+            material: m.into(),
+            from: from.into(),
+            to: to.into(),
+            company: String::new(),
+        };
+        assert_eq!(l("", "", "").filter(), Some(json!({ "gioi_han": 200 })));
+        assert_eq!(
+            l(" SUS304 ", "1.5", "").filter(),
+            Some(
+                json!({ "gioi_han": 200, "vat_lieu": ["SUS304"], "do_day": { "tu": 1.5, "den": null } })
+            )
+        );
+        assert_eq!(l("", "1.", "").filter().unwrap()["do_day"]["tu"], 1.0);
+        assert_eq!(l("", "a", "").filter(), None);
+        assert_eq!(
+            (grade("SUS304 No1"), grade("ムキ縞板")),
+            ("SUS304".into(), "ムキ縞板".into())
+        );
+        assert_eq!(thicknesses("3 1.5"), Some(vec![1.5, 3.0]));
+        assert_eq!(thicknesses(""), Some(vec![]));
+        assert_eq!((thicknesses("1,5"), thicknesses("0")), (None, None));
+    }
+}
