@@ -540,12 +540,14 @@ pub fn OrdersScreen(
                                 item.order_id,
                                 item.order_code,
                             ));
-                            bh.0.write().push(crate::bell::Row::plugin_notify(
+                            let mut row = crate::bell::Row::plugin_notify(
                                 "teams",
                                 item.message,
                                 order,
                                 now_ms,
-                            ));
+                            );
+                            row.tagged = item.tagged;
+                            bh.0.write().push(row);
                         }
                     }
                     tokio::time::sleep(std::time::Duration::from_secs(45)).await;
@@ -677,6 +679,11 @@ pub fn OrdersScreen(
     });
     // An order saved in its own window (G16 item 16.4): the table asks again, keeping its view and filters.
     let mut refreshed = use_signal(|| 0u32);
+    let mut is_busy = use_signal(|| disabled || loading || editing);
+    let cur_busy = disabled || loading || editing;
+    if *is_busy.peek() != cur_busy {
+        is_busy.set(cur_busy);
+    }
     let mut shown_source = use_signal(|| orders.source.clone());
     if *shown_source.peek() != orders.source {
         shown_source.set(orders.source.clone());
@@ -684,14 +691,31 @@ pub fn OrdersScreen(
     use_hook(|| {
         let mut rx = crate::order_window::subscribe();
         spawn(async move {
-            // Only a save in this source refreshes this table; a lag may have missed one, so it refreshes too.
+            // Only a save/reload in this source refreshes this table; a lag may have missed one, so it refreshes too.
             loop {
                 match rx.recv().await {
-                    Ok(saved) if saved.source != *shown_source.peek() => {}
+                    Ok(saved)
+                        if !saved
+                            .source
+                            .trim()
+                            .eq_ignore_ascii_case(shown_source.peek().trim()) => {}
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        *refreshed.write() += 1;
+                        if !*is_busy.peek() {
+                            *refreshed.write() += 1;
+                        }
                     }
                     Err(_) => break,
+                }
+            }
+        });
+    });
+    // Periodic background refresh every 60s so external edits (Teams/SharePoint/AI) appear without restarting.
+    use_hook(|| {
+        spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                if !*is_busy.peek() {
+                    *refreshed.write() += 1;
                 }
             }
         });
@@ -1006,6 +1030,34 @@ pub fn OrdersScreen(
                             colors_open.set(false);
                         }
                     },
+                }
+                button {
+                    class: "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-c)] bg-[var(--surface)] text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)] disabled:opacity-50",
+                    r#type: "button",
+                    title: "Làm mới danh sách đơn",
+                    "aria-label": "Làm mới danh sách đơn",
+                    "data-role": "orders-refresh",
+                    disabled: disabled || loading,
+                    onclick: {
+                        let keep = orders.applied.clone();
+                        let src = orders.source.clone();
+                        move |_| {
+                            let tags = tags_now(&cur_tag.peek(), &src);
+                            go.call((None, Some(keep.clone()), tags));
+                        }
+                    },
+                    svg {
+                        class: if disabled || loading { "h-4 w-4 ahw-spin" } else { "h-4 w-4" },
+                        view_box: "0 0 24 24",
+                        fill: "none",
+                        stroke: "currentColor",
+                        stroke_width: "2",
+                        stroke_linecap: "round",
+                        stroke_linejoin: "round",
+                        "aria-hidden": "true",
+                        path { d: "M21 12a9 9 0 1 1-2.64-6.36L21 8" }
+                        path { d: "M21 3v5h-5" }
+                    }
                 }
             }
         }

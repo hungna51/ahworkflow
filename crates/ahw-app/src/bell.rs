@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use ahw_core::engine;
 use ahw_core::events::{self, Event, EventKind};
 use dioxus::prelude::*;
+use serde_json::{Value, json};
 
 use crate::state::close_on_escape;
 use crate::status::clock_in;
@@ -14,6 +15,8 @@ use crate::strings::t;
 
 /// Rows kept; a new row past this pushes the oldest out.
 pub const ROWS: usize = 100;
+/// Notifications older than 7 days are pruned when loading or saving.
+pub const MAX_AGE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
@@ -31,6 +34,8 @@ pub struct Row {
     pub title: Option<String>,
     /// Optional `(source, id, code)` link to open an order detail window on click.
     pub order: Option<(String, String, String)>,
+    /// Whether this notification is an `@tag` / mention notice.
+    pub tagged: bool,
 }
 
 /// Shared bell handle in Dioxus context so tabs can push notifications with order links.
@@ -67,6 +72,7 @@ impl Row {
             awaiting,
             title,
             order: None,
+            tagged: false,
         })
     }
 
@@ -82,6 +88,7 @@ impl Row {
         } else {
             format!("Thông báo · {plugin}")
         };
+        let tagged = message.contains("đã tag ");
         Self {
             workflow: None,
             block: String::new(),
@@ -92,6 +99,7 @@ impl Row {
             awaiting: false,
             title: Some(heading),
             order,
+            tagged,
         }
     }
 
@@ -111,6 +119,23 @@ impl Row {
             awaiting: false,
             title: None,
             order: None,
+            tagged: false,
+        }
+    }
+
+    /// Whether this row represents a `@tag` / mention notification.
+    pub fn is_tag(&self) -> bool {
+        self.tagged || self.reason.contains("đã tag ")
+    }
+
+    /// Heading shown in the bell list and corner toast.
+    pub fn heading(&self) -> String {
+        if let Some(h) = &self.title {
+            h.clone()
+        } else if let Some((_, wf)) = &self.workflow {
+            format!("{wf} · {}", self.block)
+        } else {
+            t("bell.plugin_error").to_owned()
         }
     }
 }
@@ -125,10 +150,106 @@ pub struct Bell {
     pub rows: VecDeque<Row>,
 }
 
+fn row_to_json(r: &Row) -> Value {
+    json!({
+        "workflow": r.workflow.as_ref().map(|(d, n)| json!([d.to_string_lossy(), n])),
+        "block": r.block,
+        "reason": r.reason,
+        "time_ms": r.time_ms,
+        "read": r.read,
+        "job": r.job,
+        "awaiting": r.awaiting,
+        "title": r.title,
+        "order": r.order.as_ref().map(|(s, id, c)| json!([s, id, c])),
+        "tagged": r.tagged,
+    })
+}
+
+fn row_from_json(v: &Value) -> Option<Row> {
+    let o = v.as_object()?;
+    let str_of = |k: &str| {
+        o.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let workflow = o.get("workflow").and_then(Value::as_array).and_then(|a| {
+        Some((
+            PathBuf::from(a.first()?.as_str()?),
+            a.get(1)?.as_str()?.to_owned(),
+        ))
+    });
+    let order = o.get("order").and_then(Value::as_array).and_then(|a| {
+        Some((
+            a.first()?.as_str()?.to_owned(),
+            a.get(1)?.as_str()?.to_owned(),
+            a.get(2)?.as_str()?.to_owned(),
+        ))
+    });
+    Some(Row {
+        workflow,
+        block: str_of("block"),
+        reason: str_of("reason"),
+        time_ms: o.get("time_ms").and_then(Value::as_u64).unwrap_or(0),
+        read: o.get("read").and_then(Value::as_bool).unwrap_or(false),
+        job: str_of("job"),
+        awaiting: o.get("awaiting").and_then(Value::as_bool).unwrap_or(false),
+        title: o.get("title").and_then(Value::as_str).map(str::to_owned),
+        order,
+        tagged: o.get("tagged").and_then(Value::as_bool).unwrap_or(false),
+    })
+}
+
 impl Bell {
     pub fn push(&mut self, row: Row) {
         self.rows.push_front(row);
         self.rows.truncate(ROWS);
+    }
+
+    /// Drops rows older than 7 days (`MAX_AGE_MS`) and keeps at most `ROWS`.
+    pub fn prune_old(&mut self, now_ms: u64) {
+        self.rows
+            .retain(|r| now_ms.saturating_sub(r.time_ms) <= MAX_AGE_MS);
+        self.rows.truncate(ROWS);
+    }
+
+    /// Loads saved notifications from `path`, discarding entries older than 7 days.
+    pub fn load_file(path: &Path, now_ms: u64) -> Self {
+        let Ok(raw) = std::fs::read_to_string(path) else {
+            return Self::default();
+        };
+        let Ok(v) = serde_json::from_str::<Value>(&raw) else {
+            return Self::default();
+        };
+        let rows = v
+            .get("rows")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(row_from_json)
+            .collect();
+        let mut bell = Self { rows };
+        bell.prune_old(now_ms);
+        bell
+    }
+
+    /// Saves notifications to `path` (pruning entries older than 7 days first) using atomic replace.
+    pub fn save_file(&self, path: &Path, now_ms: u64) {
+        let mut copy = self.clone();
+        copy.prune_old(now_ms);
+        let payload = json!({
+            "rows": copy.rows.iter().map(row_to_json).collect::<Vec<_>>()
+        });
+        let Ok(json) = serde_json::to_string(&payload) else {
+            return;
+        };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
     }
 
     /// One unread row for each job found waiting for approval in `workflows` (folder and name),
@@ -149,6 +270,7 @@ impl Bell {
                     awaiting: true,
                     title: None,
                     order: None,
+                    tagged: false,
                 };
                 found.push((p.since_ms, row));
             }
@@ -221,6 +343,111 @@ pub fn focus_for(focus: &mut Option<(PathBuf, String)>, dir: &Path) -> Option<St
 }
 
 // Lucian UX/UI Prompt #074 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#074
+/// Escapes XML special characters for Windows toast templates.
+pub fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+/// Shows a native Windows corner toast notification (non-blocking, best-effort).
+#[cfg(target_os = "windows")]
+pub fn show_os_toast(title: &str, body: &str) {
+    let title = xml_escape(title);
+    let body = xml_escape(body);
+    let script = format!(
+        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; \
+         [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null; \
+         $xml = New-Object Windows.Data.Xml.Dom.XmlDocument; \
+         $xml.LoadXml('<toast><visual><binding template=\"ToastText02\"><text id=\"1\">{title}</text><text id=\"2\">{body}</text></binding></visual></toast>'); \
+         $toast = [Windows.UI.Notifications.ToastNotification]::new($xml); \
+         [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('AHWorkflow').Show($toast)"
+    );
+    let _ = std::thread::spawn(move || {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                &script,
+            ])
+            .creation_flags(0x0800_0000)
+            .status();
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn show_os_toast(_title: &str, _body: &str) {}
+
+/// One popup card in the bottom-right corner toast stack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToastItem {
+    pub id: u64,
+    pub row: Row,
+}
+
+/// Bottom-right corner push notification stack.
+#[component]
+pub fn BellToasts(
+    items: Vec<ToastItem>,
+    on_open: EventHandler<ToastItem>,
+    on_dismiss: EventHandler<u64>,
+) -> Element {
+    if items.is_empty() {
+        return rsx! {};
+    }
+    rsx! {
+        div { class: "ahw-toasts", role: "status", "aria-live": "polite", "data-role": "bell-toasts",
+            for item in items {
+                {
+                    let dot_cls = if item.row.is_tag() {
+                        "ahw-toast-dot is-tag"
+                    } else if item.row.title.is_none() && !item.row.awaiting {
+                        "ahw-toast-dot is-err"
+                    } else {
+                        "ahw-toast-dot"
+                    };
+                    let id = item.id;
+                    let open_item = item.clone();
+                    let heading = item.row.heading();
+                    let is_tag = item.row.is_tag();
+                    let reason = item.row.reason.clone();
+                    rsx! {
+                        div { key: "{id}", class: "ahw-toast", "data-role": "bell-toast",
+                            span { class: dot_cls, "aria-hidden": "true" }
+                            button {
+                                class: "ahw-toast-body",
+                                r#type: "button",
+                                onclick: move |_| on_open.call(open_item.clone()),
+                                div { class: "ahw-toast-title",
+                                    span { class: "truncate", "{heading}" }
+                                    if is_tag {
+                                        span { class: "ahw-toast-tag", "Tag" }
+                                    }
+                                }
+                                div { class: "ahw-toast-msg", "{reason}" }
+                            }
+                            button {
+                                class: "ahw-toast-x",
+                                r#type: "button",
+                                title: "Đóng thông báo",
+                                "aria-label": "Đóng thông báo",
+                                onclick: move |_| on_dismiss.call(id),
+                                "×"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The bell button in the title bar, its unread count and the list it opens.
 #[component]
 pub fn BellMenu(
@@ -231,9 +458,15 @@ pub fn BellMenu(
     #[props(default)]
     expanded: bool,
 ) -> Element {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum BellFilter {
+        All,
+        Unread,
+        Tag,
+    }
     let zone = crate::display::use_display();
     let mut shown = use_signal(|| expanded);
-    let mut only_unread = use_signal(|| false);
+    let mut filter = use_signal(|| BellFilter::All);
     let mut prev_unread = use_signal(|| bell.unread());
     let mut ringing = use_signal(|| false);
     let mut popping = use_signal(|| false);
@@ -250,7 +483,11 @@ pub fn BellMenu(
         .rows
         .iter()
         .enumerate()
-        .filter(|(_, r)| !only_unread() || !r.read)
+        .filter(|(_, r)| match filter() {
+            BellFilter::All => true,
+            BellFilter::Unread => !r.read,
+            BellFilter::Tag => r.is_tag(),
+        })
         .collect();
     rsx! {
         div { class: "relative",
@@ -298,19 +535,28 @@ pub fn BellMenu(
                                 class: "u074-tab",
                                 r#type: "button",
                                 role: "tab",
-                                "aria-selected": "{!only_unread()}",
+                                "aria-selected": "{filter() == BellFilter::All}",
                                 "data-role": "bell-tab-all",
-                                onclick: move |_| only_unread.set(false),
+                                onclick: move |_| filter.set(BellFilter::All),
                                 {t("bell.tab_all")}
                             }
                             button {
                                 class: "u074-tab",
                                 r#type: "button",
                                 role: "tab",
-                                "aria-selected": "{only_unread()}",
+                                "aria-selected": "{filter() == BellFilter::Unread}",
                                 "data-role": "bell-tab-unread",
-                                onclick: move |_| only_unread.set(true),
+                                onclick: move |_| filter.set(BellFilter::Unread),
                                 {t("bell.tab_unread")}
+                            }
+                            button {
+                                class: "u074-tab",
+                                r#type: "button",
+                                role: "tab",
+                                "aria-selected": "{filter() == BellFilter::Tag}",
+                                "data-role": "bell-tab-tag",
+                                onclick: move |_| filter.set(BellFilter::Tag),
+                                "Tag"
                             }
                         }
                         button {
@@ -799,5 +1045,99 @@ mod g3_tests {
         assert_eq!(row.block, "c1");
         assert_eq!(row.job, "j1");
         assert_eq!(row.reason, "Đơn AB-7: tin nhắn mới");
+    }
+
+    #[test]
+    fn bell_persists_and_prunes_after_seven_days() {
+        let dir = std::env::temp_dir().join(format!("ahw-bell-test-{}", std::process::id()));
+        let path = dir.join("notifications.json");
+        let _ = std::fs::remove_dir_all(&dir);
+        let now = 10 * 24 * 60 * 60 * 1000u64;
+        let day = 24 * 60 * 60 * 1000u64;
+        let mut bell = Bell::default();
+        bell.push(Row::plugin_notify(
+            "teams",
+            "Đơn cũ 8 ngày".into(),
+            None,
+            now - 8 * day,
+        ));
+        let mut kept = Row::plugin_notify(
+            "teams",
+            "Đơn 6 ngày".into(),
+            Some(("nguon".into(), "42".into(), "132379".into())),
+            now - 6 * day,
+        );
+        kept.read = true;
+        bell.push(kept);
+        bell.push(Row::plugin_notify("teams", "Đơn mới".into(), None, now));
+        bell.save_file(&path, now);
+
+        let loaded = Bell::load_file(&path, now);
+        assert_eq!(loaded.rows.len(), 2);
+        assert_eq!(loaded.rows[0].reason, "Đơn mới");
+        assert!(!loaded.rows[0].read);
+        assert_eq!(loaded.rows[1].reason, "Đơn 6 ngày");
+        assert!(loaded.rows[1].read);
+        assert_eq!(
+            loaded.rows[1].order,
+            Some(("nguon".into(), "42".into(), "132379".into()))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bell_tag_tab_renders_and_detects_tag_rows() {
+        let mut tagged = Row::plugin_notify("teams", "Đơn 132379: tin mới".into(), None, 100);
+        tagged.tagged = true;
+        let tagged_text = Row::plugin_notify(
+            "teams",
+            "岡田 đã tag Minh trong tin nhắn mới".into(),
+            None,
+            200,
+        );
+        let plain = Row::plugin_notify("teams", "Đơn 132380: tin mới".into(), None, 300);
+        assert!(tagged.is_tag());
+        assert!(tagged_text.is_tag());
+        assert!(!plain.is_tag());
+
+        let mut bell = Bell::default();
+        bell.push(plain);
+        bell.push(tagged_text);
+        let h = dioxus_ssr::render_element(rsx! { BellMenu { bell, expanded: true } });
+        assert!(
+            h.contains("data-role=\"bell-tab-tag\"") && h.contains(">Tag<"),
+            "{h}"
+        );
+    }
+
+    #[test]
+    fn bell_toasts_render_tag_badge_and_escape_xml() {
+        assert_eq!(xml_escape("<a & 'b'>"), "&lt;a &amp; &apos;b&apos;&gt;");
+        #[component]
+        fn Host() -> Element {
+            let row = Row::plugin_notify(
+                "teams",
+                "岡田 đã tag Minh trong đơn 132379".into(),
+                None,
+                500,
+            );
+            let items = vec![ToastItem { id: 1, row }];
+            rsx! {
+                BellToasts {
+                    items,
+                    on_open: |_| {},
+                    on_dismiss: |_| {},
+                }
+            }
+        }
+        let mut dom = VirtualDom::new(Host);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert!(
+            h.contains("data-role=\"bell-toasts\"")
+                && h.contains("ahw-toast-tag")
+                && h.contains("đã tag Minh"),
+            "{h}"
+        );
     }
 }
