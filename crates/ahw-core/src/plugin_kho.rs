@@ -80,8 +80,14 @@ pub struct Rule {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct Company {
+    /// The name the orders and the plugin's commands use.
     pub ten: String,
     pub cap_1: Option<String>,
+    /// The two names to show (G18e). Both empty: the store is older than them.
+    pub nhat: Option<String>,
+    pub am: Option<String>,
+    /// A reading the store suggests for a katakana name without one.
+    pub am_goi_y: Option<String>,
     /// Other names merged into this one.
     pub gop: Vec<String>,
     pub so_don: i64,
@@ -97,6 +103,27 @@ impl Company {
         }
     }
 
+    /// The name in bold: the Japanese one, else the reading.
+    pub fn shown(&self) -> &str {
+        (self.nhat.as_deref())
+            .or(self.am.as_deref())
+            .unwrap_or(&self.ten)
+    }
+
+    /// Every name a person may type for it.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        let two = [self.nhat.as_deref(), self.am.as_deref()];
+        ([self.ten.as_str()].into_iter())
+            .chain(two.into_iter().flatten())
+            .chain(self.gop.iter().map(String::as_str))
+    }
+
+    /// `typed` is one of its names, whatever the legal form and marks around it.
+    pub fn is_called(&self, typed: &str) -> bool {
+        let w = short(typed);
+        !w.is_empty() && self.names().any(|n| short(n) == w)
+    }
+
     /// `ten`, at the level of this company, the way the plugin's command takes it.
     pub fn peer(&self, ten: &str) -> Value {
         company(ten, self.cap_1.as_deref())
@@ -108,6 +135,39 @@ pub fn company(ten: &str, cap_1: Option<&str>) -> Value {
         Some(c) => json!({ "ten": ten, "cap_1": c }),
         None => json!({ "ten": ten }),
     }
+}
+
+/// The company list of the price database, and how the last read went (G18e). Times are seconds
+/// since 1970.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct CompanySource {
+    pub luc: i64,
+    pub luc_duoc: Option<i64>,
+    pub loi: Option<String>,
+    /// Companies the database lost, when so many that a person must agree.
+    pub mat: Option<i64>,
+    /// Companies it had at the last good read.
+    pub so: i64,
+    /// Companies that may be one the store has, the ones put off last.
+    pub hoi: Vec<Ask>,
+}
+
+/// Is this company of the database one of `giong`?
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Ask {
+    /// Its key in the database.
+    pub am: String,
+    pub nhat: Option<String>,
+    pub giong: Vec<Like>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Like {
+    pub ten: String,
+    pub cap_1: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -189,6 +249,8 @@ pub struct Kho {
     pub lich_su: Vec<Change>,
     /// `None`: the store server has no sheet set.
     pub bang: Option<Sheet>,
+    /// `None`: the store server has no price database set.
+    pub nguon_ct: Option<CompanySource>,
     /// `None` until the lookup is asked for.
     pub tam: Option<Vec<Plate>>,
     pub cat_bot: Option<bool>,
@@ -223,26 +285,40 @@ impl Kho {
     /// Another customer of the same level (and, for level 2, under the same level 1).
     pub fn peer(&self, c: &Company, ten: &str) -> Option<&Company> {
         let w = fold(ten);
-        (self.cong_ty.iter()).find(|x| x.cap_1 == c.cap_1 && fold(&x.ten) == w)
+        let mut same = self.cong_ty.iter().filter(|x| x.cap_1 == c.cap_1);
+        let exact = same.clone().find(|x| fold(&x.ten) == w);
+        exact.or_else(|| same.find(|x| x.is_called(ten)))
     }
 }
 
-/// Text as compared: full-width letters as plain ones, one case, single spaces.
-/// shortcut: half-width kana stays as it is; use a Unicode NFKC crate if names need it.
+/// Text as compared: full-width and half-width forms as plain ones, one case, single spaces.
 pub fn fold(s: &str) -> String {
-    let plain: String = s
-        .chars()
-        .map(|c| match c {
-            '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
-            '\u{3000}' => ' ',
-            c => c,
-        })
-        .collect();
-    plain
+    icu_normalizer::ComposingNormalizerBorrowed::new_nfkc()
+        .normalize(s)
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
+}
+
+/// A company name without its legal form, polite words, spaces and marks: the rule of the CSV tab of
+/// OHTA Tool, which the store uses too.
+pub fn short(name: &str) -> String {
+    let name = fold(name);
+    let mut s = name.strip_suffix('様').unwrap_or(&name).to_owned();
+    for drop in [
+        "株式会社",
+        "有限会社",
+        "合同会社",
+        "(株)",
+        "(有)",
+        "(同)",
+        "御中",
+    ] {
+        s = s.replace(drop, "");
+    }
+    s.retain(|c| !c.is_whitespace() && !"・,.-_'’".contains(c));
+    s
 }
 
 /// The knowledge store tab of a plugin: its command ends with `tab kho-tri-thuc`.
@@ -250,9 +326,10 @@ pub fn is_kho_command(command: &[String]) -> bool {
     matches!(command, [.., tab, kho] if tab == "tab" && kho == "kho-tri-thuc")
 }
 
-/// Whether `stdin` makes the store read the sheet: it may wait 30 s for Google.
+/// Whether `stdin` makes the store read the sheet or the price database: it may wait 30 s for them.
 pub fn reads_sheet(stdin: &Value) -> bool {
-    stdin["lenh"]["args"]["hanh_dong"] == "cap-nhat-bang"
+    let what = &stdin["lenh"]["args"]["hanh_dong"];
+    what == "cap-nhat-bang" || what == "cap-nhat-nguon"
 }
 
 /// Stdin that makes one change. `look` keeps the lookup on the screen.

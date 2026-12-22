@@ -159,7 +159,7 @@ fn rel_label(r: Rel) -> &'static str {
     }
 }
 
-fn chevron(open: bool) -> Element {
+pub(crate) fn chevron(open: bool) -> Element {
     rsx! {
         svg {
             class: format!("h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform motion-reduce:transition-none {}", if open { "rotate-90" } else { "" }),
