@@ -87,6 +87,8 @@ fn exec(run: &Runner, dir: &Path, command: &[String]) -> State {
 
 /// Longest `tab sua-nhieu` may run (it writes up to 500 orders).
 const EDIT_MANY_TIMEOUT: Duration = Duration::from_secs(300);
+/// The store waits up to 30 s for the sheet, then answers with all its lists.
+const SHEET_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// What a click runs: a button, a row of a table, or what a form does (G13).
 #[derive(Debug, Clone, PartialEq)]
@@ -365,7 +367,8 @@ impl Panel {
             Target::Query(stdin) => {
                 self.page_failed = false;
                 self.sent = Some(stdin.clone());
-                (self.now.clone(), stdin.clone(), None)
+                let limit = ahw_core::plugin_kho::reads_sheet(stdin).then_some(SHEET_TIMEOUT);
+                (self.now.clone(), stdin.clone(), limit)
             }
             Target::Page => {
                 self.page_failed = false;

@@ -5,7 +5,7 @@
 
 use ahw_core::format::{Display, fmt_date, fmt_datetime};
 use ahw_core::plugin_kho::{
-    Company, Kho, Material, Relation, Rule, Word, change_stdin, company, fold,
+    Company, Kho, Material, Relation, Rule, Sheet, Word, change_stdin, company, fold,
 };
 use dioxus::prelude::*;
 use serde_json::{Value, json};
@@ -17,6 +17,8 @@ use crate::strings::t;
 const BOX: &str = "h-8 w-full min-w-0 rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-2.5 placeholder:text-[var(--text-muted)] aria-[invalid=true]:border-[var(--err)]";
 const AREA: &str = "min-h-36 w-full min-w-0 resize-y rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-2.5 py-1.5 placeholder:text-[var(--text-muted)] aria-[invalid=true]:border-[var(--err)]";
 const BTN: &str = "h-8 shrink-0 whitespace-nowrap rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-3 font-semibold hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50";
+/// A box that only shows its text.
+const SHOWN: &str = "h-8 w-full min-w-0 rounded-lg border border-[var(--border-c)] bg-[var(--bg)] px-2.5 text-[var(--text-muted)]";
 const MAIN: &str = "h-8 shrink-0 whitespace-nowrap rounded-lg border border-[var(--accent-c)] bg-[var(--accent-c)] px-3 font-semibold text-[var(--accent-fg)] hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50";
 const SMALL: &str = "h-7 shrink-0 whitespace-nowrap rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-2 text-xs font-semibold hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50";
 const NOTE: &str = "text-xs text-[var(--text-muted)]";
@@ -268,6 +270,8 @@ enum Cell {
     Tags(Vec<String>),
     /// Opens the entry; `true` for a level 2 customer, which is indented.
     Name(String, bool),
+    /// A material the sheet no longer has.
+    Gone(String),
     State(&'static str, String),
     /// The standard name, and the text of the CSV when it is another one.
     Material(String, Option<String>),
@@ -307,7 +311,11 @@ fn lines(k: &Kho, tab: Tab, find: &str, display: &Display) -> Vec<Line> {
             .map(|m| Line {
                 open: Some(m.ten.clone()),
                 cells: vec![
-                    Cell::Name(m.ten.clone(), false),
+                    if m.left_sheet() {
+                        Cell::Gone(m.ten.clone())
+                    } else {
+                        Cell::Name(m.ten.clone(), false)
+                    },
                     text(m.mac.as_deref().unwrap_or_default()),
                     text(m.loai.as_deref().unwrap_or_default()),
                     match m.do_day.as_deref().unwrap_or_default() {
@@ -722,6 +730,15 @@ pub fn KhoScreen(
                         role: "tabpanel",
                         "aria-labelledby": at.id(),
                         p { class: NOTE, {at.about()} }
+                        if let Some(k) = kho.as_ref().filter(|_| at == Tab::Materials) {
+                            SheetLine {
+                                sheet: k.bang.clone(),
+                                count: k.vat_lieu.iter().filter(|m| m.from_sheet()).count(),
+                                disabled,
+                                display,
+                                act,
+                            }
+                        }
                         div { class: "flex flex-wrap items-end gap-2",
                             if let Some(hint) = at.search() {
                                 input {
@@ -802,13 +819,15 @@ pub fn KhoScreen(
                     role: "status",
                     "data-role": "kho-bao",
                     span { class: "line-clamp-2 min-w-0 break-words", {what} }
-                    button {
-                        class: "shrink-0 whitespace-nowrap rounded-md border border-current px-2.5 py-0.5 font-semibold disabled:opacity-50",
-                        r#type: "button",
-                        "data-role": "kho-hoan-tac",
-                        disabled,
-                        onclick: move |_| act.call(("tu-vung", json!({ "hanh_dong": "hoan-tac", "ban": ban }), open.peek().clone())),
-                        {t("kho.undo")}
+                    if ban > 0 {
+                        button {
+                            class: "shrink-0 whitespace-nowrap rounded-md border border-current px-2.5 py-0.5 font-semibold disabled:opacity-50",
+                            r#type: "button",
+                            "data-role": "kho-hoan-tac",
+                            disabled,
+                            onclick: move |_| act.call(("tu-vung", json!({ "hanh_dong": "hoan-tac", "ban": ban }), open.peek().clone())),
+                            {t("kho.undo")}
+                        }
                     }
                 }
             }
@@ -956,6 +975,10 @@ fn Row(
                         },
                         Cell::Name(s, child) => rsx! {
                             button { class: if child { "ml-5 py-0.5 text-left font-semibold hover:underline" } else { "py-0.5 text-left font-semibold hover:underline" }, r#type: "button", {s} }
+                        },
+                        Cell::Gone(s) => rsx! {
+                            button { class: "py-0.5 text-left font-semibold hover:underline", r#type: "button", {s} }
+                            span { class: "ml-2 inline-block whitespace-nowrap rounded-md border border-[var(--warn)] px-2 text-xs text-[var(--warn)]", {t("kho.sheet_gone")} }
                         },
                         Cell::Material(s, raw) => rsx! {
                             {s}
@@ -1112,7 +1135,7 @@ fn Field(
                 }
             } else {
                 input {
-                    class: BOX,
+                    class: if fixed { SHOWN } else { BOX },
     "data-o": "true",
                     id,
                     r#type: "text",
@@ -1221,11 +1244,77 @@ impl Draft {
     }
 }
 
+/// Where the materials come from, how the last read went, and the button that reads it now.
 #[component]
-fn MaterialFields(draft: Draft, wrong: Signal<Wrong>, fixed: bool, save: Callback<()>) -> Element {
+fn SheetLine(
+    sheet: Option<Sheet>,
+    count: usize,
+    disabled: bool,
+    display: Display,
+    act: Callback<Act>,
+) -> Element {
+    let Some(s) = sheet else {
+        return rsx! { p { class: NOTE, "data-role": "kho-bang", {t("kho.sheet_none")} } };
+    };
+    let at = |secs: i64| fmt_datetime(u64::try_from(secs).unwrap_or(0) * 1000, &display);
+    let words = match (&s.loi, s.luc_duoc) {
+        (Some(why), good) => {
+            let using = match good {
+                Some(g) => format!("{} {}.", t("kho.sheet_using"), at(g)),
+                None => t("kho.sheet_never").to_owned(),
+            };
+            format!("{} {} ({why}). {using}", t("kho.sheet_failed"), at(s.luc))
+        }
+        (None, Some(g)) => format!(
+            "{} · {count} {} · {} {}",
+            t("kho.sheet_source"),
+            t("kho.sheet_materials"),
+            t("kho.sheet_read"),
+            at(g)
+        ),
+        (None, None) => format!("{} · {}", t("kho.sheet_source"), t("kho.sheet_never")),
+    };
+    let update = move |agreed: i64| {
+        act.call((
+            "tu-vung",
+            json!({ "hanh_dong": "cap-nhat-bang", "xac_nhan": agreed }),
+            None,
+        ));
+    };
+    let link = s.link.clone();
+    rsx! {
+        div {
+            class: "flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-3 py-2",
+            "data-role": "kho-bang",
+            div { class: "min-w-0 flex-[1_1_260px]",
+                p { class: if s.loi.is_some() { "break-words text-[var(--err)]" } else { "break-words" }, {words} }
+                if !s.bo_qua.is_empty() {
+                    p { class: NOTE, {t("kho.sheet_skipped")} " " {s.bo_qua.join(", ")} }
+                }
+            }
+            button { class: SMALL, r#type: "button", "data-role": "kho-mo-bang", onclick: move |_| crate::plugin_form::open_link(&link), {t("kho.sheet_open")} }
+            button { class: SMALL, r#type: "button", "data-role": "kho-cap-nhat", disabled, onclick: move |_| update(0), {t("kho.sheet_update")} }
+            if let Some(lost) = s.mat {
+                button { class: SMALL, r#type: "button", "data-role": "kho-van-lay", disabled, onclick: move |_| update(lost), {t("kho.sheet_agree")} " {lost} " {t("kho.sheet_materials")} }
+            }
+        }
+    }
+}
+
+#[component]
+fn MaterialFields(
+    draft: Draft,
+    wrong: Signal<Wrong>,
+    fixed: bool,
+    /// The sheet owns the kind and the thicknesses.
+    #[props(default)]
+    sheet: bool,
+    save: Callback<()>,
+) -> Element {
     let mut kinds = choices(&KINDS);
     // A kind from the catalog that this list does not know stays as it is.
     let own = use_hook(|| draft.kind.peek().clone());
+    let shown = use_signal(|| label_of(&KINDS, &draft.kind.peek()));
     if !KINDS.iter().any(|(v, _)| *v == own) {
         let words = if own.is_empty() {
             t("kho.not_yet").to_owned()
@@ -1237,8 +1326,15 @@ fn MaterialFields(draft: Draft, wrong: Signal<Wrong>, fixed: bool, save: Callbac
     rsx! {
         Field { id: "kho-ten", label: t("kho.c_name"), value: draft.name, wrong, fixed, on_enter: save }
         Field { id: "kho-mac", label: t("kho.c_grade"), value: draft.grade, wrong, hint: t("kho.grade_hint"), on_enter: save }
-        Choice { id: "kho-loai", label: t("kho.c_kind"), value: draft.kind, options: kinds }
-        Field { id: "kho-day", label: t("kho.thick"), value: draft.thick, wrong, hint: "1.5 2 3", decimal: true, on_enter: save }
+        if sheet {
+            Field { id: "kho-loai", label: t("kho.c_kind"), value: shown, wrong, fixed: true, on_enter: save }
+        } else {
+            Choice { id: "kho-loai", label: t("kho.c_kind"), value: draft.kind, options: kinds }
+        }
+        Field { id: "kho-day", label: t("kho.thick"), value: draft.thick, wrong, hint: "1.5 2 3", decimal: true, fixed: sheet, on_enter: save }
+        if sheet {
+            p { class: NOTE, {t("kho.sheet_edit")} }
+        }
     }
 }
 
@@ -1406,7 +1502,7 @@ fn MaterialPanel(
             refused,
             close,
             foot: rsx! { Foot { words, disabled, close, save } },
-            MaterialFields { draft, wrong, fixed: !new, save }
+            MaterialFields { draft, wrong, fixed: !new, sheet: this.from_sheet(), save }
             if !new {
                 div { class: "flex min-w-0 flex-col gap-1",
                     h3 { class: LABEL, {t("kho.c_alias")} }
@@ -1898,6 +1994,87 @@ mod tests {
         (lines(&kho(), tab, find, &UTC).into_iter())
             .filter_map(|l| l.open)
             .collect()
+    }
+
+    #[component]
+    fn Line(sheet: Option<Sheet>) -> Element {
+        let act = use_callback(|_: Act| {});
+        rsx! { SheetLine { sheet, count: 27, disabled: false, display: UTC, act } }
+    }
+
+    fn line(sheet: Value) -> String {
+        let sheet = serde_json::from_value(sheet).unwrap();
+        let mut dom = VirtualDom::new_with_props(Line, LineProps { sheet });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    /// KT-D15: the line above the materials says where they come from and how the last read went.
+    #[test]
+    fn the_sheet_line_tells_its_state() {
+        let link = "https://docs.google.com/spreadsheets/d/x/edit";
+        // 2026-12-22 and 2026-12-23, 08:00 UTC.
+        let (d22, d23) = (1_797_926_400, 1_798_012_800);
+        let h = line(Value::Null);
+        assert!(
+            h.contains("Chưa đặt bảng nguồn") && !h.contains("button"),
+            "{h}"
+        );
+        let h = line(json!({ "link": link, "luc": 0 }));
+        assert!(h.contains("Chưa lấy được lần nào."), "{h}");
+        let h = line(json!({ "link": link, "luc": d23, "luc_duoc": d23, "bo_qua": ["SS41"] }));
+        let words = "Nguồn: bảng FNAME DATA · 27 vật liệu · lấy lúc 23/12/2026 08:00:00";
+        assert!(h.contains(words) && h.contains("SS41"), "{h}");
+        assert!(
+            h.contains("kho-mo-bang") && h.contains("kho-cap-nhat"),
+            "{h}"
+        );
+        assert!(!h.contains("kho-van-lay"), "{h}");
+        assert_controls_named(&h);
+        let h = line(json!({ "link": link, "luc": d23, "luc_duoc": d22, "loi": "không có mạng" }));
+        let words = "Không lấy được bảng lúc 23/12/2026 08:00:00 (không có mạng). Đang dùng bản 22/12/2026 08:00:00.";
+        assert!(h.contains(words), "{h}");
+        let h = line(
+            json!({ "link": link, "luc": d23, "loi": "bảng thiếu 14 trong 27 vật liệu", "mat": 14 }),
+        );
+        assert!(
+            h.contains("kho-van-lay") && h.contains("đánh dấu mất 14 vật liệu"),
+            "{h}"
+        );
+    }
+
+    fn fields(sheet: bool) -> String {
+        #[component]
+        fn Fields(sheet: bool) -> Element {
+            let draft = use_draft(kho().vat_lieu.remove(0));
+            let wrong: Signal<Wrong> = use_signal(|| None);
+            let save = use_callback(|()| {});
+            rsx! { MaterialFields { draft, wrong, fixed: true, sheet, save } }
+        }
+        let mut dom = VirtualDom::new_with_props(Fields, FieldsProps { sheet });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    /// KT-D15: the kind and thicknesses of a material from the sheet are only shown.
+    #[test]
+    fn the_sheet_owns_kind_and_thicknesses() {
+        let h = fields(true);
+        assert!(!h.contains("<select") && h.contains("Inox (SUS)"), "{h}");
+        assert_eq!(h.matches("readonly").count(), 3, "{h}");
+        assert!(h.contains("sửa ở bảng FNAME DATA"), "{h}");
+        let h = fields(false);
+        assert!(h.contains("<select") && !h.contains("FNAME DATA"), "{h}");
+        assert_eq!(h.matches("readonly").count(), 1, "{h}");
+    }
+
+    #[test]
+    fn a_material_gone_from_the_sheet_is_marked() {
+        let mut k = kho();
+        let cell = |k: &Kho| lines(k, Tab::Materials, "", &UTC).remove(0).cells.remove(0);
+        assert_eq!(cell(&k), Cell::Name("SUS304 No.1".into(), false));
+        k.vat_lieu[0].nguon = "bang_cu".into();
+        assert_eq!(cell(&k), Cell::Gone("SUS304 No.1".into()));
     }
 
     #[test]

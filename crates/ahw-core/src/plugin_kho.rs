@@ -33,8 +33,35 @@ pub struct Material {
     pub loai: Option<String>,
     /// Thicknesses in mm, with a space between.
     pub do_day: Option<String>,
+    /// `bang`: follows the sheet; `bang_cu`: the sheet no longer has it.
+    pub nguon: String,
     pub bi_danh: Vec<String>,
     pub so_tam: i64,
+}
+
+impl Material {
+    /// The sheet owns its kind and thicknesses.
+    pub fn from_sheet(&self) -> bool {
+        self.nguon == "bang"
+    }
+
+    pub fn left_sheet(&self) -> bool {
+        self.nguon == "bang_cu"
+    }
+}
+
+/// The sheet the materials follow, and how the last read went (G18d). Times are seconds since 1970.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Sheet {
+    pub link: String,
+    pub luc: i64,
+    pub luc_duoc: Option<i64>,
+    pub loi: Option<String>,
+    /// Materials the sheet lost, when so many that a person must agree.
+    pub mat: Option<i64>,
+    /// Names left out: they are another spelling of a material here.
+    pub bo_qua: Vec<String>,
 }
 
 /// A rule of one customer.
@@ -143,7 +170,7 @@ pub struct Plate {
     pub canh_bao: Vec<String>,
 }
 
-/// The change just made: `ban` is what an undo names.
+/// The change just made: `ban` is what an undo names, 0 when it cannot be undone.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct Done {
@@ -160,6 +187,8 @@ pub struct Kho {
     pub cong_ty: Vec<Company>,
     pub quan_he: Vec<Relation>,
     pub lich_su: Vec<Change>,
+    /// `None`: the store server has no sheet set.
+    pub bang: Option<Sheet>,
     /// `None` until the lookup is asked for.
     pub tam: Option<Vec<Plate>>,
     pub cat_bot: Option<bool>,
@@ -219,6 +248,11 @@ pub fn fold(s: &str) -> String {
 /// The knowledge store tab of a plugin: its command ends with `tab kho-tri-thuc`.
 pub fn is_kho_command(command: &[String]) -> bool {
     matches!(command, [.., tab, kho] if tab == "tab" && kho == "kho-tri-thuc")
+}
+
+/// Whether `stdin` makes the store read the sheet: it may wait 30 s for Google.
+pub fn reads_sheet(stdin: &Value) -> bool {
+    stdin["lenh"]["args"]["hanh_dong"] == "cap-nhat-bang"
 }
 
 /// Stdin that makes one change. `look` keeps the lookup on the screen.
