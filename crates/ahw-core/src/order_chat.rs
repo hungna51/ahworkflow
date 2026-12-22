@@ -150,10 +150,12 @@ pub fn parse_chat(v: &Value) -> Result<Chat, String> {
                 .collect(),
         })
         .collect();
-    // Legacy `chat-doc` responses omit `kenh` and list JP before VN.
+    // Legacy `chat-doc` responses omit `kenh`: two threads list JP before VN; a single thread is VN.
     if threads.len() == 2 && threads.iter().all(|t| channel_code(&t.channel).is_none()) {
         threads[0].channel = "JP".to_owned();
         threads[1].channel = "VN".to_owned();
+    } else if threads.len() == 1 && channel_code(&threads[0].channel).is_none() {
+        threads[0].channel = "VN".to_owned();
     }
     threads.sort_by_key(|t| match channel_code(&t.channel) {
         Some("VN") => 0,

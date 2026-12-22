@@ -465,8 +465,7 @@ pub fn ChatView(p: ChatProps) -> Element {
         ),
         _ => (&[][..], &[][..]),
     };
-    let show_tabs =
-        threads.len() >= 2 || (threads.len() == 1 && channel_code(&threads[0].channel).is_some());
+    let show_tabs = !threads.is_empty();
     let active_channel_title = threads
         .get(p.active)
         .and_then(|th| channel_title(&th.channel));
