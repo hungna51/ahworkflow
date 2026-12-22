@@ -58,6 +58,7 @@ pub enum Ca {
     PickerAt(usize),
     React(String, String),
     CopyLink(String),
+    OpenImage(String),
 }
 
 /// What the column draws.
@@ -188,8 +189,23 @@ fn bubble(m: &Msg, p: &ChatProps, names: &[String]) -> Element {
                 }
             }
             for (i, path) in m.images.iter().enumerate() {
-                if let Some(src) = p.pics.get(&path.to_string_lossy().into_owned()) {
-                    img { key: "{i}", class: "max-h-48 max-w-full rounded-md object-contain", src: "{src}", alt: t("chat.image"), "data-role": "chat-image" }
+                {
+                    let path_str = path.to_string_lossy().into_owned();
+                    if let Some(src) = p.pics.get(&path_str) {
+                        rsx! {
+                            button {
+                                key: "{i}",
+                                class: "group/img relative block max-w-full cursor-pointer overflow-hidden rounded-md text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-c)]",
+                                r#type: "button",
+                                title: "Xem ảnh phóng to",
+                                "aria-label": "Xem ảnh phóng to",
+                                onclick: { let ps = path_str.clone(); move |_| on.call(Ca::OpenImage(ps.clone())) },
+                                img { class: "max-h-48 max-w-full rounded-md object-contain transition group-hover/img:brightness-110", src: "{src}", alt: t("chat.image"), "data-role": "chat-image" }
+                            }
+                        }
+                    } else {
+                        rsx! {}
+                    }
                 }
             }
             for (i, f) in m.files.iter().enumerate() {
@@ -465,10 +481,13 @@ pub fn ChatView(p: ChatProps) -> Element {
         ),
         _ => (&[][..], &[][..]),
     };
-    let show_tabs = !threads.is_empty();
-    let active_channel_title = threads
-        .get(p.active)
-        .and_then(|th| channel_title(&th.channel));
+    let active_thread = threads.get(p.active);
+    let active_empty_hint = active_thread.and_then(|th| {
+        th.id.is_empty().then(|| {
+            let code = channel_code(&th.channel).unwrap_or("VN");
+            format!("Chưa có cuộc hội thoại {code}. Gửi tin nhắn đầu tiên để tạo mới.")
+        })
+    });
     let names: Vec<String> = p.members.iter().map(|m| m.name.clone()).collect();
     let rows = if p.dismissed {
         Vec::new()
@@ -489,50 +508,47 @@ pub fn ChatView(p: ChatProps) -> Element {
                 e.prevent_default();
                 on.call(Ca::Drop(e.files().iter().map(|f| f.path()).collect()));
             },
-            if show_tabs {
-                div { class: "flex shrink-0 flex-wrap items-center justify-between gap-2", "data-role": "chat-threads-bar",
-                    div { class: "flex shrink-0 gap-2", role: "tablist", "aria-label": t("order.chat"), "data-role": "chat-threads",
-                        for (i, th) in threads.iter().enumerate() {
-                            {
-                                let code = channel_code(&th.channel);
-                                let title = channel_title(&th.channel);
-                                let count = th.msgs.len();
-                                let label = match code {
-                                    Some(c) => c.to_owned(),
-                                    None if i > 0 => format!("Re: {} ({})", p.code, i + 1),
-                                    None => format!("Re: {}", p.code),
-                                };
-                                let badge_cls = if i == p.active {
-                                    "rounded px-1.5 py-0.5 text-[11px] font-medium tabular-nums leading-none text-[var(--text)]"
-                                } else {
-                                    "rounded px-1.5 py-0.5 text-[11px] font-medium tabular-nums leading-none bg-[var(--hover-bg)] text-[var(--text-muted)]"
-                                };
-                                rsx! {
-                                    button {
-                                        key: "{i}",
-                                        class: format!("inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold {}", if i == p.active { "border-[var(--accent-c)]" } else { "border-[var(--border-c)] hover:bg-[var(--hover-bg)]" }),
-                                        style: (i == p.active).then_some(TINT),
-                                        r#type: "button",
-                                        role: "tab",
-                                        title: title,
-                                        "aria-selected": (i == p.active).to_string(),
-                                        onclick: move |_| on.call(Ca::Thread(i)),
-                                        "{label}"
-                                        if code.is_some() {
-                                            span {
-                                                class: badge_cls,
-                                                style: (i == p.active).then_some(TINT),
-                                                "data-role": "chat-thread-count",
-                                                "{count}"
-                                            }
+            if !threads.is_empty() {
+                div { class: "flex shrink-0 gap-2", role: "tablist", "aria-label": t("order.chat"), "data-role": "chat-threads",
+                    for (i, th) in threads.iter().enumerate() {
+                        {
+                            let code = channel_code(&th.channel);
+                            let title = (!th.channel_name.is_empty())
+                                .then_some(th.channel_name.as_str())
+                                .or_else(|| channel_title(&th.channel));
+                            let count = th.msgs.len();
+                            let label = match code {
+                                Some(c) => c.to_owned(),
+                                None if i > 0 => format!("Re: {} ({})", p.code, i + 1),
+                                None => format!("Re: {}", p.code),
+                            };
+                            let badge_cls = if i == p.active {
+                                "rounded px-1.5 py-0.5 text-[11px] font-medium tabular-nums leading-none text-[var(--text)]"
+                            } else {
+                                "rounded px-1.5 py-0.5 text-[11px] font-medium tabular-nums leading-none bg-[var(--hover-bg)] text-[var(--text-muted)]"
+                            };
+                            rsx! {
+                                button {
+                                    key: "{i}",
+                                    class: format!("inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold {}", if i == p.active { "border-[var(--accent-c)]" } else { "border-[var(--border-c)] hover:bg-[var(--hover-bg)]" }),
+                                    style: (i == p.active).then_some(TINT),
+                                    r#type: "button",
+                                    role: "tab",
+                                    title: title,
+                                    "aria-selected": (i == p.active).to_string(),
+                                    onclick: move |_| on.call(Ca::Thread(i)),
+                                    "{label}"
+                                    if code.is_some() {
+                                        span {
+                                            class: badge_cls,
+                                            style: (i == p.active).then_some(TINT),
+                                            "data-role": "chat-thread-count",
+                                            "{count}"
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                    if let Some(ch_title) = active_channel_title {
-                        span { class: "truncate text-xs text-[var(--text-muted)]", title: "{ch_title}", "{ch_title}" }
                     }
                 }
             }
@@ -550,7 +566,9 @@ pub fn ChatView(p: ChatProps) -> Element {
                     },
                     ChatLoad::Ready(_) => rsx! {
                         if msgs.is_empty() {
-                            p { class: "m-auto text-center text-sm text-[var(--text-muted)]", "data-role": "chat-empty", {t("chat.empty")} }
+                            p { class: "m-auto text-center text-sm text-[var(--text-muted)]", "data-role": "chat-empty",
+                                if let Some(hint) = active_empty_hint { "{hint}" } else { {t("chat.empty")} }
+                            }
                         }
                         for m in msgs.iter() {
                             {
@@ -883,9 +901,414 @@ async fn add_paths(
     add_picks(found, picks, status).await;
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct GalleryImg {
+    path: String,
+    src: String,
+    name: String,
+    who: String,
+    at: String,
+}
+
+fn collect_gallery(
+    load: &ChatLoad,
+    active: usize,
+    pics: &BTreeMap<String, String>,
+) -> Vec<GalleryImg> {
+    let ChatLoad::Ready(c) = load else {
+        return Vec::new();
+    };
+    let Some(th) = c.threads.get(active) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for m in &th.msgs {
+        let who = if m.who.is_empty() {
+            if m.mine {
+                "Bạn".to_owned()
+            } else {
+                "Thành viên".to_owned()
+            }
+        } else {
+            m.who.clone()
+        };
+        let at = m.at.map(clock).unwrap_or_default();
+        for p in &m.images {
+            let path = p.to_string_lossy().into_owned();
+            if let Some(src) = pics.get(&path) {
+                let name = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("image")
+                    .to_owned();
+                out.push(GalleryImg {
+                    path,
+                    src: src.clone(),
+                    name,
+                    who: who.clone(),
+                    at: at.clone(),
+                });
+            }
+        }
+    }
+    out
+}
+
+fn open_image_external(path: &str) {
+    let p = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            let _ = std::process::Command::new("rundll32")
+                .args(["url.dll,FileProtocolHandler", &p])
+                .creation_flags(0x0800_0000)
+                .spawn();
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = std::process::Command::new("xdg-open").arg(&p).spawn();
+        }
+    });
+}
+
+fn save_image_as(path: &str, name: &str, mut status: Signal<Option<String>>) {
+    let src = PathBuf::from(path);
+    let file_name = name.to_owned();
+    spawn(async move {
+        let res = tokio::task::spawn_blocking(move || {
+            let ext = src
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("png")
+                .to_owned();
+            let Some(dest) = rfd::FileDialog::new()
+                .set_file_name(&file_name)
+                .add_filter("Ảnh", &[ext.as_str(), "png", "jpg", "jpeg", "webp", "gif"])
+                .save_file()
+            else {
+                return Ok(false);
+            };
+            std::fs::copy(&src, &dest)
+                .map(|_| true)
+                .map_err(|e| format!("Không lưu được ảnh: {e}"))
+        })
+        .await
+        .unwrap_or_else(|e| Err(format!("Không lưu được ảnh: {e}")));
+        if let Err(e) = res {
+            status.set(Some(e));
+        }
+    });
+}
+
+fn lb_icon(d: &'static str) -> Element {
+    rsx! {
+        svg { class: "h-4 w-4", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
+            path { d }
+        }
+    }
+}
+
+/// Full-window dark image viewer modeled after Microsoft Teams: top bar (back, sender/meta,
+/// zoom -, reset, zoom +, open external, save), prev/next chevrons, wheel zoom, drag pan,
+/// and a bottom thumbnail strip.
+#[component]
+fn ImageLightbox(
+    gallery: Vec<GalleryImg>,
+    current: String,
+    mut lightbox: Signal<Option<String>>,
+    mut zoom: Signal<f64>,
+    mut pan: Signal<(f64, f64)>,
+    mut drag: Signal<Option<(f64, f64, f64, f64)>>,
+    status: Signal<Option<String>>,
+) -> Element {
+    let idx = gallery.iter().position(|g| g.path == current).unwrap_or(0);
+    let Some(item) = gallery.get(idx).cloned() else {
+        return rsx! {};
+    };
+    let count = gallery.len();
+    let z = zoom();
+    let (px, py) = pan();
+    let pct = (z * 100.0).round() as i32;
+    let subtitle = if item.at.is_empty() {
+        format!("{} · {} / {}", item.name, idx + 1, count)
+    } else if count > 1 {
+        format!("{} · {} · {} / {}", item.name, item.at, idx + 1, count)
+    } else {
+        format!("{} · {}", item.name, item.at)
+    };
+    let btn_cls = "ahw-lb-btn";
+    let g_key = gallery.clone();
+    let g_prev = gallery.clone();
+    let g_next = gallery.clone();
+    let cur_path_open = item.path.clone();
+    let cur_path_save = item.path.clone();
+    let cur_name_save = item.name.clone();
+    let close_lb = move || {
+        let mut lb = lightbox;
+        let mut zm = zoom;
+        let mut pn = pan;
+        let mut dr = drag;
+        lb.set(None);
+        zm.set(1.0);
+        pn.set((0.0, 0.0));
+        dr.set(None);
+    };
+    let go_lb = move |g: &[GalleryImg], next_idx: usize| {
+        if let Some(target) = g.get(next_idx) {
+            let mut lb = lightbox;
+            let mut zm = zoom;
+            let mut pn = pan;
+            let mut dr = drag;
+            lb.set(Some(target.path.clone()));
+            zm.set(1.0);
+            pn.set((0.0, 0.0));
+            dr.set(None);
+        }
+    };
+    rsx! {
+        div {
+            id: "chat-lightbox",
+            class: "ahw-lb",
+            tabindex: "0",
+            role: "dialog",
+            "aria-modal": "true",
+            "aria-label": "Xem ảnh phóng to",
+            "data-role": "chat-lightbox",
+            onkeydown: move |e: KeyboardEvent| {
+                match e.key() {
+                    Key::Escape => {
+                        e.stop_propagation();
+                        e.prevent_default();
+                        close_lb();
+                    }
+                    Key::ArrowLeft if count > 1 => {
+                        e.stop_propagation();
+                        e.prevent_default();
+                        let prev = if idx == 0 { count - 1 } else { idx - 1 };
+                        go_lb(&g_key, prev);
+                    }
+                    Key::ArrowRight if count > 1 => {
+                        e.stop_propagation();
+                        e.prevent_default();
+                        go_lb(&g_key, (idx + 1) % count);
+                    }
+                    Key::Character(ref c) if c == "+" || c == "=" => {
+                        e.prevent_default();
+                        let nz = (*zoom.peek() + 0.25).min(5.0);
+                        zoom.set(nz);
+                    }
+                    Key::Character(ref c) if c == "-" => {
+                        e.prevent_default();
+                        let nz = (*zoom.peek() - 0.25).max(0.5);
+                        zoom.set(nz);
+                        if nz <= 1.0 { pan.set((0.0, 0.0)); }
+                    }
+                    Key::Character(ref c) if c == "0" => {
+                        e.prevent_default();
+                        zoom.set(1.0);
+                        pan.set((0.0, 0.0));
+                    }
+                    _ => {}
+                }
+            },
+            // Top bar (Microsoft Teams layout)
+            header {
+                class: "ahw-lb-bar",
+                onclick: move |e| e.stop_propagation(),
+                div { class: "flex min-w-0 items-center gap-3",
+                    button {
+                        class: "ahw-lb-btn ahw-lb-back",
+                        r#type: "button",
+                        title: "Đóng (Esc)",
+                        "aria-label": "Đóng (Esc)",
+                        "data-role": "lightbox-close",
+                        onclick: move |_| close_lb(),
+                        {lb_icon("M19 12H5M12 19l-7-7 7-7")}
+                    }
+                    div { class: "min-w-0 leading-tight",
+                        div { class: "truncate text-sm font-semibold", {item.who.clone()} }
+                        div { class: "ahw-lb-sub truncate", {subtitle} }
+                    }
+                }
+                div { class: "flex shrink-0 items-center gap-1",
+                    button {
+                        class: btn_cls,
+                        r#type: "button",
+                        title: "Thu nhỏ (-)",
+                        "aria-label": "Thu nhỏ",
+                        "data-role": "lightbox-zoom-out",
+                        onclick: move |_| {
+                            let nz = (*zoom.peek() - 0.25).max(0.5);
+                            zoom.set(nz);
+                            if nz <= 1.0 { pan.set((0.0, 0.0)); }
+                        },
+                        {lb_icon("M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.35-4.35M8 11h6")}
+                    }
+                    button {
+                        class: "ahw-lb-pct",
+                        r#type: "button",
+                        title: "Đặt lại tỷ lệ 100% (0)",
+                        "data-role": "lightbox-zoom-reset",
+                        onclick: move |_| {
+                            zoom.set(1.0);
+                            pan.set((0.0, 0.0));
+                        },
+                        "{pct}%"
+                    }
+                    button {
+                        class: btn_cls,
+                        r#type: "button",
+                        title: "Phóng to (+)",
+                        "aria-label": "Phóng to",
+                        "data-role": "lightbox-zoom-in",
+                        onclick: move |_| {
+                            let nz = (*zoom.peek() + 0.25).min(5.0);
+                            zoom.set(nz);
+                        },
+                        {lb_icon("M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.35-4.35M11 8v6M8 11h6")}
+                    }
+                    div { class: "ahw-lb-sep" }
+                    button {
+                        class: btn_cls,
+                        r#type: "button",
+                        title: "Mở bằng ứng dụng ngoài",
+                        "aria-label": "Mở bằng ứng dụng ngoài",
+                        "data-role": "lightbox-open-ext",
+                        onclick: move |_| open_image_external(&cur_path_open),
+                        {lb_icon("M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14 21 3")}
+                    }
+                    button {
+                        class: btn_cls,
+                        r#type: "button",
+                        title: "Lưu ảnh về máy",
+                        "aria-label": "Lưu ảnh về máy",
+                        "data-role": "lightbox-save",
+                        onclick: move |_| save_image_as(&cur_path_save, &cur_name_save, status),
+                        {lb_icon("M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3")}
+                    }
+                }
+            }
+            // Center image stage
+            div {
+                class: format!(
+                    "ahw-lb-stage {}",
+                    if drag().is_some() { "is-grabbing" } else if z > 1.0 { "is-grab" } else { "is-zoom-in" }
+                ),
+                onclick: move |_| close_lb(),
+                onwheel: move |e: WheelEvent| {
+                    e.prevent_default();
+                    let dy = e.delta().strip_units().y;
+                    let step = if dy < 0.0 { 0.25 } else { -0.25 };
+                    let nz = (*zoom.peek() + step).clamp(0.5, 5.0);
+                    zoom.set(nz);
+                    if nz <= 1.0 {
+                        pan.set((0.0, 0.0));
+                    }
+                },
+                onmousemove: move |e: MouseEvent| {
+                    if let Some((sx, sy, ox, oy)) = *drag.peek() {
+                        let c = e.client_coordinates();
+                        pan.set((ox + (c.x - sx), oy + (c.y - sy)));
+                    }
+                },
+                onmouseup: move |_| drag.set(None),
+                onmouseleave: move |_| drag.set(None),
+                if count > 1 {
+                    button {
+                        class: "ahw-lb-nav ahw-lb-prev",
+                        r#type: "button",
+                        title: "Ảnh trước (←)",
+                        "aria-label": "Ảnh trước",
+                        "data-role": "lightbox-prev",
+                        onclick: move |e: MouseEvent| {
+                            e.stop_propagation();
+                            let prev = if idx == 0 { count - 1 } else { idx - 1 };
+                            go_lb(&g_prev, prev);
+                        },
+                        {lb_icon("M15 18l-6-6 6-6")}
+                    }
+                }
+                img {
+                    class: "ahw-lb-img",
+                    style: format!("transform: translate({px}px, {py}px) scale({z});"),
+                    src: "{item.src}",
+                    alt: item.name.clone(),
+                    draggable: "false",
+                    "data-role": "lightbox-image",
+                    onclick: move |e: MouseEvent| e.stop_propagation(),
+                    ondoubleclick: move |e: MouseEvent| {
+                        e.stop_propagation();
+                        if *zoom.peek() > 1.0 {
+                            zoom.set(1.0);
+                            pan.set((0.0, 0.0));
+                        } else {
+                            zoom.set(2.0);
+                        }
+                    },
+                    onmousedown: move |e: MouseEvent| {
+                        if *zoom.peek() > 1.0 && e.trigger_button() == Some(dioxus::html::input_data::MouseButton::Primary) {
+                            e.stop_propagation();
+                            let c = e.client_coordinates();
+                            let (ox, oy) = *pan.peek();
+                            drag.set(Some((c.x, c.y, ox, oy)));
+                        }
+                    },
+                }
+                if count > 1 {
+                    button {
+                        class: "ahw-lb-nav ahw-lb-next",
+                        r#type: "button",
+                        title: "Ảnh sau (→)",
+                        "aria-label": "Ảnh sau",
+                        "data-role": "lightbox-next",
+                        onclick: move |e: MouseEvent| {
+                            e.stop_propagation();
+                            go_lb(&g_next, (idx + 1) % count);
+                        },
+                        {lb_icon("M9 18l6-6-6-6")}
+                    }
+                }
+            }
+            // Bottom thumbnail strip (Microsoft Teams layout)
+            if count > 1 {
+                div {
+                    class: "ahw-lb-strip",
+                    "data-role": "lightbox-thumbs",
+                    onclick: move |e| e.stop_propagation(),
+                    for (i, g) in gallery.iter().enumerate() {
+                        button {
+                            key: "{g.path}",
+                            class: if i == idx { "ahw-lb-thumb is-active" } else { "ahw-lb-thumb" },
+                            r#type: "button",
+                            title: g.name.clone(),
+                            "aria-label": format!("Ảnh {}/{count}", i + 1),
+                            "aria-current": (i == idx).to_string(),
+                            onclick: {
+                                let p = g.path.clone();
+                                move |_| {
+                                    lightbox.set(Some(p.clone()));
+                                    zoom.set(1.0);
+                                    pan.set((0.0, 0.0));
+                                    drag.set(None);
+                                }
+                            },
+                            img { src: "{g.src}", alt: "", draggable: "false" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The column, with its state and its plugin calls.
 #[component]
-pub fn ChatPane(o: OrderOpen, code: String) -> Element {
+pub fn ChatPane(
+    o: OrderOpen,
+    code: String,
+    #[props(default)] refresh_seq: Option<ReadSignal<u32>>,
+) -> Element {
     let mut load = use_signal(|| ChatLoad::Loading);
     let mut active = use_signal(|| 0usize);
     let mut members = use_signal(Vec::<Member>::new);
@@ -900,6 +1323,10 @@ pub fn ChatPane(o: OrderOpen, code: String) -> Element {
     let mut sending = use_signal(|| false);
     let mut status = use_signal(|| None::<String>);
     let mut over = use_signal(|| false);
+    let mut lightbox = use_signal(|| None::<String>);
+    let mut lb_zoom = use_signal(|| 1.0f64);
+    let mut lb_pan = use_signal(|| (0.0f64, 0.0f64));
+    let mut lb_drag = use_signal(|| None::<(f64, f64, f64, f64)>);
     // A read that starts is numbered; only the newest number may change the screen, and a change made on
     // screen (a sent message, a reaction) numbers too, so a read that began before it cannot undo it.
     let mut generation = use_signal(|| 0u64);
@@ -935,7 +1362,13 @@ pub fn ChatPane(o: OrderOpen, code: String) -> Element {
                         .flat_map(|m| m.images.iter().cloned())
                         .filter(|p| !pics.peek().contains_key(&p.to_string_lossy().into_owned()))
                         .collect();
-                    if *active.peek() >= c.threads.len() {
+                    let was_loading = matches!(&*load.peek(), ChatLoad::Loading);
+                    if was_loading
+                        && c.threads.first().is_some_and(|t| t.id.is_empty())
+                        && let Some(idx) = c.threads.iter().position(|t| !t.id.is_empty())
+                    {
+                        active.set(idx);
+                    } else if *active.peek() >= c.threads.len() {
                         active.set(0);
                     }
                     // Nothing new: nothing is drawn again (and nothing scrolls).
@@ -961,6 +1394,16 @@ pub fn ChatPane(o: OrderOpen, code: String) -> Element {
                 Err(e) => load.set(ChatLoad::Failed(e)),
             }
         });
+    });
+    let mut last_seq = use_signal(|| refresh_seq.map_or(0, |s| *s.peek()));
+    use_effect(move || {
+        if let Some(s) = refresh_seq {
+            let seq = s();
+            if seq != *last_seq.peek() {
+                last_seq.set(seq);
+                refresh.call(false);
+            }
+        }
     });
     let o2 = o.clone();
     use_hook(move || {
@@ -1243,6 +1686,15 @@ pub fn ChatPane(o: OrderOpen, code: String) -> Element {
             );
             let _ = document::eval(&js);
         }
+        Ca::OpenImage(path) => {
+            lb_zoom.set(1.0);
+            lb_pan.set((0.0, 0.0));
+            lb_drag.set(None);
+            lightbox.set(Some(path));
+            let _ = document::eval(
+                "setTimeout(() => document.getElementById('chat-lightbox')?.focus(), 0)",
+            );
+        }
         Ca::Send => {
             if *sending.peek() {
                 return;
@@ -1257,16 +1709,24 @@ pub fn ChatPane(o: OrderOpen, code: String) -> Element {
                 .map(|p| p.path.to_string_lossy().into_owned())
                 .collect();
             let tag = tags_in(&text, &members.peek());
-            let (thread, at) = match &*load.peek() {
-                ChatLoad::Ready(c) => (
-                    c.threads.get(*active.peek()).map(|t| t.id.clone()),
-                    *active.peek(),
-                ),
-                _ => (None, 0),
+            let (thread, vung, at) = match &*load.peek() {
+                ChatLoad::Ready(c) => {
+                    let i = *active.peek();
+                    let th = c.threads.get(i);
+                    (
+                        th.map(|t| t.id.clone()).filter(|id| !id.is_empty()),
+                        th.and_then(|t| channel_code(&t.channel)),
+                        i,
+                    )
+                }
+                _ => (None, None, 0),
             };
             let mut input = json!({ "noi_dung": text, "tag": tag, "tep": files });
             if let Some(id) = thread {
                 input["chuoi"] = json!(id);
+            }
+            if let Some(v) = vung {
+                input["vung"] = json!(v);
             }
             // Item 21.4: the message shows at once; it is replaced by the real one when the thread is read again.
             let tmp = format!("tmp-{}", *generation.peek() + 1);
@@ -1329,11 +1789,19 @@ pub fn ChatPane(o: OrderOpen, code: String) -> Element {
         }
     });
 
+    let cur_load = load();
+    let cur_active = active();
+    let cur_pics = pics();
+    let gallery = if lightbox().is_some() {
+        collect_gallery(&cur_load, cur_active, &cur_pics)
+    } else {
+        Vec::new()
+    };
     rsx! {
         ChatView {
             code,
-            load: load(),
-            active: active(),
+            load: cur_load,
+            active: cur_active,
             members: members(),
             draft: draft(),
             picks: picks(),
@@ -1342,11 +1810,22 @@ pub fn ChatPane(o: OrderOpen, code: String) -> Element {
             picker: picker(),
             recent: recent(),
             trans: trans(),
-            pics: pics(),
+            pics: cur_pics,
             sending: sending(),
             status: status(),
             over: over(),
             on_act,
+        }
+        if let Some(cur) = lightbox() {
+            ImageLightbox {
+                gallery,
+                current: cur,
+                lightbox,
+                zoom: lb_zoom,
+                pan: lb_pan,
+                drag: lb_drag,
+                status,
+            }
         }
     }
 }
@@ -1403,12 +1882,14 @@ mod tests {
         let mut threads = vec![Thread {
             id: "c1".into(),
             channel: "VN".into(),
+            channel_name: String::new(),
             msgs: vec![a, b],
         }];
         if two {
             threads.push(Thread {
                 id: "c2".into(),
                 channel: "JP".into(),
+                channel_name: String::new(),
                 msgs: vec![],
             });
         }
