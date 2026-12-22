@@ -264,7 +264,7 @@ impl Agent<'_> {
                 system: system.clone(),
                 messages: messages.clone(),
                 tools: specs.clone(),
-                timeout: left.min(CALL_TIMEOUT),
+                timeout: left.min(self.call_timeout()),
             };
             let (reply, usage) = self.ask(request)?;
             last_in = reply.tokens_in;
@@ -442,7 +442,7 @@ impl Agent<'_> {
             system: keep_compact::SUMMARY_PROMPT.to_owned(),
             messages: vec![Message::User(keep_compact::render(items))],
             tools: vec![],
-            timeout: left.min(CALL_TIMEOUT),
+            timeout: left.min(self.call_timeout()),
         };
         let (reply, _) = self.ask(request)?;
         match reply.text.trim() {
@@ -488,7 +488,7 @@ impl Agent<'_> {
             let at = keeping.base.len();
             let summary = match at {
                 0 => None,
-                _ => self.summarise(&conv.turns[..at], CALL_TIMEOUT).ok(),
+                _ => self.summarise(&conv.turns[..at], self.call_timeout()).ok(),
             };
             if let Some(text) = summary {
                 let own = conv.turns.split_off(at);
@@ -631,7 +631,7 @@ impl Agent<'_> {
                 },
                 messages: vec![Message::User(prompt.clone())],
                 tools: vec![],
-                timeout: left.min(CALL_TIMEOUT),
+                timeout: left.min(self.call_timeout()),
             };
             match self.ask_session(request, resume.clone(), prev_total) {
                 Ok(answer) => break answer,
@@ -691,6 +691,14 @@ impl Agent<'_> {
         keep::write(&self.keep_path(&k.key), &bytes)
             .map_err(|e| format!("không lưu được hội thoại: {e}"))?;
         Ok(answer.reply.text)
+    }
+
+    /// Longest one call to the model of this module: its `call_timeout_s` (at most an hour), else 120 s.
+    fn call_timeout(&self) -> Duration {
+        match self.options().call_timeout_s {
+            Some(s) => Duration::from_secs(s.clamp(1, 3600)),
+            None => CALL_TIMEOUT,
+        }
     }
 
     /// The options of the model of this module.
