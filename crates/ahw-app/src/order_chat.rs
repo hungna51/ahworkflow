@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ahw_core::order_chat::{
-    Chat, MAX_FILES, MAX_MEMBERS, Member, Msg, Pick, RECENT, Reaction, drop_mention, emoji,
-    insert_mention, is_image, keywords, mention_query, parse_chat, parse_members, plan_files,
-    split_mentions, tags_in, unbase64,
+    Chat, MAX_FILES, MAX_MEMBERS, Member, Msg, Pick, RECENT, Reaction, channel_code, channel_title,
+    drop_mention, emoji, insert_mention, is_image, keywords, mention_query, parse_chat,
+    parse_members, plan_files, split_mentions, tags_in, unbase64,
 };
 use ahw_core::order_window::{name_color, size_text};
 use chrono::Timelike;
@@ -457,14 +457,19 @@ pub fn ChatView(p: ChatProps) -> Element {
     let on = p.on_act;
     let (threads, msgs) = match &p.load {
         ChatLoad::Ready(c) => (
-            c.threads.len(),
+            c.threads.as_slice(),
             c.threads
                 .get(p.active)
                 .map(|t| t.msgs.as_slice())
                 .unwrap_or(&[]),
         ),
-        _ => (0, &[][..]),
+        _ => (&[][..], &[][..]),
     };
+    let show_tabs =
+        threads.len() >= 2 || (threads.len() == 1 && channel_code(&threads[0].channel).is_some());
+    let active_channel_title = threads
+        .get(p.active)
+        .and_then(|th| channel_title(&th.channel));
     let names: Vec<String> = p.members.iter().map(|m| m.name.clone()).collect();
     let rows = if p.dismissed {
         Vec::new()
@@ -485,20 +490,50 @@ pub fn ChatView(p: ChatProps) -> Element {
                 e.prevent_default();
                 on.call(Ca::Drop(e.files().iter().map(|f| f.path()).collect()));
             },
-            if threads >= 2 {
-                div { class: "flex shrink-0 gap-2", role: "tablist", "aria-label": t("order.chat"), "data-role": "chat-threads",
-                    for i in 0..threads {
-                        button {
-                            key: "{i}",
-                            class: format!("h-8 rounded-lg border px-3 text-xs font-semibold {}", if i == p.active { "border-[var(--accent-c)]" } else { "border-[var(--border-c)] hover:bg-[var(--hover-bg)]" }),
-                            style: (i == p.active).then_some(TINT),
-                            r#type: "button",
-                            role: "tab",
-                            "aria-selected": (i == p.active).to_string(),
-                            onclick: move |_| on.call(Ca::Thread(i)),
-                            "Re: {p.code}"
-                            if i > 0 { " ({i + 1})" }
+            if show_tabs {
+                div { class: "flex shrink-0 flex-wrap items-center justify-between gap-2", "data-role": "chat-threads-bar",
+                    div { class: "flex shrink-0 gap-2", role: "tablist", "aria-label": t("order.chat"), "data-role": "chat-threads",
+                        for (i, th) in threads.iter().enumerate() {
+                            {
+                                let code = channel_code(&th.channel);
+                                let title = channel_title(&th.channel);
+                                let count = th.msgs.len();
+                                let label = match code {
+                                    Some(c) => c.to_owned(),
+                                    None if i > 0 => format!("Re: {} ({})", p.code, i + 1),
+                                    None => format!("Re: {}", p.code),
+                                };
+                                let badge_cls = if i == p.active {
+                                    "rounded px-1.5 py-0.5 text-[11px] font-medium tabular-nums leading-none text-[var(--text)]"
+                                } else {
+                                    "rounded px-1.5 py-0.5 text-[11px] font-medium tabular-nums leading-none bg-[var(--hover-bg)] text-[var(--text-muted)]"
+                                };
+                                rsx! {
+                                    button {
+                                        key: "{i}",
+                                        class: format!("inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold {}", if i == p.active { "border-[var(--accent-c)]" } else { "border-[var(--border-c)] hover:bg-[var(--hover-bg)]" }),
+                                        style: (i == p.active).then_some(TINT),
+                                        r#type: "button",
+                                        role: "tab",
+                                        title: title,
+                                        "aria-selected": (i == p.active).to_string(),
+                                        onclick: move |_| on.call(Ca::Thread(i)),
+                                        "{label}"
+                                        if code.is_some() {
+                                            span {
+                                                class: badge_cls,
+                                                style: (i == p.active).then_some(TINT),
+                                                "data-role": "chat-thread-count",
+                                                "{count}"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
+                    }
+                    if let Some(ch_title) = active_channel_title {
+                        span { class: "truncate text-xs text-[var(--text-muted)]", title: "{ch_title}", "{ch_title}" }
                     }
                 }
             }
@@ -1368,11 +1403,13 @@ mod tests {
         let b = msg("m2", "AI", true, "2026-12-03T09:45:00", "em đã nhận");
         let mut threads = vec![Thread {
             id: "c1".into(),
+            channel: "VN".into(),
             msgs: vec![a, b],
         }];
         if two {
             threads.push(Thread {
                 id: "c2".into(),
+                channel: "JP".into(),
                 msgs: vec![],
             });
         }
@@ -1465,16 +1502,22 @@ mod tests {
     }
 
     #[test]
-    fn cs_28_two_threads_make_two_buttons_titled_re_and_the_code() {
+    fn cs_28_two_threads_show_vn_before_jp_with_counts() {
         let h = html(props(ChatLoad::Ready(chat(true))));
+        let vn_pos = h.find(">VN<").expect("VN tab");
+        let jp_pos = h.find(">JP<").expect("JP tab");
         assert!(
             h.contains("data-role=\"chat-threads\"")
-                && h.contains("Re: MAU-1")
-                && h.contains("Re: MAU-1 (2)"),
+                && vn_pos < jp_pos
+                && h.contains("data-role=\"chat-thread-count\"")
+                && h.contains("注文書 - 新規"),
             "{h}"
         );
         let one = html(props(ChatLoad::Ready(chat(false))));
-        assert!(!one.contains("chat-threads"), "{one}");
+        assert!(
+            one.contains("data-role=\"chat-threads\"") && one.contains(">VN<"),
+            "{one}"
+        );
     }
 
     #[test]

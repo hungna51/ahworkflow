@@ -29,7 +29,30 @@ pub struct Chat {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Thread {
     pub id: String,
+    /// Optional channel marker from `chat-doc` (`kenh`), e.g. `"VN"` / `"JP"`.
+    pub channel: String,
     pub msgs: Vec<Msg>,
+}
+
+/// Normalizes a raw channel label (`kenh`) to `"VN"` or `"JP"` when recognized.
+pub fn channel_code(raw: &str) -> Option<&'static str> {
+    let up = raw.trim().to_ascii_uppercase();
+    if up == "VN" || raw.contains("注文書") || up.ends_with("-VN") {
+        Some("VN")
+    } else if up == "JP" || raw.contains("受注") || up.ends_with("-JP") {
+        Some("JP")
+    } else {
+        None
+    }
+}
+
+/// Display name of the Teams source channel for a recognized `kenh` marker.
+pub fn channel_title(raw: &str) -> Option<&'static str> {
+    match channel_code(raw) {
+        Some("VN") => Some("注文書 - 新規"),
+        Some("JP") => Some("OHTA-受注"),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -116,22 +139,34 @@ pub fn parse_chat(v: &Value) -> Result<Chat, String> {
         .and_then(Value::as_array)
         .ok_or("chat-doc: thiếu `chuoi`")?;
     let kinds = strings(v, "bo_cam_xuc");
+    let mut threads: Vec<Thread> = list
+        .iter()
+        .take(2)
+        .map(|c| Thread {
+            id: text(c, "id").to_owned(),
+            channel: text(c, "kenh").to_owned(),
+            msgs: (c.get("tin").and_then(Value::as_array).into_iter().flatten())
+                .map(msg)
+                .collect(),
+        })
+        .collect();
+    // Legacy `chat-doc` responses omit `kenh` and list JP before VN.
+    if threads.len() == 2 && threads.iter().all(|t| channel_code(&t.channel).is_none()) {
+        threads[0].channel = "JP".to_owned();
+        threads[1].channel = "VN".to_owned();
+    }
+    threads.sort_by_key(|t| match channel_code(&t.channel) {
+        Some("VN") => 0,
+        Some("JP") => 1,
+        _ => 2,
+    });
     Ok(Chat {
         kinds: if kinds.is_empty() {
             DEFAULT_KINDS.map(str::to_owned).to_vec()
         } else {
             kinds
         },
-        threads: list
-            .iter()
-            .take(2)
-            .map(|c| Thread {
-                id: text(c, "id").to_owned(),
-                msgs: (c.get("tin").and_then(Value::as_array).into_iter().flatten())
-                    .map(msg)
-                    .collect(),
-            })
-            .collect(),
+        threads,
     })
 }
 
