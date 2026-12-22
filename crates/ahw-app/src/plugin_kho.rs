@@ -5,12 +5,17 @@
 
 use ahw_core::format::{Display, fmt_date, fmt_datetime};
 use ahw_core::plugin_kho::{
-    Company, Kho, Material, Relation, Rule, Sheet, Word, change_stdin, company, fold,
+    Ask, Company, CompanySource, Kho, Like, Material, Relation, Rule, Sheet, Word, change_stdin,
+    company, fold, short,
 };
+use ahw_core::settings::SettingsStore;
 use dioxus::prelude::*;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::Duration;
 
+use crate::plugin_bang_filters::chevron;
 use crate::plugin_tab::{Run, Target};
 use crate::strings::t;
 
@@ -268,8 +273,9 @@ enum Cell {
     Text(String),
     Muted(String),
     Tags(Vec<String>),
-    /// Opens the entry; `true` for a level 2 customer, which is indented.
-    Name(String, bool),
+    /// Opens the entry.
+    Name(String),
+    Company(Twig),
     /// A material the sheet no longer has.
     Gone(String),
     State(&'static str, String),
@@ -277,6 +283,56 @@ enum Cell {
     Material(String, Option<String>),
     /// The button of an unknown word.
     Handle,
+}
+
+/// A company in the tree of the list.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Twig {
+    name: String,
+    /// The other name; `Err` says which one is missing, `None` when the store has no names yet.
+    under: Option<Result<String, &'static str>>,
+    /// The level 1 it hangs from.
+    up: Option<String>,
+    kids: usize,
+    open: bool,
+    /// The search found this one itself, not the company above or under it.
+    found: bool,
+}
+
+/// Which branches are open: the remembered ones, and what the current search changed.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Branches {
+    kept: BTreeSet<String>,
+    /// Pressed while searching: the other way round until the search changes.
+    flipped: BTreeSet<String>,
+}
+
+/// Marks the open branches and leaves out what is under the closed ones. A branch opens by itself
+/// for a level 2 that was found, and for the one whose panel is open.
+fn folded(rows: Vec<Line>, branches: &Branches, picked: Option<&str>) -> Vec<Line> {
+    let twig = |l: &Line| match l.cells.first() {
+        Some(Cell::Company(t)) => Some(t.clone()),
+        _ => None,
+    };
+    let auto: BTreeSet<String> = (rows.iter())
+        .filter_map(|l| {
+            let t = twig(l)?;
+            t.up.filter(|_| t.found || l.open.as_deref() == picked)
+        })
+        .collect();
+    let is_open = |id: &str| {
+        (branches.kept.contains(id) || auto.contains(id)) != branches.flipped.contains(id)
+    };
+    (rows.into_iter())
+        .filter(|l| twig(l).and_then(|t| t.up).is_none_or(|up| is_open(&up)))
+        .map(|mut l| {
+            let id = l.open.clone().unwrap_or_default();
+            if let Some(Cell::Company(t)) = l.cells.first_mut() {
+                t.open = t.kids > 0 && is_open(&id);
+            }
+            l
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -297,7 +353,7 @@ fn lines(k: &Kho, tab: Tab, find: &str, display: &Display) -> Vec<Line> {
             .map(|w| Line {
                 open: Some(w.cach_viet.clone()),
                 cells: vec![
-                    Cell::Name(w.cach_viet.clone(), false),
+                    Cell::Name(w.cach_viet.clone()),
                     n(w.so_tam),
                     Cell::Tags(w.don_vi_du.clone()),
                     Cell::Handle,
@@ -314,7 +370,7 @@ fn lines(k: &Kho, tab: Tab, find: &str, display: &Display) -> Vec<Line> {
                     if m.left_sheet() {
                         Cell::Gone(m.ten.clone())
                     } else {
-                        Cell::Name(m.ten.clone(), false)
+                        Cell::Name(m.ten.clone())
                     },
                     text(m.mac.as_deref().unwrap_or_default()),
                     text(m.loai.as_deref().unwrap_or_default()),
@@ -328,11 +384,11 @@ fn lines(k: &Kho, tab: Tab, find: &str, display: &Display) -> Vec<Line> {
             })
             .collect(),
         Tab::Companies => {
-            let hit = |c: &Company| {
-                has(&c.ten)
-                    || c.gop.iter().any(|g| has(g))
-                    || c.quy_chuan.iter().any(|q| has(&q.noi_dung))
-            };
+            // Names also match without the legal form and marks around them.
+            let bare = short(&find);
+            let called = |n: &str| has(n) || (!bare.is_empty() && short(n).contains(&bare));
+            let hit =
+                |c: &Company| c.names().any(called) || c.quy_chuan.iter().any(|q| has(&q.noi_dung));
             // A level 1 stays above a level 2 that was found.
             let shown = k
                 .cong_ty
@@ -342,13 +398,20 @@ fn lines(k: &Kho, tab: Tab, find: &str, display: &Display) -> Vec<Line> {
                 .map(|c| Line {
                     open: Some(c.id()),
                     cells: vec![
-                        Cell::Name(c.ten.clone(), c.cap_1.is_some()),
+                        Cell::Company(Twig {
+                            name: c.shown().to_owned(),
+                            under: second_name(c),
+                            up: c.cap_1.clone(),
+                            kids: k.under(c).count(),
+                            open: false,
+                            found: !find.is_empty() && hit(c),
+                        }),
                         text(level(c)),
                         match c.quy_chuan.len() {
                             0 => Cell::Muted("0".into()),
                             q => text(&q.to_string()),
                         },
-                        Cell::Tags(c.gop.clone()),
+                        Cell::Tags(other_names(c)),
                         n(c.so_don),
                     ],
                 })
@@ -360,7 +423,7 @@ fn lines(k: &Kho, tab: Tab, find: &str, display: &Display) -> Vec<Line> {
                 Line {
                     open: Some(r.id()),
                     cells: vec![
-                        Cell::Name(with_plate(&r.ma, &r.ten_tam), false),
+                        Cell::Name(with_plate(&r.ma, &r.ten_tam)),
                         Cell::Text(with_plate(&r.ma_goc, &r.ten_tam_goc)),
                         Cell::Text(label_of(&RELS, &r.loai)),
                         text(r.chu_y.as_deref().unwrap_or_default()),
@@ -416,6 +479,31 @@ fn lines(k: &Kho, tab: Tab, find: &str, display: &Display) -> Vec<Line> {
                 ],
             })
             .collect(),
+    }
+}
+
+/// What stands under the name in bold.
+fn second_name(c: &Company) -> Option<Result<String, &'static str>> {
+    match (&c.nhat, &c.am) {
+        (Some(_), Some(am)) => Some(Ok(am.clone())),
+        (Some(_), None) => Some(Err(t("kho.no_reading"))),
+        (None, Some(_)) => Some(Err(t("kho.no_japanese"))),
+        (None, None) => None,
+    }
+}
+
+/// The merged names, and the name on the orders when neither shown name is it.
+fn other_names(c: &Company) -> Vec<String> {
+    let two = [Some(c.shown()), c.am.as_deref()];
+    let own = (!two.contains(&Some(c.ten.as_str()))).then(|| c.ten.clone());
+    own.into_iter().chain(c.gop.iter().cloned()).collect()
+}
+
+/// Both names on one line, for a choice or a heading.
+fn full_name(c: &Company) -> String {
+    match &c.am {
+        Some(am) if am != c.shown() => format!("{} · {am}", c.shown()),
+        _ => c.shown().to_owned(),
     }
 }
 
@@ -508,7 +596,8 @@ fn focus(selector: &str) {
 /// The button of the row that opened a panel; the list itself when that row is gone.
 fn focus_row(id: &str) {
     // A JSON string is a CSS string too: both escape quotes and backslashes the same way.
-    let row = Value::from(format!("[data-k={}] button", Value::from(id))).to_string();
+    let row = format!("[data-k={}] button:not([aria-expanded])", Value::from(id));
+    let row = Value::from(row).to_string();
     let _ = document::eval(&format!(
         "requestAnimationFrame(() => (document.querySelector({row}) ?? document.querySelector('#kho-khung'))?.focus())"
     ));
@@ -532,6 +621,34 @@ pub fn KhoScreen(
     let mut open: Signal<Option<Open>> = use_signal(|| None);
     let mut find = use_signal(String::new);
     let mut look = use_signal(Look::default);
+    let settings = try_use_context::<Arc<SettingsStore>>();
+    let mut branches = use_signal(|| Branches {
+        kept: (settings.iter().flat_map(|s| s.get().open_companies)).collect(),
+        ..Branches::default()
+    });
+    let toggle = use_callback(move |id: String| {
+        let mut b = branches.write();
+        let searching = !find.peek().is_empty();
+        let set = if searching {
+            &mut b.flipped
+        } else {
+            &mut b.kept
+        };
+        if !set.remove(&id) {
+            set.insert(id);
+        }
+        if let Some(s) = settings.as_ref().filter(|_| !searching) {
+            let mut next = s.get();
+            next.open_companies = b.kept.iter().cloned().collect();
+            if let Err(e) = s.save(next) {
+                eprintln!("settings.json: {e}");
+            }
+        }
+    });
+    let search = use_callback(move |text: String| {
+        find.set(text);
+        branches.write().flipped.clear();
+    });
     // The lookup the plates on the screen belong to.
     let mut looked: Signal<Option<Value>> = use_signal(|| None);
     let mut sent: Signal<Option<Sent>> = use_signal(|| None);
@@ -612,7 +729,7 @@ pub fn KhoScreen(
         tab.set(to);
         open.set(None);
         refused.set(None);
-        find.set(String::new());
+        search.call(String::new());
         focus(&format!("#{}", to.id()));
     });
     let show = use_callback(move |what: Open| {
@@ -640,18 +757,21 @@ pub fn KhoScreen(
 
     let at = tab();
     let waiting = kho.is_none() && lost.is_none();
-    let rows = (kho.as_ref()).map(|k| lines(k, at, &find.read(), &display));
     let filtered = !find.read().is_empty() || (at == Tab::Plates && look() != Look::default());
     let picked = match &*open.read() {
         Some(Open::Entry(id) | Open::Rule(id, _)) => Some(id.clone()),
         _ => None,
     };
+    let rows = (kho.as_ref()).map(|k| {
+        let all = lines(k, at, &find.read(), &display);
+        folded(all, &branches.read(), picked.as_deref())
+    });
     let peers = kho.as_ref().map(|k| {
         let this = picked.as_ref().and_then(|id| k.company(id));
         let level = this.and_then(|c| c.cap_1.clone());
         (k.cong_ty.iter())
             .filter(|c| c.cap_1 == level && Some(c.id()) != picked)
-            .map(|c| c.ten.clone())
+            .map(|c| (c.ten.clone(), full_name(c)))
             .collect::<Vec<_>>()
     });
     rsx! {
@@ -710,8 +830,8 @@ pub fn KhoScreen(
                 }
             }
             datalist { id: COMPANIES,
-                for c in peers.into_iter().flatten() {
-                    option { key: "{c}", value: c.clone() }
+                for (ten, both) in peers.into_iter().flatten() {
+                    option { key: "{ten}", value: ten.clone(), label: both }
                 }
             }
             div { class: "flex min-h-0 flex-1 gap-4",
@@ -739,6 +859,12 @@ pub fn KhoScreen(
                                 act,
                             }
                         }
+                        if let Some(k) = kho.as_ref().filter(|_| at == Tab::Companies) {
+                            CompanyLine { source: k.nguon_ct.clone(), disabled, display, act }
+                            if let Some(s) = k.nguon_ct.clone().filter(|s| !s.hoi.is_empty()) {
+                                Asks { asks: s.hoi, kho: k.clone(), disabled, act }
+                            }
+                        }
                         div { class: "flex flex-wrap items-end gap-2",
                             if let Some(hint) = at.search() {
                                 input {
@@ -748,7 +874,7 @@ pub fn KhoScreen(
                                     "aria-label": hint,
                                     placeholder: hint,
                                     value: find(),
-                                    oninput: move |e| find.set(e.value()),
+                                    oninput: move |e| search.call(e.value()),
                                 }
                             }
                             if at == Tab::Plates {
@@ -782,12 +908,12 @@ pub fn KhoScreen(
                                         tab: at,
                                         filtered,
                                         loading: at == Tab::Plates && kho.as_ref().is_some_and(|k| k.tam.is_none()),
-                                        on_clear: move |()| { find.set(String::new()); look.set(Look::default()); },
+                                        on_clear: move |()| { search.call(String::new()); look.set(Look::default()); },
                                         on_add: move |()| show.call(Open::New),
                                     }
                                 },
                                 rows => rsx! {
-                                    Rows { tab: at, rows, picked: picked.clone(), on_open: move |id| show.call(Open::Entry(id)) }
+                                    Rows { tab: at, rows, picked: picked.clone(), on_open: move |id| show.call(Open::Entry(id)), on_toggle: toggle }
                                 },
                             }
                         }
@@ -898,6 +1024,7 @@ fn Rows(
     rows: Option<Vec<Line>>,
     picked: Option<String>,
     on_open: EventHandler<String>,
+    on_toggle: Callback<String>,
 ) -> Element {
     let cols = tab.cols();
     let busy = rows.is_none().to_string();
@@ -925,7 +1052,8 @@ fn Rows(
             tbody {
                 if let Some(all) = rows {
                     for (r, line) in all.into_iter().enumerate() {
-                        Row { key: "{r}", line, classes: cols.iter().map(cell).collect::<Vec<_>>(), picked: picked.clone(), on_open }
+                        // By what it shows: a row keeps its place in the page when a branch above it opens.
+                        Row { key: "{line.open.clone().unwrap_or_else(|| r.to_string())}", line, classes: cols.iter().map(cell).collect::<Vec<_>>(), picked: picked.clone(), on_open, on_toggle }
                     }
                 } else {
                     for r in 0..8 {
@@ -949,6 +1077,7 @@ fn Row(
     classes: Vec<String>,
     picked: Option<String>,
     on_open: EventHandler<String>,
+    on_toggle: Callback<String>,
 ) -> Element {
     let id = line.open;
     let class = match &id {
@@ -961,7 +1090,10 @@ fn Row(
         tr {
             class,
             "data-k": id.clone(),
-            onclick: move |_| if let Some(id) = id.clone() { on_open.call(id) },
+            onclick: {
+                let id = id.clone();
+                move |_| if let Some(id) = id.clone() { on_open.call(id) }
+            },
             for (cell, class) in line.cells.into_iter().zip(classes) {
                 td { class,
                     match cell {
@@ -973,9 +1105,10 @@ fn Row(
                                 span { class: "my-px mr-1 inline-block whitespace-nowrap rounded-md border border-[var(--border-c)] bg-[var(--bg)] px-2", {s} }
                             }
                         },
-                        Cell::Name(s, child) => rsx! {
-                            button { class: if child { "ml-5 py-0.5 text-left font-semibold hover:underline" } else { "py-0.5 text-left font-semibold hover:underline" }, r#type: "button", {s} }
+                        Cell::Name(s) => rsx! {
+                            button { class: "py-0.5 text-left font-semibold hover:underline", r#type: "button", {s} }
                         },
+                        Cell::Company(twig) => rsx! { Branch { twig, id: id.clone().unwrap_or_default(), on_toggle } },
                         Cell::Gone(s) => rsx! {
                             button { class: "py-0.5 text-left font-semibold hover:underline", r#type: "button", {s} }
                             span { class: "ml-2 inline-block whitespace-nowrap rounded-md border border-[var(--warn)] px-2 text-xs text-[var(--warn)]", {t("kho.sheet_gone")} }
@@ -988,6 +1121,49 @@ fn Row(
                         },
                         Cell::Handle => rsx! { button { class: SMALL, r#type: "button", {t("kho.handle")} } },
                     }
+                }
+            }
+        }
+    }
+}
+
+/// The arrow of a branch, the line down to a level 2, and the two names.
+#[component]
+fn Branch(twig: Twig, id: String, on_toggle: Callback<String>) -> Element {
+    let words = if twig.open { "kho.fold" } else { "kho.unfold" };
+    rsx! {
+        div { class: if twig.up.is_some() { "relative flex min-w-0 items-start pl-14" } else { "flex min-w-0 items-start gap-1" },
+            if twig.up.is_some() {
+                // Reaches over the padding of the cell, so the lines of two rows meet.
+                span { class: "absolute -inset-y-2 left-4 w-px bg-[var(--text-muted)] opacity-50", "aria-hidden": "true" }
+            } else {
+                // One width for every level 1: on a phone the arrow grows for the finger, the names stay in line.
+                span { class: "flex w-8 shrink-0 justify-center",
+                    if twig.kids > 0 {
+                        button {
+                            class: "flex h-8 w-8 shrink-0 items-center justify-center rounded-md hover:bg-[var(--hover-bg)]",
+                            r#type: "button",
+                            "data-role": "kho-nhanh",
+                            "aria-expanded": twig.open.to_string(),
+                            "aria-label": format!("{} {}", t(words), twig.name),
+                            onclick: move |e| {
+                                e.stop_propagation();
+                                on_toggle.call(id.clone());
+                            },
+                            {chevron(twig.open)}
+                        }
+                    }
+                }
+            }
+            div { class: "min-w-0 py-0.5",
+                button { class: "break-words text-left font-semibold hover:underline", r#type: "button", {twig.name} }
+                if twig.kids > 0 {
+                    span { class: "ml-1.5 tabular-nums text-[var(--text-muted)]", title: t("kho.level_2_list"), "({twig.kids})" }
+                }
+                match twig.under {
+                    Some(Ok(name)) => rsx! { p { class: "break-words text-xs text-[var(--text-muted)]", {name} } },
+                    Some(Err(none)) => rsx! { p { class: "text-xs italic text-[var(--text-muted)]", {none} } },
+                    None => rsx! {},
                 }
             }
         }
@@ -1244,6 +1420,151 @@ impl Draft {
     }
 }
 
+/// How the last read of a source went. `of`: its name, and the start of the sentence that it failed.
+fn last_read(
+    of: [&str; 2],
+    count: &str,
+    (last, good, why): (i64, Option<i64>, Option<&str>),
+    display: &Display,
+) -> String {
+    let at = |secs: i64| fmt_datetime(u64::try_from(secs).unwrap_or(0) * 1000, display);
+    let [source, failed] = of;
+    match (why, good) {
+        (Some(why), good) => {
+            let using = match good {
+                Some(g) => format!("{} {}.", t("kho.sheet_using"), at(g)),
+                None => t("kho.sheet_never").to_owned(),
+            };
+            format!("{failed} {} ({why}). {using}", at(last))
+        }
+        (None, Some(g)) => format!("{source} · {count} · {} {}", t("kho.sheet_read"), at(g)),
+        (None, None) => format!("{source} · {}", t("kho.sheet_never")),
+    }
+}
+
+/// Where the companies come from, and the button that reads the price database now.
+#[component]
+fn CompanyLine(
+    source: Option<CompanySource>,
+    disabled: bool,
+    display: Display,
+    act: Callback<Act>,
+) -> Element {
+    let Some(s) = source else {
+        return rsx! { p { class: NOTE, "data-role": "kho-nguon", {t("kho.source_none")} } };
+    };
+    let words = last_read(
+        [t("kho.source"), t("kho.source_failed")],
+        &format!("{} {}", s.so, t("kho.source_companies")),
+        (s.luc, s.luc_duoc, s.loi.as_deref()),
+        &display,
+    );
+    let update = move |agreed: i64| {
+        act.call((
+            "cong-ty",
+            json!({ "hanh_dong": "cap-nhat-nguon", "xac_nhan": agreed }),
+            None,
+        ));
+    };
+    rsx! {
+        div {
+            class: "flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-3 py-2",
+            "data-role": "kho-nguon",
+            p { class: if s.loi.is_some() { "min-w-0 flex-[1_1_260px] break-words text-[var(--err)]" } else { "min-w-0 flex-[1_1_260px] break-words" }, {words} }
+            button { class: SMALL, r#type: "button", "data-role": "kho-cap-nhat", disabled, onclick: move |_| update(0), {t("kho.source_update")} }
+            if let Some(lost) = s.mat {
+                button { class: SMALL, r#type: "button", "data-role": "kho-van-lay", disabled, onclick: move |_| update(lost), {t("kho.source_agree")} " {lost} " {t("kho.source_companies")} }
+            }
+        }
+    }
+}
+
+/// Companies of the database that may be one the store has: a person says.
+#[component]
+fn Asks(asks: Vec<Ask>, kho: Kho, disabled: bool, act: Callback<Act>) -> Element {
+    let answer = move |am: &str, what: Value| {
+        let mut v = json!({ "hanh_dong": "tra-loi-nguon", "am": am });
+        if let (Some(v), Value::Object(what)) = (v.as_object_mut(), what) {
+            v.extend(what);
+        }
+        act.call(("cong-ty", v, None));
+    };
+    let name_of = |l: &Like| {
+        let c = Company {
+            ten: l.ten.clone(),
+            cap_1: l.cap_1.clone(),
+            ..Company::default()
+        };
+        let c = kho.company(&c.id()).cloned().unwrap_or(c);
+        match &c.cap_1 {
+            Some(up) => format!("{} ({} {up})", c.shown(), t("kho.level_2_of")),
+            None => c.shown().to_owned(),
+        }
+    };
+    rsx! {
+        section {
+            class: "max-h-[40%] shrink-0 overflow-auto rounded-lg border border-[var(--warn)] bg-[var(--surface)] px-3 py-2",
+            "data-role": "kho-hoi",
+            h3 { class: "font-semibold", {t("kho.asks")} " ({asks.len()})" }
+            ul {
+                for a in asks {
+                    li { key: "{a.am}", class: "flex flex-wrap items-center gap-2 border-t border-[var(--border-c)] py-2 first:border-t-0",
+                        p { class: "min-w-0 flex-[1_1_260px] break-words",
+                            strong { {a.am.clone()} if let Some(n) = &a.nhat { " / {n}" } }
+                            // None left when the one it looked like turned out to be another.
+                            if !a.giong.is_empty() {
+                                " " {t("kho.ask_is")} " "
+                                {a.giong.iter().map(name_of).collect::<Vec<_>>().join(t("kho.ask_or"))}
+                                " " {t("kho.ask_end")}
+                            }
+                        }
+                        div { class: "flex flex-wrap gap-1.5",
+                            for l in a.giong.clone() {
+                                button {
+                                    key: "{l.cap_1:?} {l.ten}",
+                                    class: SMALL,
+                                    r#type: "button",
+                                    "data-role": "kho-dung",
+                                    "aria-label": format!("{} {}: {}", t("kho.ask_yes"), name_of(&l), a.am),
+                                    disabled,
+                                    onclick: {
+                                        let am = a.am.clone();
+                                        let is = company(&l.ten, l.cap_1.as_deref());
+                                        move |_| answer(&am, json!({ "la": is }))
+                                    },
+                                    if a.giong.len() == 1 { {t("kho.ask_yes")} } else { {t("kho.ask_yes")} ", " {name_of(&l)} }
+                                }
+                            }
+                            button {
+                                class: SMALL,
+                                r#type: "button",
+                                "aria-label": format!("{}: {}", t("kho.ask_no"), a.am),
+                                disabled,
+                                onclick: {
+                                    let am = a.am.clone();
+                                    move |_| answer(&am, json!({ "moi": true }))
+                                },
+                                {t("kho.ask_no")}
+                            }
+                            button {
+                                class: SMALL,
+                                r#type: "button",
+                                "aria-label": format!("{}: {}", t("kho.ask_later"), a.am),
+                                disabled,
+                                onclick: {
+                                    let am = a.am.clone();
+                                    move |_| answer(&am, json!({ "de_sau": true }))
+                                },
+                                {t("kho.ask_later")}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Where the materials come from, how the last read went, and the button that reads it now.
 #[component]
 fn SheetLine(
@@ -1256,24 +1577,12 @@ fn SheetLine(
     let Some(s) = sheet else {
         return rsx! { p { class: NOTE, "data-role": "kho-bang", {t("kho.sheet_none")} } };
     };
-    let at = |secs: i64| fmt_datetime(u64::try_from(secs).unwrap_or(0) * 1000, &display);
-    let words = match (&s.loi, s.luc_duoc) {
-        (Some(why), good) => {
-            let using = match good {
-                Some(g) => format!("{} {}.", t("kho.sheet_using"), at(g)),
-                None => t("kho.sheet_never").to_owned(),
-            };
-            format!("{} {} ({why}). {using}", t("kho.sheet_failed"), at(s.luc))
-        }
-        (None, Some(g)) => format!(
-            "{} · {count} {} · {} {}",
-            t("kho.sheet_source"),
-            t("kho.sheet_materials"),
-            t("kho.sheet_read"),
-            at(g)
-        ),
-        (None, None) => format!("{} · {}", t("kho.sheet_source"), t("kho.sheet_never")),
-    };
+    let words = last_read(
+        [t("kho.sheet_source"), t("kho.sheet_failed")],
+        &format!("{count} {}", t("kho.sheet_materials")),
+        (s.luc, s.luc_duoc, s.loi.as_deref()),
+        &display,
+    );
     let update = move |agreed: i64| {
         act.call((
             "tu-vung",
@@ -1565,18 +1874,22 @@ fn CompanyNew(
     close: Callback<()>,
 ) -> Element {
     let name = use_signal(String::new);
+    let reading = use_signal(String::new);
     let up = use_signal(String::new);
     let wrong: Signal<Wrong> = use_signal(|| None);
     let mut options = vec![(String::new(), t("kho.is_level_1").to_owned())];
-    options.extend(
-        (kho.cong_ty.iter().filter(|c| c.cap_1.is_none()))
-            .map(|c| (c.ten.clone(), format!("{} {}", t("kho.level_2_of"), c.ten))),
-    );
+    options.extend((kho.cong_ty.iter().filter(|c| c.cap_1.is_none())).map(|c| {
+        (
+            c.ten.clone(),
+            format!("{} {}", t("kho.level_2_of"), full_name(c)),
+        )
+    }));
     let save = use_callback(move |()| {
-        let ten = name.peek().trim().to_owned();
-        if ten.is_empty() {
+        let typed = |s: Signal<String>| Some(s.peek().trim().to_owned()).filter(|s| !s.is_empty());
+        let (nhat, am) = (typed(name), typed(reading));
+        let Some(ten) = nhat.clone().or_else(|| am.clone()) else {
             return say(wrong, "kho-cty", t("kho.need_company"));
-        }
+        };
         let cap_1 = Some(up.peek().clone()).filter(|u| !u.is_empty());
         let this = Company {
             ten: ten.clone(),
@@ -1584,13 +1897,22 @@ fn CompanyNew(
             ..Company::default()
         };
         let taken = (kho.cong_ty.iter()).any(|c| {
-            c.cap_1 == this.cap_1 && (c.gop.iter().chain([&c.ten])).any(|n| fold(n) == fold(&ten))
+            c.cap_1 == this.cap_1
+                && [&nhat, &am]
+                    .into_iter()
+                    .flatten()
+                    .any(|n| c.is_called(n) || fold(&c.ten) == fold(n))
         });
         if taken {
             return say(wrong, "kho-cty", t("kho.company_exists"));
         }
         // Next the user writes its standards.
-        let v = json!({ "hanh_dong": "them", "cong_ty": this.peer(&ten) });
+        let mut v = json!({ "hanh_dong": "them", "cong_ty": this.peer(&ten) });
+        for (key, s) in [("nhat", nhat), ("am", am)] {
+            if let Some(s) = s {
+                v[key] = s.into();
+            }
+        }
         act.call(("cong-ty", v, Some(Open::Entry(this.id()))));
     });
     rsx! {
@@ -1600,6 +1922,7 @@ fn CompanyNew(
             close,
             foot: rsx! { Foot { words: t("kho.company_add"), disabled, close, save } },
             Field { id: "kho-cty", label: t("kho.company_name"), value: name, wrong, hint: t("kho.company_hint"), on_enter: save }
+            Field { id: "kho-am", label: t("kho.company_reading"), value: reading, wrong, hint: t("kho.reading_hint"), on_enter: save }
             Choice { id: "kho-cha", label: t("kho.company_up"), value: up, options }
             p { class: NOTE, {t("kho.company_next")} }
         }
@@ -1661,7 +1984,7 @@ fn CompanyPanel(
     let new_rule = id.clone();
     rsx! {
         Panel {
-            title: this.ten.clone(),
+            title: this.shown().to_owned(),
             wide: true,
             refused,
             close,
@@ -1671,6 +1994,10 @@ fn CompanyPanel(
                     Some(c) => format!("{} {c}, {} {}", t("kho.level_2_of"), this.so_don, t("kho.orders")),
                     None => format!("{}, {} {}", t("kho.level_1"), this.so_don, t("kho.orders")),
                 }
+            }
+            // Boxes start again from the names when these change.
+            for this in [this.clone()] {
+                TwoNames { key: "{this.nhat:?} {this.am:?}", this, disabled, act }
             }
             section { "data-role": "kho-quy-chuan",
                 div { class: "mb-1 flex items-center justify-between gap-2",
@@ -1728,7 +2055,7 @@ fn CompanyPanel(
                         }
                         for c in under {
                             li { key: "{c.ten}", class: "flex items-center gap-2 border-t border-[var(--border-c)] py-1.5 first:border-t-0",
-                                span { class: "min-w-0 break-words", {c.ten.clone()} }
+                                span { class: "min-w-0 break-words", {full_name(&c)} }
                                 span { class: NOTE, "{c.quy_chuan.len()} " {t("kho.rules")} }
                                 button { class: format!("ml-auto {SMALL}"), r#type: "button", "aria-label": "{t(\"kho.open\")} {c.ten}", onclick: move |_| show.call(Open::Entry(c.id())), {t("kho.open")} }
                             }
@@ -1748,6 +2075,40 @@ fn CompanyPanel(
             }
             Field { id: "kho-gop", label: t("kho.merge_label"), value: merge, wrong, hint: t("kho.merge_hint"), list: COMPANIES, on_enter: save }
             p { class: NOTE, {t("kho.merge_note")} }
+        }
+    }
+}
+
+/// The Japanese name and the reading of a company. A suggested reading waits in the box: only the
+/// button keeps it.
+#[component]
+fn TwoNames(this: Company, disabled: bool, act: Callback<Act>) -> Element {
+    let hint = this.am_goi_y.clone().filter(|_| this.am.is_none());
+    let name = use_signal(|| this.nhat.clone().unwrap_or_default());
+    let reading = use_signal(|| (this.am.clone().or(hint.clone())).unwrap_or_default());
+    let wrong: Signal<Wrong> = use_signal(|| None);
+    let suggested = hint.is_some() && hint.as_deref() == Some(reading.read().trim());
+    let save = use_callback(move |()| {
+        let (nhat, am) = (
+            name.peek().trim().to_owned(),
+            reading.peek().trim().to_owned(),
+        );
+        if nhat.is_empty() && am.is_empty() {
+            return say(wrong, "kho-ten-nhat", t("kho.need_company"));
+        }
+        let v = json!({ "hanh_dong": "dat-ten", "cong_ty": this.peer(&this.ten), "nhat": nhat, "am": am });
+        act.call(("cong-ty", v, Some(Open::Entry(this.id()))));
+    });
+    rsx! {
+        section { class: "flex flex-col gap-2", "data-role": "kho-hai-ten",
+            Field { id: "kho-ten-nhat", label: t("kho.company_name"), value: name, wrong, on_enter: save }
+            Field { id: "kho-ten-am", label: t("kho.company_reading"), value: reading, wrong, on_enter: save }
+            div { class: "flex items-center gap-2",
+                if suggested {
+                    p { class: NOTE, role: "status", {t("kho.reading_suggested")} }
+                }
+                button { class: format!("ml-auto {SMALL}"), r#type: "button", "data-role": "kho-luu-ten", disabled, onclick: move |_| save.call(()), {t("kho.names_save")} }
+            }
         }
     }
 }
@@ -2072,7 +2433,7 @@ mod tests {
     fn a_material_gone_from_the_sheet_is_marked() {
         let mut k = kho();
         let cell = |k: &Kho| lines(k, Tab::Materials, "", &UTC).remove(0).cells.remove(0);
-        assert_eq!(cell(&k), Cell::Name("SUS304 No.1".into(), false));
+        assert_eq!(cell(&k), Cell::Name("SUS304 No.1".into()));
         k.vat_lieu[0].nguon = "bang_cu".into();
         assert_eq!(cell(&k), Cell::Gone("SUS304 No.1".into()));
     }
@@ -2213,5 +2574,200 @@ mod tests {
         assert_eq!(thicknesses("3 1.5"), Some(vec![1.5, 3.0]));
         assert_eq!(thicknesses(""), Some(vec![]));
         assert_eq!((thicknesses("1,5"), thicknesses("0")), (None, None));
+    }
+
+    fn two_names() -> Kho {
+        serde_json::from_value(json!({ "cong_ty": [
+            { "ten": "ミナト", "nhat": "ミナト", "am": "MINATO", "so_don": 2 },
+            { "ten": "ハマ", "nhat": "ハマ", "am_goi_y": "HAMA", "cap_1": "ミナト" },
+            { "ten": "KITA", "am": "KITA" },
+            { "ten": "SORA", "am": "SORA" },
+            { "ten": "ウミ", "nhat": "ウミ", "cap_1": "SORA" }] }))
+        .unwrap()
+    }
+
+    fn tree(find: &str, branches: &Branches, picked: Option<&str>) -> Vec<(String, usize, bool)> {
+        let rows = folded(
+            lines(&two_names(), Tab::Companies, find, &UTC),
+            branches,
+            picked,
+        );
+        (rows.into_iter())
+            .map(|mut l| match l.cells.remove(0) {
+                Cell::Company(t) => (l.open.unwrap(), t.kids, t.open),
+                c => panic!("{c:?}"),
+            })
+            .collect()
+    }
+
+    fn row(id: &str, kids: usize, open: bool) -> (String, usize, bool) {
+        (id.into(), kids, open)
+    }
+
+    /// KT-E1, KT-E3: branches are closed until opened; a search opens the ones it found something
+    /// in, and its own presses are forgotten with it.
+    #[test]
+    fn the_tree_opens_what_is_asked_for() {
+        let shut = Branches::default();
+        let closed = [
+            row("ミナト", 1, false),
+            row("KITA", 0, false),
+            row("SORA", 1, false),
+        ];
+        assert_eq!(tree("", &shut, None), closed);
+        let kept = Branches {
+            kept: ["ミナト".to_owned()].into(),
+            ..Branches::default()
+        };
+        let open = [
+            row("ミナト", 1, true),
+            row("ミナト › ハマ", 0, false),
+            row("KITA", 0, false),
+            row("SORA", 1, false),
+        ];
+        assert_eq!(tree("", &kept, None), open);
+        let found = [row("ミナト", 1, true), row("ミナト › ハマ", 0, false)];
+        assert_eq!(tree("ﾊﾏ", &shut, None), found);
+        // The level 1 itself was found: its branch stays as it was.
+        assert_eq!(tree("minato", &shut, None), [row("ミナト", 1, false)]);
+        let pressed = Branches {
+            flipped: ["ミナト".to_owned()].into(),
+            ..Branches::default()
+        };
+        assert_eq!(tree("ﾊﾏ", &pressed, None), [row("ミナト", 1, false)]);
+        assert_eq!(
+            tree("", &shut, Some("ミナト › ハマ"))[1],
+            row("ミナト › ハマ", 0, false)
+        );
+    }
+
+    /// KT-E4, KT-E5: both names, or which one is missing; either finds the company.
+    #[test]
+    fn a_company_shows_two_names_and_answers_to_both() {
+        let under = |i: usize| second_name(&two_names().cong_ty[i]);
+        assert_eq!(under(0), Some(Ok("MINATO".into())));
+        assert_eq!(under(1), Some(Err("chưa có phiên âm")));
+        assert_eq!(under(2), Some(Err("chưa có tên tiếng Nhật")));
+        for typed in ["㈱ミナト 御中", "minato", "ﾐﾅﾄ"] {
+            assert_eq!(
+                tree(typed, &Branches::default(), None)[0].0,
+                "ミナト",
+                "{typed}"
+            );
+        }
+    }
+
+    /// KT-E1: the arrow is a named button that says whether the branch is open.
+    #[test]
+    fn the_arrow_is_a_button_with_a_state() {
+        #[component]
+        fn Table(open: bool) -> Element {
+            let kept = if open {
+                ["ミナト".to_owned()].into()
+            } else {
+                BTreeSet::new()
+            };
+            let b = Branches {
+                kept,
+                ..Branches::default()
+            };
+            let rows = folded(lines(&two_names(), Tab::Companies, "", &UTC), &b, None);
+            let on_toggle = use_callback(|_: String| {});
+            rsx! { Rows { tab: Tab::Companies, rows: Some(rows), picked: None, on_open: |_| {}, on_toggle } }
+        }
+        let draw = |open: bool| {
+            let mut dom = VirtualDom::new_with_props(Table, TableProps { open });
+            dom.rebuild_in_place();
+            dioxus_ssr::render(&dom)
+        };
+        let h = draw(false);
+        assert_eq!(h.matches("aria-expanded=\"false\"").count(), 2, "{h}");
+        assert!(
+            h.contains("Mở các công ty cấp 2 của ミナト") && !h.contains("ハマ"),
+            "{h}"
+        );
+        assert_controls_named(&h);
+        let h = draw(true);
+        assert!(
+            h.contains("aria-expanded=\"true\"") && h.contains("ハマ"),
+            "{h}"
+        );
+    }
+
+    fn company_line(source: Value) -> String {
+        #[component]
+        fn Draw(source: Option<CompanySource>) -> Element {
+            let act = use_callback(|_: Act| {});
+            let asks = source.as_ref().map(|s| s.hoi.clone()).unwrap_or_default();
+            rsx! {
+                CompanyLine { source, disabled: false, display: UTC, act }
+                Asks { asks, kho: two_names(), disabled: false, act }
+            }
+        }
+        let source = serde_json::from_value(source).unwrap();
+        let mut dom = VirtualDom::new_with_props(Draw, DrawProps { source });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    /// KT-E10, KT-E11, KT-E12 on the screen.
+    #[test]
+    fn the_company_line_tells_its_state() {
+        let d23 = 1_798_012_800;
+        assert!(company_line(Value::Null).contains("Chưa đặt database giá"));
+        let h = company_line(json!({ "luc": d23, "luc_duoc": d23, "so": 12 }));
+        assert!(
+            h.contains("Nguồn: database giá · 12 công ty · lấy lúc 23/12/2026 08:00:00"),
+            "{h}"
+        );
+        assert!(!h.contains("kho-van-lay"), "{h}");
+        let h = company_line(json!({ "luc": d23, "loi": "database trả lời quá lâu" }));
+        assert!(h.contains("Không lấy được công ty lúc 23/12/2026 08:00:00 (database trả lời quá lâu). Chưa lấy được lần nào."), "{h}");
+        let h = company_line(json!({ "luc": d23, "loi": "thiếu 7 trong 12 công ty", "mat": 7 }));
+        assert!(h.contains("kho-van-lay"), "{h}");
+        assert_controls_named(&h);
+    }
+
+    /// KT-E7 on the screen: one question a company, a "yes" for each one it may be.
+    #[test]
+    fn a_question_names_both_sides() {
+        let h = company_line(json!({ "so": 5, "hoi": [
+            { "am": "MINATO KOGYO", "nhat": "ミナト工業", "giong": [{ "ten": "ミナト" }] },
+            { "am": "HAMA", "giong": [{ "ten": "ハマ", "cap_1": "ミナト" }, { "ten": "KITA" }] },
+            { "am": "C", "giong": [] }, { "am": "D", "giong": [] }] }));
+        assert_eq!(h.matches("data-role=\"kho-dung\"").count(), 3, "{h}");
+        assert!(
+            h.contains("MINATO KOGYO") && h.contains("ミナト工業"),
+            "{h}"
+        );
+        assert!(h.contains("ハマ (Cấp 2 của ミナト)"), "{h}");
+        assert!(h.contains("Cần xác nhận (4)"), "{h}");
+        assert_controls_named(&h);
+    }
+
+    /// KT-E13 on the screen: the suggestion is in the box and called one.
+    #[test]
+    fn a_suggested_reading_is_called_one() {
+        let draw = |id: &str| {
+            #[component]
+            fn Names(id: String) -> Element {
+                let this = two_names().company(&id).cloned().unwrap();
+                let act = use_callback(|_: Act| {});
+                rsx! { TwoNames { this, disabled: false, act } }
+            }
+            let mut dom = VirtualDom::new_with_props(Names, NamesProps { id: id.into() });
+            dom.rebuild_in_place();
+            dioxus_ssr::render(&dom)
+        };
+        let h = draw("ミナト › ハマ");
+        assert!(
+            h.contains("value=\"HAMA\"") && h.contains(t("kho.reading_suggested")),
+            "{h}"
+        );
+        let h = draw("ミナト");
+        assert!(
+            h.contains("value=\"MINATO\"") && !h.contains(t("kho.reading_suggested")),
+            "{h}"
+        );
     }
 }

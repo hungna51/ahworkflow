@@ -194,6 +194,8 @@ pub struct Settings {
     /// Per-extension external program open rules (G10).
     #[serde(default, deserialize_with = "deserialize_file_open_rules")]
     pub file_open_rules: Vec<FileOpenRule>,
+    /// Level 1 companies of the knowledge store whose level 2 companies are shown (G18e).
+    pub open_companies: Vec<String>,
 }
 
 pub const DEFAULT_ACCENT: &str = "blue";
@@ -217,6 +219,7 @@ impl Default for Settings {
             last_run_version: None,
             keepwarm_max: 3,
             file_open_rules: Vec::new(),
+            open_companies: Vec::new(),
         }
     }
 }
