@@ -111,6 +111,7 @@
     button, a[href], select, summary, input[type="checkbox"] { cursor: pointer; }
     button:disabled { cursor: not-allowed; opacity: 0.45; }
     :focus-visible { outline: 2px solid var(--accent-c); outline-offset: 2px; }
+    #chat-input:focus-visible { outline: none; }
     /* Dense mouse layout stays compact; touch screens get 44px targets (R-03). */
     @media (pointer: coarse) {
       button, select, summary, [role="tab"], [role="menuitem"],
@@ -162,7 +163,7 @@
       --u074-ease: cubic-bezier(.2, .8, .2, 1);
       --u074-spring: cubic-bezier(.34, 1.45, .64, 1);
       position: absolute; right: 0; top: calc(100% + 10px); z-index: 40;
-      width: min(340px, calc(100vw - 24px)); max-height: 420px;
+      width: min(380px, calc(100vw - 24px)); max-height: 420px;
       display: flex; flex-direction: column; border-radius: 20px;
       background: var(--surface); border: 1px solid var(--border-c);
       box-shadow: 0 20px 44px -18px rgba(0, 0, 0, .48);
@@ -178,14 +179,14 @@
     @keyframes u074-open { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
     .u074-ph { display: flex; align-items: center; gap: 6px; padding: 12px 12px 8px; border-bottom: 1px solid var(--border-c); }
     .u074-tab {
-      height: 28px; padding: 0 11px; border: 0; border-radius: 999px; background: transparent;
-      font-size: 12px; font-weight: 700; color: var(--text-muted);
+      height: 28px; padding: 0 10px; border: 0; border-radius: 999px; background: transparent;
+      font-size: 12px; font-weight: 700; color: var(--text-muted); white-space: nowrap;
       transition: background-color .25s, color .25s;
     }
     .u074-tab[aria-selected="true"] { background: var(--text); color: var(--bg); }
     .u074-all {
       margin-left: auto; border: 0; padding: 4px 6px; background: transparent;
-      font-size: 12px; font-weight: 700; color: var(--accent-c);
+      font-size: 12px; font-weight: 700; color: var(--accent-c); white-space: nowrap;
     }
     .u074-all:disabled { color: var(--text-muted); opacity: .5; cursor: default; }
     .u074-list { flex: 1; margin: 0; padding: 6px 6px 8px; list-style: none; overflow-y: auto; }
@@ -246,11 +247,52 @@
 @keyframes ahw-ring{from{stroke-dashoffset:0}to{stroke-dashoffset:44}}
 @keyframes ahw-indet{0%{transform:translateX(-100%)}100%{transform:translateX(320%)}}
 .ahw-indet{animation:ahw-indet 1.1s linear infinite}
+@keyframes ahw-spin{to{transform:rotate(360deg)}}
+.ahw-spin{animation:ahw-spin .8s linear infinite}
 @media (prefers-reduced-motion:reduce){
-.ahw-skel,.ahw-reveal,.ahw-pop,.ahw-back,.ahw-undo,.ahw-slide-l,.ahw-slide-r,.ahw-indet{animation:none!important}
+.ahw-skel,.ahw-reveal,.ahw-pop,.ahw-back,.ahw-undo,.ahw-slide-l,.ahw-slide-r,.ahw-indet,.ahw-spin{animation:none!important}
 .ahw-leave{animation:none;display:none}
 .ahw-fadeout{animation:none;display:none}
 }
+/* Microsoft Teams-style image lightbox for order chat. */
+.ahw-lb{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;background:rgba(16,16,18,.96);color:#fff;outline:none}
+.ahw-lb-bar{display:flex;height:48px;flex-shrink:0;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid rgba(255,255,255,.1);background:rgba(20,20,22,.92);padding:0 12px}
+.ahw-lb-btn{display:flex;width:32px;height:32px;flex-shrink:0;align-items:center;justify-content:center;border-radius:6px;color:rgba(255,255,255,.86);background:transparent;border:none;transition:background .15s,color .15s}
+.ahw-lb-btn:hover{background:rgba(255,255,255,.15);color:#fff}
+.ahw-lb-btn:focus-visible{outline:2px solid rgba(255,255,255,.75);outline-offset:1px}
+.ahw-lb-back{border:1px solid rgba(255,255,255,.28)}
+.ahw-lb-sub{font-size:12px;color:rgba(255,255,255,.65)}
+.ahw-lb-pct{height:32px;border-radius:6px;padding:0 8px;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;color:rgba(255,255,255,.86);background:transparent;border:none}
+.ahw-lb-pct:hover{background:rgba(255,255,255,.15);color:#fff}
+.ahw-lb-sep{width:1px;height:16px;margin:0 4px;background:rgba(255,255,255,.2)}
+.ahw-lb-stage{position:relative;display:flex;min-height:0;flex:1;align-items:center;justify-content:center;overflow:hidden;user-select:none}
+.ahw-lb-stage.is-zoom-in{cursor:zoom-in}
+.ahw-lb-stage.is-grab{cursor:grab}
+.ahw-lb-stage.is-grabbing{cursor:grabbing}
+.ahw-lb-img{max-height:calc(100vh - 148px);max-width:calc(100vw - 96px);border-radius:4px;object-fit:contain;transition:transform 75ms ease-out}
+.ahw-lb-nav{position:absolute;top:50%;transform:translateY(-50%);z-index:2;display:flex;width:44px;height:44px;align-items:center;justify-content:center;border-radius:9999px;background:rgba(0,0,0,.55);color:rgba(255,255,255,.92);border:none;transition:background .15s,color .15s}
+.ahw-lb-nav:hover{background:rgba(0,0,0,.82);color:#fff}
+.ahw-lb-nav:focus-visible{outline:2px solid rgba(255,255,255,.75)}
+.ahw-lb-prev{left:16px}
+.ahw-lb-next{right:16px}
+.ahw-lb-strip{display:flex;height:80px;flex-shrink:0;align-items:center;justify-content:center;gap:8px;overflow-x:auto;border-top:1px solid rgba(255,255,255,.1);background:rgba(20,20,22,.92);padding:0 16px}
+.ahw-lb-thumb{width:64px;height:56px;flex-shrink:0;overflow:hidden;border-radius:6px;border:1px solid rgba(255,255,255,.2);opacity:.55;padding:0;background:#111;transition:opacity .15s,border-color .15s,box-shadow .15s}
+.ahw-lb-thumb:hover{opacity:.9}
+.ahw-lb-thumb.is-active{border-color:#fff;box-shadow:0 0 0 1px #fff;opacity:1}
+.ahw-lb-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+/* Bottom-right corner push notifications (toasts). */
+.ahw-toasts{position:fixed;right:16px;bottom:16px;z-index:60;display:flex;flex-direction:column;gap:8px;width:min(360px,calc(100vw - 32px));pointer-events:none}
+@keyframes ahw-toast-in{from{opacity:0;transform:translateY(14px) scale(.97)}to{opacity:1;transform:none}}
+.ahw-toast{pointer-events:auto;display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-radius:12px;background:var(--surface);border:1px solid var(--border-c);box-shadow:0 16px 36px -14px rgba(0,0,0,.48);animation:ahw-toast-in .22s cubic-bezier(.2,.8,.2,1) both}
+.ahw-toast-dot{width:8px;height:8px;margin-top:5px;flex-shrink:0;border-radius:9999px;background:var(--accent-c)}
+.ahw-toast-dot.is-err{background:var(--err)}
+.ahw-toast-dot.is-tag{background:#f59e0b}
+.ahw-toast-body{flex:1;min-width:0;text-align:left;background:transparent;border:0;padding:0;color:var(--text)}
+.ahw-toast-title{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--text)}
+.ahw-toast-tag{padding:1px 6px;border-radius:999px;background:rgba(245,158,11,.18);color:#f59e0b;font-size:11px;font-weight:700;line-height:1.3}
+.ahw-toast-msg{margin-top:2px;font-size:12px;color:var(--text-muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.ahw-toast-x{display:flex;width:22px;height:22px;flex-shrink:0;align-items:center;justify-content:center;border-radius:6px;background:transparent;border:0;color:var(--text-muted);font-size:14px;line-height:1}
+.ahw-toast-x:hover{background:var(--hover-bg);color:var(--text)}
 </style>
     /* G14 v2 A5: a chip of the search box pops in (item 5.5); off under reduced motion. */
     @keyframes ahw-pop { 0% { transform: scale(.8); } 60% { transform: scale(1.08); } 100% { transform: scale(1); } }

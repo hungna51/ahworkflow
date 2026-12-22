@@ -82,28 +82,17 @@ fn hex(c: Rgb) -> String {
     format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
 }
 
-/// The background of a row of colour `color`: exact chosen colour with readable foreground text.
+/// The background of a row of colour `color`, for both themes at once: the theme sets which of
+/// the two shares counts (`--wl` and `--wd`, one of them 1 and the other 0).
 fn row_background(color: Option<Rgb>) -> String {
     match color {
         None => "background-color:var(--surface)".into(),
-        Some(c) => {
-            let dark_fg = Rgb {
-                r: 0x11,
-                g: 0x18,
-                b: 0x27,
-            };
-            let light_fg = Rgb {
-                r: 0xf3,
-                g: 0xf4,
-                b: 0xf6,
-            };
-            let fg = if contrast(dark_fg, c) >= contrast(light_fg, c) {
-                "#111827"
-            } else {
-                "#f3f4f6"
-            };
-            format!("background-color:{};color:{fg}", hex(c))
-        }
+        Some(c) => format!(
+            "--tint-l:{}%;--tint-d:{}%;background-color:color-mix(in srgb, {} calc(var(--tint-l) * var(--wl) + var(--tint-d) * var(--wd)), var(--surface))",
+            row_tint_pct(c, Look::Light),
+            row_tint_pct(c, Look::Dark),
+            hex(c)
+        ),
     }
 }
 
