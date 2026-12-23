@@ -9,11 +9,13 @@ pub mod confirm;
 pub mod draft;
 pub mod hub;
 pub mod merge;
+pub mod picture;
 pub mod pool;
 pub mod prompt;
 mod redact;
 pub mod session;
 mod settings;
+mod textcall;
 pub mod tools;
 
 pub use redact::Redactor;

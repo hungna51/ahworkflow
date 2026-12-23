@@ -68,6 +68,7 @@ dependencies = [
  "ulid",
  "ureq",
  "win32job",
+ "windows 0.62.2",
  "zip",
 ]
 

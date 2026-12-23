@@ -30,6 +30,8 @@ minisign-verify = "0.3.2"
 
 [target.'cfg(windows)'.dependencies]
 win32job = "2"
+# Draws PDF pages (G19 13a); already in the tree through `trash` and `win32job`.
+windows = { version = "0.62", features = ["Data_Pdf", "Foundation", "Storage_Streams"] }
 
 [dev-dependencies]
 minisign = "0.11.0"

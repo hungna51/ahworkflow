@@ -9,12 +9,12 @@ use std::time::{Duration, Instant};
 
 use ahw_core::ai::models::{ModelDef, ModelKind};
 use ahw_core::ai::provider::{Cli, Message, Provider, ProviderError, Request, Response};
+use ahw_core::assistant::AssistantSettings;
 use ahw_core::assistant::agent::{Agent, TurnEnd};
 use ahw_core::assistant::ask::{self, ASK_USER};
 use ahw_core::assistant::confirm::{Card, Confirmer, Decision};
 use ahw_core::assistant::prompt::ScreenContext;
 use ahw_core::assistant::session::{SessionEvent as E, SessionLog};
-use ahw_core::assistant::AssistantSettings;
 use ahw_core::claude::{Cli as ClaudeCli, Engine, Mode, Pipe};
 use serde_json::{Value, json};
 
@@ -92,8 +92,10 @@ fn ask_with(
     let report = worker.join().unwrap();
     assert_eq!(report.end, TurnEnd::Normal);
     let events: Vec<E> = log.events().unwrap().into_iter().map(|l| l.event).collect();
+    // The last one: a rig that asks twice keeps both turns in one chat.
     let result = events
         .iter()
+        .rev()
         .find_map(|e| match e {
             E::ToolResult {
                 ok: true, summary, ..
@@ -150,10 +152,7 @@ fn g19_51_the_model_is_told_when_a_question_needs_a_picture() {
         assert!(spec.description.contains(word), "{word}");
     }
     let q = &spec.input_schema["properties"]["questions"]["items"]["properties"];
-    for image in [
-        &q["image"],
-        &q["options"]["items"]["properties"]["image"],
-    ] {
+    for image in [&q["image"], &q["options"]["items"]["properties"]["image"]] {
         for name in ["path", "page", "crop", "svg", "alt"] {
             assert!(image["properties"][name].is_object(), "{name}: {image}");
         }
@@ -209,7 +208,10 @@ fn g19_53_a_picture_is_kept_with_the_chat() {
     let path = put(&r.dir.path().join("ve/khoanh.png"), PNG);
     let asked = ask(&r, one_question(by_path(&path), by_path(&path)));
     let image = image_of(&asked.card);
-    assert!(image["path"].is_null() && image["error"].is_null(), "{image}");
+    assert!(
+        image["path"].is_null() && image["error"].is_null(),
+        "{image}"
+    );
     assert_eq!(image["source"], "khoanh.png");
     let name = image["file"].as_str().unwrap().to_owned();
     assert_eq!(
@@ -272,8 +274,17 @@ fn g19_55_added_folders_and_the_open_workflow_are_allowed() {
         claude_dirs: vec![extra.path().display().to_string()],
         ..AssistantSettings::default()
     };
-    let asked = ask_with(&r, one_question(by_path(&there), Value::Null), settings, None);
-    assert!(image_of(&asked.card)["file"].is_string(), "{}", asked.card.args);
+    let asked = ask_with(
+        &r,
+        one_question(by_path(&there), Value::Null),
+        settings,
+        None,
+    );
+    assert!(
+        image_of(&asked.card)["file"].is_string(),
+        "{}",
+        asked.card.args
+    );
 
     put(&r.dir.path().join("workflows/wf/y.png"), PNG);
     let screen = ScreenContext {
@@ -286,7 +297,11 @@ fn g19_55_added_folders_and_the_open_workflow_are_allowed() {
         AssistantSettings::default(),
         Some(screen),
     );
-    assert!(image_of(&asked.card)["file"].is_string(), "{}", asked.card.args);
+    assert!(
+        image_of(&asked.card)["file"].is_string(),
+        "{}",
+        asked.card.args
+    );
 }
 
 #[cfg(windows)]
@@ -303,14 +318,18 @@ fn g19_56_a_link_that_leads_out_is_refused() {
         .output()
         .unwrap();
     assert!(made.status.success(), "no junction");
-    let asked = ask(&r, one_question(by_path(&link.join("far.png")), Value::Null));
+    let asked = ask(
+        &r,
+        one_question(by_path(&link.join("far.png")), Value::Null),
+    );
     refused(&asked, "junction");
 }
 
 #[test]
 fn g19_57_a_drawn_svg_is_marked_as_an_illustration_and_an_active_one_is_refused() {
     let r = rig();
-    let good = r##"<svg viewBox="0 0 10 10"><defs><circle id="c" r="2"/></defs><use href="#c"/></svg>"##;
+    let good =
+        r##"<svg viewBox="0 0 10 10"><defs><circle id="c" r="2"/></defs><use href="#c"/></svg>"##;
     let asked = ask(
         &r,
         one_question(
@@ -324,7 +343,10 @@ fn g19_57_a_drawn_svg_is_marked_as_an_illustration_and_an_active_one_is_refused(
     let name = image["file"].as_str().unwrap();
     let kept = std::fs::read_to_string(asked.log.dir().join("files").join(name)).unwrap();
     // Without a namespace an <img> draws nothing.
-    assert!(kept.contains("xmlns=\"http://www.w3.org/2000/svg\""), "{kept}");
+    assert!(
+        kept.contains("xmlns=\"http://www.w3.org/2000/svg\""),
+        "{kept}"
+    );
     let url = asked.log.picture_url(name).unwrap();
     assert!(url.starts_with("data:image/svg+xml;base64,"), "{url}");
 
@@ -394,8 +416,10 @@ fn g19_58_a_pdf_page_is_drawn_and_cropped() {
     };
     let (w, h) = size(json!({"path": path, "page": 1, "alt": "hình thử"}));
     assert!((w / h - 2.0).abs() < 0.02 && w >= 600.0, "{w}x{h}");
-    let (w, h) = size(json!({"path": path, "page": 1, "crop": [0.0, 0.0, 0.25, 1.0],
-        "alt": "hình thử"}));
+    let (w, h) = size(
+        json!({"path": path, "page": 1, "crop": [0.0, 0.0, 0.25, 1.0],
+        "alt": "hình thử"}),
+    );
     assert!((w / h - 0.5).abs() < 0.02, "{w}x{h}");
     let asked = ask(
         &r,
@@ -640,13 +664,22 @@ fn g19_60_a_block_of_a_cli_model_runs_the_tool_and_its_result_goes_back() {
         assert!(seen.iter().all(|q| q.tools.is_empty()), "no native tools");
     }
     let asked = c.prompt(0);
-    for part in ["ahw-tool", "list_workflows", "delete_workflow", ASK_USER, "có gì?"] {
+    for part in [
+        "ahw-tool",
+        "list_workflows",
+        "delete_workflow",
+        ASK_USER,
+        "có gì?",
+    ] {
         assert!(asked.contains(part), "{part}");
     }
     let (ok, summary) = c.results().remove(0);
     assert!(ok && summary.contains("smart"), "{summary}");
     let again = c.prompt(1);
-    assert!(again.contains("smart") && again.contains("Để xem."), "{again}");
+    assert!(
+        again.contains("smart") && again.contains("Để xem."),
+        "{again}"
+    );
     let said: Vec<String> = (c.log.events().unwrap().into_iter())
         .filter_map(|l| match l.event {
             E::Assistant { text, .. } => Some(text),
@@ -675,8 +708,7 @@ fn g19_61_a_tool_that_asks_still_shows_its_card_for_a_cli_model() {
     assert_eq!(worker.join().unwrap().end, TurnEnd::Refused);
     assert!(r.dir.path().join("workflows/wf/workflow.json").is_file());
     assert!(
-        (log.events().unwrap().iter())
-            .any(|l| matches!(l.event, E::ToolResult { ok: false, .. }))
+        (log.events().unwrap().iter()).any(|l| matches!(l.event, E::ToolResult { ok: false, .. }))
     );
 }
 
@@ -707,7 +739,9 @@ fn g19_62_bad_json_is_a_tool_error_and_only_the_exact_block_counts() {
     let c = cli_chat(&r, &[], AssistantSettings::default());
     c.agent.run_turn("?", None, &NO).unwrap();
     let echo = c.prompt(0);
-    let c = cli_chat(&rig(), &[&echo], AssistantSettings::default());
+    // The rig is held, or its folder is gone before the turn.
+    let other = rig();
+    let c = cli_chat(&other, &[&echo], AssistantSettings::default());
     c.agent.run_turn("?", None, &NO).unwrap();
     assert!(c.results().is_empty());
     // The one-line form.
