@@ -388,7 +388,8 @@ fn items(lines: &[Line], running: bool, pictures: &BTreeMap<String, Arc<str>>) -
             | E::ClaudeSession { .. }
             | E::AskPictures { .. }
             | E::Diff { .. }
-            | E::Engine { .. } => {}
+            | E::Engine { .. }
+            | E::Limit { .. } => {}
         }
         if let Some(n) = bars.get(&i) {
             out.push(Item::Bar(*n));

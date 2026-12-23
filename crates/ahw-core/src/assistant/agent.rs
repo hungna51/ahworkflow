@@ -102,6 +102,8 @@ pub struct Agent {
     claude: Option<Engine>,
     /// The turns on Claude Code are those of one order.
     order: Option<OrderSession>,
+    /// Set by `with_coordinator`.
+    coordinator: bool,
     /// The folder name of the workflow on screen in the turn that runs now.
     workflow: Mutex<String>,
 }
@@ -134,6 +136,7 @@ impl Agent {
             refused: AtomicBool::new(false),
             claude: None,
             order: None,
+            coordinator: false,
             workflow: Mutex::default(),
         }
     }
@@ -172,6 +175,14 @@ impl Agent {
     /// and the given environment. It runs only on Claude Code ([`Agent::with_claude`]).
     pub fn with_order(mut self, order: OrderSession) -> Self {
         self.order = Some(order);
+        self
+    }
+
+    /// The coordinator chat: restricted as an order session, and every tool of Claude
+    /// Code's own is refused.
+    pub fn with_coordinator(mut self, tools: OrderSession) -> Self {
+        self.order = Some(tools);
+        self.coordinator = true;
         self
     }
 

@@ -255,7 +255,29 @@ impl Teams {
         Ok(all)
     }
 
-    /// Copies the order's attachments into `into`; returns their names.
+    /// Downloads a file of a message (a read) and copies it into `into`; returns its name
+    /// there, or `None` when the folder already had it.
+    pub fn fetch_message_file(
+        &self,
+        into: &Path,
+        name: &str,
+        url: &str,
+    ) -> Result<Option<String>, String> {
+        let args = json!({"nguon": self.order.source, "url": url, "ten": name});
+        let ran = (self.run)
+            .run(&["tab", "cua-so-don", "chat-tep-mo"], &args, SEND)
+            .map_err(|_| "không chạy được plugin Teams".to_owned())?;
+        let got: Value = serde_json::from_str(&ran.stdout).unwrap_or_default();
+        let from = (got["duong_dan_may"].as_str())
+            .filter(|_| ran.code == Some(0))
+            .map(Path::new)
+            .ok_or_else(|| format!("không tải được: {}", ran.stderr.trim()))?;
+        fs::create_dir_all(into).map_err(|e| e.to_string())?;
+        copy_new(from, into)
+    }
+
+    /// Copies the order's attachments into `into`; returns the names of the new ones. A
+    /// file the session changed is never written over.
     pub fn fetch_files(&self, into: &Path) -> Result<Vec<String>, String> {
         let got = self
             .tool("tai-tep", json!({}), SEND)
@@ -264,14 +286,39 @@ impl Teams {
         let mut names = Vec::new();
         for path in got["tep"].as_array().into_iter().flatten() {
             let from = Path::new(path.as_str().unwrap_or_default());
-            let Some(name) = from.file_name() else {
-                continue;
-            };
-            fs::copy(from, into.join(name)).map_err(|e| format!("{}: {e}", from.display()))?;
-            names.push(name.to_string_lossy().into_owned());
+            if from.file_name().is_some() {
+                names.extend(copy_new(from, into)?);
+            }
         }
         Ok(names)
     }
+}
+
+/// Copies `from` into `into` under its own name, or with a number when another file has
+/// it. `None`: a file there already has these bytes.
+fn copy_new(from: &Path, into: &Path) -> Result<Option<String>, String> {
+    let failed = |e: std::io::Error| format!("{}: {e}", from.display());
+    let bytes = fs::read(from).map_err(failed)?;
+    let part = |p: Option<&std::ffi::OsStr>| p.map(|p| p.to_string_lossy().into_owned());
+    let stem = part(from.file_stem()).ok_or("tên tệp không đúng")?;
+    let ext = part(from.extension()).map_or_else(String::new, |e| format!(".{e}"));
+    for n in 1..100 {
+        let name = if n == 1 {
+            format!("{stem}{ext}")
+        } else {
+            format!("{stem} ({n}){ext}")
+        };
+        match fs::read(into.join(&name)) {
+            Ok(old) if old == bytes => return Ok(None),
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                fs::write(into.join(&name), &bytes).map_err(failed)?;
+                return Ok(Some(name));
+            }
+            Err(e) => return Err(failed(e)),
+        }
+    }
+    Err(format!("quá nhiều tệp tên {stem}{ext}"))
 }
 
 /// Without spaces and `@`, which Teams does not keep the way they were typed.

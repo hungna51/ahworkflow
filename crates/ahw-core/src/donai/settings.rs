@@ -6,8 +6,17 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::Rules;
+use super::intake::QuickCommand;
+use super::{Rules, locked};
 use crate::store::write_atomic;
+
+/// Someone the AI listens to (spec 40).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Person {
+    /// The Teams user id.
+    pub id: String,
+    pub name: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -20,6 +29,13 @@ pub struct Settings {
     /// The person in charge, asked and told of a finished order; empty: the order's checker.
     pub owner: String,
     pub rules: Rules,
+    /// When the switch was last turned on; only what came after is taken.
+    pub on_since_ms: Option<u64>,
+    /// `None` until it is filled with the account of the workflow.
+    pub allowed: Option<Vec<Person>>,
+    pub commands: Vec<QuickCommand>,
+    /// Keep the chat of an order that waits for a check warm (item 65).
+    pub keep_warm: bool,
 }
 
 impl Default for Settings {
@@ -30,6 +46,10 @@ impl Default for Settings {
             done_status: "Đã hoàn thành".into(),
             owner: String::new(),
             rules: Rules::default(),
+            on_since_ms: None,
+            allowed: None,
+            commands: QuickCommand::defaults(),
+            keep_warm: true,
         }
     }
 }
@@ -41,10 +61,73 @@ fn path(data_dir: &Path) -> PathBuf {
 impl Settings {
     /// A missing or damaged file is the default, with the switch off.
     pub fn load(data_dir: &Path) -> Self {
-        fs::read(path(data_dir))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+        Self::read(data_dir).unwrap_or_default()
+    }
+
+    /// A missing file is the default; one that cannot be read is an error.
+    pub fn read(data_dir: &Path) -> Result<Self, String> {
+        let path = path(data_dir);
+        match fs::read(&path) {
+            Ok(b) => {
+                serde_json::from_slice(&b).map_err(|e| format!("{} bị hỏng: {e}", path.display()))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+
+    /// Whether the AI listens to the person of this Teams id.
+    pub fn allows(&self, id: &str) -> bool {
+        (self.allowed.iter().flatten()).any(|p| p.id == id)
+    }
+
+    /// Reads, changes and saves under a lock, so two writers lose nothing.
+    /// A damaged file is not written over: the switch does that.
+    pub fn update(data_dir: &Path, change: impl FnOnce(&mut Self)) -> Result<Self, String> {
+        Self::write(data_dir, Self::read, change)
+    }
+
+    fn write(
+        data_dir: &Path,
+        from: fn(&Path) -> Result<Self, String>,
+        change: impl FnOnce(&mut Self),
+    ) -> Result<Self, String> {
+        let _lock = locked(&data_dir.join("donai").join("settings.lock"))?;
+        let mut s = from(data_dir)?;
+        change(&mut s);
+        s.save(data_dir)?;
+        Ok(s)
+    }
+
+    pub fn turn_on(data_dir: &Path, now_ms: u64) -> Result<Self, String> {
+        Self::write(
+            data_dir,
+            |d| Ok(Self::load(d)),
+            |s| {
+                s.auto = true;
+                s.on_since_ms = Some(now_ms);
+            },
+        )
+    }
+
+    pub fn turn_off(data_dir: &Path) -> Result<Self, String> {
+        Self::write(
+            data_dir,
+            |d| Ok(Self::load(d)),
+            |s| {
+                s.auto = false;
+                s.on_since_ms = None;
+            },
+        )
+    }
+
+    pub fn allow(data_dir: &Path, person: Person) -> Result<Self, String> {
+        Self::update(data_dir, |s| {
+            let list = s.allowed.get_or_insert_with(Vec::new);
+            if !person.id.trim().is_empty() && !list.iter().any(|p| p.id == person.id) {
+                list.push(person);
+            }
+        })
     }
 
     pub fn save(&self, data_dir: &Path) -> Result<(), String> {

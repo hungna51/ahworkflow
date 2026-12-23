@@ -111,6 +111,10 @@ pub enum SessionEvent {
         id: String,
         questions: Value,
     },
+    /// Claude Code refused the turn for the usage limit, which opens again at this time.
+    Limit {
+        resets_ms: u64,
+    },
     /// The chat went over to another engine (`ahw` or `claude`).
     Engine {
         engine: String,

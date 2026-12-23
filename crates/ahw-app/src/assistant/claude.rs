@@ -1,7 +1,7 @@
 //! Claude Code as the second engine of the panel (G19 batch 2): finding it, the engine of each
 //! turn, the engine of each chat, folders, hot or cold and keeping a chat warm. No drawing here.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -16,8 +16,9 @@ use ahw_core::assistant::pool::ChatState;
 use ahw_core::assistant::session::{SessionEvent as E, Sessions};
 use ahw_core::claude::warm::{Heat, heat};
 use ahw_core::claude::{self, Cli, Engine, Mode, SystemCli};
+use ahw_core::donai::order::{OrderRef, chat_of};
 
-use super::{Assistant, load_settings, lock};
+use super::{Assistant, ORDER_CHAT, coordinator_id, load_settings, lock};
 use crate::strings::t;
 
 /// Picker values of Claude Code are "claude:<alias>"; the alias is empty for its own default.
@@ -341,6 +342,12 @@ impl Hub {
         Ok(engine)
     }
 
+    /// The engine of the last real turn of a chat made elsewhere (an order, the
+    /// coordinator), so a ping repeats it.
+    pub fn record_engine(&self, chat: &str, engine: Engine) {
+        lock(&self.engines).insert(chat.to_owned(), engine);
+    }
+
     fn pinged(&self, chat: &str) -> Option<(String, u64)> {
         lock(&self.kept).get(chat).and_then(|k| k.pinged.clone())
     }
@@ -492,7 +499,19 @@ pub fn placeholder() -> (ModelDef, Arc<dyn Provider>) {
 
 impl Assistant {
     fn events(&self, id: &str) -> Vec<E> {
-        let log = Sessions::new(&self.data_dir).open(id);
+        // The chat of an order lives in a folder of its own.
+        let log = match id.strip_prefix(ORDER_CHAT) {
+            Some(key) => {
+                let Some(order) = OrderRef::from_key(key) else {
+                    return Vec::new();
+                };
+                let Some(chat) = chat_of(&self.data_dir, &order) else {
+                    return Vec::new();
+                };
+                Sessions::new(&order.chat_root(&self.data_dir)).open(&chat)
+            }
+            None => Sessions::new(&self.data_dir).open(id),
+        };
         let lines = log.and_then(|l| l.events()).unwrap_or_default();
         lines.into_iter().map(|l| l.event).collect()
     }
@@ -515,6 +534,9 @@ impl Assistant {
     /// The model picker value that sending in chat `id` would change its engine to, if the
     /// chosen model is of another engine than the chat.
     pub fn needs_switch(&self, id: &str) -> Option<String> {
+        if coordinator_id(&self.data_dir).as_deref() == Some(id) {
+            return None;
+        }
         let model = load_settings(&self.data_dir)
             .model
             .filter(|m| !m.is_empty())?;
@@ -637,6 +659,26 @@ impl Assistant {
         k.errors = 0;
         k.tried_ms = 0;
         Ok(())
+    }
+
+    /// Keeps the chats of exactly these orders warm, within the limit of the panel's chats
+    /// (item 65).
+    pub fn sync_order_warm(&self, orders: &BTreeSet<String>) {
+        let wanted: BTreeSet<String> = (orders.iter())
+            .map(|key| format!("{ORDER_CHAT}{key}"))
+            .collect();
+        let kept: Vec<String> = (lock(&self.hub.kept).iter())
+            .filter(|(id, k)| k.on && id.starts_with(ORDER_CHAT))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in kept.iter().filter(|id| !wanted.contains(*id)) {
+            // Switching off cannot fail.
+            let _ = self.set_keep(id, false);
+        }
+        for id in wanted.iter().filter(|id| !kept.contains(id)) {
+            // With every place taken it is tried again at the next look.
+            let _ = self.set_keep(id, true);
+        }
     }
 
     /// One look of the warm keeping at `now`: pings the kept chats that are due. Writes

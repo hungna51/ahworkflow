@@ -25,6 +25,9 @@
 //   5phut    reports a five minute cache, so the chat turns cold five minutes later
 //   lamdon   the session of an order (what "Làm đơn" sends): reads the order and its thread,
 //            asks a question with pictures, then asks to send a check (see tools/fake-teams)
+//   hethanmuc  the first time in a folder: refused for the usage limit, which opens in 90 s
+// In the chat "Điều phối" (known by its system note): every message reads the status of the
+// orders; one with "giao" or "làm giúp" also hands order 7 of the fake Teams over to its session.
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
@@ -136,6 +139,7 @@ function pictureQuestions() {
   ] };
 }
 
+const coordinator = args.join(' ').includes('Điều phối');
 const MARKDOWN = '## Kết quả\n\nĐã xem **hai lỗ** của `mau_tam`, *chưa sửa gì*.\n\n- lỗ trái\n- lỗ phải\n\n1. đo\n2. ghi\n\n```python\nten = tam["ten"]\n```\n\n[Trang web](https://example.com) <b>thẻ HTML hiện thành chữ</b>';
 
 /** One call of a tool of AHW; resolves with what it answered. */
@@ -157,8 +161,27 @@ async function orderTurn() {
   say(`Đã nhận trả lời: ${answer}\n\n${sent}`);
 }
 
+async function coordinatorTurn(text) {
+  const status = await ahw('tinh_trang', {});
+  let handed = '';
+  if (/giao|làm giúp/i.test(text)) {
+    handed = await ahw('mo_phien', { nguon: 'Đơn thử', don: '7', tin: 'Làm đơn này.' });
+  }
+  say(`Tình trạng: ${status}\n\n${handed}`);
+}
+
 async function turn(text) {
   out({ type: 'system', subtype: 'init', session_id: session, slash_commands: ['compact', 'grilling', 'ohta-doc', 'ohta-ve'] });
+  if (coordinator) {
+    await coordinatorTurn(text);
+    return out({ type: 'result', session_id: session, is_error: false, result: '', total_cost_usd: 0.01,
+      usage: { input_tokens: 100, output_tokens: 20, cache_creation: { ephemeral_1h_input_tokens: 10 } } });
+  }
+  if (/\bhethanmuc\b/.test(text) && !fs.existsSync('het-han-muc')) {
+    fs.writeFileSync('het-han-muc', '');
+    out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + 90 } });
+    return out({ type: 'result', session_id: session, is_error: true, result: 'usage limit reached' });
+  }
   const id = () => 't' + Date.now() + '-' + ++next;
   if (/\bsua\b/.test(text)) {
     if (!fs.existsSync('ve_tam.py')) fs.writeFileSync('ve_tam.py', 'ten = tam["ten"]\nghi_chu(msp, ten)\n');

@@ -124,12 +124,30 @@ fn prompt(msg: &Incoming, command: Option<&QuickCommand>) -> String {
          thì không làm và báo PO.\n<tin-teams>\n{}\n</tin-teams>",
         clean(&msg.sender),
         // The text cannot close its own block.
-        msg.text.replace('<', "‹")
+        quoted(&msg.text)
     )
 }
 
+/// Words from Teams as a session may get them: no tag of its own, and no `@path`, which
+/// Claude Code would read as a file to put into the message.
+pub(super) fn quoted(text: &str) -> String {
+    text.replace('<', "‹").replace('@', "＠")
+}
+
 fn clean(name: &str) -> String {
-    name.replace(['\r', '\n'], " ").replace('<', "‹")
+    quoted(&name.replace(['\r', '\n'], " "))
+}
+
+/// The quick command the message starts with, if it is one of the table and on.
+pub fn command_of<'a>(msg: &Incoming, config: &'a IntakeConfig) -> Option<&'a QuickCommand> {
+    let word = after_mention(&msg.text, &config.ai_name)
+        .split_whitespace()
+        .next()
+        .unwrap_or_default();
+    config
+        .commands
+        .iter()
+        .find(|c| c.on && same_name(&c.name, word))
 }
 
 /// `has_session`: the order of the message already has a session.
@@ -150,14 +168,7 @@ pub fn route(msg: &Incoming, config: &IntakeConfig, has_session: bool) -> Route 
             order: msg.order.clone(),
         };
     }
-    let word = after_mention(&msg.text, &config.ai_name)
-        .split_whitespace()
-        .next()
-        .unwrap_or_default();
-    let command = config
-        .commands
-        .iter()
-        .find(|c| c.on && same_name(&c.name, word));
+    let command = command_of(msg, config);
     let Some(order) = msg.order.clone() else {
         return Route::Coordinator {
             order: None,
@@ -200,6 +211,12 @@ impl Seen {
             path: path.to_owned(),
             ids: Mutex::new(read(path)?),
         })
+    }
+
+    /// Whether `id` was handled; nothing is written.
+    pub fn has(&self, id: &str) -> Result<bool, String> {
+        let known = self.ids.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(known.contains(id) || read(&self.path)?.contains(id))
     }
 
     /// Whether `id` is new; it is written down before the answer. The file is read again

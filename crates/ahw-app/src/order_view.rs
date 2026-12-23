@@ -1050,6 +1050,9 @@ pub struct ViewProps {
     /// The order whose chat column (A8) fills the 360 px slot; `None` leaves the slot to the grey blocks.
     #[props(default)]
     pub chat: Option<crate::order_window::OrderOpen>,
+    /// Each new number brings the AI tab to the front.
+    #[props(default)]
+    pub show_ai: u32,
     pub on_act: EventHandler<Act>,
 }
 
@@ -1073,6 +1076,12 @@ pub fn OrderView(p: ViewProps) -> Element {
     // The AI waits for the PO; under 1000 px the column opens over the form.
     let mut ai_wait = use_signal(|| false);
     let mut narrow = use_signal(|| false);
+    let mut shown_ai = use_signal(|| 0u32);
+    if p.show_ai != *shown_ai.peek() {
+        shown_ai.set(p.show_ai);
+        ai_on.set(true);
+        narrow.set(true);
+    }
     let mut refresh_seq = use_signal(|| 0u32);
     let ai_tab = match &p.load {
         Load::Ready(d) => d.tabs.iter().find(|x| x.frame == "job"),

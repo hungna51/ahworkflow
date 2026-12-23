@@ -2,10 +2,13 @@
 //! through, the outbox that sends, intake of tag messages and the board of sessions.
 
 pub mod board;
+pub mod coordinator;
+pub mod inbox;
 pub mod intake;
 pub mod order;
 pub mod outbox;
 pub mod settings;
+pub mod status;
 pub mod teams;
 pub mod tools;
 

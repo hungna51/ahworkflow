@@ -1,0 +1,196 @@
+//! Wires the intake to the running app: the background thread, what the window shows of it,
+//! and the status table of the coordinator chat.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use ahw_core::context::Context;
+use ahw_core::donai::inbox::{Inbox, Notice};
+use ahw_core::donai::order::OrderRef;
+use ahw_core::donai::status::{self, Waiting};
+use ahw_core::plugins::PluginManager;
+use dioxus::prelude::*;
+
+use super::hub::OrderAi;
+use super::intake::Service;
+use super::table::{StatusTable, TableRow, table_rows};
+use super::teams_plugin;
+use crate::assistant::{self, Assistant};
+use crate::bell::AssistantWaiting;
+use crate::strings::t;
+
+/// How often the thread looks; the kept chats of orders less often.
+const TICK: Duration = Duration::from_secs(1);
+const WARM_EVERY: u32 = 5;
+
+/// A waiting line of the bell that is of an order, before the order's key.
+pub const BELL_ORDER: &str = "order:";
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+#[derive(Clone)]
+pub struct Intake {
+    data_dir: PathBuf,
+    hub: Arc<OrderAi>,
+    service: Arc<Service>,
+}
+
+/// Starts the intake of this app; it ends with the app.
+pub fn start(
+    data_dir: &Path,
+    ctx: Context,
+    assistant: Arc<Assistant>,
+    manager: Arc<PluginManager>,
+) -> Result<Intake, String> {
+    let hub = OrderAi::shared(data_dir, ctx)?;
+    hub.set_warm_hub(Arc::clone(assistant.claude()));
+    let now_plugin = Arc::clone(&manager);
+    assistant.set_coordinator_plugin(Arc::new(move || teams_plugin(&now_plugin)));
+    // The pinned chat is there from the first start.
+    assistant.coordinator()?;
+    let service = Arc::new(Service::new(data_dir, Arc::clone(&hub)));
+    let looked = Arc::clone(&service);
+    std::thread::spawn(move || {
+        let mut beat = 0u32;
+        loop {
+            let mut post = |text: &str| {
+                let id = assistant.coordinator()?;
+                // Only when its turn can start now: a message in the queue of the panel is
+                // lost when the app closes. An empty error says "later".
+                let active = assistant.active();
+                if active.len() >= assistant::MAX_RUNNING || active.iter().any(|(c, _)| *c == id) {
+                    return Err(String::new());
+                }
+                assistant.post(&id, text, &[], "").map(|_| ())
+            };
+            looked.tick(now_ms(), teams_plugin(&manager), &mut post);
+            if beat.is_multiple_of(WARM_EVERY) {
+                let orders = looked.warm_orders();
+                if !orders.is_empty() {
+                    assistant.start_warmer();
+                }
+                assistant.sync_order_warm(&orders);
+            }
+            beat = beat.wrapping_add(1);
+            std::thread::sleep(TICK);
+        }
+    });
+    Ok(Intake {
+        data_dir: data_dir.to_owned(),
+        hub,
+        service,
+    })
+}
+
+impl Intake {
+    /// The lines for the bell, taken once.
+    pub fn take_notices(&self) -> Vec<Notice> {
+        let inbox = Inbox::new(&self.data_dir);
+        let mut notices = inbox.notices();
+        let ids: Vec<String> = notices.iter().map(|n| n.id.clone()).collect();
+        if !ids.is_empty() && inbox.clear_notices(&ids).is_err() {
+            notices.clear();
+        }
+        notices
+    }
+
+    /// Why the last read failed, if it did.
+    pub fn problem(&self) -> Option<Notice> {
+        self.service.problem()
+    }
+
+    /// The orders that wait for the PO: a card of a session, or a send to approve.
+    pub fn waiting(&self) -> Vec<AssistantWaiting> {
+        let book = Inbox::new(&self.data_dir).book();
+        let code = |order: &OrderRef| {
+            book.get(&order.key())
+                .map(|k| k.code.clone())
+                .filter(|c| !c.is_empty())
+                .unwrap_or_else(|| order.id.clone())
+        };
+        let mut out: Vec<AssistantWaiting> = (self.hub.waiting().into_iter())
+            .map(|(order, _, what)| AssistantWaiting {
+                chat: format!("{BELL_ORDER}{}", order.key()),
+                what: t("donai.wait_question")
+                    .replace("{code}", &code(&order))
+                    .replace("{what}", &what),
+            })
+            .collect();
+        for row in status::rows(&self.data_dir, now_ms()).unwrap_or_default() {
+            let chat = format!("{BELL_ORDER}{}", row.key);
+            if row.waiting == Waiting::Approval && !out.iter().any(|w| w.chat == chat) {
+                out.push(AssistantWaiting {
+                    chat,
+                    what: t("donai.wait_send").replace("{code}", &row.code),
+                });
+            }
+        }
+        out
+    }
+}
+
+/// Opens the AI tab of an order, by its key.
+#[derive(Clone, Copy)]
+pub struct OpenOrder(pub Callback<String>);
+
+/// The table with the heat of each chat.
+fn rows_now(data_dir: &Path, hub: &OrderAi, assistant: &Assistant) -> Vec<TableRow> {
+    let cards: BTreeSet<String> = (hub.waiting().into_iter())
+        .map(|(order, ..)| order.key())
+        .collect();
+    let now = now_ms();
+    let mut rows = table_rows(data_dir, now, &cards).unwrap_or_default();
+    for row in &mut rows {
+        let Some(order) = OrderRef::from_key(&row.key) else {
+            continue;
+        };
+        row.heat = (assistant.heat_at(&assistant::order_chat_key(&order), now))
+            .and_then(assistant::mark_words);
+    }
+    rows
+}
+
+/// The status table above the coordinator chat.
+#[component]
+pub fn CoordinatorTable() -> Element {
+    let ctx = try_use_context::<assistant::AssistantCtx>();
+    let open = try_use_context::<OpenOrder>();
+    let mut rows = use_signal(Vec::<TableRow>::new);
+    use_future(move || {
+        let ctx = ctx.clone();
+        async move {
+            let Some(ctx) = ctx else { return };
+            let a = ctx.assistant;
+            let Ok(hub) = OrderAi::shared(a.data_dir(), a.context()) else {
+                return;
+            };
+            loop {
+                let (a, hub) = (Arc::clone(&a), Arc::clone(&hub));
+                let got =
+                    tokio::task::spawn_blocking(move || rows_now(a.data_dir(), &hub, &a)).await;
+                if let Ok(now) = got
+                    && *rows.peek() != now
+                {
+                    rows.set(now);
+                }
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        }
+    });
+    rsx! {
+        StatusTable {
+            rows: rows(),
+            on_open: move |(key, _): (String, String)| {
+                if let Some(open) = open {
+                    open.0.call(key);
+                }
+            },
+        }
+    }
+}

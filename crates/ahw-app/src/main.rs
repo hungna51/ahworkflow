@@ -14,6 +14,7 @@ mod canvas;
 mod config_form;
 mod dialogs;
 mod display;
+mod donai_settings;
 mod files_dock;
 mod files_menu;
 mod files_model;
@@ -764,6 +765,91 @@ fn app() -> Element {
         show_tab(tabs, view, settings_open, dir)
     }));
     let ai_ctx = use_context::<assistant::AssistantCtx>();
+    // Orders from Teams and the order sessions (G19 batch 3).
+    let intake = use_hook(|| {
+        order_ai::service::start(
+            &data_dir(),
+            consume_context::<Context>(),
+            Arc::clone(&ai_ctx.assistant),
+            consume_context::<Arc<PluginManager>>(),
+        )
+        .map_err(|e| eprintln!("intake: {e}"))
+        .ok()
+    });
+    let mut order_waiting = use_signal(Vec::<bell::AssistantWaiting>::new);
+    use_future({
+        let intake = intake.clone();
+        move || {
+            let intake = intake.clone();
+            async move {
+                let Some(intake) = intake else { return };
+                loop {
+                    let look = intake.clone();
+                    let got = tokio::task::spawn_blocking(move || {
+                        (look.take_notices(), look.problem(), look.waiting())
+                    })
+                    .await;
+                    if let Ok((notices, problem, waiting)) = got {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+                        for n in &notices {
+                            bell.write().push(Row::intake(n, now));
+                        }
+                        if let Some(n) = problem {
+                            let row = Row::intake(&n, now);
+                            // Also once read: the problem stays until a read works.
+                            let twice = bell.peek().rows.iter().any(|r| r.reason == row.reason);
+                            if !twice {
+                                bell.write().push(row);
+                            }
+                        }
+                        if *order_waiting.peek() != waiting {
+                            order_waiting.set(waiting);
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            }
+        }
+    });
+    let open_order = use_callback({
+        let settings = settings.clone();
+        move |key: String| {
+            let Some(order) = ahw_core::donai::order::OrderRef::from_key(&key) else {
+                return;
+            };
+            let manager = consume_context::<Arc<PluginManager>>();
+            let Some((plugin, dir, tab)) = order_ai::teams_tab(&manager) else {
+                return;
+            };
+            let code = ahw_core::donai::inbox::Inbox::new(&data_dir())
+                .book()
+                .get(&key)
+                .map(|k| k.code.clone())
+                .unwrap_or_default();
+            let opened = order_window::open(order_window::OrderOpen {
+                plugin,
+                dir,
+                tab,
+                source: order.source,
+                id: order.id,
+                code,
+                labels: Vec::new(),
+                manager: Some(manager),
+                ai: Some(order_ai::AiEnv {
+                    ctx: consume_context::<Context>(),
+                    data_dir: data_dir(),
+                }),
+                settings: settings.clone(),
+                ai_first: true,
+            });
+            if let Err(e) = opened {
+                bell.write().push(Row::info(e, 0));
+            }
+        }
+    });
+    use_context_provider(|| order_ai::service::OpenOrder(open_order));
     let ai_on = ai.settings.read().bubble;
     let ai_shown = ai.shown();
     let create = move |()| {
@@ -827,6 +913,17 @@ fn app() -> Element {
                 }
             },
             on_read_all: move |()| bell.write().read_all(),
+            on_bell_add: move |i| {
+                let person = bell.peek().rows.get(i).and_then(|r| r.add.clone());
+                let Some((id, name)) = person else { return };
+                let person = ahw_core::donai::settings::Person { id, name };
+                match ahw_core::donai::settings::Settings::allow(&data_dir(), person) {
+                    Ok(_) => {
+                        bell.write().added(i);
+                    }
+                    Err(e) => notice.set(Some(e)),
+                }
+            },
             on_drag: move |()| {
                 let _ = dioxus::desktop::window().drag_window();
             },
@@ -881,12 +978,21 @@ fn app() -> Element {
                 move |()| ai.show(&ctx, !ai_shown)
             },
             // While the panel shows, its own cards say what waits.
-            waiting: if ai_on && !ai_shown { ai.waiting.read().clone() } else { Vec::new() },
+            // Orders are asked in their own windows, so their lines always show.
+            waiting: {
+                let mut lines = if ai_on && !ai_shown { ai.waiting.read().clone() } else { Vec::new() };
+                lines.extend(order_waiting());
+                lines
+            },
             on_waiting: {
                 let ctx = ai_ctx.clone();
                 move |chat: String| {
-                    ai.open_chat(chat);
-                    ai.show(&ctx, true);
+                    if let Some(key) = chat.strip_prefix(order_ai::service::BELL_ORDER) {
+                        open_order.call(key.to_owned());
+                    } else {
+                        ai.open_chat(chat);
+                        ai.show(&ctx, true);
+                    }
                 }
             },
             panel_open: ai_shown,

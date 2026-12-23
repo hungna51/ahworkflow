@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
+use ahw_core::donai::inbox::{Notice, NoticeKind};
 use ahw_core::engine;
 use ahw_core::events::{self, Event, EventKind};
 use dioxus::prelude::*;
@@ -36,6 +37,8 @@ pub struct Row {
     pub order: Option<(String, String, String)>,
     /// Whether this notification is an `@tag` / mention notice.
     pub tagged: bool,
+    /// (Teams user id, name) of someone the row offers to put on the list of the AI.
+    pub add: Option<(String, String)>,
 }
 
 /// Shared bell handle in Dioxus context so tabs can push notifications with order links.
@@ -73,6 +76,7 @@ impl Row {
             title,
             order: None,
             tagged: false,
+            add: None,
         })
     }
 
@@ -100,6 +104,37 @@ impl Row {
             title: Some(heading),
             order,
             tagged,
+            add: None,
+        }
+    }
+
+    /// A line of the intake of orders (G19 spec 41).
+    pub fn intake(notice: &Notice, time_ms: u64) -> Self {
+        let fill = |key: &'static str| {
+            t(key)
+                .replace("{who}", &notice.who)
+                .replace("{code}", &notice.code)
+        };
+        let (title, reason) = match notice.kind {
+            NoticeKind::Stranger => (
+                // An assignment has an id of its own kind.
+                fill(if notice.id.starts_with("giao:") {
+                    "donai.bell_assign"
+                } else {
+                    "donai.bell_tag"
+                }),
+                t("donai.bell_stranger").to_owned(),
+            ),
+            NoticeKind::UnknownAssigner => (
+                fill("donai.bell_unknown_title"),
+                t("donai.bell_unknown").to_owned(),
+            ),
+            NoticeKind::Problem => (t("donai.bell_problem").to_owned(), notice.who.clone()),
+        };
+        Self {
+            title: Some(title),
+            add: notice.add.as_ref().map(|p| (p.id.clone(), p.name.clone())),
+            ..Self::plugin_error(reason, time_ms)
         }
     }
 
@@ -120,6 +155,7 @@ impl Row {
             title: None,
             order: None,
             tagged: false,
+            add: None,
         }
     }
 
@@ -162,6 +198,7 @@ fn row_to_json(r: &Row) -> Value {
         "title": r.title,
         "order": r.order.as_ref().map(|(s, id, c)| json!([s, id, c])),
         "tagged": r.tagged,
+        "add": r.add.as_ref().map(|(id, name)| json!([id, name])),
     })
 }
 
@@ -186,7 +223,14 @@ fn row_from_json(v: &Value) -> Option<Row> {
             a.get(2)?.as_str()?.to_owned(),
         ))
     });
+    let add = o.get("add").and_then(Value::as_array).and_then(|a| {
+        Some((
+            a.first()?.as_str()?.to_owned(),
+            a.get(1)?.as_str()?.to_owned(),
+        ))
+    });
     Some(Row {
+        add,
         workflow,
         block: str_of("block"),
         reason: str_of("reason"),
@@ -271,6 +315,7 @@ impl Bell {
                     title: None,
                     order: None,
                     tagged: false,
+                    add: None,
                 };
                 found.push((p.since_ms, row));
             }
@@ -303,6 +348,15 @@ impl Bell {
         row.read = true;
         let (dir, _) = row.workflow.as_ref()?;
         Some((dir.clone(), row.block.clone()))
+    }
+
+    /// The person of row `i` was put on the list: the button goes.
+    pub fn added(&mut self, i: usize) -> Option<(String, String)> {
+        let row = self.rows.get_mut(i)?;
+        let person = row.add.take()?;
+        row.read = true;
+        row.reason = t("donai.bell_added").to_owned();
+        Some(person)
     }
 
     pub fn read_all(&mut self) {
@@ -480,6 +534,8 @@ pub fn BellMenu(
     #[props(default)] bell: Bell,
     on_open: Option<EventHandler<usize>>,
     on_read_all: Option<EventHandler<()>>,
+    /// The "add to the list" button of row `i`.
+    on_add: Option<EventHandler<usize>>,
     #[props(default)] waiting: Vec<AssistantWaiting>,
     /// The chat of the clicked waiting line.
     on_waiting: Option<EventHandler<String>>,
@@ -680,6 +736,15 @@ pub fn BellMenu(
                                         small { "{clock_in(r.time_ms, &zone)} · {r.reason}" }
                                     }
                                     span { class: "u074-dot", "aria-hidden": "true" }
+                                }
+                                if r.add.is_some() {
+                                    button {
+                                        class: "mb-2 ml-12 rounded-md border border-[var(--border-c)] px-2 py-1 text-xs hover:bg-[var(--hover-bg)]",
+                                        r#type: "button",
+                                        "data-role": "bell-add",
+                                        onclick: move |_| if let Some(h) = on_add { h.call(i) },
+                                        {t("donai.bell_add")}
+                                    }
                                 }
                             }
                         }
