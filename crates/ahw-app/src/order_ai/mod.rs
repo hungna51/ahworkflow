@@ -22,6 +22,8 @@ use crate::assistant::{AskCard, ConfirmCard, Transcript};
 use crate::order_window::OrderOpen;
 use crate::strings::t;
 
+#[cfg(test)]
+mod fix_tests;
 mod hub;
 pub mod intake;
 #[cfg(test)]

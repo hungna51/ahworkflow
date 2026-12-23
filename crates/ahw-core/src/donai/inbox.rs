@@ -194,7 +194,7 @@ struct Assignment {
 }
 
 fn one_line(text: &str) -> String {
-    text.replace(['\r', '\n'], " ").replace('<', "‹")
+    intake::quoted(&text.replace(['\r', '\n'], " "))
 }
 
 /// Routes one item of the feed into `data`; `true`: it is to be marked as handled.
@@ -449,7 +449,8 @@ impl Inbox {
 
     /// One read of the plugin. With the switch off it is not asked at all.
     pub fn poll(&self, plugin: &dyn PluginRun, plugin_id: &str, now_ms: u64) -> Result<(), String> {
-        let settings = Settings::load(&self.data_dir);
+        // Settings that cannot be read hold everything: only a switch-off drops work.
+        let settings = Settings::read(&self.data_dir)?;
         let Some(on) = settings.on_since_ms.filter(|_| settings.auto) else {
             return self.drop_taken();
         };
@@ -468,7 +469,7 @@ impl Inbox {
         let feed = read_feed(plugin, tu, &cursor)?;
 
         // Turned off while the plugin read: nothing is taken.
-        let mut settings = Settings::load(&self.data_dir);
+        let mut settings = Settings::read(&self.data_dir)?;
         if !settings.auto || settings.on_since_ms != Some(on) {
             return self.drop_taken();
         }
@@ -584,17 +585,16 @@ impl Inbox {
         if !self.file().exists() {
             return Ok(Vec::new());
         }
-        let settings = Settings::load(&self.data_dir);
-        let allowed: Vec<&str> = (settings.allowed.iter().flatten())
-            .map(|p| p.id.as_str())
-            .collect();
+        let settings = Settings::read(&self.data_dir).ok();
         self.change(|d| {
-            d.pending.retain(|p| {
-                p.origin != Origin::Teams
-                    || (settings.auto && allowed.contains(&p.sender_id.as_str()))
-            });
+            if let Some(s) = &settings {
+                d.pending
+                    .retain(|p| p.origin != Origin::Teams || s.auto && s.allows(&p.sender_id));
+            }
             Ok((d.pending.iter())
+                // While they cannot be read, Teams work waits.
                 .filter(|p| p.not_before_ms <= now_ms)
+                .filter(|p| settings.is_some() || p.origin != Origin::Teams)
                 .cloned()
                 .collect())
         })
@@ -633,6 +633,14 @@ impl Inbox {
         self.seen()?.first(id)?;
         self.change(|d| {
             d.pending.retain(|p| p.id != id);
+            Ok(())
+        })
+    }
+
+    /// A line for the bell that does not come from a read of Teams.
+    pub fn notify(&self, notice: Notice) -> Result<(), String> {
+        self.change(|d| {
+            d.notice(notice);
             Ok(())
         })
     }

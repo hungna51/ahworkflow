@@ -20,7 +20,7 @@ use ahw_core::claude::{self, Engine, Mode};
 use ahw_core::command::Editor;
 use ahw_core::context::Context;
 use ahw_core::donai::board::{Board, MAX_RUNNING, Slot, State};
-use ahw_core::donai::inbox::{Attached, Delivery, Inbox, Job, Origin};
+use ahw_core::donai::inbox::{Attached, Delivery, Inbox, Job, Notice, NoticeKind, Origin};
 use ahw_core::donai::order::{OrderRef, chat_of, ensure_chat};
 use ahw_core::donai::outbox::{Outbox, Outcome, Record, Status as Sent};
 use ahw_core::donai::settings::Settings;
@@ -358,6 +358,18 @@ impl OrderAi {
         out
     }
 
+    /// A line at the bell about the order of `s`.
+    fn tell(&self, s: &Session, id: String, words: &'static str, why: &str) -> Result<(), String> {
+        let code = lock(&s.code).clone();
+        self.inbox().notify(Notice {
+            id,
+            kind: NoticeKind::Problem,
+            who: t(words).replace("{code}", &code).replace("{why}", why),
+            code,
+            add: None,
+        })
+    }
+
     fn inbox(&self) -> Inbox {
         Inbox::new(&self.shared.data_dir)
     }
@@ -379,7 +391,7 @@ impl OrderAi {
         let events = self.events(s);
         let new = events.get(turn.lines..).unwrap_or_default();
         let failed = new.iter().any(|e| matches!(e, E::Error { .. }));
-        let resets = new.iter().rev().find_map(|e| match e {
+        let mut resets = new.iter().rev().find_map(|e| match e {
             E::Limit { resets_ms } if failed => Some(*resets_ms),
             _ => None,
         });
@@ -388,14 +400,15 @@ impl OrderAi {
         let at = self.shared.board.state(&key);
         // A stopped order stays stopped and waits for nothing.
         // A time already past would try again at once, over and over.
-        let resets = resets
+        resets = resets
             .filter(|_| at != Some(State::Stopped))
             .map(|at| at.max(now_ms() + 60_000));
         if let Some(until) = resets {
             match &turn.msg.delivery {
                 Some(d) => inbox.defer(&d.id, until)?,
                 None => inbox.push(Delivery {
-                    id: format!("limit:{key}:{until}"),
+                    // One for each refused turn: several messages may wait for one reset.
+                    id: format!("limit:{key}:{until}:{}", turn.lines),
                     job: Job::Message,
                     origin: Origin::Local,
                     order: Some(s.order.clone()),
@@ -410,6 +423,11 @@ impl OrderAi {
             }
             s.limited.store(true, Ordering::SeqCst);
         } else if let Some(d) = &turn.msg.delivery {
+            // Its work leaves the inbox, so the PO must hear that it was not done.
+            if failed && at != Some(State::Stopped) {
+                let id = format!("failed:{}:{}", d.id, turn.lines);
+                self.tell(s, id, "donai.turn_failed", "")?;
+            }
             inbox.done(&d.id)?;
         }
         if matches!(at, Some(State::Running | State::Waiting)) {
@@ -512,6 +530,13 @@ impl OrderAi {
             }
             if let Err(e) = self.run(s) {
                 s.stuck.store(true, Ordering::SeqCst);
+                let waiting = lock(&s.queue).front().and_then(|m| m.delivery.clone());
+                if let Some(d) = waiting
+                    && let Err(why) =
+                        self.tell(s, format!("stuck:{}", d.id), "donai.turn_stuck", &e)
+                {
+                    eprintln!("intake: {why}");
+                }
                 *lock(&s.notice) = Some(e);
                 let _ = board.set(&s.order.key(), State::Done);
             }
@@ -522,10 +547,10 @@ impl OrderAi {
     fn run(&self, s: &Session) -> Result<(), String> {
         // Taken from Teams: not once the switch is off or the sender off the list.
         let settings = Settings::load(&self.shared.data_dir);
-        let allowed = |id: &str| (settings.allowed.iter().flatten()).any(|p| p.id == id);
         lock(&s.queue).retain(|m| {
-            (m.delivery.as_ref())
-                .is_none_or(|d| d.origin != Origin::Teams || settings.auto && allowed(&d.sender_id))
+            (m.delivery.as_ref()).is_none_or(|d| {
+                d.origin != Origin::Teams || settings.auto && settings.allows(&d.sender_id)
+            })
         });
         let Some(msg) = lock(&s.queue).front().cloned() else {
             let _ = self.shared.board.set(&s.order.key(), State::Done);
@@ -559,7 +584,10 @@ impl OrderAi {
         if msg.delivery.is_some() && !got.is_empty() {
             text = with_note(
                 &text,
-                &format!("Tệp mới trong thư mục đơn: {}", got.join(", ")),
+                &format!(
+                    "Tệp mới trong thư mục đơn: {}",
+                    got.join(", ").replace('@', "＠")
+                ),
             );
         }
         if let Ok(info) = s.teams().order_info() {

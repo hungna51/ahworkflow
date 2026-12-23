@@ -1448,6 +1448,14 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("donai.sent_failed", "gửi lỗi"),
     ("donai.sent_unknown", "không rõ"),
     ("donai.sent_rejected", "đã bỏ"),
+    (
+        "donai.turn_failed",
+        "Đơn {code}: lượt AI bị lỗi, tin vừa giao chưa được làm. Mở thẻ AI của đơn để xem.",
+    ),
+    (
+        "donai.turn_stuck",
+        "Đơn {code}: chưa bắt đầu được lượt AI ({why}). Tin vẫn chờ.",
+    ),
     ("donai.coordinator", "Điều phối"),
     ("donai.pinned", "Ghim"),
     ("donai.wait_question", "Đơn {code} chờ bạn trả lời: {what}"),

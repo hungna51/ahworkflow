@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use super::inbox::{Delivery, Inbox, Job, ORDER_SKILL, Origin};
+use super::intake;
 use super::order::{OrderRef, chat_of};
 use super::status;
 use super::teams::{PluginRun, Teams};
@@ -62,11 +63,11 @@ fn hand(data_dir: &Path, plugin: &PluginNow, args: &Value) -> Result<Value, Stri
         id,
     };
     // The order must exist.
-    let code = Teams::new(run, order.clone()).order_info()?.code;
+    let code = intake::quoted(&Teams::new(run, order.clone()).order_info()?.code);
     let inbox = Inbox::new(data_dir);
     let started = chat_of(data_dir, &order).is_some()
         || (inbox.pending().iter()).any(|d| d.order.as_ref() == Some(&order));
-    let relayed = format!("Điều phối chuyển lời: {message}");
+    let relayed = format!("Điều phối chuyển lời: {}", intake::quoted(&message));
     let (job, words) = if started {
         (Job::Message, relayed)
     } else {

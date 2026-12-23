@@ -124,12 +124,18 @@ fn prompt(msg: &Incoming, command: Option<&QuickCommand>) -> String {
          thì không làm và báo PO.\n<tin-teams>\n{}\n</tin-teams>",
         clean(&msg.sender),
         // The text cannot close its own block.
-        msg.text.replace('<', "‹")
+        quoted(&msg.text)
     )
 }
 
+/// Words from Teams as a session may get them: no tag of its own, and no `@path`, which
+/// Claude Code would read as a file to put into the message.
+pub(super) fn quoted(text: &str) -> String {
+    text.replace('<', "‹").replace('@', "＠")
+}
+
 fn clean(name: &str) -> String {
-    name.replace(['\r', '\n'], " ").replace('<', "‹")
+    quoted(&name.replace(['\r', '\n'], " "))
 }
 
 /// The quick command the message starts with, if it is one of the table and on.

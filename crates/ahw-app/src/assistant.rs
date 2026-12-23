@@ -2474,3 +2474,6 @@ mod g19c_tests;
 
 #[cfg(test)]
 mod g19d_tests;
+
+#[cfg(test)]
+mod g19e_tests;

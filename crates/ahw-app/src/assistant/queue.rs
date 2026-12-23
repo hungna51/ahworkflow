@@ -310,7 +310,12 @@ impl Assistant {
         }
         let mut full = text.to_owned();
         let skill = if engine == "claude" {
-            let (absolute, dirs) = claude::absolute_paths(&self.data_dir, text);
+            // The coordinator gets Teams text and opens no file.
+            let (absolute, dirs) = if pinned {
+                (text.to_owned(), Vec::new())
+            } else {
+                claude::absolute_paths(&self.data_dir, text)
+            };
             full = absolute;
             lock(&self.claude().turns).insert(
                 id.to_owned(),
