@@ -223,7 +223,10 @@ fn g19_195_another_path_to_python_and_the_path_as_a_target_still_ask() {
     // The program is what runs, not what is written to, removed or passed on.
     asks("PowerShell", &format!("Copy-Item a.exe \"{back}\""));
     asks("PowerShell", &format!("Copy-Item a.exe `\n \"{back}\""));
-    asks("PowerShell", &format!("Set-Content -Path a,\n{back} -Value x"));
+    asks(
+        "PowerShell",
+        &format!("Set-Content -Path a,\n{back} -Value x"),
+    );
     asks("PowerShell", &format!("& \"{back}\"x x.py"));
     asks("Bash", &format!("cp a.exe \\\n\"{forward}\""));
     asks("Bash", &format!("rm \"{forward}\""));
@@ -539,7 +542,12 @@ fn g19_200_the_main_panel_waits_and_refuses_as_before() {
     let mut late = Setup::new(vec![ask_permission("p1", "rm a")]);
     late.order = false;
     let wait = Duration::from_millis(600);
-    press(&late.confirmer, "p1", wait, Decision::Allow { secret: None });
+    press(
+        &late.confirmer,
+        "p1",
+        wait,
+        Decision::Allow { secret: None },
+    );
     let turn = late.run();
     assert_eq!(turn.answer("p1")["behavior"], "allow");
 
