@@ -87,6 +87,20 @@ const TEAMS_VALUE_OPTIONS: &[&str] =
     &["--profile", "--config", "--account", "--format", "--output"];
 const TEAMS_READS: &[&str] = &["get", "list", "read", "sync", "download", "status"];
 const TEAMS_LOCAL: &[&str] = &["ai", "cad", "lab", "templates"];
+/// Tools of the Teams skill that send or change something.
+const SEND_TOOLS: &[&str] = &["gui-tin", "sua-don", "dinh-tep"];
+/// Endings of a file that Python or Node runs.
+const SCRIPT_ENDS: &[&str] = &[".py", ".pyw", ".js", ".mjs", ".cjs"];
+/// Options of Python and Node whose value is the next word.
+const RUNNER_VALUE_OPTIONS: &[&str] = &[
+    "-X",
+    "-W",
+    "--check-hash-based-pycs",
+    "-r",
+    "--require",
+    "--import",
+    "--loader",
+];
 
 /// `tool` with `input`, run in `cwd`. The allowed folders are `dirs`, or `cwd` when there
 /// are none.
@@ -297,9 +311,9 @@ fn writes_teams(command: &str) -> bool {
         .replace(" \\\n", " ")
         .replace(" `\n", " ");
     [true, false].into_iter().any(|quotes| {
-        segments(&command, quotes)
-            .iter()
-            .any(|words| teams_tool_writes(words) || teams_script_sends(words))
+        segments(&command, quotes).iter().any(|words| {
+            teams_tool_writes(words) || teams_script_sends(words) || script_sends_tool(words)
+        })
     })
 }
 
@@ -355,14 +369,74 @@ fn flags(words: &[String]) -> impl Iterator<Item = &str> {
         .take_while(|w| *w != "--" && !w.starts_with('#'))
 }
 
-/// The words after the Teams program that a command runs, if it runs one.
-fn teams_args(words: &[String]) -> Option<&[String]> {
+/// Python or Node, by the name of the program.
+fn is_runner(name: &str) -> bool {
+    name.starts_with("python") || name == "py" || name == "node"
+}
+
+fn is_script(name: &str) -> bool {
+    SCRIPT_ENDS.iter().any(|e| name.ends_with(e))
+}
+
+/// The script (or `-m` module) that a command runs with Python or Node, and its arguments.
+fn script_run(words: &[String]) -> Option<(&str, &[String])> {
+    for (at, word) in words.iter().enumerate() {
+        let after = words.get(at + 1..).unwrap_or_default();
+        let value = word.split_once('=').map(|(_, v)| v);
+        // `$name=python` runs it; `NAME=value` and `$name` come before the command.
+        let program = match value {
+            Some(v) if word.starts_with('$') => v,
+            _ if KEYWORDS.contains(&word.as_str())
+                || word.starts_with('$')
+                || (value.is_some() && !word.contains(['/', '\\'])) =>
+            {
+                continue;
+            }
+            _ => word,
+        };
+        let name = name_of(program);
+        if is_script(&name) {
+            return Some((program, after));
+        }
+        if is_runner(&name) {
+            let mut rest = after.iter().enumerate();
+            while let Some((i, w)) = rest.next() {
+                if RUNNER_VALUE_OPTIONS.contains(&w.as_str()) {
+                    rest.next();
+                } else if !w.starts_with('-') {
+                    return Some((w, &after[i + 1..]));
+                }
+            }
+            return None;
+        }
+        if LAUNCHERS.contains(&name.as_str()) {
+            // A Teams program named first is what runs, whatever files it is given.
+            let next = after.iter().position(|w| {
+                let n = name_of(w);
+                is_runner(&n) || is_script(&n) || is_teams(w)
+            })?;
+            return script_run(&after[next..]);
+        }
+        // Anything else may only be the variable of `$name=tool`.
+        if program == word {
+            return None;
+        }
+    }
+    None
+}
+
+/// The words after the Teams program that a command runs, if it runs one, and whether that
+/// program is a script.
+fn teams_args(words: &[String]) -> Option<(&[String], bool)> {
+    if let Some((script, args)) = script_run(words) {
+        return is_teams(script).then_some((args, true));
+    }
     for (at, word) in words.iter().enumerate() {
         let after = words.get(at + 1..).unwrap_or_default();
         let value = word.split_once('=').map(|(_, v)| v);
         // `$name=tool` runs the tool; `NAME=value` and `$name` come before the command.
         if word.starts_with('$') && value.is_some_and(is_teams) {
-            return Some(after);
+            return Some((after, false));
         }
         if KEYWORDS.contains(&word.as_str())
             || word.starts_with('$')
@@ -371,31 +445,41 @@ fn teams_args(words: &[String]) -> Option<&[String]> {
             continue;
         }
         if is_teams(word) {
-            return Some(after);
+            return Some((after, false));
         }
-        let name = name_of(word);
-        let program = if LAUNCHERS.contains(&name.as_str()) {
-            after.iter().position(|w| is_teams(w))
-        } else if name.starts_with("python") || name == "py" || name == "node" {
-            // The script or `-m` module is the first word that is not an option.
-            after
-                .iter()
-                .position(|w| !w.starts_with('-'))
-                .filter(|&i| is_teams(&after[i]))
-        } else {
-            None
-        };
-        return program.map(|i| &after[i + 1..]);
+        if !LAUNCHERS.contains(&name_of(word).as_str()) {
+            return None;
+        }
+        let program = after.iter().position(|w| is_teams(w));
+        return program.map(|i| (&after[i + 1..], false));
     }
     None
 }
 
-/// A Teams tool run with anything but a read, a local job, a dry run or its help.
+/// Whether `args` make a script run a trial: the skill scripts know `--thu` alone and ignore
+/// every flag they do not know.
+fn tries(args: &[String]) -> bool {
+    flags(args).any(|f| f == "--thu")
+}
+
+/// Whether `args` ask for help and name no command at all.
+fn only_help(args: &[String]) -> bool {
+    flags(args).any(|f| matches!(f, "--help" | "--version"))
+        && flags(args).all(|f| f.starts_with('-'))
+}
+
+/// A Teams tool run with anything but a read, a local job or a trial (for a known program
+/// also its help).
 fn teams_tool_writes(words: &[String]) -> bool {
-    let Some(args) = teams_args(words) else {
+    let Some((args, script)) = teams_args(words) else {
         return false;
     };
-    if flags(args).any(|f| matches!(f, "--dry-run" | "--help" | "--version")) {
+    let excused = if script {
+        tries(args) || only_help(args)
+    } else {
+        flags(args).any(|f| matches!(f, "--dry-run" | "--help" | "--version"))
+    };
+    if excused {
         return false;
     }
     let mut commands = Vec::new();
@@ -415,22 +499,23 @@ fn teams_tool_writes(words: &[String]) -> bool {
     !(local || TEAMS_READS.contains(&group) || TEAMS_READS.contains(&verb))
 }
 
+/// Any script, whatever its name, told to use a sending tool, not as a trial.
+fn script_sends_tool(words: &[String]) -> bool {
+    script_run(words)
+        .is_some_and(|(_, args)| !tries(args) && flags(args).any(|a| SEND_TOOLS.contains(&a)))
+}
+
 /// A Python or Node script told to send a chain of orders or to take an order (which writes to
 /// Teams and Lists), not as a trial.
 fn teams_script_sends(words: &[String]) -> bool {
     let script = words.iter().any(|w| {
         let name = name_of(w);
-        name.starts_with("python")
-            || name == "py"
-            || name == "node"
-            || [".py", ".js", ".mjs", ".cjs"]
-                .iter()
-                .any(|e| name.ends_with(e))
+        is_runner(&name) || is_script(&name)
     });
     script
         && flags(words)
             .any(|f| matches!(f.split('=').next(), Some("--gui-chuoi-don" | "--nhan-don")))
-        && !flags(words).any(|f| matches!(f, "--thu" | "--dry-run"))
+        && !tries(words)
 }
 
 #[cfg(test)]
