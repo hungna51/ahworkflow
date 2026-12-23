@@ -81,6 +81,13 @@ impl Data {
     }
 }
 
+/// The state of every order of the board at `path`, read without taking the board over.
+pub fn states(path: &Path) -> Result<BTreeMap<String, State>, String> {
+    let _lock = locked(&path.with_extension("lock"))?;
+    let data = read(path)?.unwrap_or_default();
+    Ok(data.orders.into_iter().map(|(o, e)| (o, e.state)).collect())
+}
+
 pub struct Board {
     path: PathBuf,
     /// What was last read, for the answers that cannot fail.

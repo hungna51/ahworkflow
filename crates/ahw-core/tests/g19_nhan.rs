@@ -41,7 +41,6 @@ static NO: AtomicBool = AtomicBool::new(false);
 const ON: u64 = 1_800_000_000_000;
 const MIN: u64 = 60_000;
 
-#[derive(Default)]
 struct Fake {
     /// What `tab nhan-viec` answers; an error text makes the run fail.
     feed: Mutex<Result<Value, String>>,
@@ -257,7 +256,8 @@ fn g19_116_after_a_restart_what_was_missed_is_taken_once_and_old_messages_never(
     assert!(b.inbox().pending().is_empty());
     // The app was closed for a day.
     let later = ON + 24 * 60 * MIN;
-    b.fake.set(feed(vec![msg("m2", "po", "/lamdon", ON + 5 * MIN)], vec![]));
+    b.fake
+        .set(feed(vec![msg("m2", "po", "/lamdon", ON + 5 * MIN)], vec![]));
     b.poll(later);
     let polls = b.fake.polls();
     assert_eq!(polls[1]["tu_ms"], ON);
@@ -289,7 +289,9 @@ fn g19_117_a_stranger_only_gets_a_line_at_the_bell_once() {
             name: "Người Lạ".into()
         })
     );
-    b.inbox().clear_notices(&[n.id.clone()]).unwrap();
+    b.inbox()
+        .clear_notices(std::slice::from_ref(&n.id))
+        .unwrap();
     assert!(b.inbox().notices().is_empty());
     // Added afterwards: the old message is not taken again.
     Settings::allow(b.path(), n.add.clone().unwrap()).unwrap();
@@ -310,8 +312,10 @@ fn g19_118_what_the_ai_posted_never_wakes_it() {
     .unwrap();
     b.fake.set(feed(
         vec![msg("m1", "ai", "/lamdon", ON + 1)],
-        vec![json!({"nguon": "Đơn hàng", "don": "8", "ma": "AB-8", "boi_id": "ai",
-            "boi": "Máy AI", "luc_ms": ON + 1})],
+        vec![
+            json!({"nguon": "Đơn hàng", "don": "8", "ma": "AB-8", "boi_id": "ai",
+            "boi": "Máy AI", "luc_ms": ON + 1}),
+        ],
     ));
     b.poll(ON + MIN);
     assert!(b.inbox().pending().is_empty() && b.inbox().notices().is_empty());
@@ -376,8 +380,10 @@ fn g19_120_stop_drops_what_still_waits_for_the_order() {
 #[test]
 fn g19_121_without_a_command_the_session_gets_it_or_else_the_coordinator() {
     let b = Box7::on();
-    b.fake
-        .set(feed(vec![msg("m1", "po", "xem giúp đơn này", ON + 1)], vec![]));
+    b.fake.set(feed(
+        vec![msg("m1", "po", "xem giúp đơn này", ON + 1)],
+        vec![],
+    ));
     b.poll(ON + MIN);
     let d = b.one();
     assert_eq!(d.job, Job::Coordinator);
@@ -511,14 +517,20 @@ fn g19_125_the_status_table_says_what_each_order_waits_for_and_what_was_sent() {
     assert!(status::rows(data, ON).unwrap().is_empty());
     let board = Board::open(&outbox_dir(data).join("board.json")).unwrap();
     board.set(&order().key(), State::Done).unwrap();
-    Inbox::new(data).set_code(&order(), "AB-7", Some("2")).unwrap();
+    Inbox::new(data)
+        .set_code(&order(), "AB-7", Some("2"))
+        .unwrap();
     send(data, SendKind::Check, "Nhờ check", true, ON);
     let row = status::rows(data, ON + MIN).unwrap().remove(0);
     assert_eq!((row.code.as_str(), row.level.as_str()), ("AB-7", "2"));
     assert_eq!(row.waiting, Waiting::Reply);
     assert_eq!(row.sends.len(), 1);
     assert!(row.sends[0].auto && row.sends[0].kind == SendKind::Check);
-    assert!(status::waiting_reply(data).unwrap().contains(&order().key()));
+    assert!(
+        status::waiting_reply(data)
+            .unwrap()
+            .contains(&order().key())
+    );
     // The reply comes.
     Inbox::new(data).replied(&order(), ON + 2 * MIN).unwrap();
     assert!(status::waiting_reply(data).unwrap().is_empty());
@@ -533,9 +545,7 @@ fn coordinator_tools(data: &Path, fake: &Arc<Fake>) -> ahw_core::claude::OrderSe
     let fake = Arc::clone(fake);
     coordinator::session(
         data,
-        Arc::new(move || {
-            Some(("teams".to_owned(), Arc::clone(&fake) as Arc<dyn PluginRun>))
-        }),
+        Arc::new(move || Some(("teams".to_owned(), Arc::clone(&fake) as Arc<dyn PluginRun>))),
     )
 }
 
@@ -562,7 +572,13 @@ fn g19_126_the_coordinator_lists_and_hands_over_and_has_no_way_to_send() {
         d.text
     );
     (s.call)("tinh_trang", &json!({})).unwrap();
-    assert!(fake.calls.lock().unwrap().iter().all(|(a, _)| !a.contains(&"gui-tin".to_owned())));
+    assert!(
+        fake.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(a, _)| !a.contains(&"gui-tin".to_owned()))
+    );
 }
 
 struct FakeCli {
@@ -588,6 +604,14 @@ impl Cli for FakeCli {
             result: self.result.clone(),
             out: VecDeque::new(),
         }))
+    }
+    fn open_with_env(
+        &self,
+        args: &[String],
+        cwd: &Path,
+        _: &[(String, String)],
+    ) -> Result<Box<dyn Pipe>, String> {
+        self.open(args, cwd)
     }
 }
 
@@ -660,7 +684,7 @@ fn g19_127_every_tool_of_claude_code_is_denied_to_the_coordinator() {
     let model = FakeModel::from_value(json!({"steps": [{"text": "unused"}]}));
     let Chat { agent, .. } = chat(&r, &model, 100_000, AssistantSettings::default());
     let agent = agent
-        .with_confirmer(Arc::new(Confirmer::new(Duration::from_secs(1))))
+        .with_confirmer(Arc::new(Confirmer::with_timeout(Duration::from_secs(1))))
         .with_claude(engine(cli, vec![folder.path().to_owned()]))
         .with_coordinator(coordinator_tools(r.dir.path(), &Fake::new()));
     agent.run_turn("tình trạng?", None, &NO).unwrap();
@@ -674,7 +698,12 @@ fn g19_127_every_tool_of_claude_code_is_denied_to_the_coordinator() {
     for id in ["a", "b", "c", "d"] {
         assert!(answer(id).contains("deny"), "{id}: {}", answer(id));
     }
-    assert!(args.lock().unwrap().iter().any(|a| a == "--strict-mcp-config"));
+    assert!(
+        args.lock()
+            .unwrap()
+            .iter()
+            .any(|a| a == "--strict-mcp-config")
+    );
 }
 
 #[test]

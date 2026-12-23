@@ -132,6 +132,18 @@ fn clean(name: &str) -> String {
     name.replace(['\r', '\n'], " ").replace('<', "‹")
 }
 
+/// The quick command the message starts with, if it is one of the table and on.
+pub fn command_of<'a>(msg: &Incoming, config: &'a IntakeConfig) -> Option<&'a QuickCommand> {
+    let word = after_mention(&msg.text, &config.ai_name)
+        .split_whitespace()
+        .next()
+        .unwrap_or_default();
+    config
+        .commands
+        .iter()
+        .find(|c| c.on && same_name(&c.name, word))
+}
+
 /// `has_session`: the order of the message already has a session.
 pub fn route(msg: &Incoming, config: &IntakeConfig, has_session: bool) -> Route {
     let Some(since) = config.on_since_ms else {
@@ -150,14 +162,7 @@ pub fn route(msg: &Incoming, config: &IntakeConfig, has_session: bool) -> Route 
             order: msg.order.clone(),
         };
     }
-    let word = after_mention(&msg.text, &config.ai_name)
-        .split_whitespace()
-        .next()
-        .unwrap_or_default();
-    let command = config
-        .commands
-        .iter()
-        .find(|c| c.on && same_name(&c.name, word));
+    let command = command_of(msg, config);
     let Some(order) = msg.order.clone() else {
         return Route::Coordinator {
             order: None,
@@ -200,6 +205,12 @@ impl Seen {
             path: path.to_owned(),
             ids: Mutex::new(read(path)?),
         })
+    }
+
+    /// Whether `id` was handled; nothing is written.
+    pub fn has(&self, id: &str) -> Result<bool, String> {
+        let known = self.ids.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(known.contains(id) || read(&self.path)?.contains(id))
     }
 
     /// Whether `id` is new; it is written down before the answer. The file is read again

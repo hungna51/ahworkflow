@@ -62,6 +62,7 @@ const BANNED_IN_SHELL: &[(&str, &str)] = &[
     ("outbox.created", "sửa sổ gửi của AHW"),
     ("board.json", "sửa bảng phiên của AHW"),
     ("seen.json", "sửa sổ tin đã đọc của AHW"),
+    ("inbox.json", "sửa hàng việc của AHW"),
     ("outbox-files", "đụng tới bản sao tệp chờ gửi của AHW"),
     // The switch and the rules of the gate (the order folders are under `don`).
     ("donai/", "đụng tới sổ và cài đặt gửi của AHW"),
@@ -207,7 +208,7 @@ fn state_file(path: &str, cwd: &Path, data_dir: &Path) -> bool {
     }
     if matches!(
         name,
-        "outbox.json" | "outbox.created" | "board.json" | "seen.json"
+        "outbox.json" | "outbox.created" | "board.json" | "seen.json" | "inbox.json"
     ) {
         return true;
     }

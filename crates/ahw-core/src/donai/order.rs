@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use crate::assistant::session::Sessions;
 use crate::store::write_atomic;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct OrderRef {
     /// The id of the Teams plugin.
     pub plugin: String,

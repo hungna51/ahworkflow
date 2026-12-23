@@ -258,7 +258,7 @@ pub fn ask_owner(desk: &Desk, questions: &[Question], files_dir: &Path) -> Resul
     Ok(said.as_str().unwrap_or_default().to_owned())
 }
 
-fn tool(name: &str, description: &str, schema: Value, level: Level) -> OrderTool {
+pub(super) fn tool(name: &str, description: &str, schema: Value, level: Level) -> OrderTool {
     OrderTool {
         spec: ToolSpec {
             name: name.into(),
@@ -267,6 +267,22 @@ fn tool(name: &str, description: &str, schema: Value, level: Level) -> OrderTool
         },
         level,
     }
+}
+
+/// The plugin's folders pointed at empty ones, so a program a session starts finds no
+/// account.
+pub(super) fn plugin_env(dir: &Path) -> Vec<(String, String)> {
+    let empty = dir.join("empty");
+    // Without the folder the variables still name nothing.
+    let _ = fs::create_dir_all(&empty);
+    let path = |p: PathBuf| p.to_string_lossy().into_owned();
+    vec![
+        ("AHW_TEAMS_DATA".into(), path(empty.clone())),
+        (
+            "AHW_TEAMS_TOKEN_STORE".into(),
+            path(empty.join("none.json")),
+        ),
+    ]
 }
 
 /// The session of one order for one turn: its tools, and the plugin's folders pointed at
@@ -306,18 +322,8 @@ pub fn order_session(desk: Arc<Desk>) -> OrderSession {
             Level::Direct,
         ),
     ];
-    let empty = outbox_dir(&desk.data_dir).join("empty");
-    // Without the folder the variables still name nothing.
-    let _ = fs::create_dir_all(&empty);
-    let path = |p: PathBuf| p.to_string_lossy().into_owned();
     OrderSession {
-        env: vec![
-            ("AHW_TEAMS_DATA".into(), path(empty.clone())),
-            (
-                "AHW_TEAMS_TOKEN_STORE".into(),
-                path(empty.join("none.json")),
-            ),
-        ],
+        env: plugin_env(&outbox_dir(&desk.data_dir)),
         tools,
         call: Arc::new(move |name, args| desk.call(name, args)),
     }
