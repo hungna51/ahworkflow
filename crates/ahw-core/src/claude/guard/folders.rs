@@ -247,6 +247,70 @@ impl Grants {
         real(path, &self.cwd)
     }
 
+    /// `command` with each path judged whole (a quoted path with spaces that `inside` takes,
+    /// the script of [`Self::check_script`]) replaced by a short name, so that the word by
+    /// word rules do not judge it. Unchanged when the split is not certain.
+    fn mask(
+        &self,
+        command: &str,
+        bash: bool,
+        native: &dyn Fn(&str) -> String,
+        inside: &dyn Fn(&str) -> bool,
+    ) -> String {
+        let Some(split) = words::split(command, bash, None) else {
+            return command.to_owned();
+        };
+        let mut spans = Vec::new();
+        for segment in &split.segments {
+            let script = self.check_script(segment, native, inside);
+            for (at, word) in segment.iter().enumerate() {
+                let whole = word.quoted && one_path(&word.text) && inside(&word.text);
+                if whole || script && at == 2 {
+                    spans.push((word.span.clone(), short(word)));
+                }
+            }
+        }
+        words::replace(&command.replace("\r\n", "\n"), &spans)
+    }
+
+    /// Whether a command is `python -I <script> …` with a script that stands in a read only
+    /// folder, so that the session cannot have written it, and every other path it names is
+    /// one the session may write.
+    fn check_script(
+        &self,
+        words: &[Word],
+        native: &dyn Fn(&str) -> String,
+        inside: &dyn Fn(&str) -> bool,
+    ) -> bool {
+        let [program, flag, script, args @ ..] = words else {
+            return false;
+        };
+        let name = program.text.to_lowercase();
+        if program.quoted
+            || !matches!(name.as_str(), "python" | "python.exe" | "py" | "py.exe")
+            || flag.text != "-I"
+        {
+            return false;
+        }
+        let script = native(&script.text);
+        // Absolute: after a `cd` a relative one would name another file.
+        Path::new(&script).is_absolute()
+            && script.to_lowercase().ends_with(".py")
+            && !script.contains(['*', '?', '['])
+            && Path::new(&script).is_file()
+            && self.real_of(&script).and_then(|p| self.access(&p)) == Some(false)
+            && args.iter().all(|arg| {
+                let text = arg.text.as_str();
+                let path = text.rsplit('=').next().unwrap_or_default();
+                // `-oC:/x`: a path glued to its option cannot be told apart.
+                if text.starts_with('-') && !text.contains('=') {
+                    return !text.contains(['/', '\\']);
+                }
+                let named = is_absolute(path) || climbs(path) || path.contains(['/', '\\']);
+                !named || inside(path)
+            })
+    }
+
     pub(super) fn check(
         &self,
         tool: &str,
@@ -341,7 +405,7 @@ impl Grants {
         if let Some(other) = text_rules(command) {
             return other;
         }
-        let masked = mask(command, bash, &inside);
+        let masked = self.mask(command, bash, &native, &inside);
         if self.names_read_only(&masked) {
             return match shell(&masked, &|_| true) {
                 Guard::Pass => Guard::Ask("Lệnh đụng tới thư mục chỉ đọc".into()),
@@ -360,19 +424,6 @@ impl Grants {
             other => other,
         }
     }
-}
-
-/// `command` with each path `inside` has judged whole replaced by a short name, so that the
-/// word by word rules do not judge its pieces. Unchanged when the split is not certain.
-fn mask(command: &str, bash: bool, inside: &dyn Fn(&str) -> bool) -> String {
-    let Some(split) = words::split(command, bash, None) else {
-        return command.to_owned();
-    };
-    let spans: Vec<_> = (split.segments.iter().flatten())
-        .filter(|w| w.quoted && one_path(&w.text) && inside(&w.text))
-        .map(|w| (w.span.clone(), short(w)))
-        .collect();
-    words::replace(&command.replace("\r\n", "\n"), &spans)
 }
 
 /// A quoted word that is one path with spaces: nothing in it that a second reading could take

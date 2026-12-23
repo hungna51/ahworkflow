@@ -139,7 +139,11 @@ fn g19_178_a_split_that_is_not_certain_asks_as_before() {
     ];
     r.all("Bash", false, &both);
     r.all("PowerShell", false, &both);
-    r.all("Bash", false, &["touch $'@/tool/a b'", "touch @/tool/a\\ b"]);
+    r.all(
+        "Bash",
+        false,
+        &["touch $'@/tool/a b'", "touch @/tool/a\\ b"],
+    );
     r.all("PowerShell", false, &["touch \"@/tool/a`\"b c\""]);
 }
 
