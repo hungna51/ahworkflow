@@ -1,11 +1,13 @@
 // A stand-in for the Teams plugin: one made-up order, and sends that only land in state.json
 // beside this file. No network. For trying the AI tab (debug build, with tools/fake-claude):
-//   $env:USERPROFILE = "<an empty test folder>"
-//   Copy-Item -Recurse tools\fake-teams "$env:USERPROFILE\AHWorkflow\plugins\fake-teams"
-//   New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\ohta-lamdon"
-//   New-Item -ItemType File "$env:USERPROFILE\.claude\skills\ohta-lamdon\SKILL.md"
-//   $env:AHW_FAKE_CLAUDE = "<repo>\tools\fake-claude\claude.cmd"
-//   cargo run -p ahw-app
+//   cargo build -p ahw-app            # first: cargo itself needs the real USERPROFILE
+//   $t = "D:\dev\ahw-test"            # any test folder
+//   New-Item -ItemType Directory -Force "$t\AHWorkflow\plugins", "$t\.claude\skills\ohta-lamdon"
+//   Copy-Item -Recurse tools\fake-teams "$t\AHWorkflow\plugins\fake-teams"
+//   Set-Content "$t\.claude\skills\ohta-lamdon\SKILL.md" "fake"
+//   $env:AHW_FAKE_CLAUDE = (Resolve-Path tools\fake-claude\claude.cmd).Path
+//   $env:USERPROFILE = $t
+//   & "$env:CARGO_TARGET_DIR\debug\ahw-app.exe"
 // Then open the tab "Đơn thử", click the row AB-7, pick "AI" and press "Làm đơn".
 const fs = require('fs');
 const path = require('path');
@@ -79,7 +81,7 @@ function orderWindow(lenh) {
 }
 
 const table = () => ({
-  view: 'orders', nguon: 'Đơn thử', nguon_ds: [{ ten: 'Đơn thử' }],
+  view: 'bang_don', nguon: 'Đơn thử', nguon_ds: [{ ten: 'Đơn thử' }],
   cot: [{ ten: 'Title', ten_hien: 'Mã', kieu: 'text' }, { ten: 'TT', ten_hien: 'Trạng thái', kieu: 'text' }],
   columns: ['Mã', 'Trạng thái'],
   dong: [{ id: ORDER.id, cells: [ORDER.ma, state().cot.trang_thai] }],

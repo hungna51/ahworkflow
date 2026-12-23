@@ -43,4 +43,6 @@ Thẻ AI của cửa sổ đơn thành khung chat của phiên: dòng thời gia
 
 Test: `crates/ahw-core/tests/g19_phien.rs` (G19-85 đến G19-99), `crates/ahw-app/src/order_ai/tests.rs` (G19-100 đến G19-106).
 
+Thêm khi làm: lần gửi đi được cũng bỏ thẻ chờ cũ cùng loại; thẻ AI báo ngay khi mở nếu thiếu Claude Code hoặc skill.
+
 Chạy thử không cần Teams: `tools/fake-teams/` (plugin giả) và chữ `lamdon` của `tools/fake-claude`.
