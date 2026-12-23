@@ -1070,6 +1070,9 @@ pub fn OrderView(p: ViewProps) -> Element {
     let fmt = display.date;
     let busy = matches!(p.load, Load::Loading(_));
     let mut ai_on = use_signal(|| false);
+    // The AI waits for the PO; under 1000 px the column opens over the form.
+    let mut ai_wait = use_signal(|| false);
+    let mut narrow = use_signal(|| false);
     let mut refresh_seq = use_signal(|| 0u32);
     let ai_tab = match &p.load {
         Load::Ready(d) => d.tabs.iter().find(|x| x.frame == "job"),
@@ -1106,6 +1109,25 @@ pub fn OrderView(p: ViewProps) -> Element {
                     class: "flex shrink-0 items-center gap-1",
                     onmousedown: |e: MouseEvent| e.stop_propagation(),
                     ondoubleclick: |e: MouseEvent| e.stop_propagation(),
+                    if let Some(tab) = ai_tab {
+                        button {
+                            class: "flex h-7 items-center justify-center rounded-md px-2 text-xs font-semibold hover:bg-[var(--hover-bg)] min-[1000px]:hidden",
+                            r#type: "button",
+                            "aria-pressed": narrow().to_string(),
+                            "data-role": "ai-narrow",
+                            onclick: move |_| {
+                                let open = !narrow();
+                                narrow.set(open);
+                                if open {
+                                    ai_on.set(true);
+                                }
+                            },
+                            {tab.label.clone()}
+                            if ai_wait() {
+                                span { class: "ml-1 text-[var(--warn)]", "aria-label": t("order.ai.tab_wait_label"), {t("order.ai.tab_wait")} }
+                            }
+                        }
+                    }
                     button {
                         class: "flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
                         r#type: "button",
@@ -1179,19 +1201,29 @@ pub fn OrderView(p: ViewProps) -> Element {
                 }
                 // The chat column of A8 (items 21 to 23) goes here: 360 px, hidden under 1000 px.
                 aside {
-                    class: "hidden w-[360px] shrink-0 flex-col gap-4 border-l border-[var(--border-c)] bg-[var(--surface)] p-4 min-[1000px]:flex",
+                    class: if narrow() { "absolute bottom-14 left-0 right-0 top-10 z-30 flex shrink-0 flex-col gap-4 bg-[var(--surface)] p-4 min-[1000px]:static min-[1000px]:w-[360px] min-[1000px]:border-l min-[1000px]:border-[var(--border-c)]" } else { "hidden w-[360px] shrink-0 flex-col gap-4 border-l border-[var(--border-c)] bg-[var(--surface)] p-4 min-[1000px]:flex" },
                     "aria-label": t("order.chat"),
                     "data-role": "chat-slot",
                     // G17 A10: the plugin-declared `job` frame is a tab beside the chat.
                     if let Some(tab) = ai_tab {
                         div { class: "flex shrink-0 gap-2", role: "tablist", "data-role": "col-tabs",
                             button { class: if ai_on() { "rounded-lg border border-[var(--border-c)] px-3 py-1 text-xs font-semibold" } else { "rounded-lg border border-[var(--accent-c)] px-3 py-1 text-xs font-semibold" }, role: "tab", "aria-selected": (!ai_on()).to_string(), "data-role": "col-tab-chat", onclick: move |_| ai_on.set(false), {t("order.chat")} }
-                            button { class: if ai_on() { "rounded-lg border border-[var(--accent-c)] px-3 py-1 text-xs font-semibold" } else { "rounded-lg border border-[var(--border-c)] px-3 py-1 text-xs font-semibold" }, role: "tab", "aria-selected": ai_on().to_string(), "data-role": "col-tab-ai", onclick: move |_| ai_on.set(true), {tab.label.clone()} }
+                            button { class: if ai_on() { "rounded-lg border border-[var(--accent-c)] px-3 py-1 text-xs font-semibold" } else { "rounded-lg border border-[var(--border-c)] px-3 py-1 text-xs font-semibold" }, role: "tab", "aria-selected": ai_on().to_string(), "data-role": "col-tab-ai", onclick: move |_| ai_on.set(true),
+                                {tab.label.clone()}
+                                if ai_wait() {
+                                    span { class: "ml-1 text-[var(--warn)]", "aria-label": t("order.ai.tab_wait_label"), {t("order.ai.tab_wait")} }
+                                }
+                            }
                         }
                     }
-                    if let Some(tab) = ai_tab {
+                    if let (Some(tab), Some(o)) = (ai_tab, &p.chat) {
                         div { class: if ai_on() { "flex min-h-0 flex-1 flex-col" } else { "hidden" },
-                            crate::order_ai::AiTab { key: "{tab.name}", ma_don: tab.ma_don.clone(), label: tab.label.clone() }
+                            crate::order_ai::AiTab {
+                                key: "{tab.name}",
+                                o: o.clone(),
+                                code: tab.ma_don.clone(),
+                                on_wait: move |w| ai_wait.set(w),
+                            }
                         }
                     }
                     div { class: if ai_on() && ai_tab.is_some() { "hidden" } else { "flex min-h-0 flex-1 flex-col" },

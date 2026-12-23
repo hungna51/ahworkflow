@@ -45,7 +45,9 @@ impl PluginRun for Plugin {
         self.calls.lock().unwrap().push(command.to_owned());
         let out = match command {
             "account" => json!({"tai_khoan": "AI", "mot_lan": true}),
-            "doc-don" => json!({"result": {"ma": "AB-7", "do_kho": "5", "nguoi_check": "Người Kiểm"}}),
+            "doc-don" => {
+                json!({"result": {"ma": "AB-7", "do_kho": "5", "nguoi_check": "Người Kiểm"}})
+            }
             "tai-tep" => json!({"result": {"tep": []}}),
             _ => json!({"result": {"tin": []}}),
         };
@@ -57,10 +59,12 @@ impl PluginRun for Plugin {
     }
 }
 
+/// Command line, folder and environment of one process.
+type Run = (Vec<String>, PathBuf, Vec<(String, String)>);
+
 #[derive(Default)]
 struct Seen {
-    /// Command line, folder and environment of every process.
-    runs: Vec<(Vec<String>, PathBuf, Vec<(String, String)>)>,
+    runs: Vec<Run>,
 }
 
 struct FakeCli {
@@ -205,7 +209,9 @@ impl Rig {
     }
 
     fn records(&self) -> Vec<ahw_core::donai::outbox::Record> {
-        Outbox::open(&outbox_dir(self.dir.path())).unwrap().records()
+        Outbox::open(&outbox_dir(self.dir.path()))
+            .unwrap()
+            .records()
     }
 }
 
@@ -257,7 +263,10 @@ fn g19_101_the_approval_card_previews_the_send_and_every_control_acts() {
     let view = PaneView {
         started: true,
         status: Status::ForYou,
-        sends: vec![send_card(Sent::Waiting, false), send_card(Sent::Unknown, true)],
+        sends: vec![
+            send_card(Sent::Waiting, false),
+            send_card(Sent::Unknown, true),
+        ],
         cards: vec![Card {
             id: "k".into(),
             tool: "ask_user".into(),
@@ -432,8 +441,12 @@ fn g19_106_an_answer_reaches_the_session_and_a_dropped_card_sends_nothing() {
         )
         .unwrap();
     rig.until("the turn ends", || !rig.hub.view(&s).running);
-    assert!(rig.hub.view(&s).lines.iter().any(
-        |l| matches!(&l.event, E::ToolResult { summary, .. } if summary.contains("Cắt"))
-    ));
+    assert!(
+        rig.hub
+            .view(&s)
+            .lines
+            .iter()
+            .any(|l| matches!(&l.event, E::ToolResult { summary, .. } if summary.contains("Cắt")))
+    );
     assert!(rig.records().is_empty());
 }

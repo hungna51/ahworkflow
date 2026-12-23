@@ -136,7 +136,7 @@ fn program() -> Option<PathBuf> {
 }
 
 #[cfg(not(test))]
-fn look() -> Status {
+pub fn look() -> Status {
     let Some(program) = program() else {
         return Status::Missing;
     };
@@ -149,7 +149,7 @@ fn look() -> Status {
 
 /// Tests never start a real `claude`: they give their own finder.
 #[cfg(test)]
-fn look() -> Status {
+pub fn look() -> Status {
     Status::Missing
 }
 
@@ -472,7 +472,7 @@ impl Provider for NoModel {
     }
 }
 
-pub(super) fn placeholder() -> (ModelDef, Arc<dyn Provider>) {
+pub fn placeholder() -> (ModelDef, Arc<dyn Provider>) {
     let def = ModelDef {
         id: "claude".into(),
         name: t("assistant.group_claude").into(),

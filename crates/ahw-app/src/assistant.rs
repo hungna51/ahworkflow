@@ -47,7 +47,21 @@ mod queue;
 mod timeline;
 mod words;
 
+pub use claude::placeholder as claude_placeholder;
+pub use claude::{Look as ClaudeLook, Open as ClaudeOpen, look as find_claude};
 pub use claude::{MODELS as CLAUDE_MODELS, PREFIX as CLAUDE_PREFIX, Status as ClaudeStatus};
+
+/// The alias of a chosen model that is one of Claude Code; empty for its default.
+pub fn claude_alias(model: &str) -> Option<String> {
+    claude::alias_of(model).map(str::to_owned)
+}
+
+/// The name of a chosen model of Claude Code, as the panel writes it.
+pub fn claude_model_name(model: &str) -> Option<String> {
+    claude::alias_of(model)
+        .filter(|a| !a.is_empty())
+        .map(claude::alias_name)
+}
 pub use claude_ui::{Act, Extra};
 pub use composer::{Composer, Menu};
 pub use panel::{AssistantPanel, use_assistant};
@@ -151,7 +165,7 @@ fn models_of(ctx: &Context) -> Vec<ModelDef> {
 }
 
 /// Every key that exists now, to be masked in what the chat shows and keeps.
-fn redactor_of(ctx: &Context) -> Arc<Redactor> {
+pub(crate) fn redactor_of(ctx: &Context) -> Arc<Redactor> {
     let store = secrets::store(ctx);
     Arc::new(Redactor::collect(
         &models_of(ctx),
