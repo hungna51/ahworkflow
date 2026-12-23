@@ -329,7 +329,8 @@ fn items(lines: &[Line], running: bool, pictures: &BTreeMap<String, Arc<str>>) -
             E::Confirm { id, state, .. } => {
                 // One line per card, with its last state.
                 let (last, what) = seen.confirms.get(id.as_str()).cloned().unwrap_or_default();
-                if last == state {
+                // A turn stopped on a card waits for nothing any more.
+                if last == state && (running || last != "asked") {
                     let (word, dot) = match last {
                         "approved" => (t("assistant.state_approved"), Dot::Ok),
                         "denied" => (t("assistant.state_denied"), Dot::Error),

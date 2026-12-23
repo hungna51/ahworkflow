@@ -7,7 +7,7 @@ So `spec.md` với code và test trên `main` sau khi gộp ba đợt, kèm ph�
 - Mã `G19-xx` là tên test `g19_xx_…`. Test chạy bằng tiến trình Claude Code giả và plugin Teams giả.
 - **Chỉ test** nghĩa là chưa thử trên app thật.
 - **Claude thật** nghĩa là đã thử, ghi trong `chay-thu-dot-2.md`.
-- **Chưa thử Teams thật**: toàn bộ đợt 3 chưa từng gửi hay đọc Teams thật. Điều 58 và phần nghiệm thu đợt 3 chưa làm.
+- **Teams thật**: đã thử một phần trên đơn thử, ghi ở mục "Chạy thật trên đơn thử". Dòng nào trong bảng đợt 3 không được nhắc ở đó thì vẫn chỉ có test.
 - Đường dẫn viết tắt: `core/` là `crates/ahw-core/src/`, `app/` là `crates/ahw-app/src/`.
 
 ## Đợt 1
@@ -53,7 +53,7 @@ So `spec.md` với code và test trên `main` sau khi gộp ba đợt, kèm ph�
 
 ## Đợt 3
 
-Cả bảng này **chưa thử với Teams thật**. Phiên đơn cũng chưa chạy với Claude thật và skill `ohta-lamdon` thật.
+Kết quả chạy thật ở mục dưới. Phiên đơn chạy skill `ohta-lamdon` thật thì **chưa xong đơn nào**.
 
 | Mục spec | Chỗ code/test chứng minh | Còn thiếu gì |
 |---|---|---|
@@ -85,6 +85,31 @@ Cả bảng này **chưa thử với Teams thật**. Phiên đơn cũng chưa ch
 | 56. Bật: chỉ tính từ lúc bật, xử lý bù một lần | G19-116, 123, 124 | Không |
 | 57. Chạy khi mở hoặc ở khay | luồng nền `app/order_ai/service.rs`; nút X chỉ ẩn cửa sổ (`app/main.rs`) | Chưa thử ở khay |
 | 58. Chỉ gửi thật ở đơn thử | chưa gửi thật lần nào | **Chưa làm**: cần PO chỉ đơn thử |
+
+## Chạy thật trên đơn thử
+
+Người phụ trách chạy với Teams thật và Claude Code thật, trên một đơn thử, công tắc tắt.
+
+| Việc đã thử | Kết quả |
+|---|---|
+| `gui_check` | Ra thẻ duyệt đúng người nhận, nội dung, tệp và cột |
+| Trước khi bấm Gửi | Không có gì lên Teams |
+| Bấm Gửi (điều 48, 50, 58) | Đúng một tin, đứng tên tài khoản AI; cột trạng thái đổi một lần |
+| Đóng rồi mở lại app | Không gửi lại |
+| Đơn chờ sau khi gửi check (điều 65) | Thẻ AI và Điều phối hiện giữ ấm |
+| Bảng tình trạng | Đúng |
+| Hai theme | Đạt |
+| `tab nhan-viec` | Đọc 3 ngày dữ liệu thật, có tin tag và người giao, không lỗi |
+| Chạy skill thật | **Kẹt**: đọc thư mục skill cũng hiện thẻ xin phép, không ai bấm thì đơn không xong |
+
+### Sửa sau lần chạy này
+
+| Việc | Chỗ code/test chứng minh | Còn thiếu gì |
+|---|---|---|
+| Cài đặt có **Thư mục phiên đơn được dùng**: chỉ đọc hoặc đọc và ghi, mặc định trống | `core/claude/guard/folders.rs`, `app/donai_settings.rs`; G19-152 đến 164, 166 | **Chưa chạy lại skill thật**. Hộp chọn thư mục chưa bấm thử. Chạy script nằm trong thư mục chỉ đọc vẫn hỏi |
+| Phiên đơn được dặn: đơn đã nhận, tệp đã tải, không `--nhan-don`, chép gói check vào thư mục đơn | G19-163, G19-167 | Script nhận đơn bằng cách khác, không qua tham số `--nhan-don`, thì luật không thấy |
+| Bấm Dừng khi thẻ xin phép đang mở không còn để lại "Đang chờ bạn" | G19-165 | Chỉ test |
+| Bấm Làm đơn có đổi Người triển khai không | spec điều 37 chỉ yêu cầu mở phiên | Không đổi, không thêm đường ghi nào |
 
 ## Nóng, nguội và giữ ấm
 

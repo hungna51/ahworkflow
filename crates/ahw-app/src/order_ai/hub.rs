@@ -845,7 +845,7 @@ impl OrderAi {
 }
 
 /// Makes the agent of one turn of one order: always an order session, in the order folder
-/// only, on Claude Code in mode Auto.
+/// and those of Settings, on Claude Code in mode Auto.
 fn maker(
     shared: Arc<Shared>,
     order: OrderRef,
@@ -897,6 +897,8 @@ fn maker(
         .with_confirmer(parts.confirmer)
         .with_questions()
         .with_claude(engine)
-        .with_order(order_session(desk)))
+        .with_order(order_session(desk))
+        // Read for every turn: a change in Settings counts from the next message.
+        .with_folders(Settings::load(&shared.data_dir).folders))
     })
 }

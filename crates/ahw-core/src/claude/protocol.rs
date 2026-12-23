@@ -28,6 +28,8 @@ pub(crate) struct Setup {
     /// `--strict-mcp-config` and the extra environment of an order session.
     pub strict_mcp: bool,
     pub env: Vec<(String, String)>,
+    /// Folders of an order session besides its own, so Claude Code does not ask for them.
+    pub add_dirs: Vec<String>,
     /// A tool declared under another name, to the name AHW runs it by.
     pub aliases: HashMap<String, String>,
 }
@@ -47,6 +49,19 @@ fn recall(session: &str) -> Setup {
     all.as_ref()
         .and_then(|a| a.get(session).cloned())
         .unwrap_or_default()
+}
+
+impl Setup {
+    /// What the setup adds to a command line.
+    pub(crate) fn extra_args(&self) -> Vec<String> {
+        let mut out: Vec<String> = (self.add_dirs.iter())
+            .flat_map(|d| ["--add-dir".to_owned(), d.clone()])
+            .collect();
+        if self.strict_mcp {
+            out.push(STRICT_MCP.to_owned());
+        }
+        out
+    }
 }
 
 /// The command line. `resume` carries a session on.
@@ -257,9 +272,7 @@ impl Engine {
     pub fn ping(&self, session: &str, cwd: &Path) -> Result<u64, String> {
         let setup = recall(session);
         let mut line = args(self, cwd, Some(session), &setup.system);
-        if setup.strict_mcp {
-            line.push(STRICT_MCP.to_owned());
-        }
+        line.extend(setup.extra_args());
         line.extend(["--fork-session", "--no-session-persistence"].map(str::to_owned));
         let cancel = AtomicBool::new(false);
         let mut wire = Wire::open(self, &line, &setup.env, cwd, &cancel)?;

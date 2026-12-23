@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use ahw_core::claude::guard::Folder;
 use ahw_core::donai::intake::QuickCommand;
 use ahw_core::donai::settings::{Person, Settings};
 use ahw_core::donai::{Ask, LevelRule};
@@ -33,6 +34,11 @@ pub enum DonaiChange {
     CheckStatus(String),
     DoneStatus(String),
     KeepWarm(bool),
+    /// Opens the folder dialog.
+    PickFolder,
+    AddFolder(PathBuf),
+    FolderMode(PathBuf, bool),
+    DropFolder(PathBuf),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -55,10 +61,20 @@ fn now_ms() -> u64 {
 pub fn apply(data_dir: &Path, change: &DonaiChange) -> Result<(), String> {
     use DonaiChange as C;
     match change {
-        C::AskOn | C::KeepOff | C::Find(_) => return Ok(()),
+        C::AskOn | C::KeepOff | C::Find(_) | C::PickFolder => return Ok(()),
         C::TurnOn => Settings::turn_on(data_dir, now_ms())?,
         C::TurnOff => Settings::turn_off(data_dir)?,
         C::AddPerson(p) => Settings::allow(data_dir, p.clone())?,
+        // A new folder is only read until the PO says more.
+        C::AddFolder(path) => Settings::add_folder(
+            data_dir,
+            Folder {
+                path: path.clone(),
+                write: false,
+            },
+        )?,
+        C::FolderMode(path, write) => Settings::set_folder(data_dir, path, *write)?,
+        C::DropFolder(path) => Settings::drop_folder(data_dir, path)?,
         C::DropPerson(id) => Settings::update(data_dir, |s| {
             s.allowed
                 .get_or_insert_with(Vec::new)
@@ -149,6 +165,53 @@ fn text_row(label: &'static str, value: String, set: impl Fn(String) + 'static) 
                 r#type: "text",
                 value,
                 onchange: move |e| set(e.value()),
+            }
+        }
+    }
+}
+
+/// The folders an order session may use besides the order's own.
+fn folders_section(folders: &[Folder], on: EventHandler<DonaiChange>) -> Element {
+    rsx! {
+        section { class: "flex flex-col", "data-role": "donai-folders",
+            h2 { class: "font-medium", {t("donai.folders")} }
+            p { class: "mb-2 text-xs text-[var(--text-muted)]", {t("donai.folders_about")} }
+            if folders.is_empty() {
+                p { class: "py-1 text-xs text-[var(--text-muted)]", {t("donai.folders_none")} }
+            }
+            for f in folders.iter().cloned() {
+                {
+                    let name = f.path.display().to_string();
+                    let (mode, gone) = (f.path.clone(), f.path.clone());
+                    rsx! {
+                        div { key: "{name}", class: "flex flex-wrap items-center gap-2 border-t border-[var(--border-c)] py-2", "data-role": "donai-folder",
+                            span { class: "min-w-0 flex-1 break-all", {name.clone()} }
+                            select {
+                                class: FIELD,
+                                "aria-label": t("donai.folder_mode").replace("{name}", &name),
+                                onchange: move |e| on.call(DonaiChange::FolderMode(mode.clone(), e.value() == "write")),
+                                option { value: "read", selected: !f.write, {t("donai.read_only")} }
+                                option { value: "write", selected: f.write, {t("donai.read_write")} }
+                            }
+                            button {
+                                class: BUTTON,
+                                r#type: "button",
+                                "aria-label": t("donai.drop_person").replace("{name}", &name),
+                                onclick: move |_| on.call(DonaiChange::DropFolder(gone.clone())),
+                                {t("donai.drop")}
+                            }
+                        }
+                    }
+                }
+            }
+            div { class: "border-t border-[var(--border-c)] py-2",
+                button {
+                    class: BUTTON,
+                    r#type: "button",
+                    "data-role": "donai-add-folder",
+                    onclick: move |_| on.call(DonaiChange::PickFolder),
+                    {t("donai.add_folder")}
+                }
             }
         }
     }
@@ -306,6 +369,7 @@ pub fn DonaiForm(view: DonaiView, on: EventHandler<DonaiChange>) -> Element {
                     }
                 }
             }
+            {folders_section(&s.folders, on)}
             section { class: "flex flex-col", "data-role": "donai-commands",
                 h2 { class: "font-medium", {t("donai.commands")} }
                 p { class: "mb-2 text-xs text-[var(--text-muted)]", {t("donai.commands_about")} }
@@ -466,6 +530,24 @@ pub fn DonaiSettings() -> Element {
                         });
                     }
                     DonaiChange::AddPerson(_) => found.set(Vec::new()),
+                    DonaiChange::PickFolder => {
+                        let data_dir = data_dir.clone();
+                        spawn(async move {
+                            let picked = rfd::AsyncFileDialog::new()
+                                .set_title(t("donai.add_folder"))
+                                .pick_folder()
+                                .await;
+                            let Some(picked) = picked else { return };
+                            let change = DonaiChange::AddFolder(picked.path().to_owned());
+                            match apply(&data_dir, &change) {
+                                Ok(()) => {
+                                    error.set(None);
+                                    *rev.write() += 1;
+                                }
+                                Err(e) => error.set(Some(e)),
+                            }
+                        });
+                    }
                     _ => {}
                 }
                 match apply(&data_dir, &change) {

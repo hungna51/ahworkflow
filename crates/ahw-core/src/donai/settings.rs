@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::intake::QuickCommand;
 use super::{Rules, locked};
+use crate::claude::guard::{Folder, folder_refusal};
 use crate::store::write_atomic;
 
 /// Someone the AI listens to (spec 40).
@@ -36,6 +37,8 @@ pub struct Settings {
     pub commands: Vec<QuickCommand>,
     /// Keep the chat of an order that waits for a check warm (item 65).
     pub keep_warm: bool,
+    /// The folders an order session may use besides the order's own (item 25).
+    pub folders: Vec<Folder>,
 }
 
 impl Default for Settings {
@@ -50,6 +53,7 @@ impl Default for Settings {
             allowed: None,
             commands: QuickCommand::defaults(),
             keep_warm: true,
+            folders: Vec::new(),
         }
     }
 }
@@ -128,6 +132,31 @@ impl Settings {
                 list.push(person);
             }
         })
+    }
+
+    /// Adds a folder, or changes the mode of one that is there; refuses one too wide.
+    pub fn add_folder(data_dir: &Path, folder: Folder) -> Result<Self, String> {
+        if let Some(why) = folder_refusal(&folder.path, data_dir) {
+            return Err(format!("{}: {why}", folder.path.display()));
+        }
+        Self::update(data_dir, |s| {
+            match s.folders.iter_mut().find(|f| f.path == folder.path) {
+                Some(old) => *old = folder,
+                None => s.folders.push(folder),
+            }
+        })
+    }
+
+    pub fn set_folder(data_dir: &Path, path: &Path, write: bool) -> Result<Self, String> {
+        Self::update(data_dir, |s| {
+            for f in s.folders.iter_mut().filter(|f| f.path == path) {
+                f.write = write;
+            }
+        })
+    }
+
+    pub fn drop_folder(data_dir: &Path, path: &Path) -> Result<Self, String> {
+        Self::update(data_dir, |s| s.folders.retain(|f| f.path != path))
     }
 
     pub fn save(&self, data_dir: &Path) -> Result<(), String> {

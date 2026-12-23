@@ -25,6 +25,7 @@ use super::{AssistantSettings, Level, Redactor};
 use crate::ai::limits::Limits;
 use crate::ai::models::{ModelDef, ModelKind};
 use crate::ai::provider::{ImagePart, Message, Provider, Request, Response, ToolCall, ToolSpec};
+use crate::claude::guard::Folder;
 use crate::claude::{Engine, Mode, OrderSession};
 use crate::context::Context;
 
@@ -104,6 +105,8 @@ pub struct Agent {
     order: Option<OrderSession>,
     /// Set by `with_coordinator`.
     coordinator: bool,
+    /// The folders of an order session besides its own.
+    folders: Vec<Folder>,
     /// The folder name of the workflow on screen in the turn that runs now.
     workflow: Mutex<String>,
 }
@@ -137,6 +140,7 @@ impl Agent {
             claude: None,
             order: None,
             coordinator: false,
+            folders: Vec::new(),
             workflow: Mutex::default(),
         }
     }
@@ -175,6 +179,12 @@ impl Agent {
     /// and the given environment. It runs only on Claude Code ([`Agent::with_claude`]).
     pub fn with_order(mut self, order: OrderSession) -> Self {
         self.order = Some(order);
+        self
+    }
+
+    /// The folders of Settings an order session may use besides the order's own.
+    pub fn with_folders(mut self, folders: Vec<Folder>) -> Self {
+        self.folders = folders;
         self
     }
 
