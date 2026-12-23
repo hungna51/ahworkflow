@@ -107,3 +107,12 @@ Test: `crates/ahw-core/tests/g19_thu_muc.rs` (G19-152 đến G19-161, G19-166), 
 Vẫn hỏi: `cmd /c`, `bash -c`, `python -c` và chương trình đọc lại chữ; dấu nháy lẻ hay lồng nhau, `''`, ký tự thoát, biến, lệnh con, khối, chú thích; `$HOME` không nháy trong bash khi thư mục người dùng có dấu cách.
 
 Test: `crates/ahw-core/tests/g19_rao_*.rs` (G19-172 đến G19-190).
+
+## Phiên đơn làm được việc khi không có người ngồi canh
+
+- **Python.** Lối tắt Python của Microsoft Store chỉ in "Python was not found". Khi mở phiên đơn, app thử `python`, `py`, `python3` (`claude/python.rs`, tối đa 10 giây mỗi cái, ngoài luồng giao diện, nhớ kết quả tới khi đóng app). Chỉ lấy từ các thư mục tuyệt đối trong `PATH`, không bao giờ từ thư mục hiện tại, thư mục đơn, thư mục "đọc và ghi" hay thư mục dữ liệu AHW. Thư mục của nó đứng đầu `PATH` của tiến trình Claude Code; lời dặn bảo dùng `python -I`, hoặc nói rõ là không có Python.
+- **Guard.** Lệnh gọi đúng `python.exe` đó bằng đường dẫn đầy đủ (kể cả `& "…"`) được xét như `python`; chỉ ở chỗ lệnh được chạy. Đường dẫn Python khác vẫn như cũ.
+- **Thẻ xin phép** của phiên đơn chờ 3 phút (`ORDER_WORK_WAIT`) rồi tự từ chối; Claude nhận lý do của guard và gợi ý cách khác (spec 48a). Thẻ gửi (sổ gửi) và `ask_user` không đổi; chat Điều phối và bảng chính không đổi.
+- **Lệnh chỉ đọc thêm:** `where` (`/r` xét thư mục), `which`, `command -v`, `Get-Command`, `py -0p`, `python --version`.
+
+Test: `crates/ahw-core/tests/g19_python.rs` (G19-191 đến G19-201, G19-205, G19-206), `crates/ahw-app/src/order_ai/wait_tests.rs` (G19-202 đến G19-204).

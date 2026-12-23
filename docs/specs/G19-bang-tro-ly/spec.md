@@ -126,6 +126,7 @@ Việc nào không làm được thì chọn cách gần spec nhất và an toà
 46. "Hỏi PO" là thẻ câu hỏi trong thẻ AI, có báo ở Điều phối và chuông, kèm nút gửi câu hỏi cho người phụ trách trên Teams. Mỗi mức chọn được: tự quyết, hỏi PO, hoặc gửi người phụ trách.
 47. Chỗ nào AI tự quyết thì ghi vào tin gửi check.
 48. "PO duyệt" là thẻ xem trước: nội dung tin, người nhận, tệp, cột sẽ đổi. Bấm Gửi mới gửi. Thẻ này không hết hạn.
+48a. (Thêm sau lần chạy thật) Thẻ **xin phép làm việc** của phiên đơn (ra ngoài thư mục, lệnh xóa, lệnh lạ…) không ai trả lời trong 3 phút thì tự **từ chối**, không bao giờ tự cho phép; phiên nhận lý do để tìm cách khác. Bấm Từ chối cũng gửi lý do đó. Thẻ duyệt gửi và thẻ câu hỏi vẫn chờ. Bảng chính không đổi.
 49. Mọi lần gửi đi qua một cổng của AHW, cổng này kiểm độ khó và công tắc. Phiên đơn không được gửi bằng lệnh khác. Tin và tệp đứng tên tài khoản AI.
 50. Mỗi lần gửi được ghi lại: giờ, đơn, việc, tự động hay PO duyệt. Gửi lỗi hoặc không rõ kết quả thì kiểm lại trên Teams trước, không gửi lần hai ngay.
 

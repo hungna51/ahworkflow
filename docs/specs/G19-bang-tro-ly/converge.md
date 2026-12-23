@@ -111,6 +111,27 @@ Người phụ trách chạy với Teams thật và Claude Code thật, trên m�
 | Bấm Dừng khi thẻ xin phép đang mở không còn để lại "Đang chờ bạn" | G19-165 | Chỉ test |
 | Bấm Làm đơn có đổi Người triển khai không | spec điều 37 chỉ yêu cầu mở phiên | Không đổi, không thêm đường ghi nào |
 
+### Lần chạy skill thật sau khi có danh sách thư mục
+
+Máy người phụ trách, Claude Code thật, công tắc tắt.
+
+| Việc đã thử | Kết quả |
+|---|---|
+| Đọc thư mục skill và thư mục công cụ có tên chứa dấu cách | Không hỏi |
+| `mkdir` và Write trong thư mục "đọc và ghi" có dấu cách | Không hỏi |
+| Ghi vào thư mục "chỉ đọc" bằng Write và bằng `cp` | Cả hai hiện thẻ; từ chối thì không có tệp nào được ghi |
+| Danh sách trong Cài đặt | Hiện và nạp được |
+| Chạy skill thật | **Chưa xong**: 9 thẻ trong 4,5 phút, không script nào chạy vì `python` là lối tắt Store hỏng |
+
+### Sửa sau lần chạy này
+
+| Việc | Chỗ code/test chứng minh | Còn thiếu gì |
+|---|---|---|
+| Tìm Python chạy được, đặt đầu `PATH`, dặn phiên | `core/claude/python.rs`, `app/order_ai/hub.rs`; G19-191 đến 193, 196, 204 | **Chưa chạy lại skill thật**. Máy không cài Python thì phiên chỉ được báo là không có |
+| Gọi `python.exe` đó bằng đường dẫn đầy đủ xét như `python` | `core/claude/guard/words.rs`; G19-194, 195 | Gọi qua `cmd /c`, khối `( )`/`{ }` thì xét như đường dẫn thường |
+| Thẻ xin phép không ai trả lời thì tự từ chối sau 3 phút, gửi lý do cho Claude (spec 48a) | `core/assistant/agent/claude_turn.rs`; G19-198 đến 203 | Chỉ test |
+| Lệnh tra chương trình không hỏi | `core/claude/guard/folders.rs`; G19-197, 205 | Chỉ test |
+
 ## Nóng, nguội và giữ ấm
 
 | Mục spec | Chỗ code/test chứng minh | Còn thiếu gì |
