@@ -354,6 +354,8 @@ impl Grants {
     }
 
     fn shell(&self, command: &str, bash: bool) -> Guard {
+        // The profile folder is written out, so that it is judged like any other path.
+        let command = &words::expand(command, bash, words::home().as_deref());
         // Git Bash writes `C:\x` as `/c/x`.
         let native = |word: &str| {
             let b = word.as_bytes();
@@ -418,12 +420,26 @@ impl Grants {
                 .any(|s| s.contains(' ') && (is_absolute(s) || climbs(s)) && !inside(s))
         });
         match shell(&masked, &inside) {
-            Guard::Pass if spaced_outside || curly => {
+            Guard::Pass if spaced_outside || curly || under_variable(command) => {
                 Guard::Ask("Lệnh đụng tới đường dẫn ngoài các thư mục đã chọn".into())
             }
             other => other,
         }
     }
+}
+
+/// Whether a path starts at a variable: nothing says where it leads.
+fn under_variable(command: &str) -> bool {
+    command
+        .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '=' | '<' | '>' | ','))
+        .any(|word| {
+            let named = match word.as_bytes() {
+                [b'$', next, ..] => next.is_ascii_alphabetic() || matches!(next, b'_' | b'{'),
+                [b'%', rest @ ..] => rest.contains(&b'%'),
+                _ => false,
+            };
+            named && word.contains(['/', '\\'])
+        })
 }
 
 /// A quoted word that is one path with spaces: nothing in it that a second reading could take

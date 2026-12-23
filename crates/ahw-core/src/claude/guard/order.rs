@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::folders::{Grants, books};
+use super::words;
 use super::{
     Folder, Guard, SEND_TOOLS, WRITERS, check, flags, is_runner, is_script, is_teams, name_of,
     only_help, parts, script_run, tries,
@@ -192,7 +193,14 @@ pub fn check_order_with(
         return deny("đặt việc chạy ở ngoài phiên");
     }
     if matches!(tool, "Bash" | "PowerShell" | "Monitor") {
-        if let Some(why) = command_reason(input["command"].as_str().unwrap_or_default()) {
+        let command = input["command"].as_str().unwrap_or_default();
+        // With a list, also read with the profile folder written out, as it is judged below.
+        let written = grants
+            .as_ref()
+            .map(|_| words::expand(command, tool != "PowerShell", words::home().as_deref()));
+        let reason =
+            command_reason(command).or_else(|| written.as_deref().and_then(command_reason));
+        if let Some(why) = reason {
             return deny(why);
         }
     } else {

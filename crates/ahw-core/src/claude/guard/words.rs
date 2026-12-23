@@ -16,10 +16,8 @@ pub(super) struct Word {
     pub home: bool,
 }
 
+/// Spans are places in the command with `\r\n` as `\n`.
 pub(super) struct Split {
-    /// The command with the quiet redirections blanked; spans are places in it and in the
-    /// command (with `\r\n` as `\n`).
-    pub text: String,
     pub segments: Vec<Vec<Word>>,
 }
 
@@ -154,7 +152,7 @@ pub(super) fn split(command: &str, bash: bool, home: Option<&str>) -> Option<Spl
                     .iter()
                     .any(|w| CODE_OPTIONS.contains(&w.text.as_str()))
     });
-    (!read_again).then_some(Split { text, segments })
+    (!read_again).then_some(Split { segments })
 }
 
 /// The length of the name of the profile folder that `text` starts with.
