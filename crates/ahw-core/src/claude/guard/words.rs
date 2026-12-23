@@ -3,6 +3,7 @@
 //! command is judged as before.
 
 use std::ops::Range;
+use std::path::Path;
 
 use super::{LAUNCHERS, is_runner, name_of};
 
@@ -218,6 +219,118 @@ pub(super) fn replace(text: &str, spans: &[(Range<usize>, String)]) -> String {
     out
 }
 
+/// `command` with every call of the program `python` by its full path written as `python`, so
+/// that every rule judges it as that. Only the word that is run changes: at the start of a
+/// command, in PowerShell also after `&`. Anywhere else the path stays a path.
+pub(super) fn plain_python(command: &str, bash: bool, python: &Path) -> String {
+    let spell = |text: &str| {
+        let text = text.replace('\\', "/");
+        if cfg!(windows) {
+            text.to_lowercase()
+        } else {
+            text
+        }
+    };
+    let full = spell(&python.to_string_lossy());
+    // Git Bash also writes `c:/x` as `/c/x`.
+    let posix = (bash && full.as_bytes().get(1) == Some(&b':'))
+        .then(|| format!("/{}{}", &full[..1], &full[2..]));
+    let is_it = |word: &str| {
+        let word = spell(word);
+        word == full || posix.as_deref() == Some(word.as_str())
+    };
+    if command
+        .chars()
+        .any(|c| ('\u{2018}'..='\u{201f}').contains(&c))
+    {
+        return command.to_owned();
+    }
+    let text = command.replace("\r\n", "\n");
+    let ends = |c: Option<char>| {
+        c.is_none_or(|c| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '<' | '>'))
+    };
+    let escape = if bash { '\\' } else { '`' };
+    let mut spans = Vec::new();
+    // Whether the next word is run, and the call operator before it.
+    let (mut start, mut call, mut quote) = (true, None, None);
+    let mut last = ' ';
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        let next = at + c.len_utf8();
+        let after = text[next..].chars().next();
+        let skipped = next + after.map_or(0, char::len_utf8);
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            }
+            at = if c == escape && q == '"' {
+                skipped
+            } else {
+                next
+            };
+            continue;
+        }
+        if start && !c.is_whitespace() && !matches!(c, ';' | '|' | '&' | '#') {
+            start = false;
+            let quoted = matches!(c, '"' | '\'');
+            let found = if quoted {
+                // A string alone is not run by PowerShell.
+                (text[next..].find(c))
+                    .filter(|_| bash || call.is_some())
+                    .map(|end| (&text[next..next + end], next + end + 1))
+            } else {
+                let end = (text[at..].find(|c| ends(Some(c)))).map_or(text.len(), |e| at + e);
+                let word = &text[at..end];
+                // Bash drops the backslashes of a bare word.
+                (!bash || !word.contains('\\')).then_some((word, end))
+            };
+            if let Some((word, end)) = found
+                && is_it(word)
+                && ends(text[end..].chars().next())
+            {
+                spans.push((call.unwrap_or(at)..end, "python".to_owned()));
+                (at, last) = (end, 'n');
+                continue;
+            }
+        }
+        let mut to = next;
+        match c {
+            // A here-document or here-string: what follows is data.
+            '<' if after == Some('<') => break,
+            '@' if !bash && matches!(after, Some('"' | '\'')) => break,
+            '"' | '\'' => quote = Some(c),
+            _ if c == escape => to = skipped,
+            '#' if last.is_whitespace() || matches!(last, ';' | '|' | '&') => {
+                to = (text[at..].find('\n')).map_or(text.len(), |e| at + e);
+            }
+            // `>&` and `>|` are redirections.
+            '&' | '|' if matches!(last, '>' | '<') => {}
+            '&' if !bash && start && after != Some('&') => call = Some(at),
+            ';' | '|' | '&' => {
+                (start, call) = (true, None);
+                if after == Some(c) {
+                    to = skipped;
+                }
+            }
+            // A list of PowerShell goes on after a comma.
+            '\n' if last != ',' => (start, call) = (true, None),
+            _ => {}
+        }
+        // A comma stays the last thing through the spaces and lines after it.
+        if !matches!(c, ' ' | '\t' | '\n') {
+            last = c;
+        } else if last != ',' {
+            last = ' ';
+        }
+        at = to;
+    }
+    if spans.is_empty() {
+        command.to_owned()
+    } else {
+        replace(&text, &spans)
+    }
+}
+
 /// The profile folder, with one kind of slash.
 pub(super) fn home() -> Option<String> {
     std::env::var_os("USERPROFILE")
@@ -225,4 +338,47 @@ pub(super) fn home() -> Option<String> {
         .and_then(|h| h.into_string().ok())
         .filter(|h| !h.is_empty())
         .map(|h| h.replace('\\', "/"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_word_that_is_run_is_renamed() {
+        let python = Path::new("C:/py/python.exe");
+        let p = "C:/py/python.exe";
+        for (bash, command, plain) in [
+            (
+                false,
+                format!("{p} a; & '{p}' b"),
+                "python a; python b".to_owned(),
+            ),
+            (
+                true,
+                format!("x | {p} a\n\"{p}\" b"),
+                "x | python a\npython b".to_owned(),
+            ),
+            (
+                true,
+                format!("# it's\n{p} a"),
+                "# it's\npython a".to_owned(),
+            ),
+        ] {
+            assert_eq!(plain_python(&command, bash, python), plain, "{command}");
+        }
+        for (bash, command) in [
+            (true, format!("echo x &> \"{p}\"")),
+            (true, format!("echo x >& \"{p}\"")),
+            (true, format!("echo x >| \"{p}\"")),
+            (true, format!("echo x > \"{p}\"")),
+            (true, format!("cat <<E\n{p}\nE")),
+            (true, format!("echo \\; {p}")),
+            (false, format!("\"{p}\" | Remove-Item")),
+            (false, format!("Remove-Item a,\n  {p}")),
+            (false, format!("echo \"a; {p}\"")),
+        ] {
+            assert_eq!(plain_python(&command, bash, python), command);
+        }
+    }
 }

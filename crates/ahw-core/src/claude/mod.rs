@@ -6,6 +6,7 @@ mod cli;
 pub(crate) mod diff;
 pub mod guard;
 pub(crate) mod protocol;
+pub mod python;
 pub mod warm;
 
 use std::path::{Path, PathBuf};
