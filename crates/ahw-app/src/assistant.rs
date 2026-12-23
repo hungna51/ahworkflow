@@ -36,12 +36,17 @@ use crate::canvas::draw::is_fresh;
 use crate::run::Hosts;
 use crate::strings::t;
 
+mod claude;
+mod claude_ui;
 mod composer;
 mod panel;
 mod question;
 mod queue;
 mod timeline;
+mod words;
 
+pub use claude::{MODELS as CLAUDE_MODELS, PREFIX as CLAUDE_PREFIX, Status as ClaudeStatus};
+pub use claude_ui::{Act, Extra};
 pub use composer::{Composer, Menu};
 pub use panel::{AssistantPanel, use_assistant};
 pub use question::{AskCard, AskDraft};
@@ -191,6 +196,7 @@ fn maker(
     tools: Arc<Tools>,
     provider: MakeProvider,
     skills: TurnSkills,
+    hub: Arc<claude::Hub>,
 ) -> MakeAgent {
     Arc::new(move |parts| {
         let mut settings = load_settings(&data_dir);
@@ -201,20 +207,31 @@ fn maker(
             settings.skills.push(name);
         }
         let model = settings.model.clone().filter(|m| !m.is_empty());
-        let def = (models_of(&ctx).into_iter())
-            .find(|m| Some(&m.id) == model.as_ref())
-            .ok_or_else(|| t("assistant.no_model").to_owned())?;
-        let provider = provider(&def)?;
+        let engine = match model.as_deref().and_then(claude::alias_of) {
+            Some(alias) => Some(hub.engine(&data_dir, &settings, parts.log.id(), alias)?),
+            None => None,
+        };
+        let (def, provider) = if engine.is_some() {
+            claude::placeholder()
+        } else {
+            let def = (models_of(&ctx).into_iter())
+                .find(|m| Some(&m.id) == model.as_ref())
+                .ok_or_else(|| t("assistant.no_model").to_owned())?;
+            let provider = provider(&def)?;
+            (def, provider)
+        };
         let redactor = redactor_of(&ctx);
         let tools = Arc::new(Tools::clone(&tools).with_flow(Arc::clone(&parts.flow)));
         let log = parts.log.with_redactor(Arc::clone(&redactor));
-        Ok(
-            Agent::new(ctx.clone(), &data_dir, tools, def, provider, settings, log)
-                .with_flow(parts.flow)
-                .with_redactor(redactor)
-                .with_confirmer(parts.confirmer)
-                .with_questions(),
-        )
+        let agent = Agent::new(ctx.clone(), &data_dir, tools, def, provider, settings, log)
+            .with_flow(parts.flow)
+            .with_redactor(redactor)
+            .with_confirmer(parts.confirmer);
+        Ok(match engine {
+            // Claude Code has its own question tool.
+            Some(engine) => agent.with_claude(engine),
+            None => agent.with_questions(),
+        })
     })
 }
 
@@ -242,6 +259,8 @@ pub struct Assistant {
     /// Messages that wait for their chat to be free (G19).
     queue: Mutex<queue::Queue>,
     turn_skill: TurnSkills,
+    /// Claude Code: where it is, what each chat ran with, warm keeping (G19).
+    hub: Arc<claude::Hub>,
 }
 
 impl PartialEq for Assistant {
@@ -272,12 +291,14 @@ impl Assistant {
         let redactor = redactor_of(&ctx);
         let sessions = Sessions::new(data_dir).with_redactor(Arc::clone(&redactor));
         let turn_skill = TurnSkills::default();
+        let claude_hub = Arc::new(claude::Hub::default());
         let make = maker(
             data_dir.to_owned(),
             ctx.clone(),
             tools,
             provider,
             Arc::clone(&turn_skill),
+            Arc::clone(&claude_hub),
         );
         let pool = ChatPool::new(sessions, hub, make).with_redactor(redactor);
         // A turn the app was closed in gets its line; its draft stays (G5d2 J17).
@@ -290,6 +311,7 @@ impl Assistant {
             names: Mutex::new(load_names(data_dir)),
             queue: Mutex::default(),
             turn_skill,
+            hub: claude_hub,
         };
         me.name_all();
         me
@@ -554,6 +576,11 @@ pub fn mask_lines(r: &Redactor, lines: Vec<Line>) -> Vec<Line> {
                 },
                 E::Error { text } => E::Error { text: m(&text) },
                 E::SystemNote { text } => E::SystemNote { text: m(&text) },
+                E::Diff { id, path, lines } => E::Diff {
+                    id,
+                    path,
+                    lines: lines.iter().map(|l| m(l)).collect(),
+                },
                 E::Confirm {
                     id,
                     tool,
@@ -599,6 +626,8 @@ pub fn ConfirmCard(
     // Typed into an uncontrolled box: the value is never written into the page.
     let mut secret = use_signal(String::new);
     let wants = card.wants_secret;
+    let said = words::readable(&card.tool, &card.args, &card.summary);
+    let exact = words::exact(&card.tool, &card.args);
     rsx! {
         section {
             class: "mx-2.5 mb-2 shrink-0 rounded-xl border border-[var(--warn)] bg-[var(--surface)] p-3",
@@ -609,7 +638,19 @@ pub fn ConfirmCard(
             if let Some(name) = chat_name {
                 p { class: "text-xs text-[var(--text-muted)]", "data-role": "confirm-chat", {t("assistant.confirm_chat").replace("{name}", &name)} }
             }
-            p { class: "mt-1 break-words text-[var(--text-muted)]", "data-role": "confirm-what", {card.summary.clone()} }
+            p { class: "mt-1 break-words", "data-role": "confirm-what", {said.title} }
+            if let Some(full) = said.full {
+                pre { class: "mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-[var(--bg)] p-2 font-mono text-xs", "data-role": "confirm-full", {full} }
+            }
+            if let Some(why) = said.why {
+                p { class: "mt-1 break-words text-[var(--text-muted)]", "data-role": "confirm-why", {why} }
+            }
+            if let Some(exact) = exact {
+                details { class: "mt-1 text-xs text-[var(--text-muted)]", "data-role": "confirm-args",
+                    summary { class: "cursor-pointer", {t("assistant.exact")} }
+                    pre { class: "max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono", {exact} }
+                }
+            }
             if wants {
                 label { class: "mt-2 block text-xs", {t("assistant.secret")}
                     input {
@@ -698,6 +739,9 @@ pub fn ChatRows(
     current: Option<String>,
     on_open: EventHandler<String>,
     on_stop: EventHandler<String>,
+    /// The engine and the heat of each chat.
+    #[props(default)]
+    marks: BTreeMap<String, claude::Mark>,
 ) -> Element {
     rsx! {
         ul { class: "max-h-72 overflow-y-auto", "aria-label": t("assistant.chats_label"), "data-role": "chat-rows",
@@ -722,6 +766,15 @@ pub fn ChatRows(
                         },
                         span { class: "max-w-full truncate font-semibold", {c.name.clone()} }
                         span { class: "text-xs text-[var(--text-muted)]", "data-role": "chat-state", {state_words(&c)} }
+                        if let Some(mark) = marks.get(&c.id).copied() {
+                            span { class: "inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)]", "data-role": "chat-engine",
+                                {claude::engine_name(mark.engine)}
+                                if let Some(heat) = claude_ui::mark_words(mark) {
+                                    {claude_ui::heat_icon(mark.heat)}
+                                    {heat}
+                                }
+                            }
+                        }
                     }
                     if c.state != ChatState::Idle {
                         button {
@@ -940,6 +993,10 @@ pub fn ChatBox(
     /// Esc: closes the lists above the box.
     #[props(default)]
     on_dismiss: EventHandler<()>,
+    /// Engines, Claude Code's controls, hot or cold.
+    #[props(default)]
+    extra: Extra,
+    #[props(default)] on_claude: EventHandler<Act>,
 ) -> Element {
     let current_name = multi.as_ref().and_then(|m| {
         let id = view.current.as_deref()?;
@@ -954,9 +1011,22 @@ pub fn ChatBox(
         t("assistant.history")
     };
     let (tokens, cost) = usage(&view.lines);
+    // Claude Code may not report a figure; none is guessed.
+    let unknown = t("assistant.no_figure");
+    let shown_cost = if extra.claude && cost <= 0.0 {
+        unknown.to_owned()
+    } else {
+        money(cost)
+    };
+    let shown_tokens = if extra.claude && tokens == 0 {
+        unknown.to_owned()
+    } else {
+        thousands(tokens)
+    };
     let footer = t("assistant.usage")
-        .replace("{cost}", &money(cost))
-        .replace("{tokens}", &thousands(tokens));
+        .replace("{cost}", &shown_cost)
+        .replace("{tokens}", &shown_tokens);
+    let engine = extra.mark.map(|m| claude::engine_name(m.engine));
     let list_open = view.list_open;
     rsx! {
         section {
@@ -1013,6 +1083,7 @@ pub fn ChatBox(
                                 current: view.current.clone(),
                                 on_open: move |id| on_open_chat.call(id),
                                 on_stop: move |id| on_stop_chat.call(id),
+                                marks: extra.marks.clone(),
                             }
                         } else {
                             ChatList {
@@ -1028,7 +1099,16 @@ pub fn ChatBox(
                 } else {
                     h2 { class: "order-first min-w-0 flex-1 truncate font-semibold", {t("assistant.chat_untitled")} }
                 }
+                // Between the name and the buttons.
+                div { class: "-order-1 flex shrink-0 items-center",
+                    if let Some(engine) = engine {
+                        span { class: "whitespace-nowrap px-1 text-xs text-[var(--text-muted)]", "data-role": "head-engine", {engine} }
+                    }
+                    {claude_ui::heat_button(&extra, on_claude)}
+                }
+                {claude_ui::heat_popup(&extra, on_claude)}
             }
+            {claude_ui::folder_bar(&extra, on_claude)}
             Transcript { lines: view.lines.clone(), running: view.running }
             // Cards and the queue share one strip that takes its content height and only shrinks
             // (and scrolls) when the panel runs out of room, so Gộp and Cho phép stay visible; the
@@ -1105,6 +1185,7 @@ pub fn ChatBox(
                         }
                     }
                 }
+                {claude_ui::guide(&extra, on_claude)}
                 for (key, text) in queued {
                     div { key: "q{key}", class: "mx-2.5 mb-2 flex shrink-0 items-center gap-2 rounded-[10px] border border-dashed border-[var(--border-c)] py-1 pl-3 pr-1.5", "data-role": "queued",
                         span { class: "min-w-0 flex-1 break-words",
@@ -1133,7 +1214,10 @@ pub fn ChatBox(
                     {t("assistant.undo").replace("{what}", &what)}
                 }
             }
+            {claude_ui::cold_line(&extra)}
             Composer {
+                extra: extra.clone(),
+                on_claude,
                 input: view.input.clone(),
                 running: view.running,
                 chips,
@@ -1152,6 +1236,9 @@ pub fn ChatBox(
                 on_model,
             }
             p { class: "shrink-0 px-3.5 pb-1.5 pt-0.5 text-xs text-[var(--text-muted)]", "data-role": "chat-usage", {footer} }
+            if let Some(s) = extra.switching.clone() {
+                claude_ui::SwitchBox { to: claude::engine_name(claude::kind_of(&s.model)).to_owned(), on: on_claude }
+            }
         }
     }
 }
@@ -2221,3 +2308,6 @@ mod tests {
 
 #[cfg(test)]
 mod g19_tests;
+
+#[cfg(test)]
+mod g19b_tests;

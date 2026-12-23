@@ -13,10 +13,12 @@ use ahw_core::assistant::pool::{ChatCard, ChatInfo, ChatState};
 use ahw_core::assistant::session::{Line, SessionEvent as E};
 use dioxus::prelude::*;
 
+use super::claude::{self, now_ms};
+use super::claude_ui::{Act, Extra, Pop, Switch};
 use super::composer::{Menu, MenuKind, chosen, menu_of};
 use super::question::AskDraft;
-use super::queue::{Attach, attach_pasted, attach_path};
-use super::{AssistantCtx, BoxView, ChatBox, DraftView, MultiView, Reload, lock};
+use super::queue::{Attach, Picked, attach_pasted, attach_path};
+use super::{Assistant, AssistantCtx, BoxView, ChatBox, DraftView, MultiView, Reload, lock, words};
 use crate::bell::AssistantWaiting;
 use crate::strings::t;
 
@@ -46,6 +48,10 @@ pub struct AssistantState {
     models: Signal<Vec<(String, String)>>,
     /// Half-filled question cards, by "chat/card".
     asks: Signal<BTreeMap<String, AskDraft>>,
+    /// Engines, Claude Code's controls, hot or cold.
+    extra: Signal<Extra>,
+    /// The folder name of the tab on screen.
+    workflow: Signal<String>,
 }
 
 impl AssistantState {
@@ -77,6 +83,11 @@ impl AssistantState {
         self.queued.set(Vec::new());
         self.error.set(None);
         self.list_open.set(false);
+        // A box that asked about another chat goes with it.
+        let mut extra = self.extra.write();
+        extra.switching = None;
+        extra.pop = None;
+        drop(extra);
         self.fresh.set(true);
     }
 }
@@ -94,7 +105,12 @@ pub fn waiting_of(cards: &[ChatCard]) -> Vec<AssistantWaiting> {
                 .replace("{n}", &n.to_string())
                 .replace("{what}", &c.card.summary)
         } else {
-            t("assistant.wait_allow").replace("{what}", &c.card.summary)
+            let said = words::readable(&c.card.tool, &c.card.args, &c.card.summary);
+            let what = match said.full {
+                Some(full) => format!("{}: {full}", said.title),
+                None => said.title,
+            };
+            t("assistant.wait_allow").replace("{what}", &what)
         };
         out.push(AssistantWaiting {
             chat: c.chat.clone(),
@@ -132,6 +148,8 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
         model_open: use_signal(|| false),
         models: use_signal(Vec::new),
         asks: use_signal(BTreeMap::new),
+        extra: use_signal(Extra::default),
+        workflow: use_signal(String::new),
     };
     use_future(move || {
         let ctx = ctx.clone();
@@ -159,6 +177,9 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
                 mut queued,
                 mut models,
                 mut asks,
+                mut extra,
+                workflow,
+                list_open,
                 ..
             } = state;
             let mut tick = 0u32;
@@ -247,6 +268,16 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
                     if *models.peek() != list {
                         models.set(list);
                     }
+                    let mut now = extra.peek().clone();
+                    let marked: Vec<String> = if *list_open.peek() {
+                        chats.peek().iter().map(|c| c.id.clone()).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    fill(&a, &mut now, &id, &workflow.peek(), &marked);
+                    if *extra.peek() != now {
+                        extra.set(now);
+                    }
                     let mut mine = a.drafts(&id);
                     for d in &mut mine {
                         let key = (d.chat.clone(), d.workflow.clone());
@@ -272,6 +303,31 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
         }
     });
     state
+}
+
+/// What the panel shows about engines: the chosen one, the chat on screen and `listed`.
+pub(super) fn fill(a: &Assistant, x: &mut Extra, chat: &str, workflow: &str, listed: &[String]) {
+    let s = a.settings();
+    x.claude = s
+        .model
+        .as_deref()
+        .is_some_and(|m| claude::alias_of(m).is_some());
+    x.status = a.claude().status();
+    x.mode = s.claude_mode;
+    x.effort = s.claude_effort.clone().unwrap_or_default();
+    x.folders = claude::folders(a.data_dir(), &s, workflow);
+    x.warm_hours = s.warm_hours;
+    let now = now_ms();
+    x.mark = a.heat_at(chat, now);
+    x.can_ping = a.claude().can_ping(chat);
+    x.marks = (listed.iter())
+        .filter_map(|id| Some((id.clone(), a.heat_at(id, now)?)))
+        .collect();
+    // Looked up only when something of Claude Code is on screen.
+    let wanted = x.claude || x.pop == Some(Pop::Guide);
+    if wanted && x.status.is_none() {
+        a.claude().refresh();
+    }
 }
 
 /// Pasted pictures of the box reach Rust through this; a new one replaces the old listener.
@@ -327,8 +383,26 @@ pub fn AssistantPanel(state: AssistantState, workflow: String) -> Element {
         mut model_open,
         models,
         mut asks,
+        mut extra,
+        workflow: mut on_screen,
         ..
     } = state;
+    if *on_screen.peek() != workflow {
+        on_screen.set(workflow.clone());
+        fresh.set(true);
+    }
+    // Redraws what depends on the settings at once, not at the next look of the loop.
+    let refill = {
+        let a = ctx.assistant.clone();
+        move || {
+            let mut x = extra.peek().clone();
+            let chat = current.peek().clone().unwrap_or_default();
+            let listed: Vec<String> = x.marks.keys().cloned().collect();
+            fill(&a, &mut x, &chat, &on_screen.peek(), &listed);
+            extra.set(x);
+            fresh.set(true);
+        }
+    };
     use_future(move || async move {
         let mut pasted = document::eval(PASTE_JS);
         while let Ok((kind, data)) = pasted.recv::<(String, String)>().await {
@@ -363,6 +437,15 @@ pub fn AssistantPanel(state: AssistantState, workflow: String) -> Element {
                     Err(e) => return error.set(Some(e)),
                 },
             };
+            // Another engine than the chat's: never without asking.
+            if let Some(model) = a.needs_switch(&id) {
+                extra.write().switching = Some(Switch {
+                    chat: id,
+                    model,
+                    send: true,
+                });
+                return;
+            }
             match a.post(&id, &text, &attached, &workflow) {
                 // The text and the attachments stay when nothing was taken.
                 Err(e) => error.set(Some(e)),
@@ -384,7 +467,7 @@ pub fn AssistantPanel(state: AssistantState, workflow: String) -> Element {
         move |kind: MenuKind, query: &str| {
             let items = match kind {
                 MenuKind::Slash => a
-                    .skills()
+                    .slash_items()
                     .into_iter()
                     .filter(|(n, _)| n.contains(query))
                     .collect(),
@@ -440,6 +523,80 @@ pub fn AssistantPanel(state: AssistantState, workflow: String) -> Element {
     let drop_queued = a.clone();
     let pick_model = a.clone();
     let close = ctx.clone();
+    let act = {
+        let a = a.clone();
+        let mut send = send.clone();
+        let mut refill = refill.clone();
+        move |act: Act| {
+            let done = match act {
+                Act::Toggle(pop) => {
+                    let open = extra.peek().pop;
+                    extra.write().pop = (open != Some(pop)).then_some(pop);
+                    menu.set(None);
+                    model_open.set(false);
+                    list_open.set(false);
+                    Ok(())
+                }
+                Act::Mode(m) => {
+                    extra.write().pop = None;
+                    a.set_mode(m)
+                }
+                Act::Effort(e) => a.set_effort(&e),
+                Act::AddFolder => {
+                    let a = a.clone();
+                    let mut refill = refill.clone();
+                    spawn(async move {
+                        let picked = rfd::AsyncFileDialog::new()
+                            .set_title(t("assistant.folder_add"))
+                            .pick_folder()
+                            .await;
+                        if let Some(dir) = picked {
+                            match a.add_folder(dir.path()) {
+                                Ok(()) => refill(),
+                                Err(e) => error.set(Some(e)),
+                            }
+                        }
+                    });
+                    Ok(())
+                }
+                Act::DropFolder(dir) => a.drop_folder(&dir),
+                Act::Keep(on) => {
+                    let chat = current.peek().clone().unwrap_or_default();
+                    let done = a.set_keep(&chat, on);
+                    if done.is_ok() && on {
+                        a.start_warmer();
+                    }
+                    done
+                }
+                Act::Recheck => {
+                    a.claude().refresh();
+                    Ok(())
+                }
+                Act::SwitchNo => {
+                    extra.write().switching = None;
+                    Ok(())
+                }
+                Act::SwitchYes => {
+                    let wanted = extra.write().switching.take();
+                    match wanted {
+                        Some(s) => {
+                            let done = a.switch(&s.chat, &s.model);
+                            if done.is_ok() && s.send {
+                                send(());
+                            }
+                            done
+                        }
+                        None => Ok(()),
+                    }
+                }
+            };
+            match done {
+                Ok(()) => refill(),
+                Err(e) => error.set(Some(e)),
+            }
+        }
+    };
+    let mut refill_pick = refill.clone();
     rsx! {
         ChatBox {
             view: BoxView {
@@ -553,17 +710,28 @@ pub fn AssistantPanel(state: AssistantState, workflow: String) -> Element {
                 fresh.set(true);
             },
             on_model: move |id: String| {
-                match pick_model.set_model(&id) {
-                    Ok(()) => error.set(None),
+                let chat = current.peek().clone().unwrap_or_default();
+                match pick_model.pick(&chat, &id) {
+                    Ok(Picked::Done) => {
+                        error.set(None);
+                        extra.write().pop = None;
+                    }
+                    Ok(Picked::Ask) => {
+                        extra.write().switching = Some(Switch { chat, model: id, send: false });
+                    }
+                    Ok(Picked::Install) => extra.write().pop = Some(Pop::Guide),
                     Err(e) => error.set(Some(e)),
                 }
                 model_open.set(false);
-                fresh.set(true);
+                refill_pick();
             },
             on_dismiss: move |()| {
                 menu.set(None);
                 model_open.set(false);
+                extra.write().pop = None;
             },
+            extra: extra(),
+            on_claude: act,
             on_ask: move |(key, draft): (String, AskDraft)| {
                 asks.write().insert(key, draft);
             },

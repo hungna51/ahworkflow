@@ -32,6 +32,40 @@ const ANTHROPIC_TTL_MIN: u64 = 60;
 /// Slack on the money ceilings, for the rounding of sums of floats.
 const EPS: f64 = 1e-9;
 
+/// What the warm keeping of a chat on Claude Code does now (G19 items 63 and 64).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Schedule {
+    Wait,
+    Ping,
+    /// `cold`, `short_ttl`, `errors` or `expired`.
+    Stop(&'static str),
+}
+
+/// `last_ms` is the last call (turn or ping), `last_turn_ms` the last real turn.
+pub fn schedule(
+    now_ms: u64,
+    last_ms: u64,
+    last_turn_ms: u64,
+    ttl_min: u64,
+    max_hours: u32,
+    errors: u32,
+) -> Schedule {
+    let since = |ms: u64| now_ms.saturating_sub(ms) / 60_000;
+    if ttl_min < ANTHROPIC_TTL_MIN {
+        Schedule::Stop("short_ttl")
+    } else if errors >= 2 {
+        Schedule::Stop("errors")
+    } else if since(last_turn_ms) >= u64::from(max_hours) * 60 {
+        Schedule::Stop("expired")
+    } else if since(last_ms) >= ttl_min {
+        Schedule::Stop("cold")
+    } else if since(last_ms) >= ANTHROPIC_INTERVAL_MIN {
+        Schedule::Ping
+    } else {
+        Schedule::Wait
+    }
+}
+
 /// `keepwarm` in the conversation file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Warm {

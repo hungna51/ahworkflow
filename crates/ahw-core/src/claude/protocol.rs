@@ -1,0 +1,260 @@
+//! The control protocol over one Claude Code process: the command line, the `initialize`
+//! handshake, the replies, AHW's tools as an in-process MCP server, and the warm ping.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::{Engine, Pipe};
+use crate::ai::provider::ToolSpec;
+
+pub(crate) const POLL: Duration = Duration::from_millis(50);
+/// How long the process may take to answer `initialize`.
+const START_TIMEOUT: Duration = Duration::from_secs(60);
+const PING_TIMEOUT: Duration = Duration::from_secs(120);
+const PING_TEXT: &str = "Trả lời đúng một chữ: OK";
+const MCP_CONFIG: &str = r#"{"mcpServers":{"ahw":{"type":"sdk","name":"ahw"}}}"#;
+
+/// What a session was started with. A ping sends the same, or it would miss the cache.
+#[derive(Clone, Default)]
+pub(crate) struct Setup {
+    pub system: String,
+    pub tools: Vec<ToolSpec>,
+}
+
+// shortcut: kept in memory, so a ping for a session of an earlier run of the app sends no
+// tools and misses the cache; save it beside the chat if warm keeping must survive a restart.
+static SETUPS: Mutex<Option<HashMap<String, Setup>>> = Mutex::new(None);
+
+pub(crate) fn remember(session: &str, setup: &Setup) {
+    let mut all = SETUPS.lock().unwrap_or_else(PoisonError::into_inner);
+    all.get_or_insert_default()
+        .insert(session.to_owned(), setup.clone());
+}
+
+fn recall(session: &str) -> Setup {
+    let all = SETUPS.lock().unwrap_or_else(PoisonError::into_inner);
+    all.as_ref()
+        .and_then(|a| a.get(session).cloned())
+        .unwrap_or_default()
+}
+
+/// The command line. `resume` carries a session on.
+pub(crate) fn args(engine: &Engine, cwd: &Path, resume: Option<&str>, system: &str) -> Vec<String> {
+    let mut out: Vec<String> = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--permission-prompt-tool",
+        "stdio",
+        "--permission-mode",
+        engine.mode.flag(),
+    ]
+    .map(str::to_owned)
+    .into();
+    let mut pair = |flag: &str, value: String| out.extend([flag.to_owned(), value]);
+    if let Some(m) = &engine.model {
+        pair("--model", m.clone());
+    }
+    if let Some(e) = &engine.effort {
+        pair("--effort", e.clone());
+    }
+    for d in engine.dirs.iter().filter(|d| d.as_path() != cwd) {
+        pair("--add-dir", d.to_string_lossy().into_owned());
+    }
+    if let Some(id) = resume {
+        pair("--resume", id.to_owned());
+    }
+    pair("--mcp-config", MCP_CONFIG.to_owned());
+    // AHW's own levels are enforced by the app.
+    pair("--allowedTools", "mcp__ahw__*".to_owned());
+    if !system.is_empty() {
+        pair("--append-system-prompt", system.to_owned());
+    }
+    out
+}
+
+/// One process and the lines read ahead of their turn.
+pub(crate) struct Wire {
+    pipe: Box<dyn Pipe>,
+    backlog: VecDeque<Value>,
+}
+
+impl Wire {
+    /// Starts the process and does the handshake, with the hook before every tool.
+    pub fn open(
+        engine: &Engine,
+        args: &[String],
+        cwd: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
+        let mut wire = Self {
+            pipe: engine.cli.open(args, cwd)?,
+            backlog: VecDeque::new(),
+        };
+        wire.send(
+            &json!({"type": "control_request", "request_id": "init", "request": {
+                "subtype": "initialize",
+                "hooks": {"PreToolUse": [
+                    {"matcher": null, "hookCallbackIds": ["h0"], "timeout": 600}
+                ]},
+            }}),
+        )?;
+        let started = Instant::now();
+        let mut early = VecDeque::new();
+        while !cancel.load(Ordering::SeqCst) {
+            match wire.recv(POLL)? {
+                Some(v) if v["type"] == "control_response" => {
+                    if v["response"]["subtype"] == "error" {
+                        let why = v["response"]["error"].as_str().unwrap_or("?");
+                        return Err(format!("Claude Code không khởi động được: {why}"));
+                    }
+                    wire.backlog = early;
+                    return Ok(wire);
+                }
+                Some(v) => early.push_back(v),
+                None if started.elapsed() > START_TIMEOUT => {
+                    return Err("Claude Code không trả lời khi khởi động".into());
+                }
+                None => {}
+            }
+        }
+        Ok(wire)
+    }
+
+    pub fn send(&mut self, value: &Value) -> Result<(), String> {
+        self.pipe.send(&value.to_string())
+    }
+
+    /// The next JSON line; anything else is skipped.
+    pub fn recv(&mut self, wait: Duration) -> Result<Option<Value>, String> {
+        if let Some(v) = self.backlog.pop_front() {
+            return Ok(Some(v));
+        }
+        let line = self.pipe.recv(wait)?;
+        Ok(line.and_then(|l| serde_json::from_str(&l).ok()))
+    }
+
+    /// The next line from the process itself, not one kept back.
+    pub fn recv_new(&mut self, wait: Duration) -> Result<Option<Value>, String> {
+        let line = self.pipe.recv(wait)?;
+        Ok(line.and_then(|l| serde_json::from_str(&l).ok()))
+    }
+
+    /// Keeps a line read while waiting for something else.
+    pub fn keep(&mut self, value: Value) {
+        self.backlog.push_back(value);
+    }
+
+    pub fn user(&mut self, content: Vec<Value>) -> Result<(), String> {
+        self.send(&json!({"type": "user", "parent_tool_use_id": null,
+            "message": {"role": "user", "content": content}}))
+    }
+
+    pub fn respond(&mut self, request_id: &Value, response: Value) -> Result<(), String> {
+        self.send(&json!({"type": "control_response", "response":
+            {"subtype": "success", "request_id": request_id, "response": response}}))
+    }
+
+    pub fn refuse(&mut self, request_id: &Value, why: &str) -> Result<(), String> {
+        self.send(&json!({"type": "control_response", "response":
+            {"subtype": "error", "request_id": request_id, "error": why}}))
+    }
+
+    pub fn interrupt(&mut self) -> Result<(), String> {
+        self.send(&json!({"type": "control_request", "request_id": "stop",
+            "request": {"subtype": "interrupt"}}))
+    }
+}
+
+/// The hook's answer: nothing, or `ask` / `deny` with why.
+pub(crate) fn decision(what: &str, why: &str) -> Value {
+    json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+        "permissionDecision": what, "permissionDecisionReason": why}})
+}
+
+pub(crate) fn text_result(ok: bool, text: &str) -> Value {
+    json!({"content": [{"type": "text", "text": text}], "isError": !ok})
+}
+
+/// The `mcp_response` to the JSON-RPC `message`. `result` is that of a `tools/call`, which
+/// the caller ran; other methods are answered here.
+pub(crate) fn mcp(message: &Value, tools: &[ToolSpec], result: Option<Value>) -> Value {
+    let method = message["method"].as_str().unwrap_or_default();
+    let result = match method {
+        "initialize" => Some(json!({
+            "protocolVersion": message["params"]["protocolVersion"],
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "ahw", "version": env!("CARGO_PKG_VERSION")},
+        })),
+        "tools/list" => Some(json!({"tools": tools.iter().map(|t| json!({
+            "name": t.name, "description": t.description, "inputSchema": t.input_schema,
+        })).collect::<Vec<_>>()})),
+        "tools/call" => result,
+        "ping" => Some(json!({})),
+        m if m.starts_with("notifications/") => Some(json!({})),
+        _ => None,
+    };
+    let mut reply = json!({"jsonrpc": "2.0"});
+    if let Some(id) = message.get("id") {
+        reply["id"] = id.clone();
+    }
+    match result {
+        Some(r) => reply["result"] = r,
+        None => reply["error"] = json!({"code": -32601, "message": "method not found"}),
+    }
+    json!({"mcp_response": reply})
+}
+
+impl Engine {
+    /// The warm ping of `session` (G19 item 63): a forked turn that is not saved, so the chat
+    /// gets nothing. Every tool is refused. Returns the tokens read from the cache.
+    pub fn ping(&self, session: &str, cwd: &Path) -> Result<u64, String> {
+        let setup = recall(session);
+        let mut line = args(self, cwd, Some(session), &setup.system);
+        line.extend(["--fork-session", "--no-session-persistence"].map(str::to_owned));
+        let cancel = AtomicBool::new(false);
+        let mut wire = Wire::open(self, &line, cwd, &cancel)?;
+        wire.user(vec![json!({"type": "text", "text": PING_TEXT})])?;
+        let started = Instant::now();
+        loop {
+            if started.elapsed() > PING_TIMEOUT {
+                return Err("Claude Code không trả lời kịp".into());
+            }
+            let Some(v) = wire.recv(POLL)? else {
+                continue;
+            };
+            match v["type"].as_str() {
+                Some("result") if v["is_error"] == true => {
+                    return Err(v["result"].as_str().unwrap_or("lỗi").to_owned());
+                }
+                Some("result") => {
+                    return Ok(v["usage"]["cache_read_input_tokens"].as_u64().unwrap_or(0));
+                }
+                Some("control_request") => {
+                    let (id, request) = (&v["request_id"], &v["request"]);
+                    let why = "tin giữ ấm không dùng công cụ";
+                    match request["subtype"].as_str() {
+                        Some("can_use_tool") => {
+                            wire.respond(id, json!({"behavior": "deny", "message": why}))?;
+                        }
+                        Some("hook_callback") => wire.respond(id, decision("deny", why))?,
+                        Some("mcp_message") => {
+                            let result = Some(text_result(false, why));
+                            wire.respond(id, mcp(&request["message"], &setup.tools, result))?;
+                        }
+                        _ => wire.refuse(id, "unsupported")?,
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}

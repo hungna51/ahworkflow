@@ -112,7 +112,7 @@ fn pump_stdout(pipe: impl Read, lines: &mpsc::Sender<Value>, log: &Log) {
 /// A job object of its own, so a helper the listener started dies with it even after the
 /// listener itself has exited (spec N3). Nested in the app-wide one of `bind_to_job`.
 #[cfg(windows)]
-fn own_job(child: &Child) -> Option<win32job::Job> {
+pub(crate) fn own_job(child: &Child) -> Option<win32job::Job> {
     use std::os::windows::io::AsRawHandle;
     let job = win32job::Job::create().ok()?;
     let mut info = job.query_extended_limit_info().ok()?;
