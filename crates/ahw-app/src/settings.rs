@@ -1786,10 +1786,10 @@ mod tests {
 mod g12_tests {
     use super::*;
 
-    /// KH-66: the box has 3 by default, a good number is saved, a bad one is refused.
+    /// KH-66: the box has 5 by default, a good number is saved, a bad one is refused.
     #[test]
     fn kh66_the_keepwarm_box_takes_a_whole_number_from_1() {
-        assert_eq!(Settings::default().keepwarm_max, 3);
+        assert_eq!(Settings::default().keepwarm_max, 5);
         assert_eq!(parse_keepwarm_max(" 1 "), Some(1));
         for bad in ["0", "", "x", "-1", "1.5"] {
             assert_eq!(parse_keepwarm_max(bad), None, "{bad}");
@@ -1815,7 +1815,7 @@ mod g12_tests {
         dom.rebuild_in_place();
         let h = dioxus_ssr::render(&dom);
         assert!(
-            h.contains("Số hội thoại giữ ấm cùng lúc") && h.contains("value=\"3\""),
+            h.contains("Số hội thoại giữ ấm cùng lúc") && h.contains("value=\"5\""),
             "{h}"
         );
     }

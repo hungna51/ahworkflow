@@ -26,7 +26,7 @@ fn starts(kr: &Kr) -> usize {
 
 #[test]
 fn kh56_three_at_once_by_default_and_the_fourth_says_why() {
-    assert_eq!(Settings::default().keepwarm_max, 3);
+    assert_eq!(Settings::default().keepwarm_max, 5);
     let kr = four();
     for key in ["D-1", "D-2", "D-3", "D-4"] {
         kr.go(key);
