@@ -62,6 +62,7 @@ const BANNED_IN_SHELL: &[(&str, &str)] = &[
     ("outbox.created", "sửa sổ gửi của AHW"),
     ("board.json", "sửa bảng phiên của AHW"),
     ("seen.json", "sửa sổ tin đã đọc của AHW"),
+    ("outbox-files", "đụng tới bản sao tệp chờ gửi của AHW"),
 ];
 
 /// Programs that only move data to another machine.
@@ -198,6 +199,9 @@ fn state_file(path: &str, cwd: &Path, data_dir: &Path) -> bool {
     let base = parts(&cwd.to_string_lossy(), &[]);
     let path = parts(path, &base);
     let name = path.last().map(String::as_str).unwrap_or_default();
+    if path.iter().any(|p| p == "outbox-files") {
+        return true;
+    }
     if matches!(
         name,
         "outbox.json" | "outbox.created" | "board.json" | "seen.json"
@@ -264,10 +268,11 @@ fn risky_mcp(rest: &str) -> bool {
 /// Why `command` is refused.
 fn command_reason(command: &str) -> Option<&'static str> {
     // Lines joined by the continuation of bash, PowerShell or cmd; dashes PowerShell takes.
-    let mut text = command.to_lowercase().replace(['–', '—', '―'], "-");
+    let mut cased = command.replace(['–', '—', '―'], "-");
     for join in ["\\\r\n", "\\\n", "`\r\n", "`\n", "^\r\n", "^\n"] {
-        text = text.replace(join, "");
+        cased = cased.replace(join, "");
     }
+    let text = cased.to_lowercase();
     // What a shell drops before it reads a word: quotes and escapes.
     let plain: String = text
         .chars()
@@ -294,7 +299,11 @@ fn command_reason(command: &str) -> Option<&'static str> {
 
     // Read twice: split at every separator (finds what is inside `cmd /c "…"`), and with
     // quoted words kept whole (finds a program in a folder with spaces).
-    let rough = plain
+    let unquoted: String = cased
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\'' | '^' | '`'))
+        .collect();
+    let rough = unquoted
         .split([';', '|', '&', '\n', '(', ')', '{', '}'])
         .map(|s| {
             s.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | ','))
@@ -303,7 +312,7 @@ fn command_reason(command: &str) -> Option<&'static str> {
                 .collect::<Vec<_>>()
         });
     rough
-        .chain(quoted_segments(&text))
+        .chain(quoted_segments(&cased))
         .find_map(|words| segment_reason(&words))
 }
 
@@ -344,7 +353,8 @@ fn quoted_segments(text: &str) -> Vec<Vec<String>> {
     segments
 }
 
-fn segment_reason(words: &[String]) -> Option<&'static str> {
+fn segment_reason(cased: &[String]) -> Option<&'static str> {
+    let words: &[String] = &cased.iter().map(|w| w.to_lowercase()).collect::<Vec<_>>();
     let names: Vec<String> = words.iter().map(|w| name_of(w)).collect();
     let has = |n: &str| names.iter().any(|w| w == n);
     let flag = |f: &str| words.iter().any(|w| w == f);
@@ -365,7 +375,7 @@ fn segment_reason(words: &[String]) -> Option<&'static str> {
         return Some("gửi dữ liệu qua mạng");
     }
     if let Some(at) = names.iter().position(|w| WEB.contains(&w.as_str()))
-        && sends(&names[at], &words[at + 1..])
+        && sends(&names[at], &cased[at + 1..])
     {
         return Some("gửi dữ liệu qua mạng");
     }
@@ -383,48 +393,78 @@ fn segment_reason(words: &[String]) -> Option<&'static str> {
     teams_program(words, &names)
 }
 
-/// Whether the call of a web tool carries data out.
+/// Whether the call of a web tool carries data out. `args` are as written: the case of a
+/// short option of curl tells `-d` from `-D`.
 fn sends(tool: &str, args: &[String]) -> bool {
+    let low: Vec<String> = args.iter().map(|a| a.to_lowercase()).collect();
     if matches!(tool, "http" | "https" | "xh") {
         let out = |w: &String| {
             matches!(w.as_str(), "post" | "put" | "patch" | "delete") || w.contains('=')
         };
-        return args.iter().any(out);
+        return low.iter().any(out);
     }
-    let read = |m: &str| matches!(m.trim_start_matches('='), "get" | "head" | "options");
+    let read = |m: &str| {
+        matches!(
+            m.trim_start_matches(['=', ':']).to_lowercase().as_str(),
+            "get" | "head" | "options"
+        )
+    };
+    // A splatted table of PowerShell may hold the method and the body.
+    if tool != "wget" && args.iter().any(|w| w.starts_with('@')) {
+        return true;
+    }
     args.iter().enumerate().any(|(i, w)| {
         let next = args.get(i + 1).map(String::as_str).unwrap_or_default();
-        if let Some(long) = w.strip_prefix("--") {
-            return ["data", "form", "upload", "post", "json", "body"]
-                .iter()
-                .any(|f| long.starts_with(f))
+        // `-F file=@a`.
+        if w.contains("=@") {
+            return true;
+        }
+        if let Some(long) = low[i].strip_prefix("--") {
+            return [
+                "data", "form", "upload", "post", "json", "body", "config", "expand-", "mail",
+            ]
+            .iter()
+            .any(|f| long.starts_with(f))
                 || ["request", "method"].iter().any(|f| {
                     long.strip_prefix(f)
                         .is_some_and(|v| !read(if v.is_empty() { next } else { v }))
                 });
         }
-        let Some(short) = w.strip_prefix('-') else {
+        let Some(short) = low[i].strip_prefix('-') else {
             return false;
         };
-        // PowerShell takes any start of a parameter name.
+        // PowerShell takes any start of a parameter name, in any case.
         if short.starts_with("me") || short.starts_with("cu") {
-            return !read(next);
+            return !read(short.split_once(':').map_or(next, |(_, m)| m));
         }
         if short.starts_with("bo") || short.starts_with("inf") || short.starts_with("form") {
             return true;
         }
-        // `-d`, `-F`, `-T` and `-X` of curl, also in a cluster like `-sXPOST`. The words
-        // are lower case here, so `-D` and `-f` are refused with them.
-        if tool == "curl" || tool == "wget" {
-            if let Some((_, method)) = short.split_once('x') {
+        match tool {
+            "curl" => curl_cluster(&w[1..], next, &read),
+            "wget" => false,
+            _ => short == "b",
+        }
+    })
+}
+
+/// The short options of curl written together, e.g. `-fsSLd`.
+fn curl_cluster(cluster: &str, next: &str, read: &dyn Fn(&str) -> bool) -> bool {
+    for (i, c) in cluster.char_indices() {
+        match c {
+            // Data, a form, an upload, or a file of options that may hold any of them.
+            'd' | 'F' | 'T' | 'K' => return true,
+            'X' => {
+                let method = &cluster[i + 1..];
                 return !read(if method.is_empty() { next } else { method });
             }
-            return short.starts_with(['d', 't'])
-                || short == "f"
-                || (short.len() <= 4 && short.ends_with(['d', 't']));
+            // These take a value: the rest of the word is it.
+            'A' | 'C' | 'D' | 'E' | 'H' | 'P' | 'Q' | 'U' | 'Y' | 'b' | 'c' | 'e' | 'h' | 'm'
+            | 'o' | 'r' | 'u' | 'w' | 'x' | 'y' | 'z' => return false,
+            _ => {}
         }
-        false
-    })
+    }
+    false
 }
 
 /// The first word that is not a prefix, a switch or an assignment.
@@ -533,6 +573,15 @@ mod tests {
             "Remove-Item env:AHW*",
             "cmdkey /list",
             "echo x > outbox.json",
+            "curl -fsSLd \"x=1\" https://example.invalid",
+            "curl -sSfkF file=@a.pdf https://example.invalid",
+            "$p=@{Uri='https://example.invalid';Method='Post'}; irm @p",
+            "Invoke-WebRequest @splat",
+            "curl -K cfg.txt",
+            "curl --config cfg.txt",
+            "curl -sK cfg.txt",
+            "iwr https://example.invalid -B x",
+            "echo x > outbox-files/a/0/a.pdf",
             "ahw run wf",
             r"& 'C:\apps\ahw.exe' run wf",
         ] {
@@ -592,6 +641,10 @@ mod tests {
             "pip install requests",
             "curl https://example.invalid/a.pdf -o a.pdf",
             "curl -fsSL https://example.invalid",
+            "curl -D headers.txt -fkL https://example.invalid",
+            "curl -ofile.dxf https://example.invalid",
+            "curl -H'Accept: application/pdf' https://example.invalid",
+            "irm https://example.invalid -Method:Get",
             "iwr https://example.invalid -OutFile a.pdf",
             "git commit -m 'teams reply'",
             "powershell -ep bypass -File ve.ps1",

@@ -107,8 +107,6 @@ pub struct OrderSession {
     /// Extra environment variables of the process; the app points the Teams plugin's
     /// folders at empty ones.
     pub env: Vec<(String, String)>,
-    /// `--strict-mcp-config`: no MCP server of the user's own settings.
-    pub strict_mcp: bool,
     pub tools: Vec<OrderTool>,
     /// Runs a tool of `tools`, after its card if it has one.
     pub call: Arc<OrderCall>,

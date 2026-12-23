@@ -14,12 +14,14 @@ use std::sync::{Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Permit, Rules, SendKind, Verdict, difficulty, gate};
+use super::{Permit, Rules, SendKind, Verdict, difficulty, gate, lock_file, locked};
 use crate::store::write_atomic;
 
 const FILE: &str = "outbox.json";
 /// Says that `outbox.json` was made here: with this and no file, what was sent is lost.
 const MARK: &str = "outbox.created";
+/// The copies of the files of the drafts.
+const COPIES: &str = "outbox-files";
 
 /// Something to send.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,24 +112,44 @@ impl Data {
     fn find(&mut self, id: &str) -> Option<&mut Record> {
         self.records.iter_mut().find(|r| r.id == id)
     }
+
+    /// Whether another send of the order and kind of `draft` may have arrived. Turning its
+    /// card down does not settle that; only a send that arrived after it does.
+    fn unsettled(&self, id: &str, draft: &Draft) -> bool {
+        let same = |r: &&Record| r.order.trim() == draft.order.trim() && r.kind == draft.kind;
+        let sent = (self.records.iter().filter(same))
+            .filter(|r| r.status == Status::Sent)
+            .map(|r| r.at_ms)
+            .max();
+        self.records.iter().filter(same).any(|r| {
+            r.id != id
+                && r.unsure_ms.is_some()
+                && (r.status != Status::Rejected || sent.is_none_or(|at| at <= r.at_ms))
+        })
+    }
+}
+
+/// The copies made for a draft, removed unless a record keeps them.
+struct Staged(Option<PathBuf>);
+
+impl Staged {
+    fn keep(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        if let Some(dir) = &self.0 {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
 }
 
 pub struct Outbox {
     dir: PathBuf,
     /// What [`Outbox::records`] answers when the file cannot be read.
     last: Mutex<Vec<Record>>,
-}
-
-fn lock_file(path: &Path) -> Result<File, String> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path)
-        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// The id of a draft: the same order, kind, text, tags, columns and contents of the files
@@ -198,11 +220,44 @@ impl Outbox {
 
     /// Held until dropped; shared by every thread, `Outbox` and process on this folder.
     fn lock(&self) -> Result<File, String> {
-        let path = self.dir.join("outbox.lock");
-        let file = lock_file(&path)?;
-        file.lock()
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(file)
+        locked(&self.dir.join("outbox.lock"))
+    }
+
+    /// The draft with its files copied into the outbox folder, under their own names: what is
+    /// shown, hashed and sent is the copy, whatever happens to the original.
+    fn stage(&self, draft: &Draft) -> Result<(Draft, Staged), String> {
+        let mut copy = draft.clone();
+        if draft.files.is_empty() {
+            return Ok((copy, Staged(None)));
+        }
+        let dir = self
+            .dir
+            .join(COPIES)
+            .join(ulid::Ulid::generate().to_string());
+        let staged = Staged(Some(dir.clone()));
+        for (i, (from, to)) in draft.files.iter().zip(&mut copy.files).enumerate() {
+            let name = from
+                .file_name()
+                .ok_or_else(|| format!("{}: không phải tệp", from.display()))?;
+            let folder = dir.join(i.to_string());
+            *to = folder.join(name);
+            fs::create_dir_all(&folder)
+                .and_then(|()| fs::copy(from, &*to))
+                .map_err(|e| format!("{}: {e}", from.display()))?;
+        }
+        Ok((copy, staged))
+    }
+
+    /// Removes the copies of a draft no record holds any more.
+    fn discard(&self, files: &[PathBuf]) {
+        let copies = self.dir.join(COPIES);
+        let folder = files
+            .first()
+            .and_then(|f| f.parent())
+            .and_then(Path::parent);
+        if let Some(folder) = folder.filter(|f| f.parent() == Some(copies.as_path())) {
+            let _ = fs::remove_dir_all(folder);
+        }
     }
 
     /// The lock of the send of `id`; `None` while someone holds it.
@@ -271,7 +326,8 @@ impl Outbox {
         rules: &Rules,
         now_ms: u64,
     ) -> Result<Outcome, String> {
-        let id = key(draft)?;
+        let (draft, mut staged) = self.stage(draft)?;
+        let id = key(&draft)?;
         let level = level_of(teams, &draft.order);
         let mut verdict = gate(draft.kind, level, auto_on, rules);
         // Looked for in the thread before the lock, so a slow read holds nobody up.
@@ -282,18 +338,12 @@ impl Outbox {
                 .filter(|r| !matches!(r.status, Status::Sending | Status::Sent))
                 .and_then(|r| r.unsure_ms)
         };
-        let found = unsure.map(|since| teams.was_sent(draft, since));
+        let found = unsure.map(|since| teams.was_sent(&draft, since));
 
         let lock = self.lock()?;
         let mut data = self.load()?;
         // Another send of this order whose end is not known: a person looks first.
-        if data.records.iter().any(|r| {
-            r.id != id
-                && r.order.trim() == draft.order.trim()
-                && r.kind == draft.kind
-                && r.status != Status::Rejected
-                && r.unsure_ms.is_some()
-        }) {
+        if data.unsettled(&id, &draft) {
             verdict = Verdict::Approve;
         }
         let mut record = Record {
@@ -305,6 +355,7 @@ impl Outbox {
             unsure_ms: None,
             draft: draft.clone(),
         };
+        let mut replaced = Vec::new();
         if let Some(old) = data.find(&id) {
             match old.status {
                 Status::Sent => return Ok(Outcome::AlreadySent),
@@ -321,8 +372,10 @@ impl Outbox {
                 Status::Unknown => return Ok(Outcome::Unknown(id)),
                 Status::Waiting => {
                     // The same content, perhaps under other file names.
-                    old.draft = draft.clone();
+                    let before = std::mem::replace(&mut old.draft, draft);
                     self.save(&data)?;
+                    staged.keep();
+                    self.discard(&before.files);
                     return Ok(Outcome::Waiting(id));
                 }
                 // What the PO turned down never goes on its own.
@@ -330,15 +383,18 @@ impl Outbox {
                 _ => {}
             }
             record.unsure_ms = old.unsure_ms;
+            replaced.clone_from(&old.draft.files);
         }
         data.records.retain(|r| r.id != id);
-        if verdict == Verdict::Approve || record.unsure_ms.is_some() {
-            data.records.push(record);
+        let wait = verdict == Verdict::Approve || record.unsure_ms.is_some();
+        record.auto = !wait;
+        data.records.push(record);
+        staged.keep();
+        self.discard(&replaced);
+        if wait {
             self.save(&data)?;
             return Ok(Outcome::Waiting(id));
         }
-        record.auto = true;
-        data.records.push(record);
         self.send(lock, data, &id, teams, now_ms)
     }
 
@@ -415,6 +471,8 @@ impl Outbox {
             return Ok(Outcome::InProgress(id.to_owned()));
         };
         let record = data.find(id).ok_or("không còn thẻ này")?;
+        // An earlier try may have arrived: a refusal of this one says nothing about that one.
+        let was_unsure = record.unsure_ms.is_some();
         let since = record.unsure_ms.unwrap_or(now_ms);
         record.status = Status::Sending;
         record.at_ms = now_ms;
@@ -438,7 +496,7 @@ impl Outbox {
         let _lock = self.lock()?;
         let mut data = self.load()?;
         let record = data.find(id).ok_or("không còn thẻ này")?;
-        if status != Status::Unknown {
+        if status == Status::Sent || (status == Status::Failed && !was_unsure) {
             record.unsure_ms = None;
         }
         record.status = status;
@@ -460,6 +518,8 @@ mod tests {
         sent: AtomicUsize,
         unknown: bool,
         unreadable: bool,
+        refused: bool,
+        files: Mutex<Vec<String>>,
     }
 
     impl Sender for Teams {
@@ -467,7 +527,15 @@ mod tests {
             Ok("1".into())
         }
 
-        fn send(&self, _permit: &Permit, _draft: &Draft) -> Result<(), SendError> {
+        fn send(&self, _permit: &Permit, draft: &Draft) -> Result<(), SendError> {
+            for f in &draft.files {
+                let text = std::fs::read_to_string(f).unwrap();
+                self.files.lock().unwrap().push(text);
+            }
+            if self.refused {
+                self.sent.fetch_add(1, Ordering::SeqCst);
+                return Err(SendError::Refused("429".into()));
+            }
             std::thread::sleep(Duration::from_millis(100));
             self.sent.fetch_add(1, Ordering::SeqCst);
             if self.unknown {
@@ -544,22 +612,6 @@ mod tests {
     }
 
     #[test]
-    fn a_card_whose_file_changed_is_not_sent() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = dir.path().join("a.pdf");
-        std::fs::write(&a, "v1").unwrap();
-        let teams = Teams::default();
-        let out = Outbox::open(dir.path()).unwrap();
-        let got = out.submit(&draft("x", &[&a]), &teams, false, &Rules::default(), 1);
-        let Ok(Outcome::Waiting(id)) = got else {
-            panic!("{got:?}");
-        };
-        std::fs::write(&a, "v2").unwrap();
-        assert!(out.approve(&id, &teams, 2).is_err());
-        assert_eq!(teams.sent.load(Ordering::SeqCst), 0);
-    }
-
-    #[test]
     fn after_an_unknown_send_a_reworded_one_waits() {
         let dir = tempfile::tempdir().unwrap();
         let mut teams = Teams {
@@ -601,5 +653,93 @@ mod tests {
         assert!(submit(&out, &draft("a", &[]), &teams).is_err());
         assert_eq!(out.records().len(), 1);
         assert_eq!(teams.sent.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn what_is_sent_is_what_the_card_showed() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.pdf");
+        std::fs::write(&a, "v1").unwrap();
+        let teams = Teams::default();
+        let out = Outbox::open(&dir.path().join("out")).unwrap();
+        let got = out.submit(&draft("x", &[&a]), &teams, false, &Rules::default(), 1);
+        let Ok(Outcome::Waiting(id)) = got else {
+            panic!("{got:?}");
+        };
+        std::fs::write(&a, "v2").unwrap();
+        let shown = out.records()[0].files[0].clone();
+        assert_eq!(shown.file_name(), a.file_name());
+        assert_ne!(shown, a);
+        assert_eq!(out.approve(&id, &teams, 2), Ok(Outcome::Sent));
+        assert_eq!(*teams.files.lock().unwrap(), ["v1"]);
+    }
+
+    #[test]
+    fn a_copy_changed_after_the_card_was_made_is_not_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.pdf");
+        std::fs::write(&a, "v1").unwrap();
+        let teams = Teams::default();
+        let out = Outbox::open(&dir.path().join("out")).unwrap();
+        let got = out.submit(&draft("x", &[&a]), &teams, false, &Rules::default(), 1);
+        let Ok(Outcome::Waiting(id)) = got else {
+            panic!("{got:?}");
+        };
+        std::fs::write(&out.records()[0].files[0], "v2").unwrap();
+        assert!(out.approve(&id, &teams, 2).is_err());
+        assert_eq!(teams.sent.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_refusal_after_an_unknown_result_does_not_free_the_ai_to_send() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut teams = Teams {
+            unknown: true,
+            ..Teams::default()
+        };
+        let out = Outbox::open(dir.path()).unwrap();
+        let Ok(Outcome::Unknown(id)) = submit(&out, &draft("a", &[]), &teams) else {
+            panic!("unknown");
+        };
+        teams.unknown = false;
+        teams.refused = true;
+        assert!(matches!(
+            out.approve(&id, &teams, 2),
+            Ok(Outcome::Failed(_))
+        ));
+        teams.refused = false;
+        assert!(matches!(
+            submit(&out, &draft("a", &[]), &teams),
+            Ok(Outcome::Waiting(_))
+        ));
+        assert!(matches!(
+            submit(&out, &draft("a.", &[]), &teams),
+            Ok(Outcome::Waiting(_))
+        ));
+        assert_eq!(teams.sent.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_rejected_unknown_send_still_holds_the_order_until_a_later_one_arrived() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut teams = Teams {
+            unknown: true,
+            ..Teams::default()
+        };
+        let out = Outbox::open(dir.path()).unwrap();
+        let rules = Rules::default();
+        let at = |text: &str, teams: &Teams, now| {
+            out.submit(&draft(text, &[]), teams, true, &rules, now)
+        };
+        let Ok(Outcome::Unknown(id)) = at("a", &teams, 1) else {
+            panic!("unknown");
+        };
+        teams.unknown = false;
+        out.reject(&id).unwrap();
+        let Ok(Outcome::Waiting(next)) = at("a.", &teams, 2) else {
+            panic!("should wait");
+        };
+        assert_eq!(out.approve(&next, &teams, 3), Ok(Outcome::Sent));
+        assert_eq!(at("b", &teams, 4), Ok(Outcome::Sent));
     }
 }

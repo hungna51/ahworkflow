@@ -6,6 +6,7 @@ use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
+use super::locked;
 use crate::store::write_atomic;
 
 /// The skill of the command that stops a session; the app handles it itself.
@@ -142,7 +143,8 @@ pub fn route(msg: &Incoming, config: &IntakeConfig, has_session: bool) -> Route 
     {
         return Route::Ignore;
     }
-    if !config.allowed_ids.contains(&msg.sender_id) {
+    // An empty entry of the list, or a sender without an id, lets nobody in.
+    if msg.sender_id.trim().is_empty() || !config.allowed_ids.contains(&msg.sender_id) {
         return Route::Stranger {
             sender: msg.sender.clone(),
             order: msg.order.clone(),
@@ -184,34 +186,81 @@ pub struct Seen {
     ids: Mutex<BTreeSet<String>>,
 }
 
+fn read(path: &Path) -> Result<BTreeSet<String>, String> {
+    match std::fs::read(path) {
+        Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{} bị hỏng: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeSet::new()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
 impl Seen {
     pub fn open(path: &Path) -> Result<Self, String> {
-        let ids = match std::fs::read(path) {
-            Ok(b) => serde_json::from_slice(&b)
-                .map_err(|e| format!("{} bị hỏng: {e}", path.display()))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
-            Err(e) => return Err(format!("{}: {e}", path.display())),
-        };
         Ok(Self {
             path: path.to_owned(),
-            ids: Mutex::new(ids),
+            ids: Mutex::new(read(path)?),
         })
     }
 
-    /// Whether `id` is new; it is written down before the answer.
+    /// Whether `id` is new; it is written down before the answer. The file is read again
+    /// under its lock, so two readers of one file do not both say yes.
     pub fn first(&self, id: &str) -> Result<bool, String> {
-        let mut ids = self.ids.lock().unwrap_or_else(PoisonError::into_inner);
-        if ids.contains(id) {
-            return Ok(false);
+        let mut known = self.ids.lock().unwrap_or_else(PoisonError::into_inner);
+        let _lock = locked(&self.path.with_extension("lock"))?;
+        let mut ids = read(&self.path)?;
+        ids.extend(known.iter().cloned());
+        let new = ids.insert(id.to_owned());
+        if new {
+            let bytes = serde_json::to_vec(&ids).map_err(|e| e.to_string())?;
+            write_atomic(&self.path, &bytes)
+                .map_err(|e| format!("{}: {e}", self.path.display()))?;
         }
-        let mut next = ids.clone();
-        next.insert(id.to_owned());
-        let bytes = serde_json::to_vec(&next).map_err(|e| e.to_string())?;
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        *known = ids;
+        Ok(new)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_readers_of_one_file_say_new_once_and_drop_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("seen.json");
+        let (a, b) = (Seen::open(&path).unwrap(), Seen::open(&path).unwrap());
+        assert_eq!(a.first("m1"), Ok(true));
+        assert_eq!(b.first("m1"), Ok(false));
+        assert_eq!(b.first("m2"), Ok(true));
+        assert_eq!(a.first("m3"), Ok(true));
+        let again = Seen::open(&path).unwrap();
+        for id in ["m1", "m2", "m3"] {
+            assert_eq!(again.first(id), Ok(false), "{id}");
         }
-        write_atomic(&self.path, &bytes).map_err(|e| format!("{}: {e}", self.path.display()))?;
-        *ids = next;
-        Ok(true)
+    }
+
+    #[test]
+    fn an_empty_id_lets_nobody_in() {
+        let config = IntakeConfig {
+            on_since_ms: Some(0),
+            ai_name: "AI".into(),
+            allowed_ids: vec![String::new(), " ".into()],
+            commands: QuickCommand::defaults(),
+        };
+        for sender_id in ["", " "] {
+            let msg = Incoming {
+                id: "m".into(),
+                order: Some("7".into()),
+                sender_id: sender_id.into(),
+                sender: "ai đó".into(),
+                mentions: vec!["AI".into()],
+                text: "/lamdon".into(),
+                at_ms: 1,
+            };
+            assert!(matches!(
+                route(&msg, &config, false),
+                Route::Stranger { .. }
+            ));
+        }
     }
 }

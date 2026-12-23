@@ -5,6 +5,9 @@ pub mod board;
 pub mod intake;
 pub mod outbox;
 
+use std::fs::{self, File};
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 
 /// The strictest difficulty, used for anything that cannot be read.
@@ -116,3 +119,23 @@ pub fn question_policy(level: u8, rules: &Rules) -> Ask {
 /// ```
 #[derive(Debug)]
 pub struct Permit(());
+
+fn lock_file(path: &Path) -> Result<File, String> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The lock of `path`, held until dropped, against every thread and process.
+fn locked(path: &Path) -> Result<File, String> {
+    let file = lock_file(path)?;
+    file.lock()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(file)
+}

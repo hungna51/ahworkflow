@@ -126,6 +126,22 @@ struct Run {
 
 /// One turn of an order session (`order`: whether it is one) that gets `requests`.
 fn turn(r: &ToolRig, requests: Vec<Value>, order: bool, takes_env: bool) -> Run {
+    turn_in(
+        r,
+        requests,
+        order,
+        takes_env,
+        vec![r.dir.path().to_path_buf()],
+    )
+}
+
+fn turn_in(
+    r: &ToolRig,
+    requests: Vec<Value>,
+    order: bool,
+    takes_env: bool,
+    dirs: Vec<PathBuf>,
+) -> Run {
     let model = FakeModel::from_value(json!({"steps": [{"text": "unused"}]}));
     let Chat { agent, log } = chat(r, &model, 100_000, AssistantSettings::default());
     let seen: Arc<Mutex<Seen>> = Arc::default();
@@ -142,13 +158,12 @@ fn turn(r: &ToolRig, requests: Vec<Value>, order: bool, takes_env: bool) -> Run 
             model: None,
             effort: None,
             mode: Mode::Auto,
-            dirs: vec![r.dir.path().to_path_buf()],
+            dirs,
         });
     if order {
         let calls = Arc::clone(&called);
         agent = agent.with_order(OrderSession {
             env: vec![("AHW_TEAMS_DATA".into(), "C:/empty".into())],
-            strict_mcp: true,
             tools: vec![OrderTool {
                 spec: ToolSpec {
                     name: "gui_check".into(),
@@ -227,7 +242,7 @@ fn an_order_session_gets_its_environment_or_does_not_start() {
 }
 
 #[test]
-fn strict_mcp_config_is_for_order_sessions_that_ask() {
+fn an_order_session_always_has_the_strict_mcp_config() {
     let r = rig();
     for order in [true, false] {
         let run = turn(&r, vec![], order, true);
@@ -306,4 +321,14 @@ fn the_real_claude_code_gets_the_extra_environment() {
         .unwrap();
     let line = pipe.recv(Duration::from_secs(10)).unwrap();
     assert_eq!(line.as_deref(), Some("C:/empty"));
+}
+
+#[test]
+fn an_order_session_without_a_folder_does_not_start() {
+    let r = rig();
+    for dirs in [vec![], vec![PathBuf::new()]] {
+        let run = turn_in(&r, vec![], true, true, dirs);
+        assert!(run.result.is_err());
+        assert!(run.seen.lock().unwrap().args.is_empty());
+    }
 }

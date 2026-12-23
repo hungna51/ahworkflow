@@ -288,6 +288,14 @@ impl Agent {
         screen: Option<&ScreenContext>,
         cancel: &AtomicBool,
     ) -> Result<TurnOutcome, AgentError> {
+        // With no folder the whole data folder would count as inside.
+        let no_folder =
+            |c: &Engine| c.dirs.is_empty() || c.dirs.iter().any(|d| d.as_os_str().is_empty());
+        if self.order.is_some() && self.claude.as_ref().is_some_and(no_folder) {
+            return Err(AgentError::Prompt(
+                "phiên đơn chưa có thư mục làm việc".into(),
+            ));
+        }
         if let Some(engine) = &self.claude {
             return self.claude_turn(engine, text, screen, cancel);
         }

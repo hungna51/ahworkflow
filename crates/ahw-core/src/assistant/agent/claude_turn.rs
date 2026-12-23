@@ -219,7 +219,8 @@ impl Agent {
         Setup {
             system,
             tools,
-            strict_mcp: self.order.as_ref().is_some_and(|o| o.strict_mcp),
+            // Always for an order: no MCP server of the user's settings may send.
+            strict_mcp: self.order.is_some(),
             env: (self.order.as_ref()).map_or_else(Vec::new, |o| o.env.clone()),
         }
     }
