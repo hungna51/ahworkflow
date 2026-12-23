@@ -1,0 +1,1090 @@
+//! G18h: the editable data tables of the knowledge store (work, prices, terms, cases), laid out by
+//! the columns the server names. Also how a data screen talks to the server: it says which queries
+//! it needs, and asks again whenever they change.
+
+use ahw_core::format::{Display, fmt_datetime};
+use ahw_core::plugin_kho::{Done, Kho};
+use ahw_core::plugin_kho_du::{
+    Bends, Column, DATA, Diff, Log, PAGE, Related, Row, Rows, Table, Tables, answer, ask_stdin,
+    differences, page_words, query, summary, text, typed, view_args,
+};
+use dioxus::prelude::*;
+use serde_json::{Map, Value, json};
+use std::time::Duration;
+
+use crate::plugin_kho::{
+    BOX, BTN, CARD, COMPANIES, Choice, Field, LABEL, MAIN, MATERIALS, MINOR, NOTE, Panel, SMALL,
+    Toast, Wrong, focus, focus_row, say, sentence,
+};
+use crate::plugin_tab::{Run, Target};
+use crate::strings::t;
+
+/// What a data screen asked and got.
+#[derive(Clone, Copy)]
+pub(crate) struct Talk {
+    /// The answers by the name of their query.
+    pub data: Signal<Map<String, Value>>,
+    /// The queries have been answered (or failed) as they are now.
+    pub settled: bool,
+    /// The last run did not come back; the tab says why above the lists.
+    pub lost: Signal<bool>,
+    /// Why the store refused.
+    pub refused: Signal<Option<String>>,
+    /// The change just made, shown for a moment with its undo.
+    pub done: Signal<Option<Done>>,
+    /// Sends one change, with the queries behind it.
+    pub act: Callback<(&'static str, Value)>,
+    /// Asks the same queries once more.
+    pub again: Callback<()>,
+}
+
+/// Keeps the answers for `wanted`: asks when they differ from what was last asked and no run is busy.
+/// `made` runs after a change the store took.
+pub(crate) fn use_talk(
+    wanted: Vec<Value>,
+    kho: Option<&Kho>,
+    rev: u32,
+    disabled: bool,
+    run: EventHandler<Run>,
+    made: Callback<()>,
+) -> Talk {
+    let mut data = use_signal(Map::new);
+    let mut have: Signal<Option<Vec<Value>>> = use_signal(|| None);
+    let mut sent: Signal<Option<(u32, Vec<Value>)>> = use_signal(|| None);
+    let mut lost = use_signal(|| false);
+    let mut refused: Signal<Option<String>> = use_signal(|| None);
+    let mut done: Signal<Option<Done>> = use_signal(|| None);
+    let send = use_callback(move |stdin: Value| {
+        run.call(Run {
+            section: None,
+            target: Target::Query(stdin),
+            values: vec![],
+        });
+    });
+    let act = {
+        let wanted = wanted.clone();
+        use_callback(move |(tool, args): (&'static str, Value)| {
+            refused.set(None);
+            done.set(None);
+            sent.set(Some((rev, wanted.clone())));
+            send.call(ask_stdin(&wanted, Some((tool, args))));
+        })
+    };
+    let again = use_callback(move |()| {
+        lost.set(false);
+        have.set(None);
+    });
+    let said = kho.map(|k| (k.hoi.clone(), k.loi.clone(), k.xong.clone()));
+    let ready = kho.is_some() && !disabled;
+    let asked = have();
+    let settled = asked.as_ref() == Some(&wanted);
+    use_effect(use_reactive!(|(wanted, ready, rev, said, asked)| {
+        if !ready {
+            return;
+        }
+        let Some((at, queries)) = sent.take() else {
+            if !wanted.is_empty() && asked.as_ref() != Some(&wanted) {
+                refused.set(None);
+                sent.set(Some((rev, wanted.clone())));
+                send.call(ask_stdin(&wanted, None));
+            }
+            return;
+        };
+        have.set(Some(queries));
+        lost.set(at == rev);
+        if at == rev {
+            return;
+        }
+        let (answers, why, made_now) = said.unwrap_or_default();
+        match answers {
+            Some(a) => data.write().extend(a),
+            // A plugin from before G18h answers with the whole store and no `hoi`.
+            None => return refused.set(Some(t("kho.old_plugin").to_owned())),
+        }
+        if why.is_some() {
+            return refused.set(why);
+        }
+        if let Some(d) = made_now {
+            let key = (d.su, d.viec.clone());
+            done.set(Some(d));
+            made.call(());
+            spawn(async move {
+                tokio::time::sleep(Duration::from_secs(8)).await;
+                if done
+                    .peek()
+                    .as_ref()
+                    .is_some_and(|d| (d.su, d.viec.clone()) == key)
+                {
+                    done.set(None);
+                }
+            });
+        }
+    }));
+    Talk {
+        data,
+        settled,
+        lost,
+        refused,
+        done,
+        act,
+        again,
+    }
+}
+
+/// The toast of the change just made; a data change is undone by its history id.
+pub(crate) fn toast(talk: Talk, disabled: bool) -> Element {
+    let Some(d) = talk.done.read().clone() else {
+        return rsx! {};
+    };
+    let su = d.su;
+    rsx! {
+        Toast {
+            what: sentence(&d.viec),
+            disabled,
+            undo: (su > 0).then(|| Callback::new(move |()| talk.act.call((DATA, json!({ "hanh_dong": "hoan-tac", "su": su }))))),
+        }
+    }
+}
+
+/// The text of the search box, a moment after the last key.
+pub(crate) fn use_settled_text(typed: Signal<String>, set: Callback<String>) {
+    let now = typed();
+    use_effect(use_reactive!(|now| {
+        spawn(async move {
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            if *typed.peek() == now {
+                set.call(now);
+            }
+        });
+    }));
+}
+
+/// Previous and next page.
+#[component]
+pub(crate) fn Pager(from: u64, shown: usize, total: u64, turn: Callback<u64>) -> Element {
+    rsx! {
+        div { class: "flex shrink-0 items-center justify-end gap-2",
+            span { class: NOTE, role: "status", {page_words(from, shown, total)} }
+            button { class: SMALL, r#type: "button", "data-role": "kho-trang-truoc", disabled: from == 0, onclick: move |_| turn.call(from.saturating_sub(PAGE)), {t("kho.prev")} }
+            button { class: SMALL, r#type: "button", "data-role": "kho-trang-sau", disabled: from + PAGE >= total, onclick: move |_| turn.call(from + PAGE), {t("kho.next")} }
+        }
+    }
+}
+
+/// An empty, loading or failed list: what it is and what to do.
+#[component]
+pub(crate) fn Note(
+    words: String,
+    #[props(default)] loading: bool,
+    on_retry: Option<Callback<()>>,
+) -> Element {
+    rsx! {
+        div { class: "px-5 py-12 text-center", "data-role": "kho-trong",
+            p { class: "mx-auto max-w-[52ch] text-[var(--text-muted)]", role: if loading { "status" } else { "note" }, {words} }
+            if let Some(retry) = on_retry {
+                button { class: format!("mt-3 {MAIN}"), r#type: "button", onclick: move |_| retry.call(()), {t("plugintab.retry")} }
+            }
+        }
+    }
+}
+
+/// Which tables a tab shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Work,
+    Prices,
+    Terms,
+    Cases,
+    /// The two lists opened from the materials: surfaces and sheet sizes.
+    Surfaces,
+    Sizes,
+}
+
+impl Group {
+    fn holds(self, table: &Table) -> bool {
+        match self {
+            Group::Work => table.muc == "gia_cong",
+            Group::Prices => table.muc == "gia",
+            Group::Terms => table.ten == "thuat_ngu",
+            Group::Cases => table.ten == "truong_hop" || table.ten == "loi_don",
+            Group::Surfaces => table.muc == "vat_lieu" && table.ten == "be_mat",
+            Group::Sizes => table.muc == "vat_lieu" && table.ten == "kho_vat_lieu",
+        }
+    }
+
+    fn about(self) -> &'static str {
+        t(match self {
+            Group::Work => "kho.work_about",
+            Group::Prices => "kho.prices_about",
+            Group::Terms => "kho.terms_about",
+            Group::Cases => "kho.cases_about",
+            Group::Surfaces => "kho.surfaces_about",
+            Group::Sizes => "kho.sizes_about",
+        })
+    }
+
+    /// Prices and bend numbers are not read by CAD or the web yet.
+    fn not_read_yet(self) -> bool {
+        matches!(self, Group::Work | Group::Prices)
+    }
+}
+
+/// The panel of a table.
+#[derive(Debug, Clone, PartialEq)]
+enum Side {
+    /// `None` adds one.
+    Row(Option<Row>),
+    /// The history of one row, or of the table.
+    Log(Option<Value>),
+    /// What hangs on this kind of work.
+    Related(String),
+    /// The bend numbers of one die.
+    Die(String),
+}
+
+/// The id of a row as the list marks it.
+fn key_of(row: &Row) -> String {
+    row.get("id").map(text).unwrap_or_default()
+}
+
+/// Why a row waits for a person.
+fn waiting_why(row: &Row) -> String {
+    row.get("can_xac_nhan").map(text).unwrap_or_default()
+}
+
+#[component]
+pub fn KhoData(
+    group: Group,
+    kho: Option<Kho>,
+    rev: u32,
+    disabled: bool,
+    display: Display,
+    run: EventHandler<Run>,
+) -> Element {
+    let mut table: Signal<Option<String>> = use_signal(|| None);
+    let mut box_text = use_signal(String::new);
+    let mut find = use_signal(String::new);
+    let mut waiting = use_signal(|| false);
+    let mut from = use_signal(|| 0u64);
+    let mut open: Signal<Option<Side>> = use_signal(|| None);
+    // The first answer names the tables; the one to show is known from then on.
+    let mut known: Signal<Vec<Table>> = use_signal(Vec::new);
+    let tables: Vec<Table> = known.read().clone();
+    let now: Option<Table> = (table().as_ref())
+        .and_then(|n| tables.iter().find(|t| &t.ten == n))
+        .or(tables.first())
+        .cloned();
+    let mut wanted = vec![query("ds", DATA, json!({ "hanh_dong": "ds" }))];
+    if let Some(b) = &now {
+        let args = view_args(&b.ten, &find.read(), waiting(), from());
+        wanted.push(query("xem", DATA, args));
+        match &*open.read() {
+            Some(Side::Log(id)) => {
+                let mut a = json!({ "hanh_dong": "lich-su", "bang": b.ten, "gioi_han": PAGE });
+                if let Some(id) = id {
+                    a["id"] = id.clone();
+                }
+                wanted.push(query("lich-su", DATA, a));
+            }
+            Some(Side::Related(ten)) => {
+                let a = json!({ "hanh_dong": "cong-doan", "ten": ten });
+                wanted.push(query("cong-doan", DATA, a));
+            }
+            Some(Side::Die(ten)) => {
+                let a = json!({ "hanh_dong": "be", "khuon": ten });
+                wanted.push(query("be", DATA, a));
+            }
+            _ => {}
+        }
+    }
+    let close = use_callback(move |()| match open.take() {
+        Some(Side::Row(Some(row))) => focus_row(&key_of(&row)),
+        _ => focus("#kho-khung"),
+    });
+    let made = use_callback(move |()| {
+        if open.peek().is_some() {
+            close.call(());
+        }
+    });
+    let mut talk = use_talk(wanted, kho.as_ref(), rev, disabled, run, made);
+    let listed: Option<Vec<Table>> = answer::<Tables>(&talk.data.read(), "ds")
+        .map(|all| all.bang.into_iter().filter(|t| group.holds(t)).collect());
+    use_effect(use_reactive!(|listed| {
+        if let Some(l) = listed
+            && *known.peek() != l
+        {
+            known.set(l);
+        }
+    }));
+    use_settled_text(
+        box_text,
+        use_callback(move |s: String| {
+            if *find.peek() != s {
+                find.set(s);
+                from.set(0);
+            }
+        }),
+    );
+    let show = use_callback(move |what: Side| {
+        // The answer of another row is not this one's.
+        talk.data.write().remove("lich-su");
+        talk.data.write().remove("cong-doan");
+        talk.data.write().remove("be");
+        talk.refused.set(None);
+        let first = match &what {
+            Side::Row(None) => "#kho-ben [data-o]",
+            _ => "#kho-ben-ten",
+        };
+        open.set(Some(what));
+        focus(first);
+    });
+    let mut choose = move |ten: String| {
+        table.set(Some(ten));
+        from.set(0);
+        waiting.set(false);
+        box_text.set(String::new());
+        find.set(String::new());
+        open.set(None);
+    };
+    let rows: Option<Rows> = answer::<Rows>(&talk.data.read(), "xem")
+        .filter(|r| now.as_ref().is_some_and(|b| b.ten == r.bang));
+    let filtered = waiting() || !find.read().is_empty();
+    let asked = answer::<Tables>(&talk.data.read(), "ds").is_some();
+    rsx! {
+        section { class: "flex min-w-0 flex-1 flex-col gap-2.5", role: "tabpanel", "data-role": "kho-du-lieu",
+            p { class: NOTE, {group.about()} }
+            if group.not_read_yet() {
+                p { class: "text-xs font-semibold text-[var(--warn)]", {t("kho.not_read")} }
+            }
+            if tables.len() > 1 {
+                div { class: "flex shrink-0 flex-wrap gap-1", role: "group", "aria-label": t("kho.tables"),
+                    for b in tables.clone() {
+                        button {
+                            key: "{b.ten}",
+                            class: format!("{SMALL} aria-pressed:border-[var(--accent-c)] aria-pressed:text-[var(--accent-c)]"),
+                            r#type: "button",
+                            "aria-pressed": (now.as_ref().is_some_and(|n| n.ten == b.ten)).to_string(),
+                            onclick: {
+                                let ten = b.ten.clone();
+                                move |_| choose(ten.clone())
+                            },
+                            "{b.nhan} ({b.so_dong})"
+                        }
+                    }
+                }
+            }
+            if let Some(b) = now.clone() {
+                if !b.ghi_chu.is_empty() {
+                    p { class: NOTE, {b.ghi_chu.clone()} }
+                }
+                div { class: "flex flex-wrap items-center gap-2",
+                    input {
+                        class: format!("{BOX} [@container(min-width:860px)]:w-[260px]"),
+                        r#type: "search",
+                        "data-role": "kho-tim",
+                        "aria-label": t("kho.table_find"),
+                        placeholder: t("kho.table_find"),
+                        value: box_text(),
+                        oninput: move |e| box_text.set(e.value()),
+                    }
+                    button {
+                        class: format!("{BTN} aria-pressed:border-[var(--accent-c)] aria-pressed:text-[var(--accent-c)]"),
+                        r#type: "button",
+                        "data-role": "kho-can-xac-nhan",
+                        "aria-pressed": waiting().to_string(),
+                        onclick: move |_| {
+                            waiting.set(!waiting());
+                            from.set(0);
+                        },
+                        {t("kho.need_check")} " ({b.so_can_xac_nhan})"
+                    }
+                    button { class: format!("{BTN} [@container(min-width:860px)]:ml-auto"), r#type: "button", onclick: move |_| show.call(Side::Log(None)), {t("kho.table_history")} }
+                    button { class: MAIN, r#type: "button", "data-role": "kho-them", onclick: move |_| show.call(Side::Row(None)), {t("kho.row_add")} }
+                }
+            }
+            div {
+                id: "kho-khung",
+                class: "min-h-0 flex-1 overflow-auto rounded-lg border border-[var(--border-c)] bg-[var(--surface)]",
+                tabindex: "0",
+                "aria-label": t("kho.list"),
+                "aria-busy": (!talk.settled).to_string(),
+                if (talk.lost)() {
+                    Note { words: t("kho.ask_failed"), on_retry: talk.again }
+                } else if let (Some(b), Some(r)) = (now.clone(), rows.clone()) {
+                    if r.dong.is_empty() {
+                        Note { words: t(if filtered { "kho.rows_no_match" } else if from() > 0 { "kho.page_gone" } else { "kho.rows_none" }) }
+                    } else {
+                        DataTable {
+                            columns: b.cot.clone(),
+                            rows: r.dong,
+                            picked: match &*open.read() { Some(Side::Row(Some(row))) => Some(key_of(row)), _ => None },
+                            on_open: move |row| show.call(Side::Row(Some(row))),
+                        }
+                    }
+                } else if asked && now.is_none() && talk.settled {
+                    Note { words: t("kho.tables_none") }
+                } else if talk.settled {
+                    Note { words: t("kho.ask_failed"), on_retry: talk.again }
+                } else {
+                    Note { words: t("plugintab.loading"), loading: true }
+                }
+            }
+            if let Some(r) = &rows {
+                Pager { from: from(), shown: r.dong.len(), total: r.tong, turn: move |to| from.set(to) }
+            }
+            if let Some(why) = (talk.refused)().filter(|_| open.read().is_none()) {
+                p { class: "shrink-0 text-[var(--err)]", role: "alert", {why} }
+            }
+        }
+        if let (Some(b), Some(what)) = (now.clone(), open()) {
+            match what {
+                Side::Row(row) => rsx! {
+                    RowPanel {
+                        key: "{b.ten}-{row:?}",
+                        table: b,
+                        row,
+                        refused: (talk.refused)(),
+                        disabled,
+                        act: talk.act,
+                        close,
+                        show,
+                    }
+                },
+                Side::Log(_) => rsx! {
+                    LogPanel {
+                        columns: b.cot.clone(),
+                        log: answer::<Log>(&talk.data.read(), "lich-su"),
+                        refused: (talk.refused)(),
+                        disabled,
+                        display,
+                        act: talk.act,
+                        close,
+                    }
+                },
+                Side::Die(ten) => rsx! {
+                    Panel {
+                        title: format!("{} {ten}", t("kho.die_numbers")),
+                        wide: true,
+                        refused: (talk.refused)(),
+                        close,
+                        foot: rsx! { button { class: BTN, r#type: "button", onclick: move |_| close.call(()), {t("kho.back")} } },
+                        {bend_groups(answer::<Bends>(&talk.data.read(), "be"), talk.settled)}
+                    }
+                },
+                Side::Related(ten) => rsx! {
+                    RelatedPanel {
+                        ten,
+                        related: answer::<Related>(&talk.data.read(), "cong-doan"),
+                        refused: (talk.refused)(),
+                        close,
+                    }
+                },
+            }
+        }
+        {toast(talk, disabled)}
+    }
+}
+
+#[component]
+fn DataTable(
+    columns: Vec<Column>,
+    rows: Vec<Row>,
+    picked: Option<String>,
+    on_open: EventHandler<Row>,
+) -> Element {
+    // Only the first columns stay in a narrow area; the panel shows them all.
+    let hide = |i: usize| if i > 2 { MINOR } else { "" };
+    let side = |c: &Column| {
+        if c.kieu == "so" {
+            "text-right"
+        } else {
+            "text-left"
+        }
+    };
+    rsx! {
+        table { class: "w-full border-collapse", "data-role": "kho-bang",
+            thead {
+                tr {
+                    for (i, c) in columns.iter().enumerate() {
+                        th {
+                            class: format!("sticky top-0 whitespace-nowrap bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--text-muted)] shadow-[inset_0_-1px_0_var(--border-c)] {} {}", side(c), hide(i)),
+                            scope: "col",
+                            {c.nhan.clone()}
+                        }
+                    }
+                }
+            }
+            tbody {
+                for row in rows {
+                    tr {
+                        key: "{key_of(&row)}",
+                        class: if picked.as_ref() == Some(&key_of(&row)) { "cursor-pointer bg-[var(--hover-bg)]" } else { "cursor-pointer hover:bg-[var(--hover-bg)]" },
+                        "data-k": key_of(&row),
+                        onclick: {
+                            let row = row.clone();
+                            move |_| on_open.call(row.clone())
+                        },
+                        for (i, c) in columns.iter().enumerate() {
+                            td { class: format!("border-t border-[var(--border-c)] px-3 py-1.5 align-middle {} {}", side(c), hide(i)),
+                                if i == 0 {
+                                    button { class: "py-0.5 text-left font-semibold hover:underline", r#type: "button",
+                                        {Some(row.get(&c.ten).map(text).unwrap_or_default()).filter(|s| !s.is_empty()).unwrap_or_else(|| t("kho.blank").to_owned())}
+                                    }
+                                    if !waiting_why(&row).is_empty() {
+                                        span { class: "ml-2 inline-block whitespace-nowrap rounded-md border border-[var(--warn)] px-2 text-xs text-[var(--warn)]", title: waiting_why(&row), {t("kho.need_check")} }
+                                    }
+                                } else {
+                                    {row.get(&c.ten).map(text).unwrap_or_default()}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What a box starts with for this value.
+fn boxed(v: Option<&Value>) -> String {
+    match v {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
+    }
+}
+
+/// The fields the boxes changed, or the column whose number cannot be read.
+fn changes(columns: &[Column], before: &Row, boxes: &[String]) -> Result<Row, String> {
+    let mut after = Row::new();
+    for (c, now) in columns.iter().zip(boxes) {
+        if now.trim() == boxed(before.get(&c.ten)).trim() {
+            continue;
+        }
+        let v = typed(&c.kieu, now).ok_or_else(|| c.ten.clone())?;
+        after.insert(c.ten.clone(), v);
+    }
+    Ok(after)
+}
+
+/// A change waiting for the person: what it does, and the arguments to send.
+#[derive(Debug, Clone, PartialEq)]
+struct Sure {
+    words: &'static str,
+    list: Vec<Diff>,
+    args: Value,
+}
+
+#[component]
+fn RowPanel(
+    table: Table,
+    row: Option<Row>,
+    refused: Option<String>,
+    disabled: bool,
+    act: Callback<(&'static str, Value)>,
+    close: Callback<()>,
+    show: Callback<Side>,
+) -> Element {
+    let new = row.is_none();
+    let old = row.clone().unwrap_or_default();
+    let id = old.get("id").cloned().unwrap_or_default();
+    let why = waiting_why(&old);
+    // The columns do not change under an open panel: it is keyed by its table and row.
+    let boxes: Vec<Signal<String>> = use_hook(|| {
+        (table.cot.iter())
+            .map(|c| Signal::new(boxed(old.get(&c.ten))))
+            .collect()
+    });
+    let material = use_signal(String::new);
+    let firm = use_signal(String::new);
+    let wrong: Signal<Wrong> = use_signal(|| None);
+    let mut nothing = use_signal(|| false);
+    let mut sure: Signal<Option<Sure>> = use_signal(|| None);
+    let save = {
+        let (table, old, boxes, id) = (table.clone(), old.clone(), boxes.clone(), id.clone());
+        use_callback(move |()| {
+            nothing.set(false);
+            let now: Vec<String> = boxes.iter().map(|b| b.peek().clone()).collect();
+            let after = match changes(&table.cot, &old, &now) {
+                Ok(a) => a,
+                Err(col) => return say(wrong, format!("kho-c-{col}"), t("kho.bad_number")),
+            };
+            if after.is_empty() {
+                return nothing.set(true);
+            }
+            if new {
+                let args = json!({ "hanh_dong": "them", "bang": table.ten, "dong": after });
+                return act.call((DATA, args));
+            }
+            let list = differences(&table.cot, &old, &after);
+            let args = json!({ "hanh_dong": "sua", "bang": table.ten, "id": id, "dong": after });
+            if table.asks_first() {
+                sure.set(Some(Sure {
+                    words: t("kho.sure_change"),
+                    list,
+                    args,
+                }));
+                focus("#kho-thoi");
+            } else {
+                act.call((DATA, args));
+            }
+        })
+    };
+    let remove = {
+        let (bang, id) = (table.ten.clone(), id.clone());
+        move |_| {
+            sure.set(Some(Sure {
+                words: t("kho.sure_remove"),
+                list: vec![],
+                args: json!({ "hanh_dong": "bo", "bang": bang, "id": id }),
+            }));
+            focus("#kho-thoi");
+        }
+    };
+    let mut keep = move || {
+        sure.set(None);
+        focus("#kho-ben-ten");
+    };
+    let confirm = {
+        let (bang, id) = (table.ten.clone(), id.clone());
+        move |_| {
+            let mut args = json!({ "hanh_dong": "xac-nhan", "bang": bang, "id": id });
+            for (key, s) in [("vat_lieu", material), ("cong_ty", firm)] {
+                let s = s.peek().trim().to_owned();
+                if !s.is_empty() {
+                    args[key] = s.into();
+                }
+            }
+            act.call((DATA, args));
+        }
+    };
+    let has = |k: &str| table.cot.iter().any(|c| c.ten == k);
+    let die = (table.ten == "khuon")
+        .then(|| old.get("ten").map(text).unwrap_or_default())
+        .filter(|s| !s.is_empty());
+    let related = (table.ten == "cong_doan")
+        .then(|| old.get("ten").map(text).unwrap_or_default())
+        .filter(|s| !s.is_empty());
+    // A bend or price row has no name of its own: its first values name it.
+    let title = if new {
+        t("kho.row_add").to_owned()
+    } else {
+        (table.cot.iter().take(3))
+            .filter_map(|c| old.get(&c.ten).map(text).filter(|s| !s.is_empty()))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    rsx! {
+        Panel {
+            title,
+            refused,
+            close,
+            foot: rsx! {
+                if !new {
+                    button { class: format!("mr-auto {BTN}"), r#type: "button", "data-role": "kho-bo", disabled, onclick: remove, {t("kho.remove")} }
+                    button { class: BTN, r#type: "button", onclick: {
+                        let id = id.clone();
+                        move |_| show.call(Side::Log(Some(id.clone())))
+                    }, {t("kho.history")} }
+                }
+                button { class: MAIN, r#type: "button", "data-role": "kho-luu", disabled: disabled || sure.read().is_some(), onclick: move |_| save.call(()), {t("kho.save")} }
+            },
+            if !why.is_empty() {
+                div { class: format!("flex flex-col gap-2 {CARD}"),
+                    p { class: "text-[var(--warn)]", {t("kho.need_check")} ": {why}" }
+                    if has("vat_lieu") {
+                        Field { id: "kho-xn-vl", label: t("kho.right_material"), value: material, wrong, list: MATERIALS }
+                    }
+                    if has("cong_ty") {
+                        Field { id: "kho-xn-ct", label: t("kho.right_company"), value: firm, wrong, list: COMPANIES }
+                    }
+                    button { class: format!("self-start {SMALL}"), r#type: "button", "data-role": "kho-xac-nhan", disabled, onclick: confirm, {t("kho.confirm")} }
+                }
+            }
+            if let Some(name) = die {
+                button { class: format!("self-start {BTN}"), r#type: "button", "data-role": "kho-so-be", onclick: move |_| show.call(Side::Die(name.clone())), {t("kho.die_numbers")} }
+            }
+            if let Some(name) = related {
+                button { class: format!("self-start {BTN}"), r#type: "button", "data-role": "kho-lien-quan", onclick: move |_| show.call(Side::Related(name.clone())), {t("kho.related")} }
+            }
+            for (c, value) in table.cot.iter().zip(boxes.clone()) {
+                if c.kieu == "co" {
+                    Choice {
+                        key: "{c.ten}",
+                        id: format!("kho-c-{}", c.ten),
+                        label: c.nhan.clone(),
+                        value,
+                        options: vec![(String::new(), t("kho.not_yet").to_owned()), ("true".into(), t("kho.yes").to_owned()), ("false".into(), t("kho.no").to_owned())],
+                    }
+                } else {
+                    Field {
+                        key: "{c.ten}",
+                        id: format!("kho-c-{}", c.ten),
+                        label: c.nhan.clone(),
+                        value,
+                        wrong,
+                        decimal: c.kieu == "so",
+                        on_enter: save,
+                    }
+                }
+            }
+            if nothing() {
+                p { class: NOTE, role: "status", {t("kho.nothing_changed")} }
+            }
+            if let Some(s) = sure() {
+                div {
+                    class: "flex flex-col gap-2 rounded-lg border border-[var(--warn)] bg-[var(--bg)] p-3",
+                    role: "alertdialog",
+                    "aria-label": s.words,
+                    "data-role": "kho-chac",
+                    onkeydown: move |e: KeyboardEvent| {
+                        if e.key() == Key::Escape {
+                            e.stop_propagation();
+                            keep();
+                        }
+                    },
+                    p { class: LABEL, {s.words} }
+                    Changes { list: s.list.clone() }
+                    div { class: "flex justify-end gap-2",
+                        button { id: "kho-thoi", class: BTN, r#type: "button", onclick: move |_| keep(), {t("kho.cancel")} }
+                        button { class: MAIN, r#type: "button", "data-role": "kho-ghi", disabled, onclick: move |_| {
+                            let args = s.args.clone();
+                            sure.set(None);
+                            act.call((DATA, args));
+                        }, {t("kho.write")} }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `Nhãn: cũ thành mới`, one line for each field.
+#[component]
+fn Changes(list: Vec<Diff>) -> Element {
+    let or_none = |s: String| {
+        if s.is_empty() {
+            t("kho.not_yet").to_owned()
+        } else {
+            s
+        }
+    };
+    rsx! {
+        ul { class: "flex flex-col gap-0.5 break-words",
+            for (label, old, new) in list {
+                li { key: "{label}", "{label}: " b { {or_none(old)} } " " {t("kho.becomes")} " " b { {or_none(new)} } }
+            }
+        }
+    }
+}
+
+/// UTC text of the store in the person's own clock; as written when it is something else.
+pub(crate) fn when(s: &str, display: &Display) -> String {
+    let at = chrono::DateTime::parse_from_rfc3339(s).ok();
+    at.and_then(|t| u64::try_from(t.timestamp_millis()).ok())
+        .map_or_else(|| s.to_owned(), |ms| fmt_datetime(ms, display))
+}
+
+#[component]
+fn LogPanel(
+    columns: Vec<Column>,
+    log: Option<Log>,
+    refused: Option<String>,
+    disabled: bool,
+    display: Display,
+    act: Callback<(&'static str, Value)>,
+    close: Callback<()>,
+) -> Element {
+    rsx! {
+        Panel {
+            title: t("kho.history").to_owned(),
+            refused,
+            close,
+            foot: rsx! { button { class: BTN, r#type: "button", onclick: move |_| close.call(()), {t("kho.back")} } },
+            match log {
+                None => rsx! { p { class: NOTE, role: "status", {t("plugintab.loading")} } },
+                Some(l) if l.lich_su.is_empty() => rsx! { p { class: NOTE, {t("kho.log_none")} } },
+                Some(l) => rsx! {
+                    for e in l.lich_su {
+                        div { key: "{e.id}", class: format!("flex flex-col gap-1 {CARD}"),
+                            p { class: "break-words", {sentence(&e.viec)} }
+                            p { class: NOTE, "{when(&e.luc, &display)} · {e.may}" }
+                            if !e.truoc.is_empty() && !e.sau.is_empty() {
+                                Changes { list: differences(&columns, &e.truoc, &e.sau) }
+                            }
+                            if e.hoan_tac {
+                                button {
+                                    class: format!("self-start {SMALL}"),
+                                    r#type: "button",
+                                    disabled,
+                                    onclick: {
+                                        let su = e.id.clone();
+                                        move |_| act.call((DATA, json!({ "hanh_dong": "hoan-tac", "su": su })))
+                                    },
+                                    {t("kho.undo")}
+                                }
+                            }
+                        }
+                    }
+                },
+            }
+        }
+    }
+}
+
+/// The groups of bend numbers, one table each; the store sends no empty group.
+fn bend_groups(bends: Option<Bends>, settled: bool) -> Element {
+    let Some(b) = bends.filter(|_| settled) else {
+        return rsx! { p { class: NOTE, role: "status", {t(if settled { "kho.ask_failed" } else { "plugintab.loading" })} } };
+    };
+    rsx! {
+        if !b.loai_be.is_empty() {
+            p { class: NOTE, {t("kho.bend_kind")} " " {b.loai_be.join(", ")} }
+        }
+        if b.nhom.is_empty() {
+            p { class: NOTE, {t("kho.bend_none")} }
+        }
+        for g in b.nhom {
+            section { key: "{g.bang}-{g.nhan}", class: "flex min-w-0 flex-col gap-1",
+                h3 { class: LABEL, {g.nhan.clone()} }
+                div { class: "overflow-x-auto",
+                    table { class: "w-full border-collapse text-xs",
+                        thead {
+                            tr {
+                                for c in g.cot.clone() {
+                                    th { key: "{c.ten}", class: "whitespace-nowrap px-2 py-1 text-left font-semibold text-[var(--text-muted)]", scope: "col", {c.nhan} }
+                                }
+                            }
+                        }
+                        tbody {
+                            for (i, row) in g.dong.iter().enumerate() {
+                                tr { key: "{i}",
+                                    for c in g.cot.iter() {
+                                        td { key: "{c.ten}", class: "border-t border-[var(--border-c)] px-2 py-1 tabular-nums", {row.get(&c.ten).map(text).unwrap_or_default()} }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The arguments of the bend numbers of a material at one thickness.
+fn bend_args(material: &str, thick: &str) -> Option<Value> {
+    let mm = typed("so", thick).filter(|v| !v.is_null())?;
+    Some(json!({ "hanh_dong": "be", "vat_lieu": material, "do_day": mm }))
+}
+
+/// "Số bẻ" in the panel of a material: choose a thickness, then see the groups.
+#[component]
+pub(crate) fn BendNumbers(
+    material: String,
+    /// Thicknesses in mm, with a space between.
+    thick: String,
+    kho: Kho,
+    rev: u32,
+    disabled: bool,
+    run: EventHandler<Run>,
+) -> Element {
+    let mut chosen = use_signal(String::new);
+    let wanted = bend_args(&material, &chosen.read())
+        .map(|a| vec![query("be", DATA, a)])
+        .unwrap_or_default();
+    let made = use_callback(|()| {});
+    let talk = use_talk(wanted, Some(&kho), rev, disabled, run, made);
+    rsx! {
+        section { class: "flex min-w-0 flex-col gap-1.5", "data-role": "kho-so-be",
+            h3 { class: LABEL, {t("kho.bend_numbers")} }
+            if thick.split_whitespace().next().is_none() {
+                p { class: NOTE, {t("kho.bend_no_thick")} }
+            } else {
+                select {
+                    class: BOX,
+                    "aria-label": t("kho.bend_thick"),
+                    onchange: move |e| chosen.set(e.value()),
+                    option { value: "", selected: chosen.read().is_empty(), {t("kho.bend_thick")} }
+                    for d in thick.split_whitespace().map(str::to_owned) {
+                        option { key: "{d}", value: d.clone(), selected: *chosen.read() == d, "{d} mm" }
+                    }
+                }
+            }
+            if let Some(why) = (talk.refused)() {
+                p { class: "text-[var(--err)]", role: "alert", {why} }
+            }
+            if (talk.lost)() {
+                Note { words: t("kho.ask_failed"), on_retry: talk.again }
+            } else if !chosen.read().is_empty() {
+                {bend_groups(answer::<Bends>(&talk.data.read(), "be"), talk.settled)}
+            }
+        }
+    }
+}
+
+/// A titled list of one-line entries, with what to say when it is empty.
+fn part(title: &'static str, none: &'static str, lines: Vec<String>) -> Element {
+    rsx! {
+        section { class: "flex flex-col gap-1",
+            h3 { class: LABEL, {title} }
+            if lines.is_empty() {
+                p { class: NOTE, {none} }
+            }
+            ul {
+                for (i, line) in lines.into_iter().enumerate() {
+                    li { key: "{i}", class: "break-words border-t border-[var(--border-c)] py-1 first:border-t-0", {line} }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn RelatedPanel(
+    ten: String,
+    related: Option<Related>,
+    refused: Option<String>,
+    close: Callback<()>,
+) -> Element {
+    rsx! {
+        Panel {
+            title: ten,
+            refused,
+            close,
+            foot: rsx! { button { class: BTN, r#type: "button", onclick: move |_| close.call(()), {t("kho.back")} } },
+            match related {
+                None => rsx! { p { class: NOTE, role: "status", {t("plugintab.loading")} } },
+                Some(r) => rsx! {
+                    {part(t("kho.rel_rules"), t("kho.rel_rules_none"), r.quy_chuan.iter().map(summary).collect())}
+                    {part(t("kho.rel_prices"), t("kho.rel_prices_none"), r.gia.iter().flat_map(|p| p.lines()).collect())}
+                    {part(t("kho.rel_limits"), t("kho.rel_limits_none"), r.gioi_han.iter().map(summary).collect())}
+                    {part(t("kho.rel_plates"), t("kho.rel_plates_none"), r.tam.iter().map(summary).collect())}
+                    if r.so_tam > r.tam.len() as u64 {
+                        p { class: NOTE, "{r.so_tam} " {t("kho.rel_total")} }
+                    }
+                },
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::a11y::assert_controls_named;
+    use ahw_core::format::DateFormat;
+
+    fn table(ten: &str, muc: &str) -> Table {
+        serde_json::from_value(json!({
+            "ten": ten, "nhan": "Bảng thử", "muc": muc, "so_dong": 1, "so_can_xac_nhan": 1,
+            "cot": [{ "ten": "ten", "nhan": "Tên", "kieu": "chu" }, { "ten": "gia", "nhan": "Giá", "kieu": "so" }, { "ten": "co", "nhan": "Còn dùng", "kieu": "co" }]
+        }))
+        .unwrap()
+    }
+
+    fn row() -> Row {
+        let v = json!({ "id": 4, "can_xac_nhan": "chưa nối vật liệu", "ten": "Dòng thử", "gia": 12.5, "co": null });
+        v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn only_changed_boxes_are_sent_and_numbers_are_read() {
+        let (t, old) = (table("gia_thu", "gia"), row());
+        let same = ["Dòng thử".to_owned(), "12.5".into(), "".into()];
+        assert!(changes(&t.cot, &old, &same).unwrap().is_empty());
+        let new = ["Dòng thử".to_owned(), "13,5".into(), "true".into()];
+        let after = changes(&t.cot, &old, &new).unwrap();
+        assert_eq!(Value::Object(after), json!({ "gia": 13.5, "co": true }));
+        let bad = ["Dòng thử".to_owned(), "mười".into(), "".into()];
+        assert_eq!(changes(&t.cot, &old, &bad), Err("gia".into()));
+    }
+
+    #[component]
+    fn Sheet() -> Element {
+        let act = use_callback(|_: (&'static str, Value)| {});
+        let close = use_callback(|()| {});
+        let show = use_callback(|_: Side| {});
+        rsx! {
+            RowPanel { table: table("cong_doan", "gia_cong"), row: Some(row()), refused: None, disabled: false, act, close, show }
+            DataTable { columns: table("cong_doan", "gia_cong").cot, rows: vec![row()], picked: None, on_open: |_| {} }
+            LogPanel {
+                columns: table("x", "gia").cot,
+                log: serde_json::from_value::<Log>(json!({ "lich_su": [{ "id": 9, "luc": "2026-01-02T08:00:00Z", "may": "may-01", "viec": "sửa giá", "truoc": { "gia": 1 }, "sau": { "gia": 2 }, "hoan_tac": true }] })).unwrap(),
+                refused: None, disabled: false,
+                display: Display { offset_min: 0, date: DateFormat::Dmy },
+                act, close,
+            }
+        }
+    }
+
+    #[test]
+    fn a_row_its_table_and_its_history_show_and_name_their_controls() {
+        let mut dom = VirtualDom::new(Sheet);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        for words in [
+            "chưa nối vật liệu",
+            "kho-xac-nhan",
+            "kho-lien-quan",
+            "Còn dùng",
+            "02/01/2026 08:00:00",
+        ] {
+            assert!(h.contains(words), "{words}: {h}");
+        }
+        assert!(!h.contains("kho-chac"), "{h}");
+        assert_controls_named(&h);
+    }
+
+    #[component]
+    fn Whole(group: Group) -> Element {
+        rsx! { KhoData { group, kho: Some(Kho::default()), rev: 0, disabled: false, display: Display { offset_min: 0, date: DateFormat::Dmy }, run: |_| {} } }
+    }
+
+    #[test]
+    fn prices_and_work_say_nothing_else_reads_them_yet() {
+        for (group, said) in [
+            (Group::Work, true),
+            (Group::Prices, true),
+            (Group::Terms, false),
+        ] {
+            let mut dom = VirtualDom::new_with_props(Whole, WholeProps { group });
+            dom.rebuild_in_place();
+            let h = dioxus_ssr::render(&dom);
+            assert_eq!(h.contains(t("kho.not_read")), said, "{h}");
+            assert!(h.contains(t("plugintab.loading")), "{h}");
+            assert_controls_named(&h);
+        }
+    }
+
+    #[test]
+    fn bend_numbers_are_asked_for_one_thickness_and_shown_by_group() {
+        assert_eq!(bend_args("SUS304 2B", ""), None);
+        let want = json!({ "hanh_dong": "be", "vat_lieu": "SUS304 2B", "do_day": 1.5 });
+        assert_eq!(bend_args("SUS304 2B", "1.5"), Some(want));
+        #[component]
+        fn Groups() -> Element {
+            let b = serde_json::from_value(
+                json!({ "loai_be": ["SUS"], "nhom": [{ "bang": "be_90", "nhan": "Bẻ 90°", "cot": [{ "ten": "k", "nhan": "Khuôn", "kieu": "chu" }], "dong": [{ "k": "V9" }] }] }),
+            );
+            bend_groups(b.ok(), true)
+        }
+        let mut dom = VirtualDom::new(Groups);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        for words in ["SUS", "Bẻ 90°", "Khuôn", "V9"] {
+            assert!(h.contains(words), "{words}: {h}");
+        }
+    }
+
+    #[test]
+    fn each_tab_takes_its_own_tables() {
+        assert!(Group::Surfaces.holds(&table("be_mat", "vat_lieu")));
+        assert!(!table("be_mat", "vat_lieu").asks_first());
+        assert!(Group::Work.holds(&table("be_90", "gia_cong")));
+        assert!(Group::Prices.holds(&table("gia_vat_lieu", "gia")));
+        assert!(Group::Terms.holds(&table("thuat_ngu", "tri_thuc")));
+        assert!(!Group::Cases.holds(&table("thuat_ngu", "tri_thuc")));
+        assert!(Group::Cases.holds(&table("loi_don", "tri_thuc")));
+    }
+}

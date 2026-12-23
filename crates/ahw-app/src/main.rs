@@ -40,6 +40,8 @@ mod plugin_bang_filters;
 mod plugin_chon;
 mod plugin_form;
 mod plugin_kho;
+mod plugin_kho_bang;
+mod plugin_kho_don;
 mod plugin_mau;
 mod plugin_orders;
 mod plugin_search;

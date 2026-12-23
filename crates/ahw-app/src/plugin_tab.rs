@@ -522,6 +522,17 @@ impl Panel {
                 {
                     new.col_values = std::mem::take(&mut old.col_values);
                 }
+                // A light answer of the knowledge store holds no lists: keep the ones on the screen (G18h).
+                if let (
+                    State::Ready(TabView {
+                        body: TabBody::Kho(old),
+                        ..
+                    }),
+                    TabBody::Kho(new),
+                ) = (&self.state, &mut screen.view.body)
+                {
+                    **new = std::mem::take(&mut **new).over((**old).clone());
+                }
                 self.last = self.sent.take();
                 // An Orders screen over an Orders screen keeps the toolbar and its open panels (G14 v2 A3);
                 // the knowledge store keeps its panel and what is typed in it (G18c).
