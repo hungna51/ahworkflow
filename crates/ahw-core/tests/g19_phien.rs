@@ -258,10 +258,7 @@ fn g19_85_an_order_has_its_own_folder_and_a_chat_outside_the_assistant_history()
     let o = order();
     assert_eq!(OrderRef::from_key(&o.key()), Some(o.clone()));
     assert_eq!(o.folder(data), data.join("don/teams/Đơn hàng/7"));
-    assert_eq!(
-        o.chat_root(data),
-        data.join("donai/chats/teams/Đơn hàng/7")
-    );
+    assert_eq!(o.chat_root(data), data.join("donai/chats/teams/Đơn hàng/7"));
     let odd = OrderRef {
         plugin: "..".into(),
         source: "a/b\\c:d".into(),
@@ -413,7 +410,12 @@ fn g19_90_columns_and_attachments_follow_the_message_and_never_send_it_again() {
         json!({"trang_thai": "Đang check"})
     );
     assert_eq!(fake.ran("sua-don")[0]["tai_khoan"], "AI");
-    assert!(fake.ran("gui-tin")[0]["tep"][0].as_str().unwrap().ends_with("a.zip"));
+    assert!(
+        fake.ran("gui-tin")[0]["tep"][0]
+            .as_str()
+            .unwrap()
+            .ends_with("a.zip")
+    );
     assert_eq!(t.take_warnings().len(), 2);
     assert!(t.take_warnings().is_empty());
 
@@ -494,13 +496,9 @@ impl Rig {
     }
 
     fn records(&self) -> Vec<ahw_core::donai::outbox::Record> {
-        Outbox::open(&outbox_dir(self.dir.path())).unwrap().records()
-    }
-
-    fn waiting(&self) -> usize {
-        (self.records().iter())
-            .filter(|r| r.status == Status::Waiting)
-            .count()
+        Outbox::open(&outbox_dir(self.dir.path()))
+            .unwrap()
+            .records()
     }
 }
 
@@ -557,7 +555,12 @@ fn g19_93_only_files_of_the_order_folder_are_sent() {
         assert!(got.is_err(), "{got:?}");
     }
     assert!(rig.records().is_empty());
-    call(&s, "gui_check", json!({"noi_dung": "a", "tep": ["ban-ve.dxf"]})).unwrap();
+    call(
+        &s,
+        "gui_check",
+        json!({"noi_dung": "a", "tep": ["ban-ve.dxf"]}),
+    )
+    .unwrap();
     assert_eq!(rig.fake.ran("gui-tin").len(), 1);
 }
 
@@ -593,7 +596,11 @@ fn g19_95_a_new_waiting_card_replaces_the_old_one_of_its_kind() {
 fn g19_96_after_three_rounds_of_fixing_nothing_more_is_sent() {
     let rig = Rig::new("1", true);
     for n in 0..4 {
-        let got = call(&rig.turn(), "gui_check", json!({"noi_dung": format!("bản {n}")}));
+        let got = call(
+            &rig.turn(),
+            "gui_check",
+            json!({"noi_dung": format!("bản {n}")}),
+        );
         assert!(got.is_ok(), "round {n}: {got:?}");
     }
     let got = call(&rig.turn(), "gui_check", json!({"noi_dung": "bản 5"}));
@@ -640,7 +647,10 @@ fn g19_98_the_circles_are_drawn_into_the_picture_that_is_sent() {
     let white = white_png(40, 40);
     let marked = ahw_core::assistant::picture::burn(&white, &[[0.25, 0.25, 0.5, 0.5]]).unwrap();
     assert!(marked.starts_with(&[0x89, b'P', b'N', b'G']));
-    assert_ne!(marked, ahw_core::assistant::picture::burn(&white, &[]).unwrap());
+    assert_ne!(
+        marked,
+        ahw_core::assistant::picture::burn(&white, &[]).unwrap()
+    );
 
     let rig = Rig::new("2", true);
     let files = tempfile::tempdir().unwrap();

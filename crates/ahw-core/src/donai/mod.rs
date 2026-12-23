@@ -3,7 +3,11 @@
 
 pub mod board;
 pub mod intake;
+pub mod order;
 pub mod outbox;
+pub mod settings;
+pub mod teams;
+pub mod tools;
 
 use std::fs::{self, File};
 use std::path::Path;
@@ -21,6 +25,8 @@ pub enum SendKind {
     Check,
     /// The order handed in as done.
     Submit,
+    /// A question to the person in charge; it has the rights of a check.
+    Question,
 }
 
 /// What the gate says.
@@ -97,7 +103,7 @@ pub fn difficulty(text: &str) -> u8 {
 pub fn gate(kind: SendKind, level: u8, auto_on: bool, rules: &Rules) -> Verdict {
     let rule = rules.level(level);
     let auto = match kind {
-        SendKind::Check => rule.check_auto,
+        SendKind::Check | SendKind::Question => rule.check_auto,
         SendKind::Submit => rule.submit_auto,
     };
     if auto_on && auto {
