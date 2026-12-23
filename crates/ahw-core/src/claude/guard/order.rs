@@ -422,10 +422,10 @@ fn segment_reason(cased: &[String]) -> Option<&'static str> {
     let script = names.iter().any(|n| is_runner(n) || is_script(n));
     let rehearsal = tries(cased) || (!script && flag("--dry-run"));
     if words.iter().any(|w| w.starts_with("--gui-chuoi")) && !rehearsal {
-        return Some("gửi chuỗi đơn khi không có --thu hoặc --dry-run");
+        return Some("gửi chuỗi đơn khi không có --thu");
     }
     if words.iter().any(|w| w.starts_with("--nhan-don")) && !rehearsal {
-        return Some("nhận đơn khi không có --thu hoặc --dry-run");
+        return Some("nhận đơn khi không có --thu");
     }
     // AHW itself would run a workflow that sends.
     if command_at(words, &names).is_some_and(|i| matches!(names[i].as_str(), "ahw" | "ahw-app")) {
