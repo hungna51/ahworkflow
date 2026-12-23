@@ -538,6 +538,7 @@ const POWERSHELL_READS: &[&str] = &[
     "ft",
     "format-list",
     "fl",
+    "get-command",
     "get-filehash",
     "resolve-path",
     "get-location",
@@ -566,6 +567,43 @@ const ACTING: &[&str] = &[
 fn hidden_glob(path: &str) -> bool {
     path.split(['/', '\\'])
         .any(|p| p.starts_with(['.', '[']) && p.contains(['*', '?', '[']) && p.len() > 1)
+}
+
+/// The commands that only look a program up, in their read only forms alone: what is left of
+/// their arguments to be judged as paths that are read.
+fn looks_up<'a>(
+    program: &str,
+    args: &'a [(String, bool)],
+    bash: bool,
+) -> Option<&'a [(String, bool)]> {
+    let program = if bash {
+        program.to_owned()
+    } else {
+        program.to_lowercase()
+    };
+    let only = |flag: &str| matches!(args, [(a, _)] if a == flag);
+    match program.as_str() {
+        "which" => Some(args),
+        // Without `-v` it runs the program.
+        "command" => match args {
+            [(v, _), names @ ..] if bash && matches!(v.as_str(), "-v" | "-V") => Some(names),
+            _ => None,
+        },
+        // `where /r <folder>` reads that folder.
+        "where" | "where.exe" => {
+            let rest = match args {
+                [(r, _), rest @ ..] if r.eq_ignore_ascii_case("/r") => rest,
+                _ => args,
+            };
+            // `/q`, `/f`, `/t`: left to the rules that know a switch from a path.
+            let switch = |a: &str| a.len() == 2 && a.starts_with('/');
+            // `a;b:pattern` lists several folders, which cannot be judged as one path.
+            (!rest.iter().any(|(a, _)| switch(a) || a.contains(';'))).then_some(rest)
+        }
+        "py" | "py.exe" if only("-0p") => Some(&[]),
+        "python" | "python.exe" | "python3" if only("--version") => Some(&[]),
+        _ => None,
+    }
 }
 
 /// The arguments of a command that surely only reads: known programs joined by `|`, `;`,
@@ -635,10 +673,14 @@ fn read_only(command: &str, bash: bool) -> Option<Vec<String>> {
         } else {
             POWERSHELL_READS.contains(&program.to_lowercase().as_str())
         };
-        if *quoted || !known {
+        if *quoted {
             return None;
         }
-        for (arg, _) in rest {
+        let looked = looks_up(program, rest, bash);
+        if !known && looked.is_none() {
+            return None;
+        }
+        for (arg, _) in looked.unwrap_or(rest) {
             if arg.starts_with('-') {
                 let name = arg.split('=').next().unwrap_or(arg);
                 if ACTING.contains(&name) || arg.contains(['/', '\\']) || arg.contains("..") {

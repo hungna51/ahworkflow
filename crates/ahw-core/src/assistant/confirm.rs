@@ -10,6 +10,8 @@ use serde_json::Value;
 
 /// How long a card waits for the user.
 pub const TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How long a permission card of an order session waits: nobody may be watching.
+pub const ORDER_WORK_WAIT: Duration = Duration::from_secs(3 * 60);
 const POLL: Duration = Duration::from_millis(100);
 
 /// What the card shows: the exact work about to run.
@@ -95,8 +97,13 @@ impl Confirmer {
 
     /// Shows `card` and waits for the answer, the timeout, or `cancel`.
     pub fn ask(&self, card: Card, cancel: &AtomicBool) -> Outcome {
+        self.ask_within(card, cancel, self.timeout)
+    }
+
+    /// [`Self::ask`] waiting at most `limit`, when that is shorter than the timeout.
+    pub fn ask_within(&self, card: Card, cancel: &AtomicBool, limit: Duration) -> Outcome {
         let id = card.id.clone();
-        let until = Instant::now() + self.timeout;
+        let until = Instant::now() + limit.min(self.timeout);
         let mut state = self.lock();
         state.cards.push(card);
         let outcome = loop {

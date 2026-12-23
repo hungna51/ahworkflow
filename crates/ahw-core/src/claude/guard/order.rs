@@ -177,6 +177,29 @@ pub fn check_order_with(
     data_dir: &Path,
     folders: &[Folder],
 ) -> Guard {
+    check_order_python(tool, input, cwd, dirs, data_dir, folders, None)
+}
+
+/// [`check_order_with`] in a session given the interpreter `python`: a command that calls it
+/// by its full path is judged as one that says `python`.
+pub fn check_order_python(
+    tool: &str,
+    input: &Value,
+    cwd: &Path,
+    dirs: &[PathBuf],
+    data_dir: &Path,
+    folders: &[Folder],
+    python: Option<&Path>,
+) -> Guard {
+    let mut plain = None;
+    if let (Some(python), "Bash" | "PowerShell" | "Monitor") = (python, tool)
+        && let Some(command) = input["command"].as_str()
+    {
+        let mut renamed = input.clone();
+        renamed["command"] = words::plain_python(command, tool != "PowerShell", python).into();
+        plain = Some(renamed);
+    }
+    let input = plain.as_ref().unwrap_or(input);
     let grants = Grants::of(folders, cwd, dirs, data_dir);
     let deny = |why: &str| {
         Guard::Deny(format!(

@@ -38,6 +38,8 @@ pub mod service;
 pub mod table;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wait_tests;
 
 use hub::{OrderAi, Session};
 

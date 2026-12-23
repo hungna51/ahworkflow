@@ -10,7 +10,7 @@ mod folders;
 mod order;
 mod words;
 pub use folders::{Folder, folder_refusal};
-pub use order::{check_order, check_order_with};
+pub use order::{check_order, check_order_python, check_order_with};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Guard {

@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ahw_core::assistant::AssistantSettings;
 use ahw_core::assistant::agent::Agent;
 use ahw_core::assistant::ask::{self, ASK_USER};
-use ahw_core::assistant::confirm::Decision;
+use ahw_core::assistant::confirm::{Decision, ORDER_WORK_WAIT};
 use ahw_core::assistant::hub::FlowHub;
 use ahw_core::assistant::pool::{ChatPool, ChatState, MakeAgent};
 use ahw_core::assistant::session::{Line, SessionEvent as E, Sessions};
@@ -65,6 +65,9 @@ impl ToolHost for NoHost {
     }
 }
 
+/// Looks for a Python outside the given folders.
+type FindPython = Arc<dyn Fn(&[PathBuf]) -> Option<PathBuf> + Send + Sync>;
+
 /// What the hub and the makers of its agents share.
 struct Shared {
     data_dir: PathBuf,
@@ -74,6 +77,9 @@ struct Shared {
     /// Set by a test; else the folders of Claude Code are looked at.
     skill: Mutex<Option<bool>>,
     board: Arc<Board>,
+    python: Mutex<FindPython>,
+    /// How long a permission card of a session waits.
+    work_wait: Mutex<Duration>,
     /// Keeps the chats warm and tells their heat.
     warm: Mutex<Option<Arc<Assistant>>>,
 }
@@ -109,6 +115,16 @@ fn with_note(text: &str, note: &str) -> String {
 }
 
 impl Shared {
+    /// The Python of the order sessions, never one of a folder they can write. The first
+    /// search takes a while: not for the interface thread.
+    fn find_python(&self) -> Option<PathBuf> {
+        let mut forbidden = vec![self.data_dir.clone()];
+        let folders = Settings::load(&self.data_dir).folders.into_iter();
+        forbidden.extend(folders.filter(|f| f.write).map(|f| f.path));
+        let find = Arc::clone(&lock(&self.python));
+        find(&forbidden)
+    }
+
     fn claude(&self) -> Result<PathBuf, String> {
         let look = Arc::clone(&lock(&self.look));
         match look() {
@@ -196,6 +212,8 @@ impl OrderAi {
                 })),
                 skill: Mutex::default(),
                 board: Arc::new(board),
+                python: Mutex::new(Arc::new(claude::python::cached)),
+                work_wait: Mutex::new(ORDER_WORK_WAIT),
                 warm: Mutex::default(),
             }),
             sessions: Mutex::default(),
@@ -228,6 +246,17 @@ impl OrderAi {
         *lock(&self.shared.look) = look;
         *lock(&self.shared.open) = open;
         *lock(&self.shared.skill) = Some(skill);
+        self.set_python(Arc::new(|_| None));
+    }
+
+    #[cfg(test)]
+    pub fn set_python(&self, find: FindPython) {
+        *lock(&self.shared.python) = find;
+    }
+
+    #[cfg(test)]
+    pub fn set_work_wait(&self, wait: Duration) {
+        *lock(&self.shared.work_wait) = wait;
     }
 
     pub fn session(&self, order: OrderRef, code: &str, plugin: Arc<dyn PluginRun>) -> Arc<Session> {
@@ -264,6 +293,9 @@ impl OrderAi {
             pictures: Mutex::default(),
         });
         all.insert(key, Arc::clone(&s));
+        // Looked for as the session opens, so that its first turn need not wait.
+        let shared = Arc::clone(&self.shared);
+        std::thread::spawn(move || shared.find_python());
         s
     }
 
@@ -598,6 +630,8 @@ impl OrderAi {
             let level = info.level.as_deref();
             self.inbox().set_code(&s.order, &info.code, level)?;
         }
+        // Searched here, not inside the pool, whose lock the tab needs.
+        self.shared.find_python();
         let lines = self.events(s).len();
         if let Some(d) = &msg.delivery {
             self.inbox().start(&d.id)?;
@@ -898,6 +932,8 @@ fn maker(
         .with_questions()
         .with_claude(engine)
         .with_order(order_session(desk))
+        .with_python(shared.find_python())
+        .with_work_wait(*lock(&shared.work_wait))
         // Read for every turn: a change in Settings counts from the next message.
         .with_folders(Settings::load(&shared.data_dir).folders))
     })

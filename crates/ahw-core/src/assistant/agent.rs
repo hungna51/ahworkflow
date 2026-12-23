@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::ask::{self, ASK_USER};
 use super::compact::{self, Compactor};
-use super::confirm::{Card, Confirmer, Outcome};
+use super::confirm::{Card, Confirmer, ORDER_WORK_WAIT, Outcome};
 use super::hub::FlowAccess;
 use super::picture;
 use super::prompt::{self, ScreenContext};
@@ -107,6 +107,10 @@ pub struct Agent {
     coordinator: bool,
     /// The folders of an order session besides its own.
     folders: Vec<Folder>,
+    /// The Python looked for for an order session; `None` when nobody looked.
+    python: Option<Option<PathBuf>>,
+    /// How long a permission card of an order session waits.
+    work_wait: Duration,
     /// The folder name of the workflow on screen in the turn that runs now.
     workflow: Mutex<String>,
 }
@@ -141,6 +145,8 @@ impl Agent {
             order: None,
             coordinator: false,
             folders: Vec::new(),
+            python: None,
+            work_wait: ORDER_WORK_WAIT,
             workflow: Mutex::default(),
         }
     }
@@ -185,6 +191,19 @@ impl Agent {
     /// The folders of Settings an order session may use besides the order's own.
     pub fn with_folders(mut self, folders: Vec<Folder>) -> Self {
         self.folders = folders;
+        self
+    }
+
+    /// What the search for a Python gave: an order session gets its folder first on `PATH`,
+    /// or is told there is none.
+    pub fn with_python(mut self, python: Option<PathBuf>) -> Self {
+        self.python = Some(python);
+        self
+    }
+
+    /// Another wait for the permission cards of an order session than [`ORDER_WORK_WAIT`].
+    pub fn with_work_wait(mut self, wait: Duration) -> Self {
+        self.work_wait = wait;
         self
     }
 
