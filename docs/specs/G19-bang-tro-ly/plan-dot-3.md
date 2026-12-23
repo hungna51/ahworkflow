@@ -46,3 +46,34 @@ Test: `crates/ahw-core/tests/g19_phien.rs` (G19-85 đến G19-99), `crates/ahw-a
 Thêm khi làm: lần gửi đi được cũng bỏ thẻ chờ cũ cùng loại; thẻ AI báo ngay khi mở nếu thiếu Claude Code hoặc skill.
 
 Chạy thử không cần Teams: `tools/fake-teams/` (plugin giả) và chữ `lamdon` của `tools/fake-claude`.
+
+## PR 3b phần 2: tự nhận việc, Điều phối, Cài đặt, giữ ấm, hạn mức
+
+### Plugin Teams
+
+Một lệnh chỉ đọc mới, `tab nhan-viec`:
+
+- `tai-khoan`: tài khoản AI và tài khoản workflow (không gọi mạng).
+- `nguoi`: tìm người trong kênh theo tên, trả `id` và tên.
+- không tham số, stdin `{tu_ms, moc}`: tin mới tag tài khoản AI (kèm `id` người gửi), và các đơn có Người triển khai vừa thành tài khoản AI (kèm người đặt, lấy từ lịch sử phiên bản của dòng; không biết thì để trống). `moc` là con trỏ app giữ hộ; `loi` liệt kê phần đọc không được.
+
+Không ghi, không gửi.
+
+### Lõi (`ahw-core/src/donai/`)
+
+- `inbox.rs`: `donai/inbox.json` giữ mốc, con trỏ, việc chờ giao và dòng chuông. Công tắc tắt thì không gọi plugin. Việc được ghi xuống đĩa **trước** khi đánh dấu đã xử lý (`seen.json`), và chỉ xóa khi lượt của phiên kết thúc: app tắt giữa chừng thì giao lại.
+- Mốc chỉ tiến khi đọc trọn; mỗi lần đọc lùi 10 phút, `seen.json` chống lặp.
+- `status.rs`: bảng tình trạng từ `Board` và `Outbox::records`; đơn đang chờ phản hồi sau khi gửi check.
+- `coordinator.rs`: hai công cụ `tinh_trang`, `mo_phien`. Không có công cụ gửi.
+- `Agent::with_coordinator`: như phiên đơn (plugin trỏ vào thư mục trống, không MCP của máy) và từ chối mọi công cụ riêng của Claude Code.
+- Hạn mức: lượt bị từ chối vì hết hạn mức ghi dòng `Limit` có giờ mở lại; phiên đơn chờ tới giờ đó rồi chạy tiếp.
+
+### App
+
+- `order_ai/intake.rs`: luồng nền đọc mỗi 60 giây khi công tắc bật, giao việc vào `Board` qua hub của phiên đơn, chạy cả khi app ở khay.
+- Chat **Điều phối** ghim trên cùng lịch sử, có bảng tình trạng; bấm một đơn mở thẻ AI.
+- Chuông: người lạ (kèm nút thêm), đơn không rõ ai giao, câu hỏi và thẻ duyệt đang chờ.
+- Cài đặt › Trợ lý AI: công tắc (hỏi lại, ghi giờ bật), người được phép, lệnh nhanh, quyền theo độ khó, người phụ trách, giá trị cột trạng thái, giữ ấm đơn chờ check.
+- Giữ ấm đơn chờ check dùng lại bộ giữ ấm của chat (chung giới hạn số chat và số giờ).
+
+Test: `crates/ahw-core/tests/g19_nhan.rs` (G19-113 đến G19-129), `crates/ahw-app/src/order_ai/intake_tests.rs` (G19-130 đến G19-138), và `i_nv.rs` trong repo plugin.

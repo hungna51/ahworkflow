@@ -23,6 +23,8 @@ use crate::strings::t;
 
 mod hub;
 #[cfg(test)]
+mod intake_tests;
+#[cfg(test)]
 mod tests;
 
 use hub::{OrderAi, Session};
