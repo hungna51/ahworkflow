@@ -94,4 +94,4 @@ Phiên đơn chỉ có thư mục đơn, nên skill thật đọc thư mục c�
 - Lời dặn của phiên đơn: đơn đã nhận và tệp đã tải sẵn, không chạy `--nhan-don`, chép gói check vào thư mục đơn trước khi gọi `gui_check`; kể tên các thư mục được dùng.
 - Bấm Dừng khi thẻ xin phép đang mở: bỏ dòng "Đang chờ bạn".
 
-Test: `crates/ahw-core/tests/g19_thu_muc.rs` (G19-152 đến G19-161), `crates/ahw-app/src/order_ai/folder_tests.rs` (G19-162 đến G19-165).
+Test: `crates/ahw-core/tests/g19_thu_muc.rs` (G19-152 đến G19-161, G19-166), `crates/ahw-app/src/order_ai/folder_tests.rs` (G19-162 đến G19-165).
