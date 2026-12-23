@@ -1156,3 +1156,21 @@ impl crate::plugins::Keys for StoreKeys {
             .map_err(std::io::Error::other)
     }
 }
+
+#[cfg(test)]
+mod declared_names {
+    use super::*;
+
+    #[test]
+    fn no_two_declared_tools_look_alike_to_the_model() {
+        let names = TABLE
+            .iter()
+            .map(|r| r.0)
+            .chain([crate::assistant::ask::ASK_USER]);
+        let mut seen = std::collections::HashSet::new();
+        for name in names {
+            let shown = crate::claude::protocol::shown(name);
+            assert!(seen.insert(shown), "{name}");
+        }
+    }
+}

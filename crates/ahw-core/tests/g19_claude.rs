@@ -872,3 +872,29 @@ fn g19_37_claude_starts_on_auto_and_warm_keeping_has_its_limits() {
     assert!(d.claude_effort.is_none() && d.claude_dirs.is_empty());
     assert_eq!((d.warm_hours, d.warm_max), (8, 5));
 }
+
+#[test]
+fn g19_a_total_that_started_again_is_the_cost_of_the_turn() {
+    let r = rig();
+    let turns = Arc::new(Mutex::new(0));
+    let cli = fake(move |v| {
+        if !is_user(v) {
+            return vec![];
+        }
+        let mut n = turns.lock().unwrap();
+        *n += 1;
+        let total = if *n == 1 { 0.05 } else { 0.02 };
+        vec![init("s-1"), say("ok"), done("s-1", total)]
+    });
+    let run = run_on(&r, &cli, Mode::Ask);
+    run.agent.run_turn("one", None, &NO).unwrap();
+    run.agent.run_turn("two", None, &NO).unwrap();
+    let costs: Vec<f64> = events(&run.log)
+        .iter()
+        .filter_map(|e| match e {
+            E::Assistant { cost, .. } => Some(*cost),
+            _ => None,
+        })
+        .collect();
+    assert!((costs[1] - 0.02).abs() < 1e-9, "{costs:?}");
+}

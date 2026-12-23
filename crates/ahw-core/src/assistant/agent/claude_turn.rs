@@ -206,14 +206,25 @@ impl Agent {
             );
             tools.push(ask::spec());
         }
-        Setup { system, tools }
+        let aliases = protocol::distinct_names(&mut tools);
+        Setup {
+            system,
+            tools,
+            aliases,
+        }
     }
 
     /// Writes the session line and the last answer line of the turn.
     fn finish(&self, run: &mut Run, before: &Previous, ok: bool) -> Result<(), AgentError> {
-        let cost = run
-            .total_cost
-            .map_or(0.0, |t| (t - before.total_cost).max(0.0));
+        // The total adds up across `--resume`, unless the last process was killed before it
+        // saved it: then the count starts again and the total is this turn's.
+        let cost = run.total_cost.map_or(0.0, |t| {
+            if t < before.total_cost {
+                t
+            } else {
+                t - before.total_cost
+            }
+        });
         if let Some(session) = &run.session {
             self.log.append(&E::ClaudeSession {
                 session: session.clone(),
@@ -771,9 +782,10 @@ impl Agent {
                     let n = CALLS.fetch_add(1, Ordering::Relaxed);
                     format!("cc-{}-{n}", now_ms())
                 });
+            let name = params["name"].as_str().unwrap_or_default();
             let call = ToolCall {
                 id,
-                name: params["name"].as_str().unwrap_or_default().to_owned(),
+                name: (run.setup.aliases.get(name)).map_or_else(|| name.to_owned(), String::clone),
                 input: match &params["arguments"] {
                     Value::Null => json!({}),
                     a => a.clone(),
