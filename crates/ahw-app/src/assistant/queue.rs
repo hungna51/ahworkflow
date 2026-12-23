@@ -220,13 +220,10 @@ impl Assistant {
     pub fn pick(&self, chat: &str, id: &str) -> Result<Picked, String> {
         if alias_of(id).is_some() {
             let hub = self.claude();
-            match hub.status() {
-                Some(Status::Ready { .. }) => {}
-                None => {
-                    hub.refresh();
-                    return Ok(Picked::Install);
-                }
-                Some(_) => return Ok(Picked::Install),
+            // Not looked at yet: look now, so the first click is not lost.
+            let status = hub.status().unwrap_or_else(|| hub.check());
+            if !matches!(status, Status::Ready { .. }) {
+                return Ok(Picked::Install);
             }
         }
         let engine = self.chat_engine(chat);
