@@ -19,10 +19,14 @@
 //   lenh     asks to run a delete command (permission card of Claude Code)
 //   xoa NAME calls AHW's delete_workflow on NAME (AHW's permission card)
 //   hoi      shows a question card
+//   hinh     calls AHW's ask_user with pictures (writes mau-tam.png and mau-tam.pdf, made up
+//            here, into the session folder) and replies with Markdown
 //   hanmuc   reports the rate limit
 //   5phut    reports a five minute cache, so the chat turns cold five minutes later
 const fs = require('fs');
+const path = require('path');
 const readline = require('readline');
+const zlib = require('zlib');
 
 const args = process.argv.slice(2);
 if (args.includes('--version')) {
@@ -48,6 +52,87 @@ const done = (id, content, is_error = false) =>
   out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error }] } });
 const hook = (id, tool_name, tool_input) =>
   ask({ subtype: 'hook_callback', callback_id: 'h0', tool_use_id: id, input: { tool_name, tool_input, tool_use_id: id } });
+
+/** A plate with two holes, the left one ringed: a sample picture. */
+function samplePng() {
+  const [w, h] = [480, 240];
+  const rows = Buffer.alloc((w * 3 + 1) * h, 255);
+  const ring = (x, y, cx, cy, r) => Math.abs(Math.hypot(x - cx, y - cy) - r) < 2.5;
+  for (let y = 0; y < h; y++) {
+    rows[y * (w * 3 + 1)] = 0;
+    for (let x = 0; x < w; x++) {
+      const edge = (x > 30 && x < 450 && (Math.abs(y - 40) < 2 || Math.abs(y - 200) < 2)) ||
+        (y > 40 && y < 200 && (Math.abs(x - 30) < 2 || Math.abs(x - 450) < 2));
+      const hole = ring(x, y, 130, 120, 24) || ring(x, y, 350, 120, 24);
+      const red = ring(x, y, 130, 120, 48);
+      if (edge || hole || red) rows.set(red ? [220, 40, 40] : [30, 30, 30], y * (w * 3 + 1) + 1 + x * 3);
+    }
+  }
+  const crc = (buf) => {
+    let c = ~0;
+    for (const b of buf) {
+      c ^= b;
+      for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+    }
+    return ~c >>> 0;
+  };
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(w, 0);
+  head.writeUInt32BE(h, 4);
+  head.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([0x89, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head),
+    chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+/** A one page PDF: a frame and two squares. */
+function samplePdf() {
+  const stream = '2 w 10 10 380 180 re S 40 60 60 60 re S 0.8 0 0 RG 290 60 60 60 re S';
+  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] /Contents 4 0 R >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`];
+  let out = '%PDF-1.4\n';
+  const at = objects.map((o, i) => {
+    const from = out.length;
+    out += `${i + 1} 0 obj\n${o}\nendobj\n`;
+    return from;
+  });
+  const xref = out.length;
+  out += 'xref\n0 5\n0000000000 65535 f \n' + at.map((a) => String(a).padStart(10, '0') + ' 00000 n \n').join('');
+  return out + `trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+}
+
+const drawing = (body) => `<svg viewBox="0 0 112 75" xmlns="http://www.w3.org/2000/svg"><rect x="6" y="8" width="100" height="59" fill="none" stroke="#222" stroke-width="2"/>${body}</svg>`;
+
+function pictureQuestions() {
+  fs.writeFileSync('mau-tam.png', samplePng());
+  fs.writeFileSync('mau-tam.pdf', samplePdf());
+  // Absolute, so a resumed session in another folder finds them too.
+  const png = path.resolve('mau-tam.png');
+  const pdf = path.resolve('mau-tam.pdf');
+  const hole = (r) => `<circle cx="34" cy="37" r="${r}" fill="none" stroke="#c22" stroke-width="3"/>`;
+  return { questions: [
+    { title: 'Lỗ', question: 'Lỗ được khoanh đỏ nên là loại nào?', image: { path: png, alt: 'Tấm mẫu có hai lỗ, lỗ trái được khoanh đỏ' },
+      options: [
+        { label: 'Lỗ tròn', description: 'Đường kính 12.', image: { svg: drawing(hole(10)), alt: 'Lỗ tròn ở bên trái' } },
+        { label: 'Lỗ ô van', description: 'Dài 20, rộng 12.', image: { svg: drawing('<rect x="20" y="29" width="30" height="16" rx="8" fill="none" stroke="#c22" stroke-width="3"/>'), alt: 'Lỗ ô van ở bên trái' } },
+        { label: 'Hình hỏng', description: 'Tệp không có, để thử dòng báo lỗi.', image: { path: 'khong-co.png', alt: 'Hình không tồn tại' } },
+      ] },
+    { title: 'Ô vuông', question: 'Ô vuông bên phải trên bản mẫu có đúng chỗ không?',
+      image: { path: pdf, page: 1, crop: [0.5, 0, 0.5, 1], alt: 'Nửa phải của trang mẫu, có một ô vuông đỏ' },
+      options: [{ label: 'Đúng' }, { label: 'Sai' }] },
+    { title: 'Tên', question: 'Đặt tên tấm mẫu là gì?', options: [{ label: 'tam-mau' }, { label: 'tam-thu' }] },
+  ] };
+}
+
+const MARKDOWN = '## Kết quả\n\nĐã xem **hai lỗ** của `mau_tam`, *chưa sửa gì*.\n\n- lỗ trái\n- lỗ phải\n\n1. đo\n2. ghi\n\n```python\nten = tam["ten"]\n```\n\n[Trang web](https://example.com) <b>thẻ HTML hiện thành chữ</b>';
 
 async function turn(text) {
   out({ type: 'system', subtype: 'init', session_id: session, slash_commands: ['compact', 'grilling', 'ohta-doc', 'ohta-ve'] });
@@ -87,7 +172,15 @@ async function turn(text) {
   if (/\bhanmuc\b/.test(text)) {
     out({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', utilization: 0.98, resetsAt: Math.floor(Date.now() / 1000) + 3600 } });
   }
-  say('Xong. Đây là trả lời giả của Claude Code.');
+  if (/\bhinh\b/.test(text)) {
+    await ask({
+      subtype: 'mcp_message', server_name: 'ahw',
+      message: { jsonrpc: '2.0', id: ++next, method: 'tools/call', params: { name: 'ask_user', arguments: pictureQuestions() } },
+    });
+    say(`${MARKDOWN}\n\n[Mở tệp mẫu](file:///${path.resolve('mau-tam.pdf').replace(/\\/g, '/')})`);
+  } else {
+    say('Xong. Đây là trả lời giả của Claude Code.');
+  }
   const short = /\b5phut\b/.test(text);
   out({
     type: 'result', session_id: session, is_error: false, result: '', num_turns: 1, total_cost_usd: 0.42,
