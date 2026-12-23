@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Guard, check, climbs, is_absolute, parts, protected, shell};
+use super::words::{self, Word};
+use super::{Guard, check, climbs, is_absolute, parts, protected, shell, text_rules};
 
 /// One entry of the list in Settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -321,13 +322,10 @@ impl Grants {
             return Guard::Pass;
         }
         // A command that may write: only the order folder and the read and write entries.
-        if self.names_read_only(command) {
-            let other = shell(command, &|_| true);
-            return match other {
-                Guard::Pass => Guard::Ask("Lệnh đụng tới thư mục chỉ đọc".into()),
-                other => other,
-            };
-        }
+        // PowerShell takes curly quotes as quotes, and the rules below do not read them.
+        let curly = command
+            .chars()
+            .any(|c| ('\u{2018}'..='\u{201f}').contains(&c));
         let inside = |word: &str| {
             let word = native(word);
             // A wildcard or a variable may stand for anything under the part before it.
@@ -339,17 +337,61 @@ impl Grants {
                 && (self.real_of(&word)).is_some_and(|p| self.access(&p) == Some(true))
                 && (self.real_of(fixed)).is_some_and(|p| !self.holds_read_only(&p))
         };
+        // The words below may drop a path, so the rules on the text read the whole command.
+        if let Some(other) = text_rules(command) {
+            return other;
+        }
+        let masked = mask(command, bash, &inside);
+        if self.names_read_only(&masked) {
+            return match shell(&masked, &|_| true) {
+                Guard::Pass => Guard::Ask("Lệnh đụng tới thư mục chỉ đọc".into()),
+                other => other,
+            };
+        }
         // The rules split at spaces: `"…/tool old/a"` would pass as inside `…/tool`.
         let spaced_outside = ['"', '\''].iter().any(|q| {
-            (command.split(*q).skip(1).step_by(2))
-                .any(|s| s.contains(' ') && is_absolute(s) && !inside(s))
+            (masked.split(*q).skip(1).step_by(2))
+                .any(|s| s.contains(' ') && (is_absolute(s) || climbs(s)) && !inside(s))
         });
-        match shell(command, &inside) {
-            Guard::Pass if spaced_outside => {
+        match shell(&masked, &inside) {
+            Guard::Pass if spaced_outside || curly => {
                 Guard::Ask("Lệnh đụng tới đường dẫn ngoài các thư mục đã chọn".into())
             }
             other => other,
         }
+    }
+}
+
+/// `command` with each path `inside` has judged whole replaced by a short name, so that the
+/// word by word rules do not judge its pieces. Unchanged when the split is not certain.
+fn mask(command: &str, bash: bool, inside: &dyn Fn(&str) -> bool) -> String {
+    let Some(split) = words::split(command, bash, None) else {
+        return command.to_owned();
+    };
+    let spans: Vec<_> = (split.segments.iter().flatten())
+        .filter(|w| w.quoted && one_path(&w.text) && inside(&w.text))
+        .map(|w| (w.span.clone(), short(w)))
+        .collect();
+    words::replace(&command.replace("\r\n", "\n"), &spans)
+}
+
+/// A quoted word that is one path with spaces: nothing in it that a second reading could take
+/// for another path or command.
+fn one_path(text: &str) -> bool {
+    text.contains(' ')
+        && (is_absolute(text) || climbs(text))
+        && !text.contains([';', '|', '&', '<', '>'])
+        && ![" /", " \\"].iter().any(|s| text.contains(s))
+        && text.rfind(':').is_none_or(|at| at == 1)
+}
+
+/// A relative word that keeps the file name, which the other rules may care about.
+fn short(word: &Word) -> String {
+    let name = word.text.rsplit(['/', '\\']).next().unwrap_or_default();
+    if name.contains(char::is_whitespace) || matches!(name, "" | "." | "..") {
+        "x".to_owned()
+    } else {
+        format!("x/{name}")
     }
 }
 

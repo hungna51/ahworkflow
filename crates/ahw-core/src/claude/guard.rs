@@ -8,6 +8,7 @@ use serde_json::Value;
 
 mod folders;
 mod order;
+mod words;
 pub use folders::{Folder, folder_refusal};
 pub use order::{check_order, check_order_with};
 
@@ -229,9 +230,9 @@ fn name_of(word: &str) -> String {
     w.strip_suffix(".exe").unwrap_or(w).to_owned()
 }
 
-/// The rules of a shell command; `inside` says whether it may name a path without asking.
-fn shell(command: &str, inside: &dyn Fn(&str) -> bool) -> Guard {
-    let ask = |why: &str| Guard::Ask(why.to_owned());
+/// The rules of a shell command read on its whole text.
+fn text_rules(command: &str) -> Option<Guard> {
+    let ask = |why: &str| Some(Guard::Ask(why.to_owned()));
     if command.to_lowercase().contains("workflow.json") {
         return ask("Lệnh đụng tới tệp workflow.json");
     }
@@ -241,6 +242,15 @@ fn shell(command: &str, inside: &dyn Fn(&str) -> bool) -> Guard {
     // Before the other rules: a send cannot be undone, so it is what the user must read.
     if writes_teams(command) {
         return ask("Lệnh gửi hoặc sửa trên Teams");
+    }
+    None
+}
+
+/// The rules of a shell command; `inside` says whether it may name a path without asking.
+fn shell(command: &str, inside: &dyn Fn(&str) -> bool) -> Guard {
+    let ask = |why: &str| Guard::Ask(why.to_owned());
+    if let Some(answer) = text_rules(command) {
+        return answer;
     }
     for segment in command.split([';', '|', '&', '\n', '(', ')', '{', '}', '`']) {
         let words: Vec<&str> = segment
