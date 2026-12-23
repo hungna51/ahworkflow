@@ -11,13 +11,28 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::Redactor;
-use crate::ai::provider::{Message, ToolCall};
+use crate::ai::provider::{ImagePart, Message, ToolCall};
+use crate::files::base64;
+use crate::order_chat::unbase64;
+
+/// Picture types a chat keeps: (MIME type, file extension).
+const IMAGE_TYPES: &[(&str, &str)] = &[
+    ("image/png", "png"),
+    ("image/jpeg", "jpg"),
+    ("image/gif", "gif"),
+    ("image/webp", "webp"),
+    ("image/bmp", "bmp"),
+];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SessionEvent {
     User {
         text: String,
+    },
+    /// The pictures of the `User` line that follows: file names in the chat's `files/`.
+    Images {
+        files: Vec<String>,
     },
     /// The screen context of one turn; replayed for display, never sent again.
     Context {
@@ -91,6 +106,8 @@ pub enum SessionError {
     },
     #[error("no chat `{0}`")]
     NotFound(String),
+    #[error("ảnh đính kèm không đọc được ({0})")]
+    BadImage(String),
 }
 
 fn now_ms() -> u64 {
@@ -177,16 +194,51 @@ impl SessionLog {
             .collect()
     }
 
+    fn files_dir(&self) -> PathBuf {
+        self.dir.join("files")
+    }
+
+    /// Writes the pictures under `files/` and returns their names for an `Images` line.
+    pub fn save_images(&self, images: &[ImagePart]) -> Result<Vec<String>, SessionError> {
+        let dir = self.files_dir();
+        let io = |path: &Path, source| SessionError::Io {
+            path: path.to_owned(),
+            source,
+        };
+        fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
+        let ms = now_ms();
+        let mut n = 0;
+        images
+            .iter()
+            .map(|image| {
+                let ext = IMAGE_TYPES.iter().find(|(m, _)| *m == image.media_type);
+                let (Some((_, ext)), Some(bytes)) = (ext, unbase64(&image.data)) else {
+                    return Err(SessionError::BadImage(image.media_type.clone()));
+                };
+                let (name, path) = loop {
+                    let name = format!("{ms:013}-{n:03}.{ext}");
+                    let path = dir.join(&name);
+                    n += 1;
+                    if !path.exists() {
+                        break (name, path);
+                    }
+                };
+                fs::write(&path, bytes).map_err(|e| io(&path, e))?;
+                Ok(name)
+            })
+            .collect()
+    }
+
     /// The newest summary and the messages after it, derived from the file.
     pub fn compacted(&self) -> Result<(Option<String>, Vec<Message>), SessionError> {
         let events: Vec<SessionEvent> = self.events()?.into_iter().map(|l| l.event).collect();
-        Ok(replay_compacted(&events))
+        Ok(compacted_with(&events, Some(&self.files_dir())))
     }
 
     /// The history to send the model, derived from the file.
     pub fn history(&self) -> Result<Vec<Message>, SessionError> {
         let events: Vec<SessionEvent> = self.events()?.into_iter().map(|l| l.event).collect();
-        Ok(replay(&events))
+        Ok(replay_with(&events, Some(&self.files_dir())))
     }
 }
 
@@ -200,12 +252,46 @@ fn mask(value: &mut Value, r: &Redactor) {
 }
 
 /// The messages a chat's events stand for. `Context`, `Confirm`, `Error` and `Cancelled`
-/// are for display and are not sent again.
+/// are for display and are not sent again. Pictures are left out: only a [`SessionLog`] knows
+/// where their files are.
 pub fn replay(events: &[SessionEvent]) -> Vec<Message> {
+    replay_with(events, None)
+}
+
+/// The picture in `dir` called `name`; `None` when it is not a plain picture file there.
+fn load_image(dir: &Path, name: &str) -> Option<ImagePart> {
+    let (stem, ext) = name.split_once('.')?;
+    let plain = !stem.is_empty() && stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    let (media_type, _) = IMAGE_TYPES.iter().find(|(_, e)| *e == ext)?;
+    let bytes = plain.then(|| fs::read(dir.join(name)).ok()).flatten()?;
+    Some(ImagePart {
+        media_type: (*media_type).to_owned(),
+        data: base64(&bytes),
+    })
+}
+
+fn replay_with(events: &[SessionEvent], files: Option<&Path>) -> Vec<Message> {
     let mut out: Vec<Message> = Vec::new();
+    // The pictures waiting for their `User` line.
+    let mut pictures: &[String] = &[];
     for e in events {
         match e {
-            SessionEvent::User { text } => out.push(Message::User(text.clone())),
+            SessionEvent::Images { files } => pictures = files,
+            SessionEvent::Error { .. } | SessionEvent::Cancelled => pictures = &[],
+            SessionEvent::User { text } => {
+                let names = std::mem::take(&mut pictures);
+                let images: Vec<_> = files.map_or_else(Vec::new, |dir| {
+                    names.iter().filter_map(|n| load_image(dir, n)).collect()
+                });
+                out.push(if images.is_empty() {
+                    Message::User(text.clone())
+                } else {
+                    Message::UserParts {
+                        text: text.clone(),
+                        images,
+                    }
+                });
+            }
             SessionEvent::Assistant { text, .. } => out.push(Message::Assistant {
                 text: text.clone(),
                 tool_calls: Vec::new(),
@@ -237,13 +323,20 @@ pub fn replay(events: &[SessionEvent]) -> Vec<Message> {
 /// The newest summary, and the messages of the events after the last one it covers. Without
 /// a summary this is [`replay`] of every event.
 pub fn replay_compacted(events: &[SessionEvent]) -> (Option<String>, Vec<Message>) {
+    compacted_with(events, None)
+}
+
+fn compacted_with(events: &[SessionEvent], files: Option<&Path>) -> (Option<String>, Vec<Message>) {
     let last = events.iter().enumerate().rev().find_map(|(i, e)| match e {
         SessionEvent::Summary { upto, text, .. } => Some((i, *upto, text.clone())),
         _ => None,
     });
     match last {
-        Some((_, upto, text)) => (Some(text), replay(events.get(upto + 1..).unwrap_or(&[]))),
-        None => (None, replay(events)),
+        Some((_, upto, text)) => (
+            Some(text),
+            replay_with(events.get(upto + 1..).unwrap_or(&[]), files),
+        ),
+        None => (None, replay_with(events, files)),
     }
 }
 

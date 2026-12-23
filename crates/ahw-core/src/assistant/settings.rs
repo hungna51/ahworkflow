@@ -18,6 +18,9 @@ pub const ALWAYS_ASK: &[&str] = &[
     "delete_key",
 ];
 
+/// The narrowest the assistant panel may be made, in pixels.
+pub const PANEL_MIN_WIDTH: u32 = 320;
+
 /// How much a tool may do without asking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,10 +53,9 @@ pub struct AssistantSettings {
     /// `vi`, or `user` to answer in the language the user writes.
     pub language: String,
     pub bubble: bool,
-    /// Where the user dragged the bubble to (pixels from the window's top left); `None`: the
-    /// default corner.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bubble_pos: Option<(i32, i32)>,
+    /// Whether the assistant panel on the right is shown, and how wide.
+    pub panel_open: bool,
+    pub panel_width: u32,
     pub max_steps: u32,
     pub skills: Vec<String>,
     /// Levels the user changed, by tool name.
@@ -66,7 +68,8 @@ impl Default for AssistantSettings {
             model: None,
             language: "vi".into(),
             bubble: true,
-            bubble_pos: None,
+            panel_open: true,
+            panel_width: 420,
             max_steps: 15,
             skills: Vec::new(),
             levels: BTreeMap::new(),

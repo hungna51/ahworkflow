@@ -28,14 +28,19 @@ pub struct Card {
 /// The user's answer. `secret` is what they typed in the password box.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
-    Allow { secret: Option<String> },
+    Allow {
+        secret: Option<String>,
+    },
     Deny,
+    /// The answers of a question card, one list per question.
+    Answer(Vec<Vec<String>>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Allowed { secret: Option<String> },
     Denied,
+    Answered(Vec<Vec<String>>),
     TimedOut,
     Cancelled,
 }
@@ -99,6 +104,7 @@ impl Confirmer {
                 break match state.answers.remove(at).1 {
                     Decision::Allow { secret } => Outcome::Allowed { secret },
                     Decision::Deny => Outcome::Denied,
+                    Decision::Answer(answers) => Outcome::Answered(answers),
                 };
             }
             if cancel.load(Ordering::SeqCst) {

@@ -21,6 +21,7 @@ use super::hub::{ChatFlow, FlowAccess, FlowHub};
 use super::merge::{Blocked, BlockedBy, Merged, Winner, Writer};
 use super::prompt::ScreenContext;
 use super::session::{SessionError, SessionEvent as E, SessionLog, Sessions};
+use crate::ai::provider::ImagePart;
 use crate::change::Change;
 use crate::command::Command;
 use crate::model::Workflow;
@@ -415,6 +416,17 @@ impl ChatPool {
         text: &str,
         screen: Option<ScreenContext>,
     ) -> Result<(), PoolError> {
+        self.start_turn_with(id, text, screen, Vec::new())
+    }
+
+    /// [`Self::start_turn`] with pictures attached to the message.
+    pub fn start_turn_with(
+        &self,
+        id: &str,
+        text: &str,
+        screen: Option<ScreenContext>,
+        images: Vec<ImagePart>,
+    ) -> Result<(), PoolError> {
         let mut chats = lock(&self.chats);
         let running = chats.values().filter(|c| c.active()).count();
         let chat = self.entry(&mut chats, id)?;
@@ -436,7 +448,7 @@ impl ChatPool {
         })
         .map_err(PoolError::Setup)?;
         let notes = lock(&self.shared.next_turn).remove(id).unwrap_or_default();
-        let agent = agent.with_notes(notes);
+        let agent = agent.with_notes(notes).with_images(images);
         let (cancel, done) = (
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),

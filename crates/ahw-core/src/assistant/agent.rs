@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::ask::{self, ASK_USER};
 use super::compact::{self, Compactor};
 use super::confirm::{Card, Confirmer, Outcome};
 use super::hub::FlowAccess;
@@ -21,7 +22,7 @@ use super::tools::Tools;
 use super::{AssistantSettings, Level, Redactor};
 use crate::ai::limits::Limits;
 use crate::ai::models::ModelDef;
-use crate::ai::provider::{Message, Provider, Request, Response, ToolCall};
+use crate::ai::provider::{ImagePart, Message, Provider, Request, Response, ToolCall};
 use crate::context::Context;
 
 /// Largest share of the model's window the input may fill before the next call (G4 B10).
@@ -86,6 +87,10 @@ pub struct Agent {
     flow: Option<Arc<dyn FlowAccess>>,
     /// Lines for the model's screen-context message of the next turn (what other chats did).
     notes: Vec<String>,
+    /// Pictures sent with the next turn's message.
+    images: Vec<ImagePart>,
+    /// The `ask_user` tool is offered.
+    questions: bool,
     /// A card was refused in the turn that runs now.
     refused: AtomicBool,
 }
@@ -113,6 +118,8 @@ impl Agent {
             compact_timeout: CALL_TIMEOUT,
             flow: None,
             notes: Vec::new(),
+            images: Vec::new(),
+            questions: false,
             refused: AtomicBool::new(false),
         }
     }
@@ -126,6 +133,18 @@ impl Agent {
     /// Lines added to the screen-context message of this agent's turn; not kept in the log.
     pub fn with_notes(mut self, notes: Vec<String>) -> Self {
         self.notes = notes;
+        self
+    }
+
+    /// Offers the model the `ask_user` question card; its answers come from the confirmer.
+    pub fn with_questions(mut self) -> Self {
+        self.questions = true;
+        self
+    }
+
+    /// Pictures attached to the message of this agent's turn.
+    pub fn with_images(mut self, images: Vec<ImagePart>) -> Self {
+        self.images = images;
         self
     }
 
@@ -256,6 +275,10 @@ impl Agent {
         };
         let system = prompt::system_with(&self.data_dir, &self.settings, summary.as_deref())
             .map_err(AgentError::Prompt)?;
+        if !self.images.is_empty() {
+            let files = self.log.save_images(&self.images)?;
+            self.log.append(&E::Images { files })?;
+        }
         self.log.append(&E::User {
             text: self.redactor.redact(text),
         })?;
@@ -280,7 +303,10 @@ impl Agent {
             Some(Message::User(self.redactor.redact(&text)))
         };
 
-        let specs: Vec<_> = self.tools.specs().into_iter().map(|t| t.spec).collect();
+        let mut specs: Vec<_> = self.tools.specs().into_iter().map(|t| t.spec).collect();
+        if self.questions {
+            specs.push(ask::spec());
+        }
         let mut last_in = self.last_input_tokens()?;
         let (mut tokens_out, mut cost) = (0u64, 0.0f64);
         for step in 1..=self.settings.max_steps {
@@ -354,7 +380,12 @@ impl Agent {
             input: self.redactor.redact_value(&call.input),
             ..call.clone()
         };
-        let level = self.tools.level(&call.name, &call.input);
+        let question = self.questions && call.name == ASK_USER;
+        let level = if question {
+            Ok(Level::Read)
+        } else {
+            self.tools.level(&call.name, &call.input)
+        };
         self.log.append(&E::ToolCall {
             id: call.id.clone(),
             tool: call.name.clone(),
@@ -363,6 +394,7 @@ impl Agent {
         })?;
         let result = match level {
             Err(e) => Err(e),
+            Ok(_) if question => self.ask_user(call, cancel)?,
             Ok(Level::Ask) => self.asked(call, cancel)?,
             Ok(_) => self
                 .checked(call)
@@ -416,7 +448,8 @@ impl Agent {
         };
         let state = match &outcome {
             Outcome::Allowed { .. } => "approved",
-            Outcome::Denied => "denied",
+            // Answers are not a yes: a card of a tool takes only Allow.
+            Outcome::Denied | Outcome::Answered(_) => "denied",
             Outcome::TimedOut => "timeout",
             Outcome::Cancelled => return Err(AgentError::Cancelled),
         };
@@ -426,7 +459,7 @@ impl Agent {
             summary: None,
             state: state.into(),
         })?;
-        if matches!(outcome, Outcome::Denied | Outcome::TimedOut) {
+        if !matches!(outcome, Outcome::Allowed { .. }) {
             self.refused.store(true, Ordering::SeqCst);
         }
         Ok(match outcome {
@@ -443,6 +476,39 @@ impl Agent {
                 call.name
             )),
         })
+    }
+
+    /// Shows a question card and waits for the answers. A card closed, left to time out or
+    /// not answered in full counts as refused.
+    fn ask_user(
+        &self,
+        call: &ToolCall,
+        cancel: &AtomicBool,
+    ) -> Result<Result<Value, String>, AgentError> {
+        let questions = match ask::parse(&call.input) {
+            Ok(q) => q,
+            Err(e) => return Ok(Err(e)),
+        };
+        let Some(confirmer) = &self.confirmer else {
+            return Ok(Err("không hỏi được người dùng lúc này".into()));
+        };
+        let card = Card {
+            id: call.id.clone(),
+            tool: call.name.clone(),
+            summary: questions[0].question.clone(),
+            args: call.input.clone(),
+            wants_secret: false,
+        };
+        let why = match confirmer.ask(card, cancel) {
+            Outcome::Cancelled => return Err(AgentError::Cancelled),
+            Outcome::Answered(a) if a.len() == questions.len() => {
+                return Ok(Ok(Value::String(ask::answers_text(&questions, &a))));
+            }
+            Outcome::TimedOut => "hết giờ chờ người dùng trả lời",
+            _ => "người dùng không trả lời câu hỏi",
+        };
+        self.refused.store(true, Ordering::SeqCst);
+        Ok(Err(why.into()))
     }
 
     /// The arguments have every required name, of the type the schema says.

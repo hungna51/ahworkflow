@@ -42,9 +42,6 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Pixels the pointer must travel with the button down before a press becomes a drag.
-const DRAG_MIN: f64 = 5.0;
-
 /// The tools that change a workflow, so the box can offer to undo the last of them.
 const EDIT_TOOLS: [&str; 8] = [
     "add_block",
@@ -282,15 +279,6 @@ impl Assistant {
 
     pub fn settings(&self) -> AssistantSettings {
         load_settings(&self.data_dir)
-    }
-
-    pub fn save_bubble_pos(&self, pos: (i32, i32)) {
-        let mut s = self.settings();
-        s.bubble_pos = Some(pos);
-        // shortcut: printed only, like the other settings files, until the bell can show it.
-        if let Err(e) = s.save(&self.data_dir) {
-            eprintln!("assistant/settings.json: {e}");
-        }
     }
 
     /// Every key that exists now, to be masked in what the chat shows and keeps.
@@ -736,7 +724,7 @@ fn row(line: &Line) -> Element {
         E::SystemNote { text } => {
             rsx! { p { class: "text-xs text-[var(--text-muted)]", "data-role": "msg-note", {text.clone()} } }
         }
-        E::Context { .. } => rsx! {},
+        E::Context { .. } | E::Images { .. } => rsx! {},
     }
 }
 
@@ -1292,15 +1280,7 @@ pub fn AssistantLayer(workflow: String, on_open: EventHandler<PathBuf>) -> Eleme
     let mut list_open = use_signal(|| true);
     // The list and the drafts are read from disk: slowly, or at once after a button changed them.
     let mut fresh = use_signal(|| true);
-    // Pointer press on the bubble: where inside it, and whether it moved (then it was a drag).
-    // (where inside the bubble, where on the window, moved far enough to be a drag)
-    let mut press = use_signal(|| None::<(f64, f64, f64, f64, bool)>);
-    let saved_pos = settings.peek().bubble_pos;
-    let mut pos = use_signal(move || saved_pos);
     let mut edits_seen = use_signal(|| 0usize);
-    // When a mouse press toggled the box, so the click that follows it does not toggle again.
-    let mut toggled = use_signal(|| None::<std::time::Instant>);
-
     let poll = assistant.clone();
     use_future(move || {
         let a = poll.clone();
@@ -1311,9 +1291,6 @@ pub fn AssistantLayer(workflow: String, on_open: EventHandler<PathBuf>) -> Eleme
             loop {
                 let s = a.settings();
                 if *settings.peek() != s {
-                    if pos.peek().is_none() {
-                        pos.set(s.bubble_pos);
-                    }
                     settings.set(s);
                 }
                 let id = match current.peek().clone() {
@@ -1452,63 +1429,18 @@ pub fn AssistantLayer(workflow: String, on_open: EventHandler<PathBuf>) -> Eleme
     let stop_one = assistant.clone();
     let decide = assistant.clone();
     let undo_it = assistant.clone();
-    let save = assistant.clone();
     let rename = assistant.clone();
     let merge = assistant.clone();
     let discard = assistant.clone();
     rsx! {
         Bubble {
-            pos: pos(),
+            pos: None,
             open: open(),
             state,
             count: busy_now,
-            on_down: move |e: PointerEvent| {
-                let at = e.element_coordinates();
-                let c = e.client_coordinates();
-                press.set(Some((at.x, at.y, c.x, c.y, false)));
-            },
-            // Released on the bubble without moving: a click.
-            on_up: move |()| {
-                if press.peek().is_some() {
-                    press.set(None);
-                    toggled.set(Some(std::time::Instant::now()));
-                    open.set(!open());
-                }
-            },
-            on_click: move |()| {
-                let recent = toggled.peek().is_some_and(|t| t.elapsed() < Duration::from_millis(500));
-                if !recent {
-                    open.set(!open());
-                }
-            },
-        }
-        if let Some((dx, dy, x0, y0, _)) = press() {
-            // Covers the window while the button is down, so a drag follows the pointer anywhere.
-            div {
-                class: "fixed inset-0 z-50 touch-none",
-                "data-role": "assistant-drag",
-                onpointermove: move |e: PointerEvent| {
-                    let c = e.client_coordinates();
-                    let dragging = press.peek().is_some_and(|p| p.4);
-                    // A click wobbles a pixel or two; only a real move is a drag.
-                    if dragging || (c.x - x0).hypot(c.y - y0) >= DRAG_MIN {
-                        press.set(Some((dx, dy, x0, y0, true)));
-                        pos.set(Some(((c.x - dx).round() as i32, (c.y - dy).round() as i32)));
-                    }
-                },
-                onpointerup: move |_| {
-                    let dragged = press.peek().is_some_and(|p| p.4);
-                    press.set(None);
-                    if dragged {
-                        if let Some(p) = *pos.peek() {
-                            save.save_bubble_pos(p);
-                        }
-                    } else {
-                        toggled.set(Some(std::time::Instant::now()));
-                        open.set(!open());
-                    }
-                },
-            }
+            on_down: |_| {},
+            on_up: |()| {},
+            on_click: move |()| open.set(!open()),
         }
         if open() {
             ChatBox {
@@ -1805,16 +1737,8 @@ mod tests {
     }
 
     #[test]
-    fn as25_the_position_is_saved_and_the_bubble_hides_when_switched_off() {
+    fn as25_the_bubble_hides_when_switched_off() {
         let r = rig(vec![]);
-        assert_eq!(r.assistant.settings().bubble_pos, None);
-        r.assistant.save_bubble_pos((120, 340));
-        assert_eq!(r.assistant.settings().bubble_pos, Some((120, 340)));
-        assert_eq!(
-            r.assistant.settings().model.as_deref(),
-            Some("m1"),
-            "other settings stay"
-        );
         // The layer draws nothing when the bubble is off.
         let mut s = r.assistant.settings();
         s.bubble = false;
