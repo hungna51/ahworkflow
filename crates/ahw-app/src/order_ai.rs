@@ -250,6 +250,8 @@ enum Do {
     Start(Wf),
     Pause,
     Resume,
+    /// Resumes failed block(s) and restarts the engine; starts a new job if no step is paused.
+    Retry(Option<Wf>),
     /// block, job, yes
     Approve(String, String, bool),
 }
@@ -279,6 +281,24 @@ fn act(env: &AiEnv, snap: &Snap, ma_don: &str, what: Do) -> Result<(), String> {
         }
         Do::Pause => host.pause_don(ma_don).map_err(e),
         Do::Resume => host.resume_don(ma_don).map_err(e),
+        Do::Retry(fallback) => {
+            if !snap.job.is_empty() {
+                let _ = host.cancel(&snap.job);
+            }
+            for st in snap.steps.iter().filter(|st| st.state == StepState::Failed) {
+                let _ = host.resume(&st.block);
+            }
+            let Some(w) = fallback else {
+                return Err(t("order.ai.err_none").to_owned());
+            };
+            match host.start() {
+                Ok(()) | Err(HostError::Running) => {}
+                Err(x) => return Err(e(x)),
+            }
+            host.trigger_don(&w.block, Some(ma_don), None, ma_don)
+                .map(drop)
+                .map_err(e)
+        }
         Do::Approve(block, job, yes) => {
             if yes {
                 host.approve(&block, &job).map_err(e)
@@ -495,6 +515,16 @@ pub fn AiTab(ma_don: String, label: String) -> Element {
                 }
                 if let (AiStatus::Done, Some(w)) = (status, cur.as_ref().and_then(|c| c.again.clone())) {
                     button { class: BTN, r#type: "button", disabled: busy(), "data-role": "ai-again", onclick: { let mut run = run.clone(); move |_| run(Do::Start(w.clone())) }, {t("order.ai.again")} }
+                }
+                if status == AiStatus::Failed {
+                    button {
+                        class: BTN_ON, r#type: "button", disabled: busy(), "data-role": "ai-retry",
+                        onclick: {
+                            let (mut run, w) = (run.clone(), cur.as_ref().and_then(|c| c.again.clone()));
+                            move |_| run(Do::Retry(w.clone()))
+                        },
+                        {t("order.ai.again")}
+                    }
                 }
                 if status == AiStatus::Done {
                     p { class: "text-sm text-[var(--ok)]", "data-role": "ai-done", {t("order.ai.done_note")} }
