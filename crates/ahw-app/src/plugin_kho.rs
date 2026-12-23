@@ -990,7 +990,7 @@ pub fn KhoScreen(
                                     }
                                 },
                                 rows => rsx! {
-                                    Rows { tab: at, rows, picked: picked.clone(), on_open: move |id| show.call(Open::Entry(id)), on_toggle: toggle }
+                                    Rows { tab: at, rows, beside: open.read().is_some(), picked: picked.clone(), on_open: move |id| show.call(Open::Entry(id)), on_toggle: toggle }
                                 },
                             }
                         }
@@ -1100,21 +1100,29 @@ fn Rows(
     tab: Tab,
     rows: Option<Vec<Line>>,
     picked: Option<String>,
+    /// A panel stands beside the table: the merged names leave their room to the counts.
+    #[props(default)]
+    beside: bool,
     on_open: EventHandler<String>,
     on_toggle: Callback<String>,
 ) -> Element {
     let cols = tab.cols();
     let busy = rows.is_none().to_string();
+    let hide = |c: &Col| match c.minor {
+        true if beside && c.key == "kho.c_merged" => "hidden",
+        true => MINOR,
+        false => "",
+    };
     let head = |c: &Col| {
         let num = if c.num { "text-right" } else { "text-left" };
-        let hide = if c.minor { MINOR } else { "" };
+        let hide = hide(c);
         format!(
             "sticky top-0 whitespace-nowrap bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--text-muted)] shadow-[inset_0_-1px_0_var(--border-c)] {num} {hide}"
         )
     };
     let cell = |c: &Col| {
         let num = if c.num { "text-right tabular-nums" } else { "" };
-        let hide = if c.minor { MINOR } else { "" };
+        let hide = hide(c);
         format!("border-t border-[var(--border-c)] px-3 py-1.5 align-middle {num} {hide}")
     };
     rsx! {
@@ -3502,5 +3510,23 @@ mod tests {
         assert_eq!(asks(&look, false), None);
         assert_eq!(asks(&look, true), Some(true.into()));
         assert_eq!(asks(&Look::default(), true), None);
+    }
+
+    #[test]
+    fn a_panel_beside_the_table_takes_the_room_of_the_merged_names() {
+        #[component]
+        fn Table(beside: bool) -> Element {
+            let on_toggle = use_callback(|_: String| {});
+            rsx! { Rows { tab: Tab::Companies, rows: None, beside, picked: None, on_open: |_| {}, on_toggle } }
+        }
+        let head = |beside: bool| {
+            let mut dom = VirtualDom::new_with_props(Table, TableProps { beside });
+            dom.rebuild_in_place();
+            let html = dioxus_ssr::render(&dom);
+            let end = html.find(t("kho.c_merged")).unwrap();
+            html[html[..end].rfind("<th").unwrap()..end].to_owned()
+        };
+        assert!(head(false).contains("table-cell"));
+        assert!(head(true).contains("hidden") && !head(true).contains("table-cell"));
     }
 }
