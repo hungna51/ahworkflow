@@ -132,6 +132,31 @@ fn refused(why: &str) -> bool {
     BEFORE.iter().any(|p| why.starts_with(p))
 }
 
+/// The name the AI account writes under in a thread. No network, no write.
+pub fn ai_name(run: &dyn PluginRun) -> Result<String, String> {
+    let ran = run
+        .run(&["tab", "nhan-viec", "tai-khoan"], &json!({}), READ)
+        .map_err(|_| "không chạy được plugin Teams".to_owned())?;
+    let answer: Value = serde_json::from_str(&ran.stdout).unwrap_or_default();
+    (answer["ai"]["ten"].as_str().map(str::trim))
+        .filter(|n| ran.code == Some(0) && !n.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "plugin Teams chưa đặt tài khoản AI".into())
+}
+
+/// The time a message of a thread says, local.
+fn written(m: &Value) -> Option<chrono::NaiveDateTime> {
+    chrono::NaiveDateTime::parse_from_str(m["luc"].as_str()?, "%Y-%m-%dT%H:%M:%S").ok()
+}
+
+fn local(ms: u64) -> Result<chrono::NaiveDateTime, String> {
+    i64::try_from(ms)
+        .ok()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|t| t.with_timezone(&chrono::Local).naive_local())
+        .ok_or_else(|| "giờ không đúng".into())
+}
+
 /// What an order's row says.
 #[derive(Debug, Clone, Default)]
 pub struct OrderInfo {
@@ -253,6 +278,33 @@ impl Teams {
             return Err(format!("chuỗi có hơn {THREAD_MAX} tin, không đọc được hết"));
         }
         Ok(all)
+    }
+
+    /// Whether somebody other than the account `ai` wrote in the thread after the message
+    /// with the words `check`, sent at `sent_ms`. A tag is not needed (spec 65).
+    pub fn replied_since(&self, ai: &str, check: &str, sent_ms: u64) -> Result<bool, String> {
+        let thread = self.thread()?;
+        let same = |m: &Value| {
+            let name = m["nguoi"].as_str().unwrap_or_default().trim();
+            name.to_lowercase() == ai.trim().to_lowercase()
+        };
+        let wanted = plain(check);
+        let from = local(sent_ms.saturating_sub(SKEW_MS))?;
+        // The server's own time of the check, when it is found: the clocks then agree.
+        let found = (thread.iter())
+            .filter(|m| same(m) && !wanted.is_empty())
+            .filter(|m| plain(m["noi_dung"].as_str().unwrap_or_default()).contains(&wanted))
+            .filter_map(written)
+            .filter(|at| *at >= from)
+            .max();
+        let since = match found {
+            Some(at) => at,
+            None => local(sent_ms)?,
+        };
+        Ok(thread.iter().any(|m| {
+            let named = !m["nguoi"].as_str().unwrap_or_default().trim().is_empty();
+            named && !same(m) && written(m).is_some_and(|at| at > since)
+        }))
     }
 
     /// Downloads a file of a message (a read) and copies it into `into`; returns its name

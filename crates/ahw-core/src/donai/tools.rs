@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use super::board::{Board, MAX_FIX_ROUNDS};
+use super::inbox::{Inbox, Notice, NoticeKind};
 use super::order::{OrderRef, chat_of};
 use super::outbox::{Draft, Outbox, Outcome, Status};
 use super::settings::Settings;
@@ -119,6 +120,7 @@ impl Desk {
                 && (!draft.files.is_empty() || checks.iter().all(|r| r.text != draft.text))
                 && !self.board.fix_round(&draft.order)?
             {
+                self.tell_stopped()?;
                 return Err(format!(
                     "Đã tự sửa {MAX_FIX_ROUNDS} vòng ở đơn này: không gửi nữa, dừng lại và báo PO."
                 ));
@@ -126,6 +128,24 @@ impl Desk {
         }
         let outcome = self.submit(&draft, &settings)?;
         self.told(outcome)
+    }
+
+    /// A line at the bell: the PO must hear it even when the model does not say it.
+    fn tell_stopped(&self) -> Result<(), String> {
+        let inbox = Inbox::new(&self.data_dir);
+        let key = self.order.key();
+        let code = (inbox.book().get(&key).map(|k| k.code.clone()))
+            .filter(|c| !c.is_empty())
+            .unwrap_or_else(|| self.order.id.clone());
+        inbox.notify(Notice {
+            id: format!("rounds:{key}"),
+            kind: NoticeKind::Problem,
+            who: format!(
+                "Đơn {code}: đã tự sửa {MAX_FIX_ROUNDS} vòng, AI dừng gửi và chờ bạn xem."
+            ),
+            code,
+            add: None,
+        })
     }
 
     /// The outcome in words for the model.

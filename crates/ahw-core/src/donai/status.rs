@@ -118,6 +118,24 @@ pub fn waiting_reply(data_dir: &Path) -> Result<BTreeSet<String>, String> {
         .collect())
 }
 
+/// The last check sent of each order that waits for the answer: order, words and time.
+pub fn waiting_checks(data_dir: &Path) -> Result<Vec<(OrderRef, String, u64)>, String> {
+    let books = books(data_dir)?;
+    let mut last: BTreeMap<&str, &Record> = BTreeMap::new();
+    for r in &books.records {
+        if r.kind == SendKind::Check
+            && r.status == Status::Sent
+            && books.waits_for_reply(&r.order)
+            && last.get(r.order.as_str()).is_none_or(|o| o.at_ms < r.at_ms)
+        {
+            last.insert(&r.order, r);
+        }
+    }
+    Ok((last.into_iter())
+        .filter_map(|(key, r)| Some((OrderRef::from_key(key)?, r.text.clone(), r.at_ms)))
+        .collect())
+}
+
 pub fn rows(data_dir: &Path, now_ms: u64) -> Result<Vec<OrderRow>, String> {
     let books = books(data_dir)?;
     let pending = Inbox::new(data_dir).pending();

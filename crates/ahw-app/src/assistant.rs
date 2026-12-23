@@ -50,8 +50,12 @@ mod queue;
 mod timeline;
 mod words;
 
+#[cfg(test)]
+pub(crate) use tests::{Rig, rig};
+
+pub use claude::Mark;
 pub use claude::placeholder as claude_placeholder;
-pub use claude::{Hub as ClaudeHub, Look as ClaudeLook, Open as ClaudeOpen, look as find_claude};
+pub use claude::{Look as ClaudeLook, Open as ClaudeOpen, look as find_claude};
 pub use claude::{MODELS as CLAUDE_MODELS, PREFIX as CLAUDE_PREFIX, Status as ClaudeStatus};
 
 /// The name under which the chat of an order is kept warm, beside the chats of the panel.
@@ -83,7 +87,7 @@ pub fn claude_model_name(model: &str) -> Option<String> {
         .map(claude::alias_name)
 }
 pub use ahw_core::assistant::pool::MAX_RUNNING;
-pub use claude_ui::{Act, Extra};
+pub use claude_ui::{Act, Extra, Pop, cold_line, heat_button, heat_icon, heat_popup};
 pub use composer::{Composer, Menu};
 pub use panel::{AssistantPanel, use_assistant};
 pub use question::{AskCard, AskDraft};
@@ -1494,14 +1498,14 @@ mod tests {
         }
     }
 
-    pub(super) struct Rig {
-        pub(super) dir: tempfile::TempDir,
-        pub(super) assistant: Arc<Assistant>,
+    pub(crate) struct Rig {
+        pub(crate) dir: tempfile::TempDir,
+        pub(crate) assistant: Arc<Assistant>,
         opened: Receiver<PathBuf>,
         _keep: Vec<ahw_core::context::Registration>,
     }
 
-    pub(super) fn rig(script: Vec<Response>) -> Rig {
+    pub(crate) fn rig(script: Vec<Response>) -> Rig {
         let script = Arc::new(Script(Mutex::new(script.into())));
         rig_with(Arc::new(move |_| Ok(script.clone() as Arc<dyn Provider>)))
     }
