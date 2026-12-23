@@ -23,6 +23,8 @@ pub(super) struct Split {
 
 /// Besides the launchers, programs that run one of their words as a command.
 const EVALUATORS: &[&str] = &["eval", "trap", "watch", "su", "source"];
+/// Shells: they read their words again wherever they stand (`X=1 bash -c …`, `winpty cmd …`).
+const SHELLS: &[&str] = &["cmd", "powershell", "pwsh", "bash", "sh", "wsl"];
 /// Options that hand an interpreter its code as text.
 const CODE_OPTIONS: &[&str] = &["-c", "-e", "--eval", "-p", "--print"];
 
@@ -149,6 +151,9 @@ pub(super) fn split(command: &str, bash: bool, home: Option<&str>) -> Option<Spl
         };
         let program = name_of(&first.text);
         LAUNCHERS.contains(&program.as_str())
+            || segment
+                .iter()
+                .any(|w| SHELLS.contains(&name_of(&w.text).as_str()))
             || EVALUATORS.contains(&program.as_str())
             || is_runner(&program)
                 && segment[1..]

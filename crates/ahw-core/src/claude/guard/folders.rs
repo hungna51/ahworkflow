@@ -301,17 +301,20 @@ impl Grants {
             && self.real_of(&script).and_then(|p| self.access(&p)) == Some(false)
             && args.iter().all(|arg| {
                 let text = arg.text.as_str();
-                let path = text.rsplit('=').next().unwrap_or_default();
+                let option = text.starts_with('-');
                 // `-oC:/x`: a path glued to its option cannot be told apart.
-                if text.starts_with('-') && !text.contains('=') {
+                if option && !text.contains('=') {
                     return !text.contains(['/', '\\']);
                 }
-                // `.*` also matches `..`.
-                let named = is_absolute(path)
-                    || climbs(path)
-                    || path.contains(['/', '\\'])
-                    || hidden_glob(path);
-                !named || inside(path)
+                // A path may hold `=` itself, so what follows each one is judged, and a
+                // word that is no option also as a whole.
+                let after = text.match_indices('=').map(|(at, _)| &text[at + 1..]);
+                (!option).then_some(text).into_iter().chain(after).all(|p| {
+                    // `.*` also matches `..`.
+                    let named =
+                        is_absolute(p) || climbs(p) || p.contains(['/', '\\']) || hidden_glob(p);
+                    !named || inside(p)
+                })
             })
     }
 
