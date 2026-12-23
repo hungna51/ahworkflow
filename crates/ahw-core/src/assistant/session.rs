@@ -84,6 +84,31 @@ pub enum SessionEvent {
     SystemNote {
         text: String,
     },
+    /// The Claude Code session behind the chat, written once a turn (G19).
+    ClaudeSession {
+        session: String,
+        /// The folder it was made in; it is resumed from there.
+        cwd: String,
+        /// The model picked, empty for Claude Code's own default.
+        model: String,
+        /// The last call to the model.
+        at_ms: u64,
+        /// How long its cache lives; 0 when unknown.
+        ttl_min: u64,
+        /// What Claude Code says the whole session has cost.
+        total_cost: f64,
+    },
+    /// What an edit of Claude Code changes, under the call `id`; lines start with `-`, `+`
+    /// or a space.
+    Diff {
+        id: String,
+        path: String,
+        lines: Vec<String>,
+    },
+    /// The chat went over to another engine (`ahw` or `claude`).
+    Engine {
+        engine: String,
+    },
 }
 
 /// One line of the file.

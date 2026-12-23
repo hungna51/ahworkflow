@@ -217,7 +217,7 @@ impl Default for Settings {
             auto_check_updates: true,
             last_notified_version: None,
             last_run_version: None,
-            keepwarm_max: 3,
+            keepwarm_max: 5,
             file_open_rules: Vec::new(),
             open_companies: Vec::new(),
         }

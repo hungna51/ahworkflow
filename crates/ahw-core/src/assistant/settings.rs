@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::claude::Mode;
 use crate::store::write_atomic;
 
 /// Tools that always ask first; their level cannot be lowered (plan.md H4). Tools of a
@@ -60,6 +61,13 @@ pub struct AssistantSettings {
     pub skills: Vec<String>,
     /// Levels the user changed, by tool name.
     pub levels: BTreeMap<String, Level>,
+    /// Claude Code's permission mode, effort and the folders added by hand (G19).
+    pub claude_mode: Mode,
+    pub claude_effort: Option<String>,
+    pub claude_dirs: Vec<String>,
+    /// How long after its last turn a chat may be kept warm, and how many at once.
+    pub warm_hours: u32,
+    pub warm_max: u32,
 }
 
 impl Default for AssistantSettings {
@@ -73,6 +81,11 @@ impl Default for AssistantSettings {
             max_steps: 15,
             skills: Vec::new(),
             levels: BTreeMap::new(),
+            claude_mode: Mode::Auto,
+            claude_effort: None,
+            claude_dirs: Vec::new(),
+            warm_hours: 8,
+            warm_max: 5,
         }
     }
 }

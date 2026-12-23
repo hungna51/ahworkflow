@@ -23,7 +23,10 @@ use super::{AssistantSettings, Level, Redactor};
 use crate::ai::limits::Limits;
 use crate::ai::models::ModelDef;
 use crate::ai::provider::{ImagePart, Message, Provider, Request, Response, ToolCall};
+use crate::claude::{Engine, Mode};
 use crate::context::Context;
+
+mod claude_turn;
 
 /// Largest share of the model's window the input may fill before the next call (G4 B10).
 const WINDOW_PERCENT: u64 = 95;
@@ -93,6 +96,8 @@ pub struct Agent {
     questions: bool,
     /// A card was refused in the turn that runs now.
     refused: AtomicBool,
+    /// Turns run on Claude Code instead of the model.
+    claude: Option<Engine>,
 }
 
 impl Agent {
@@ -121,6 +126,7 @@ impl Agent {
             images: Vec::new(),
             questions: false,
             refused: AtomicBool::new(false),
+            claude: None,
         }
     }
 
@@ -145,6 +151,12 @@ impl Agent {
     /// Pictures attached to the message of this agent's turn.
     pub fn with_images(mut self, images: Vec<ImagePart>) -> Self {
         self.images = images;
+        self
+    }
+
+    /// Runs the turns on Claude Code (G19); the model and provider are then not called.
+    pub fn with_claude(mut self, engine: Engine) -> Self {
+        self.claude = Some(engine);
         self
     }
 
@@ -259,6 +271,9 @@ impl Agent {
         screen: Option<&ScreenContext>,
         cancel: &AtomicBool,
     ) -> Result<TurnOutcome, AgentError> {
+        if let Some(engine) = &self.claude {
+            return self.claude_turn(engine, text, screen, cancel);
+        }
         // A long chat is summarised first; if that cannot be done it goes on in full.
         Compactor {
             log: &self.log,
@@ -372,8 +387,9 @@ impl Agent {
         (r.tokens_in as f64 * self.def.price_in + r.tokens_out as f64 * self.def.price_out) / 1e6
     }
 
-    /// Logs the call, runs it, logs the result. A failing tool is an answer for the model.
-    fn run_tool(&self, call: &ToolCall, cancel: &AtomicBool) -> Result<(), AgentError> {
+    /// Logs the call, runs it, logs the result. A failing tool is an answer for the model:
+    /// whether it worked and what was logged come back.
+    fn run_tool(&self, call: &ToolCall, cancel: &AtomicBool) -> Result<(bool, String), AgentError> {
         // The model never saw a key, so a key in its arguments is not one it may use: it is
         // masked before the log, the card, a draft or a workflow file can take it.
         let call = &ToolCall {
@@ -392,8 +408,12 @@ impl Agent {
             args: call.input.clone(),
             level: format!("{:?}", level.as_ref().unwrap_or(&Level::Ask)).to_lowercase(),
         })?;
+        let planning = self.claude.as_ref().is_some_and(|c| c.mode == Mode::Plan);
         let result = match level {
             Err(e) => Err(e),
+            Ok(l) if planning && l != Level::Read => {
+                Err("đang ở chế độ Lập kế hoạch: chỉ dùng được công cụ đọc".into())
+            }
             Ok(_) if question => self.ask_user(call, cancel)?,
             Ok(Level::Ask) => self.asked(call, cancel)?,
             Ok(_) => self
@@ -405,12 +425,13 @@ impl Agent {
             Ok(v) => (true, v.to_string()),
             Err(e) => (false, e),
         };
+        let summary = self.redactor.redact(&summary);
         self.log.append(&E::ToolResult {
             id: call.id.clone(),
             ok,
-            summary: self.redactor.redact(&summary),
+            summary: summary.clone(),
         })?;
-        Ok(())
+        Ok((ok, summary))
     }
 
     /// A tool that asks first: shows the card, waits, and runs the tool with the very
