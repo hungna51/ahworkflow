@@ -16,12 +16,12 @@ const URL: &str = "data:image/png;base64,AAAA";
 
 fn with_pictures() -> Value {
     json!({"questions": [{"title": "Lỗ", "question": "Lỗ nào sai?",
-        "image": {"file": "1-ask-0.png", "alt": "Tấm có hai lỗ", "source": "tam.pdf, trang 2"},
-        "options": [
-            {"label": "Lỗ trái", "image": {"file": "1-ask-1.svg", "alt": "Khoanh lỗ trái",
-                "source": "Hình minh hoạ"}},
-            {"label": "Lỗ phải", "image": {"error": "không thấy tệp", "alt": "Khoanh lỗ phải"}}
-        ]}]})
+    "image": {"file": "1-ask-0.png", "alt": "Tấm có hai lỗ", "source": "tam.pdf, trang 2"},
+    "options": [
+        {"label": "Lỗ trái", "image": {"file": "1-ask-1.svg", "alt": "Khoanh lỗ trái",
+            "source": "Hình minh hoạ"}},
+        {"label": "Lỗ phải", "image": {"error": "không thấy tệp", "alt": "Khoanh lỗ phải"}}
+    ]}]})
 }
 
 fn pictures() -> BTreeMap<String, Arc<str>> {
@@ -64,7 +64,10 @@ fn g19_65_the_card_shows_the_pictures_and_a_picture_is_not_part_of_the_choice() 
         let inside = &label[..label.find("</label>").unwrap()];
         assert!(!inside.contains("<img"), "{inside}");
     }
-    assert!(!h.contains("<svg id"), "an svg is only shown through img: {h}");
+    assert!(
+        !h.contains("<svg id"),
+        "an svg is only shown through img: {h}"
+    );
     assert_eq!(h.matches("data-role=\"picture-open\"").count(), 2, "{h}");
     assert!(crate::a11y::unnamed_controls(&h).is_empty(), "{h}");
 }
@@ -96,7 +99,11 @@ fn g19_66_the_timeline_shows_the_pictures_of_a_question_again() {
         rsx! { Transcript { lines, pictures: pictures() } }
     }
     let h = render(app);
-    for part in ["alt=\"Tấm có hai lỗ\"", "alt=\"Khoanh lỗ trái\"", "tam.pdf, trang 2"] {
+    for part in [
+        "alt=\"Tấm có hai lỗ\"",
+        "alt=\"Khoanh lỗ trái\"",
+        "tam.pdf, trang 2",
+    ] {
         assert!(h.contains(part), "{part}: {h}");
     }
 }
@@ -111,7 +118,9 @@ fn g19_67_markdown_of_a_reply_is_drawn_and_html_stays_text() {
         rsx! { Markdown { text: REPLY.to_owned() } }
     }
     let h = render(app);
-    for tag in ["<h3", "<strong", "<em", "<ul", "<ol", "<li", "<code", "<pre"] {
+    for tag in [
+        "<h3", "<strong", "<em", "<ul", "<ol", "<li", "<code", "<pre",
+    ] {
         assert!(h.contains(tag), "{tag}: {h}");
     }
     assert!(h.contains("ve_tam_moi.py"), "{h}");

@@ -39,7 +39,9 @@ use crate::strings::t;
 mod claude;
 mod claude_ui;
 mod composer;
+mod markdown;
 mod panel;
+mod picture;
 mod question;
 mod queue;
 mod timeline;
@@ -227,10 +229,11 @@ fn maker(
             .with_flow(parts.flow)
             .with_redactor(redactor)
             .with_confirmer(parts.confirmer);
+        // Claude Code keeps its own question tool; ours is the one with pictures.
+        let agent = agent.with_questions();
         Ok(match engine {
-            // Claude Code has its own question tool.
             Some(engine) => agent.with_claude(engine),
-            None => agent.with_questions(),
+            None => agent,
         })
     })
 }
@@ -366,6 +369,12 @@ impl Assistant {
         let log = self.sessions().open(id);
         let lines = log.and_then(|l| l.events()).unwrap_or_default();
         mask_lines(&r, lines)
+    }
+
+    /// The picture `file` kept with chat `id`, as a `data:` address.
+    pub fn picture(&self, id: &str, file: &str) -> Option<Arc<str>> {
+        let log = self.sessions().open(id).ok()?;
+        log.picture_url(file).map(Arc::from)
     }
 
     /// The chats that run a turn now, each with its state (running, or waiting for the user).
@@ -575,6 +584,10 @@ pub fn mask_lines(r: &Redactor, lines: Vec<Line>) -> Vec<Line> {
                     summary: m(&summary),
                 },
                 E::Error { text } => E::Error { text: m(&text) },
+                E::AskPictures { id, questions } => E::AskPictures {
+                    id,
+                    questions: r.redact_value(&questions),
+                },
                 E::SystemNote { text } => E::SystemNote { text: m(&text) },
                 E::Diff { id, path, lines } => E::Diff {
                     id,
@@ -997,7 +1010,16 @@ pub fn ChatBox(
     #[props(default)]
     extra: Extra,
     #[props(default)] on_claude: EventHandler<Act>,
+    /// The pictures of questions, by "chat/file".
+    #[props(default)]
+    pictures: BTreeMap<String, Arc<str>>,
 ) -> Element {
+    let of_chat = |chat: Option<&str>| -> BTreeMap<String, Arc<str>> {
+        let prefix = format!("{}/", chat.unwrap_or_default());
+        (pictures.iter())
+            .filter_map(|(k, url)| Some((k.strip_prefix(&prefix)?.to_owned(), url.clone())))
+            .collect()
+    };
     let current_name = multi.as_ref().and_then(|m| {
         let id = view.current.as_deref()?;
         m.chats
@@ -1109,7 +1131,7 @@ pub fn ChatBox(
                 {claude_ui::heat_popup(&extra, on_claude)}
             }
             {claude_ui::folder_bar(&extra, on_claude)}
-            Transcript { lines: view.lines.clone(), running: view.running }
+            Transcript { lines: view.lines.clone(), running: view.running, pictures: of_chat(view.current.as_deref()) }
             // Cards and the queue share one strip that takes its content height and only shrinks
             // (and scrolls) when the panel runs out of room, so Gộp and Cho phép stay visible; the
             // error (capped) and the undo line are one line each, so the input stays in the panel.
@@ -1148,6 +1170,7 @@ pub fn ChatBox(
                                 id: "{c.chat}/{c.card.id}",
                                 questions,
                                 start: asks.get(&format!("{}/{}", c.chat, c.card.id)).cloned().unwrap_or_default(),
+                                pictures: of_chat(Some(&c.chat)),
                                 on_change: {
                                     let key = format!("{}/{}", c.chat, c.card.id);
                                     move |d| on_ask.call((key.clone(), d))
@@ -1167,6 +1190,7 @@ pub fn ChatBox(
                                 key: "{card.id}",
                                 id: card.id.clone(),
                                 questions,
+                                pictures: of_chat(view.current.as_deref()),
                                 on_decide: {
                                     let id = card.id.clone();
                                     move |d| on_decide.call((id.clone(), d))

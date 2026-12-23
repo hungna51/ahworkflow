@@ -1,10 +1,14 @@
 //! The question card of `ask_user` (G19): a tab per question, numbered options, "Khác" with a
 //! text box; number keys pick, Esc cancels.
 
-use ahw_core::assistant::ask::Question;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use ahw_core::assistant::ask::{Picture, Question};
 use ahw_core::assistant::confirm::Decision;
 use dioxus::prelude::*;
 
+use super::picture::Shown;
 use crate::strings::t;
 
 /// What the user picked so far.
@@ -151,6 +155,9 @@ pub fn AskCard(
     start: AskDraft,
     #[props(default)] chat_name: Option<String>,
     #[props(default)] on_change: EventHandler<AskDraft>,
+    /// The pictures of the card, by file name.
+    #[props(default)]
+    pictures: BTreeMap<String, Arc<str>>,
     on_decide: EventHandler<Decision>,
 ) -> Element {
     let mut draft = use_signal(move || start);
@@ -179,16 +186,18 @@ pub fn AskCard(
     let other = q.options.len();
     let other_on = d.picks(at).contains(&other);
     let other_text = d.other_text(at).to_owned();
-    let options: Vec<(usize, String, String)> = q
+    let url_of = |p: &Picture| p.file.as_ref().and_then(|f| pictures.get(f).cloned());
+    let options: Vec<(usize, String, String, Option<Picture>)> = q
         .options
         .iter()
-        .map(|o| (o.label.clone(), o.description.clone()))
+        .map(|o| (o.label.clone(), o.description.clone(), o.image.clone()))
         .chain([(
             t("assistant.ask_other").to_owned(),
             t("assistant.ask_other_hint").to_owned(),
+            None,
         )])
         .enumerate()
-        .map(|(i, (l, h))| (i, l, h))
+        .map(|(i, (l, h, p))| (i, l, h, p))
         .collect();
     let group = format!("{id}-{at}");
     let fold = if d.folded {
@@ -256,23 +265,36 @@ pub fn AskCard(
             }
             if !d.folded {
                 p { class: "mb-1.5 mt-2 break-words", "data-role": "ask-question", {q.question.clone()} }
-                for (i, label, hint) in options {
-                    label { key: "{at}-{i}", class: "grid cursor-pointer grid-cols-[16px_18px_1fr] gap-2 rounded-lg px-1.5 py-1.5 hover:bg-[var(--hover-bg)]", "data-role": "ask-option",
-                        span { class: "text-[var(--text-muted)]", {(i + 1).to_string()} }
-                        input {
-                            class: "mt-1 accent-[var(--accent-c)]",
-                            r#type: if q.multi { "checkbox" } else { "radio" },
-                            name: group.clone(),
-                            checked: d.picks(at).contains(&i),
-                            onchange: {
-                                let qs = qs.clone();
-                                move |_| change(&|d| { d.choose(&qs, i); Act::Stay })
-                            },
+                if let Some(picture) = q.image.clone() {
+                    div { key: "{at}-picture", class: "mb-1.5",
+                        Shown { url: url_of(&picture), picture }
+                    }
+                }
+                for (i, label, hint, picture) in options {
+                    // The picture is beside the label, not in it: a click on it picks nothing.
+                    div { key: "{at}-{i}", class: "flex items-start gap-2",
+                        label { class: "grid min-w-0 flex-1 cursor-pointer grid-cols-[16px_18px_1fr] gap-2 rounded-lg px-1.5 py-1.5 hover:bg-[var(--hover-bg)]", "data-role": "ask-option",
+                            span { class: "text-[var(--text-muted)]", {(i + 1).to_string()} }
+                            input {
+                                class: "mt-1 accent-[var(--accent-c)]",
+                                r#type: if q.multi { "checkbox" } else { "radio" },
+                                name: group.clone(),
+                                checked: d.picks(at).contains(&i),
+                                onchange: {
+                                    let qs = qs.clone();
+                                    move |_| change(&|d| { d.choose(&qs, i); Act::Stay })
+                                },
+                            }
+                            span { class: "min-w-0 break-words",
+                                strong { class: "font-semibold", {label} }
+                                br {}
+                                span { class: "text-xs text-[var(--text-muted)]", {hint} }
+                            }
                         }
-                        span { class: "min-w-0 break-words",
-                            strong { class: "font-semibold", {label} }
-                            br {}
-                            span { class: "text-xs text-[var(--text-muted)]", {hint} }
+                        if let Some(picture) = picture {
+                            div { class: "max-w-[40%] shrink-0 py-1.5",
+                                Shown { url: url_of(&picture), picture, small: true }
+                            }
                         }
                     }
                 }

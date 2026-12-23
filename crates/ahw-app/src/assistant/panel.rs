@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use ahw_core::assistant::AssistantSettings;
@@ -48,6 +49,8 @@ pub struct AssistantState {
     models: Signal<Vec<(String, String)>>,
     /// Half-filled question cards, by "chat/card".
     asks: Signal<BTreeMap<String, AskDraft>>,
+    /// The pictures of questions on screen, by "chat/file".
+    pictures: Signal<BTreeMap<String, Arc<str>>>,
     /// Engines, Claude Code's controls, hot or cold.
     extra: Signal<Extra>,
     /// The folder name of the tab on screen.
@@ -120,6 +123,35 @@ pub fn waiting_of(cards: &[ChatCard]) -> Vec<AssistantWaiting> {
     out
 }
 
+/// The pictures the chat on screen and the waiting cards show: (chat, file) by "chat/file".
+fn wanted_pictures(
+    chat: &str,
+    lines: &[Line],
+    cards: &[ChatCard],
+) -> BTreeMap<String, (String, String)> {
+    let shown = lines.iter().filter_map(|l| match &l.event {
+        E::AskPictures { questions, .. } => {
+            Some((chat, serde_json::json!({ "questions": questions })))
+        }
+        _ => None,
+    });
+    let asking = (cards.iter())
+        .filter(|c| c.card.tool == ASK_USER)
+        .map(|c| (c.chat.as_str(), c.card.args.clone()));
+    let mut out = BTreeMap::new();
+    for (chat, args) in shown.chain(asking) {
+        let Ok(mut questions) = ask::parse(&args) else {
+            continue;
+        };
+        for (_, picture) in ask::pictures_mut(&mut questions) {
+            if let Some(file) = &picture.file {
+                out.insert(format!("{chat}/{file}"), (chat.to_owned(), file.clone()));
+            }
+        }
+    }
+    out
+}
+
 /// Makes the state and runs the polling loop; `on_open` opens a tab when a tool asks for it.
 pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
     let ctx = try_use_context::<AssistantCtx>();
@@ -148,6 +180,7 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
         model_open: use_signal(|| false),
         models: use_signal(Vec::new),
         asks: use_signal(BTreeMap::new),
+        pictures: use_signal(BTreeMap::new),
         extra: use_signal(Extra::default),
         workflow: use_signal(String::new),
     };
@@ -177,6 +210,7 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
                 mut queued,
                 mut models,
                 mut asks,
+                mut pictures,
                 mut extra,
                 workflow,
                 list_open,
@@ -246,6 +280,20 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
                         });
                     }
                     cards.set(now);
+                }
+                // Read once: a kept picture never changes.
+                let wanted = wanted_pictures(&id, &lines.peek(), &cards.peek());
+                if !pictures.peek().keys().eq(wanted.keys()) {
+                    let loaded = wanted
+                        .into_iter()
+                        .filter_map(|(key, (chat, file))| {
+                            let kept = pictures.peek().get(&key).cloned();
+                            Some((key, kept.or_else(|| a.picture(&chat, &file))?))
+                        })
+                        .collect();
+                    if *pictures.peek() != loaded {
+                        pictures.set(loaded);
+                    }
                 }
                 let busy = a.active();
                 // A turn ended: it may have merged its draft into a workflow.
@@ -383,6 +431,7 @@ pub fn AssistantPanel(state: AssistantState, workflow: String) -> Element {
         mut model_open,
         models,
         mut asks,
+        pictures,
         mut extra,
         workflow: mut on_screen,
         ..
@@ -618,6 +667,7 @@ pub fn AssistantPanel(state: AssistantState, workflow: String) -> Element {
             model: settings.read().model.clone(),
             model_open: model_open(),
             asks: asks.peek().clone(),
+            pictures: pictures(),
             on_input,
             on_send: send,
             on_stop: move |()| {
