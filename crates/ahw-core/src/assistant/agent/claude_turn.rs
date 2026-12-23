@@ -206,7 +206,12 @@ impl Agent {
             );
             tools.push(ask::spec());
         }
-        Setup { system, tools }
+        let aliases = protocol::distinct_names(&mut tools);
+        Setup {
+            system,
+            tools,
+            aliases,
+        }
     }
 
     /// Writes the session line and the last answer line of the turn.
@@ -771,9 +776,10 @@ impl Agent {
                     let n = CALLS.fetch_add(1, Ordering::Relaxed);
                     format!("cc-{}-{n}", now_ms())
                 });
+            let name = params["name"].as_str().unwrap_or_default();
             let call = ToolCall {
                 id,
-                name: params["name"].as_str().unwrap_or_default().to_owned(),
+                name: (run.setup.aliases.get(name)).map_or_else(|| name.to_owned(), String::clone),
                 input: match &params["arguments"] {
                     Value::Null => json!({}),
                     a => a.clone(),
