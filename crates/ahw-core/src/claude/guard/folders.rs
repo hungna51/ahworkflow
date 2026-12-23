@@ -328,7 +328,7 @@ impl Grants {
                 other => other,
             };
         }
-        shell(command, &|word| {
+        let inside = |word: &str| {
             let word = native(word);
             // A wildcard or a variable may stand for anything under the part before it.
             let fixed = match word.find(['*', '?', '[', '$', '%']) {
@@ -338,7 +338,18 @@ impl Grants {
             !hidden_glob(&word)
                 && (self.real_of(&word)).is_some_and(|p| self.access(&p) == Some(true))
                 && (self.real_of(fixed)).is_some_and(|p| !self.holds_read_only(&p))
-        })
+        };
+        // The rules split at spaces: `"…/tool old/a"` would pass as inside `…/tool`.
+        let spaced_outside = ['"', '\''].iter().any(|q| {
+            (command.split(*q).skip(1).step_by(2))
+                .any(|s| s.contains(' ') && is_absolute(s) && !inside(s))
+        });
+        match shell(command, &inside) {
+            Guard::Pass if spaced_outside => {
+                Guard::Ask("Lệnh đụng tới đường dẫn ngoài các thư mục đã chọn".into())
+            }
+            other => other,
+        }
     }
 }
 

@@ -129,3 +129,31 @@ fn g19_170_more_sign_in_stores_are_not_taken() {
         assert!(folder_refusal(path, &data).is_some(), "{path:?}");
     }
 }
+
+#[test]
+fn g19_171_a_quoted_path_with_a_space_is_read_whole_in_a_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = plain_temp(&dir);
+    let (data, rw, beside) = (root.join("data"), root.join("tool"), root.join("tool old"));
+    let work = data.join("don/teams/x/7");
+    for p in [&work, &rw, &beside] {
+        fs::create_dir_all(p).unwrap();
+    }
+    let list = [Folder {
+        path: rw.clone(),
+        write: true,
+    }];
+    let dirs = [work.clone()];
+    let got = |text: String| {
+        let input = json!({ "command": text });
+        check_order_with("Bash", &input, &work, &dirs, &data, &list)
+    };
+    for text in [
+        format!("touch \"{}/a\"", s(&beside)),
+        format!("cp x '{}/a'", s(&beside)),
+    ] {
+        let answer = got(text.clone());
+        assert!(matches!(answer, Guard::Ask(_)), "{text}: {answer:?}");
+    }
+    assert_eq!(got(format!("touch \"{}/a\"", s(&rw))), Guard::Pass);
+}
