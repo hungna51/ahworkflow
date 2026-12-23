@@ -1,10 +1,11 @@
 //! The main window frame: title bar, left bar, workspace. Fills the window height.
 
+use ahw_core::assistant::PANEL_MIN_WIDTH;
 use ahw_core::settings::{Settings, Theme};
 use dioxus::prelude::*;
 use tokio::sync::watch;
 
-use crate::bell::{Bell, BellMenu};
+use crate::bell::{AssistantWaiting, Bell, BellMenu};
 use crate::settings::accent_style;
 use crate::state::View;
 use crate::strings::t;
@@ -181,9 +182,74 @@ const FILES_STEP: u32 = 16;
 /// dock is at the right of the window, so moving left widens it, up to the folded left bar.
 // shortcut: the limit is the folded bar (56 px); with the bar unfolded the last 168 px of a drag do nothing.
 fn dragged_width(x0: f64, w0: u32, x: f64) -> u32 {
-    let window = x0 + f64::from(w0);
-    let widest = (window - 56.0).max(f64::from(FILES_MIN));
-    (window - x).clamp(f64::from(FILES_MIN), widest).round() as u32
+    dragged_to(x0, w0, x, FILES_MIN)
+}
+
+/// Width of a column whose right edge stays put, dragged by its left edge, at least `min`.
+fn dragged_to(x0: f64, w0: u32, x: f64, min: u32) -> u32 {
+    let right = x0 + f64::from(w0);
+    let widest = (right - 56.0).max(f64::from(min));
+    (right - x).clamp(f64::from(min), widest).round() as u32
+}
+
+/// The width after an arrow key on a column's left edge: left widens, right narrows.
+fn keyed_width(key: &Key, now: u32, min: u32) -> Option<u32> {
+    match key {
+        Key::ArrowLeft => Some(now + FILES_STEP),
+        Key::ArrowRight => Some(now.saturating_sub(FILES_STEP).max(min)),
+        _ => None,
+    }
+}
+
+/// The assistant's button in the title bar (G19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AiButton {
+    /// The panel is shown.
+    pub open: bool,
+    /// Chats that run a turn now.
+    pub running: usize,
+    /// A chat waits for the user.
+    pub waiting: bool,
+}
+
+fn assistant_button(ai: AiButton, on_click: Option<EventHandler<()>>) -> Element {
+    let label = if ai.waiting {
+        t("assistant.button_wait")
+    } else if ai.running > 0 {
+        t("assistant.button_busy")
+    } else {
+        t("assistant.button")
+    };
+    let mark = if ai.waiting {
+        Some("!".to_owned())
+    } else {
+        (ai.running > 0).then(|| ai.running.to_string())
+    };
+    rsx! {
+        button {
+            class: if ai.open { "relative inline-flex h-8 w-8 items-center justify-center rounded-md bg-[var(--hover-bg)] text-[var(--text)]" } else { "relative inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]" },
+            r#type: "button",
+            "aria-label": label,
+            title: label,
+            "aria-pressed": "{ai.open}",
+            "data-role": "assistant-toggle",
+            onclick: move |_| {
+                if let Some(h) = on_click {
+                    h.call(());
+                }
+            },
+            svg { class: ICON, width: "17", height: "17", view_box: "0 0 24 24", fill: "currentColor", "aria-hidden": "true",
+                path { d: "M12 2c.9 5.8 4.2 9.1 10 10-5.8.9-9.1 4.2-10 10-.9-5.8-4.2-9.1-10-10 5.8-.9 9.1-4.2 10-10z" }
+            }
+            if let Some(mark) = mark {
+                span {
+                    class: "absolute -right-px -top-px h-[15px] min-w-[15px] rounded-lg bg-[var(--warn)] px-[3px] text-center text-[11px] font-bold leading-[15px] text-[var(--bg)]",
+                    "data-role": "assistant-badge",
+                    {mark}
+                }
+            }
+        }
+    }
 }
 
 #[component]
@@ -236,6 +302,18 @@ pub fn Shell(
     #[props(default)]
     files_max: bool,
     on_files_width: Option<EventHandler<u32>>,
+    /// The assistant's button; `None` when it is switched off.
+    assistant: Option<AiButton>,
+    on_assistant: Option<EventHandler<()>>,
+    /// Chats that wait, for the bell, while the panel is hidden.
+    #[props(default)]
+    waiting: Vec<AssistantWaiting>,
+    on_waiting: Option<EventHandler<String>>,
+    /// The assistant's panel (G19), the right-most column while `panel_open`.
+    panel: Option<Element>,
+    #[props(default)] panel_open: bool,
+    #[props(default = 420)] panel_width: u32,
+    on_panel_width: Option<EventHandler<u32>>,
     children: Element,
 ) -> Element {
     // The dock's edge (G6b điều 40): dragged like the Inspector's.
@@ -243,6 +321,9 @@ pub fn Shell(
     // Pointer x and width at the start of a drag.
     let mut dock_drag = use_signal(|| None::<(f64, u32)>);
     let dock_w = dock_width();
+    let mut side_width = use_signal(|| panel_width.max(PANEL_MIN_WIDTH));
+    let mut side_drag = use_signal(|| None::<(f64, u32)>);
+    let side_w = side_width();
     let on_plugin = view == View::Plugin;
     let mut pressed_inside = use_signal(|| false);
     let go = move |to: View| {
@@ -324,7 +405,10 @@ pub fn Shell(
                             }
                         })}
                     }
-                    BellMenu { bell, on_open: on_bell, on_read_all }
+                    if let Some(ai) = assistant {
+                        {assistant_button(ai, on_assistant)}
+                    }
+                    BellMenu { bell, on_open: on_bell, on_read_all, waiting, on_waiting }
                     button {
                         class: "inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
                         r#type: "button",
@@ -369,11 +453,12 @@ pub fn Shell(
             div { class: "flex min-h-0 flex-1",
                 nav {
                     class: if collapsed {
-                        "flex w-14 shrink-0 flex-col border-r border-[var(--border-c)] bg-[var(--sidebar)] p-2 text-sm"
+                        "flex w-14 shrink-0 flex-col border-r border-[var(--border-c)] bg-[var(--sidebar)] p-2 text-sm max-sm:data-[under=panel]:hidden"
                     } else {
-                        "flex w-14 shrink-0 flex-col border-r border-[var(--border-c)] bg-[var(--sidebar)] p-2 text-sm sm:w-56"
+                        "flex w-14 shrink-0 flex-col border-r border-[var(--border-c)] bg-[var(--sidebar)] p-2 text-sm sm:w-56 max-sm:data-[under=panel]:hidden"
                     },
                     "aria-label": t("nav.label"),
+                    "data-under": panel_open.then_some("panel"),
                     ul { class: "flex min-h-0 flex-1 flex-col",
                         li {
                             class: if plugin_tabs.is_empty() { "min-h-0 flex-1 overflow-auto" } else { "min-h-0 overflow-auto" },
@@ -451,7 +536,7 @@ pub fn Shell(
                 }
                 main {
                     // Under 640 px an open dock takes the room of the page.
-                    class: if files_open && files_max { "hidden" } else if files_open { "hidden min-h-0 min-w-0 flex-1 flex-col sm:flex" } else { "flex min-h-0 min-w-0 flex-1 flex-col" },
+                    class: if files_open && files_max { "hidden" } else if files_open || panel_open { "hidden min-h-0 min-w-0 flex-1 flex-col sm:flex" } else { "flex min-h-0 min-w-0 flex-1 flex-col" },
                     "data-role": "workspace",
                     if on_plugin {
                         {plugin_view}
@@ -466,9 +551,10 @@ pub fn Shell(
                 if files_open {
                     aside {
                         // Maximised it takes the whole page; else its width, giving way when the window is small.
-                        class: if files_max { "relative flex min-h-0 min-w-0 flex-1 flex-col border-l border-[var(--border-c)] bg-[var(--surface)] text-sm" } else { "relative flex min-h-0 min-w-0 flex-1 flex-col border-l border-[var(--border-c)] bg-[var(--surface)] text-sm sm:w-[var(--files-w)] sm:flex-initial" },
+                        class: if files_max { "relative flex min-h-0 min-w-0 flex-1 flex-col border-l border-[var(--border-c)] bg-[var(--surface)] text-sm max-sm:data-[under=panel]:hidden" } else { "relative flex min-h-0 min-w-0 flex-1 flex-col border-l border-[var(--border-c)] bg-[var(--surface)] text-sm sm:w-[var(--files-w)] sm:flex-initial max-sm:data-[under=panel]:hidden" },
                         style: "--files-w:{dock_w}px",
                         "data-role": "files-aside",
+                        "data-under": panel_open.then_some("panel"),
                         if !files_max {
                             div {
                                 class: "absolute inset-y-0 left-0 z-10 hidden w-1.5 cursor-col-resize hover:bg-[var(--accent-c)] sm:block",
@@ -517,6 +603,57 @@ pub fn Shell(
                             }
                         }
                         {files}
+                    }
+                }
+                if panel_open {
+                    aside {
+                        class: "relative flex min-h-0 min-w-0 flex-1 flex-col border-l border-[var(--border-c)] bg-[var(--bg)] sm:w-[var(--panel-w)] sm:min-w-[320px] sm:flex-initial",
+                        style: "--panel-w:{side_w}px",
+                        "aria-label": t("assistant.button"),
+                        "data-role": "assistant-aside",
+                        div {
+                            class: "absolute inset-y-0 left-0 z-30 hidden w-1.5 cursor-col-resize hover:bg-[var(--accent-c)] sm:block",
+                            style: "touch-action:none",
+                            role: "separator",
+                            tabindex: "0",
+                            "aria-orientation": "vertical",
+                            "aria-label": t("assistant.resize"),
+                            "aria-valuemin": "{PANEL_MIN_WIDTH}",
+                            "aria-valuenow": "{side_w}",
+                            "data-role": "assistant-resizer",
+                            onpointerdown: move |e: PointerEvent| side_drag.set(Some((e.client_coordinates().x, side_width()))),
+                            onkeydown: move |e: KeyboardEvent| {
+                                let Some(next) = keyed_width(&e.key(), side_width(), PANEL_MIN_WIDTH) else { return };
+                                e.prevent_default();
+                                side_width.set(next);
+                                if let Some(h) = on_panel_width {
+                                    h.call(next);
+                                }
+                            },
+                        }
+                        // While dragging, this covers the page so the pointer cannot leave the drag.
+                        if side_drag().is_some() {
+                            div {
+                                class: "fixed inset-0 z-50 cursor-col-resize",
+                                "data-role": "assistant-drag",
+                                onpointermove: move |e: PointerEvent| {
+                                    if let Some((x0, w0)) = side_drag() {
+                                        side_width.set(dragged_to(x0, w0, e.client_coordinates().x, PANEL_MIN_WIDTH));
+                                    }
+                                },
+                                onpointerup: move |_| {
+                                    if side_drag.take().is_some() && let Some(h) = on_panel_width {
+                                        h.call(side_width());
+                                    }
+                                },
+                                onpointerleave: move |_| {
+                                    if side_drag.take().is_some() && let Some(h) = on_panel_width {
+                                        h.call(side_width());
+                                    }
+                                },
+                            }
+                        }
+                        {panel}
                     }
                 }
                 if settings_open {

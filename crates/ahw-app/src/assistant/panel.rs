@@ -1,0 +1,572 @@
+//! The assistant's state in the window and its panel (G19). The state lives in `app()`, so the
+//! title bar, the bell and the panel read the same chats; polling goes on while the panel is
+//! hidden.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use ahw_core::assistant::AssistantSettings;
+use ahw_core::assistant::ask::{self, ASK_USER};
+use ahw_core::assistant::confirm::Decision;
+use ahw_core::assistant::pool::{ChatCard, ChatInfo, ChatState};
+use ahw_core::assistant::session::{Line, SessionEvent as E};
+use dioxus::prelude::*;
+
+use super::composer::{Menu, MenuKind, chosen, menu_of};
+use super::question::AskDraft;
+use super::queue::{Attach, attach_pasted, attach_path};
+use super::{AssistantCtx, BoxView, ChatBox, DraftView, MultiView, Reload, lock};
+use crate::bell::AssistantWaiting;
+use crate::strings::t;
+
+/// The signals of the assistant. `app()` reads only `settings`, `active` and `waiting`.
+#[derive(Clone, Copy, PartialEq)]
+pub struct AssistantState {
+    pub settings: Signal<AssistantSettings>,
+    pub active: Signal<Vec<(String, ChatState)>>,
+    pub waiting: Signal<Vec<AssistantWaiting>>,
+    chats: Signal<Vec<ChatInfo>>,
+    current: Signal<Option<String>>,
+    lines: Signal<Vec<Line>>,
+    cards: Signal<Vec<ChatCard>>,
+    drafts: Signal<Vec<DraftView>>,
+    /// Why the last "Gộp" of a draft did nothing, by (chat, workflow).
+    blocked: Signal<HashMap<(String, String), String>>,
+    undo: Signal<Option<String>>,
+    input: Signal<String>,
+    error: Signal<Option<String>>,
+    list_open: Signal<bool>,
+    /// The list and the drafts are read from disk: slowly, or at once after a button changed them.
+    fresh: Signal<bool>,
+    queued: Signal<Vec<(u64, String)>>,
+    chips: Signal<Vec<Attach>>,
+    menu: Signal<Option<Menu>>,
+    model_open: Signal<bool>,
+    models: Signal<Vec<(String, String)>>,
+    /// Half-filled question cards, by "chat/card".
+    asks: Signal<BTreeMap<String, AskDraft>>,
+}
+
+impl AssistantState {
+    pub fn shown(&self) -> bool {
+        let s = self.settings.read();
+        s.bubble && s.panel_open
+    }
+
+    /// Shows or hides the panel, and keeps it that way.
+    pub fn show(mut self, ctx: &AssistantCtx, open: bool) {
+        match ctx.assistant.save_panel(Some(open), None) {
+            Ok(s) => self.settings.set(s),
+            Err(e) => self.error.set(Some(e)),
+        }
+        self.fresh.set(true);
+    }
+
+    pub fn set_width(mut self, ctx: &AssistantCtx, width: u32) {
+        match ctx.assistant.save_panel(None, Some(width)) {
+            Ok(s) => self.settings.set(s),
+            Err(e) => self.error.set(Some(e)),
+        }
+    }
+
+    /// Puts chat `id` on screen.
+    pub fn open_chat(mut self, id: String) {
+        self.current.set(Some(id));
+        self.lines.set(Vec::new());
+        self.queued.set(Vec::new());
+        self.error.set(None);
+        self.list_open.set(false);
+        self.fresh.set(true);
+    }
+}
+
+/// What the bell says about each chat that waits for an answer, one line per chat.
+pub fn waiting_of(cards: &[ChatCard]) -> Vec<AssistantWaiting> {
+    let mut out: Vec<AssistantWaiting> = Vec::new();
+    for c in cards {
+        if out.iter().any(|w| w.chat == c.chat) {
+            continue;
+        }
+        let what = if c.card.tool == ASK_USER {
+            let n = ask::parse(&c.card.args).map_or(1, |q| q.len());
+            t("assistant.wait_ask")
+                .replace("{n}", &n.to_string())
+                .replace("{what}", &c.card.summary)
+        } else {
+            t("assistant.wait_allow").replace("{what}", &c.card.summary)
+        };
+        out.push(AssistantWaiting {
+            chat: c.chat.clone(),
+            what,
+        });
+    }
+    out
+}
+
+/// Makes the state and runs the polling loop; `on_open` opens a tab when a tool asks for it.
+pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
+    let ctx = try_use_context::<AssistantCtx>();
+    let reload = try_use_context::<Reload>();
+    let first = ctx.clone();
+    let state = AssistantState {
+        settings: use_signal(move || {
+            first.map_or_else(AssistantSettings::default, |c| c.assistant.settings())
+        }),
+        active: use_signal(Vec::new),
+        waiting: use_signal(Vec::new),
+        chats: use_signal(Vec::new),
+        current: use_signal(|| None),
+        lines: use_signal(Vec::new),
+        cards: use_signal(Vec::new),
+        drafts: use_signal(Vec::new),
+        blocked: use_signal(HashMap::new),
+        undo: use_signal(|| None),
+        input: use_signal(String::new),
+        error: use_signal(|| None),
+        list_open: use_signal(|| false),
+        fresh: use_signal(|| true),
+        queued: use_signal(Vec::new),
+        chips: use_signal(Vec::new),
+        menu: use_signal(|| None),
+        model_open: use_signal(|| false),
+        models: use_signal(Vec::new),
+        asks: use_signal(BTreeMap::new),
+    };
+    use_future(move || {
+        let ctx = ctx.clone();
+        async move {
+            let Some(AssistantCtx {
+                assistant: a,
+                opened,
+            }) = ctx
+            else {
+                return;
+            };
+            let AssistantState {
+                mut settings,
+                mut active,
+                mut waiting,
+                mut chats,
+                mut current,
+                mut lines,
+                mut cards,
+                mut drafts,
+                blocked,
+                mut undo,
+                mut error,
+                mut fresh,
+                mut queued,
+                mut models,
+                mut asks,
+                ..
+            } = state;
+            let mut tick = 0u32;
+            let mut was_busy = 0usize;
+            let mut edits_seen = 0usize;
+            let mut stuck_seen = None;
+            loop {
+                let bump = || {
+                    if let Some(r) = reload {
+                        let mut n = r.0;
+                        *n.write() += 1;
+                    }
+                };
+                let s = a.settings();
+                if *settings.peek() != s {
+                    settings.set(s);
+                }
+                let id = match current.peek().clone() {
+                    Some(id) => id,
+                    None => a.list().first().map(|c| c.id.clone()).unwrap_or_default(),
+                };
+                if !id.is_empty() {
+                    if current.peek().is_none() {
+                        current.set(Some(id.clone()));
+                    }
+                    let got = a.lines(&id);
+                    let edits = (got.iter())
+                        .filter(|l| matches!(l.event, E::ToolResult { ok: true, .. }))
+                        .count();
+                    if edits != edits_seen {
+                        edits_seen = edits;
+                        bump();
+                    }
+                    if *lines.peek() != got {
+                        lines.set(got);
+                    }
+                    let u = a.undo_words(&id).map(|(what, _)| what);
+                    if *undo.peek() != u {
+                        undo.set(u);
+                    }
+                }
+                let waits = a.queued(&id);
+                if *queued.peek() != waits {
+                    queued.set(waits);
+                }
+                let stuck = a.stuck(&id);
+                if stuck != stuck_seen {
+                    if stuck.is_some() {
+                        error.set(stuck.clone());
+                    }
+                    stuck_seen = stuck;
+                }
+                let now = a.pending_cards();
+                if *cards.peek() != now {
+                    let lines = waiting_of(&now);
+                    if *waiting.peek() != lines {
+                        waiting.set(lines);
+                    }
+                    // Answers of cards that are gone.
+                    if !asks.peek().is_empty() {
+                        asks.write().retain(|k, _| {
+                            now.iter()
+                                .any(|c| *k == format!("{}/{}", c.chat, c.card.id))
+                        });
+                    }
+                    cards.set(now);
+                }
+                let busy = a.active();
+                // A turn ended: it may have merged its draft into a workflow.
+                if busy.len() < was_busy {
+                    bump();
+                    fresh.set(true);
+                }
+                was_busy = busy.len();
+                if *active.peek() != busy {
+                    active.set(busy);
+                }
+                let shown = settings.peek().bubble && settings.peek().panel_open;
+                if shown && (tick.is_multiple_of(4) || *fresh.peek()) {
+                    fresh.set(false);
+                    let list = a.chats();
+                    if *chats.peek() != list {
+                        chats.set(list);
+                    }
+                    let list = a.model_list();
+                    if *models.peek() != list {
+                        models.set(list);
+                    }
+                    let mut mine = a.drafts(&id);
+                    for d in &mut mine {
+                        let key = (d.chat.clone(), d.workflow.clone());
+                        d.blocked = blocked.peek().get(&key).cloned();
+                    }
+                    if *drafts.peek() != mine {
+                        drafts.set(mine);
+                    }
+                }
+                // After the turns that ended are seen, so their merges reach the canvases.
+                a.pump();
+                tick = tick.wrapping_add(1);
+                // Collected before waiting: the guard must not live across the sleep.
+                let dirs: Vec<PathBuf> = {
+                    let rx = lock(&opened);
+                    std::iter::from_fn(|| rx.try_recv().ok()).collect()
+                };
+                for d in dirs {
+                    on_open.call(d);
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+    });
+    state
+}
+
+/// Pasted pictures of the box reach Rust through this; a new one replaces the old listener.
+const PASTE_JS: &str = r#"
+if (window.__ahwPaste) document.removeEventListener('paste', window.__ahwPaste);
+window.__ahwPaste = (e) => {
+  if (!e.target || e.target.dataset.role !== 'assistant-input') return;
+  const files = [...(e.clipboardData?.items || [])]
+    .filter((i) => i.kind === 'file' && i.type.startsWith('image/'))
+    .map((i) => i.getAsFile()).filter(Boolean);
+  if (!files.length) return;
+  e.preventDefault();
+  for (const f of files) {
+    const r = new FileReader();
+    r.onload = () => dioxus.send([f.type, String(r.result).split(',')[1] || '']);
+    r.readAsDataURL(f);
+  }
+};
+document.addEventListener('paste', window.__ahwPaste);
+await new Promise(() => {});
+"#;
+
+/// The panel's content; `workflow` is the folder name of the tab on screen.
+#[component]
+pub fn AssistantPanel(state: AssistantState, workflow: String) -> Element {
+    let Some(ctx) = try_use_context::<AssistantCtx>() else {
+        return rsx! {};
+    };
+    let reload = try_use_context::<Reload>();
+    let bump = move || {
+        if let Some(r) = reload {
+            let mut n = r.0;
+            *n.write() += 1;
+        }
+    };
+    let AssistantState {
+        settings,
+        active,
+        chats,
+        mut current,
+        mut lines,
+        cards,
+        drafts,
+        mut blocked,
+        undo,
+        mut input,
+        mut error,
+        mut list_open,
+        mut fresh,
+        mut queued,
+        mut chips,
+        mut menu,
+        mut model_open,
+        models,
+        mut asks,
+        ..
+    } = state;
+    use_future(move || async move {
+        let mut pasted = document::eval(PASTE_JS);
+        while let Ok((kind, data)) = pasted.recv::<(String, String)>().await {
+            match attach_pasted(&kind, data) {
+                Ok(one) => chips.write().push(one),
+                Err(e) => error.set(Some(e)),
+            }
+        }
+    });
+    let a = ctx.assistant.clone();
+    let current_running = current
+        .read()
+        .as_ref()
+        .is_some_and(|id| active.read().iter().any(|(c, _)| c == id));
+    let send = {
+        let a = a.clone();
+        let workflow = workflow.clone();
+        move |()| {
+            let text = input.peek().trim().to_owned();
+            let attached = chips.peek().clone();
+            if text.is_empty() && attached.is_empty() {
+                return;
+            }
+            let known = current.peek().clone();
+            let id = match known {
+                Some(id) => id,
+                None => match a.new_chat() {
+                    Ok(id) => {
+                        current.set(Some(id.clone()));
+                        id
+                    }
+                    Err(e) => return error.set(Some(e)),
+                },
+            };
+            match a.post(&id, &text, &attached, &workflow) {
+                // The text and the attachments stay when nothing was taken.
+                Err(e) => error.set(Some(e)),
+                Ok(_) => {
+                    input.set(String::new());
+                    chips.set(Vec::new());
+                    menu.set(None);
+                    error.set(None);
+                    queued.set(a.queued(&id));
+                    fresh.set(true);
+                }
+            }
+        }
+    };
+    // The list that goes with what is typed.
+    let listed = {
+        let a = a.clone();
+        let workflow = workflow.clone();
+        move |kind: MenuKind, query: &str| {
+            let items = match kind {
+                MenuKind::Slash => a
+                    .skills()
+                    .into_iter()
+                    .filter(|(n, _)| n.contains(query))
+                    .collect(),
+                MenuKind::At => a
+                    .mentions(&workflow, query)
+                    .into_iter()
+                    .map(|p| (p, String::new()))
+                    .collect(),
+            };
+            Menu { kind, items }
+        }
+    };
+    let on_input = {
+        let listed = listed.clone();
+        move |v: String| {
+            menu.set(menu_of(&v).map(|(kind, q)| listed(kind, q)));
+            model_open.set(false);
+            input.set(v);
+        }
+    };
+    let attach = move |()| {
+        spawn(async move {
+            let picked = rfd::AsyncFileDialog::new()
+                .set_title(t("assistant.attach"))
+                .pick_files()
+                .await;
+            for f in picked.unwrap_or_default() {
+                match attach_path(f.path()) {
+                    Ok(one) => chips.write().push(one),
+                    Err(e) => error.set(Some(e)),
+                }
+            }
+        });
+    };
+    let new_chat = {
+        let a = a.clone();
+        move |()| match a.new_chat() {
+            Ok(id) => {
+                state.open_chat(id);
+                lines.set(Vec::new());
+            }
+            Err(e) => error.set(Some(e)),
+        }
+    };
+    let stop = a.clone();
+    let stop_one = a.clone();
+    let decide = a.clone();
+    let decide_chat = a.clone();
+    let undo_it = a.clone();
+    let rename = a.clone();
+    let merge = a.clone();
+    let discard = a.clone();
+    let drop_queued = a.clone();
+    let pick_model = a.clone();
+    let close = ctx.clone();
+    rsx! {
+        ChatBox {
+            view: BoxView {
+                lines: lines(),
+                running: current_running,
+                cards: Vec::new(),
+                chats: Vec::new(),
+                current: current(),
+                list_open: list_open(),
+                input: input(),
+                error: error(),
+                undo: undo(),
+            },
+            multi: MultiView { chats: chats(), drafts: drafts(), cards: cards() },
+            queued: queued(),
+            chips: chips.read().iter().map(|c| c.name.clone()).collect::<Vec<_>>(),
+            menu: menu(),
+            models: models(),
+            model: settings.read().model.clone(),
+            model_open: model_open(),
+            asks: asks.peek().clone(),
+            on_input,
+            on_send: send,
+            on_stop: move |()| {
+                if let Some(id) = current() {
+                    stop.stop(&id);
+                }
+            },
+            on_stop_chat: move |id: String| {
+                stop_one.stop(&id);
+                fresh.set(true);
+            },
+            on_new: new_chat,
+            on_toggle_list: move |()| {
+                list_open.set(!list_open());
+                model_open.set(false);
+                menu.set(None);
+                fresh.set(true);
+            },
+            on_open_chat: move |id| state.open_chat(id),
+            on_rename: move |(id, name): (String, String)| {
+                match rename.rename(&id, &name) {
+                    Ok(()) => error.set(None),
+                    Err(e) => error.set(Some(e)),
+                }
+                fresh.set(true);
+            },
+            on_decide: move |(id, d): (String, Decision)| {
+                decide.decide(&id, d);
+            },
+            on_decide_chat: move |(chat, card, d): (String, String, Decision)| {
+                decide_chat.decide_in(&chat, &card, d);
+            },
+            on_merge: move |(chat, wf): (String, String)| {
+                match merge.merge_draft(&chat, &wf) {
+                    Ok(_) => {
+                        blocked.write().remove(&(chat, wf));
+                        bump();
+                    }
+                    Err(why) => {
+                        blocked.write().insert((chat, wf), why);
+                    }
+                }
+                fresh.set(true);
+            },
+            on_discard: move |(chat, wf): (String, String)| {
+                discard.discard_draft(&chat, &wf);
+                blocked.write().remove(&(chat, wf));
+                fresh.set(true);
+            },
+            on_undo: move |()| {
+                let Some(id) = current() else { return };
+                if let Some((_, wf)) = undo_it.last_edit(&id) {
+                    match undo_it.undo(&wf) {
+                        Ok(_) => bump(),
+                        Err(e) => error.set(Some(e)),
+                    }
+                }
+            },
+            on_close: move |()| state.show(&close, false),
+            on_drop_queued: move |key: u64| {
+                if let Some(id) = current() {
+                    drop_queued.drop_queued(&id, key);
+                    queued.set(drop_queued.queued(&id));
+                    error.set(None);
+                }
+            },
+            on_attach: attach,
+            on_remove_chip: move |i: usize| {
+                if i < chips.peek().len() {
+                    chips.write().remove(i);
+                }
+            },
+            on_slash: move |()| {
+                model_open.set(false);
+                let open = menu.peek().as_ref().is_some_and(|m| m.kind == MenuKind::Slash);
+                menu.set((!open).then(|| listed(MenuKind::Slash, "")));
+            },
+            on_menu_pick: move |value: String| {
+                let kind = menu.peek().as_ref().map(|m| m.kind);
+                if let Some(kind) = kind {
+                    let text = chosen(&input.peek(), kind, &value);
+                    input.set(text);
+                    menu.set(None);
+                }
+            },
+            on_model_toggle: move |()| {
+                menu.set(None);
+                list_open.set(false);
+                model_open.set(!model_open());
+                fresh.set(true);
+            },
+            on_model: move |id: String| {
+                match pick_model.set_model(&id) {
+                    Ok(()) => error.set(None),
+                    Err(e) => error.set(Some(e)),
+                }
+                model_open.set(false);
+                fresh.set(true);
+            },
+            on_dismiss: move |()| {
+                menu.set(None);
+                model_open.set(false);
+            },
+            on_ask: move |(key, draft): (String, AskDraft)| {
+                asks.write().insert(key, draft);
+            },
+        }
+    }
+}

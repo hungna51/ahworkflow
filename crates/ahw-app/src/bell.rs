@@ -466,12 +466,23 @@ pub fn BellToasts(
     }
 }
 
+/// A chat of the assistant that waits for the user (G19): a line on top of the bell's list
+/// while the panel is hidden. Never saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssistantWaiting {
+    pub chat: String,
+    pub what: String,
+}
+
 /// The bell button in the title bar, its unread count and the list it opens.
 #[component]
 pub fn BellMenu(
     #[props(default)] bell: Bell,
     on_open: Option<EventHandler<usize>>,
     on_read_all: Option<EventHandler<()>>,
+    #[props(default)] waiting: Vec<AssistantWaiting>,
+    /// The chat of the clicked waiting line.
+    on_waiting: Option<EventHandler<String>>,
     /// Whether the list starts open.
     #[props(default)]
     expanded: bool,
@@ -485,11 +496,12 @@ pub fn BellMenu(
     let zone = crate::display::use_display();
     let mut shown = use_signal(|| expanded);
     let mut filter = use_signal(|| BellFilter::All);
-    let mut prev_unread = use_signal(|| bell.unread());
+    let waits = waiting.len();
+    let mut prev_unread = use_signal(|| bell.unread() + waits);
     let mut ringing = use_signal(|| false);
     let mut popping = use_signal(|| false);
     close_on_escape(shown);
-    let unread = bell.unread();
+    let unread = bell.unread() + waits;
     if unread > *prev_unread.peek() {
         ringing.set(true);
         popping.set(true);
@@ -581,12 +593,30 @@ pub fn BellMenu(
                             class: "u074-all",
                             r#type: "button",
                             "data-role": "bell-read-all",
-                            disabled: unread == 0,
+                            disabled: bell.unread() == 0,
                             onclick: move |_| if let Some(h) = on_read_all { h.call(()) },
                             {t("bell.read_all")}
                         }
                     }
-                    if visible.is_empty() {
+                    if filter() != BellFilter::Tag {
+                        for w in waiting.iter().cloned() {
+                            button {
+                                key: "{w.chat}",
+                                class: "block w-full px-3 py-2 text-left hover:bg-[var(--hover-bg)]",
+                                r#type: "button",
+                                "data-role": "bell-assistant",
+                                onclick: move |_| {
+                                    shown.set(false);
+                                    if let Some(h) = on_waiting {
+                                        h.call(w.chat.clone());
+                                    }
+                                },
+                                strong { class: "block text-sm", {t("assistant.wait_title")} }
+                                span { class: "block break-words text-xs text-[var(--text-muted)]", {w.what.clone()} }
+                            }
+                        }
+                    }
+                    if visible.is_empty() && (waits == 0 || filter() == BellFilter::Tag) {
                         p { class: "px-3 py-4 text-center text-xs text-[var(--text-muted)]", "data-role": "bell-empty", {t("bell.empty")} }
                     }
                     ul { class: "u074-list", "aria-live": "polite",
