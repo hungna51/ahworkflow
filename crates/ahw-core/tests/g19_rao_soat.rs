@@ -77,7 +77,7 @@ fn g19_180_a_script_of_a_read_only_folder_runs_on_the_files_of_the_session() {
     let r = Rig::new();
     let commands = [
         RUN.to_owned(),
-        format!("py -I \"@/my skills/check.py\" goi.json --strict"),
+        "py -I \"@/my skills/check.py\" goi.json --strict".to_owned(),
         format!("{RUN} \"@/tool/a b.dxf\" --out=\"@/tool/kq\""),
         format!("{RUN} goi/a.json application/json 2>&1"),
         format!("{RUN} goi.json > ket-qua.txt"),
