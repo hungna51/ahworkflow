@@ -4,11 +4,13 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use ahw_core::claude::warm::Heat;
 use ahw_core::donai::SendKind;
 use ahw_core::donai::outbox::Status as Sent;
 use ahw_core::donai::status::{self, SendLine, Waiting};
 use dioxus::prelude::*;
 
+use crate::assistant::heat_icon;
 use crate::strings::t;
 
 /// The sends a row names, the newest last.
@@ -118,8 +120,12 @@ pub fn StatusTable(rows: Vec<TableRow>, on_open: EventHandler<(String, String)>)
                         if !row.sends.is_empty() {
                             span { class: "block text-xs text-[var(--text-muted)]", {row.sends.clone()} }
                         }
-                        if let Some((heat, _)) = row.heat.clone() {
-                            span { class: "block text-xs text-[var(--text-muted)]", "data-role": "status-heat", {heat} }
+                        if let Some((heat, cold)) = row.heat.clone() {
+                            span { class: "flex items-center gap-1.5 text-xs text-[var(--text-muted)]", "data-role": "status-heat",
+                                // Only hot or cold picks the icon; the minutes are in the words.
+                                {heat_icon(if cold { Heat::Cold } else { Heat::Hot { left_min: 0 } })}
+                                {heat}
+                            }
                         }
                     }
                 }

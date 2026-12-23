@@ -30,7 +30,7 @@ use ahw_core::host::Host as Engines;
 use ahw_core::types::PortTypes;
 
 use super::{PaneAct, PaneView, SendCard, Status};
-use crate::assistant::{self, ClaudeHub, ClaudeLook, ClaudeOpen, ClaudeStatus};
+use crate::assistant::{self, Assistant, ClaudeLook, ClaudeOpen, ClaudeStatus};
 use crate::strings::t;
 
 /// The skill that does an order.
@@ -74,8 +74,8 @@ struct Shared {
     /// Set by a test; else the folders of Claude Code are looked at.
     skill: Mutex<Option<bool>>,
     board: Arc<Board>,
-    /// Where the warm keeping of chats learns the engine of an order's turn.
-    warm: Mutex<Option<Arc<ClaudeHub>>>,
+    /// Keeps the chats warm and tells their heat.
+    warm: Mutex<Option<Arc<Assistant>>>,
 }
 
 /// One message that waits for its turn.
@@ -287,8 +287,12 @@ impl OrderAi {
         self.enqueue(s, format!("/{SKILL} {code}"))
     }
 
-    pub fn set_warm_hub(&self, hub: Arc<ClaudeHub>) {
-        *lock(&self.shared.warm) = Some(hub);
+    pub fn set_assistant(&self, assistant: Arc<Assistant>) {
+        *lock(&self.shared.warm) = Some(assistant);
+    }
+
+    fn assistant(&self) -> Option<Arc<Assistant>> {
+        lock(&self.shared.warm).clone()
     }
 
     pub fn board_state(&self, key: &str) -> Option<State> {
@@ -714,7 +718,18 @@ impl OrderAi {
         let model = AssistantSettings::load(&self.shared.data_dir)
             .unwrap_or_default()
             .model;
+        let assistant = self.assistant();
+        let chat = assistant::order_chat_key(&s.order);
+        let mark = assistant.as_ref().and_then(|a| a.heat_at(&chat, now_ms()));
+        let can_ping = (assistant.as_ref()).is_some_and(|a| a.claude().can_ping(&chat));
+        let warm_hours = AssistantSettings::load(&self.shared.data_dir)
+            .unwrap_or_default()
+            .warm_hours;
         PaneView {
+            mark,
+            can_ping,
+            warm_hours,
+            heat_open: false,
             lines,
             running,
             status,
@@ -732,8 +747,18 @@ impl OrderAi {
 
     pub fn act(&self, s: &Session, act: PaneAct) -> Result<(), String> {
         match act {
-            // The window keeps what is typed.
-            PaneAct::Input(_) => Ok(()),
+            // The window keeps what is typed and what is open.
+            PaneAct::Input(_) | PaneAct::Explain => Ok(()),
+            PaneAct::Keep(on) => {
+                let Some(assistant) = self.assistant() else {
+                    return Ok(());
+                };
+                assistant.set_keep(&assistant::order_chat_key(&s.order), on)?;
+                if on {
+                    assistant.start_warmer();
+                }
+                Ok(())
+            }
             PaneAct::Start => self.start(s),
             PaneAct::Send(text) => self.post(s, &text),
             PaneAct::Stop => {
@@ -854,8 +879,10 @@ fn maker(
         ));
         let (def, provider) = assistant::claude_placeholder();
         let log = parts.log.with_redactor(Arc::clone(&redactor));
-        if let Some(hub) = lock(&shared.warm).as_ref() {
-            hub.record_engine(&assistant::order_chat_key(&order), engine.clone());
+        if let Some(assistant) = lock(&shared.warm).as_ref() {
+            assistant
+                .claude()
+                .record_engine(&assistant::order_chat_key(&order), engine.clone());
         }
         Ok(Agent::new(
             shared.ctx.clone(),

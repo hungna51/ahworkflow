@@ -18,12 +18,16 @@ use ahw_core::plugin_settings::ProcessEnv;
 use ahw_core::plugins::{PluginManager, Status as PluginStatus};
 use dioxus::prelude::*;
 
-use crate::assistant::{AskCard, ConfirmCard, Transcript};
+use crate::assistant::{
+    Act, AskCard, ConfirmCard, Extra, Mark, Pop, Transcript, cold_line, heat_button, heat_popup,
+};
 use crate::order_window::OrderOpen;
 use crate::strings::t;
 
 #[cfg(test)]
 mod fix_tests;
+#[cfg(test)]
+mod heat_tests;
 mod hub;
 pub mod intake;
 #[cfg(test)]
@@ -108,6 +112,13 @@ pub struct PaneView {
     pub notice: Option<String>,
     /// The chosen model of Claude Code; empty for its default.
     pub model: String,
+    /// Hot or cold; `None` while the chat has no turn.
+    pub mark: Option<Mark>,
+    /// The chat had a turn since the app started, so a ping can repeat it.
+    pub can_ping: bool,
+    pub warm_hours: u32,
+    /// The explanation of the mark is open.
+    pub heat_open: bool,
 }
 
 /// What a control of the tab does.
@@ -122,6 +133,10 @@ pub enum PaneAct {
     Approve(String),
     Reject(String),
     DropQueued(usize),
+    /// Opens or closes the explanation of the hot or cold mark.
+    Explain,
+    /// The "Giữ ấm chat này" switch.
+    Keep(bool),
 }
 
 const PRIMARY: &str = "rounded-md border border-[var(--accent-c)] bg-[var(--accent-c)] px-3 py-1 font-semibold text-[var(--accent-fg)] disabled:opacity-45";
@@ -223,19 +238,40 @@ pub fn AiPane(view: PaneView, input: String, on: EventHandler<PaneAct>) -> Eleme
     };
     let typed = input.clone();
     let sent = input.clone();
+    // The mark and its switch are those of the main panel.
+    let heat = Extra {
+        mark: view.mark,
+        pop: view.heat_open.then_some(Pop::Heat),
+        can_ping: view.can_ping,
+        warm_hours: view.warm_hours,
+        ..Extra::default()
+    };
+    let claude = use_callback(move |act: Act| match act {
+        Act::Toggle(_) => on.call(PaneAct::Explain),
+        Act::Keep(keep) => on.call(PaneAct::Keep(keep)),
+        _ => {}
+    });
+    let open = view.heat_open;
     let strip = !view.cards.is_empty() || !view.sends.is_empty() || !view.queued.is_empty();
     rsx! {
         section {
-            class: "flex min-h-0 flex-1 flex-col gap-2 text-[13px] leading-normal",
+            class: "relative flex min-h-0 flex-1 flex-col gap-2 text-[13px] leading-normal",
             "aria-label": t("order.ai.label"),
             "data-role": "ai-tab",
             // Esc closes a card or a picture here, never the window.
             onkeydown: move |e: KeyboardEvent| {
                 if e.key() == Key::Escape {
                     e.stop_propagation();
+                    if open {
+                        on.call(PaneAct::Explain);
+                    }
                 }
             },
-            p { class: "shrink-0 text-right text-xs text-[var(--text-muted)]", role: "status", "data-role": "ai-status", {status_words(view.status)} }
+            div { class: "flex shrink-0 items-center gap-2",
+                {heat_button(&heat, claude)}
+                p { class: "min-w-0 flex-1 text-right text-xs text-[var(--text-muted)]", role: "status", "data-role": "ai-status", {status_words(view.status)} }
+            }
+            {heat_popup(&heat, claude)}
             if let Some(why) = view.notice.clone() {
                 p { class: "max-h-20 shrink-0 overflow-y-auto break-words text-[var(--err)]", role: "alert", "data-role": "ai-note", {why} }
             }
@@ -313,6 +349,7 @@ pub fn AiPane(view: PaneView, input: String, on: EventHandler<PaneAct>) -> Eleme
                     }
                 }
             }
+            {cold_line(&heat)}
             div { class: "flex shrink-0 items-end gap-2 rounded-xl border border-[var(--border-c)] bg-[var(--surface-2)] p-2 focus-within:border-[var(--accent-c)]",
                 textarea {
                     class: "block min-w-0 flex-1 resize-none border-0 bg-transparent px-1.5 py-1 focus-visible:outline-none",
@@ -381,6 +418,7 @@ pub fn AiTab(o: OrderOpen, code: String, on_wait: EventHandler<bool>) -> Element
     let mut input = use_signal(String::new);
     let mut error = use_signal(|| None::<String>);
     let mut busy = use_signal(|| false);
+    let mut explain = use_signal(|| false);
     let session = use_hook(|| {
         let mut o = o.clone();
         o.code = code.clone();
@@ -426,6 +464,11 @@ pub fn AiTab(o: OrderOpen, code: String, on_wait: EventHandler<bool>) -> Element
             input.set(text);
             return;
         }
+        if matches!(act, PaneAct::Explain) {
+            let open = *explain.peek();
+            explain.set(!open);
+            return;
+        }
         // Two quick clicks must not run two actions.
         if *busy.peek() {
             return;
@@ -450,6 +493,7 @@ pub fn AiTab(o: OrderOpen, code: String, on_wait: EventHandler<bool>) -> Element
         });
     };
     let mut shown = view();
+    shown.heat_open = explain();
     if let Some(e) = error() {
         shown.notice = Some(e);
     }

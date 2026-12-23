@@ -49,7 +49,7 @@ pub fn start(
     manager: Arc<PluginManager>,
 ) -> Result<Intake, String> {
     let hub = OrderAi::shared(data_dir, ctx)?;
-    hub.set_warm_hub(Arc::clone(assistant.claude()));
+    hub.set_assistant(Arc::clone(&assistant));
     let now_plugin = Arc::clone(&manager);
     assistant.set_coordinator_plugin(Arc::new(move || teams_plugin(&now_plugin)));
     // The pinned chat is there from the first start.
