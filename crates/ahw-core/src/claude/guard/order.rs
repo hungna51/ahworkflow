@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::{Guard, WRITERS, check, name_of, parts};
+use super::folders::{Grants, books};
+use super::{Folder, Guard, WRITERS, check, name_of, parts};
 
 /// Text that never belongs in a command, path or address of an order session.
 const BANNED: &[(&str, &str)] = &[
@@ -159,6 +160,20 @@ pub fn check_order(
     dirs: &[PathBuf],
     data_dir: &Path,
 ) -> Guard {
+    check_order_with(tool, input, cwd, dirs, data_dir, &[])
+}
+
+/// [`check_order`] with the folders of Settings (see [`Folder`]). They only change which paths
+/// are asked about: every refusal comes first.
+pub fn check_order_with(
+    tool: &str,
+    input: &Value,
+    cwd: &Path,
+    dirs: &[PathBuf],
+    data_dir: &Path,
+    folders: &[Folder],
+) -> Guard {
+    let grants = Grants::of(folders, cwd, dirs, data_dir);
     let deny = |why: &str| {
         Guard::Deny(format!(
             "Phiên đơn không được {why}. Gửi tin, gửi check và nộp chỉ qua công cụ mcp__ahw__."
@@ -190,12 +205,19 @@ pub fn check_order(
             if let Some((_, why)) = bad {
                 return deny(why);
             }
-            if WRITERS.contains(&tool) && state_file(text, cwd, data_dir) {
+            let linked = || {
+                let real = grants.as_ref().and_then(|g| g.real_of(text));
+                real.is_some_and(|p| books(&p, data_dir))
+            };
+            if WRITERS.contains(&tool) && (state_file(text, cwd, data_dir) || linked()) {
                 return deny("sửa dữ liệu của AHW");
             }
         }
     }
-    check(tool, input, cwd, dirs, data_dir)
+    match &grants {
+        Some(g) => g.check(tool, input, cwd, dirs, data_dir),
+        None => check(tool, input, cwd, dirs, data_dir),
+    }
 }
 
 /// The books of the gate and the settings, which the session must not rewrite.

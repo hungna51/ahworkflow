@@ -1,0 +1,494 @@
+//! The folders an order session may use besides the order's own (G19 spec 25): each one read
+//! only or read and write. With no usable entry nothing here changes what the guard says.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{Guard, check, climbs, is_absolute, parts, protected, shell};
+
+/// One entry of the list in Settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Folder {
+    pub path: PathBuf,
+    /// "đọc và ghi"; else the session only reads it without asking.
+    #[serde(default)]
+    pub write: bool,
+}
+
+/// Tools that only read what they name.
+const READERS: &[&str] = &["Read", "Glob", "Grep", "LS", "NotebookRead"];
+/// Folders of keys and sign-ins, wherever they are.
+const KEY_FOLDERS: &[&str] = &[".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker"];
+
+/// Where nothing of the list may reach.
+struct Places {
+    /// An entry may neither be one of these nor hold one.
+    whole: Vec<Vec<String>>,
+    /// Nothing under these, whatever entry holds it.
+    closed: Vec<Vec<String>>,
+}
+
+impl Places {
+    fn of(data_dir: &Path) -> Self {
+        let var = |name: &str| {
+            std::env::var_os(name)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
+        let real_of = |p: PathBuf| real(&p.to_string_lossy(), Path::new(""));
+        let home = var("USERPROFILE").or_else(|| var("HOME"));
+        let roaming = var("APPDATA");
+        let local = var("LOCALAPPDATA");
+        let under = |root: &Option<PathBuf>, names: &[&str]| -> Vec<PathBuf> {
+            names
+                .iter()
+                .filter_map(|n| Some(root.as_ref()?.join(n)))
+                .collect()
+        };
+        // The data of AHW and of the Teams plugin, then the stores of passwords and cookies.
+        let mut closed = vec![data_dir.to_owned()];
+        closed.extend(under(&local, &["ahw-plugin-teams"]));
+        closed.extend(var("AHW_TEAMS_DATA"));
+        closed.extend(var("AHW_TEAMS_TOKEN_STORE"));
+        closed.extend(under(&home, &[".config"]));
+        closed.extend(under(
+            &roaming,
+            &["Microsoft", "Mozilla", "gcloud", "GitHub CLI", "Claude"],
+        ));
+        closed.extend(under(&local, &["Microsoft", "Google", "BraveSoftware"]));
+        let mut whole: Vec<PathBuf> = closed.clone();
+        whole.extend([home, roaming, local].into_iter().flatten());
+        Self {
+            whole: whole.into_iter().filter_map(real_of).collect(),
+            closed: closed.into_iter().filter_map(real_of).collect(),
+        }
+    }
+
+    /// Whether the real path `path` is never reached through an entry.
+    fn closes(&self, path: &[String]) -> bool {
+        let names: Vec<String> = path.iter().map(|p| p.to_lowercase()).collect();
+        self.closed.iter().any(|c| path.starts_with(c))
+            || names.iter().any(|n| KEY_FOLDERS.contains(&n.as_str()))
+            // Of `.claude` only the skills: the rest holds sign-ins, settings and hooks.
+            || (names.iter().enumerate())
+                .any(|(i, n)| n == ".claude" && names.get(i + 1).is_none_or(|m| m != "skills"))
+    }
+
+    /// The real path of an entry, or why it is not taken.
+    fn entry(&self, path: &Path) -> Result<Vec<String>, &'static str> {
+        let text = path.to_string_lossy();
+        if network(&text) {
+            return Err("thư mục trên mạng không dùng được");
+        }
+        if !path.is_absolute() || !path.is_dir() {
+            return Err("không phải một thư mục có trên máy này");
+        }
+        let real = real(&text, Path::new("")).ok_or("không mở được thư mục")?;
+        // A drive is `c:` on Windows and nothing elsewhere.
+        if real.len() <= usize::from(cfg!(windows)) {
+            return Err("không nhận cả một ổ đĩa");
+        }
+        if self.whole.iter().any(|w| w.starts_with(&real)) || self.closes(&real) {
+            return Err(
+                "thư mục này rộng quá hoặc chứa dữ liệu của AHW, của Claude hay khóa đăng nhập",
+            );
+        }
+        Ok(real)
+    }
+}
+
+/// Why `path` cannot be an entry of the list, if it cannot.
+pub fn folder_refusal(path: &Path, data_dir: &Path) -> Option<&'static str> {
+    Places::of(data_dir).entry(path).err()
+}
+
+fn network(path: &str) -> bool {
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    path.starts_with(r"\\") || path.starts_with("//") || path.starts_with(r"UNC\")
+}
+
+/// The parts of the file `path` names, links followed as far as it exists. `None`: not a path
+/// that can be looked at (a network share is not even opened, `~`, `\x`, `C:x`).
+fn real(path: &str, cwd: &Path) -> Option<Vec<String>> {
+    if path.is_empty() || network(path) {
+        return None;
+    }
+    let given = Path::new(path);
+    if is_absolute(path) && !given.is_absolute() {
+        return None;
+    }
+    let full = cwd.join(given);
+    let (at, found) = (full.ancestors()).find_map(|a| Some((a, a.canonicalize().ok()?)))?;
+    let rest = full.strip_prefix(at).ok()?;
+    Some(parts(&found.join(rest).to_string_lossy(), &[]))
+}
+
+/// The usable entries for one call, with the order's own folders.
+pub(super) struct Grants {
+    own: Vec<Vec<String>>,
+    list: Vec<(Vec<String>, bool)>,
+    /// The ways a command may spell each entry, with its mode.
+    spelled: Vec<(String, bool)>,
+    places: Places,
+    cwd: PathBuf,
+}
+
+impl Grants {
+    /// `None` when no entry of `list` is usable: the guard is then as without a list.
+    pub(super) fn of(
+        list: &[Folder],
+        cwd: &Path,
+        dirs: &[PathBuf],
+        data_dir: &Path,
+    ) -> Option<Self> {
+        if list.is_empty() {
+            return None;
+        }
+        let places = Places::of(data_dir);
+        let usable: Vec<_> = (list.iter())
+            .filter_map(|f| Some((places.entry(&f.path).ok()?, f.write)))
+            .collect();
+        let spelled = (list.iter())
+            .filter_map(|f| Some((f, places.entry(&f.path).ok()?)))
+            .flat_map(|(f, real)| {
+                let given = spelling(&f.path.to_string_lossy());
+                let real = spelling(&real.join("/"));
+                [given, real].map(|p| (p, f.write))
+            })
+            .flat_map(|(p, write)| {
+                // Git Bash also writes `c:/x` as `/c/x`.
+                let posix = (p.as_bytes().get(1) == Some(&b':'))
+                    .then(|| format!("/{}{}", &p[..1], &p[2..]));
+                [Some(p), posix]
+                    .into_iter()
+                    .flatten()
+                    .map(move |p| (p, write))
+            })
+            .collect();
+        let own = (dirs.iter())
+            .filter_map(|d| real(&d.to_string_lossy(), cwd))
+            .collect();
+        (!usable.is_empty()).then(|| Self {
+            own,
+            list: usable,
+            spelled,
+            places,
+            cwd: cwd.to_owned(),
+        })
+    }
+
+    /// `Some(true)`: read and write; `Some(false)`: read only; `None`: outside. The deepest
+    /// entry around the path decides.
+    fn access(&self, path: &[String]) -> Option<bool> {
+        if self.own.iter().any(|d| path.starts_with(d)) {
+            return Some(true);
+        }
+        if self.places.closes(path) {
+            return None;
+        }
+        (self.list.iter())
+            .filter(|(entry, _)| path.starts_with(entry))
+            // Named twice with two modes: the narrower one.
+            .max_by_key(|(entry, write)| (entry.len(), !write))
+            .map(|(_, write)| *write)
+    }
+
+    /// Whether a read only entry lies at or under `path`.
+    fn holds_read_only(&self, path: &[String]) -> bool {
+        (self.list.iter()).any(|(entry, write)| !write && entry.starts_with(path))
+    }
+
+    /// Whether the text of a command names a read only entry anywhere, also inside a word
+    /// (`-Path:…`, `-o…`), and not one of the read and write entries under it.
+    fn names_read_only(&self, command: &str) -> bool {
+        let text = spelling(command);
+        (self.spelled.iter())
+            .filter(|(_, write)| !write)
+            .any(|(entry, _)| {
+                text.match_indices(entry.as_str()).any(|(at, _)| {
+                    let here = &text[at..];
+                    !(self.spelled.iter())
+                        .any(|(e, write)| *write && e.len() > entry.len() && here.starts_with(e))
+                })
+            })
+    }
+
+    /// The real path of `path`, seen from the folder of the session.
+    pub(super) fn real_of(&self, path: &str) -> Option<Vec<String>> {
+        real(path, &self.cwd)
+    }
+
+    pub(super) fn check(
+        &self,
+        tool: &str,
+        input: &Value,
+        cwd: &Path,
+        dirs: &[PathBuf],
+        data_dir: &Path,
+    ) -> Guard {
+        if matches!(tool, "Bash" | "PowerShell" | "Monitor") {
+            let command = input["command"].as_str().unwrap_or_default();
+            // `Monitor` runs in a POSIX shell.
+            return self.shell(command, tool != "PowerShell");
+        }
+        let plain = check(tool, input, cwd, dirs, data_dir);
+        if matches!(plain, Guard::Deny(_)) {
+            return plain;
+        }
+        let base = parts(&cwd.to_string_lossy(), &[]);
+        let own: Vec<Vec<String>> = (dirs.iter())
+            .map(|d| parts(&d.to_string_lossy(), &base))
+            .collect();
+        for path in paths_of(tool, input) {
+            let at = self.real_of(path);
+            let access = at.as_deref().and_then(|p| self.access(p));
+            // As without a list, unless a link of the order folder leads to a read only one.
+            let lexical = own.iter().any(|d| parts(path, &base).starts_with(d));
+            let ok = if READERS.contains(&tool) {
+                lexical || access.is_some()
+            } else {
+                access == Some(true) || (lexical && access.is_none())
+            };
+            if !ok {
+                return Guard::Ask(if access == Some(false) {
+                    format!("{path} ở thư mục chỉ đọc")
+                } else {
+                    format!("{path} nằm ngoài các thư mục đã chọn")
+                });
+            }
+        }
+        Guard::Pass
+    }
+
+    fn shell(&self, command: &str, bash: bool) -> Guard {
+        // Git Bash writes `C:\x` as `/c/x`.
+        let native = |word: &str| {
+            let b = word.as_bytes();
+            if bash
+                && cfg!(windows)
+                && b.len() > 2
+                && b[0] == b'/'
+                && b[1].is_ascii_alphabetic()
+                && b[2] == b'/'
+            {
+                format!("{}:{}", &word[1..2], &word[2..])
+            } else {
+                word.to_owned()
+            }
+        };
+        if let Some(words) = read_only(command, bash) {
+            // Every other rule of the guard still speaks; the paths are read here, whole.
+            let other = shell(command, &|_| true);
+            if other != Guard::Pass {
+                return other;
+            }
+            for word in words {
+                let word = native(&word);
+                if (is_absolute(&word) || climbs(&word))
+                    && self.real_of(&word).and_then(|p| self.access(&p)).is_none()
+                {
+                    return Guard::Ask("Lệnh đụng tới đường dẫn ngoài các thư mục đã chọn".into());
+                }
+            }
+            return Guard::Pass;
+        }
+        // A command that may write: only the order folder and the read and write entries.
+        if self.names_read_only(command) {
+            let other = shell(command, &|_| true);
+            return match other {
+                Guard::Pass => Guard::Ask("Lệnh đụng tới thư mục chỉ đọc".into()),
+                other => other,
+            };
+        }
+        shell(command, &|word| {
+            self.real_of(&native(word))
+                .is_some_and(|p| self.access(&p) == Some(true) && !self.holds_read_only(&p))
+        })
+    }
+}
+
+/// A path or command with one kind of slash, and in lower case where Windows ignores case.
+fn spelling(text: &str) -> String {
+    let text = text.replace('\\', "/");
+    let text = text.trim_end_matches('/');
+    if cfg!(windows) {
+        text.to_lowercase()
+    } else {
+        text.to_owned()
+    }
+}
+
+/// The paths a tool that is not a shell names.
+fn paths_of<'a>(tool: &str, input: &'a Value) -> Vec<&'a str> {
+    let mut paths: Vec<&str> = ["file_path", "notebook_path", "path"]
+        .iter()
+        .filter_map(|k| input[*k].as_str())
+        .collect();
+    if tool == "Glob"
+        && let Some(pattern) = input["pattern"].as_str()
+    {
+        let fixed = pattern.split(['*', '?', '{', '[']).next().unwrap_or("");
+        if is_absolute(fixed) || climbs(pattern) {
+            // A `..` after a wildcard cannot be followed.
+            paths.push(if climbs(pattern) && !climbs(fixed) {
+                ".."
+            } else {
+                fixed
+            });
+        }
+    }
+    paths
+}
+
+/// Whether the real path `path` is one of the files of AHW no session writes: a link of an
+/// entry may lead there.
+pub(super) fn books(path: &[String], data_dir: &Path) -> bool {
+    real(&data_dir.to_string_lossy(), Path::new("")).is_some_and(|data| protected(path, &data))
+}
+
+const BASH_READS: &[&str] = &[
+    "cat", "head", "tail", "ls", "grep", "egrep", "fgrep", "rg", "wc", "stat", "du", "pwd", "echo",
+    "find",
+];
+const POWERSHELL_READS: &[&str] = &[
+    "get-childitem",
+    "gci",
+    "ls",
+    "dir",
+    "get-content",
+    "gc",
+    "cat",
+    "type",
+    "get-item",
+    "gi",
+    "test-path",
+    "select-string",
+    "sls",
+    "findstr",
+    "rg",
+    "select-object",
+    "select",
+    "measure-object",
+    "measure",
+    "sort-object",
+    "sort",
+    "format-table",
+    "ft",
+    "format-list",
+    "fl",
+    "get-filehash",
+    "resolve-path",
+    "get-location",
+    "pwd",
+    "echo",
+    "write-output",
+];
+/// Options of `rg` and `find` that run a program or write a file.
+const ACTING: &[&str] = &[
+    "--pre",
+    "--hostname-bin",
+    "--search-zip",
+    "-z",
+    "-exec",
+    "-execdir",
+    "-ok",
+    "-okdir",
+    "-delete",
+    "-fprint",
+    "-fprint0",
+    "-fprintf",
+    "-fls",
+];
+
+/// The arguments of a command that surely only reads: known programs joined by `|`, `;`,
+/// `&&` or lines, with no redirection, variable, sub-command or block. `None`: not sure.
+fn read_only(command: &str, bash: bool) -> Option<Vec<String>> {
+    let mut text = command.replace("\r\n", "\n");
+    for quiet in ["2>/dev/null", "2>$null", "2>&1"] {
+        text = text.replace(quiet, " ");
+    }
+    // Variables and escapes hide what is read; PowerShell also takes curly quotes as quotes.
+    if text.contains(['$', '`', '%', '\r'])
+        || text.contains(r#"\""#)
+        || text.chars().any(|c| ('\u{2018}'..='\u{201f}').contains(&c))
+    {
+        return None;
+    }
+    // (word, whether any of it was quoted), by command.
+    let mut segments: Vec<Vec<(String, bool)>> = vec![Vec::new()];
+    let (mut word, mut quoted, mut quote) = (String::new(), false, None);
+    let mut chars = text.chars().chain(['\n']).peekable();
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            match c {
+                '\n' => return None,
+                _ if c == q => quote = None,
+                _ => word.push(c),
+            }
+            continue;
+        }
+        let end = match c {
+            '"' | '\'' => {
+                quote = Some(c);
+                quoted = true;
+                continue;
+            }
+            ';' | '|' | '\n' => true,
+            '&' => {
+                chars.next_if_eq(&'&')?;
+                true
+            }
+            '<' | '>' | '(' | ')' | '{' | '}' | '#' | '^' => return None,
+            // An escape in bash: `.\./x` climbs.
+            '\\' if bash => return None,
+            ',' if !bash => false,
+            c if c.is_whitespace() => false,
+            c => {
+                word.push(c);
+                continue;
+            }
+        };
+        if !word.is_empty() || quoted {
+            segments
+                .last_mut()?
+                .push((std::mem::take(&mut word), std::mem::take(&mut quoted)));
+        }
+        if end {
+            segments.push(Vec::new());
+        }
+    }
+    let mut args = Vec::new();
+    for segment in segments {
+        let Some(((program, quoted), rest)) = segment.split_first() else {
+            continue;
+        };
+        let known = if bash {
+            BASH_READS.contains(&program.as_str())
+        } else {
+            POWERSHELL_READS.contains(&program.to_lowercase().as_str())
+        };
+        if *quoted || !known {
+            return None;
+        }
+        for (arg, _) in rest {
+            if arg.starts_with('-') {
+                let name = arg.split('=').next().unwrap_or(arg);
+                if ACTING.contains(&name) || arg.contains(['/', '\\']) || arg.contains("..") {
+                    return None;
+                }
+                continue;
+            }
+            // `.*` also matches `..`.
+            let hidden_glob = arg
+                .split(['/', '\\'])
+                .any(|p| p.starts_with(['.', '[']) && p.contains(['*', '?', '[']) && p.len() > 1);
+            if hidden_glob {
+                return None;
+            }
+            args.push(arg.clone());
+        }
+    }
+    Some(args)
+}

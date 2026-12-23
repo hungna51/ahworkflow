@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+mod folders;
 mod order;
-pub use order::check_order;
+pub use folders::{Folder, folder_refusal};
+pub use order::{check_order, check_order_with};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Guard {
@@ -114,7 +116,7 @@ pub fn check(tool: &str, input: &Value, cwd: &Path, dirs: &[PathBuf], data_dir: 
     let inside = |p: &[String]| allowed.iter().any(|a| p.starts_with(a));
     if matches!(tool, "Bash" | "PowerShell" | "Monitor") {
         let command = input["command"].as_str().unwrap_or_default();
-        return shell(command, &base, &inside);
+        return shell(command, &|word| inside(&parts(word, &base)));
     }
     let data = parts(&data_dir.to_string_lossy(), &base);
     let mut paths: Vec<&str> = ["file_path", "notebook_path", "path"]
@@ -213,7 +215,8 @@ fn name_of(word: &str) -> String {
     w.strip_suffix(".exe").unwrap_or(w).to_owned()
 }
 
-fn shell(command: &str, base: &[String], inside: &dyn Fn(&[String]) -> bool) -> Guard {
+/// The rules of a shell command; `inside` says whether it may name a path without asking.
+fn shell(command: &str, inside: &dyn Fn(&str) -> bool) -> Guard {
     let ask = |why: &str| Guard::Ask(why.to_owned());
     if command.to_lowercase().contains("workflow.json") {
         return ask("Lệnh đụng tới tệp workflow.json");
@@ -278,7 +281,7 @@ fn shell(command: &str, base: &[String], inside: &dyn Fn(&[String]) -> bool) -> 
             ]
             .iter()
             .any(|h| low.starts_with(h));
-            if home || ((is_absolute(word) || climbs(word)) && !inside(&parts(word, base))) {
+            if home || ((is_absolute(word) || climbs(word)) && !inside(word)) {
                 return ask("Lệnh đụng tới đường dẫn ngoài các thư mục đã chọn");
             }
         }
