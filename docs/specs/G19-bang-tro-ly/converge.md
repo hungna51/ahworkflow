@@ -57,7 +57,7 @@ Cả bảng này **chưa thử với Teams thật**. Phiên đơn cũng chưa ch
 
 | Mục spec | Chỗ code/test chứng minh | Còn thiếu gì |
 |---|---|---|
-| 31. Thẻ AI là khung chat của phiên, giao diện như bảng chính | `app/order_ai/`; G19-100, 103 | Thẻ AI **chưa giống hẳn** bảng chính: không có đính kèm, dán ảnh, `@`, `/`, chọn model và mức suy nghĩ, chi phí và token. Việc này lớn, chưa làm |
+| 31. Thẻ AI là khung chat của phiên, giao diện như bảng chính | `app/order_ai/`; G19-100, 103 | Theo mẫu PO duyệt (`DonHang`): ô nhập chỉ có chữ và nút Gửi, app làm đúng vậy. Không có đính kèm, dán ảnh, `@`, `/`, chọn model, chi phí như bảng chính; muốn thêm thì cần PO chốt |
 | 32. Bỏ phần chạy workflow khỏi thẻ AI | G19-100 | Không |
 | 33. Nút Làm đơn, PO gõ thêm được | G19-100, 106 | Không |
 | 34. Chat Điều phối ghim | `core/donai/coordinator.rs`; G19-136, 144 | Chỉ test |
