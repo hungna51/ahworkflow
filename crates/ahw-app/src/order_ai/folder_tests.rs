@@ -231,11 +231,13 @@ fn g19_163_the_session_is_told_the_order_is_accepted_and_its_files_are_here() {
 #[test]
 fn g19_164_the_settings_page_lists_the_folders_and_changes_them() {
     fn page() -> Element {
-        let mut settings = Settings::default();
-        settings.folders = vec![Folder {
-            path: "D:/skills".into(),
-            write: false,
-        }];
+        let settings = Settings {
+            folders: vec![Folder {
+                path: "D:/skills".into(),
+                write: false,
+            }],
+            ..Settings::default()
+        };
         let view = DonaiView {
             settings,
             asking: false,

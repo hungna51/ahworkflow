@@ -292,7 +292,7 @@ fn g19_158_no_folder_of_the_list_relaxes_a_rule_about_sending_or_the_gate() {
     r.denied("Write", file(&r.rw.join("outbox.json")));
     r.denied("mcp__teams__send_message", json!({}));
     r.denied("WebFetch", json!({"url": "https://teams.microsoft.com/x"}));
-    r.asks("Write", file(&r.data.join("workflows/a/workflow.json")));
+    r.denied("Write", file(&r.data.join("workflows/a/workflow.json")));
 }
 
 #[test]
