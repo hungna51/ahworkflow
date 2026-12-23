@@ -5,6 +5,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::plugin_kho_du::or_empty;
 use crate::plugin_tab::TabError;
 
 /// A spelling in the orders that fits no material.
@@ -37,6 +38,10 @@ pub struct Material {
     pub nguon: String,
     pub bi_danh: Vec<String>,
     pub so_tam: i64,
+    /// Family, surface and cutting mode (G18h); `None`: not written.
+    pub ho: Option<String>,
+    pub be_mat: Option<String>,
+    pub che_do_cat: Option<String>,
 }
 
 impl Material {
@@ -291,8 +296,14 @@ pub struct Plate {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct Done {
+    /// The server sends `null` for the one of the two that a tool does not have.
+    #[serde(deserialize_with = "or_empty")]
     pub ban: i64,
+    #[serde(deserialize_with = "or_empty")]
     pub viec: String,
+    /// A change of the data tables is undone by its history id, not by a version (G18h).
+    #[serde(deserialize_with = "or_empty")]
+    pub su: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -316,9 +327,27 @@ pub struct Kho {
     /// Why the store refused the change that was sent; the data is as it was.
     pub loi: Option<String>,
     pub xong: Option<Done>,
+    /// The sheet was copied once: the daily update is off and its materials are edited here (G18h).
+    pub bang_tat: bool,
+    /// Set on a light answer: the results of the queries that were asked, by name. It holds nothing
+    /// else of the store (G18h).
+    pub hoi: Option<serde_json::Map<String, Value>>,
 }
 
 impl Kho {
+    /// A light answer over the screen before it: the lists stay, the answers are the new ones.
+    pub fn over(self, old: Kho) -> Kho {
+        if self.hoi.is_none() {
+            return self;
+        }
+        Kho {
+            hoi: self.hoi,
+            loi: self.loi,
+            xong: self.xong,
+            ..old
+        }
+    }
+
     /// The material a spelling stands for.
     pub fn material(&self, written: &str) -> Option<&Material> {
         let w = fold(written);
