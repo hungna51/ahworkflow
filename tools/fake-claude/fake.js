@@ -23,6 +23,8 @@
 //            here, into the session folder) and replies with Markdown
 //   hanmuc   reports the rate limit
 //   5phut    reports a five minute cache, so the chat turns cold five minutes later
+//   lamdon   the session of an order (what "Làm đơn" sends): reads the order and its thread,
+//            asks a question with pictures, then asks to send a check (see tools/fake-teams)
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
@@ -136,6 +138,25 @@ function pictureQuestions() {
 
 const MARKDOWN = '## Kết quả\n\nĐã xem **hai lỗ** của `mau_tam`, *chưa sửa gì*.\n\n- lỗ trái\n- lỗ phải\n\n1. đo\n2. ghi\n\n```python\nten = tam["ten"]\n```\n\n[Trang web](https://example.com) <b>thẻ HTML hiện thành chữ</b>';
 
+/** One call of a tool of AHW; resolves with what it answered. */
+const ahw = async (name, args) => {
+  const answer = await ask({
+    subtype: 'mcp_message', server_name: 'ahw',
+    message: { jsonrpc: '2.0', id: ++next, method: 'tools/call', params: { name, arguments: args } },
+  });
+  return answer.mcp_response?.result?.content?.[0]?.text ?? '';
+};
+
+async function orderTurn() {
+  say('Đọc đơn và chuỗi trao đổi.');
+  await ahw('doc_don', {});
+  await ahw('doc_chuoi', {});
+  const answer = await ahw('ask_user', { questions: [pictureQuestions().questions[0]] });
+  fs.writeFileSync('ban-ve.txt', 'Bản vẽ giả.\n');
+  const sent = await ahw('gui_check', { noi_dung: 'Nhờ check đơn này, đơn này là đơn test.', tep: ['ban-ve.txt'] });
+  say(`Đã nhận trả lời: ${answer}\n\n${sent}`);
+}
+
 async function turn(text) {
   out({ type: 'system', subtype: 'init', session_id: session, slash_commands: ['compact', 'grilling', 'ohta-doc', 'ohta-ve'] });
   const id = () => 't' + Date.now() + '-' + ++next;
@@ -174,7 +195,9 @@ async function turn(text) {
   if (/\bhanmuc\b/.test(text)) {
     out({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', utilization: 0.98, resetsAt: Math.floor(Date.now() / 1000) + 3600 } });
   }
-  if (/\bhinh\b/.test(text)) {
+  if (/\blamdon\b/.test(text)) {
+    await orderTurn();
+  } else if (/\bhinh\b/.test(text)) {
     await ask({
       subtype: 'mcp_message', server_name: 'ahw',
       message: { jsonrpc: '2.0', id: ++next, method: 'tools/call', params: { name: 'ask_user', arguments: pictureQuestions() } },

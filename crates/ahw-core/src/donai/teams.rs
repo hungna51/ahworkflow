@@ -1,0 +1,363 @@
+//! The [`Sender`] over the Teams plugin, and the reads an order session makes through it.
+//! The plugin is run by the app with the AI account the app names; a model never does either.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
+
+use super::order::OrderRef;
+use super::outbox::{Draft, SendError, Sender};
+use super::{Permit, SendKind};
+use crate::plugin_settings::ProcessEnv;
+
+/// A read of the plugin.
+const READ: Duration = Duration::from_secs(150);
+/// A send, with files going up.
+const SEND: Duration = Duration::from_secs(330);
+/// The plugin reads a thread of at most this many messages; a full one may have been cut.
+const THREAD_MAX: usize = 1000;
+/// How far the clock of Teams may be behind this machine's.
+const SKEW_MS: u64 = 10 * 60 * 1000;
+
+/// What a run of the plugin printed.
+#[derive(Debug, Clone)]
+pub struct Ran {
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunError {
+    /// Nothing ran.
+    Start(String),
+    /// It was killed; what it did is not known.
+    Timeout,
+}
+
+/// Runs the plugin's program.
+pub trait PluginRun: Send + Sync {
+    fn run(&self, args: &[&str], stdin: &Value, timeout: Duration) -> Result<Ran, RunError>;
+}
+
+/// The installed plugin.
+pub struct SystemPlugin {
+    dir: PathBuf,
+    program: String,
+    env: ProcessEnv,
+}
+
+impl SystemPlugin {
+    /// `program` as the plugin's manifest names it, run in `dir` with the settings' `env`.
+    pub fn new(dir: PathBuf, program: String, env: ProcessEnv) -> Self {
+        Self { dir, program, env }
+    }
+}
+
+impl PluginRun for SystemPlugin {
+    fn run(&self, args: &[&str], stdin: &Value, timeout: Duration) -> Result<Ran, RunError> {
+        let local = self.dir.join(&self.program);
+        let program = if Path::new(&self.program).is_relative() && local.exists() {
+            local.to_string_lossy().into_owned()
+        } else {
+            self.program.clone()
+        };
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        let (status, stdout, stderr) = crate::plugin::run_child(
+            &program,
+            &args,
+            self.env.vars.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+            &self.dir,
+            stdin.to_string(),
+            timeout,
+        )
+        .map_err(RunError::Start)?;
+        let hide = |text: String| {
+            (self.env.secrets.iter()).fold(text, |t, s| crate::ai::provider::redact(&t, s))
+        };
+        let status = match status {
+            Ok(s) => s,
+            Err(_) => return Err(RunError::Timeout),
+        };
+        Ok(Ran {
+            code: status.code(),
+            stdout: hide(stdout),
+            stderr: hide(stderr),
+        })
+    }
+}
+
+/// Why a tool of the plugin gave no result.
+#[derive(Debug)]
+enum Failure {
+    /// Nothing was done: it did not run, or it said it refused.
+    Refused(String),
+    /// It may have done it.
+    Unsure(String),
+}
+
+impl Failure {
+    fn why(self) -> String {
+        match self {
+            Failure::Refused(w) | Failure::Unsure(w) => w,
+        }
+    }
+}
+
+/// An error the plugin gives before, or instead of, doing anything. Every other one, also an
+/// unknown one, may have come after the message went out.
+fn refused(why: &str) -> bool {
+    const BEFORE: [&str; 17] = [
+        "Graph 400",
+        "Graph 401",
+        "Graph 403",
+        "Graph 404",
+        "Graph 405",
+        "Graph 409",
+        "Graph 413",
+        "Graph 415",
+        "Graph 422",
+        "Tài khoản `",
+        "Tên `",
+        "Thiếu tham số",
+        "Không có ",
+        "Chưa ",
+        "Không đọc được tệp",
+        "Đường dẫn tệp không hợp lệ",
+        "Công cụ ghi bắt buộc",
+    ];
+    BEFORE.iter().any(|p| why.starts_with(p))
+}
+
+/// What an order's row says.
+#[derive(Debug, Clone, Default)]
+pub struct OrderInfo {
+    /// The order code; the id when the row has none.
+    pub code: String,
+    /// The text of the difficulty column; `None` when the row did not give it.
+    pub level: Option<String>,
+    pub checkers: Vec<String>,
+}
+
+/// The plugin, bound to one order.
+pub struct Teams {
+    run: Arc<dyn PluginRun>,
+    order: OrderRef,
+    /// What went wrong after a message was already out.
+    warnings: Mutex<Vec<String>>,
+}
+
+impl Teams {
+    pub fn new(run: Arc<dyn PluginRun>, order: OrderRef) -> Self {
+        Self {
+            run,
+            order,
+            warnings: Mutex::default(),
+        }
+    }
+
+    fn warn(&self, text: String) {
+        let mut all = self.warnings.lock().unwrap_or_else(PoisonError::into_inner);
+        all.push(text);
+    }
+
+    pub fn take_warnings(&self) -> Vec<String> {
+        std::mem::take(&mut *self.warnings.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// One tool of the plugin, always on this order.
+    fn tool(&self, name: &str, mut args: Value, timeout: Duration) -> Result<Value, Failure> {
+        args["nguon"] = json!(self.order.source);
+        args["don"] = json!(self.order.id);
+        let ran = match self.run.run(&["tool", name], &args, timeout) {
+            Ok(r) => r,
+            Err(RunError::Start(e)) => return Err(Failure::Refused(e)),
+            Err(RunError::Timeout) => return Err(Failure::Unsure("plugin chạy quá giờ".into())),
+        };
+        let mut answer: Value = serde_json::from_str(&ran.stdout).unwrap_or_default();
+        if let Some(why) = answer["error"].as_str() {
+            return Err(if refused(why) {
+                Failure::Refused(why.to_owned())
+            } else {
+                Failure::Unsure(why.to_owned())
+            });
+        }
+        if ran.code == Some(0) && answer["result"].is_object() {
+            return Ok(answer["result"].take());
+        }
+        Err(Failure::Unsure(format!(
+            "plugin không trả kết quả đọc được: {}",
+            ran.stderr.trim()
+        )))
+    }
+
+    /// The plugin's AI account. An error means nothing may be sent.
+    pub fn account(&self) -> Result<String, String> {
+        let ran = (self.run)
+            .run(&["tab", "tai-khoan", "ai"], &json!({}), READ)
+            .map_err(|_| "không chạy được plugin Teams".to_owned())?;
+        let answer: Value = serde_json::from_str(&ran.stdout).unwrap_or_default();
+        if ran.code != Some(0) || answer["mot_lan"] != true {
+            return Err("plugin Teams bản cũ có thể gửi một tin hai lần: cập nhật plugin".into());
+        }
+        (answer["tai_khoan"].as_str().map(str::trim))
+            .filter(|a| !a.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                "plugin Teams chưa đặt tài khoản AI (Cài đặt › Plugin › Teams › Tài khoản)".into()
+            })
+    }
+
+    /// The row of the order, as the plugin gives it.
+    pub fn order_row(&self) -> Result<Value, String> {
+        self.tool("doc-don", json!({}), READ).map_err(Failure::why)
+    }
+
+    pub fn order_info(&self) -> Result<OrderInfo, String> {
+        let row = self.order_row()?;
+        let text = |k: &str| match &row[k] {
+            Value::String(s) => Some(s.trim().to_owned()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        };
+        Ok(OrderInfo {
+            code: text("ma")
+                .filter(|c| !c.is_empty())
+                .unwrap_or_else(|| self.order.id.clone()),
+            level: text("do_kho").map(|l| l.trim_end_matches(".0").to_owned()),
+            checkers: text("nguoi_check")
+                .unwrap_or_default()
+                .split([',', ';'])
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        })
+    }
+
+    /// Every message of the order's thread, or why it cannot be had whole.
+    pub fn thread(&self) -> Result<Vec<Value>, String> {
+        let mut got = self
+            .tool("doc-chuoi", json!({}), READ)
+            .map_err(Failure::why)?;
+        if let Some(why) = got["canh_bao"].as_str() {
+            return Err(why.to_owned());
+        }
+        let Value::Array(all) = got["tin"].take() else {
+            return Err("plugin không trả danh sách tin".into());
+        };
+        if all.len() >= THREAD_MAX {
+            return Err(format!("chuỗi có hơn {THREAD_MAX} tin, không đọc được hết"));
+        }
+        Ok(all)
+    }
+
+    /// Copies the order's attachments into `into`; returns their names.
+    pub fn fetch_files(&self, into: &Path) -> Result<Vec<String>, String> {
+        let got = self
+            .tool("tai-tep", json!({}), SEND)
+            .map_err(Failure::why)?;
+        fs::create_dir_all(into).map_err(|e| e.to_string())?;
+        let mut names = Vec::new();
+        for path in got["tep"].as_array().into_iter().flatten() {
+            let from = Path::new(path.as_str().unwrap_or_default());
+            let Some(name) = from.file_name() else {
+                continue;
+            };
+            fs::copy(from, into.join(name)).map_err(|e| format!("{}: {e}", from.display()))?;
+            names.push(name.to_string_lossy().into_owned());
+        }
+        Ok(names)
+    }
+}
+
+/// Without spaces and `@`, which Teams does not keep the way they were typed.
+fn plain(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace() && *c != '@')
+        .collect()
+}
+
+impl Sender for Teams {
+    fn difficulty(&self, order: &str) -> Result<String, String> {
+        if order != self.order.key() {
+            return Err("không phải đơn của phiên này".into());
+        }
+        self.order_info()?
+            .level
+            .ok_or_else(|| "đơn không có cột độ khó".into())
+    }
+
+    fn send(&self, _permit: &Permit, draft: &Draft) -> Result<(), SendError> {
+        if draft.order != self.order.key() {
+            return Err(SendError::Refused("không phải đơn của phiên này".into()));
+        }
+        let account = self.account().map_err(SendError::Refused)?;
+        let files: Vec<String> = (draft.files.iter())
+            .map(|f| f.to_string_lossy().into_owned())
+            .collect();
+        let message = json!({
+            "tai_khoan": account,
+            "noi_dung": draft.text,
+            "tag": draft.tags,
+            "tep": files,
+            // The plugin must not post a second time on its own.
+            "mot_lan": true,
+        });
+        let out = self.tool("gui-tin", message, SEND).map_err(|f| match f {
+            Failure::Refused(why) => SendError::Refused(why),
+            Failure::Unsure(why) => {
+                if !draft.columns.is_empty() {
+                    self.warn("Cột của đơn chưa đổi: kiểm tin trên Teams rồi sửa tay.".into());
+                }
+                SendError::Unknown(why)
+            }
+        })?;
+        if let Some(why) = out["canh_bao"].as_str() {
+            self.warn(why.to_owned());
+        }
+        // The message is out: what fails from here is told, never sent again.
+        if draft.kind == SendKind::Submit && !files.is_empty() {
+            let attach = json!({"tai_khoan": account, "tep": files});
+            if let Err(f) = self.tool("dinh-tep", attach, SEND) {
+                let why = f.why();
+                self.warn(format!("Đã gửi tin nhưng chưa đính tệp vào đơn: {why}"));
+            }
+        }
+        if !draft.columns.is_empty() {
+            let columns: Map<String, Value> = (draft.columns.iter())
+                .map(|(k, v)| (k.clone(), json!(v)))
+                .collect();
+            let change = json!({"tai_khoan": account, "sua": columns});
+            if let Err(f) = self.tool("sua-don", change, READ) {
+                let why = f.why();
+                self.warn(format!("Đã gửi tin nhưng chưa đổi cột của đơn: {why}"));
+            }
+        }
+        Ok(())
+    }
+
+    fn was_sent(&self, draft: &Draft, since_ms: u64) -> Result<bool, String> {
+        let wanted = plain(&draft.text);
+        if wanted.is_empty() {
+            return Err("tin không có chữ để tìm".into());
+        }
+        let since = i64::try_from(since_ms.saturating_sub(SKEW_MS))
+            .ok()
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .ok_or("giờ không đúng")?
+            .with_timezone(&chrono::Local)
+            .naive_local();
+        Ok(self.thread()?.iter().any(|m| {
+            let text = plain(m["noi_dung"].as_str().unwrap_or_default());
+            // A message with no time counts: better not to send again.
+            let old = (m["luc"].as_str())
+                .and_then(|t| chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S").ok())
+                .is_some_and(|at| at < since);
+            !old && text.contains(&wanted)
+        }))
+    }
+}

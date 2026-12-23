@@ -1,0 +1,431 @@
+//! The AI tab of the order window (G19 spec 31 to 33, 46 and 48): the chat of the order's one
+//! session. The plugin only says where the tab goes (`doc.tab`); `hub.rs` runs the sessions.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use ahw_core::assistant::ask::{self, ASK_USER};
+use ahw_core::assistant::confirm::{Card, Decision};
+use ahw_core::assistant::session::Line;
+use ahw_core::context::Context;
+use ahw_core::donai::SendKind;
+use ahw_core::donai::order::OrderRef;
+use ahw_core::donai::outbox::Status as Sent;
+use ahw_core::donai::teams::SystemPlugin;
+use ahw_core::plugin_settings::ProcessEnv;
+use dioxus::prelude::*;
+
+use crate::assistant::{AskCard, ConfirmCard, Transcript};
+use crate::order_window::OrderOpen;
+use crate::strings::t;
+
+mod hub;
+#[cfg(test)]
+mod tests;
+
+use hub::{OrderAi, Session};
+
+/// What the window needs to reach the order sessions; absent in tests.
+#[derive(Clone)]
+pub struct AiEnv {
+    pub ctx: Context,
+    pub data_dir: PathBuf,
+}
+
+#[derive(Clone)]
+pub struct AiCtx(pub Option<AiEnv>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Status {
+    #[default]
+    None,
+    /// A card waits for the PO.
+    ForYou,
+    Queued,
+    Running,
+    /// There is a chat and nothing runs.
+    Idle,
+}
+
+/// A send that waits for the PO.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SendCard {
+    pub id: String,
+    pub kind: SendKind,
+    pub status: Sent,
+    pub to: Vec<String>,
+    pub text: String,
+    pub files: Vec<String>,
+    /// (role of the column, new value).
+    pub columns: Vec<(String, String)>,
+    /// An earlier send of this kind may have arrived.
+    pub warn: bool,
+}
+
+/// What the tab shows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PaneView {
+    pub lines: Vec<Line>,
+    pub running: bool,
+    pub status: Status,
+    pub queued: Vec<String>,
+    pub cards: Vec<Card>,
+    pub sends: Vec<SendCard>,
+    pub pictures: BTreeMap<String, Arc<str>>,
+    /// The order has a session.
+    pub started: bool,
+    /// Why something did not happen.
+    pub notice: Option<String>,
+    /// The chosen model of Claude Code; empty for its default.
+    pub model: String,
+}
+
+/// What a control of the tab does.
+#[derive(Debug, Clone)]
+pub enum PaneAct {
+    Start,
+    Send(String),
+    Input(String),
+    Stop,
+    Decide(String, Decision),
+    AskOwner(String),
+    Approve(String),
+    Reject(String),
+    DropQueued(usize),
+}
+
+const PRIMARY: &str = "rounded-md border border-[var(--accent-c)] bg-[var(--accent-c)] px-3 py-1 font-semibold text-[var(--accent-fg)] disabled:opacity-45";
+const PLAIN: &str =
+    "rounded-md border border-[var(--border-c)] px-3 py-1 hover:bg-[var(--hover-bg)]";
+
+const SMALL: &str = "shrink-0 rounded-md border border-[var(--border-c)] px-2 py-0.5 text-xs hover:bg-[var(--hover-bg)]";
+
+fn status_words(s: Status) -> &'static str {
+    match s {
+        Status::None => t("order.ai.none_status"),
+        Status::ForYou => t("order.ai.for_you"),
+        Status::Queued => t("order.ai.queued"),
+        Status::Running => t("order.ai.running"),
+        Status::Idle => t("order.ai.idle"),
+    }
+}
+
+fn joined(list: &[String], none: &'static str) -> String {
+    if list.is_empty() {
+        t(none).to_owned()
+    } else {
+        list.join(", ")
+    }
+}
+
+fn send_card(card: &SendCard, on: EventHandler<PaneAct>) -> Element {
+    let title = match card.kind {
+        SendKind::Check => t("order.ai.send_check"),
+        SendKind::Submit => t("order.ai.send_submit"),
+        SendKind::Question => t("order.ai.send_question"),
+    };
+    let columns: Vec<String> = (card.columns.iter())
+        .map(|(role, value)| {
+            let name = if role == "trang_thai" {
+                t("order.ai.status_column")
+            } else {
+                role.as_str()
+            };
+            format!("{name}: {value}")
+        })
+        .collect();
+    let rows = [
+        (t("order.ai.to"), joined(&card.to, "order.ai.no_tag")),
+        (t("order.ai.message"), card.text.clone()),
+        (t("order.ai.files"), joined(&card.files, "order.ai.no_file")),
+        (
+            t("order.ai.columns"),
+            joined(&columns, "order.ai.no_column"),
+        ),
+    ];
+    let (ok, drop) = (card.id.clone(), card.id.clone());
+    rsx! {
+        section {
+            key: "{card.id}",
+            class: "shrink-0 rounded-xl border border-[var(--warn)] bg-[var(--surface)] p-3",
+            "aria-label": t("order.ai.send_label"),
+            "data-role": "send-card",
+            h3 { class: "font-semibold", {title} }
+            dl { class: "mt-2 grid grid-cols-[74px_1fr] gap-x-2.5 gap-y-1",
+                for (name, value) in rows {
+                    dt { class: "text-[var(--text-muted)]", {name} }
+                    dd { class: "min-w-0 whitespace-pre-wrap break-words", {value} }
+                }
+            }
+            if card.warn {
+                p { class: "mt-2 text-[var(--err)]", role: "alert", {t("order.ai.warn_unknown")} }
+            } else if card.status == Sent::Failed {
+                p { class: "mt-2 text-[var(--err)]", {t("order.ai.warn_failed")} }
+            }
+            div { class: "mt-3 flex gap-2",
+                button {
+                    class: PRIMARY,
+                    r#type: "button",
+                    "data-role": "send-ok",
+                    onclick: move |_| on.call(PaneAct::Approve(ok.clone())),
+                    {t("order.ai.send")}
+                }
+                button {
+                    class: PLAIN,
+                    r#type: "button",
+                    "data-role": "send-drop",
+                    onclick: move |_| on.call(PaneAct::Reject(drop.clone())),
+                    {t("order.ai.drop")}
+                }
+            }
+        }
+    }
+}
+
+/// The tab's content; `input` is what the composer holds.
+#[component]
+pub fn AiPane(view: PaneView, input: String, on: EventHandler<PaneAct>) -> Element {
+    let empty = input.trim().is_empty();
+    let footer = if view.model.is_empty() {
+        t("order.ai.footer_default").to_owned()
+    } else {
+        t("order.ai.footer").replace("{model}", &view.model)
+    };
+    let typed = input.clone();
+    let sent = input.clone();
+    let strip = !view.cards.is_empty() || !view.sends.is_empty() || !view.queued.is_empty();
+    rsx! {
+        section {
+            class: "flex min-h-0 flex-1 flex-col gap-2 text-[13px] leading-normal",
+            "aria-label": t("order.ai.label"),
+            "data-role": "ai-tab",
+            // Esc closes a card or a picture here, never the window.
+            onkeydown: move |e: KeyboardEvent| {
+                if e.key() == Key::Escape {
+                    e.stop_propagation();
+                }
+            },
+            p { class: "shrink-0 text-right text-xs text-[var(--text-muted)]", role: "status", "data-role": "ai-status", {status_words(view.status)} }
+            if let Some(why) = view.notice.clone() {
+                p { class: "max-h-20 shrink-0 overflow-y-auto break-words text-[var(--err)]", role: "alert", "data-role": "ai-note", {why} }
+            }
+            if view.started {
+                Transcript { lines: view.lines.clone(), running: view.running, pictures: view.pictures.clone() }
+            } else {
+                div { class: "flex flex-1 flex-col items-start gap-1", "data-role": "ai-empty",
+                    p { class: "font-semibold", {t("order.ai.empty")} }
+                    p { class: "mb-2 text-[var(--text-muted)]", {t("order.ai.empty_hint")} }
+                    button {
+                        class: PRIMARY,
+                        r#type: "button",
+                        "data-role": "ai-start",
+                        onclick: move |_| on.call(PaneAct::Start),
+                        {t("order.ai.start")}
+                    }
+                }
+            }
+            if strip {
+                div { class: "flex min-h-0 flex-col gap-2 overflow-y-auto",
+                    for card in view.cards.clone() {
+                        if card.tool != ASK_USER {
+                            ConfirmCard {
+                                key: "{card.id}",
+                                card: card.clone(),
+                                chat_name: None,
+                                on_decide: {
+                                    let id = card.id.clone();
+                                    move |d| on.call(PaneAct::Decide(id.clone(), d))
+                                },
+                            }
+                        } else if let Ok(questions) = ask::parse(&card.args) {
+                            div { key: "{card.id}", class: "flex shrink-0 flex-col items-start gap-1.5",
+                                div { class: "w-full",
+                                    AskCard {
+                                        id: "order-{card.id}",
+                                        questions,
+                                        pictures: view.pictures.clone(),
+                                        on_decide: {
+                                            let id = card.id.clone();
+                                            move |d| on.call(PaneAct::Decide(id.clone(), d))
+                                        },
+                                    }
+                                }
+                                button {
+                                    class: PLAIN,
+                                    r#type: "button",
+                                    "data-role": "ask-owner",
+                                    onclick: {
+                                        let id = card.id.clone();
+                                        move |_| on.call(PaneAct::AskOwner(id.clone()))
+                                    },
+                                    {t("order.ai.ask_owner")}
+                                }
+                            }
+                        }
+                    }
+                    for card in view.sends.iter() {
+                        {send_card(card, on)}
+                    }
+                    for (i, text) in view.queued.iter().enumerate() {
+                        div { key: "q{i}", class: "flex shrink-0 items-center gap-2 rounded-[10px] border border-dashed border-[var(--border-c)] py-1 pl-3 pr-1.5", "data-role": "queued",
+                            span { class: "min-w-0 flex-1 break-words",
+                                span { class: "text-xs text-[var(--text-muted)]", {t("assistant.queue_label")} " " }
+                                {text.clone()}
+                            }
+                            button {
+                                class: SMALL,
+                                r#type: "button",
+                                "data-role": "queued-drop",
+                                onclick: move |_| on.call(PaneAct::DropQueued(i)),
+                                {t("order.ai.drop")}
+                            }
+                        }
+                    }
+                }
+            }
+            div { class: "flex shrink-0 items-end gap-2 rounded-xl border border-[var(--border-c)] bg-[var(--surface-2)] p-2 focus-within:border-[var(--accent-c)]",
+                textarea {
+                    class: "block min-w-0 flex-1 resize-none border-0 bg-transparent px-1.5 py-1 focus-visible:outline-none",
+                    rows: "2",
+                    spellcheck: "false",
+                    "aria-label": t("order.ai.input"),
+                    placeholder: t("order.ai.placeholder"),
+                    "data-role": "ai-input",
+                    value: typed,
+                    oninput: move |e| on.call(PaneAct::Input(e.value())),
+                    onkeydown: move |e: KeyboardEvent| {
+                        if e.key() == Key::Enter && !e.modifiers().shift() && !e.is_composing() {
+                            e.prevent_default();
+                            on.call(PaneAct::Send(input.clone()));
+                        }
+                    },
+                }
+                if view.running {
+                    button {
+                        class: PLAIN,
+                        r#type: "button",
+                        "data-role": "ai-stop",
+                        onclick: move |_| on.call(PaneAct::Stop),
+                        {t("order.ai.stop")}
+                    }
+                }
+                button {
+                    class: PRIMARY,
+                    r#type: "button",
+                    "data-role": "ai-send",
+                    disabled: empty,
+                    onclick: move |_| on.call(PaneAct::Send(sent.clone())),
+                    {t("order.ai.send")}
+                }
+            }
+            p { class: "shrink-0 text-xs text-[var(--text-muted)]", "data-role": "ai-footer", {footer} }
+        }
+    }
+}
+
+/// The hub and the session of the order of window `o`.
+fn open(env: &AiEnv, o: &OrderOpen) -> Result<(Arc<OrderAi>, Arc<Session>), String> {
+    let hub = OrderAi::shared(&env.data_dir, env.ctx.clone())?;
+    let process = match &o.manager {
+        Some(m) => m.process_env(&o.plugin)?,
+        None => ProcessEnv::default(),
+    };
+    let program = o.tab.first().cloned().unwrap_or_default();
+    let plugin = SystemPlugin::new(o.dir.clone(), program, process);
+    let order = OrderRef {
+        plugin: o.plugin.clone(),
+        source: o.source.clone(),
+        id: o.id.clone(),
+    };
+    let session = hub.session(order, &o.code, Arc::new(plugin));
+    Ok((hub, session))
+}
+
+/// The AI tab of the window of order `o`. Draws nothing without [`AiCtx`].
+#[component]
+pub fn AiTab(o: OrderOpen, code: String, on_wait: EventHandler<bool>) -> Element {
+    let Some(AiCtx(Some(env))) = try_use_context::<AiCtx>() else {
+        return rsx! {};
+    };
+    let mut view = use_signal(PaneView::default);
+    let mut input = use_signal(String::new);
+    let mut error = use_signal(|| None::<String>);
+    let mut busy = use_signal(|| false);
+    let session = use_hook(|| {
+        let mut o = o.clone();
+        o.code = code.clone();
+        open(&env, &o)
+    });
+    let (hub, s) = match session {
+        Ok(both) => both,
+        Err(why) => {
+            return rsx! {
+                p { class: "break-words text-[var(--err)]", role: "alert", "data-role": "ai-note", {why} }
+            };
+        }
+    };
+    let refresh = {
+        let (hub, s) = (hub.clone(), s.clone());
+        move || {
+            let (hub, s) = (hub.clone(), s.clone());
+            async move {
+                let got = tokio::task::spawn_blocking(move || hub.view(&s)).await;
+                if let Ok(now) = got
+                    && *view.peek() != now
+                {
+                    let waits = now.status == Status::ForYou;
+                    view.set(now);
+                    on_wait.call(waits);
+                }
+            }
+        }
+    };
+    // While the window lives.
+    let poll = refresh.clone();
+    use_future(move || {
+        let poll = poll.clone();
+        async move {
+            loop {
+                poll().await;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        }
+    });
+    let on = move |act: PaneAct| {
+        if let PaneAct::Input(text) = act {
+            input.set(text);
+            return;
+        }
+        // Two quick clicks must not run two actions.
+        if *busy.peek() {
+            return;
+        }
+        busy.set(true);
+        let (hub, s, refresh) = (hub.clone(), s.clone(), refresh.clone());
+        spawn(async move {
+            let typed = matches!(act, PaneAct::Send(_));
+            let done = tokio::task::spawn_blocking(move || hub.act(&s, act)).await;
+            match done.map_err(|e| e.to_string()).and_then(|r| r) {
+                Ok(()) => {
+                    error.set(None);
+                    if typed {
+                        input.set(String::new());
+                    }
+                }
+                // The text stays when nothing was taken.
+                Err(e) => error.set(Some(e)),
+            }
+            refresh().await;
+            busy.set(false);
+        });
+    };
+    let mut shown = view();
+    if let Some(e) = error() {
+        shown.notice = Some(e);
+    }
+    rsx! {
+        AiPane { view: shown, input: input(), on }
+    }
+}

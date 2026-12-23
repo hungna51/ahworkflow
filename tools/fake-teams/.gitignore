@@ -1,0 +1,5 @@
+*
+!.gitignore
+!plugin.toml
+!fake-teams.cmd
+!fake.js

@@ -584,6 +584,17 @@ impl Agent {
             })?;
             args = serde_json::json!({ "questions": kept });
         }
+        // An order session says who is asked: `Null` shows the card to the PO.
+        if let Some(order) = &self.order {
+            let mut asked = self
+                .redactor
+                .redact_value(&serde_json::json!({ "questions": questions }));
+            asked["files_dir"] = serde_json::json!(self.log.files_dir());
+            match (order.call)(ASK_USER, &asked) {
+                Ok(Value::Null) => {}
+                answered => return Ok(answered),
+            }
+        }
         let card = Card {
             id: call.id.clone(),
             tool: call.name.clone(),
@@ -612,6 +623,10 @@ impl Agent {
         let open = (!workflow.is_empty() && name.file_name() == Some(name.as_os_str()))
             .then(|| self.data_dir.join("workflows").join(name));
         let claude = self.claude.iter().flat_map(|c| c.dirs.iter().cloned());
+        // A picture of an order session may be sent to Teams: the order folder only.
+        if self.order.is_some() {
+            return claude.collect();
+        }
         open.into_iter()
             .chain(claude)
             .chain(self.settings.claude_dirs.iter().map(PathBuf::from))

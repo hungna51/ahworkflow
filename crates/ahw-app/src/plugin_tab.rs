@@ -781,13 +781,10 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
     // What a click on a row of the Orders tab needs to open that order's window (G16 item 16).
     let (tab_dir, tab_cmd) = (dir.clone(), command.clone());
     let settings = try_use_context::<Arc<ahw_core::settings::SettingsStore>>();
-    let ai = try_use_context::<crate::run::Hosts>()
-        .zip(try_use_context::<ahw_core::context::Context>())
-        .map(|(hosts, ctx)| crate::order_ai::AiEnv {
-            hosts,
-            ctx,
-            root: crate::data_dir().join("workflows"),
-        });
+    let ai = try_use_context::<ahw_core::context::Context>().map(|ctx| crate::order_ai::AiEnv {
+        ctx,
+        data_dir: crate::data_dir(),
+    });
     let (dir_side, command_side) = (dir.clone(), command.clone());
     let mut panel = use_signal(|| {
         let mut p = Panel::new(dir, command);
@@ -3580,5 +3577,30 @@ mod g8_tests {
             assert_ne!(pending(&p).as_deref(), Some(next.as_str()));
             assert!(p.notice.is_some());
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod g19_fake_teams {
+    use super::*;
+
+    /// The fake plugin of `tools/`: its row is found and drawn as a button, so it can be
+    /// pressed open (needs node, as the CSS test does).
+    #[test]
+    fn g19_112_a_row_of_the_fake_teams_plugin_can_be_pressed() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/fake-teams");
+        let cmd: Vec<String> = ["fake-teams.cmd", "tab", "don"].map(String::from).to_vec();
+        let mut panel = Panel::new(dir, cmd);
+        let job = panel.load();
+        let screen = plugin_tab::run_screen(
+            &job.dir,
+            &job.command,
+            &job.stdin,
+            &Default::default(),
+            std::time::Duration::from_secs(60),
+        );
+        panel.finish(job.at, screen.map_err(|e| e.to_string()));
+        let (_, code, _) = order_row(&panel, "7").expect("the row");
+        assert_eq!(code, "AB-7");
     }
 }

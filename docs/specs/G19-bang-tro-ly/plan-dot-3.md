@@ -22,3 +22,27 @@ Cổng này áp cho việc **AI** gửi (phiên đơn và Điều phối). Ngư�
 
 1. Lõi (PR 3a): `ahw-core/src/donai/{mod,outbox,intake,board}.rs`, `check_order`. Test `crates/ahw-core/tests/g19_don.rs` (G19-71 đến G19-84). Soát riêng trước khi gộp.
 2. Giao diện và nối plugin (PR 3b): thẻ AI của cửa sổ đơn thành khung chat (bỏ phần chạy workflow trong thẻ đó), công cụ của phiên đơn (đọc tin, gửi check, nộp, hỏi), theo dõi tin tag, Người triển khai = AI, thẻ duyệt, chat Điều phối ghim, bảng tình trạng, dòng chuông người lạ, trang Cài đặt, giữ ấm đơn chờ check. Plugin giả để test.
+
+## PR 3b phần 1: nối plugin, phiên đơn, thẻ AI
+
+### Lõi (`ahw-core/src/donai/`)
+
+- `order.rs`: một đơn là `(plugin, nguồn, id)`; khóa của đơn trong sổ gửi là mảng JSON của ba chữ đó. Tệp của đơn ở `<data>/don/<plugin>/<nguồn>/<id>/`. Cuộc chat ở `<data>/donai/chats/<plugin>/<nguồn>/<id>/`, ngoài lịch sử của trợ lý chính, và chỉ bộ chạy phiên đơn mở nó (luôn có `Agent::with_order`).
+- `settings.rs`: `<data>/donai/settings.json`. Công tắc mặc định tắt; thiếu hoặc hỏng thì coi là tắt. Trạng thái ghi khi gửi check và khi nộp, người phụ trách, bảng quyền theo độ khó.
+- `teams.rs`: `Sender` thật, chạy plugin qua trait `PluginRun`. Tài khoản gửi là tài khoản AI của plugin (`tab tai-khoan ai`); chưa đặt, hoặc plugin chưa biết gửi một lần (`mot_lan`), thì từ chối gửi. Lỗi rõ là chưa gửi → `Refused`; mọi lỗi khác → `Unknown`. `was_sent` trả lỗi khi không đọc được cả chuỗi tin, so giờ lệch được 10 phút. Gửi xong mới ghi cột và đính tệp; lỗi ở hai bước này chỉ cảnh báo, không gửi lại tin.
+- `tools.rs`: công cụ của phiên đơn (`doc_don`, `doc_chuoi`, `gui_check`, `nop_bai`, và chính sách của `ask_user`). Đơn, cột và người được tag do app đặt. Tệp gửi phải nằm trong thư mục đơn. Trong một lượt, lần gửi thứ hai cùng loại phải chờ PO. Thẻ chờ mới thay thẻ chờ cũ cùng loại. Quá 3 vòng sửa thì không gửi nữa.
+- Hỏi người phụ trách là một loại gửi mới (`SendKind::Question`), đi qua cùng cổng với quyền của gửi check; hình được khoanh hẳn vào ảnh.
+
+### Plugin Teams (repo `ahw-plugin-teams`)
+
+Cần sửa: khi Teams trả 5xx lúc tạo chuỗi, plugin đăng tin lần hai dạng link. Thêm tham số `mot_lan` cho `gui-tin` (không đăng lần hai sau 5xx) và lệnh đọc `tab tai-khoan ai`.
+
+### Giao diện
+
+Thẻ AI của cửa sổ đơn thành khung chat của phiên: dòng thời gian, thẻ câu hỏi (nút gửi người phụ trách), thẻ xin phép, thẻ duyệt gửi, hàng đợi, ô nhập; nút **Làm đơn** khi chưa có phiên. Cửa sổ hẹp dưới 1000px mở thẻ bằng nút trên thanh tiêu đề. Một `Board` cho cả app.
+
+Test: `crates/ahw-core/tests/g19_phien.rs` (G19-85 đến G19-99), `crates/ahw-app/src/order_ai/tests.rs` (G19-100 đến G19-106).
+
+Thêm khi làm: lần gửi đi được cũng bỏ thẻ chờ cũ cùng loại; thẻ AI báo ngay khi mở nếu thiếu Claude Code hoặc skill.
+
+Chạy thử không cần Teams: `tools/fake-teams/` (plugin giả) và chữ `lamdon` của `tools/fake-claude`.

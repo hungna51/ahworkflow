@@ -23,3 +23,12 @@
 - Thẻ xin phép khi đọc ngoài thư mục ở chế độ Auto, và từ chối thẻ đó.
 - Biểu tượng lửa hiện "còn 60 phút".
 - Liên kết Markdown hiện thành nút.
+
+## Thử qua giao diện app (máy PO, Claude Code thật, sau hungna51/ahworkflow#570)
+
+- Câu hỏi về bản vẽ PNG: Claude tự dùng `path` và `mark`, khoanh đúng chỗ, hiện đúng trên thẻ và khi phóng to.
+- Ở Auto, lệnh ghi lên Teams bằng công cụ dòng lệnh ra thẻ xin phép; từ chối thì dừng.
+- Giữ ấm qua 50 phút: biểu tượng về lại còn 58 phút, tệp phiên không đổi, chat không thêm dòng.
+- Liên kết `https` mở trình duyệt, `file:///` mở trong khung Files.
+- agy: thử bằng dòng lệnh với đúng lời dặn gọi công cụ, gọi được `list_workflows` và `ask_user` có hình. Chưa thử qua giao diện.
+- Điểm 12 (`claude.cmd` của npm): chưa thử.

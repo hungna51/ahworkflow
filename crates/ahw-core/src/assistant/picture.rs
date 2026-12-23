@@ -59,6 +59,12 @@ pub fn resolve(questions: &mut [Question], roots: &[PathBuf], log: &SessionLog) 
     failed
 }
 
+/// The picture as PNG with a red outline drawn into it around each of `marks` (fractions).
+/// What leaves the app must carry the circles the card only lays over the picture.
+pub fn burn(bytes: &[u8], marks: &[[f64; 4]]) -> Result<Vec<u8>, String> {
+    bitmap::burn(bytes, marks)
+}
+
 /// The bytes to keep, their extension and where they came from.
 fn load(picture: &Picture, roots: &[PathBuf]) -> Result<(Vec<u8>, &'static str, String), String> {
     if let Some(svg) = &picture.svg {
@@ -355,6 +361,84 @@ mod bitmap {
     /// A picture with more pixels than this is not opened.
     const PIXELS: u64 = 50_000_000;
 
+    /// The pixels as a PNG.
+    fn png(pixels: &[u8], width: u32, height: u32) -> windows::core::Result<Vec<u8>> {
+        let picture = InMemoryRandomAccessStream::new()?;
+        let encoder =
+            BitmapEncoder::CreateAsync(BitmapEncoder::PngEncoderId()?, &picture)?.join()?;
+        encoder.SetPixelData(
+            BitmapPixelFormat::Bgra8,
+            BitmapAlphaMode::Straight,
+            width,
+            height,
+            96.0,
+            96.0,
+            pixels,
+        )?;
+        encoder.FlushAsync()?.join()?;
+        let length = u32::try_from(picture.Size()?).unwrap_or(u32::MAX);
+        let reader = DataReader::CreateDataReader(&picture.GetInputStreamAt(0)?)?;
+        reader.LoadAsync(length)?.join()?;
+        let mut out = vec![0; length as usize];
+        reader.ReadBytes(&mut out)?;
+        Ok(out)
+    }
+
+    /// The whole image with a red outline around each of `marks`, as PNG.
+    pub fn burn(bytes: &[u8], marks: &[[f64; 4]]) -> Result<Vec<u8>, String> {
+        let drawn = || -> windows::core::Result<Option<Vec<u8>>> {
+            let source = InMemoryRandomAccessStream::new()?;
+            let writer = DataWriter::CreateDataWriter(&source)?;
+            writer.WriteBytes(bytes)?;
+            writer.StoreAsync()?.join()?;
+            writer.DetachStream()?;
+            source.Seek(0)?;
+            let decoder = BitmapDecoder::CreateAsync(&source)?.join()?;
+            let (w, h) = (
+                decoder.OrientedPixelWidth()?,
+                decoder.OrientedPixelHeight()?,
+            );
+            if u64::from(w) * u64::from(h) > PIXELS {
+                return Ok(None);
+            }
+            let mut pixels = decoder
+                .GetPixelDataTransformedAsync(
+                    BitmapPixelFormat::Bgra8,
+                    BitmapAlphaMode::Straight,
+                    &BitmapTransform::new()?,
+                    ExifOrientationMode::RespectExifOrientation,
+                    ColorManagementMode::DoNotColorManage,
+                )?
+                .join()?
+                .DetachPixelData()?
+                .to_vec();
+            let line = (w.max(h) / 200).max(2);
+            for &[x, y, rw, rh] in marks {
+                let at = |v: f64, full: u32| ((v * f64::from(full)) as u32).min(full);
+                let (left, top) = (at(x, w), at(y, h));
+                let (right, bottom) = (at(x + rw, w), at(y + rh, h));
+                for py in top..bottom {
+                    for px in left..right {
+                        let edge = px < left + line
+                            || px + line >= right
+                            || py < top + line
+                            || py + line >= bottom;
+                        if edge {
+                            let i = ((py * w + px) * 4) as usize;
+                            pixels[i..i + 4].copy_from_slice(&[0x1e, 0x1e, 0xc8, 0xff]);
+                        }
+                    }
+                }
+            }
+            png(&pixels, w, h).map(Some)
+        };
+        match drawn() {
+            Ok(Some(out)) => Ok(out),
+            Ok(None) => Err("ảnh có quá nhiều điểm ảnh để khoanh".into()),
+            Err(e) => Err(format!("không khoanh được ảnh: {}", e.message())),
+        }
+    }
+
     /// The part `[x, y, width, height]` (fractions) of an image file, as PNG.
     pub fn crop(bytes: &[u8], [x, y, w, h]: [f64; 4]) -> Result<Vec<u8>, String> {
         let cut = || -> windows::core::Result<Option<Vec<u8>>> {
@@ -400,25 +484,7 @@ mod bitmap {
                 )?
                 .join()?
                 .DetachPixelData()?;
-            let picture = InMemoryRandomAccessStream::new()?;
-            let encoder =
-                BitmapEncoder::CreateAsync(BitmapEncoder::PngEncoderId()?, &picture)?.join()?;
-            encoder.SetPixelData(
-                BitmapPixelFormat::Bgra8,
-                BitmapAlphaMode::Straight,
-                bounds.Width,
-                bounds.Height,
-                96.0,
-                96.0,
-                &pixels,
-            )?;
-            encoder.FlushAsync()?.join()?;
-            let length = u32::try_from(picture.Size()?).unwrap_or(u32::MAX);
-            let reader = DataReader::CreateDataReader(&picture.GetInputStreamAt(0)?)?;
-            reader.LoadAsync(length)?.join()?;
-            let mut out = vec![0; length as usize];
-            reader.ReadBytes(&mut out)?;
-            Ok(Some(out))
+            png(&pixels, bounds.Width, bounds.Height).map(Some)
         };
         match cut() {
             Ok(Some(png)) => Ok(png),
@@ -432,6 +498,10 @@ mod bitmap {
 mod bitmap {
     pub fn crop(_: &[u8], _: [f64; 4]) -> Result<Vec<u8>, String> {
         Err("chỉ Windows mới cắt được ảnh".into())
+    }
+
+    pub fn burn(_: &[u8], _: &[[f64; 4]]) -> Result<Vec<u8>, String> {
+        Err("chỉ Windows mới khoanh được ảnh".into())
     }
 }
 

@@ -1,0 +1,11 @@
+# A stand-in for the Teams plugin, to try the AI tab of the order window without Teams.
+# Copy this folder to <data>\plugins\fake-teams (see fake.js). Nothing leaves the machine.
+[plugin]
+title = "Teams giả"
+version = "0.1.0"
+description = "Đơn thử để xem thẻ AI. Không gửi gì ra ngoài."
+
+[[tab]]
+name = "don"
+title = "Đơn thử"
+command = ["fake-teams.cmd", "tab", "don"]

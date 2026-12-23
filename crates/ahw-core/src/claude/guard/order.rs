@@ -63,6 +63,9 @@ const BANNED_IN_SHELL: &[(&str, &str)] = &[
     ("board.json", "sửa bảng phiên của AHW"),
     ("seen.json", "sửa sổ tin đã đọc của AHW"),
     ("outbox-files", "đụng tới bản sao tệp chờ gửi của AHW"),
+    // The switch and the rules of the gate (the order folders are under `don`).
+    ("donai/", "đụng tới sổ và cài đặt gửi của AHW"),
+    ("donai\\", "đụng tới sổ và cài đặt gửi của AHW"),
 ];
 
 /// Programs that only move data to another machine.
