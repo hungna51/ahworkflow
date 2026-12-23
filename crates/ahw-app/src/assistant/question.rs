@@ -81,7 +81,7 @@ impl AskDraft {
     pub fn button_words(&self, qs: &[Question]) -> &'static str {
         if self.at + 1 < qs.len() {
             t("assistant.ask_next")
-        } else if self.all_done(qs) {
+        } else if qs.len() == 1 || self.all_done(qs) {
             t("assistant.ask_send")
         } else {
             t("assistant.ask_missing")
