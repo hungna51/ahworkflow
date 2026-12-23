@@ -306,7 +306,11 @@ impl Grants {
                 if text.starts_with('-') && !text.contains('=') {
                     return !text.contains(['/', '\\']);
                 }
-                let named = is_absolute(path) || climbs(path) || path.contains(['/', '\\']);
+                // `.*` also matches `..`.
+                let named = is_absolute(path)
+                    || climbs(path)
+                    || path.contains(['/', '\\'])
+                    || hidden_glob(path);
                 !named || inside(path)
             })
     }
@@ -448,7 +452,7 @@ fn one_path(text: &str) -> bool {
     text.contains(' ')
         && (is_absolute(text) || climbs(text))
         && !text.contains([';', '|', '&', '<', '>'])
-        && ![" /", " \\"].iter().any(|s| text.contains(s))
+        && ![" /", " \\", " ..", " ~"].iter().any(|s| text.contains(s))
         && text.rfind(':').is_none_or(|at| at == 1)
 }
 

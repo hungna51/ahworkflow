@@ -21,6 +21,8 @@ pub(super) struct Split {
     pub segments: Vec<Vec<Word>>,
 }
 
+/// Besides the launchers, programs that run one of their words as a command.
+const EVALUATORS: &[&str] = &["eval", "trap", "watch", "su", "source"];
 /// Options that hand an interpreter its code as text.
 const CODE_OPTIONS: &[&str] = &["-c", "-e", "--eval", "-p", "--print"];
 
@@ -147,6 +149,7 @@ pub(super) fn split(command: &str, bash: bool, home: Option<&str>) -> Option<Spl
         };
         let program = name_of(&first.text);
         LAUNCHERS.contains(&program.as_str())
+            || EVALUATORS.contains(&program.as_str())
             || is_runner(&program)
                 && segment[1..]
                     .iter()
