@@ -9,7 +9,11 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::folders::{Grants, books};
-use super::{Folder, Guard, WRITERS, check, name_of, parts};
+use super::words;
+use super::{
+    Folder, Guard, SEND_TOOLS, WRITERS, check, flags, is_runner, is_script, is_teams, name_of,
+    only_help, parts, script_run, tries,
+};
 
 /// Text that never belongs in a command, path or address of an order session.
 const BANNED: &[(&str, &str)] = &[
@@ -189,7 +193,14 @@ pub fn check_order_with(
         return deny("đặt việc chạy ở ngoài phiên");
     }
     if matches!(tool, "Bash" | "PowerShell" | "Monitor") {
-        if let Some(why) = command_reason(input["command"].as_str().unwrap_or_default()) {
+        let command = input["command"].as_str().unwrap_or_default();
+        // With a list, also read with the profile folder written out, as it is judged below.
+        let written = grants
+            .as_ref()
+            .map(|_| words::expand(command, tool != "PowerShell", words::home().as_deref()));
+        let reason =
+            command_reason(command).or_else(|| written.as_deref().and_then(command_reason));
+        if let Some(why) = reason {
             return deny(why);
         }
     } else {
@@ -408,16 +419,32 @@ fn segment_reason(cased: &[String]) -> Option<&'static str> {
     if flag("tool") && (has("gui-tin") || has("sua-don") || has("dinh-tep")) {
         return Some("gọi công cụ ghi của plugin Teams");
     }
-    let rehearsal = flag("--thu") || flag("--dry-run");
+    let run = script_run(cased);
+    if let Some((_, args)) = run
+        && !tries(args)
+        && flags(args).any(|a| SEND_TOOLS.contains(&a))
+    {
+        return Some("gọi công cụ ghi của plugin Teams");
+    }
+    // `--dry-run` means nothing to a script.
+    let script = names.iter().any(|n| is_runner(n) || is_script(n));
+    let rehearsal = tries(cased) || (!script && flag("--dry-run"));
     if words.iter().any(|w| w.starts_with("--gui-chuoi")) && !rehearsal {
-        return Some("gửi chuỗi đơn khi không có --thu hoặc --dry-run");
+        return Some("gửi chuỗi đơn khi không có --thu");
     }
     if words.iter().any(|w| w.starts_with("--nhan-don")) && !rehearsal {
-        return Some("nhận đơn khi không có --thu hoặc --dry-run");
+        return Some("nhận đơn khi không có --thu");
     }
     // AHW itself would run a workflow that sends.
     if command_at(words, &names).is_some_and(|i| matches!(names[i].as_str(), "ahw" | "ahw-app")) {
         return Some("chạy AHWorkflow");
+    }
+    if let Some((script, args)) = run
+        && is_teams(script)
+    {
+        let excused = tries(args) || only_help(args);
+        let args: Vec<String> = args.iter().map(|a| a.to_lowercase()).collect();
+        return (!excused && !teams_allowed(&args)).then_some(TEAMS_WRITE);
     }
     teams_program(words, &names)
 }
@@ -508,6 +535,8 @@ fn command_at(words: &[String], names: &[String]) -> Option<usize> {
     })
 }
 
+const TEAMS_WRITE: &str = "chạy chương trình Teams để ghi hoặc gửi";
+
 /// A program with `teams` in its name may only read or work on this machine.
 fn teams_program(words: &[String], names: &[String]) -> Option<&'static str> {
     let command = command_at(words, names);
@@ -527,6 +556,11 @@ fn teams_program(words: &[String], names: &[String]) -> Option<&'static str> {
     if rest.iter().any(|w| w == "--dry-run" || w == "--help") {
         return None;
     }
+    (!teams_allowed(rest)).then_some(TEAMS_WRITE)
+}
+
+/// Whether the words after a Teams program only read or work on this machine.
+fn teams_allowed(rest: &[String]) -> bool {
     let args: Vec<&str> = (rest.iter())
         .filter(|w| !w.starts_with('-'))
         .map(String::as_str)
@@ -537,13 +571,11 @@ fn teams_program(words: &[String], names: &[String]) -> Option<&'static str> {
         |w: &str, verbs: &[&str]| verbs.contains(&w.split(['-', '_']).next().unwrap_or_default());
     // `list delete 5`: a write further on makes the read verb only the name of a group.
     let writes_later = args.iter().take(3).any(|w| WRITE_VERBS.contains(w));
-    let allowed = LOCAL_GROUPS.contains(&first)
+    LOCAL_GROUPS.contains(&first)
         || (first == "lamdon"
             && (matches!(second, "render" | "redraw" | "open") || second.starts_with("cap")))
         || (!writes_later
-            && (verb(first, READ_VERBS)
-                || (!verb(first, WRITE_VERBS) && verb(second, READ_VERBS))));
-    (!allowed).then_some("chạy chương trình Teams để ghi hoặc gửi")
+            && (verb(first, READ_VERBS) || (!verb(first, WRITE_VERBS) && verb(second, READ_VERBS))))
 }
 
 #[cfg(test)]
@@ -652,7 +684,7 @@ mod tests {
             "cli-anything-ohta-teams lamdon open 7",
             "cli-anything-ohta-teams lamdon cap 7",
             "python lamdon.py --gui-chuoi-don 7 --thu",
-            "python lamdon.py --gui-chuoi-don 7 --dry-run",
+            "cli-anything-ohta-teams send --order 7 --dry-run",
         ] {
             assert_eq!(
                 guard("PowerShell", json!({ "command": command })),

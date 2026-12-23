@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Guard, check, climbs, is_absolute, parts, protected, shell};
+use super::words::{self, Word};
+use super::{Guard, check, climbs, is_absolute, parts, protected, shell, text_rules};
 
 /// One entry of the list in Settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -246,6 +247,77 @@ impl Grants {
         real(path, &self.cwd)
     }
 
+    /// `command` with each path judged whole (a quoted path with spaces that `inside` takes,
+    /// the script of [`Self::check_script`]) replaced by a short name, so that the word by
+    /// word rules do not judge it. Unchanged when the split is not certain.
+    fn mask(
+        &self,
+        command: &str,
+        bash: bool,
+        native: &dyn Fn(&str) -> String,
+        inside: &dyn Fn(&str) -> bool,
+    ) -> String {
+        let Some(split) = words::split(command, bash, None) else {
+            return command.to_owned();
+        };
+        let mut spans = Vec::new();
+        for segment in &split.segments {
+            let script = self.check_script(segment, native, inside);
+            for (at, word) in segment.iter().enumerate() {
+                let whole = word.quoted && one_path(&word.text) && inside(&word.text);
+                if whole || script && at == 2 {
+                    spans.push((word.span.clone(), short(word)));
+                }
+            }
+        }
+        words::replace(&command.replace("\r\n", "\n"), &spans)
+    }
+
+    /// Whether a command is `python -I <script> …` with a script that stands in a read only
+    /// folder, so that the session cannot have written it, and every other path it names is
+    /// one the session may write.
+    fn check_script(
+        &self,
+        words: &[Word],
+        native: &dyn Fn(&str) -> String,
+        inside: &dyn Fn(&str) -> bool,
+    ) -> bool {
+        let [program, flag, script, args @ ..] = words else {
+            return false;
+        };
+        let name = program.text.to_lowercase();
+        if program.quoted
+            || !matches!(name.as_str(), "python" | "python.exe" | "py" | "py.exe")
+            || flag.text != "-I"
+        {
+            return false;
+        }
+        let script = native(&script.text);
+        // Absolute: after a `cd` a relative one would name another file.
+        Path::new(&script).is_absolute()
+            && script.to_lowercase().ends_with(".py")
+            && !script.contains(['*', '?', '['])
+            && Path::new(&script).is_file()
+            && self.real_of(&script).and_then(|p| self.access(&p)) == Some(false)
+            && args.iter().all(|arg| {
+                let text = arg.text.as_str();
+                let option = text.starts_with('-');
+                // `-oC:/x`: a path glued to its option cannot be told apart.
+                if option && !text.contains('=') {
+                    return !text.contains(['/', '\\']);
+                }
+                // A path may hold `=` itself, so what follows each one is judged, and a
+                // word that is no option also as a whole.
+                let after = text.match_indices('=').map(|(at, _)| &text[at + 1..]);
+                (!option).then_some(text).into_iter().chain(after).all(|p| {
+                    // `.*` also matches `..`.
+                    let named =
+                        is_absolute(p) || climbs(p) || p.contains(['/', '\\']) || hidden_glob(p);
+                    !named || inside(p)
+                })
+            })
+    }
+
     pub(super) fn check(
         &self,
         tool: &str,
@@ -289,6 +361,8 @@ impl Grants {
     }
 
     fn shell(&self, command: &str, bash: bool) -> Guard {
+        // The profile folder is written out, so that it is judged like any other path.
+        let command = &words::expand(command, bash, words::home().as_deref());
         // Git Bash writes `C:\x` as `/c/x`.
         let native = |word: &str| {
             let b = word.as_bytes();
@@ -321,13 +395,10 @@ impl Grants {
             return Guard::Pass;
         }
         // A command that may write: only the order folder and the read and write entries.
-        if self.names_read_only(command) {
-            let other = shell(command, &|_| true);
-            return match other {
-                Guard::Pass => Guard::Ask("Lệnh đụng tới thư mục chỉ đọc".into()),
-                other => other,
-            };
-        }
+        // PowerShell takes curly quotes as quotes, and the rules below do not read them.
+        let curly = command
+            .chars()
+            .any(|c| ('\u{2018}'..='\u{201f}').contains(&c));
         let inside = |word: &str| {
             let word = native(word);
             // A wildcard or a variable may stand for anything under the part before it.
@@ -339,17 +410,62 @@ impl Grants {
                 && (self.real_of(&word)).is_some_and(|p| self.access(&p) == Some(true))
                 && (self.real_of(fixed)).is_some_and(|p| !self.holds_read_only(&p))
         };
+        // The words below may drop a path, so the rules on the text read the whole command.
+        if let Some(other) = text_rules(command) {
+            return other;
+        }
+        let masked = self.mask(command, bash, &native, &inside);
+        if self.names_read_only(&masked) {
+            return match shell(&masked, &|_| true) {
+                Guard::Pass => Guard::Ask("Lệnh đụng tới thư mục chỉ đọc".into()),
+                other => other,
+            };
+        }
         // The rules split at spaces: `"…/tool old/a"` would pass as inside `…/tool`.
         let spaced_outside = ['"', '\''].iter().any(|q| {
-            (command.split(*q).skip(1).step_by(2))
-                .any(|s| s.contains(' ') && is_absolute(s) && !inside(s))
+            (masked.split(*q).skip(1).step_by(2))
+                .any(|s| s.contains(' ') && (is_absolute(s) || climbs(s)) && !inside(s))
         });
-        match shell(command, &inside) {
-            Guard::Pass if spaced_outside => {
+        match shell(&masked, &inside) {
+            Guard::Pass if spaced_outside || curly || under_variable(command) => {
                 Guard::Ask("Lệnh đụng tới đường dẫn ngoài các thư mục đã chọn".into())
             }
             other => other,
         }
+    }
+}
+
+/// Whether a path starts at a variable: nothing says where it leads.
+fn under_variable(command: &str) -> bool {
+    command
+        .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '=' | '<' | '>' | ','))
+        .any(|word| {
+            let named = match word.as_bytes() {
+                [b'$', next, ..] => next.is_ascii_alphabetic() || matches!(next, b'_' | b'{'),
+                [b'%', rest @ ..] => rest.contains(&b'%'),
+                _ => false,
+            };
+            named && word.contains(['/', '\\'])
+        })
+}
+
+/// A quoted word that is one path with spaces: nothing in it that a second reading could take
+/// for another path or command.
+fn one_path(text: &str) -> bool {
+    text.contains(' ')
+        && (is_absolute(text) || climbs(text))
+        && !text.contains([';', '|', '&', '<', '>'])
+        && ![" /", " \\", " ..", " ~"].iter().any(|s| text.contains(s))
+        && text.rfind(':').is_none_or(|at| at == 1)
+}
+
+/// A relative word that keeps the file name, which the other rules may care about.
+fn short(word: &Word) -> String {
+    let name = word.text.rsplit(['/', '\\']).next().unwrap_or_default();
+    if name.contains(char::is_whitespace) || matches!(name, "" | "." | "..") {
+        "x".to_owned()
+    } else {
+        format!("x/{name}")
     }
 }
 
