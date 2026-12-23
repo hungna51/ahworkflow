@@ -47,9 +47,9 @@ pub fn Shown(
     let marks = picture.marks().unwrap_or_default();
     // A marked picture's box is the picture itself, so the outlines fall where they should.
     let size = match (small, marks.is_empty()) {
-        (true, true) => "h-20 w-28 object-contain",
-        (true, false) => "max-h-20 max-w-28 object-contain",
-        _ => "max-h-48 max-w-full object-contain",
+        (true, true) => "block h-20 w-28 object-contain",
+        (true, false) => "block max-h-20 max-w-28 object-contain",
+        _ => "block max-h-48 max-w-full object-contain",
     };
     let source = picture.source.clone().unwrap_or_default();
     rsx! {
@@ -62,7 +62,7 @@ pub fn Shown(
                 title: zoom,
                 onmounted: move |e| opener.set(Some(e.data())),
                 onclick: move |_| big.set(true),
-                Marked { marks: marks.clone(), img { class: "block {size}", src: "{url}", alt: alt.clone() } }
+                Marked { marks: marks.clone(), img { class: size, src: "{url}", alt: alt.clone() } }
             }
             figcaption { class: if small { "w-28 break-words text-xs text-[var(--text-muted)]" } else { "break-words text-xs text-[var(--text-muted)]" },
                 {source}
