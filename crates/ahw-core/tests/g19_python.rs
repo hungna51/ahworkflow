@@ -562,3 +562,28 @@ fn g19_200_the_main_panel_waits_and_refuses_as_before() {
 fn g19_201_a_work_card_of_an_order_waits_three_minutes() {
     assert_eq!(ORDER_WORK_WAIT, Duration::from_secs(3 * 60));
 }
+
+#[test]
+fn g19_205_a_where_with_other_switches_is_judged_as_before() {
+    let order = Order::new();
+    let dirs = [order.root.path().join("don")];
+    let command = "where /q python";
+    let got = check_order_with(
+        "PowerShell",
+        &json!({ "command": command }),
+        &dirs[0],
+        &dirs,
+        &order.root.path().join("data"),
+        &order.folders,
+    );
+    assert_eq!(got, Guard::Pass, "{command}");
+}
+
+#[test]
+fn g19_206_an_empty_folder_in_the_list_keeps_nothing_out() {
+    let root = tempfile::tempdir().unwrap();
+    let real = program(root.path(), "real", "python.exe");
+    let path = path_of(&[real.parent().unwrap()]);
+    let found = python::find(&path, &[PathBuf::new()], &|_| Some(real.clone()));
+    assert_eq!(found, Some(real));
+}
