@@ -64,8 +64,7 @@ function samplePng() {
       const edge = (x > 30 && x < 450 && (Math.abs(y - 40) < 2 || Math.abs(y - 200) < 2)) ||
         (y > 40 && y < 200 && (Math.abs(x - 30) < 2 || Math.abs(x - 450) < 2));
       const hole = ring(x, y, 130, 120, 24) || ring(x, y, 350, 120, 24);
-      const red = ring(x, y, 130, 120, 48);
-      if (edge || hole || red) rows.set(red ? [220, 40, 40] : [30, 30, 30], y * (w * 3 + 1) + 1 + x * 3);
+      if (edge || hole) rows.set([30, 30, 30], y * (w * 3 + 1) + 1 + x * 3);
     }
   }
   const crc = (buf) => {
@@ -119,7 +118,7 @@ function pictureQuestions() {
   const pdf = path.resolve('mau-tam.pdf');
   const hole = (r) => `<circle cx="34" cy="37" r="${r}" fill="none" stroke="#c22" stroke-width="3"/>`;
   return { questions: [
-    { title: 'Lỗ', question: 'Lỗ được khoanh đỏ nên là loại nào?', image: { path: png, alt: 'Tấm mẫu có hai lỗ, lỗ trái được khoanh đỏ' },
+    { title: 'Lỗ', question: 'Lỗ được khoanh đỏ nên là loại nào?', image: { path: png, mark: [[0.19, 0.34, 0.16, 0.32]], alt: 'Tấm mẫu có hai lỗ, lỗ trái được khoanh đỏ' },
       options: [
         { label: 'Lỗ tròn', description: 'Đường kính 12.', image: { svg: drawing(hole(10)), alt: 'Lỗ tròn ở bên trái' } },
         { label: 'Lỗ ô van', description: 'Dài 20, rộng 12.', image: { svg: drawing('<rect x="20" y="29" width="30" height="16" rx="8" fill="none" stroke="#c22" stroke-width="3"/>'), alt: 'Lỗ ô van ở bên trái' } },
@@ -128,6 +127,9 @@ function pictureQuestions() {
     { title: 'Ô vuông', question: 'Ô vuông bên phải trên bản mẫu có đúng chỗ không?',
       image: { path: pdf, page: 1, crop: [0.5, 0, 0.5, 1], alt: 'Nửa phải của trang mẫu, có một ô vuông đỏ' },
       options: [{ label: 'Đúng' }, { label: 'Sai' }] },
+    { title: 'Đế', question: 'Đế này đặt đúng chiều chưa?',
+      image: { svg: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 800'><rect x='100' y='100' width='1000' height='600' fill='none' stroke='#222' stroke-width='12'/><circle cx='320' cy='400' r='90' fill='none' stroke='#c22' stroke-width='16'/></svg>", alt: 'Đế có một lỗ đỏ bên trái' },
+      options: [{ label: 'Đúng' }, { label: 'Ngược' }] },
     { title: 'Tên', question: 'Đặt tên tấm mẫu là gì?', options: [{ label: 'tam-mau' }, { label: 'tam-thu' }] },
   ] };
 }

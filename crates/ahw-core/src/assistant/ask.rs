@@ -18,9 +18,13 @@ pub struct Picture {
     /// The page of a PDF, from 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<u32>,
-    /// `[x, y, width, height]` of the page, as fractions.
+    /// `[x, y, width, height]` of the page or of the image file, as fractions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crop: Option<[f64; 4]>,
+    /// Regions to circle on a `path` picture, fractions of it after the crop; read by
+    /// [`Picture::marks`], so a bad one fails the picture and not the question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub svg: Option<String>,
     /// What the picture shows, for a screen reader.
@@ -40,6 +44,29 @@ pub struct Picture {
 
 // A crop comes from JSON, so it is never NaN.
 impl Eq for Picture {}
+
+/// The most regions one picture may have circled.
+const MARKS: usize = 20;
+
+/// `[x, y, width, height]` as fractions that stay inside the picture.
+fn inside([x, y, w, h]: [f64; 4]) -> bool {
+    x >= 0.0 && y >= 0.0 && w > 0.0 && h > 0.0 && x + w <= 1.0001 && y + h <= 1.0001
+}
+
+impl Picture {
+    /// The regions to circle.
+    pub fn marks(&self) -> Result<Vec<[f64; 4]>, String> {
+        let Some(mark) = &self.mark else {
+            return Ok(Vec::new());
+        };
+        Vec::<[f64; 4]>::deserialize(mark)
+            .ok()
+            .filter(|all| all.len() <= MARKS && all.iter().all(|r| inside(*r)))
+            .ok_or_else(|| {
+                format!("`mark` sai: tối đa {MARKS} vùng [x, y, rộng, cao], tỉ lệ 0..1 của hình")
+            })
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {
@@ -93,14 +120,14 @@ pub fn check_pictures(questions: &mut [Question]) -> Result<(), String> {
         if pdf && p.page.is_none_or(|n| n == 0) {
             return bad("là pdf nên cần `page`, từ 1");
         }
-        if !pdf && (p.page.is_some() || p.crop.is_some()) {
-            return bad("chỉ dùng `page` và `crop` cho tệp pdf");
+        if !pdf && p.page.is_some() {
+            return bad("chỉ dùng `page` cho tệp pdf");
         }
-        if let Some([x, y, w, h]) = p.crop {
-            let inside = x >= 0.0 && y >= 0.0 && w > 0.0 && h > 0.0;
-            if !inside || x + w > 1.0001 || y + h > 1.0001 {
-                return bad("có `crop` sai: [x, y, rộng, cao] là tỉ lệ 0..1 của trang");
-            }
+        if p.svg.is_some() && p.crop.is_some() {
+            return bad("chỉ dùng `crop` với `path`");
+        }
+        if p.crop.is_some_and(|r| !inside(r)) {
+            return bad("có `crop` sai: [x, y, rộng, cao] là tỉ lệ 0..1 của hình");
         }
     }
     Ok(())
@@ -142,7 +169,9 @@ pub fn spec() -> ToolSpec {
             "path": {"type": "string", "description": "Tệp png, jpg, gif, webp, bmp hoặc pdf trong thư mục được phép (thư mục dữ liệu, workflow đang mở, thư mục đã thêm)"},
             "page": {"type": "integer", "description": "Số trang pdf, từ 1; bắt buộc với pdf"},
             "crop": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4,
-                     "description": "Vùng của trang pdf: [x, y, rộng, cao], tỉ lệ 0..1 tính từ góc trên trái"},
+                     "description": "Cắt một vùng của tệp ảnh hoặc trang pdf: [x, y, rộng, cao], tỉ lệ 0..1 tính từ góc trên trái"},
+            "mark": {"type": "array", "maxItems": MARKS, "items": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+                     "description": "Chỉ cho `path`: các vùng cần khoanh đỏ, mỗi vùng [x, y, rộng, cao], tỉ lệ 0..1 của hình sau khi cắt"},
             "svg": {"type": "string", "description": "Hình tự vẽ bằng SVG (có viewBox), không script, không tham chiếu ngoài"},
             "alt": {"type": "string", "description": "Mô tả hình cho trình đọc màn hình"},
             "label": {"type": "string", "description": "Ghi chú ngắn dưới hình"}
@@ -157,7 +186,8 @@ pub fn spec() -> ToolSpec {
             Câu hỏi về bản vẽ, tấm, hình dạng hoặc giao diện PHẢI kèm hình (`image`), khoanh đúng \
             chỗ đang hỏi. Các lựa chọn khác nhau về hình dạng thì mỗi lựa chọn một hình. Câu không \
             có gì để nhìn (ví dụ đặt tên) thì chỉ có chữ. Trích từ tệp thì dùng `path`, tự vẽ \
-            minh hoạ thì dùng `svg`."
+            minh hoạ thì dùng `svg`. Bản vẽ đã có thì dùng `path` (cắt bằng `crop`) và khoanh \
+            bằng `mark`, không vẽ lại."
             .into(),
         input_schema: json!({
             "type": "object",

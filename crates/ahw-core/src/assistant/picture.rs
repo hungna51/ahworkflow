@@ -26,7 +26,14 @@ pub fn resolve(questions: &mut [Question], roots: &[PathBuf], log: &SessionLog) 
     for (n, picture) in ask::pictures_mut(questions) {
         let given = std::mem::take(picture);
         picture.alt = given.alt.clone();
-        match load(&given, roots)
+        let marked = given.marks().and_then(|all| {
+            if given.svg.is_some() && !all.is_empty() {
+                return Err("`mark` chỉ dùng với `path`".into());
+            }
+            Ok(all)
+        });
+        match marked
+            .and_then(|_| load(&given, roots))
             .and_then(|(bytes, ext, source)| Ok((keep(log, &bytes, ext)?, source)))
         {
             Ok((file, source)) => {
@@ -38,6 +45,7 @@ pub fn resolve(questions: &mut [Question], roots: &[PathBuf], log: &SessionLog) 
                 let source: Vec<&str> = std::iter::once(source.as_str()).chain(note).collect();
                 picture.file = Some(file);
                 picture.source = Some(source.join(" · "));
+                picture.mark = given.mark;
             }
             Err(why) => {
                 failed.push(format!(
@@ -80,7 +88,14 @@ fn load(picture: &Picture, roots: &[PathBuf]) -> Result<(Vec<u8>, &'static str, 
     }
     let bytes = read(&path, PICTURE_BYTES)?;
     let ext = kind_of(&bytes).ok_or("nội dung tệp không phải ảnh")?;
-    Ok((bytes, ext, name))
+    let Some(part) = picture.crop else {
+        return Ok((bytes, ext, name));
+    };
+    let png = bitmap::crop(&bytes, part)?;
+    if png.len() as u64 > PICTURE_BYTES {
+        return Err("hình cắt ra quá lớn".into());
+    }
+    Ok((png, "png", name))
 }
 
 /// The real path of `given`, when it lies in one of `roots` once links and `..` are resolved.
@@ -325,6 +340,99 @@ fn keep(log: &SessionLog, bytes: &[u8], ext: &str) -> Result<String, String> {
     let name = format!("{ms:013}-ask-{n}.{ext}");
     fs::write(dir.join(&name), bytes).map_err(failed)?;
     Ok(name)
+}
+
+#[cfg(windows)]
+mod bitmap {
+    use windows::Graphics::Imaging::{
+        BitmapAlphaMode, BitmapBounds, BitmapDecoder, BitmapEncoder, BitmapPixelFormat,
+        BitmapTransform, ColorManagementMode, ExifOrientationMode,
+    };
+    use windows::Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream};
+
+    /// The longest side of the part, in pixels; a larger one is scaled down.
+    const SIDE: f64 = 1600.0;
+    /// A picture with more pixels than this is not opened.
+    const PIXELS: u64 = 50_000_000;
+
+    /// The part `[x, y, width, height]` (fractions) of an image file, as PNG.
+    pub fn crop(bytes: &[u8], [x, y, w, h]: [f64; 4]) -> Result<Vec<u8>, String> {
+        let cut = || -> windows::core::Result<Option<Vec<u8>>> {
+            let source = InMemoryRandomAccessStream::new()?;
+            let writer = DataWriter::CreateDataWriter(&source)?;
+            writer.WriteBytes(bytes)?;
+            writer.StoreAsync()?.join()?;
+            writer.DetachStream()?;
+            source.Seek(0)?;
+            let decoder = BitmapDecoder::CreateAsync(&source)?.join()?;
+            let (full_w, full_h) = (
+                decoder.OrientedPixelWidth()?,
+                decoder.OrientedPixelHeight()?,
+            );
+            if u64::from(full_w) * u64::from(full_h) > PIXELS {
+                return Ok(None);
+            }
+            let (full_w, full_h) = (f64::from(full_w), f64::from(full_h));
+            let scale = (SIDE / (w * full_w).max(h * full_h)).min(1.0);
+            let whole = |v: f64| (v * scale).round().max(1.0) as u32;
+            let (all_w, all_h) = (whole(full_w), whole(full_h));
+            let left = ((x * f64::from(all_w)) as u32).min(all_w - 1);
+            let top = ((y * f64::from(all_h)) as u32).min(all_h - 1);
+            let bounds = BitmapBounds {
+                X: left,
+                Y: top,
+                Width: ((w * f64::from(all_w)).round() as u32).clamp(1, all_w - left),
+                Height: ((h * f64::from(all_h)).round() as u32).clamp(1, all_h - top),
+            };
+            // The size is said in the file's own directions, before it is turned upright.
+            let turned = decoder.PixelWidth()? != decoder.OrientedPixelWidth()?;
+            let transform = BitmapTransform::new()?;
+            transform.SetScaledWidth(if turned { all_h } else { all_w })?;
+            transform.SetScaledHeight(if turned { all_w } else { all_h })?;
+            transform.SetBounds(bounds)?;
+            let pixels = decoder
+                .GetPixelDataTransformedAsync(
+                    BitmapPixelFormat::Bgra8,
+                    BitmapAlphaMode::Straight,
+                    &transform,
+                    ExifOrientationMode::RespectExifOrientation,
+                    ColorManagementMode::DoNotColorManage,
+                )?
+                .join()?
+                .DetachPixelData()?;
+            let picture = InMemoryRandomAccessStream::new()?;
+            let encoder =
+                BitmapEncoder::CreateAsync(BitmapEncoder::PngEncoderId()?, &picture)?.join()?;
+            encoder.SetPixelData(
+                BitmapPixelFormat::Bgra8,
+                BitmapAlphaMode::Straight,
+                bounds.Width,
+                bounds.Height,
+                96.0,
+                96.0,
+                &pixels,
+            )?;
+            encoder.FlushAsync()?.join()?;
+            let length = u32::try_from(picture.Size()?).unwrap_or(u32::MAX);
+            let reader = DataReader::CreateDataReader(&picture.GetInputStreamAt(0)?)?;
+            reader.LoadAsync(length)?.join()?;
+            let mut out = vec![0; length as usize];
+            reader.ReadBytes(&mut out)?;
+            Ok(Some(out))
+        };
+        match cut() {
+            Ok(Some(png)) => Ok(png),
+            Ok(None) => Err("ảnh có quá nhiều điểm ảnh để cắt".into()),
+            Err(e) => Err(format!("không cắt được ảnh: {}", e.message())),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod bitmap {
+    pub fn crop(_: &[u8], _: [f64; 4]) -> Result<Vec<u8>, String> {
+        Err("chỉ Windows mới cắt được ảnh".into())
+    }
 }
 
 #[cfg(windows)]

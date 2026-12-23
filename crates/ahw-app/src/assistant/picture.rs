@@ -44,6 +44,13 @@ pub fn Shown(
         };
     };
     let zoom = t("assistant.picture_zoom").replace("{alt}", &alt);
+    let marks = picture.marks().unwrap_or_default();
+    // A marked picture's box is the picture itself, so the outlines fall where they should.
+    let size = match (small, marks.is_empty()) {
+        (true, true) => "h-20 w-28 object-contain",
+        (true, false) => "max-h-20 max-w-28 object-contain",
+        _ => "max-h-48 max-w-full object-contain",
+    };
     let source = picture.source.clone().unwrap_or_default();
     rsx! {
         figure { class: "flex min-w-0 flex-col items-start gap-0.5",
@@ -55,11 +62,7 @@ pub fn Shown(
                 title: zoom,
                 onmounted: move |e| opener.set(Some(e.data())),
                 onclick: move |_| big.set(true),
-                img {
-                    class: if small { "h-20 w-28 object-contain" } else { "max-h-48 max-w-full object-contain" },
-                    src: "{url}",
-                    alt: alt.clone(),
-                }
+                Marked { marks: marks.clone(), img { class: "block {size}", src: "{url}", alt: alt.clone() } }
             }
             figcaption { class: if small { "w-28 break-words text-xs text-[var(--text-muted)]" } else { "break-words text-xs text-[var(--text-muted)]" },
                 {source}
@@ -83,7 +86,7 @@ pub fn Shown(
                         e.prevent_default();
                     }
                 },
-                img { class: "max-h-[85vh] max-w-full rounded-md bg-white object-contain", src: "{url}", alt: alt.clone() }
+                Marked { marks, img { class: "block max-h-[85vh] max-w-full rounded-md bg-white object-contain", src: "{url}", alt: alt.clone() } }
                 button {
                     class: "rounded-md border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 hover:bg-[var(--hover-bg)]",
                     r#type: "button",
@@ -93,5 +96,64 @@ pub fn Shown(
                 }
             }
         }
+    }
+}
+
+/// A picture with a red outline over each of `marks`, placed by fractions so it scales along.
+#[component]
+fn Marked(marks: Vec<[f64; 4]>, children: Element) -> Element {
+    rsx! {
+        span { class: "relative inline-block max-w-full align-top",
+            {children}
+            for (i, [x, y, w, h]) in marks.into_iter().enumerate() {
+                span {
+                    key: "{i}",
+                    class: "pointer-events-none absolute rounded-sm border-2 border-[var(--err)]",
+                    style: "left:{x * 100.0:.2}%;top:{y * 100.0:.2}%;width:{w * 100.0:.2}%;height:{h * 100.0:.2}%",
+                    "aria-hidden": "true",
+                    "data-role": "picture-mark",
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn render(mark: Option<serde_json::Value>, small: bool) -> String {
+        #[derive(Props, Clone, PartialEq)]
+        struct P {
+            picture: Picture,
+            small: bool,
+        }
+        fn app(p: P) -> Element {
+            rsx! { Shown { picture: p.picture, url: Some(Arc::from("data:x")), small: p.small } }
+        }
+        let picture = Picture {
+            mark,
+            alt: "x".into(),
+            ..Picture::default()
+        };
+        let mut dom = VirtualDom::new_with_props(app, P { picture, small });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    #[test]
+    fn marks_are_drawn_over_the_picture_by_fractions() {
+        let mark = serde_json::json!([[0.1, 0.25, 0.5, 0.5], [0, 0, 1, 1]]);
+        for small in [false, true] {
+            let html = render(Some(mark.clone()), small);
+            assert_eq!(html.matches("picture-mark").count(), 2, "{html}");
+            assert!(
+                html.contains("left:10.00%;top:25.00%;width:50.00%;height:50.00%"),
+                "{html}"
+            );
+            assert!(!html.contains("h-20 w-28"), "{html}");
+        }
+        assert!(!render(None, false).contains("picture-mark"));
+        assert!(render(None, true).contains("h-20 w-28"));
     }
 }
