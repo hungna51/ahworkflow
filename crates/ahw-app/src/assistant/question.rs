@@ -210,7 +210,7 @@ pub fn AskCard(
     let next = qs.clone();
     rsx! {
         section {
-            class: "mx-2.5 mb-2 shrink-0 rounded-xl border border-[var(--border-c)] bg-[var(--surface)] p-3 focus-visible:border-[var(--accent-c)] focus-visible:outline-none",
+            class: "mx-2.5 mb-2 min-h-0 overflow-y-auto rounded-xl border border-[var(--border-c)] bg-[var(--surface)] p-3 focus-visible:border-[var(--accent-c)] focus-visible:outline-none",
             "aria-label": t("assistant.ask_title"),
             "data-role": "ask-card",
             tabindex: "0",
