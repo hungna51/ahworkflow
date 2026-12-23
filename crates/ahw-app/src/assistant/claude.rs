@@ -176,6 +176,10 @@ struct Kept {
     errors: u32,
     tried_ms: u64,
     limit: bool,
+    /// The chat is of an order that waits for a reply.
+    waiting: bool,
+    /// Switched off by hand.
+    off: bool,
 }
 
 /// The session of a chat as its log says.
@@ -655,29 +659,38 @@ impl Assistant {
         }
         let k = kept.entry(id.to_owned()).or_default();
         k.on = on;
+        k.off = !on;
         k.order = self.hub.order.fetch_add(1, Ordering::SeqCst);
         k.errors = 0;
         k.tried_ms = 0;
         Ok(())
     }
 
-    /// Keeps the chats of exactly these orders warm, within the limit of the panel's chats
-    /// (item 65).
+    /// Keeps the chats of the orders that wait for a reply warm, within the limit of the
+    /// panel's chats (item 65). One that stops waiting goes cold, however it was switched on;
+    /// one switched off by hand stays off while it waits.
     pub fn sync_order_warm(&self, orders: &BTreeSet<String>) {
+        let max = load_settings(&self.data_dir).warm_max as usize;
         let wanted: BTreeSet<String> = (orders.iter())
             .map(|key| format!("{ORDER_CHAT}{key}"))
             .collect();
-        let kept: Vec<String> = (lock(&self.hub.kept).iter())
-            .filter(|(id, k)| k.on && id.starts_with(ORDER_CHAT))
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in kept.iter().filter(|id| !wanted.contains(*id)) {
-            // Switching off cannot fail.
-            let _ = self.set_keep(id, false);
+        let mut kept = lock(&self.hub.kept);
+        for (id, k) in kept.iter_mut() {
+            if k.waiting && !wanted.contains(id) {
+                (k.on, k.waiting, k.off) = (false, false, false);
+            }
         }
-        for id in wanted.iter().filter(|id| !kept.contains(id)) {
+        for id in wanted {
+            let others = kept.values().filter(|k| k.on).count();
+            let k = kept.entry(id).or_default();
+            k.waiting = true;
             // With every place taken it is tried again at the next look.
-            let _ = self.set_keep(id, true);
+            if !k.on && !k.off && others < max {
+                k.on = true;
+                k.order = self.hub.order.fetch_add(1, Ordering::SeqCst);
+                k.errors = 0;
+                k.tried_ms = 0;
+            }
         }
     }
 
@@ -746,8 +759,14 @@ impl Assistant {
                 }
             }
             if let Some(mine) = lock(&self.hub.kept).get_mut(&chat) {
-                let (on, order) = (mine.on, mine.order);
-                *mine = Kept { on, order, ..k };
+                let now = mine.clone();
+                *mine = Kept {
+                    on: now.on,
+                    order: now.order,
+                    waiting: now.waiting,
+                    off: now.off,
+                    ..k
+                };
             }
         }
     }

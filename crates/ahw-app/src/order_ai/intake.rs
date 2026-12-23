@@ -9,7 +9,7 @@ use ahw_core::donai::board::State;
 use ahw_core::donai::inbox::{Delivery, Inbox, Job, Notice, NoticeKind};
 use ahw_core::donai::settings::Settings;
 use ahw_core::donai::status;
-use ahw_core::donai::teams::PluginRun;
+use ahw_core::donai::teams::{PluginRun, Teams, ai_name};
 
 use super::hub::OrderAi;
 use crate::strings::t;
@@ -94,6 +94,7 @@ impl Service {
                     Ok(()) => self.tell(""),
                     Err(e) => failed = Some(e),
                 }
+                self.note_replies(id, run, now_ms);
             }
         }
         let work = match self.inbox.due(now_ms) {
@@ -110,6 +111,29 @@ impl Service {
         }
         if let Some(e) = failed {
             self.tell(&e);
+        }
+    }
+
+    /// A reply nobody tagged ends the wait too (item 65): the threads of the orders that wait
+    /// for one are read. Nothing is written to Teams.
+    fn note_replies(&self, plugin_id: &str, run: &Arc<dyn PluginRun>, now_ms: u64) {
+        if !Settings::load(&self.data_dir).keep_warm {
+            return;
+        }
+        let mut waiting = status::waiting_checks(&self.data_dir).unwrap_or_default();
+        waiting.retain(|(order, ..)| order.plugin == plugin_id);
+        if waiting.is_empty() {
+            return;
+        }
+        // What cannot be read now is read at the next look; the chat stays warm meanwhile.
+        let Ok(ai) = ai_name(&**run) else { return };
+        for (order, check, sent_ms) in waiting {
+            let teams = Teams::new(Arc::clone(run), order.clone());
+            if teams.replied_since(&ai, &check, sent_ms) == Ok(true)
+                && let Err(e) = self.inbox.replied(&order, now_ms.max(sent_ms + 1))
+            {
+                eprintln!("intake: {e}");
+            }
         }
     }
 
