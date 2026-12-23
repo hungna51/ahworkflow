@@ -24,8 +24,8 @@ use super::tools::Tools;
 use super::{AssistantSettings, Level, Redactor};
 use crate::ai::limits::Limits;
 use crate::ai::models::{ModelDef, ModelKind};
-use crate::ai::provider::{ImagePart, Message, Provider, Request, Response, ToolCall};
-use crate::claude::{Engine, Mode};
+use crate::ai::provider::{ImagePart, Message, Provider, Request, Response, ToolCall, ToolSpec};
+use crate::claude::{Engine, Mode, OrderSession};
 use crate::context::Context;
 
 mod claude_turn;
@@ -100,6 +100,8 @@ pub struct Agent {
     refused: AtomicBool,
     /// Turns run on Claude Code instead of the model.
     claude: Option<Engine>,
+    /// The turns on Claude Code are those of one order.
+    order: Option<OrderSession>,
     /// The folder name of the workflow on screen in the turn that runs now.
     workflow: Mutex<String>,
 }
@@ -131,6 +133,7 @@ impl Agent {
             questions: false,
             refused: AtomicBool::new(false),
             claude: None,
+            order: None,
             workflow: Mutex::default(),
         }
     }
@@ -162,6 +165,13 @@ impl Agent {
     /// Runs the turns on Claude Code (G19); the model and provider are then not called.
     pub fn with_claude(mut self, engine: Engine) -> Self {
         self.claude = Some(engine);
+        self
+    }
+
+    /// Makes this the session of one order: its own tools and executor, the stricter guard
+    /// and the given environment. It runs only on Claude Code ([`Agent::with_claude`]).
+    pub fn with_order(mut self, order: OrderSession) -> Self {
+        self.order = Some(order);
         self
     }
 
@@ -280,6 +290,11 @@ impl Agent {
     ) -> Result<TurnOutcome, AgentError> {
         if let Some(engine) = &self.claude {
             return self.claude_turn(engine, text, screen, cancel);
+        }
+        if self.order.is_some() {
+            return Err(AgentError::Prompt(
+                "phiên đơn chỉ chạy bằng Claude Code".into(),
+            ));
         }
         // A long chat is summarised first; if that cannot be done it goes on in full.
         Compactor {
@@ -400,6 +415,26 @@ impl Agent {
         (r.tokens_in as f64 * self.def.price_in + r.tokens_out as f64 * self.def.price_out) / 1e6
     }
 
+    /// How much `call` asks first; an order session knows only its own tools.
+    fn level_of(&self, call: &ToolCall) -> Result<Level, String> {
+        match &self.order {
+            Some(o) => (o.tools.iter())
+                .find(|t| t.spec.name == call.name)
+                .map(|t| t.level)
+                .ok_or_else(|| format!("công cụ `{}` không có trong phiên đơn", call.name)),
+            None => self.tools.level(&call.name, &call.input),
+        }
+    }
+
+    /// Runs a tool that may run: the order's executor, or AHW's own.
+    fn execute(&self, call: &ToolCall, secret: Option<&str>) -> Result<Value, String> {
+        match &self.order {
+            // `level_of` has said the name is one of the session's.
+            Some(o) => (o.call)(&call.name, &call.input),
+            None => (self.tools).call_with_secret(&call.name, &call.input, secret),
+        }
+    }
+
     /// Logs the call, runs it, logs the result. A failing tool is an answer for the model:
     /// whether it worked and what was logged come back.
     fn run_tool(&self, call: &ToolCall, cancel: &AtomicBool) -> Result<(bool, String), AgentError> {
@@ -413,7 +448,7 @@ impl Agent {
         let level = if question {
             Ok(Level::Read)
         } else {
-            self.tools.level(&call.name, &call.input)
+            self.level_of(call)
         };
         self.log.append(&E::ToolCall {
             id: call.id.clone(),
@@ -430,9 +465,7 @@ impl Agent {
             }
             Ok(_) if question => self.ask_user(call, cancel)?,
             Ok(Level::Ask) => self.asked(call, cancel)?,
-            Ok(_) => self
-                .checked(call)
-                .and_then(|()| self.tools.call(&call.name, &call.input)),
+            Ok(_) => self.checked(call).and_then(|()| self.execute(call, None)),
         };
         let (ok, summary) = match result {
             Ok(Value::String(s)) => (true, s),
@@ -458,10 +491,12 @@ impl Agent {
         if let Err(e) = self.checked(call) {
             return Ok(Err(e));
         }
-        let wants_secret = call.name == "set_key";
-        let summary = self
-            .redactor
-            .redact(&self.tools.describe(&call.name, &call.input));
+        let wants_secret = self.order.is_none() && call.name == "set_key";
+        let summary = match self.order {
+            Some(_) => format!("{}: {}", call.name, call.input),
+            None => self.tools.describe(&call.name, &call.input),
+        };
+        let summary = self.redactor.redact(&summary);
         self.log.append(&E::Confirm {
             id: call.id.clone(),
             tool: Some(call.name.clone()),
@@ -498,10 +533,7 @@ impl Agent {
             self.refused.store(true, Ordering::SeqCst);
         }
         Ok(match outcome {
-            Outcome::Allowed { secret } => {
-                self.tools
-                    .call_with_secret(&call.name, &call.input, secret.as_deref())
-            }
+            Outcome::Allowed { secret } => self.execute(call, secret.as_deref()),
             Outcome::TimedOut => Err(format!(
                 "không được phép: hết giờ chờ xác nhận `{}`",
                 call.name
@@ -581,15 +613,14 @@ impl Agent {
 
     /// The arguments have every required name, of the type the schema says.
     fn checked(&self, call: &ToolCall) -> Result<(), String> {
-        let Some(info) = self
-            .tools
-            .specs()
-            .into_iter()
-            .find(|t| t.spec.name == call.name)
-        else {
+        let specs: Vec<ToolSpec> = match &self.order {
+            Some(o) => o.tools.iter().map(|t| t.spec.clone()).collect(),
+            None => self.tools.specs().into_iter().map(|t| t.spec).collect(),
+        };
+        let Some(spec) = specs.iter().find(|t| t.name == call.name) else {
             return Ok(());
         };
-        let schema = &info.spec.input_schema;
+        let schema = &spec.input_schema;
         let Value::Object(args) = &call.input else {
             return Err(format!(
                 "công cụ `{}`: đối số phải là một đối tượng json",

@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+mod order;
+pub use order::check_order;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Guard {
     Pass,

@@ -121,6 +121,15 @@ fn pump(pipe: impl Read, mut each: impl FnMut(String) -> bool) {
 
 impl Cli for SystemCli {
     fn open(&self, args: &[String], cwd: &Path) -> Result<Box<dyn Pipe>, String> {
+        self.open_with_env(args, cwd, &[])
+    }
+
+    fn open_with_env(
+        &self,
+        args: &[String],
+        cwd: &Path,
+        env: &[(String, String)],
+    ) -> Result<Box<dyn Pipe>, String> {
         let mut args = args.to_vec();
         let batch = self
             .program
@@ -132,6 +141,7 @@ impl Cli for SystemCli {
             .args(&args)
             .current_dir(cwd)
             .env_remove("CLAUDECODE")
+            .envs(env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

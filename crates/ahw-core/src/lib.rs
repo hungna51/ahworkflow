@@ -10,6 +10,7 @@ pub mod change;
 pub mod claude;
 pub mod command;
 pub mod context;
+pub mod donai;
 pub mod engine;
 pub mod events;
 pub mod files;
