@@ -13,9 +13,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 pub use cli::{SystemCli, find, version};
 
+use crate::ai::provider::ToolSpec;
+use crate::assistant::Level;
 use crate::assistant::session::{SessionError, SessionEvent as E, SessionLog};
 
 /// The oldest Claude Code the bridge works with.
@@ -35,6 +38,21 @@ pub trait Pipe: Send {
 /// Starts Claude Code; dropping the pipe ends the process.
 pub trait Cli: Send + Sync {
     fn open(&self, args: &[String], cwd: &Path) -> Result<Box<dyn Pipe>, String>;
+
+    /// [`Cli::open`] with extra environment variables. One that cannot set them does not
+    /// start: an order session relies on them.
+    fn open_with_env(
+        &self,
+        args: &[String],
+        cwd: &Path,
+        env: &[(String, String)],
+    ) -> Result<Box<dyn Pipe>, String> {
+        if env.is_empty() {
+            self.open(args, cwd)
+        } else {
+            Err("không đặt được biến môi trường cho Claude Code".into())
+        }
+    }
 }
 
 /// The permission mode of Claude Code.
@@ -69,6 +87,29 @@ pub struct Engine {
     pub mode: Mode,
     /// The folders Claude Code may work in; the first one is where a new session runs.
     pub dirs: Vec<PathBuf>,
+}
+
+/// A tool of an order session and how much it asks first.
+#[derive(Debug, Clone)]
+pub struct OrderTool {
+    pub spec: ToolSpec,
+    pub level: Level,
+}
+
+/// Runs one tool of an order session by name.
+pub type OrderCall = dyn Fn(&str, &Value) -> Result<Value, String> + Send + Sync;
+
+/// What makes a turn on Claude Code the turn of one order (G19 batch 3, see
+/// `Agent::with_order`): the guard is [`guard::check_order`], and the only `mcp__ahw__` tools
+/// are these.
+#[derive(Clone)]
+pub struct OrderSession {
+    /// Extra environment variables of the process; the app points the Teams plugin's
+    /// folders at empty ones.
+    pub env: Vec<(String, String)>,
+    pub tools: Vec<OrderTool>,
+    /// Runs a tool of `tools`, after its card if it has one.
+    pub call: Arc<OrderCall>,
 }
 
 /// Whether the text of `claude --version` names a version the bridge works with.

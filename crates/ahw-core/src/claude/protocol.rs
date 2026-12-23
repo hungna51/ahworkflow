@@ -17,6 +17,7 @@ pub(crate) const POLL: Duration = Duration::from_millis(50);
 const START_TIMEOUT: Duration = Duration::from_secs(60);
 const PING_TIMEOUT: Duration = Duration::from_secs(120);
 const PING_TEXT: &str = "Trả lời đúng một chữ: OK";
+pub(crate) const STRICT_MCP: &str = "--strict-mcp-config";
 const MCP_CONFIG: &str = r#"{"mcpServers":{"ahw":{"type":"sdk","name":"ahw"}}}"#;
 
 /// What a session was started with. A ping sends the same, or it would miss the cache.
@@ -24,6 +25,9 @@ const MCP_CONFIG: &str = r#"{"mcpServers":{"ahw":{"type":"sdk","name":"ahw"}}}"#
 pub(crate) struct Setup {
     pub system: String,
     pub tools: Vec<ToolSpec>,
+    /// `--strict-mcp-config` and the extra environment of an order session.
+    pub strict_mcp: bool,
+    pub env: Vec<(String, String)>,
     /// A tool declared under another name, to the name AHW runs it by.
     pub aliases: HashMap<String, String>,
 }
@@ -94,11 +98,12 @@ impl Wire {
     pub fn open(
         engine: &Engine,
         args: &[String],
+        env: &[(String, String)],
         cwd: &Path,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
         let mut wire = Self {
-            pipe: engine.cli.open(args, cwd)?,
+            pipe: engine.cli.open_with_env(args, cwd, env)?,
             backlog: VecDeque::new(),
         };
         wire.send(
@@ -252,9 +257,12 @@ impl Engine {
     pub fn ping(&self, session: &str, cwd: &Path) -> Result<u64, String> {
         let setup = recall(session);
         let mut line = args(self, cwd, Some(session), &setup.system);
+        if setup.strict_mcp {
+            line.push(STRICT_MCP.to_owned());
+        }
         line.extend(["--fork-session", "--no-session-persistence"].map(str::to_owned));
         let cancel = AtomicBool::new(false);
-        let mut wire = Wire::open(self, &line, cwd, &cancel)?;
+        let mut wire = Wire::open(self, &line, &setup.env, cwd, &cancel)?;
         wire.user(vec![json!({"type": "text", "text": PING_TEXT})])?;
         let started = Instant::now();
         loop {
