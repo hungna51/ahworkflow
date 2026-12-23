@@ -1381,4 +1381,56 @@ mod tests {
             "up to the folded left bar"
         );
     }
+
+    fn columns(files_open: bool, panel_open: bool) -> String {
+        dioxus_ssr::render_element(rsx! {
+            Shell { theme: Theme::Dark, files_open, panel_open,
+                files: rsx! { div { "data-role": "files-stub" } },
+                panel: rsx! { div { "data-role": "panel-stub" } },
+                "x"
+            }
+        })
+    }
+
+    #[test]
+    fn g19_12_the_panel_is_the_last_column_after_the_files_dock_and_its_edge_resizes() {
+        let h = columns(true, true);
+        let at = |role: &str| h.find(&format!("data-role=\"{role}\"")).unwrap();
+        assert!(at("workspace") < at("files-aside") && at("files-aside") < at("assistant-aside"));
+        assert!(at("assistant-resizer") < at("panel-stub"));
+        let edge = tag(&h, "assistant-resizer");
+        assert!(edge.contains("tabindex=\"0\"") && edge.contains("aria-valuemin=\"320\""));
+        assert!(edge.contains("aria-valuenow=\"420\""));
+        assert!(tag(&h, "assistant-aside").contains("--panel-w:420px"));
+        assert!(!columns(true, false).contains("assistant-aside"));
+        assert!(!columns(true, false).contains("panel-stub"));
+
+        assert_eq!(keyed_width(&Key::ArrowLeft, 420, 320), Some(436));
+        assert_eq!(keyed_width(&Key::ArrowRight, 330, 320), Some(320));
+        assert_eq!(keyed_width(&Key::Enter, 330, 320), None);
+        // The panel is at the window's right edge; the dock's right edge is the panel's left.
+        assert_eq!(dragged_to(1020.0, 420, 920.0, 320), 520);
+        assert_eq!(dragged_to(1020.0, 420, 1400.0, 320), 320);
+        assert_eq!(dragged_width(660.0, 360, 560.0), 460);
+    }
+
+    #[test]
+    fn g19_13_under_640_px_the_panel_takes_the_place_of_the_page_and_the_dock() {
+        let h = columns(true, true);
+        assert!(
+            has_class(tag(&h, "workspace"), "hidden") && has_class(tag(&h, "workspace"), "sm:flex")
+        );
+        let dock = tag(&h, "files-aside");
+        assert!(
+            dock.contains("data-under=\"panel\"")
+                && has_class(dock, "max-sm:data-[under=panel]:hidden")
+        );
+        assert!(nav_of(&h).contains("data-under=\"panel\""));
+        let panel = tag(&h, "assistant-aside");
+        assert!(has_class(panel, "flex-1") && has_class(panel, "sm:w-[var(--panel-w)]"));
+        assert!(has_class(panel, "min-w-0"), "no minimum under 640 px");
+        let closed = columns(false, false);
+        assert!(!closed.contains("data-under=\"panel\""));
+        assert!(!has_class(tag(&closed, "workspace"), "hidden"));
+    }
 }
