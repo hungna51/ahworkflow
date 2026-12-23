@@ -419,7 +419,25 @@ pub fn BellToasts(
                     let reason = item.row.reason.clone();
                     rsx! {
                         div { key: "{id}", class: "ahw-toast", "data-role": "bell-toast",
-                            span { class: dot_cls, "aria-hidden": "true" }
+                            if is_tag {
+                                svg {
+                                    width: "15",
+                                    height: "15",
+                                    view_box: "0 0 24 24",
+                                    fill: "none",
+                                    stroke: "currentColor",
+                                    stroke_width: "2",
+                                    stroke_linecap: "round",
+                                    stroke_linejoin: "round",
+                                    style: "flex-shrink: 0; margin-top: 2px; color: #f59e0b;",
+                                    "aria-hidden": "true",
+                                    "data-role": "toast-icon-tag",
+                                    circle { cx: "12", cy: "12", r: "4" }
+                                    path { d: "M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" }
+                                }
+                            } else {
+                                span { class: dot_cls, "aria-hidden": "true" }
+                            }
                             button {
                                 class: "ahw-toast-body",
                                 r#type: "button",
@@ -589,6 +607,8 @@ pub fn BellMenu(
                                         class: "u074-av",
                                         style: if r.awaiting {
                                             "--u074-tone: var(--warn)"
+                                        } else if r.is_tag() {
+                                            "--u074-tone: #f59e0b"
                                         } else if r.title.is_some() {
                                             "--u074-tone: var(--accent-c)"
                                         } else {
@@ -601,6 +621,11 @@ pub fn BellMenu(
                                                 path { d: "M12 7v5l3 2" }
                                             }
                                             em { "?" }
+                                        } else if r.is_tag() {
+                                            svg { width: "16", height: "16", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round", "data-role": "bell-icon-tag",
+                                                circle { cx: "12", cy: "12", r: "4" }
+                                                path { d: "M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" }
+                                            }
                                         } else if r.title.is_some() {
                                             svg { width: "16", height: "16", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round",
                                                 path { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" }
@@ -1105,7 +1130,11 @@ mod g3_tests {
         bell.push(tagged_text);
         let h = dioxus_ssr::render_element(rsx! { BellMenu { bell, expanded: true } });
         assert!(
-            h.contains("data-role=\"bell-tab-tag\"") && h.contains(">Tag<"),
+            h.contains("data-role=\"bell-tab-tag\"")
+                && h.contains(">Tag<")
+                && h.contains("data-role=\"bell-icon-tag\"")
+                && h.contains("--u074-tone: #f59e0b")
+                && h.contains("M21 15a2"),
             "{h}"
         );
     }
@@ -1135,6 +1164,7 @@ mod g3_tests {
         let h = dioxus_ssr::render(&dom);
         assert!(
             h.contains("data-role=\"bell-toasts\"")
+                && h.contains("data-role=\"toast-icon-tag\"")
                 && h.contains("ahw-toast-tag")
                 && h.contains("đã tag Minh"),
             "{h}"

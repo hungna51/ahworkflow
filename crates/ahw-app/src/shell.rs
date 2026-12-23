@@ -118,6 +118,59 @@ pub struct PluginNav {
     pub plugin: String,
     pub tab: String,
     pub title: String,
+    pub icon: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabIcon {
+    Book,
+    List,
+    FolderCheck,
+    Plugin,
+}
+
+impl TabIcon {
+    fn resolve(declared: Option<&str>, tab: &str) -> Self {
+        match declared.map(str::trim).filter(|s| !s.is_empty()) {
+            Some("book" | "knowledge") => Self::Book,
+            Some("list" | "orders") => Self::List,
+            Some("folder-check" | "folder_check" | "archive") => Self::FolderCheck,
+            Some(_) => Self::Plugin,
+            None => match tab {
+                "kho-tri-thuc" => Self::Book,
+                "don" => Self::List,
+                "kho" => Self::FolderCheck,
+                _ => Self::Plugin,
+            },
+        }
+    }
+}
+
+fn plugin_tab_icon(declared: Option<&str>, tab: &str) -> Element {
+    match TabIcon::resolve(declared, tab) {
+        TabIcon::Book => icon(rsx! {
+            path { d: "M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z" }
+            path { d: "M22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z" }
+        }),
+        TabIcon::List => icon(rsx! {
+            rect { x: "3", y: "4", width: "4", height: "4", rx: "1" }
+            path { d: "M11 6h10" }
+            rect { x: "3", y: "10", width: "4", height: "4", rx: "1" }
+            path { d: "M11 12h10" }
+            rect { x: "3", y: "16", width: "4", height: "4", rx: "1" }
+            path { d: "M11 18h7" }
+        }),
+        TabIcon::FolderCheck => icon(rsx! {
+            path { d: "M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" }
+            path { d: "m9.5 13.5 2 2 3.5-4" }
+        }),
+        TabIcon::Plugin => icon(rsx! {
+            path { d: "m7.5 4.27 9 5.15" }
+            path { d: "M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" }
+            path { d: "m3.3 7 8.7 5 8.7-5" }
+            path { d: "M12 22V12" }
+        }),
+    }
 }
 
 /// The narrowest the Files dock gets, and one step of its edge on the keyboard.
@@ -354,12 +407,7 @@ pub fn Shell(
                                             }
                                         }
                                     },
-                                    {icon(rsx! {
-                                        path { d: "m7.5 4.27 9 5.15" }
-                                        path { d: "M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" }
-                                        path { d: "m3.3 7 8.7 5 8.7-5" }
-                                        path { d: "M12 22V12" }
-                                    })}
+                                    {plugin_tab_icon(p.icon.as_deref(), &p.tab)}
                                 }
                             }
                         }
@@ -936,8 +984,57 @@ mod tests {
                 plugin: plugin.into(),
                 tab: tab.into(),
                 title: title.into(),
+                icon: None,
             })
             .to_vec()
+    }
+
+    #[test]
+    fn plugin_tabs_render_distinct_icons_for_knowledge_orders_and_done_archive() {
+        let tabs = vec![
+            PluginNav {
+                plugin: "ohta-kho".into(),
+                tab: "kho-tri-thuc".into(),
+                title: "Kho tri thức".into(),
+                icon: None,
+            },
+            PluginNav {
+                plugin: "teams".into(),
+                tab: "don".into(),
+                title: "Đơn".into(),
+                icon: None,
+            },
+            PluginNav {
+                plugin: "teams".into(),
+                tab: "kho".into(),
+                title: "Kho hoàn thành".into(),
+                icon: None,
+            },
+            PluginNav {
+                plugin: "other".into(),
+                tab: "other".into(),
+                title: "Khác".into(),
+                icon: None,
+            },
+        ];
+        let h = with_plugin_tabs(View::Workflow, tabs, None);
+        let nav = nav_of(&h);
+        assert!(nav.contains("M2 4h6a4 4 0 0 1 4 4v12"));
+        assert!(nav.contains("M11 18h7"));
+        assert!(nav.contains("m9.5 13.5 2 2 3.5-4"));
+        assert!(nav.contains("m7.5 4.27 9 5.15"));
+
+        // Explicit icon overrides the tab name fallback.
+        let explicit = vec![PluginNav {
+            plugin: "teams".into(),
+            tab: "don".into(),
+            title: "Đơn".into(),
+            icon: Some("book".into()),
+        }];
+        let h_explicit = with_plugin_tabs(View::Workflow, explicit, None);
+        let nav_explicit = nav_of(&h_explicit);
+        assert!(nav_explicit.contains("M2 4h6a4 4 0 0 1 4 4v12"));
+        assert!(!nav_explicit.contains("M11 18h7"));
     }
 
     fn with_plugin_tabs(
