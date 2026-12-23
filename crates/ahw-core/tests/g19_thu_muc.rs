@@ -402,3 +402,27 @@ fn g19_161_no_session_and_no_assistant_writes_the_settings_of_the_list() {
     let got = check("Bash", &text, &r.data, &dirs, &r.data);
     assert!(matches!(got, Guard::Ask(_)), "{got:?}");
 }
+
+#[test]
+fn g19_166_a_read_only_folder_named_inside_a_word_still_asks() {
+    let r = Rig::new();
+    let ro = s(&r.ro);
+    let back = ro.replace('/', "\\");
+    for (tool, text) in [
+        ("PowerShell", format!("Set-Content -Path:{back}\\a x")),
+        ("PowerShell", format!("Set-Content FileSystem::{back}\\a x")),
+        ("Bash", format!("sort b -o{ro}/a")),
+        ("Monitor", format!("cat .\\./b {ro}/a")),
+    ] {
+        r.asks(tool, command(text));
+    }
+    // A read and write entry under the read only one is still written.
+    let open = r.ro.join("open");
+    fs::create_dir_all(&open).unwrap();
+    let mut list = r.list();
+    list.push(folder(&open, true));
+    assert_eq!(
+        r.guard_with(&list, "Bash", command(format!("cp a {}/a", s(&open)))),
+        Guard::Pass
+    );
+}
