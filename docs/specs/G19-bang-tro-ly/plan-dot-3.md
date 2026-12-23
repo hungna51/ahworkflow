@@ -77,3 +77,21 @@ Không ghi, không gửi.
 - Giữ ấm đơn chờ check dùng lại bộ giữ ấm của chat (chung giới hạn số chat và số giờ).
 
 Test: `crates/ahw-core/tests/g19_nhan.rs` (G19-113 đến G19-129), `crates/ahw-app/src/order_ai/intake_tests.rs` (G19-130 đến G19-138), và `i_nv.rs` trong repo plugin.
+
+## Sửa sau lần chạy thật: thư mục phiên đơn được dùng
+
+Phiên đơn chỉ có thư mục đơn, nên skill thật đọc thư mục của nó cũng hiện thẻ xin phép. Không ai bấm thì không đơn nào xong (điều 25: danh sách thư mục thêm hoặc bỏ được).
+
+- Cài đặt › Trợ lý AI › Tự nhận và gửi đơn có danh sách **Thư mục phiên đơn được dùng**, mỗi mục "chỉ đọc" hoặc "đọc và ghi". Lưu ở `donai/settings.json` (`folders`). Mặc định trống; trống thì y như trước.
+- Luật ở `claude/guard/folders.rs`, chỉ cho phiên đơn:
+  - "chỉ đọc": Read, Glob, Grep và lệnh shell chắc chắn chỉ đọc (danh sách lệnh cho phép, không chuyển hướng ra tệp, không biến, không lệnh con) thì không hỏi; còn lại hỏi.
+  - "đọc và ghi": như thư mục đơn.
+  - Mục lồng nhau thì mục sâu nhất quyết. Lệnh không chỉ đọc mà chỉ tới thư mục chứa một mục "chỉ đọc" thì hỏi.
+  - Đường dẫn hai phía được phân giải (liên kết, `..`) rồi mới so.
+  - Mọi luật chặn (gửi, Teams, mạng, `donai/`, tệp của cổng gửi, thư mục plugin, workflow) chạy trước và không đổi.
+- Không nhận mục quá rộng, và bỏ qua nếu nó nằm sẵn trong tệp: gốc ổ đĩa, thư mục người dùng và cha của nó, thư mục dữ liệu AHW (và cha, con), dữ liệu plugin Teams, `.claude` (trừ thư mục `skills` bên trong), nơi giữ khóa và mật khẩu.
+- Thư mục được đưa cho Claude Code bằng `--add-dir` để nó không tự hỏi. `--add-dir` cũng cho sửa tệp theo chế độ quyền (Auto), nên "chỉ đọc" do hook giữ: hook trả `ask` thì Claude Code vẫn phải hỏi.
+- Lời dặn của phiên đơn: đơn đã nhận và tệp đã tải sẵn, không chạy `--nhan-don`, chép gói check vào thư mục đơn trước khi gọi `gui_check`; kể tên các thư mục được dùng.
+- Bấm Dừng khi thẻ xin phép đang mở: bỏ dòng "Đang chờ bạn".
+
+Test: `crates/ahw-core/tests/g19_thu_muc.rs` (G19-152 đến G19-161), `crates/ahw-app/src/order_ai/folder_tests.rs` (G19-162 đến G19-165).

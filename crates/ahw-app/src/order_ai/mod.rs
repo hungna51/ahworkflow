@@ -27,6 +27,8 @@ use crate::strings::t;
 #[cfg(test)]
 mod fix_tests;
 #[cfg(test)]
+mod folder_tests;
+#[cfg(test)]
 mod heat_tests;
 mod hub;
 pub mod intake;
