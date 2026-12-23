@@ -587,3 +587,19 @@ fn g19_206_an_empty_folder_in_the_list_keeps_nothing_out() {
     let found = python::find(&path, &[PathBuf::new()], &|_| Some(real.clone()));
     assert_eq!(found, Some(real));
 }
+
+#[test]
+fn g19_209_an_order_session_is_told_to_write_paths_in_the_command() {
+    let (_keep, exe) = found();
+    let mut setup = Setup::new(vec![ask_permission("p1", "rm a")]);
+    setup.python = Some(Some(exe));
+    let turn = setup.run();
+    let system = turn.system();
+    for part in ["đường dẫn đầy đủ", "$p", "python -I"] {
+        assert!(system.contains(part), "{part}: {system}");
+    }
+    assert!(!system.contains('\n'), "{system}");
+    let answer = turn.answer("p1");
+    let said = answer["message"].as_str().unwrap();
+    assert!(said.contains("không dùng biến"), "{said}");
+}

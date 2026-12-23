@@ -569,8 +569,25 @@ fn hidden_glob(path: &str) -> bool {
         .any(|p| p.starts_with(['.', '[']) && p.contains(['*', '?', '[']) && p.len() > 1)
 }
 
-/// The commands that only look a program up, in their read only forms alone: what is left of
-/// their arguments to be judged as paths that are read.
+/// The files of `sed -n '<N>p'` and `sed -n '<N>,<M>p'`, which only print lines. Any other
+/// sed may write or run a program: `None`.
+fn printed_lines(args: &[(String, bool)]) -> Option<&[(String, bool)]> {
+    let [(flag, _), (script, _), files @ ..] = args else {
+        return None;
+    };
+    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    let lines = script.strip_suffix('p')?;
+    let numbered = match lines.split_once(',') {
+        Some((from, to)) => number(from) && number(to),
+        None => number(lines),
+    };
+    // An option may also stand after a file, and a wildcard may name a file that reads as one.
+    let plain = |a: &str| !a.starts_with('-') && !a.contains(['*', '?', '[']);
+    (flag == "-n" && numbered && files.iter().all(|(a, _)| plain(a))).then_some(files)
+}
+
+/// The commands that are read only in some forms alone: what is left of their arguments to be
+/// judged as paths that are read.
 fn looks_up<'a>(
     program: &str,
     args: &'a [(String, bool)],
@@ -584,6 +601,7 @@ fn looks_up<'a>(
     let only = |flag: &str| matches!(args, [(a, _)] if a == flag);
     match program.as_str() {
         "which" => Some(args),
+        "sed" if bash => printed_lines(args),
         // Without `-v` it runs the program.
         "command" => match args {
             [(v, _), names @ ..] if bash && matches!(v.as_str(), "-v" | "-V") => Some(names),
