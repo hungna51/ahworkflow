@@ -1127,11 +1127,13 @@ mod tests {
                 plugin: "p".into(),
                 tab: "t".into(),
                 title: "Tab P".into(),
+                icon: None,
             },
             crate::shell::PluginNav {
                 plugin: "p".into(),
                 tab: "u".into(),
                 title: "Tab Q".into(),
+                icon: None,
             },
         ];
         let html = dioxus_ssr::render_element(

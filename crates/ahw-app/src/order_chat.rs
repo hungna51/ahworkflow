@@ -10,7 +10,7 @@ use ahw_core::order_chat::{
     drop_mention, emoji, insert_mention, is_image, keywords, mention_query, parse_chat,
     parse_members, plan_files, split_mentions, tags_in, unbase64,
 };
-use ahw_core::order_window::{name_color, size_text};
+use ahw_core::order_window::{name_color, safe_to_open, size_text};
 use chrono::Timelike;
 use dioxus::html::HasFileData;
 use dioxus::prelude::*;
@@ -59,6 +59,7 @@ pub enum Ca {
     React(String, String),
     CopyLink(String),
     OpenImage(String),
+    OpenChatFile(String, String),
 }
 
 /// What the column draws.
@@ -101,6 +102,9 @@ pub struct ChatProps {
     pub status: Option<String>,
     #[props(default)]
     pub over: bool,
+    /// URL of a chat file attachment currently being downloaded/opened.
+    #[props(default)]
+    pub opening_file: Option<String>,
     pub on_act: EventHandler<Ca>,
 }
 
@@ -210,17 +214,45 @@ fn bubble(m: &Msg, p: &ChatProps, names: &[String]) -> Element {
             }
             for (i, f) in m.files.iter().enumerate() {
                 div { key: "{i}", class: "flex items-center gap-2 rounded-md bg-[var(--bg)] px-2 py-1.5", "data-role": "chat-file",
-                    span { class: "text-[var(--text-muted)]", {svg("M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5")} }
-                    span { class: "min-w-0 flex-1 truncate", title: f.name.clone(), {f.name.clone()} }
                     if !f.url.is_empty() {
-                        button {
-                            class: GHOST,
-                            r#type: "button",
-                            title: t("chat.copy_link"),
-                            "aria-label": format!("{} {}", t("chat.copy_link"), f.name),
-                            onclick: { let u = f.url.clone(); move |_| on.call(Ca::CopyLink(u.clone())) },
-                            {svg("M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1")}
+                        {
+                            let busy = p.opening_file.as_deref() == Some(f.url.as_str());
+                            let name = f.name.clone();
+                            let url = f.url.clone();
+                            rsx! {
+                                button {
+                                    class: "flex min-w-0 flex-1 items-center gap-2 rounded text-left hover:text-[var(--accent-c)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-c)] disabled:opacity-60",
+                                    r#type: "button",
+                                    title: format!("Mở tệp {}", f.name),
+                                    "aria-label": format!("Mở tệp {}", f.name),
+                                    "data-role": "chat-file-open",
+                                    disabled: busy,
+                                    onclick: move |_| on.call(Ca::OpenChatFile(name.clone(), url.clone())),
+                                    span { class: "shrink-0 text-[var(--text-muted)]",
+                                        if busy {
+                                            svg { class: "h-4 w-4 ahw-spin", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
+                                                path { d: "M21 12a9 9 0 1 1-2.64-6.36L21 8" }
+                                                path { d: "M21 3v5h-5" }
+                                            }
+                                        } else {
+                                            {svg("M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5")}
+                                        }
+                                    }
+                                    span { class: "min-w-0 flex-1 truncate", {f.name.clone()} }
+                                }
+                                button {
+                                    class: GHOST,
+                                    r#type: "button",
+                                    title: t("chat.copy_link"),
+                                    "aria-label": format!("{} {}", t("chat.copy_link"), f.name),
+                                    onclick: { let u = f.url.clone(); move |_| on.call(Ca::CopyLink(u.clone())) },
+                                    {svg("M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1")}
+                                }
+                            }
                         }
+                    } else {
+                        span { class: "text-[var(--text-muted)]", {svg("M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5")} }
+                        span { class: "min-w-0 flex-1 truncate", title: f.name.clone(), {f.name.clone()} }
                     }
                 }
             }
@@ -735,7 +767,7 @@ pub fn ChatView(p: ChatProps) -> Element {
 
 /// How big a thumbnail of a file waiting to be sent may be, and a picture in a message.
 const THUMB_MAX: u64 = 1 << 20;
-const PIC_MAX: u64 = 3 << 20;
+const PIC_MAX: u64 = 10 << 20;
 
 fn data_url(path: &Path, size_cap: u64) -> Option<String> {
     let size = std::fs::metadata(path).ok()?.len();
@@ -1323,6 +1355,7 @@ pub fn ChatPane(
     let mut sending = use_signal(|| false);
     let mut status = use_signal(|| None::<String>);
     let mut over = use_signal(|| false);
+    let mut opening_file = use_signal(|| None::<String>);
     let mut lightbox = use_signal(|| None::<String>);
     let mut lb_zoom = use_signal(|| 1.0f64);
     let mut lb_pan = use_signal(|| (0.0f64, 0.0f64));
@@ -1696,6 +1729,30 @@ pub fn ChatPane(
                 "setTimeout(() => document.getElementById('chat-lightbox')?.focus(), 0)",
             );
         }
+        Ca::OpenChatFile(name, url) => {
+            if url.is_empty() || opening_file.peek().is_some() {
+                return;
+            }
+            opening_file.set(Some(url.clone()));
+            status.set(None);
+            let o = o3.clone();
+            spawn(async move {
+                match o
+                    .call("chat-tep-mo", json!({ "ten": name, "url": url }), 330)
+                    .await
+                {
+                    Ok(v) => match v.get("duong_dan_may").and_then(Value::as_str) {
+                        Some(p) if !safe_to_open(p) => {
+                            status.set(Some(t("order.err_unsafe").replace("{name}", p)))
+                        }
+                        Some(p) => crate::order_window::open_path(p),
+                        None => {}
+                    },
+                    Err(e) => status.set(Some(e)),
+                }
+                opening_file.set(None);
+            });
+        }
         Ca::Send => {
             if *sending.peek() {
                 return;
@@ -1815,6 +1872,7 @@ pub fn ChatPane(
             sending: sending(),
             status: status(),
             over: over(),
+            opening_file: opening_file(),
             on_act,
         }
         if let Some(cur) = lightbox() {
@@ -1930,6 +1988,7 @@ mod tests {
         sending: bool,
         status: Option<String>,
         over: bool,
+        opening_file: Option<String>,
     }
 
     #[allow(non_snake_case)]
@@ -1951,6 +2010,7 @@ mod tests {
                 sending: h.sending,
                 status: h.status,
                 over: h.over,
+                opening_file: h.opening_file,
                 on_act: |_| {},
             }
         }
@@ -1973,6 +2033,7 @@ mod tests {
             sending: false,
             status: None,
             over: false,
+            opening_file: None,
         }
     }
 
@@ -2257,6 +2318,17 @@ mod tests {
         assert_eq!(
             said,
             vec!["thu-muc là thư mục, không đính kèm được".to_owned()]
+        );
+    }
+
+    #[test]
+    fn cs_43_chat_files_with_url_can_be_opened() {
+        let h = html(props(ChatLoad::Ready(chat(false))));
+        assert!(
+            h.contains("data-role=\"chat-file-open\"")
+                && h.contains("title=\"Mở tệp bv.dxf\"")
+                && h.contains("bv.dxf"),
+            "{h}"
         );
     }
 }

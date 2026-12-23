@@ -42,6 +42,7 @@ pub fn nav_items(manager: &PluginManager) -> Vec<PluginNav> {
                 plugin: row.id.clone(),
                 tab: tab.name,
                 title: tab.title,
+                icon: tab.icon,
             });
         }
     }
@@ -1923,6 +1924,21 @@ mod tests {
             [
                 ahw_core::plugin::TabPlace::Sidebar,
                 ahw_core::plugin::TabPlace::Settings
+            ]
+        );
+    }
+
+    #[test]
+    fn nav_items_carries_optional_tab_icon() {
+        let data = tempfile::tempdir().unwrap();
+        let toml = "[[tab]]\nname = \"guide\"\ntitle = \"Sổ tay\"\nicon = \"book\"\ncommand = [\"p\"]\n\n[[tab]]\nname = \"other\"\ntitle = \"Khác\"\ncommand = [\"p\", \"o\"]\n";
+        let m = manager(data.path(), &[("docs", toml)]);
+        let icons: Vec<_> = nav_items(&m).into_iter().map(|n| (n.tab, n.icon)).collect();
+        assert_eq!(
+            icons,
+            [
+                ("guide".to_owned(), Some("book".to_owned())),
+                ("other".to_owned(), None),
             ]
         );
     }

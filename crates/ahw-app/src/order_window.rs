@@ -257,7 +257,7 @@ pub(crate) fn must_ask(dirty: bool, saving: bool, uploading: bool) -> bool {
     dirty || saving || uploading
 }
 
-fn open_path(path: &str) {
+pub(crate) fn open_path(path: &str) {
     let program = if cfg!(windows) {
         "explorer"
     } else if cfg!(target_os = "macos") {

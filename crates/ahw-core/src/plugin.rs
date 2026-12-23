@@ -579,6 +579,8 @@ pub struct SettingDecl {
 pub struct TabDecl {
     pub name: String,
     pub title: String,
+    #[serde(default)]
+    pub icon: Option<String>,
     pub command: Vec<String>,
     /// Where the tab is shown: the left bar (default) or the plugin's settings page.
     #[serde(default)]
