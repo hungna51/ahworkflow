@@ -191,7 +191,7 @@ pub fn mid_turn(lines: &[super::session::Line]) -> bool {
     let last = (lines.iter().map(|l| &l.event)).rfind(|e| !matches!(e, E::SystemNote { .. }));
     !matches!(
         last,
-        None | Some(E::Assistant { .. } | E::Error { .. } | E::Cancelled)
+        None | Some(E::Assistant { .. } | E::Error { .. } | E::Cancelled | E::Engine { .. })
     )
 }
 

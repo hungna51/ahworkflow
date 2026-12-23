@@ -243,7 +243,12 @@ fn items(lines: &[Line], running: bool) -> Vec<Item> {
                 Dot::Plain,
                 rsx! { p { class: "text-[var(--text-muted)]", "data-role": "msg-note", {text.clone()} } },
             )),
-            E::ToolResult { .. } | E::Summary { .. } | E::Context { .. } => {}
+            E::ToolResult { .. }
+            | E::Summary { .. }
+            | E::Context { .. }
+            | E::ClaudeSession { .. }
+            | E::Diff { .. }
+            | E::Engine { .. } => {}
         }
         if let Some(n) = bars.get(&i) {
             out.push(Item::Bar(*n));

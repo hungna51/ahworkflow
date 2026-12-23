@@ -554,6 +554,11 @@ pub fn mask_lines(r: &Redactor, lines: Vec<Line>) -> Vec<Line> {
                 },
                 E::Error { text } => E::Error { text: m(&text) },
                 E::SystemNote { text } => E::SystemNote { text: m(&text) },
+                E::Diff { id, path, lines } => E::Diff {
+                    id,
+                    path,
+                    lines: lines.iter().map(|l| m(l)).collect(),
+                },
                 E::Confirm {
                     id,
                     tool,

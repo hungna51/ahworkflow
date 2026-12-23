@@ -7,6 +7,7 @@ pub mod ai;
 pub mod assistant;
 pub mod catalog;
 pub mod change;
+pub mod claude;
 pub mod command;
 pub mod context;
 pub mod engine;
