@@ -759,6 +759,13 @@ fn app() -> Element {
         }));
     });
 
+    // The assistant's chats, read by the title button, the bell and the panel (G19).
+    let ai = assistant::use_assistant(use_callback(move |dir| {
+        show_tab(tabs, view, settings_open, dir)
+    }));
+    let ai_ctx = use_context::<assistant::AssistantCtx>();
+    let ai_on = ai.settings.read().bubble;
+    let ai_shown = ai.shown();
     let create = move |()| {
         notice.set(None);
         dialog.set(Some(Dialog::Create {
@@ -864,6 +871,42 @@ fn app() -> Element {
             files_max: files.read().maxed,
             on_files_width: move |px: u32| files.write().set_width(px),
             files: rsx! { files_dock::FilesDock {} },
+            assistant: ai_on.then(|| shell::AiButton {
+                open: ai_shown,
+                running: ai.active.read().len(),
+                waiting: !ai.waiting.read().is_empty(),
+            }),
+            on_assistant: {
+                let ctx = ai_ctx.clone();
+                move |()| ai.show(&ctx, !ai_shown)
+            },
+            // While the panel shows, its own cards say what waits.
+            waiting: if ai_on && !ai_shown { ai.waiting.read().clone() } else { Vec::new() },
+            on_waiting: {
+                let ctx = ai_ctx.clone();
+                move |chat: String| {
+                    ai.open_chat(chat);
+                    ai.show(&ctx, true);
+                }
+            },
+            panel_open: ai_shown,
+            panel_width: ai.settings.read().panel_width,
+            on_panel_width: {
+                let ctx = ai_ctx.clone();
+                move |px: u32| ai.set_width(&ctx, px)
+            },
+            panel: rsx! {
+                assistant::AssistantPanel {
+                    state: ai,
+                    workflow: tabs
+                        .read()
+                        .list(&entries.read())
+                        .into_iter()
+                        .find(|t| t.selected)
+                        .and_then(|t| t.entry.dir.file_name().map(|n| n.to_string_lossy().into_owned()))
+                        .unwrap_or_default(),
+                }
+            },
             overlay: rsx! {
                 if closing() {
                     run::ClosingNotice {}
@@ -930,16 +973,6 @@ fn app() -> Element {
                     on_dismiss: move |id| {
                         toasts.write().retain(|t| t.id != id);
                     },
-                }
-                assistant::AssistantLayer {
-                    workflow: tabs
-                        .read()
-                        .list(&entries.read())
-                        .into_iter()
-                        .find(|t| t.selected)
-                        .and_then(|t| t.entry.dir.file_name().map(|n| n.to_string_lossy().into_owned()))
-                        .unwrap_or_default(),
-                    on_open: move |dir| show_tab(tabs, view, settings_open, dir),
                 }
                 if let Some(d) = dialog() {
                     DialogBox {

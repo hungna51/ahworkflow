@@ -1,0 +1,322 @@
+//! The chat log as a vertical timeline (G19): the user's messages in a box at the right, every
+//! tool call and its result as one folded line with a dot of its state.
+
+use std::collections::{BTreeMap, HashMap};
+
+use ahw_core::assistant::ask::{self, ASK_USER};
+use ahw_core::assistant::session::{Line, SessionEvent as E};
+use dioxus::prelude::*;
+use serde_json::Value;
+
+use super::money;
+use crate::strings::{t, try_t};
+
+/// The colour of a line's dot; the line's words say the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Dot {
+    Plain,
+    Ok,
+    Error,
+    Waiting,
+    Running,
+}
+
+impl Dot {
+    fn class(self) -> &'static str {
+        match self {
+            Dot::Plain => {
+                "absolute left-[3px] top-[7px] h-2 w-2 rounded-full bg-[var(--text-muted)]"
+            }
+            Dot::Ok => "absolute left-[3px] top-[7px] h-2 w-2 rounded-full bg-[var(--ok)]",
+            Dot::Error => "absolute left-[3px] top-[7px] h-2 w-2 rounded-full bg-[var(--err)]",
+            Dot::Waiting => "absolute left-[3px] top-[7px] h-2 w-2 rounded-full bg-[var(--warn)]",
+            Dot::Running => {
+                "absolute left-[3px] top-[7px] h-2 w-2 rounded-full bg-[var(--accent-c)]"
+            }
+        }
+    }
+}
+
+/// Where the bars "Đã tóm tắt N tin cũ" go: after the last line each summary took the place of,
+/// with the number of messages up to there. The lines themselves all stay in the chat.
+fn summary_bars(lines: &[Line]) -> BTreeMap<usize, usize> {
+    let mut bars = BTreeMap::new();
+    for l in lines {
+        if let E::Summary { upto, .. } = l.event {
+            let at = upto.min(lines.len().saturating_sub(1));
+            let said = lines[..=at]
+                .iter()
+                .filter(|l| matches!(l.event, E::User { .. } | E::Assistant { .. }))
+                .count();
+            bars.insert(at, said);
+        }
+    }
+    bars
+}
+
+/// The tool's name in words; a plugin's tool shows its own.
+pub fn tool_words(tool: &str) -> String {
+    try_t(&format!("assistant.tool.{tool}")).map_or_else(|| tool.to_owned(), str::to_owned)
+}
+
+/// The arguments in a few words, for the folded line.
+fn short_args(args: &Value) -> String {
+    let words: Vec<&str> = args
+        .as_object()
+        .map_or_else(Vec::new, |o| o.values().filter_map(Value::as_str).collect());
+    words.join(" ").chars().take(60).collect()
+}
+
+enum Item {
+    User { text: String, images: usize },
+    Node(Dot, Element),
+    Bar(usize),
+}
+
+/// What happened to the calls of `lines`: the results by call id, and the last state of every
+/// permission card with what it asked.
+struct Seen<'a> {
+    results: HashMap<&'a str, (bool, &'a str)>,
+    confirms: HashMap<&'a str, (&'a str, String)>,
+}
+
+impl<'a> Seen<'a> {
+    fn of(lines: &'a [Line]) -> Self {
+        let mut results = HashMap::new();
+        let mut confirms: HashMap<&str, (&str, String)> = HashMap::new();
+        for l in lines {
+            match &l.event {
+                E::ToolResult { id, ok, summary } => {
+                    results.insert(id.as_str(), (*ok, summary.as_str()));
+                }
+                E::Confirm {
+                    id,
+                    tool,
+                    summary,
+                    state,
+                } => {
+                    let entry = confirms.entry(id.as_str()).or_default();
+                    entry.0 = state.as_str();
+                    if let Some(what) = summary.clone().or_else(|| tool.clone()) {
+                        entry.1 = what;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Self { results, confirms }
+    }
+}
+
+fn call_node(id: &str, tool: &str, args: &Value, seen: &Seen, running: bool) -> (Dot, Element) {
+    let result = seen.results.get(id).copied();
+    let dot = match result {
+        Some((true, _)) => Dot::Ok,
+        Some((false, _)) => Dot::Error,
+        None if running
+            && (tool == ASK_USER || seen.confirms.get(id).is_some_and(|c| c.0 == "asked")) =>
+        {
+            Dot::Waiting
+        }
+        None if running => Dot::Running,
+        None => Dot::Plain,
+    };
+    let (name, rest) = if tool == ASK_USER {
+        let n = ask::parse(args).map_or(1, |q| q.len()).to_string();
+        let words = match result {
+            Some((true, _)) => t("assistant.asked_done"),
+            Some((false, _)) => t("assistant.asked_no"),
+            None if running => t("assistant.asked_waiting"),
+            None => t("assistant.asked_left"),
+        };
+        (words.replace("{n}", &n), String::new())
+    } else {
+        (tool_words(tool), short_args(args))
+    };
+    let title = format!("{}: {tool}", t("assistant.tool"));
+    let body = rsx! {
+        details { class: "min-w-0", "data-role": "msg-tool",
+            summary { class: "cursor-pointer truncate", title,
+                strong { class: "font-semibold", {name} }
+                " "
+                span { class: "text-[var(--text-muted)]", {rest} }
+            }
+            pre { class: "mt-1 overflow-x-auto whitespace-pre-wrap font-mono text-xs text-[var(--text-muted)]", {args.to_string()} }
+            if let Some((ok, summary)) = result {
+                {result_block(ok, summary)}
+            }
+        }
+    };
+    (dot, body)
+}
+
+fn result_block(ok: bool, summary: &str) -> Element {
+    rsx! {
+        div { class: "mt-1 text-xs text-[var(--text-muted)]", "data-role": "msg-result",
+            p { class: if ok { "" } else { "text-[var(--err)]" },
+                if ok { {t("assistant.result_ok")} } else { {t("assistant.result_err")} }
+            }
+            pre { class: "overflow-x-auto whitespace-pre-wrap font-mono", {summary.to_owned()} }
+        }
+    }
+}
+
+fn items(lines: &[Line], running: bool) -> Vec<Item> {
+    let seen = Seen::of(lines);
+    let bars = summary_bars(lines);
+    let calls: Vec<&str> = lines
+        .iter()
+        .filter_map(|l| match &l.event {
+            E::ToolCall { id, .. } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut out = Vec::new();
+    let mut pictures = 0;
+    for (i, line) in lines.iter().enumerate() {
+        match &line.event {
+            E::Images { files } => pictures = files.len(),
+            E::User { text } => out.push(Item::User {
+                text: text.clone(),
+                images: std::mem::take(&mut pictures),
+            }),
+            E::Assistant {
+                text,
+                tokens_in,
+                tokens_out,
+                cost,
+            } => {
+                let used = t("assistant.tokens")
+                    .replace("{tin}", &tokens_in.to_string())
+                    .replace("{tout}", &tokens_out.to_string())
+                    .replace("{cost}", &money(*cost));
+                let tip = used.clone();
+                out.push(Item::Node(
+                    Dot::Plain,
+                    rsx! {
+                        div { "data-role": "msg-assistant", title: tip,
+                            span { class: "sr-only", {t("assistant.name")} ": " }
+                            p { class: "whitespace-pre-wrap break-words", {text.clone()} }
+                            p { class: "sr-only", "data-role": "msg-usage", {used} }
+                        }
+                    },
+                ));
+            }
+            E::ToolCall { id, tool, args, .. } => {
+                let (dot, body) = call_node(id, tool, args, &seen, running);
+                out.push(Item::Node(dot, body));
+            }
+            // A result whose call is not in the list is drawn alone.
+            E::ToolResult { id, ok, summary } if !calls.contains(&id.as_str()) => {
+                let dot = if *ok { Dot::Ok } else { Dot::Error };
+                out.push(Item::Node(dot, result_block(*ok, summary)));
+            }
+            E::Confirm { id, state, .. } => {
+                // One line per card, with its last state.
+                let (last, what) = seen.confirms.get(id.as_str()).cloned().unwrap_or_default();
+                if last == state {
+                    let (word, dot) = match last {
+                        "approved" => (t("assistant.state_approved"), Dot::Ok),
+                        "denied" => (t("assistant.state_denied"), Dot::Error),
+                        "timeout" => (t("assistant.state_timeout"), Dot::Error),
+                        _ => (t("assistant.state_asked"), Dot::Waiting),
+                    };
+                    out.push(Item::Node(
+                        dot,
+                        rsx! { p { class: "text-[var(--text-muted)]", "data-role": "msg-confirm", {word} ": " {what} } },
+                    ));
+                }
+            }
+            E::Error { text } => out.push(Item::Node(
+                Dot::Error,
+                rsx! {
+                    div { class: "text-[var(--err)]", role: "alert", "data-role": "msg-error",
+                        {t("assistant.error")} ": " {text.clone()}
+                    }
+                },
+            )),
+            E::Cancelled => out.push(Item::Node(
+                Dot::Plain,
+                rsx! { p { class: "text-[var(--text-muted)]", "data-role": "msg-cancelled", {t("assistant.cancelled")} } },
+            )),
+            E::SystemNote { text } => out.push(Item::Node(
+                Dot::Plain,
+                rsx! { p { class: "text-[var(--text-muted)]", "data-role": "msg-note", {text.clone()} } },
+            )),
+            E::ToolResult { .. } | E::Summary { .. } | E::Context { .. } => {}
+        }
+        if let Some(n) = bars.get(&i) {
+            out.push(Item::Bar(*n));
+        }
+    }
+    if running {
+        out.push(Item::Node(
+            Dot::Running,
+            rsx! { p { class: "text-[var(--text-muted)]", role: "status", "data-role": "assistant-running", {t("assistant.running")} } },
+        ));
+    }
+    out
+}
+
+#[component]
+pub fn Transcript(lines: Vec<Line>, #[props(default)] running: bool) -> Element {
+    let items = items(&lines, running);
+    // Whether the line under each one is on the timeline too: it gets the connecting line.
+    let joined: Vec<bool> = (0..items.len())
+        .map(|i| matches!(items.get(i + 1), Some(Item::Node(..))))
+        .collect();
+    rsx! {
+        // Reversed, so the newest line stays in view; the content still reads from the top.
+        div {
+            class: "flex min-h-[4rem] flex-1 flex-col-reverse overflow-y-auto p-3.5",
+            role: "log",
+            "aria-live": "polite",
+            "aria-label": t("assistant.messages"),
+            "data-role": "assistant-messages",
+            div { class: "mb-auto",
+                if lines.is_empty() {
+                    p { class: "text-[var(--text-muted)]", {t("assistant.empty")} }
+                }
+                for (i, item) in items.into_iter().enumerate() {
+                    div { key: "{i}",
+                        match item {
+                            Item::User { text, images } => rsx! {
+                                div { class: "flex justify-end pb-3.5 pl-10",
+                                    div { class: "min-w-0 rounded-xl border border-[var(--border-c)] bg-[var(--surface-2)] px-3 py-2", "data-role": "msg-user",
+                                        span { class: "sr-only", {t("assistant.you")} ": " }
+                                        p { class: "whitespace-pre-wrap break-words", {text} }
+                                        if images > 0 {
+                                            p { class: "mt-1 text-xs text-[var(--text-muted)]", "data-role": "msg-images",
+                                                {t("assistant.images").replace("{n}", &images.to_string())}
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            Item::Node(dot, body) => rsx! {
+                                div { class: "relative min-w-0 pb-3.5 pl-[22px]",
+                                    span { class: dot.class(), "aria-hidden": "true" }
+                                    if joined[i] {
+                                        span { class: "absolute -bottom-[3px] left-[6.5px] top-[19px] w-px bg-[var(--border-c)]", "aria-hidden": "true" }
+                                    }
+                                    {body}
+                                }
+                            },
+                            Item::Bar(n) => rsx! {
+                                div {
+                                    class: "flex items-center gap-2 pb-3.5 text-center text-xs text-[var(--text-muted)]",
+                                    role: "separator",
+                                    "aria-label": t("assistant.summarised").replace("{n}", &n.to_string()),
+                                    "data-role": "msg-summary",
+                                    span { class: "h-px flex-1 bg-[var(--border-c)]" }
+                                    {t("assistant.summarised").replace("{n}", &n.to_string())}
+                                    span { class: "h-px flex-1 bg-[var(--border-c)]" }
+                                }
+                            },
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
