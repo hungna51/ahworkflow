@@ -106,4 +106,4 @@ Test: `crates/ahw-core/tests/g19_thu_muc.rs` (G19-152 đến G19-161, G19-166), 
 
 Vẫn hỏi: `cmd /c`, `bash -c`, `python -c` và chương trình đọc lại chữ; dấu nháy lẻ hay lồng nhau, `''`, ký tự thoát, biến, lệnh con, khối, chú thích; `$HOME` không nháy trong bash khi thư mục người dùng có dấu cách.
 
-Test: `crates/ahw-core/tests/g19_rao_*.rs` (G19-172 đến G19-187).
+Test: `crates/ahw-core/tests/g19_rao_*.rs` (G19-172 đến G19-190).
