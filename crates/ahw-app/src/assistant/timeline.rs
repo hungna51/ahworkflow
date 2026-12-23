@@ -8,7 +8,7 @@ use ahw_core::assistant::session::{Line, SessionEvent as E};
 use dioxus::prelude::*;
 use serde_json::Value;
 
-use super::money;
+use super::{money, words};
 use crate::strings::{t, try_t};
 
 /// The colour of a line's dot; the line's words say the same.
@@ -60,7 +60,21 @@ pub fn tool_words(tool: &str) -> String {
 }
 
 /// The arguments in a few words, for the folded line.
-fn short_args(args: &Value) -> String {
+pub fn short_args(args: &Value) -> String {
+    // The tools of Claude Code: the path or the command says it, not the text they write.
+    let one = [
+        "command",
+        "file_path",
+        "notebook_path",
+        "pattern",
+        "url",
+        "query",
+    ];
+    if let Some(v) = one.iter().find_map(|k| args[*k].as_str())
+        && args.get("workflow").is_none()
+    {
+        return v.chars().take(60).collect();
+    }
     let words: Vec<&str> = args
         .as_object()
         .map_or_else(Vec::new, |o| o.values().filter_map(Value::as_str).collect());
@@ -78,14 +92,28 @@ enum Item {
 struct Seen<'a> {
     results: HashMap<&'a str, (bool, &'a str)>,
     confirms: HashMap<&'a str, (&'a str, String)>,
+    /// Tool and arguments of each call, and the diffs under it.
+    calls: HashMap<&'a str, (&'a str, &'a Value)>,
+    diffs: HashMap<&'a str, Vec<(&'a str, &'a [String])>>,
 }
 
 impl<'a> Seen<'a> {
     fn of(lines: &'a [Line]) -> Self {
         let mut results = HashMap::new();
         let mut confirms: HashMap<&str, (&str, String)> = HashMap::new();
+        let mut calls = HashMap::new();
+        let mut diffs: HashMap<&str, Vec<(&str, &[String])>> = HashMap::new();
         for l in lines {
             match &l.event {
+                E::ToolCall { id, tool, args, .. } => {
+                    calls.insert(id.as_str(), (tool.as_str(), args));
+                }
+                E::Diff { id, path, lines } => {
+                    diffs
+                        .entry(id.as_str())
+                        .or_default()
+                        .push((path.as_str(), lines.as_slice()));
+                }
                 E::ToolResult { id, ok, summary } => {
                     results.insert(id.as_str(), (*ok, summary.as_str()));
                 }
@@ -104,7 +132,12 @@ impl<'a> Seen<'a> {
                 _ => {}
             }
         }
-        Self { results, confirms }
+        Self {
+            results,
+            confirms,
+            calls,
+            diffs,
+        }
     }
 }
 
@@ -134,6 +167,7 @@ fn call_node(id: &str, tool: &str, args: &Value, seen: &Seen, running: bool) -> 
         (tool_words(tool), short_args(args))
     };
     let title = format!("{}: {tool}", t("assistant.tool"));
+    let diffs = seen.diffs.get(id).cloned().unwrap_or_default();
     let body = rsx! {
         details { class: "min-w-0", "data-role": "msg-tool",
             summary { class: "cursor-pointer truncate", title,
@@ -146,8 +180,40 @@ fn call_node(id: &str, tool: &str, args: &Value, seen: &Seen, running: bool) -> 
                 {result_block(ok, summary)}
             }
         }
+        for (i, (path, lines)) in diffs.into_iter().enumerate() {
+            div { key: "{i}", {diff_block(path, lines)} }
+        }
     };
     (dot, body)
+}
+
+/// What an edit changes, folded; added and removed lines have a colour and keep their sign.
+fn diff_block(path: &str, lines: &[String]) -> Element {
+    let count = |sign: char| lines.iter().filter(|l| l.starts_with(sign)).count();
+    let words = t("assistant.diff")
+        .replace("{add}", &count('+').to_string())
+        .replace("{del}", &count('-').to_string());
+    rsx! {
+        details { class: "mt-1 min-w-0", "data-role": "msg-diff",
+            summary { class: "cursor-pointer truncate text-xs text-[var(--text-muted)]", title: path.to_owned(), {words} }
+            div { class: "mt-1 max-h-64 overflow-auto rounded-lg border border-[var(--border-c)] font-mono text-xs",
+                for (i, l) in lines.iter().enumerate() {
+                    div {
+                        key: "{i}",
+                        class: if l.starts_with('+') {
+                            "whitespace-pre bg-[color-mix(in_srgb,var(--ok)_18%,transparent)] px-2.5 py-px"
+                        } else if l.starts_with('-') {
+                            "whitespace-pre bg-[color-mix(in_srgb,var(--err)_18%,transparent)] px-2.5 py-px"
+                        } else {
+                            "whitespace-pre px-2.5 py-px"
+                        },
+                        "data-line": if l.starts_with('+') { "add" } else if l.starts_with('-') { "del" } else { "same" },
+                        {l.clone()}
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn result_block(ok: bool, summary: &str) -> Element {
@@ -191,13 +257,20 @@ fn items(lines: &[Line], running: bool) -> Vec<Item> {
                     .replace("{tout}", &tokens_out.to_string())
                     .replace("{cost}", &money(*cost));
                 let tip = used.clone();
+                // A text block of Claude Code before the end of its turn has no numbers yet.
+                let numbers = *tokens_in > 0 || *tokens_out > 0 || *cost > 0.0;
+                if text.is_empty() && !numbers {
+                    continue;
+                }
                 out.push(Item::Node(
                     Dot::Plain,
                     rsx! {
-                        div { "data-role": "msg-assistant", title: tip,
+                        div { "data-role": "msg-assistant", title: numbers.then_some(tip),
                             span { class: "sr-only", {t("assistant.name")} ": " }
                             p { class: "whitespace-pre-wrap break-words", {text.clone()} }
-                            p { class: "sr-only", "data-role": "msg-usage", {used} }
+                            if numbers {
+                                p { class: "sr-only", "data-role": "msg-usage", {used} }
+                            }
                         }
                     },
                 ));
@@ -221,9 +294,29 @@ fn items(lines: &[Line], running: bool) -> Vec<Item> {
                         "timeout" => (t("assistant.state_timeout"), Dot::Error),
                         _ => (t("assistant.state_asked"), Dot::Waiting),
                     };
+                    let call = seen.calls.get(id.as_str());
+                    let (what, exact) = match call {
+                        Some((tool, args)) => {
+                            let said = words::readable(tool, args, &what);
+                            let title = match said.full {
+                                Some(full) => format!("{}: {full}", said.title),
+                                None => said.title,
+                            };
+                            (title, words::exact(tool, args))
+                        }
+                        None => (what, None),
+                    };
                     out.push(Item::Node(
                         dot,
-                        rsx! { p { class: "text-[var(--text-muted)]", "data-role": "msg-confirm", {word} ": " {what} } },
+                        rsx! {
+                            p { class: "break-words text-[var(--text-muted)]", "data-role": "msg-confirm", {word} ": " {what} }
+                            if let Some(exact) = exact {
+                                details { class: "text-xs text-[var(--text-muted)]", "data-role": "confirm-args",
+                                    summary { class: "cursor-pointer", {t("assistant.exact")} }
+                                    pre { class: "overflow-x-auto whitespace-pre-wrap break-all font-mono", {exact} }
+                                }
+                            }
+                        },
                     ));
                 }
             }
@@ -243,6 +336,10 @@ fn items(lines: &[Line], running: bool) -> Vec<Item> {
                 Dot::Plain,
                 rsx! { p { class: "text-[var(--text-muted)]", "data-role": "msg-note", {text.clone()} } },
             )),
+            // A diff whose call is not in the list is drawn alone.
+            E::Diff { id, path, lines } if !calls.contains(&id.as_str()) => {
+                out.push(Item::Node(Dot::Plain, diff_block(path, lines)));
+            }
             E::ToolResult { .. }
             | E::Summary { .. }
             | E::Context { .. }
