@@ -95,7 +95,7 @@ pub fn check(tool: &str, input: &Value, cwd: &Path, dirs: &[PathBuf], data_dir: 
             .map_or(rest, |(_, n)| n)
             .to_lowercase();
         return if RISKY_MCP.iter().any(|w| name.contains(w)) {
-            Guard::Ask(format!("Công cụ `{tool}` có thể gửi hoặc xóa"))
+            Guard::Ask(format!("Công cụ {tool} có thể gửi hoặc xóa"))
         } else {
             Guard::Pass
         };
@@ -137,7 +137,7 @@ pub fn check(tool: &str, input: &Value, cwd: &Path, dirs: &[PathBuf], data_dir: 
             );
         }
         if !inside(&p) {
-            answer = Guard::Ask(format!("`{path}` nằm ngoài các thư mục đã chọn"));
+            answer = Guard::Ask(format!("{path} nằm ngoài các thư mục đã chọn"));
         }
     }
     answer
