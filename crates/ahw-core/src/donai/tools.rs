@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use super::board::{Board, MAX_FIX_ROUNDS};
-use super::order::OrderRef;
+use super::order::{OrderRef, chat_of};
 use super::outbox::{Draft, Outbox, Outcome, Status};
 use super::settings::Settings;
 use super::teams::Teams;
@@ -20,6 +20,7 @@ use crate::ai::provider::ToolSpec;
 use crate::assistant::Level;
 use crate::assistant::ask::{self, ASK_USER, Picture, Question};
 use crate::assistant::picture;
+use crate::assistant::session::{SessionEvent, Sessions};
 use crate::claude::{OrderSession, OrderTool};
 
 /// The folder of the outbox, the board and the settings.
@@ -55,7 +56,7 @@ impl Desk {
     }
 
     /// The only way anything of a session leaves the machine.
-    fn submit(&self, draft: &Draft, settings: &Settings) -> Result<(Outbox, Outcome), String> {
+    fn submit(&self, draft: &Draft, settings: &Settings) -> Result<Outcome, String> {
         let first = {
             let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
             let first = !asked.contains(&draft.kind);
@@ -64,8 +65,7 @@ impl Desk {
         };
         let outbox = Outbox::open(&outbox_dir(&self.data_dir))?;
         let auto = settings.auto && first;
-        let outcome = outbox.submit(draft, &*self.teams, auto, &settings.rules, now_ms())?;
-        Ok((outbox, outcome))
+        outbox.submit(draft, &*self.teams, auto, &settings.rules, now_ms())
     }
 
     /// The path of a file the model names, if it is a file of the order folder.
@@ -108,14 +108,15 @@ impl Desk {
             files,
             columns: BTreeMap::from([("trang_thai".to_owned(), status.clone())]),
         };
-        // Another check after one that went out is a round of fixing.
+        // Another check after one that went out is a round of fixing, also in the same words
+        // when it carries drawings, which may have changed.
         if kind == SendKind::Check {
             let records = Outbox::open(&outbox_dir(&self.data_dir))?.records();
             let checks: Vec<_> = (records.iter())
                 .filter(|r| r.order == draft.order && r.kind == kind && r.status == Status::Sent)
                 .collect();
             if !checks.is_empty()
-                && checks.iter().all(|r| r.text != draft.text)
+                && (!draft.files.is_empty() || checks.iter().all(|r| r.text != draft.text))
                 && !self.board.fix_round(&draft.order)?
             {
                 return Err(format!(
@@ -123,24 +124,7 @@ impl Desk {
                 ));
             }
         }
-        let (outbox, outcome) = self.submit(&draft, &settings)?;
-        // A card left from before could be approved on top of this one, waiting or sent.
-        let new = match &outcome {
-            Outcome::Waiting(id) => Some(Some(id.as_str())),
-            Outcome::Sent => Some(None),
-            _ => None,
-        };
-        if let Some(new) = new {
-            for r in outbox.records() {
-                if r.order == draft.order
-                    && r.kind == kind
-                    && r.status == Status::Waiting
-                    && Some(r.id.as_str()) != new
-                {
-                    outbox.reject(&r.id)?;
-                }
-            }
-        }
+        let outcome = self.submit(&draft, &settings)?;
         self.told(outcome)
     }
 
@@ -161,8 +145,23 @@ impl Desk {
         for w in self.teams.take_warnings() {
             text.push('\n');
             text.push_str(&w);
+            // The PO must know too: the model may not say it.
+            self.note(w);
         }
         Ok(Value::String(text))
+    }
+
+    /// A line of the app in the chat of the order, when it has one.
+    fn note(&self, text: String) {
+        let log = chat_of(&self.data_dir, &self.order).and_then(|id| {
+            Sessions::new(&self.order.chat_root(&self.data_dir))
+                .open(&id)
+                .ok()
+        });
+        if let Some(log) = log {
+            // Only for reading: the send stands without it.
+            let _ = log.append(&SessionEvent::SystemNote { text });
+        }
     }
 
     /// Who answers the questions of `ask_user` (spec 46). `Null`: the PO, on the card.
@@ -254,7 +253,7 @@ pub fn ask_owner(desk: &Desk, questions: &[Question], files_dir: &Path) -> Resul
         files,
         columns: BTreeMap::new(),
     };
-    let (_, outcome) = desk.submit(&draft, &settings)?;
+    let outcome = desk.submit(&draft, &settings)?;
     let said = desk.told(outcome)?;
     Ok(said.as_str().unwrap_or_default().to_owned())
 }

@@ -129,6 +129,39 @@ impl Data {
     }
 }
 
+impl Data {
+    /// Whether the order was handed in by another send than `id`.
+    fn handed_in(&self, id: &str, draft: &Draft) -> bool {
+        draft.kind == SendKind::Submit
+            && self.records.iter().any(|r| {
+                r.id != id
+                    && r.order.trim() == draft.order.trim()
+                    && r.kind == SendKind::Submit
+                    && r.status == Status::Sent
+            })
+    }
+
+    /// Turns down the cards that the newer one of `id` leaves behind, so none of them is
+    /// approved on top of it: those waiting or refused of its kind (two questions are two
+    /// things, so not those), and every one of the order once it is handed in. A send that
+    /// may have arrived stays for a person to look at.
+    fn supersede(&mut self, id: &str) {
+        let Some(new) = self.records.iter().find(|r| r.id == id) else {
+            return;
+        };
+        let (order, kind) = (new.order.trim().to_owned(), new.kind);
+        let handed_in = kind == SendKind::Submit && new.status == Status::Sent;
+        for r in &mut self.records {
+            let old = r.id != id
+                && r.order.trim() == order
+                && matches!(r.status, Status::Waiting | Status::Failed);
+            if old && (handed_in || (r.kind == kind && kind != SendKind::Question)) {
+                r.status = Status::Rejected;
+            }
+        }
+    }
+}
+
 /// The copies made for a draft, removed unless a record keeps them.
 struct Staged(Option<PathBuf>);
 
@@ -343,7 +376,8 @@ impl Outbox {
         let lock = self.lock()?;
         let mut data = self.load()?;
         // Another send of this order whose end is not known: a person looks first.
-        if data.unsettled(&id, &draft) {
+        // And an order handed in is not handed in again on its own.
+        if data.unsettled(&id, &draft) || data.handed_in(&id, &draft) {
             verdict = Verdict::Approve;
         }
         let mut record = Record {
@@ -365,6 +399,7 @@ impl Outbox {
             if matches!(found, Some(Ok(true))) {
                 old.status = Status::Sent;
                 old.unsure_ms = None;
+                data.supersede(&id);
                 self.save(&data)?;
                 return Ok(Outcome::AlreadySent);
             }
@@ -392,6 +427,7 @@ impl Outbox {
         staged.keep();
         self.discard(&replaced);
         if wait {
+            data.supersede(&id);
             self.save(&data)?;
             return Ok(Outcome::Waiting(id));
         }
@@ -438,6 +474,7 @@ impl Outbox {
         if found {
             record.status = Status::Sent;
             record.unsure_ms = None;
+            data.supersede(id);
             self.save(&data)?;
             return Ok(Outcome::AlreadySent);
         }
@@ -500,6 +537,10 @@ impl Outbox {
             record.unsure_ms = None;
         }
         record.status = status;
+        // Only what went out replaces the older cards here.
+        if outcome == Outcome::Sent {
+            data.supersede(id);
+        }
         self.save(&data)?;
         Ok(outcome)
     }

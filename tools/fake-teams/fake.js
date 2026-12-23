@@ -3,6 +3,8 @@
 //   cargo build -p ahw-app            # first: cargo itself needs the real USERPROFILE
 //   $t = "D:\dev\ahw-test"            # any test folder
 //   New-Item -ItemType Directory -Force "$t\AHWorkflow\plugins", "$t\.claude\skills\ohta-lamdon"
+//   # An old copy must go first, or the new one is put inside it and the old one stays.
+//   Remove-Item -Recurse -Force "$t\AHWorkflow\plugins\fake-teams" -ErrorAction SilentlyContinue
 //   Copy-Item -Recurse tools\fake-teams "$t\AHWorkflow\plugins\fake-teams"
 //   Set-Content "$t\.claude\skills\ohta-lamdon\SKILL.md" "fake"
 //   $env:AHW_FAKE_CLAUDE = (Resolve-Path tools\fake-claude\claude.cmd).Path

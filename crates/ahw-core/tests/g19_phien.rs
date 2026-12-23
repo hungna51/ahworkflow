@@ -791,3 +791,124 @@ fn g19_92_a_command_of_the_session_cannot_reach_the_books_of_the_gate() {
         assert!(matches!(got, Guard::Deny(_)), "{command}: {got:?}");
     }
 }
+
+#[test]
+fn g19_107_a_second_submit_of_an_order_waits_for_the_po() {
+    let rig = Rig::new("1", true);
+    let got = call(&rig.turn(), "nop_bai", json!({"noi_dung": "Đã xong"})).unwrap();
+    assert!(got.contains("Đã gửi"), "{got}");
+    // Another turn, other words.
+    let got = call(&rig.turn(), "nop_bai", json!({"noi_dung": "Đã xong rồi"})).unwrap();
+    assert!(got.contains("chờ PO duyệt"), "{got}");
+    assert_eq!(rig.fake.ran("gui-tin").len(), 1);
+    assert_eq!(rig.fake.ran("sua-don").len(), 1);
+}
+
+/// The outbox of a rig with the switch and the difficulty given to it directly.
+fn submit(rig: &Rig, kind: SendKind, text: &str, auto: bool) -> ahw_core::donai::outbox::Outcome {
+    let out = Outbox::open(&outbox_dir(rig.dir.path())).unwrap();
+    let d = draft(kind, text, vec![]);
+    out.submit(&d, &teams(&rig.fake), auto, &Default::default(), now_ms())
+        .unwrap()
+}
+
+fn status_of(rig: &Rig, text: &str) -> Status {
+    let found = rig.records().into_iter().find(|r| r.draft.text == text);
+    found.expect(text).status
+}
+
+#[test]
+fn g19_108_a_newer_send_drops_the_older_cards() {
+    use ahw_core::donai::outbox::Outcome;
+    // A refused one and a waiting one of the same kind, then one that goes out.
+    let rig = Rig::new("1", true);
+    rig.fake.set("gui-tin", Reply::Error("Graph 403: no"));
+    assert!(matches!(
+        submit(&rig, SendKind::Check, "bị từ chối", true),
+        Outcome::Failed(_)
+    ));
+    rig.fake.set("gui-tin", Reply::Ok(json!({"result": {}})));
+    assert_eq!(submit(&rig, SendKind::Check, "mới", true), Outcome::Sent);
+    assert_eq!(status_of(&rig, "bị từ chối"), Status::Rejected);
+
+    // A submit the PO approves takes every older card with it, of every kind.
+    submit(&rig, SendKind::Check, "check chờ", false);
+    submit(&rig, SendKind::Question, "hỏi chờ", false);
+    let Outcome::Waiting(id) = submit(&rig, SendKind::Submit, "nộp", false) else {
+        panic!("card");
+    };
+    assert_eq!(status_of(&rig, "check chờ"), Status::Waiting);
+    let out = Outbox::open(&outbox_dir(rig.dir.path())).unwrap();
+    assert_eq!(
+        out.approve(&id, &teams(&rig.fake), now_ms()),
+        Ok(Outcome::Sent)
+    );
+    assert_eq!(status_of(&rig, "check chờ"), Status::Rejected);
+    assert_eq!(status_of(&rig, "hỏi chờ"), Status::Rejected);
+
+    // What may have arrived is left for the PO to look at.
+    let rig = Rig::new("1", true);
+    rig.fake.set("gui-tin", Reply::Timeout);
+    submit(&rig, SendKind::Check, "không rõ", true);
+    rig.fake.set("gui-tin", Reply::Ok(json!({"result": {}})));
+    assert_eq!(submit(&rig, SendKind::Submit, "nộp", true), Outcome::Sent);
+    assert_eq!(status_of(&rig, "không rõ"), Status::Unknown);
+}
+
+#[test]
+fn g19_109_the_assistant_cannot_write_the_books_of_the_gate() {
+    use ahw_core::claude::guard::{Guard, check};
+    let data = Path::new("C:/data");
+    let dirs = [data.to_path_buf()];
+    for file in ["settings.json", "outbox.json"] {
+        let path = format!("C:/data/donai/{file}");
+        let got = check("Write", &json!({"file_path": path}), data, &dirs, data);
+        assert!(matches!(got, Guard::Deny(_)), "{file}: {got:?}");
+    }
+    for command in [
+        "Set-Content donai/settings.json '{}'",
+        r"cd C:\data\donai; Set-Content outbox.json '{}'",
+    ] {
+        let got = check(
+            "PowerShell",
+            &json!({"command": command}),
+            data,
+            &dirs,
+            data,
+        );
+        assert!(!matches!(got, Guard::Pass), "{command}: {got:?}");
+    }
+}
+
+#[test]
+fn g19_110_a_check_with_new_drawings_counts_as_a_round_even_with_the_same_words() {
+    let rig = Rig::new("1", true);
+    let file = order().folder(rig.dir.path()).join("ban-ve.dxf");
+    let send = |n: u32| {
+        std::fs::write(&file, format!("bản {n}")).unwrap();
+        let args = json!({"noi_dung": "Nhờ check lại", "tep": ["ban-ve.dxf"]});
+        call(&rig.turn(), "gui_check", args)
+    };
+    for n in 0..4 {
+        assert!(send(n).is_ok(), "round {n}");
+    }
+    assert!(send(4).is_err());
+    assert_eq!(rig.fake.ran("gui-tin").len(), 4);
+}
+
+#[test]
+fn g19_111_the_po_is_told_when_a_column_did_not_change() {
+    let rig = Rig::new("1", true);
+    let chat = ensure_chat(rig.dir.path(), &order()).unwrap();
+    rig.fake.set("sua-don", Reply::Error("Graph 403: no"));
+    call(&rig.turn(), "gui_check", json!({"noi_dung": "Nhờ check"})).unwrap();
+    let log = Sessions::new(&order().chat_root(rig.dir.path()))
+        .open(&chat)
+        .unwrap();
+    assert!(
+        log.events()
+            .unwrap()
+            .iter()
+            .any(|l| matches!(&l.event, E::SystemNote { text } if text.contains("chưa đổi cột")))
+    );
+}

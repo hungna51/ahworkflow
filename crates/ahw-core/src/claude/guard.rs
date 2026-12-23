@@ -146,7 +146,8 @@ pub fn check(tool: &str, input: &Value, cwd: &Path, dirs: &[PathBuf], data_dir: 
     answer
 }
 
-/// A workflow file, the assistant's settings or the model list of the data folder.
+/// A workflow file, the assistant's settings or the model list of the data folder, or
+/// anything of the send gate (`donai`: its switch, rules and outbox).
 fn protected(path: &[String], data: &[String]) -> bool {
     let Some(rest) = path.strip_prefix(data) else {
         return false;
@@ -154,7 +155,10 @@ fn protected(path: &[String], data: &[String]) -> bool {
     let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
     matches!(
         rest.as_slice(),
-        ["workflows", .., "workflow.json"] | ["assistant", "settings.json"] | ["models.json"]
+        ["workflows", .., "workflow.json"]
+            | ["assistant", "settings.json"]
+            | ["models.json"]
+            | ["donai", ..]
     )
 }
 
@@ -213,6 +217,9 @@ fn shell(command: &str, base: &[String], inside: &dyn Fn(&[String]) -> bool) -> 
     let ask = |why: &str| Guard::Ask(why.to_owned());
     if command.to_lowercase().contains("workflow.json") {
         return ask("Lệnh đụng tới tệp workflow.json");
+    }
+    if command.to_lowercase().contains("donai") {
+        return ask("Lệnh đụng tới sổ và cài đặt gửi của AHW");
     }
     // Before the other rules: a send cannot be undone, so it is what the user must read.
     if writes_teams(command) {

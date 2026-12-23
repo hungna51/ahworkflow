@@ -3579,3 +3579,28 @@ mod g8_tests {
         }
     }
 }
+
+#[cfg(all(test, windows))]
+mod g19_fake_teams {
+    use super::*;
+
+    /// The fake plugin of `tools/`: its row is found and drawn as a button, so it can be
+    /// pressed open (needs node, as the CSS test does).
+    #[test]
+    fn g19_112_a_row_of_the_fake_teams_plugin_can_be_pressed() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/fake-teams");
+        let cmd: Vec<String> = ["fake-teams.cmd", "tab", "don"].map(String::from).to_vec();
+        let mut panel = Panel::new(dir, cmd);
+        let job = panel.load();
+        let screen = plugin_tab::run_screen(
+            &job.dir,
+            &job.command,
+            &job.stdin,
+            &Default::default(),
+            std::time::Duration::from_secs(60),
+        );
+        panel.finish(job.at, screen.map_err(|e| e.to_string()));
+        let (_, code, _) = order_row(&panel, "7").expect("the row");
+        assert_eq!(code, "AB-7");
+    }
+}
