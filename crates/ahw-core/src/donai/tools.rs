@@ -124,13 +124,18 @@ impl Desk {
             }
         }
         let (outbox, outcome) = self.submit(&draft, &settings)?;
-        if let Outcome::Waiting(new) = &outcome {
-            // Two cards of one kind could both be approved: the newest one stands.
+        // A card left from before could be approved on top of this one, waiting or sent.
+        let new = match &outcome {
+            Outcome::Waiting(id) => Some(Some(id.as_str())),
+            Outcome::Sent => Some(None),
+            _ => None,
+        };
+        if let Some(new) = new {
             for r in outbox.records() {
                 if r.order == draft.order
                     && r.kind == kind
                     && r.status == Status::Waiting
-                    && r.id != *new
+                    && Some(r.id.as_str()) != new
                 {
                     outbox.reject(&r.id)?;
                 }

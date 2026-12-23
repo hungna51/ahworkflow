@@ -472,8 +472,10 @@ struct Rig {
 impl Rig {
     fn new(level: &str, auto: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let mut s = Settings::default();
-        s.auto = auto;
+        let s = Settings {
+            auto,
+            ..Settings::default()
+        };
         s.save(dir.path()).unwrap();
         std::fs::create_dir_all(order().folder(dir.path())).unwrap();
         std::fs::create_dir_all(outbox_dir(dir.path())).unwrap();
@@ -590,6 +592,17 @@ fn g19_95_a_new_waiting_card_replaces_the_old_one_of_its_kind() {
         .map(|r| r.draft.text)
         .collect();
     assert_eq!(waiting, ["xong", "bản 2"]);
+}
+
+#[test]
+fn g19_95_a_send_that_goes_out_drops_the_older_waiting_card() {
+    let rig = Rig::new("2", true);
+    let s = rig.turn();
+    call(&s, "gui_check", json!({"noi_dung": "bản 1"})).unwrap();
+    call(&s, "gui_check", json!({"noi_dung": "bản 2"})).unwrap();
+    call(&rig.turn(), "gui_check", json!({"noi_dung": "bản 3"})).unwrap();
+    assert!(rig.records().iter().all(|r| r.status != Status::Waiting));
+    assert_eq!(rig.fake.ran("gui-tin").len(), 2);
 }
 
 #[test]
