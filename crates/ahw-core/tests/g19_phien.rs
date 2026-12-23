@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ahw_core::assistant::session::Sessions;
-use ahw_core::claude::OrderSession;
+use ahw_core::assistant::AssistantSettings;
+use ahw_core::assistant::confirm::Confirmer;
+use ahw_core::assistant::session::{SessionEvent as E, Sessions};
+use ahw_core::claude::{Cli, Engine, Mode, OrderSession, Pipe};
 use ahw_core::donai::board::Board;
 use ahw_core::donai::order::{OrderRef, chat_of, ensure_chat};
 use ahw_core::donai::outbox::{Draft, Outbox, SendError, Sender, Status};
@@ -17,6 +19,75 @@ use ahw_core::donai::teams::{PluginRun, Ran, RunError, Teams};
 use ahw_core::donai::tools::{Desk, order_session, outbox_dir};
 use ahw_core::donai::{Permit, SendKind};
 use serde_json::{Value, json};
+use std::collections::VecDeque;
+use std::sync::atomic::AtomicBool;
+
+#[path = "support/agent_rig.rs"]
+mod agent_rig;
+#[path = "support/fake_model.rs"]
+mod fake_model;
+#[path = "support/tool_rig.rs"]
+mod tool_rig;
+use agent_rig::{Chat, chat};
+use fake_model::FakeModel;
+use tool_rig::{ToolRig, rig};
+
+static NO: AtomicBool = AtomicBool::new(false);
+
+struct FakeCli {
+    requests: Vec<Value>,
+    lines: Arc<Mutex<Vec<Value>>>,
+}
+
+struct FakePipe {
+    requests: Vec<Value>,
+    lines: Arc<Mutex<Vec<Value>>>,
+    out: VecDeque<String>,
+}
+
+impl Cli for FakeCli {
+    fn open(&self, _: &[String], _: &Path) -> Result<Box<dyn Pipe>, String> {
+        Ok(Box::new(FakePipe {
+            requests: self.requests.clone(),
+            lines: Arc::clone(&self.lines),
+            out: VecDeque::new(),
+        }))
+    }
+}
+
+impl Pipe for FakePipe {
+    fn send(&mut self, line: &str) -> Result<(), String> {
+        let v: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
+        self.lines.lock().unwrap().push(v.clone());
+        if v["request"]["subtype"] == "initialize" {
+            self.out.push_back(
+                json!({"type": "control_response", "response":
+                    {"subtype": "success", "request_id": "init", "response": {}}})
+                .to_string(),
+            );
+        }
+        if v["type"] == "user" {
+            self.out.extend(self.requests.iter().map(Value::to_string));
+            self.out.push_back(
+                json!({"type": "result", "is_error": false, "session_id": "s", "result": "ok"})
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    fn recv(&mut self, wait: Duration) -> Result<Option<String>, String> {
+        let line = self.out.pop_front();
+        if line.is_none() {
+            std::thread::sleep(wait.min(Duration::from_millis(10)));
+        }
+        Ok(line)
+    }
+}
+
+fn request(id: &str, body: Value) -> Value {
+    json!({"type": "control_request", "request_id": id, "request": body})
+}
 
 /// What the fake plugin answers to one command.
 #[derive(Clone)]
@@ -131,6 +202,48 @@ fn press(fake: &Arc<Fake>, d: &Draft) -> (tempfile::TempDir, ahw_core::donai::ou
 
 fn now_ms() -> u64 {
     u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap()
+}
+
+/// A PNG of `w` × `h` white pixels, stored without compression.
+#[cfg(windows)]
+fn white_png(w: u32, h: u32) -> Vec<u8> {
+    let crc = |bytes: &[u8]| {
+        !bytes.iter().fold(!0u32, |mut c, b| {
+            c ^= u32::from(*b);
+            for _ in 0..8 {
+                c = (c >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(c & 1));
+            }
+            c
+        })
+    };
+    let chunk = |kind: &[u8], data: &[u8]| {
+        let body = [kind, data].concat();
+        let mut out = (data.len() as u32).to_be_bytes().to_vec();
+        out.extend(&body);
+        out.extend(crc(&body).to_be_bytes());
+        out
+    };
+    let mut rows = vec![0xffu8; (h * (w * 3 + 1)) as usize];
+    for y in 0..h {
+        rows[(y * (w * 3 + 1)) as usize] = 0;
+    }
+    let (a, b) = rows.iter().fold((1u32, 0u32), |(a, b), v| {
+        let a = (a + u32::from(*v)) % 65521;
+        (a, (b + a) % 65521)
+    });
+    let len = rows.len() as u16;
+    let mut z = vec![0x78, 0x01, 0x01];
+    z.extend(len.to_le_bytes());
+    z.extend((!len).to_le_bytes());
+    z.extend(&rows);
+    z.extend(((b << 16) | a).to_be_bytes());
+    let mut head = [w.to_be_bytes(), h.to_be_bytes()].concat();
+    head.extend([8, 2, 0, 0, 0]);
+    let mut png = vec![0x89, b'P', b'N', b'G', 13, 10, 26, 10];
+    png.extend(chunk(b"IHDR", &head));
+    png.extend(chunk(b"IDAT", &z));
+    png.extend(chunk(b"IEND", &[]));
+    png
 }
 
 // The permit of the sender is only made by the outbox, so this never runs; it pins the trait.
@@ -524,8 +637,7 @@ fn g19_97_who_is_asked_follows_the_difficulty() {
 #[cfg(windows)]
 #[test]
 fn g19_98_the_circles_are_drawn_into_the_picture_that_is_sent() {
-    // A white 40x40 PNG, made by cropping nothing from a drawn one.
-    let white = ahw_core::assistant::picture::blank(40, 40).unwrap();
+    let white = white_png(40, 40);
     let marked = ahw_core::assistant::picture::burn(&white, &[[0.25, 0.25, 0.5, 0.5]]).unwrap();
     assert!(marked.starts_with(&[0x89, b'P', b'N', b'G']));
     assert_ne!(marked, ahw_core::assistant::picture::burn(&white, &[]).unwrap());
@@ -544,4 +656,95 @@ fn g19_98_the_circles_are_drawn_into_the_picture_that_is_sent() {
     let sent = rig.fake.ran("gui-tin");
     let path = sent[0]["tep"][0].as_str().unwrap();
     assert_eq!(std::fs::read(path).unwrap(), marked);
+}
+
+/// A turn of an order session on a fake Claude Code that sends `requests`.
+fn order_turn(
+    requests: Vec<Value>,
+    call: Arc<ahw_core::claude::OrderCall>,
+    confirmer: Arc<Confirmer>,
+    dirs: Vec<PathBuf>,
+    r: &ToolRig,
+) -> (Vec<Value>, Vec<E>) {
+    let model = FakeModel::from_value(json!({"steps": [{"text": "unused"}]}));
+    let Chat { agent, log } = chat(r, &model, 100_000, AssistantSettings::default());
+    let lines: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let agent = agent
+        .with_confirmer(confirmer)
+        .with_questions()
+        .with_claude(Engine {
+            cli: Arc::new(FakeCli {
+                requests,
+                lines: Arc::clone(&lines),
+            }),
+            model: None,
+            effort: None,
+            mode: Mode::Auto,
+            dirs,
+        })
+        .with_order(OrderSession {
+            env: Vec::new(),
+            tools: Vec::new(),
+            call,
+        });
+    agent.run_turn("làm đơn", None, &NO).unwrap();
+    let events = log.events().unwrap().into_iter().map(|l| l.event).collect();
+    let lines = lines.lock().unwrap().clone();
+    (lines, events)
+}
+
+#[test]
+fn g19_99_questions_of_an_order_session_go_through_its_policy() {
+    let r = rig();
+    let folder = tempfile::tempdir().unwrap();
+    // A picture in the data folder but outside the order folder.
+    std::fs::write(r.dir.path().join("khac.png"), [0x89, b'P', b'N', b'G']).unwrap();
+    let ask = json!({"questions": [{"title": "t", "question": "q",
+        "image": {"path": r.dir.path().join("khac.png"), "alt": "a"},
+        "options": [{"label": "A"}, {"label": "B"}]}]});
+    let requests = vec![
+        request(
+            "r1",
+            json!({"subtype": "mcp_message", "message": {"jsonrpc": "2.0", "id": 1,
+                "method": "tools/call", "params": {"name": "ask_user", "arguments": ask}}}),
+        ),
+        request(
+            "r2",
+            json!({"subtype": "can_use_tool", "tool_name": "AskUserQuestion",
+                "input": {"questions": []}, "tool_use_id": "q2"}),
+        ),
+    ];
+    let asked: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let seen = Arc::clone(&asked);
+    let (lines, events) = order_turn(
+        requests,
+        Arc::new(move |name, args| {
+            assert_eq!(name, "ask_user");
+            seen.lock().unwrap().push(args.clone());
+            Ok(json!("tự quyết"))
+        }),
+        Arc::new(Confirmer::with_timeout(Duration::from_millis(200))),
+        vec![folder.path().to_path_buf()],
+        &r,
+    );
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0]["files_dir"].is_string());
+    assert!(
+        asked[0]["questions"][0]["image"]["error"].is_string(),
+        "{}",
+        asked[0]
+    );
+    let answer = |id: &str| {
+        lines
+            .iter()
+            .find(|v| v["response"]["request_id"] == id)
+            .map(|v| v["response"]["response"].to_string())
+            .unwrap()
+    };
+    assert!(answer("r1").contains("tự quyết"));
+    assert!(answer("r2").contains("deny"));
+    assert!(events.iter().any(
+        |e| matches!(e, E::ToolResult { ok: true, summary, .. } if summary.contains("tự quyết"))
+    ));
 }
