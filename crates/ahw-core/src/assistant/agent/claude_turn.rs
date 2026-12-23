@@ -216,9 +216,15 @@ impl Agent {
 
     /// Writes the session line and the last answer line of the turn.
     fn finish(&self, run: &mut Run, before: &Previous, ok: bool) -> Result<(), AgentError> {
-        let cost = run
-            .total_cost
-            .map_or(0.0, |t| (t - before.total_cost).max(0.0));
+        // The total adds up across `--resume`, unless the last process was killed before it
+        // saved it: then the count starts again and the total is this turn's.
+        let cost = run.total_cost.map_or(0.0, |t| {
+            if t < before.total_cost {
+                t
+            } else {
+                t - before.total_cost
+            }
+        });
         if let Some(session) = &run.session {
             self.log.append(&E::ClaudeSession {
                 session: session.clone(),
