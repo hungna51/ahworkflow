@@ -676,7 +676,7 @@ mod tests {
             "cli-anything-ohta-teams lamdon open 7",
             "cli-anything-ohta-teams lamdon cap 7",
             "python lamdon.py --gui-chuoi-don 7 --thu",
-            "python lamdon.py --gui-chuoi-don 7 --dry-run",
+            "cli-anything-ohta-teams send --order 7 --dry-run",
         ] {
             assert_eq!(
                 guard("PowerShell", json!({ "command": command })),

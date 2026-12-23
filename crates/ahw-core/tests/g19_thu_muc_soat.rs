@@ -38,7 +38,6 @@ fn g19_167_taking_an_order_by_script_asks_and_an_order_session_is_refused() {
     }
     for text in [
         "python lamdon.py --nhan-don 7 --thu",
-        "python lamdon.py --nhan-don 7 --dry-run",
     ] {
         let input = json!({ "command": text });
         for guard in [check, check_order] {

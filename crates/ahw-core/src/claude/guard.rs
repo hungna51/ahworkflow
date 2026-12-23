@@ -683,7 +683,7 @@ mod tests {
         ]);
         passes(&[
             "python gui.py --gui-chuoi-don --thu",
-            "node gui.js --dry-run --gui-chuoi-don",
+            "node gui.js --thu --gui-chuoi-don",
             "rg -- --gui-chuoi-don src",
             "python gui.py",
         ]);
