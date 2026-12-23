@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::io::Read;
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -223,7 +224,92 @@ fn drawn(svg: &str) -> Result<Vec<u8>, String> {
             r#" xmlns="http://www.w3.org/2000/svg""#,
         );
     }
-    Ok(out.into_bytes())
+    Ok(sized(&out).into_bytes())
+}
+
+/// The smallest longer side given to an SVG sized from its `viewBox`.
+const SVG_SIDE: f64 = 600.0;
+
+/// An SVG with a size of its own: without one (or with a percentage) an `<img>` that may
+/// shrink to its content draws it 0 wide. The size is that of the `viewBox`, scaled up when
+/// it is tiny.
+pub(super) fn sized(svg: &str) -> String {
+    let low = svg.to_ascii_lowercase();
+    let Some(start) = low.find("<svg").map(|at| at + "<svg".len()) else {
+        return svg.to_owned();
+    };
+    let attrs = attributes(svg, start);
+    let find = |name: &str| attrs.iter().find(|a| a.0.eq_ignore_ascii_case(name));
+    let fixed = |name: &str| {
+        find(name).is_some_and(|(_, v, _)| {
+            let v = v.trim();
+            !v.is_empty() && !v.ends_with('%') && v != "auto"
+        })
+    };
+    if fixed("width") && fixed("height") {
+        return svg.to_owned();
+    }
+    let Some((_, view, _)) = find("viewbox") else {
+        return svg.to_owned();
+    };
+    let view: Vec<f64> = view
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    let [_, _, w, h] = view[..] else {
+        return svg.to_owned();
+    };
+    if !(w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite()) {
+        return svg.to_owned();
+    }
+    let k = (SVG_SIDE / w.max(h)).max(1.0);
+    let mut out = svg.to_owned();
+    for (name, _, span) in attrs.iter().rev() {
+        if name.eq_ignore_ascii_case("width") || name.eq_ignore_ascii_case("height") {
+            out.replace_range(span.clone(), "");
+        }
+    }
+    out.insert_str(start, &format!(r#" width="{}" height="{}""#, w * k, h * k));
+    out
+}
+
+/// The attributes of the tag whose name ends at `from`: name, value and where they stand.
+fn attributes(tag: &str, from: usize) -> Vec<(&str, &str, Range<usize>)> {
+    let bytes = tag.as_bytes();
+    let skip = |mut i: usize, f: &dyn Fn(u8) -> bool| {
+        while i < bytes.len() && f(bytes[i]) {
+            i += 1;
+        }
+        i
+    };
+    let space = |b: u8| b.is_ascii_whitespace();
+    let mut out = Vec::new();
+    let mut i = from;
+    loop {
+        let name = skip(i, &|b| space(b) || b == b'/');
+        let end = skip(name, &|b| !space(b) && !matches!(b, b'=' | b'>' | b'/'));
+        if end == name {
+            return out;
+        }
+        let eq = skip(end, &space);
+        if bytes.get(eq) != Some(&b'=') {
+            i = end;
+            continue;
+        }
+        let value = skip(eq + 1, &space);
+        let (first, last, next) = match bytes.get(value) {
+            Some(&q @ (b'"' | b'\'')) => {
+                let last = skip(value + 1, &|b| b != q);
+                (value + 1, last, (last + 1).min(bytes.len()))
+            }
+            _ => {
+                let last = skip(value, &|b| !space(b) && b != b'>');
+                (value, last, last)
+            }
+        };
+        out.push((&tag[name..end], &tag[first..last], name..next));
+        i = next;
+    }
 }
 
 /// Writes the picture under the chat's `files/` and returns its name.
@@ -300,5 +386,41 @@ mod pdf {
 mod pdf {
     pub fn render(_: &[u8], _: u32, _: Option<[f64; 4]>) -> Result<Vec<u8>, String> {
         Err("chỉ Windows mới mở được trang pdf".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sized;
+
+    #[test]
+    fn an_svg_without_a_size_gets_the_one_of_its_view_box() {
+        assert_eq!(
+            sized("<svg xmlns='x' viewBox='0 0 1200 800'><rect width='5'/></svg>"),
+            r#"<svg width="1200" height="800" xmlns='x' viewBox='0 0 1200 800'><rect width='5'/></svg>"#
+        );
+        let percent = sized(r#"<svg width="100%" height = '100%' viewBox="0,0,12,6"/>"#);
+        assert!(
+            percent.starts_with(r#"<svg width="600" height="300" "#),
+            "{percent}"
+        );
+        assert!(!percent.contains('%'), "{percent}");
+        let one = sized(r#"<svg width="40" viewBox="0 0 800 400"/>"#);
+        assert_eq!(
+            one,
+            r#"<svg width="800" height="400"  viewBox="0 0 800 400"/>"#
+        );
+    }
+
+    #[test]
+    fn a_sized_svg_or_one_without_a_view_box_stays() {
+        for svg in [
+            r#"<svg width="10" height="10" viewBox="0 0 1 1"/>"#,
+            r#"<svg xmlns="x"/>"#,
+            r#"<svg viewBox="0 0 0 5"/>"#,
+            r#"<svg data-a="> width=" viewBox="bad"/>"#,
+        ] {
+            assert_eq!(sized(svg), svg);
+        }
     }
 }
