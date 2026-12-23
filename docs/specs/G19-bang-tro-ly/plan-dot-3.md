@@ -116,3 +116,9 @@ Test: `crates/ahw-core/tests/g19_rao_*.rs` (G19-172 đến G19-190).
 - **Lệnh chỉ đọc thêm:** `where` (`/r` xét thư mục), `which`, `command -v`, `Get-Command`, `py -0p`, `python --version`.
 
 Test: `crates/ahw-core/tests/g19_python.rs` (G19-191 đến G19-201, G19-205, G19-206), `crates/ahw-app/src/order_ai/wait_tests.rs` (G19-202 đến G19-204).
+
+## Đợt 3e
+
+- `sed -n '<N>p'` và `sed -n '<N>,<M>p'` là lệnh chỉ đọc trong Git Bash; mọi dạng sed khác xét như trước (G19-207, G19-208).
+- Phiên đơn được dặn viết đường dẫn đầy đủ thẳng trong lệnh, không dùng biến; luật chặn không được mở rộng để hiểu biến (G19-209).
+- Không thêm việc dừng lượt sau vài thẻ không ai bấm: chạy thật cho thấy phiên tự đổi cách sau mỗi thẻ.

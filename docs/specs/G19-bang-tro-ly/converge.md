@@ -170,3 +170,12 @@ Máy người phụ trách, Claude Code thật, công tắc tắt.
 ## Bước 9 còn phải làm
 
 AGENTS.md yêu cầu chạy app thật, bấm đủ điều khiển ở cả hai theme và cửa sổ hẹp nhất. Bước này **chưa làm**.
+
+## Chạy thật sau đợt 3d (máy PO, Claude Code thật, không ai bấm thẻ)
+
+- Skill làm đơn, khối đọc, chạy tới cuối trong khoảng 17 phút: ghi được tệp chi tiết, script kiểm chạy được, dùng đúng Python đã dò.
+- 4 thẻ, thẻ nào cũng tự từ chối sau khoảng 3 phút và phiên tự tìm cách khác (một lệnh sed chỉ đọc, ba lệnh PowerShell dùng biến).
+
+## Hạn chế đã biết
+
+- Phiên có thể kết thúc khi việc chưa xong vì bị từ chối; chuông không báo thêm.
