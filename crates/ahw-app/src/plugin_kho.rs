@@ -5,8 +5,8 @@
 
 use ahw_core::format::{Display, fmt_date, fmt_datetime};
 use ahw_core::plugin_kho::{
-    Ask, Company, CompanySource, Kho, Like, Material, Relation, Rule, Sheet, Word, change_stdin,
-    company, fold, short,
+    Ask, Company, CompanySource, Group, GroupAsks, Kho, Like, Material, Relation, Rule, Sheet,
+    Word, change_stdin, company, fold, short,
 };
 use ahw_core::settings::SettingsStore;
 use dioxus::prelude::*;
@@ -294,6 +294,8 @@ struct Twig {
     /// The level 1 it hangs from.
     up: Option<String>,
     kids: usize,
+    /// What the kids are.
+    kind: &'static str,
     open: bool,
     /// The search found this one itself, not the company above or under it.
     found: bool,
@@ -389,33 +391,66 @@ fn lines(k: &Kho, tab: Tab, find: &str, display: &Display) -> Vec<Line> {
             let called = |n: &str| has(n) || (!bare.is_empty() && short(n).contains(&bare));
             let hit =
                 |c: &Company| c.names().any(called) || c.quy_chuan.iter().any(|q| has(&q.noi_dung));
-            // A level 1 stays above a level 2 that was found.
-            let shown = k
-                .cong_ty
-                .iter()
-                .filter(|c| hit(c) || k.above(c).is_some_and(hit) || k.under(c).any(hit));
-            shown
-                .map(|c| Line {
-                    open: Some(c.id()),
+            let rules = |n: usize| match n {
+                0 => Cell::Muted("0".into()),
+                q => text(&q.to_string()),
+            };
+            let line = |c: &Company, up: Option<String>, kids: usize| Line {
+                open: Some(c.id()),
+                cells: vec![
+                    Cell::Company(Twig {
+                        name: c.shown().to_owned(),
+                        under: second_name(c),
+                        up,
+                        kids,
+                        kind: t("kho.level_2_list"),
+                        open: false,
+                        found: !find.is_empty() && hit(c),
+                    }),
+                    text(level(c)),
+                    rules(c.quy_chuan.len()),
+                    Cell::Tags(other_names(c)),
+                    n(c.so_don),
+                ],
+            };
+            let mut all = Vec::new();
+            for g in &k.nhom_ct {
+                let whole = called(&g.ten)
+                    || g.am.as_deref().is_some_and(called)
+                    || g.quy_chuan.iter().any(|q| has(&q.noi_dung));
+                let kids: Vec<_> = (k.members(g).chain(k.through(g)))
+                    .filter(|c| whole || hit(c))
+                    .map(|c| line(c, Some(g.row()), 0))
+                    .collect();
+                if !whole && kids.is_empty() {
+                    continue;
+                }
+                all.push(Line {
+                    open: Some(g.row()),
                     cells: vec![
                         Cell::Company(Twig {
-                            name: c.shown().to_owned(),
-                            under: second_name(c),
-                            up: c.cap_1.clone(),
-                            kids: k.under(c).count(),
+                            name: g.ten.clone(),
+                            under: g.am.clone().map(Ok),
+                            up: None,
+                            kids: k.members(g).count(),
+                            kind: t("kho.branch"),
                             open: false,
-                            found: !find.is_empty() && hit(c),
+                            found: false,
                         }),
-                        text(level(c)),
-                        match c.quy_chuan.len() {
-                            0 => Cell::Muted("0".into()),
-                            q => text(&q.to_string()),
-                        },
-                        Cell::Tags(other_names(c)),
-                        n(c.so_don),
+                        text(t("kho.firm")),
+                        rules(g.quy_chuan.len()),
+                        Cell::Tags(vec![]),
+                        n(g.so_don),
                     ],
-                })
-                .collect()
+                });
+                all.extend(kids);
+            }
+            // A level 1 stays above a level 2 that was found.
+            let alone = (k.cong_ty.iter())
+                .filter(|c| k.group_of(c).is_none())
+                .filter(|c| hit(c) || k.above(c).is_some_and(hit) || k.under(c).any(hit));
+            all.extend(alone.map(|c| line(c, c.cap_1.clone(), k.under(c).count())));
+            all
         }
         Tab::Relations => (k.quan_he.iter().filter(|r| has(&r.ma) || has(&r.ma_goc)))
             .map(|r| {
@@ -439,7 +474,12 @@ fn lines(k: &Kho, tab: Tab, find: &str, display: &Display) -> Vec<Line> {
                     Some(m) => Cell::Material(m.clone(), (*m != raw).then_some(raw)),
                     None => Cell::Text(raw),
                 };
-                let customer = [p.khach.as_deref(), p.khach_2.as_deref()];
+                let unknown = (p.nhom.as_ref()).filter(|_| p.khach.is_none());
+                let unknown = unknown.map(|g| format!("{g} ({})", t("kho.firm_unknown_one")));
+                let customer = [
+                    p.khach.as_deref().or(unknown.as_deref()),
+                    p.khach_2.as_deref(),
+                ];
                 Line {
                     open: None,
                     cells: vec![
@@ -508,10 +548,11 @@ fn full_name(c: &Company) -> String {
 }
 
 fn level(c: &Company) -> &'static str {
-    t(if c.cap_1.is_some() {
-        "kho.level_2"
-    } else {
-        "kho.level_1"
+    t(match (c.cap_1.is_some(), c.id_nhom.is_some()) {
+        (true, true) => "kho.through",
+        (true, false) => "kho.level_2",
+        (false, true) => "kho.branch",
+        (false, false) => "kho.level_1",
     })
 }
 
@@ -564,12 +605,22 @@ impl Look {
     }
 }
 
+/// What to look up; `only`: the branch alone, not its whole group.
+fn lookup(look: &Look, only: bool) -> Option<Value> {
+    let mut f = look.filter()?;
+    if only && f.get("khach").is_some() {
+        f["chi_chi_nhanh"] = true.into();
+    }
+    Some(f)
+}
+
 /// What the panel shows.
 #[derive(Debug, Clone, PartialEq)]
 enum Open {
     Entry(String),
     New,
-    /// A standard of the company `.0`: a new one, or the one with this id.
+    NewGroup,
+    /// A standard of the company or group `.0`: a new one, or the one with this id.
     Rule(String, Option<i64>),
 }
 
@@ -621,6 +672,7 @@ pub fn KhoScreen(
     let mut open: Signal<Option<Open>> = use_signal(|| None);
     let mut find = use_signal(String::new);
     let mut look = use_signal(Look::default);
+    let mut only = use_signal(|| false);
     let settings = try_use_context::<Arc<SettingsStore>>();
     let mut branches = use_signal(|| Branches {
         kept: (settings.iter().flat_map(|s| s.get().open_companies)).collect(),
@@ -706,7 +758,9 @@ pub fn KhoScreen(
     }));
 
     // The lookup follows the boxes, a moment after the last key.
-    let wanted = (tab() == Tab::Plates).then(|| look().filter()).flatten();
+    let wanted = (tab() == Tab::Plates)
+        .then(|| lookup(&look(), only()))
+        .flatten();
     let ready = kho.is_some() && !disabled;
     use_effect(use_reactive!(|(wanted, ready)| {
         let Some(f) = wanted.filter(|f| ready && looked.peek().as_ref() != Some(f)) else {
@@ -714,7 +768,7 @@ pub fn KhoScreen(
         };
         spawn(async move {
             tokio::time::sleep(Duration::from_millis(350)).await;
-            let now = look.peek().filter();
+            let now = lookup(&look.peek(), *only.peek());
             if *tab.peek() == Tab::Plates
                 && now.as_ref() == Some(&f)
                 && looked.peek().as_ref() != Some(&f)
@@ -735,7 +789,7 @@ pub fn KhoScreen(
     let show = use_callback(move |what: Open| {
         let first = match &what {
             Open::Entry(_) => "#kho-ben-ten",
-            Open::New | Open::Rule(..) => "#kho-ben [data-o]",
+            Open::New | Open::NewGroup | Open::Rule(..) => "#kho-ben [data-o]",
         };
         open.set(Some(what));
         refused.set(None);
@@ -864,6 +918,9 @@ pub fn KhoScreen(
                             if let Some(s) = k.nguon_ct.clone().filter(|s| !s.hoi.is_empty()) {
                                 Asks { asks: s.hoi, kho: k.clone(), disabled, act }
                             }
+                            if !(k.cho_nhom.don.is_empty() && k.cho_nhom.cong_ty.is_empty()) {
+                                BranchAsks { asks: k.cho_nhom.clone(), kho: k.clone(), disabled, act }
+                            }
                         }
                         div { class: "flex flex-wrap items-end gap-2",
                             if let Some(hint) = at.search() {
@@ -886,10 +943,30 @@ pub fn KhoScreen(
                                     on_input: move |v| look.write().to = v }
                                 LookBox { label: t("kho.c_customer"), value: look().company, hint: t("kho.part_of_name"),
                                     on_input: move |v| look.write().company = v }
+                                if kho.as_ref().is_some_and(|k| !k.nhom_ct.is_empty()) {
+                                    label { class: "flex h-8 items-center gap-1.5",
+                                        input {
+                                            r#type: "checkbox",
+                                            "data-role": "kho-chi-chi-nhanh",
+                                            checked: only(),
+                                            onchange: move |e| only.set(e.checked()),
+                                        }
+                                        {t("kho.scope_this")}
+                                    }
+                                }
+                            }
+                            if at == Tab::Companies && !waiting {
+                                button {
+                                    class: format!("{BTN} [@container(min-width:860px)]:ml-auto"),
+                                    r#type: "button",
+                                    "data-role": "kho-them-nhom",
+                                    onclick: move |_| show.call(Open::NewGroup),
+                                    {t("kho.firm_add")}
+                                }
                             }
                             if let Some(words) = at.add().filter(|_| !waiting) {
                                 button {
-                                    class: format!("{MAIN} [@container(min-width:860px)]:ml-auto"),
+                                    class: if at == Tab::Companies { MAIN.to_owned() } else { format!("{MAIN} [@container(min-width:860px)]:ml-auto") },
                                     r#type: "button",
                                     "data-role": "kho-them",
                                     onclick: move |_| show.call(Open::New),
@@ -913,7 +990,7 @@ pub fn KhoScreen(
                                     }
                                 },
                                 rows => rsx! {
-                                    Rows { tab: at, rows, picked: picked.clone(), on_open: move |id| show.call(Open::Entry(id)), on_toggle: toggle }
+                                    Rows { tab: at, rows, beside: open.read().is_some(), picked: picked.clone(), on_open: move |id| show.call(Open::Entry(id)), on_toggle: toggle }
                                 },
                             }
                         }
@@ -1023,21 +1100,29 @@ fn Rows(
     tab: Tab,
     rows: Option<Vec<Line>>,
     picked: Option<String>,
+    /// A panel stands beside the table: the merged names leave their room to the counts.
+    #[props(default)]
+    beside: bool,
     on_open: EventHandler<String>,
     on_toggle: Callback<String>,
 ) -> Element {
     let cols = tab.cols();
     let busy = rows.is_none().to_string();
+    let hide = |c: &Col| match c.minor {
+        true if beside && c.key == "kho.c_merged" => "hidden",
+        true => MINOR,
+        false => "",
+    };
     let head = |c: &Col| {
         let num = if c.num { "text-right" } else { "text-left" };
-        let hide = if c.minor { MINOR } else { "" };
+        let hide = hide(c);
         format!(
             "sticky top-0 whitespace-nowrap bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--text-muted)] shadow-[inset_0_-1px_0_var(--border-c)] {num} {hide}"
         )
     };
     let cell = |c: &Col| {
         let num = if c.num { "text-right tabular-nums" } else { "" };
-        let hide = if c.minor { MINOR } else { "" };
+        let hide = hide(c);
         format!("border-t border-[var(--border-c)] px-3 py-1.5 align-middle {num} {hide}")
     };
     rsx! {
@@ -1130,7 +1215,12 @@ fn Row(
 /// The arrow of a branch, the line down to a level 2, and the two names.
 #[component]
 fn Branch(twig: Twig, id: String, on_toggle: Callback<String>) -> Element {
-    let words = if twig.open { "kho.fold" } else { "kho.unfold" };
+    let words = match (id.starts_with("nhom:"), twig.open) {
+        (true, true) => "kho.firm_fold",
+        (true, false) => "kho.firm_unfold",
+        (false, true) => "kho.fold",
+        (false, false) => "kho.unfold",
+    };
     rsx! {
         div { class: if twig.up.is_some() { "relative flex min-w-0 items-start pl-14" } else { "flex min-w-0 items-start gap-1" },
             if twig.up.is_some() {
@@ -1158,7 +1248,7 @@ fn Branch(twig: Twig, id: String, on_toggle: Callback<String>) -> Element {
             div { class: "min-w-0 py-0.5",
                 button { class: "break-words text-left font-semibold hover:underline", r#type: "button", {twig.name} }
                 if twig.kids > 0 {
-                    span { class: "ml-1.5 tabular-nums text-[var(--text-muted)]", title: t("kho.level_2_list"), "({twig.kids})" }
+                    span { class: "ml-1.5 tabular-nums text-[var(--text-muted)]", title: twig.kind, "({twig.kids})" }
                 }
                 match twig.under {
                     Some(Ok(name)) => rsx! { p { class: "break-words text-xs text-[var(--text-muted)]", {name} } },
@@ -1199,13 +1289,22 @@ fn Side(
         (Tab::Companies, Open::New) => {
             rsx! { CompanyNew { kho, refused, disabled, act, close } }
         }
+        (Tab::Companies, Open::NewGroup) => {
+            rsx! { GroupNew { kho, refused, disabled, act, close } }
+        }
         (Tab::Companies, Open::Entry(id)) => {
+            if let Some(this) = kho.group(&id).cloned() {
+                return rsx! { GroupPanel { this, kho, refused, disabled, display, act, show, close } };
+            }
             let this = kho.company(&id).cloned();
             rsx! { if let Some(this) = this { CompanyPanel { this, kho, refused, disabled, display, act, show, close } } }
         }
         (Tab::Companies, Open::Rule(id, rule)) => {
-            let this = kho.company(&id).cloned();
-            rsx! { if let Some(this) = this { RulePanel { this, rule, refused, disabled, act, close } } }
+            let owner = match kho.group(&id) {
+                Some(g) => Some(Owner::of_group(g, &kho)),
+                None => kho.company(&id).map(|c| Owner::of_company(c, &kho)),
+            };
+            rsx! { if let Some(owner) = owner { RulePanel { owner, back: id, rule, refused, disabled, act, close } } }
         }
         (Tab::Relations, Open::New) => {
             rsx! { RelationNew { kho, refused, disabled, act, close } }
@@ -1560,6 +1659,125 @@ fn Asks(asks: Vec<Ask>, kho: Kho, disabled: bool, act: Callback<Act>) -> Element
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Orders that name only a group, and names that may be a branch: a person says.
+#[component]
+fn BranchAsks(asks: GroupAsks, kho: Kho, disabled: bool, act: Callback<Act>) -> Element {
+    let n = asks.don.len() + asks.cong_ty.len();
+    let branches = |id: i64| -> Vec<(String, String)> {
+        (kho.nhom_ct.iter().filter(|g| g.id == id))
+            .flat_map(|g| kho.members(g))
+            .map(|c| (c.ten.clone(), c.shown().to_owned()))
+            .collect()
+    };
+    let group = |id: i64| {
+        let g = kho.nhom_ct.iter().find(|g| g.id == id);
+        g.map(|g| g.ten.clone()).unwrap_or_default()
+    };
+    let send = move |v: Value| act.call(("cong-ty", v, None));
+    rsx! {
+        section {
+            class: "max-h-[40%] shrink-0 overflow-auto rounded-lg border border-[var(--warn)] bg-[var(--surface)] px-3 py-2",
+            "data-role": "kho-hoi-nhom",
+            h3 { class: "font-semibold", {t("kho.asks")} " ({n})" }
+            ul {
+                for c in asks.cong_ty {
+                    BranchAsk {
+                        key: "{c.ten}",
+                        words: format!("「{}」 {} {} {}", c.ten, t("kho.ask_branch"), group(c.id_nhom), t("kho.ask_end")),
+                        about: c.ten.clone(),
+                        pick: t("kho.ask_same"),
+                        options: branches(c.id_nhom),
+                        disabled,
+                        on_pick: {
+                            let ten = c.ten.clone();
+                            move |to: String| send(json!({ "hanh_dong": "gop", "tu": company(&ten, None), "vao": company(&to, None) }))
+                        },
+                        for (words, key, value) in [(t("kho.ask_branch_new"), "thuoc", true), (t("kho.ask_branch_no"), "thuoc", false), (t("kho.ask_later"), "de_sau", true)] {
+                            button {
+                                key: "{words}",
+                                class: SMALL,
+                                r#type: "button",
+                                "aria-label": format!("{words}: {}", c.ten),
+                                disabled,
+                                onclick: {
+                                    let ten = c.ten.clone();
+                                    move |_| {
+                                        let mut v = json!({ "hanh_dong": "tra-loi-nhom", "cong_ty": company(&ten, None) });
+                                        v[key] = value.into();
+                                        send(v);
+                                    }
+                                },
+                                {words}
+                            }
+                        }
+                    }
+                }
+                for d in asks.don {
+                    BranchAsk {
+                        key: "{d.id}",
+                        words: format!("{} {} {} 「{}」. {}", t("kho.ask_order"), d.ma, t("kho.ask_wrote"), d.khach, t("kho.ask_which")),
+                        about: d.ma.clone(),
+                        pick: t("kho.ask_pick"),
+                        options: branches(d.id_nhom),
+                        disabled,
+                        on_pick: move |to: String| send(json!({ "hanh_dong": "gan-chi-nhanh", "id_don": d.id, "cong_ty": company(&to, None) })),
+                        if !d.sau {
+                            button {
+                                class: SMALL,
+                                r#type: "button",
+                                "aria-label": format!("{}: {}", t("kho.ask_later"), d.ma),
+                                disabled,
+                                onclick: move |_| send(json!({ "hanh_dong": "gan-chi-nhanh", "id_don": d.id, "de_sau": true })),
+                                {t("kho.ask_later")}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One question: its words, a branch to choose, other answers.
+#[component]
+fn BranchAsk(
+    words: String,
+    /// What it is about, for a screen reader.
+    about: String,
+    pick: &'static str,
+    options: Vec<(String, String)>,
+    disabled: bool,
+    on_pick: EventHandler<String>,
+    children: Element,
+) -> Element {
+    let mut to = use_signal(String::new);
+    rsx! {
+        li { class: "flex flex-wrap items-center gap-2 border-t border-[var(--border-c)] py-2 first:border-t-0",
+            p { class: "min-w-0 flex-[1_1_260px] break-words", {words} }
+            div { class: "flex min-w-0 flex-wrap gap-1.5",
+                select {
+                    class: "h-7 min-w-0 max-w-[220px] rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-2 text-xs",
+                    "aria-label": format!("{pick}: {about}"),
+                    onchange: move |e| to.set(e.value()),
+                    option { value: "", selected: to.read().is_empty(), {pick} }
+                    for (v, words) in options {
+                        option { key: "{v}", value: v.clone(), selected: v == *to.read(), {words} }
+                    }
+                }
+                button {
+                    class: SMALL,
+                    r#type: "button",
+                    "aria-label": format!("{}: {about}", t("kho.ask_set")),
+                    disabled: disabled || to.read().is_empty(),
+                    onclick: move |_| on_pick.call(to.peek().clone()),
+                    {t("kho.ask_set")}
+                }
+                {children}
             }
         }
     }
@@ -1929,6 +2147,207 @@ fn CompanyNew(
     }
 }
 
+/// The boxes of a group: name, reading, shared part.
+#[component]
+fn GroupFields(
+    name: Signal<String>,
+    reading: Signal<String>,
+    shared: Signal<String>,
+    wrong: Signal<Wrong>,
+    save: Callback<()>,
+) -> Element {
+    rsx! {
+        Field { id: "kho-nhom-ten", label: t("kho.firm_name"), value: name, wrong, on_enter: save }
+        Field { id: "kho-nhom-am", label: t("kho.firm_reading"), value: reading, wrong, hint: t("kho.reading_hint"), on_enter: save }
+        Field { id: "kho-nhom-chung", label: t("kho.firm_shared"), value: shared, wrong, hint: t("kho.firm_shared_hint"), on_enter: save }
+    }
+}
+
+/// The names typed for a group, as the plugin takes them; `None` without a name.
+fn group_names(
+    name: Signal<String>,
+    reading: Signal<String>,
+    shared: Signal<String>,
+) -> Option<Value> {
+    let of = |s: Signal<String>| s.peek().trim().to_owned();
+    let (ten, chung) = (of(name), of(shared));
+    if ten.is_empty() {
+        return None;
+    }
+    let chung = if chung.is_empty() { &ten } else { &chung };
+    Some(json!({ "ten": ten, "am": of(reading), "phan_chung": chung }))
+}
+
+#[component]
+fn GroupNew(
+    kho: Kho,
+    refused: Option<String>,
+    disabled: bool,
+    act: Callback<Act>,
+    close: Callback<()>,
+) -> Element {
+    let name = use_signal(String::new);
+    let reading = use_signal(String::new);
+    let shared = use_signal(String::new);
+    let wrong: Signal<Wrong> = use_signal(|| None);
+    let save = use_callback(move |()| {
+        let Some(mut v) = group_names(name, reading, shared) else {
+            return say(wrong, "kho-nhom-ten", t("kho.need_firm"));
+        };
+        v["hanh_dong"] = "tao-nhom".into();
+        // The store numbers it the same way. Next the user adds its branches.
+        let id = kho.nhom_ct.iter().map(|g| g.id).max().unwrap_or(0) + 1;
+        let next = Group {
+            id,
+            ..Group::default()
+        };
+        act.call(("cong-ty", v, Some(Open::Entry(next.row()))));
+    });
+    rsx! {
+        Panel {
+            title: t("kho.firm_add"),
+            refused,
+            close,
+            foot: rsx! { Foot { words: t("kho.firm_add"), disabled, close, save } },
+            GroupFields { name, reading, shared, wrong, save }
+            p { class: NOTE, {t("kho.firm_next")} }
+        }
+    }
+}
+
+#[component]
+fn GroupPanel(
+    this: Group,
+    kho: Kho,
+    refused: Option<String>,
+    disabled: bool,
+    display: Display,
+    act: Callback<Act>,
+    show: Callback<Open>,
+    close: Callback<()>,
+) -> Element {
+    let mut add = use_signal(String::new);
+    let size = this.thanh_vien.len();
+    use_effect(use_reactive!(|size| {
+        let _ = size;
+        add.set(String::new());
+    }));
+    let wrong: Signal<Wrong> = use_signal(|| None);
+    let (id, row) = (this.id, this.row());
+    let stay = Some(Open::Entry(row.clone()));
+    let members: Vec<Company> = kho.members(&this).cloned().collect();
+    let through: Vec<Company> = kho.through(&this).cloned().collect();
+    let save = {
+        let stay = stay.clone();
+        use_callback(move |()| {
+            // Any level 1 company: looked up as one of its peers.
+            match kho.peer(&Company::default(), add.peek().trim()) {
+                None => say(wrong, "kho-vao-nhom", t("kho.no_peer")),
+                Some(c) if c.id_nhom.is_some() => say(wrong, "kho-vao-nhom", t("kho.branch_taken")),
+                Some(c) => {
+                    let v = json!({ "hanh_dong": "vao-nhom", "id_nhom": id, "cong_ty": company(&c.ten, None) });
+                    act.call(("cong-ty", v, stay.clone()));
+                }
+            }
+        })
+    };
+    let orders = match this.chua_ro {
+        0 => format!("{}, {} {}", t("kho.firm"), this.so_don, t("kho.orders")),
+        n => format!(
+            "{}, {} {}, {n} {}",
+            t("kho.firm"),
+            this.so_don,
+            t("kho.orders"),
+            t("kho.firm_unknown")
+        ),
+    };
+    rsx! {
+        Panel {
+            title: this.ten.clone(),
+            wide: true,
+            refused,
+            close,
+            foot: rsx! { Foot { words: t("kho.branch_add"), disabled, close, save } },
+            p { class: NOTE, {orders} }
+            Rules { title: t("kho.firm_rules"), none: t("kho.firm_no_rules"), rules: this.quy_chuan.clone(), id: row.clone(), disabled, display, act, show }
+            for (title, list, own) in [(t("kho.branch"), members, true), (t("kho.through"), through, false)] {
+                if own || !list.is_empty() {
+                    div { key: "{title}", class: "flex flex-col gap-1", "data-role": if own { "kho-chi-nhanh" } else { "kho-dat-qua" },
+                        h3 { class: LABEL, {title} " ({list.len()})" }
+                        ul {
+                            if list.is_empty() {
+                                li { class: "py-1.5 text-[var(--text-muted)]", {t("kho.branch_none")} }
+                            }
+                            for c in list {
+                                li { key: "{c.id()}", class: "flex items-center gap-2 border-t border-[var(--border-c)] py-1.5 first:border-t-0",
+                                    div { class: "min-w-0 flex-1 break-words",
+                                        {full_name(&c)}
+                                        p { class: NOTE, "{c.so_don} " {t("kho.orders")} ", {c.quy_chuan.len()} " {t("kho.rules")} }
+                                    }
+                                    button {
+                                        class: SMALL,
+                                        r#type: "button",
+                                        "aria-label": "{t(\"kho.open\")} {c.shown()}",
+                                        onclick: {
+                                            let id = c.id();
+                                            move |_| show.call(Open::Entry(id.clone()))
+                                        },
+                                        {t("kho.open")}
+                                    }
+                                    if own {
+                                        button {
+                                            class: SMALL,
+                                            r#type: "button",
+                                            "aria-label": "{t(\"kho.branch_drop\")} {c.shown()}",
+                                            disabled,
+                                            onclick: {
+                                                let (ten, stay) = (c.ten.clone(), stay.clone());
+                                                move |_| act.call(("cong-ty", json!({ "hanh_dong": "ra-nhom", "cong_ty": company(&ten, None) }), stay.clone()))
+                                            },
+                                            {t("kho.branch_drop")}
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Field { id: "kho-vao-nhom", label: t("kho.branch_add_label"), value: add, wrong, hint: t("kho.merge_hint"), list: COMPANIES, on_enter: save }
+            // Boxes start again from the names when these change.
+            for this in [this.clone()] {
+                GroupNames { key: "{this.ten} {this.am:?} {this.phan_chung}", this, disabled, act }
+            }
+            div { class: "flex items-center gap-2",
+                p { class: NOTE, {t("kho.firm_drop_note")} }
+                button { class: format!("ml-auto {SMALL}"), r#type: "button", "data-role": "kho-bo-nhom", disabled, onclick: move |_| act.call(("cong-ty", json!({ "hanh_dong": "bo-nhom", "id_nhom": id }), None)), {t("kho.firm_drop")} }
+            }
+        }
+    }
+}
+
+#[component]
+fn GroupNames(this: Group, disabled: bool, act: Callback<Act>) -> Element {
+    let name = use_signal(|| this.ten.clone());
+    let reading = use_signal(|| this.am.clone().unwrap_or_default());
+    let shared = use_signal(|| this.phan_chung.clone());
+    let wrong: Signal<Wrong> = use_signal(|| None);
+    let save = use_callback(move |()| {
+        let Some(mut v) = group_names(name, reading, shared) else {
+            return say(wrong, "kho-nhom-ten", t("kho.need_firm"));
+        };
+        v["hanh_dong"] = "sua-nhom".into();
+        v["id_nhom"] = this.id.into();
+        act.call(("cong-ty", v, Some(Open::Entry(this.row()))));
+    });
+    rsx! {
+        section { class: "flex flex-col gap-2", "data-role": "kho-ten-nhom",
+            GroupFields { name, reading, shared, wrong, save }
+            button { class: format!("self-end {SMALL}"), r#type: "button", disabled, onclick: move |_| save.call(()), {t("kho.firm_save")} }
+        }
+    }
+}
+
 /// `2026-12-01` in the date order of the app.
 fn day(s: &str, display: &Display) -> String {
     let ms = ahw_core::plugin_kho::Change {
@@ -1964,7 +2383,9 @@ fn CompanyPanel(
     let wrong: Signal<Wrong> = use_signal(|| None);
     let id = this.id();
     let stay = Some(Open::Entry(id.clone()));
-    let up = kho.above(&this).cloned();
+    let group = kho.group_of(&this).cloned();
+    // In a group the branch depends on the order: only what all of them share is shown.
+    let up = kho.above(&this).filter(|_| group.is_none()).cloned();
     let under: Vec<Company> = kho.under(&this).cloned().collect();
     let save = {
         let (this, stay) = (this.clone(), stay.clone());
@@ -1981,7 +2402,6 @@ fn CompanyPanel(
         })
     };
     let (peer, back) = (this.clone(), stay.clone());
-    let new_rule = id.clone();
     rsx! {
         Panel {
             title: this.shown().to_owned(),
@@ -1990,53 +2410,55 @@ fn CompanyPanel(
             close,
             foot: rsx! { Foot { words: t("kho.merge"), disabled, close, save } },
             p { class: NOTE,
-                match &this.cap_1 {
-                    Some(c) => format!("{} {c}, {} {}", t("kho.level_2_of"), this.so_don, t("kho.orders")),
-                    None => format!("{}, {} {}", t("kho.level_1"), this.so_don, t("kho.orders")),
+                match (&this.cap_1, &group) {
+                    (Some(_), Some(g)) => format!("{} {} ({}), {} {}", t("kho.through"), g.ten, this.qua.join(", "), this.so_don, t("kho.orders")),
+                    (None, Some(g)) => format!("{} {}, {} {}", t("kho.branch_of"), g.ten, this.so_don, t("kho.orders")),
+                    (Some(c), None) => format!("{} {c}, {} {}", t("kho.level_2_of"), this.so_don, t("kho.orders")),
+                    (None, None) => format!("{}, {} {}", t("kho.level_1"), this.so_don, t("kho.orders")),
                 }
             }
             // Boxes start again from the names when these change.
             for this in [this.clone()] {
                 TwoNames { key: "{this.nhat:?} {this.am:?}", this, disabled, act }
             }
-            section { "data-role": "kho-quy-chuan",
-                div { class: "mb-1 flex items-center justify-between gap-2",
-                    h3 { class: "font-semibold", {t("kho.own_rules")} }
-                    button { class: SMALL, r#type: "button", "data-role": "kho-them-quy-chuan", onclick: move |_| show.call(Open::Rule(new_rule.clone(), None)), {t("kho.rule_add")} }
-                }
-                if this.quy_chuan.is_empty() {
-                    p { class: NOTE, {t("kho.no_rules")} }
-                }
-                for q in this.quy_chuan.iter().cloned() {
-                    RuleCard { key: "{q.id}",
-                        note: format!("{}, {} {}", q.can_cu, t("kho.rule_day"), day(&q.ngay, &display)),
-                        rule: q.clone(),
+            if let Some(g) = group.clone() {
+                section { "data-role": "kho-chung",
+                    div { class: "mb-1 flex items-center justify-between gap-2",
+                        h3 { class: "font-semibold", {t("kho.firm_rules")} }
                         div { class: "flex shrink-0 gap-1.5",
                             button {
                                 class: SMALL,
                                 r#type: "button",
-                                "aria-label": "{t(\"kho.edit\")} {label_of(&GROUPS, &q.nhom)}",
                                 onclick: {
-                                    let id = id.clone();
-                                    move |_| show.call(Open::Rule(id.clone(), Some(q.id)))
+                                    let row = g.row();
+                                    move |_| show.call(Open::Entry(row.clone()))
                                 },
-                                {t("kho.edit")}
+                                {t("kho.firm_open")}
                             }
-                            button {
-                                class: SMALL,
-                                r#type: "button",
-                                "aria-label": "{t(\"kho.remove\")} {label_of(&GROUPS, &q.nhom)}",
-                                disabled,
-                                onclick: {
-                                    let stay = stay.clone();
-                                    move |_| act.call(("cong-ty", json!({ "hanh_dong": "bo-quy-chuan", "id": q.id }), stay.clone()))
-                                },
-                                {t("kho.remove")}
+                            if this.cap_1.is_none() {
+                                button {
+                                    class: SMALL,
+                                    r#type: "button",
+                                    "data-role": "kho-ra-nhom",
+                                    disabled,
+                                    onclick: {
+                                        let (this, stay) = (this.clone(), stay.clone());
+                                        move |_| act.call(("cong-ty", json!({ "hanh_dong": "ra-nhom", "cong_ty": company(&this.ten, None) }), stay.clone()))
+                                    },
+                                    {t("kho.branch_leave")}
+                                }
                             }
                         }
                     }
+                    if g.quy_chuan.is_empty() {
+                        p { class: NOTE, {t("kho.firm_no_rules")} }
+                    }
+                    for q in g.quy_chuan.iter().cloned() {
+                        RuleCard { key: "{q.id}", note: format!("{} {}, {}", t("kho.firm"), g.ten, q.can_cu), rule: q }
+                    }
                 }
             }
+            Rules { title: t("kho.own_rules"), none: t("kho.no_rules"), rules: this.quy_chuan.clone(), id: id.clone(), disabled, display, act, show }
             if let Some(up) = up.filter(|u| !u.quy_chuan.is_empty()) {
                 section { "data-role": "kho-cap-1",
                     h3 { class: "font-semibold", {t("kho.from_level_1")} }
@@ -2113,6 +2535,62 @@ fn TwoNames(this: Company, disabled: bool, act: Callback<Act>) -> Element {
     }
 }
 
+/// Standards of one company or group, with their buttons.
+#[component]
+fn Rules(
+    title: &'static str,
+    none: &'static str,
+    rules: Vec<Rule>,
+    /// The entry they belong to.
+    id: String,
+    disabled: bool,
+    display: Display,
+    act: Callback<Act>,
+    show: Callback<Open>,
+) -> Element {
+    let new_rule = id.clone();
+    rsx! {
+        section { "data-role": "kho-quy-chuan",
+            div { class: "mb-1 flex items-center justify-between gap-2",
+                h3 { class: "font-semibold", {title} }
+                button { class: SMALL, r#type: "button", "data-role": "kho-them-quy-chuan", onclick: move |_| show.call(Open::Rule(new_rule.clone(), None)), {t("kho.rule_add")} }
+            }
+            if rules.is_empty() {
+                p { class: NOTE, {none} }
+            }
+            for q in rules {
+                RuleCard { key: "{q.id}",
+                    note: format!("{}, {} {}", q.can_cu, t("kho.rule_day"), day(&q.ngay, &display)),
+                    rule: q.clone(),
+                    div { class: "flex shrink-0 gap-1.5",
+                        button {
+                            class: SMALL,
+                            r#type: "button",
+                            "aria-label": "{t(\"kho.edit\")} {label_of(&GROUPS, &q.nhom)}",
+                            onclick: {
+                                let id = id.clone();
+                                move |_| show.call(Open::Rule(id.clone(), Some(q.id)))
+                            },
+                            {t("kho.edit")}
+                        }
+                        button {
+                            class: SMALL,
+                            r#type: "button",
+                            "aria-label": "{t(\"kho.remove\")} {label_of(&GROUPS, &q.nhom)}",
+                            disabled,
+                            onclick: {
+                                let id = id.clone();
+                                move |_| act.call(("cong-ty", json!({ "hanh_dong": "bo-quy-chuan", "id": q.id }), Some(Open::Entry(id.clone()))))
+                            },
+                            {t("kho.remove")}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[component]
 fn RuleCard(rule: Rule, note: String, children: Element) -> Element {
     rsx! {
@@ -2127,9 +2605,97 @@ fn RuleCard(rule: Rule, note: String, children: Element) -> Element {
     }
 }
 
+/// Whose standards a panel writes. The scope is the `ten` of one branch, or empty for the whole group.
+#[derive(Debug, Clone, PartialEq)]
+struct Owner {
+    name: String,
+    /// What stands after the name.
+    about: String,
+    company: Value,
+    rules: Vec<Rule>,
+    group: Option<i64>,
+    /// Scopes to choose from; none outside a group.
+    scopes: Vec<(String, String)>,
+    /// Scope of the standards it has.
+    scope: String,
+}
+
+impl Owner {
+    fn of_company(c: &Company, k: &Kho) -> Self {
+        let group = k.group_of(c).filter(|_| c.cap_1.is_none());
+        Owner {
+            name: c.ten.clone(),
+            about: match (&c.cap_1, group) {
+                (Some(up), _) => format!(
+                    " ({} {up}), {}",
+                    t("kho.level_2_of").to_lowercase(),
+                    t("kho.rule_for_2")
+                ),
+                (None, Some(g)) => format!(" ({} {})", t("kho.branch_of").to_lowercase(), g.ten),
+                (None, None) => format!(
+                    " ({}), {}",
+                    t("kho.level_1").to_lowercase(),
+                    t("kho.rule_for_1")
+                ),
+            },
+            company: company(&c.ten, c.cap_1.as_deref()),
+            rules: c.quy_chuan.clone(),
+            group: group.map(|g| g.id),
+            scopes: (group.into_iter())
+                .flat_map(|_| {
+                    [
+                        (String::new(), t("kho.scope_all").to_owned()),
+                        (c.ten.clone(), t("kho.scope_this").to_owned()),
+                    ]
+                })
+                .collect(),
+            scope: c.ten.clone(),
+        }
+    }
+
+    fn of_group(g: &Group, k: &Kho) -> Self {
+        let one = |c: &Company| {
+            let words = format!("{} {}", t("kho.scope_one"), c.shown());
+            (c.ten.clone(), words)
+        };
+        let all = (String::new(), t("kho.scope_all").to_owned());
+        Owner {
+            name: g.ten.clone(),
+            about: format!(" ({})", t("kho.firm").to_lowercase()),
+            company: Value::Null,
+            rules: g.quy_chuan.clone(),
+            group: Some(g.id),
+            scopes: [all].into_iter().chain(k.members(g).map(one)).collect(),
+            scope: String::new(),
+        }
+    }
+
+    /// Adds to `v` whose the standard `rule` is, or will be when it moves to `scope`.
+    fn aim(&self, v: &mut Value, rule: Option<i64>, scope: &str) {
+        let whole = self.group.filter(|_| scope.is_empty());
+        let one = || match self.company.is_null() {
+            true => company(scope, None),
+            false => self.company.clone(),
+        };
+        match (rule, whole) {
+            (Some(_), _) if self.group.is_none() || scope == self.scope => {}
+            (Some(_), Some(_)) => v["ca_nhom"] = true.into(),
+            (None, Some(id)) => v["id_nhom"] = id.into(),
+            (_, None) => {
+                v["cong_ty"] = one();
+                if self.group.is_some() {
+                    v["ca_nhom"] = false.into();
+                }
+            }
+        }
+    }
+}
+
 #[component]
 fn RulePanel(
-    this: Company,
+    owner: Owner,
+    /// The entry to show after it.
+    back: String,
     /// `None` adds one.
     rule: Option<i64>,
     refused: Option<String>,
@@ -2137,7 +2703,7 @@ fn RulePanel(
     act: Callback<Act>,
     close: Callback<()>,
 ) -> Element {
-    let old = (this.quy_chuan.iter().find(|q| Some(q.id) == rule)).cloned();
+    let old = (owner.rules.iter().find(|q| Some(q.id) == rule)).cloned();
     let start = old.unwrap_or_else(|| Rule {
         nhom: "ten".into(),
         ..Rule::default()
@@ -2145,9 +2711,14 @@ fn RulePanel(
     let group = use_signal(|| start.nhom);
     let text = use_signal(|| start.noi_dung);
     let reason = use_signal(|| start.can_cu);
+    // A new standard is for the whole group unless the person says otherwise.
+    let scope = use_signal(|| match rule {
+        Some(_) => owner.scope.clone(),
+        None => String::new(),
+    });
     let wrong: Signal<Wrong> = use_signal(|| None);
     let save = {
-        let this = this.clone();
+        let owner = owner.clone();
         use_callback(move |()| {
             let (nd, cc) = (
                 text.peek().trim().to_owned(),
@@ -2167,10 +2738,10 @@ fn RulePanel(
                 }
                 None => {
                     v["hanh_dong"] = "them-quy-chuan".into();
-                    v["cong_ty"] = company(&this.ten, this.cap_1.as_deref());
                 }
             }
-            act.call(("cong-ty", v, Some(Open::Entry(this.id()))));
+            owner.aim(&mut v, rule, &scope.peek());
+            act.call(("cong-ty", v, Some(Open::Entry(back.clone()))));
         })
     };
     rsx! {
@@ -2185,11 +2756,11 @@ fn RulePanel(
             },
             p { class: CARD,
                 {t("kho.rule_for")} " "
-                b { {this.ten.clone()} }
-                match &this.cap_1 {
-                    Some(c) => format!(" ({} {c}), {}", t("kho.level_2_of").to_lowercase(), t("kho.rule_for_2")),
-                    None => format!(" ({}), {}", t("kho.level_1").to_lowercase(), t("kho.rule_for_1")),
-                }
+                b { {owner.name.clone()} }
+                {owner.about.clone()}
+            }
+            if !owner.scopes.is_empty() {
+                Choice { id: "kho-pham-vi", label: t("kho.scope"), value: scope, options: owner.scopes.clone() }
             }
             Choice { id: "kho-nhom", label: t("kho.group"), value: group, options: choices(&GROUPS) }
             Field { id: "kho-nd", label: t("kho.rule_text"), value: text, wrong, hint: t("kho.rule_hint"), tall: true }
@@ -2769,5 +3340,193 @@ mod tests {
             h.contains("value=\"MINATO\"") && !h.contains(t("kho.reading_suggested")),
             "{h}"
         );
+    }
+
+    /// Invented: a group of two branches, who orders through it, and a company outside.
+    fn firm() -> Kho {
+        let rule = |id: i64, text: &str| json!({ "id": id, "nhom": "uon", "noi_dung": text, "can_cu": "đơn 900112", "ngay": "2026-12-01", "may": "may-01" });
+        serde_json::from_value(json!({
+            "cong_ty": [
+                { "ten": "丘工業", "so_don": 1 },
+                { "ten": "港鋼材 東浜", "id_nhom": 3, "so_don": 2, "quy_chuan": [rule(1, "riêng")] },
+                { "ten": "空機械", "cap_1": "港鋼材 東浜", "id_nhom": 3, "qua": ["港鋼材 東浜"], "so_don": 1 },
+                { "ten": "港鋼材 西浜", "id_nhom": 3, "so_don": 1 }],
+            "nhom_ct": [{ "id": 3, "ten": "港鋼材", "am": "MINATO", "phan_chung": "港鋼材",
+                "thanh_vien": ["港鋼材 東浜", "港鋼材 西浜"], "so_don": 5, "chua_ro": 1, "quy_chuan": [rule(2, "chung")] }],
+            "cho_nhom": {
+                "don": [{ "id": 7, "ma": "900100", "khach": "MINATO", "id_nhom": 3 }, { "id": 8, "ma": "900101", "khach": "MINATO", "id_nhom": 3, "sau": true }],
+                "cong_ty": [{ "ten": "港鋼材工業", "id_nhom": 3 }] }
+        }))
+        .unwrap()
+    }
+
+    /// Name, what it hangs from, what it is.
+    fn firm_tree(find: &str) -> Vec<(String, Option<String>, Cell)> {
+        (lines(&firm(), Tab::Companies, find, &UTC).into_iter())
+            .map(|l| match &l.cells[0] {
+                Cell::Company(t) => (t.name.clone(), t.up.clone(), l.cells[1].clone()),
+                c => panic!("{c:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_group_is_a_branch_of_the_tree() {
+        let row = |name: &str, up: Option<&str>, what: &str| {
+            (
+                name.to_owned(),
+                up.map(str::to_owned),
+                Cell::Text(what.into()),
+            )
+        };
+        let up = Some("nhom:3");
+        let all = [
+            row("港鋼材", None, "Nhóm"),
+            row("港鋼材 東浜", up, "Chi nhánh"),
+            row("港鋼材 西浜", up, "Chi nhánh"),
+            row("空機械", up, "Đặt qua nhóm"),
+            row("丘工業", None, "Cấp 1"),
+        ];
+        assert_eq!(firm_tree(""), all);
+        // The group's own name and standards bring all of it; one branch comes under its group.
+        assert_eq!(firm_tree("minato"), all[..4]);
+        assert_eq!(firm_tree("chung"), all[..4]);
+        assert_eq!(firm_tree("西浜"), [all[0].clone(), all[2].clone()]);
+        assert_eq!(firm_tree("丘"), all[4..]);
+    }
+
+    #[test]
+    fn a_standard_says_whose_it_is() {
+        let k = firm();
+        let aim = |o: &Owner, rule: Option<i64>, scope: &str| {
+            let mut v = json!({});
+            o.aim(&mut v, rule, scope);
+            v
+        };
+        let (east, west) = ("港鋼材 東浜", "港鋼材 西浜");
+        let b = Owner::of_company(k.company(east).unwrap(), &k);
+        assert_eq!(b.scopes.len(), 2);
+        assert_eq!(aim(&b, None, ""), json!({ "id_nhom": 3 }));
+        let one = json!({ "cong_ty": { "ten": east }, "ca_nhom": false });
+        assert_eq!(aim(&b, None, east), one);
+        assert_eq!(aim(&b, Some(1), east), json!({}));
+        assert_eq!(aim(&b, Some(1), ""), json!({ "ca_nhom": true }));
+        let g = Owner::of_group(&k.nhom_ct[0], &k);
+        assert_eq!(g.scopes.len(), 3);
+        assert_eq!(aim(&g, None, ""), json!({ "id_nhom": 3 }));
+        assert_eq!(aim(&g, Some(2), ""), json!({}));
+        let one = json!({ "cong_ty": { "ten": west }, "ca_nhom": false });
+        assert_eq!(aim(&g, Some(2), west), one);
+        let alone = Owner::of_company(k.company("丘工業").unwrap(), &k);
+        assert!(alone.scopes.is_empty());
+        assert_eq!(
+            aim(&alone, None, ""),
+            json!({ "cong_ty": { "ten": "丘工業" } })
+        );
+        assert_eq!(aim(&alone, Some(1), ""), json!({}));
+    }
+
+    fn firm_side(what: Open) -> String {
+        #[component]
+        fn FirmSide(what: Open) -> Element {
+            let act = use_callback(|_: Act| {});
+            let show = use_callback(|_: Open| {});
+            let close = use_callback(|()| {});
+            rsx! { Side { kho: firm(), tab: Tab::Companies, what, refused: None, disabled: false, display: UTC, act, show, close } }
+        }
+        let mut dom = VirtualDom::new_with_props(FirmSide, FirmSideProps { what });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    #[test]
+    fn the_panels_of_a_group_and_a_branch() {
+        let h = firm_side(Open::Entry("nhom:3".into()));
+        assert!(h.contains("5 đơn, 1 đơn chưa rõ chi nhánh"), "{h}");
+        assert!(h.contains("chung") && h.contains("kho-bo-nhom"), "{h}");
+        assert_eq!(h.matches(">Gỡ<").count(), 2, "{h}");
+        assert!(h.contains("kho-dat-qua"), "{h}");
+        assert_controls_named(&h);
+        // Shared standards come before its own.
+        let h = firm_side(Open::Entry("港鋼材 東浜".into()));
+        let at = |s: &str| h.find(s).unwrap_or_else(|| panic!("{s}: {h}"));
+        assert!(at("kho-chung") < at("kho-quy-chuan"));
+        assert!(at("Chi nhánh của nhóm 港鋼材") < at("kho-ra-nhom"));
+        assert_controls_named(&h);
+        let h = firm_side(Open::Rule("港鋼材 東浜".into(), None));
+        assert!(
+            h.contains("Cả nhóm") && h.contains("Chỉ chi nhánh này"),
+            "{h}"
+        );
+        assert_controls_named(&h);
+        let h = firm_side(Open::Rule("丘工業".into(), None));
+        assert!(!h.contains("kho-pham-vi"), "{h}");
+        let h = firm_side(Open::NewGroup);
+        assert!(h.contains("Phần tên chung"), "{h}");
+        assert_controls_named(&h);
+    }
+
+    #[test]
+    fn what_waits_for_a_branch_is_asked() {
+        #[component]
+        fn Waiting() -> Element {
+            let act = use_callback(|_: Act| {});
+            let kho = firm();
+            rsx! { BranchAsks { asks: kho.cho_nhom.clone(), kho, disabled: false, act } }
+        }
+        let mut dom = VirtualDom::new(Waiting);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert!(h.contains("Cần xác nhận (3)"), "{h}");
+        assert!(
+            h.contains("Đơn 900100 ghi 「MINATO」. Chi nhánh nào?"),
+            "{h}"
+        );
+        assert!(
+            h.contains("「港鋼材工業」 có thuộc nhóm 港鋼材 không?"),
+            "{h}"
+        );
+        // One of the orders was put off already.
+        assert_eq!(h.matches(">Để sau<").count(), 2, "{h}");
+        assert_controls_named(&h);
+    }
+
+    #[test]
+    fn a_plate_without_its_branch_shows_the_group() {
+        let mut k = firm();
+        let plate = |v: Value| serde_json::from_value(v).unwrap();
+        k.tam = Some(vec![
+            plate(json!({ "ma": "1", "khach": "港鋼材 東浜", "nhom": "港鋼材" })),
+            plate(json!({ "ma": "2", "nhom": "港鋼材" })),
+        ]);
+        let of = |i: usize| lines(&k, Tab::Plates, "", &UTC).remove(i).cells.remove(5);
+        assert_eq!(of(0), Cell::Text("港鋼材 東浜".into()));
+        assert_eq!(of(1), Cell::Text("港鋼材 (chưa rõ chi nhánh)".into()));
+        let look = Look {
+            company: "東浜".into(),
+            ..Look::default()
+        };
+        let asks = |look: &Look, only| lookup(look, only).unwrap().get("chi_chi_nhanh").cloned();
+        assert_eq!(asks(&look, false), None);
+        assert_eq!(asks(&look, true), Some(true.into()));
+        assert_eq!(asks(&Look::default(), true), None);
+    }
+
+    #[test]
+    fn a_panel_beside_the_table_takes_the_room_of_the_merged_names() {
+        #[component]
+        fn Table(beside: bool) -> Element {
+            let on_toggle = use_callback(|_: String| {});
+            rsx! { Rows { tab: Tab::Companies, rows: None, beside, picked: None, on_open: |_| {}, on_toggle } }
+        }
+        let head = |beside: bool| {
+            let mut dom = VirtualDom::new_with_props(Table, TableProps { beside });
+            dom.rebuild_in_place();
+            let html = dioxus_ssr::render(&dom);
+            let end = html.find(t("kho.c_merged")).unwrap();
+            html[html[..end].rfind("<th").unwrap()..end].to_owned()
+        };
+        assert!(head(false).contains("table-cell"));
+        assert!(head(true).contains("hidden") && !head(true).contains("table-cell"));
     }
 }

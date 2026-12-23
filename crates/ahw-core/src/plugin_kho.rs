@@ -92,6 +92,61 @@ pub struct Company {
     pub gop: Vec<String>,
     pub so_don: i64,
     pub quy_chuan: Vec<Rule>,
+    /// The group it is in, or orders through (G18f).
+    pub id_nhom: Option<i64>,
+    /// Level 2 in a group: every branch it orders through; `cap_1` is one of them.
+    pub qua: Vec<String>,
+}
+
+/// Branches of one firm: they share `quy_chuan`. Not a company itself (G18f).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Group {
+    pub id: i64,
+    pub ten: String,
+    pub am: Option<String>,
+    /// What every branch name starts with.
+    pub phan_chung: String,
+    pub thanh_vien: Vec<String>,
+    pub so_don: i64,
+    /// Orders that do not say their branch.
+    pub chua_ro: i64,
+    pub quy_chuan: Vec<Rule>,
+}
+
+impl Group {
+    /// Its row in the list. Company names come from orders and never look like this.
+    pub fn row(&self) -> String {
+        format!("nhom:{}", self.id)
+    }
+}
+
+/// What a person has to say about the groups, put off ones last.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct GroupAsks {
+    pub don: Vec<OrderAsk>,
+    pub cong_ty: Vec<BranchAsk>,
+}
+
+/// An order that names only the group: which branch?
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct OrderAsk {
+    pub id: i64,
+    pub ma: String,
+    pub khach: String,
+    pub id_nhom: i64,
+    pub sau: bool,
+}
+
+/// A company whose name starts like the group's: is it a branch?
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct BranchAsk {
+    pub ten: String,
+    pub id_nhom: i64,
+    pub sau: bool,
 }
 
 impl Company {
@@ -227,6 +282,8 @@ pub struct Plate {
     pub so_luong: Option<i64>,
     pub khach: Option<String>,
     pub khach_2: Option<String>,
+    /// The group of `khach`; without `khach` the branch is not known.
+    pub nhom: Option<String>,
     pub canh_bao: Vec<String>,
 }
 
@@ -251,6 +308,8 @@ pub struct Kho {
     pub bang: Option<Sheet>,
     /// `None`: the store server has no price database set.
     pub nguon_ct: Option<CompanySource>,
+    pub nhom_ct: Vec<Group>,
+    pub cho_nhom: GroupAsks,
     /// `None` until the lookup is asked for.
     pub tam: Option<Vec<Plate>>,
     pub cat_bot: Option<bool>,
@@ -273,7 +332,27 @@ impl Kho {
 
     /// Level 2 customers of a level 1.
     pub fn under<'a>(&'a self, c: &'a Company) -> impl Iterator<Item = &'a Company> {
-        (self.cong_ty.iter()).filter(|x| c.cap_1.is_none() && x.cap_1.as_ref() == Some(&c.ten))
+        (self.cong_ty.iter()).filter(|x| {
+            c.cap_1.is_none() && (x.cap_1.as_ref() == Some(&c.ten) || x.qua.contains(&c.ten))
+        })
+    }
+
+    /// The group with this row.
+    pub fn group(&self, row: &str) -> Option<&Group> {
+        self.nhom_ct.iter().find(|g| g.row() == row)
+    }
+
+    pub fn group_of(&self, c: &Company) -> Option<&Group> {
+        self.nhom_ct.iter().find(|g| Some(g.id) == c.id_nhom)
+    }
+
+    pub fn members<'a>(&'a self, g: &'a Group) -> impl Iterator<Item = &'a Company> {
+        (self.cong_ty.iter()).filter(|c| c.id_nhom == Some(g.id) && c.cap_1.is_none())
+    }
+
+    /// Level 2 customers that order through a branch of the group.
+    pub fn through<'a>(&'a self, g: &'a Group) -> impl Iterator<Item = &'a Company> {
+        (self.cong_ty.iter()).filter(|c| c.id_nhom == Some(g.id) && c.cap_1.is_some())
     }
 
     /// The level 1 of a level 2 customer.
