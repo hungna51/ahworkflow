@@ -239,9 +239,13 @@ pub(super) fn plain_python(command: &str, bash: bool, python: &Path) -> String {
         let word = spell(word);
         word == full || posix.as_deref() == Some(word.as_str())
     };
-    if command
-        .chars()
-        .any(|c| ('\u{2018}'..='\u{201f}').contains(&c))
+    // Where a later line or a `;` may be data and not a command: an array of bash, the
+    // stop-parsing token of PowerShell.
+    let data = if bash { "=(" } else { "--%" };
+    if command.contains(data)
+        || command
+            .chars()
+            .any(|c| ('\u{2018}'..='\u{201f}').contains(&c))
     {
         return command.to_owned();
     }

@@ -597,7 +597,8 @@ fn looks_up<'a>(
             };
             // `/q`, `/f`, `/t`: left to the rules that know a switch from a path.
             let switch = |a: &str| a.len() == 2 && a.starts_with('/');
-            (!rest.iter().any(|(a, _)| switch(a))).then_some(rest)
+            // `a;b:pattern` lists several folders, which cannot be judged as one path.
+            (!rest.iter().any(|(a, _)| switch(a) || a.contains(';'))).then_some(rest)
         }
         "py" | "py.exe" if only("-0p") => Some(&[]),
         "python" | "python.exe" | "python3" if only("--version") => Some(&[]),
