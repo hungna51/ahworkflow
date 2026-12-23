@@ -64,6 +64,8 @@ fn size(e: &E) -> u64 {
         E::User { text } | E::Assistant { text, .. } | E::Error { text } => text.chars().count(),
         E::ToolCall { args, .. } => args.to_string().chars().count(),
         E::ToolResult { summary, .. } => summary.chars().count(),
+        // shortcut: a flat guess of 1000 tokens a picture.
+        E::Images { files } => files.len() * 4000,
         _ => 0,
     };
     chars as u64 / 4
@@ -83,12 +85,21 @@ fn cut_point(events: &[E], from: usize, keep: u64) -> Option<usize> {
             found = Some(i);
         }
     }
-    found.filter(|&c| c > from)
+    // The pictures of a message stay on its side of the cut.
+    found
+        .map(|c| {
+            (events[..c].iter())
+                .rposition(|e| !matches!(e, E::SystemNote { .. }))
+                .filter(|&p| matches!(events[p], E::Images { .. }))
+                .unwrap_or(c)
+        })
+        .filter(|&c| c > from)
 }
 
 fn render(e: &E) -> Option<String> {
     Some(match e {
         E::User { text } => format!("Người dùng: {text}"),
+        E::Images { files } => format!("Người dùng đính kèm {} ảnh", files.len()),
         E::Assistant { text, .. } if !text.is_empty() => format!("Trợ lý: {text}"),
         E::ToolCall { tool, args, .. } => format!("Trợ lý gọi công cụ {tool}: {args}"),
         E::ToolResult { summary, ok, .. } => {

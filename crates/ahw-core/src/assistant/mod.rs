@@ -3,6 +3,7 @@
 //! `docs/specs/G5-khung-plugin-tro-ly/g5d1-plan.md`.
 
 pub mod agent;
+pub mod ask;
 pub mod compact;
 pub mod confirm;
 pub mod draft;
@@ -16,4 +17,4 @@ mod settings;
 pub mod tools;
 
 pub use redact::Redactor;
-pub use settings::{ALWAYS_ASK, AssistantSettings, Level, SettingsError};
+pub use settings::{ALWAYS_ASK, AssistantSettings, Level, PANEL_MIN_WIDTH, SettingsError};
