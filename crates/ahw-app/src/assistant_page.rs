@@ -12,10 +12,14 @@ use ahw_core::assistant::{ALWAYS_ASK, AssistantSettings, Level};
 use ahw_core::context::Context;
 use dioxus::prelude::*;
 
+use crate::assistant::{AssistantCtx, CLAUDE_MODELS, CLAUDE_PREFIX, ClaudeStatus};
 use crate::strings::t;
 
 /// The most steps a turn may be given.
 const MAX_STEPS: u32 = 50;
+/// The most hours and chats the warm keeping may be set to.
+const MAX_WARM_HOURS: u32 = 24;
+const MAX_WARM_CHATS: u32 = 10;
 
 /// One change the user made on the page.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,6 +30,8 @@ pub enum Change {
     Steps(u32),
     Skill(String, bool),
     Level(String, Level),
+    WarmHours(u32),
+    WarmMax(u32),
 }
 
 /// Saves `change` to `assistant/settings.json` under `data_dir`. The error is ready to show.
@@ -43,6 +49,8 @@ pub fn apply(data_dir: &Path, change: Change) -> Result<(), String> {
                 s.skills.sort();
             }
         }
+        Change::WarmHours(n) => s.warm_hours = n.clamp(1, MAX_WARM_HOURS),
+        Change::WarmMax(n) => s.warm_max = n.min(MAX_WARM_CHATS),
         Change::Level(tool, level) => {
             return AssistantSettings::set_level(data_dir, &tool, level).map_err(|e| e.to_string());
         }
@@ -75,6 +83,8 @@ pub struct View {
     pub skills: Vec<SkillRow>,
     pub tools: Vec<ToolRow>,
     pub error: Option<String>,
+    /// Whether Claude Code is on this machine, in words.
+    pub claude: String,
 }
 
 /// The skill folders under `assistant/skills/`, those with a `SKILL.md`.
@@ -143,6 +153,7 @@ pub fn load(data_dir: &Path, ctx: &Context, error: Option<String>) -> View {
         models,
         tools,
         error,
+        claude: t("assistant.cc_checking").to_owned(),
     }
 }
 
@@ -196,6 +207,16 @@ pub fn AssistantForm(
                         on_change.call(Change::Model((!v.is_empty()).then_some(v)));
                     },
                     option { value: "", selected: chosen.is_empty(), {t("asp.model_none")} }
+                    optgroup { label: t("asp.cc_models"),
+                        for (alias, name) in CLAUDE_MODELS {
+                            option {
+                                key: "{alias}",
+                                value: "{CLAUDE_PREFIX}{alias}",
+                                selected: chosen.strip_prefix(CLAUDE_PREFIX) == Some(alias),
+                                "{t(\"asp.cc_models\")}: {t(name)}"
+                            }
+                        }
+                    }
                     for (id, name) in view.models.clone() {
                         option { key: "{id}", value: "{id}", selected: id == chosen, "{name}" }
                     }
@@ -237,6 +258,49 @@ pub fn AssistantForm(
                             on_change.call(Change::Steps(n));
                         }
                     },
+                }
+            }
+            div { class: "flex flex-wrap items-center justify-between gap-2", "data-role": "asp-claude",
+                div {
+                    p { {t("asp.cc_here")} }
+                    p { class: "text-xs text-[var(--text-muted)]", {t("asp.cc_here_hint")} }
+                }
+                span { {view.claude.clone()} }
+            }
+            section { class: "flex flex-col gap-2", "aria-labelledby": "asp-warm-title",
+                h2 { id: "asp-warm-title", class: "font-medium", {t("asp.warm")} }
+                p { class: "text-xs text-[var(--text-muted)]", {t("asp.warm_about")} }
+                label { class: "flex flex-wrap items-center justify-between gap-2",
+                    {t("asp.warm_hours")}
+                    input {
+                        class: FIELD,
+                        r#type: "number",
+                        min: "1",
+                        max: "{MAX_WARM_HOURS}",
+                        value: "{s.warm_hours}",
+                        "data-role": "asp-warm-hours",
+                        onchange: move |e| {
+                            if let Ok(n) = e.value().trim().parse::<u32>() {
+                                on_change.call(Change::WarmHours(n));
+                            }
+                        },
+                    }
+                }
+                label { class: "flex flex-wrap items-center justify-between gap-2",
+                    {t("asp.warm_max")}
+                    input {
+                        class: FIELD,
+                        r#type: "number",
+                        min: "0",
+                        max: "{MAX_WARM_CHATS}",
+                        value: "{s.warm_max}",
+                        "data-role": "asp-warm-max",
+                        onchange: move |e| {
+                            if let Ok(n) = e.value().trim().parse::<u32>() {
+                                on_change.call(Change::WarmMax(n));
+                            }
+                        },
+                    }
                 }
             }
             section { class: "flex flex-col gap-2", "aria-labelledby": "asp-skills-title", "data-role": "asp-skills",
@@ -317,7 +381,34 @@ pub fn AssistantPage() -> Element {
     let mut rev = use_signal(|| 0u32);
     rev();
     let ctx = try_use_context::<Context>().unwrap_or_default();
-    let view = load(&data_dir, &ctx, error());
+    let mut view = load(&data_dir, &ctx, error());
+    // The check runs a program, so it happens off this thread; the page looks until it ends.
+    let hub = try_use_context::<AssistantCtx>().map(|c| c.assistant.claude().clone());
+    let mut found = use_signal(|| None::<ClaudeStatus>);
+    use_future(move || {
+        let hub = hub.clone();
+        async move {
+            let Some(hub) = hub else { return };
+            hub.refresh();
+            for _ in 0..100 {
+                if let Some(status) = hub.status() {
+                    found.set(Some(status));
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        }
+    });
+    match found() {
+        Some(ClaudeStatus::Ready { version, .. }) => {
+            view.claude = t("assistant.cc_found").replace("{version}", &version);
+        }
+        Some(ClaudeStatus::Old { version }) => {
+            view.claude = t("assistant.cc_old").replace("{version}", &version);
+        }
+        Some(ClaudeStatus::Missing) => view.claude = t("assistant.cc_not_found").to_owned(),
+        None => {}
+    }
     let save_dir = data_dir.clone();
     let skills_dir = data_dir.join("assistant").join("skills");
     rsx! {

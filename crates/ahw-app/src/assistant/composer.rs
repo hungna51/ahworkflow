@@ -3,6 +3,8 @@
 
 use dioxus::prelude::*;
 
+use super::claude::{self, EFFORTS, MODELS, PREFIX};
+use super::claude_ui::{self, Act, Extra, Pop};
 use crate::strings::t;
 
 /// What a list above the box is for.
@@ -74,12 +76,28 @@ pub fn Composer(
     on_menu_pick: EventHandler<String>,
     on_model_toggle: EventHandler<()>,
     on_model: EventHandler<String>,
+    #[props(default)] extra: Extra,
+    #[props(default)] on_claude: EventHandler<Act>,
 ) -> Element {
     let empty = input.trim().is_empty() && chips.is_empty();
-    let model_name = models
-        .iter()
-        .find(|(id, _)| Some(id) == model.as_ref())
-        .map_or_else(|| t("assistant.model_pick").to_owned(), |(_, n)| n.clone());
+    let model_name = match model.as_deref().and_then(claude::alias_of) {
+        Some(alias) => {
+            let effort = EFFORTS
+                .iter()
+                .find(|(v, _)| !v.is_empty() && *v == extra.effort)
+                .map(|(_, k)| format!(" · {}", t(k)));
+            format!(
+                "{}{}",
+                claude::alias_name(alias),
+                effort.unwrap_or_default()
+            )
+        }
+        None => models
+            .iter()
+            .find(|(id, _)| Some(id) == model.as_ref())
+            .map_or_else(|| t("assistant.model_pick").to_owned(), |(_, n)| n.clone()),
+    };
+    let open_extra = extra.pop == Some(Pop::Mode);
     rsx! {
         div { class: "relative shrink-0 px-2.5 pb-1",
             if let Some(m) = menu {
@@ -115,6 +133,22 @@ pub fn Composer(
             }
             if model_open {
                 div { class: LIST, role: "group", "aria-label": t("assistant.model_list"), "data-role": "model-list",
+                    p { class: "px-2.5 pt-1 text-xs text-[var(--text-muted)]", "data-role": "model-group", {t("assistant.group_claude")} }
+                    for (alias, name) in MODELS {
+                        button {
+                            key: "claude-{alias}",
+                            class: ROW,
+                            r#type: "button",
+                            "data-role": "claude-model",
+                            "aria-current": if model.as_deref().and_then(claude::alias_of) == Some(alias) { "true" } else { "false" },
+                            onclick: move |_| on_model.call(format!("{PREFIX}{alias}")),
+                            {t(name)}
+                            if model.as_deref().and_then(claude::alias_of) == Some(alias) {
+                                span { class: "text-xs text-[var(--text-muted)]", " " {t("assistant.model_now")} }
+                            }
+                        }
+                    }
+                    p { class: "px-2.5 pt-1.5 text-xs text-[var(--text-muted)]", "data-role": "model-group", {t("assistant.group_ahw")} }
                     if models.is_empty() {
                         p { class: "px-2.5 py-1 text-[var(--text-muted)]", {t("assistant.no_model")} }
                     }
@@ -135,7 +169,11 @@ pub fn Composer(
                             }
                         }
                     }
+                    {claude_ui::effort_row(&extra, on_claude)}
                 }
+            }
+            if open_extra {
+                {claude_ui::mode_list(&extra, on_claude)}
             }
             div { class: "rounded-xl border border-[var(--border-c)] bg-[var(--surface)] p-2 focus-within:border-[var(--accent-c)]",
                 if !chips.is_empty() {
@@ -205,6 +243,7 @@ pub fn Composer(
                         {model_name.clone()}
                     }
                     span { class: "flex-1" }
+                    {claude_ui::mode_button(&extra, on_claude)}
                     if running {
                         button {
                             class: "shrink-0 rounded-md border border-[var(--accent-c)] bg-[var(--accent-c)] p-2 text-[var(--accent-fg)]",

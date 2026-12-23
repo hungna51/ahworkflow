@@ -246,6 +246,16 @@ pub fn RunBar(
     }
 }
 
+/// Under 720 px the page cannot hold the board and the Inspector side by side: the Inspector
+/// moves below (a container query: the page's own width, which the side panels eat into).
+const GIVE_WAY: &str = "[data-role=board-page]{container-type:inline-size}\
+@container (max-width:719px){\
+[data-role=board-row]{flex-direction:column!important;overflow-y:auto!important}\
+[data-role=board-row]>[data-role=canvas-frame]{flex:none!important}\
+[data-role=board-row] [data-role=canvas]{min-height:20rem}\
+[data-role=board-row] [data-role=inspector]{width:auto!important;max-width:none!important;max-height:none!important;margin:0 .75rem .75rem!important}\
+}";
+
 /// A workflow tab: run bar and canvas. While another process runs the workflow
 /// the canvas applies no edit and cannot add blocks (V30-03).
 /// `name` is the catalog's name of the workflow; empty means "read it from `workflow.json`".
@@ -309,9 +319,15 @@ pub fn WorkflowPane(dir: PathBuf, grid: bool, #[props(default)] name: String) ->
                 on_step: move |()| blocking(for_step.clone(), |h| h.step().map(drop)),
             }
             // Below sm (375px) the board and the Inspector stack instead of sitting side by side,
-            // and the pane scrolls rather than squeeze the board to nothing.
-            div { class: "flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto sm:flex-row sm:overflow-visible",
-                WorkflowCanvas { dir, grid, editable: c.edit }
+            // and the pane scrolls rather than squeeze the board to nothing. The same when the
+            // Files dock and the assistant leave the page too narrow, whatever the window is.
+            style { {GIVE_WAY} }
+            div { class: "flex min-h-0 flex-1 flex-col",
+                "data-role": "board-page",
+                div { class: "flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto sm:flex-row sm:overflow-visible",
+                    "data-role": "board-row",
+                    WorkflowCanvas { dir, grid, editable: c.edit }
+                }
             }
         }
     }

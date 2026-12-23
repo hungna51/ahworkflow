@@ -13,6 +13,7 @@ use ahw_core::assistant::{AssistantSettings, PANEL_MIN_WIDTH};
 use ahw_core::files::base64;
 use ahw_core::order_chat::unbase64;
 
+use super::claude::{self, Status, alias_of};
 use super::{Assistant, load_settings, lock, models_of, name_of};
 use crate::strings::t;
 
@@ -129,6 +130,16 @@ pub struct Queue {
     stuck: HashMap<String, String>,
 }
 
+/// What choosing a model in the picker led to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Picked {
+    Done,
+    /// The chat has messages of the other engine: the box asks first.
+    Ask,
+    /// Claude Code is not there: the guidance shows and the choice stays.
+    Install,
+}
+
 fn words(e: PoolError) -> String {
     match e {
         PoolError::Full { max, .. } => t("assistant.full").replace("{max}", &max.to_string()),
@@ -201,6 +212,40 @@ impl Assistant {
         Ok(())
     }
 
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    /// The model picker, for chat `chat` on screen.
+    pub fn pick(&self, chat: &str, id: &str) -> Result<Picked, String> {
+        if alias_of(id).is_some() {
+            let hub = self.claude();
+            // Not looked at yet: look now, so the first click is not lost.
+            let status = hub.status().unwrap_or_else(|| hub.check());
+            if !matches!(status, Status::Ready { .. }) {
+                return Ok(Picked::Install);
+            }
+        }
+        let engine = self.chat_engine(chat);
+        if engine.is_some_and(|e| e != claude::kind_of(id)) {
+            return Ok(Picked::Ask);
+        }
+        self.set_model(id)?;
+        Ok(Picked::Done)
+    }
+
+    /// The "/" list: Claude Code's commands and skills, or AHW's skills.
+    pub fn slash_items(&self) -> Vec<(String, String)> {
+        if self.claude_selected() {
+            ahw_core::claude::commands(&self.data_dir)
+                .into_iter()
+                .map(|n| (n, String::new()))
+                .collect()
+        } else {
+            self.skills()
+        }
+    }
+
     /// Saves whether the panel shows and how wide it is.
     pub fn save_panel(
         &self,
@@ -217,6 +262,9 @@ impl Assistant {
     /// Whether the chosen model takes pictures.
     pub fn reads_images(&self) -> bool {
         let id = load_settings(&self.data_dir).model.unwrap_or_default();
+        if alias_of(&id).is_some() {
+            return true;
+        }
         let models = self.ctx.service::<Models>("ai.models");
         models.is_some_and(|m| m.load_options().get(&id).is_some_and(|o| o.input_image))
     }
@@ -243,11 +291,35 @@ impl Assistant {
             let shown = if typed.is_empty() { text } else { typed };
             self.pool.rename(id, &name_of(&self.redactor(), shown));
         }
-        match asked_skill(text, &self.skills()) {
-            Some(name) => lock(&self.turn_skill).insert(id.to_owned(), name.to_owned()),
+        let model = load_settings(&self.data_dir).model.unwrap_or_default();
+        let engine = claude::kind_of(&model);
+        if !model.is_empty() {
+            // Backstop of the box: a chat never goes to the other engine by itself.
+            if self.needs_switch(id).is_some() {
+                return Err(PoolError::Setup(t("assistant.switch_needed").to_owned()));
+            }
+            self.mark_engine(id, engine).map_err(PoolError::Setup)?;
+        }
+        let mut full = text.to_owned();
+        let skill = if engine == "claude" {
+            let (absolute, dirs) = claude::absolute_paths(&self.data_dir, text);
+            full = absolute;
+            lock(&self.claude().turns).insert(
+                id.to_owned(),
+                claude::Turn {
+                    workflow: screen.workflow.clone(),
+                    dirs,
+                },
+            );
+            None
+        } else {
+            asked_skill(text, &self.skills()).map(str::to_owned)
+        };
+        match skill {
+            Some(name) => lock(&self.turn_skill).insert(id.to_owned(), name),
             None => lock(&self.turn_skill).remove(id),
         };
-        self.pool.start_turn_with(id, text, Some(screen), images)
+        self.pool.start_turn_with(id, &full, Some(screen), images)
     }
 
     /// Copies the attached files into the chat's folder; returns the lines that name them and
