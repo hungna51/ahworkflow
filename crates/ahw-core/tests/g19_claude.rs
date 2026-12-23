@@ -12,7 +12,9 @@ use ahw_core::ai::provider::ImagePart;
 use ahw_core::assistant::agent::{Agent, TurnEnd};
 use ahw_core::assistant::ask::ASK_USER;
 use ahw_core::assistant::confirm::{Confirmer, Decision};
+use ahw_core::assistant::hub::{ChatFlow, FlowAccess, FlowHub};
 use ahw_core::assistant::session::{SessionEvent as E, SessionLog};
+use ahw_core::assistant::tools::Tools;
 use ahw_core::assistant::{AssistantSettings, Level};
 use ahw_core::claude::guard::{Guard, check};
 use ahw_core::claude::warm::{Heat, heat};
@@ -148,7 +150,7 @@ struct Run {
 }
 
 fn run_on(r: &ToolRig, cli: &Arc<FakeCli>, mode: Mode) -> Run {
-    let model = FakeModel::from_value(json!({"steps": []}));
+    let model = FakeModel::from_value(json!({"steps": [{"text": "unused"}]}));
     let Chat { agent, log } = chat(r, &model, 100_000, AssistantSettings::default());
     let confirmer = Arc::new(Confirmer::default());
     let wf = r.dir.path().join("workflows/wf");
@@ -434,7 +436,7 @@ fn g19_26_claude_code_gets_the_tools_of_ahw() {
     });
     let run = run_on(&r, &cli, Mode::Auto);
     let text = run.agent.run_turn("tools?", None, &NO).unwrap().text;
-    for name in ["add_block", "run_workflow", "delete_workflow"] {
+    for name in ["add_block", "run", "delete_workflow"] {
         assert!(text.contains(name), "{name}: {text}");
     }
     let seen = cli.seen.lock().unwrap();
@@ -445,19 +447,31 @@ fn g19_26_claude_code_gets_the_tools_of_ahw() {
             .any(|a| a.contains("\"sdk\"") && a.contains("ahw"))
     );
 
-    let r = rig();
+    // A change goes through the chat's draft, merged when the turn ends.
+    let mut r = rig();
+    let session = r.dir.path().join("assistant/sessions/s1");
+    std::fs::create_dir_all(&session).unwrap();
+    let hub = FlowHub::new(r.ctx.clone(), Default::default());
+    let flow: Arc<dyn FlowAccess> = Arc::new(ChatFlow::open(hub, &session, "s1", "c").unwrap());
+    r.tools = Arc::new(
+        Tools::new(r.ctx.clone(), r.dir.path(), r.host.clone()).with_flow(Arc::clone(&flow)),
+    );
     let cli = calls_ahw(
         "add_block",
         json!({"workflow": "wf", "kind": "manual_input"}),
     );
-    let run = run_on(&r, &cli, Mode::Auto);
-    let text = run.agent.run_turn("add one", None, &NO).unwrap().text;
+    let model = FakeModel::from_value(json!({"steps": [{"text": "unused"}]}));
+    let Chat { agent, log } = chat(&r, &model, 100_000, AssistantSettings::default());
+    let agent = agent
+        .with_flow(flow)
+        .with_claude(engine(&cli, &[], Mode::Auto));
+    let text = agent.run_turn("add one", None, &NO).unwrap().text;
     assert!(text.starts_with("false|"), "{text}");
     let file = std::fs::read_to_string(r.dir.path().join("workflows/wf/workflow.json")).unwrap();
     let blocks = serde_json::from_str::<Value>(&file).unwrap()["blocks"].clone();
     assert_eq!(blocks.as_array().unwrap().len(), 3, "{file}");
     assert!(
-        events(&run.log)
+        events(&log)
             .iter()
             .any(|e| matches!(e, E::ToolCall { tool, .. } if tool == "add_block"))
     );
@@ -661,7 +675,7 @@ fn g19_32_pictures_go_with_the_message() {
             vec![]
         }
     });
-    let model = FakeModel::from_value(json!({"steps": []}));
+    let model = FakeModel::from_value(json!({"steps": [{"text": "unused"}]}));
     let Chat { agent, .. } = chat(&r, &model, 100_000, AssistantSettings::default());
     let agent = agent
         .with_claude(engine(&cli, &[], Mode::Auto))
@@ -806,6 +820,9 @@ fn g19_35_a_chat_is_hot_until_its_cache_runs_out() {
         E::Summary {
             upto: 0,
             text: "s".into(),
+            tokens_in: 0,
+            tokens_out: 0,
+            cost: 0.0,
         },
     ];
     assert_eq!(heat(&switched, Some("sonnet"), now), Heat::Cold);
