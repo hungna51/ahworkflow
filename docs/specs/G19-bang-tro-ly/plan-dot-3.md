@@ -92,7 +92,18 @@ Phiên đơn chỉ có thư mục đơn, nên skill thật đọc thư mục c�
 - Không nhận mục quá rộng, và bỏ qua nếu nó nằm sẵn trong tệp: thư mục trên mạng (cả ổ mạng đã gán chữ), gốc ổ đĩa, thư mục người dùng và cha của nó, thư mục dữ liệu AHW (và cha, con), dữ liệu plugin Teams, `.claude` (trừ thư mục `skills` bên trong), nơi giữ khóa và mật khẩu.
 - Thư mục được đưa cho Claude Code bằng `--add-dir` để nó không tự hỏi. `--add-dir` cũng cho sửa tệp theo chế độ quyền (Auto), nên "chỉ đọc" do hook giữ: hook trả `ask` thì Claude Code vẫn phải hỏi.
 - Lời dặn của phiên đơn: đơn đã nhận và tệp đã tải sẵn, không chạy `--nhan-don`, chép gói check vào thư mục đơn trước khi gọi `gui_check`; kể tên các thư mục được dùng.
-- Script chạy với `--nhan-don` (nhận đơn, ghi lên Teams/Lists) mà không có `--thu`/`--dry-run`: phiên đơn bị chặn, nơi khác thì hỏi, như `--gui-chuoi-don` (G19-167).
+- Script chạy với `--nhan-don` (nhận đơn, ghi lên Teams/Lists) mà không có `--thu`: phiên đơn bị chặn, nơi khác thì hỏi, như `--gui-chuoi-don` (G19-167).
 - Bấm Dừng khi thẻ xin phép đang mở: bỏ dòng "Đang chờ bạn".
 
 Test: `crates/ahw-core/tests/g19_thu_muc.rs` (G19-152 đến G19-161, G19-166), `crates/ahw-app/src/order_ai/folder_tests.rs` (G19-162 đến G19-165).
+
+## Sửa bốn chỗ của hàng rào phiên đơn
+
+- **Cổng gửi.** Script của skill chỉ hiểu `--thu`, cờ lạ bị bỏ qua. Với script Python/Node, chỉ `--thu` là chạy thử; `--dry-run`, `--help`, `--version` không còn được tính (chương trình `.exe` vẫn như cũ). `gui-tin`, `sua-don`, `dinh-tep` không có `--thu`: phiên đơn bị chặn, nơi khác thì hỏi. Tùy chọn của trình chạy (`-X utf8`) và `pythonw` không còn che được script. Chỗ này đổi cả khi danh sách thư mục trống.
+- **Đường dẫn có dấu cách** (chỉ khi có danh sách thư mục). `claude/guard/words.rs` chỉ tách lệnh khi chắc chắn; đường dẫn nằm trong dấu nháy được xét nguyên cả. Không chắc thì xét như cũ. Dấu nháy cong luôn hỏi.
+- **Script check ở thư mục chỉ đọc.** Không hỏi đúng một dạng: `python -I <đường dẫn đầy đủ tới .py có thật trong thư mục chỉ đọc> …` (hoặc `py`), mọi đường dẫn khác ở thư mục đơn hoặc "đọc và ghi".
+- **Thư mục người dùng.** `$HOME`, `~/` đầu từ (bash, PowerShell) và `$env:USERPROFILE` (PowerShell) được viết ra rồi mới xét. `%USERPROFILE%` chỉ cmd hiểu nên vẫn hỏi. Đường dẫn bắt đầu bằng biến khác thì hỏi.
+
+Vẫn hỏi: `cmd /c`, `bash -c`, `python -c` và chương trình đọc lại chữ; dấu nháy lẻ hay lồng nhau, `''`, ký tự thoát, biến, lệnh con, khối, chú thích; `$HOME` không nháy trong bash khi thư mục người dùng có dấu cách.
+
+Test: `crates/ahw-core/tests/g19_rao_*.rs` (G19-172 đến G19-187).
