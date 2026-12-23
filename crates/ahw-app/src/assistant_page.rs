@@ -412,17 +412,20 @@ pub fn AssistantPage() -> Element {
     let save_dir = data_dir.clone();
     let skills_dir = data_dir.join("assistant").join("skills");
     rsx! {
-        AssistantForm {
-            view,
-            on_change: move |c| {
-                error.set(apply(&save_dir, c).err());
-                *rev.write() += 1;
-            },
-            on_open_skills: move |()| {
-                // The folder is made first, so there is always one to open and drop skills in.
-                let _ = std::fs::create_dir_all(&skills_dir);
-                crate::tabs::open_folder(&skills_dir);
-            },
+        div { class: "flex max-w-3xl flex-col gap-6",
+            AssistantForm {
+                view,
+                on_change: move |c| {
+                    error.set(apply(&save_dir, c).err());
+                    *rev.write() += 1;
+                },
+                on_open_skills: move |()| {
+                    // The folder is made first, so there is always one to open and drop skills in.
+                    let _ = std::fs::create_dir_all(&skills_dir);
+                    crate::tabs::open_folder(&skills_dir);
+                },
+            }
+            crate::donai_settings::DonaiSettings {}
         }
     }
 }

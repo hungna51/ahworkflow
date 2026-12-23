@@ -26,6 +26,14 @@ impl Cli for FakeCli {
         lock(&self.0.args).push(args.to_vec());
         Ok(Box::new(FakePipe(VecDeque::new())))
     }
+    fn open_with_env(
+        &self,
+        args: &[String],
+        cwd: &Path,
+        _: &[(String, String)],
+    ) -> Result<Box<dyn Pipe>, String> {
+        self.open(args, cwd)
+    }
 }
 
 impl Pipe for FakePipe {

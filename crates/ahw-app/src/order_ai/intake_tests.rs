@@ -82,6 +82,14 @@ impl Cli for FakeCli {
     fn open(&self, _: &[String], _: &Path) -> Result<Box<dyn Pipe>, String> {
         Ok(Box::new(FakePipe(self.0.clone(), VecDeque::new(), false)))
     }
+    fn open_with_env(
+        &self,
+        args: &[String],
+        cwd: &Path,
+        _: &[(String, String)],
+    ) -> Result<Box<dyn Pipe>, String> {
+        self.open(args, cwd)
+    }
 }
 
 impl Pipe for FakePipe {
@@ -211,7 +219,9 @@ impl Rig {
 fn g19_130_a_command_from_teams_runs_the_order_once_and_leaves_nothing_behind() {
     let rig = Rig::new();
     rig.plugin.say("m1", "/lamdon", ON + 1);
-    rig.until("run", ON + 1000, || !rig.asked().is_empty() && rig.pending() == 0);
+    rig.until("run", ON + 1000, || {
+        !rig.asked().is_empty() && rig.pending() == 0
+    });
     rig.tick(ON + 1000 + 2 * POLL_MS);
     std::thread::sleep(Duration::from_millis(100));
     rig.tick(ON + 1000 + 2 * POLL_MS);
@@ -256,7 +266,11 @@ fn g19_132_a_session_stopped_by_the_limit_waits_and_goes_on_after_the_reset() {
     rig.until("resumed", resets_ms + 1, || {
         rig.asked().len() == 2 && rig.pending() == 0
     });
-    assert!(rig.asked()[1].contains("/ohta-lamdon AB-7"), "{:?}", rig.asked());
+    assert!(
+        rig.asked()[1].contains("/ohta-lamdon AB-7"),
+        "{:?}",
+        rig.asked()
+    );
 }
 
 fn render(root: fn() -> Element) -> String {
@@ -314,7 +328,11 @@ fn g19_134_a_stranger_at_the_bell_can_be_added_to_the_list() {
     let mut bell = Bell::default();
     bell.push(row);
     bell.save_file(&path, ON);
-    assert_eq!(Bell::load_file(&path, ON), bell, "the button survives a restart");
+    assert_eq!(
+        Bell::load_file(&path, ON),
+        bell,
+        "the button survives a restart"
+    );
     #[component]
     fn Root(bell: Bell) -> Element {
         rsx! { BellMenu { bell, expanded: true } }
@@ -330,7 +348,9 @@ fn g19_134_a_stranger_at_the_bell_can_be_added_to_the_list() {
 fn g19_135_the_status_table_opens_the_order_of_a_row() {
     let rig = Rig::new();
     rig.plugin.say("m1", "/lamdon", ON + 1);
-    rig.until("run", ON + 1000, || !rig.asked().is_empty() && rig.pending() == 0);
+    rig.until("run", ON + 1000, || {
+        !rig.asked().is_empty() && rig.pending() == 0
+    });
     let rows = table_rows(rig.dir.path(), ON + 2000, &BTreeSet::new()).unwrap();
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].code, "AB-7");
@@ -344,7 +364,14 @@ fn g19_135_the_status_table_opens_the_order_of_a_row() {
     let mut dom = VirtualDom::new_with_props(Root, RootProps { rows });
     dom.rebuild_in_place();
     let h = dioxus_ssr::render(&dom);
-    for part in ["Đơn", "Độ khó", "Đang ở", "Đã gửi", "AB-7", "data-role=\"status-row\""] {
+    for part in [
+        "Đơn",
+        "Độ khó",
+        "Đang ở",
+        "Đã gửi",
+        "AB-7",
+        "data-role=\"status-row\"",
+    ] {
         assert!(h.contains(part), "{part}: {h}");
     }
 }

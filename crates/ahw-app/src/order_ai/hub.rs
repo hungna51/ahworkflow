@@ -20,15 +20,17 @@ use ahw_core::claude::{self, Engine, Mode};
 use ahw_core::command::Editor;
 use ahw_core::context::Context;
 use ahw_core::donai::board::{Board, MAX_RUNNING, Slot, State};
+use ahw_core::donai::inbox::{Attached, Delivery, Inbox, Job, Origin};
 use ahw_core::donai::order::{OrderRef, chat_of, ensure_chat};
 use ahw_core::donai::outbox::{Outbox, Outcome, Record, Status as Sent};
+use ahw_core::donai::settings::Settings;
 use ahw_core::donai::teams::{PluginRun, Teams};
 use ahw_core::donai::tools::{Desk, ask_owner, order_session, outbox_dir};
 use ahw_core::host::Host as Engines;
 use ahw_core::types::PortTypes;
 
 use super::{PaneAct, PaneView, SendCard, Status};
-use crate::assistant::{self, ClaudeLook, ClaudeOpen, ClaudeStatus};
+use crate::assistant::{self, ClaudeHub, ClaudeLook, ClaudeOpen, ClaudeStatus};
 use crate::strings::t;
 
 /// The skill that does an order.
@@ -72,6 +74,38 @@ struct Shared {
     /// Set by a test; else the folders of Claude Code are looked at.
     skill: Mutex<Option<bool>>,
     board: Arc<Board>,
+    /// Where the warm keeping of chats learns the engine of an order's turn.
+    warm: Mutex<Option<Arc<ClaudeHub>>>,
+}
+
+/// One message that waits for its turn.
+#[derive(Debug, Clone)]
+struct Msg {
+    text: String,
+    files: Vec<Attached>,
+    /// The work of the inbox it is; `None` when typed in the app.
+    delivery: Option<Delivery>,
+}
+
+/// The turn a session runs now.
+#[derive(Clone)]
+struct Turn {
+    msg: Msg,
+    /// Lines of the chat before it.
+    lines: usize,
+}
+
+const AGAIN: &str = "(Tin này được giao lại vì app đã đóng giữa chừng. Xem lại cuộc chat, \
+                     không làm lại việc đã xong.)";
+const AFTER_LIMIT: &str = "(Đã hết thời gian chờ hạn mức. Làm tiếp từ chỗ dừng.)";
+
+/// `text` with `note` after it: a command must stay at the start.
+fn with_note(text: &str, note: &str) -> String {
+    if text.contains(note) {
+        text.to_owned()
+    } else {
+        format!("{text}\n\n{note}")
+    }
 }
 
 impl Shared {
@@ -114,7 +148,10 @@ pub struct Session {
     plugin: Arc<Mutex<Arc<dyn PluginRun>>>,
     pool: ChatPool,
     /// Messages that wait for their turn.
-    queue: Mutex<VecDeque<String>>,
+    queue: Mutex<VecDeque<Msg>>,
+    turn: Mutex<Option<Turn>>,
+    /// Waits for the usage limit to open again.
+    limited: AtomicBool,
     /// The first of `queue` could not start; the next message of the PO tries again.
     stuck: AtomicBool,
     fetched: AtomicBool,
@@ -159,6 +196,7 @@ impl OrderAi {
                 })),
                 skill: Mutex::default(),
                 board: Arc::new(board),
+                warm: Mutex::default(),
             }),
             sessions: Mutex::default(),
             pumping: Mutex::default(),
@@ -217,6 +255,8 @@ impl OrderAi {
             plugin,
             pool,
             queue: Mutex::default(),
+            turn: Mutex::default(),
+            limited: AtomicBool::new(false),
             stuck: AtomicBool::new(false),
             fetched: AtomicBool::new(false),
             looked: AtomicBool::new(false),
@@ -227,21 +267,160 @@ impl OrderAi {
         s
     }
 
+    /// Whether a session can run at all: Claude Code and the skill are there.
+    pub fn ready(&self) -> Result<(), String> {
+        self.shared.claude()?;
+        if self.shared.has_skill() {
+            Ok(())
+        } else {
+            Err(t("order.ai.no_skill").to_owned())
+        }
+    }
+
     /// "Làm đơn".
     pub fn start(&self, s: &Session) -> Result<(), String> {
-        let checked = self.shared.claude().and_then(|_| {
-            if self.shared.has_skill() {
-                Ok(())
-            } else {
-                Err(t("order.ai.no_skill").to_owned())
-            }
-        });
-        if let Err(why) = checked {
+        if let Err(why) = self.ready() {
             *lock(&s.notice) = Some(why.clone());
             return Err(why);
         }
         let code = lock(&s.code).clone();
         self.enqueue(s, format!("/{SKILL} {code}"))
+    }
+
+    pub fn set_warm_hub(&self, hub: Arc<ClaudeHub>) {
+        *lock(&self.shared.warm) = Some(hub);
+    }
+
+    pub fn board_state(&self, key: &str) -> Option<State> {
+        self.shared.board.state(key)
+    }
+
+    /// Whether the session of `key` already has this work of the inbox.
+    pub fn holds(&self, key: &str, delivery: &str) -> bool {
+        let Some(s) = lock(&self.sessions).get(key).cloned() else {
+            return false;
+        };
+        let is = |m: &Msg| m.delivery.as_ref().is_some_and(|d| d.id == delivery);
+        let queued = lock(&s.queue).iter().any(is);
+        queued || lock(&s.turn).as_ref().is_some_and(|t| is(&t.msg))
+    }
+
+    /// Puts work of the inbox in line in the session of its order, once.
+    pub fn deliver(&self, s: &Session, delivery: Delivery) {
+        // No turn ends while this looks: what was done meanwhile is not put back.
+        let _pumping = lock(&self.pumping);
+        let waits = (self.inbox().pending().iter()).any(|p| p.id == delivery.id);
+        if !waits || self.holds(&s.order.key(), &delivery.id) {
+            return;
+        }
+        let mut text = delivery.text.clone();
+        if delivery.started {
+            text = with_note(&text, AGAIN);
+        }
+        if delivery.not_before_ms > 0 {
+            text = with_note(&text, AFTER_LIMIT);
+        }
+        s.limited.store(false, Ordering::SeqCst);
+        lock(&s.queue).push_back(Msg {
+            text,
+            files: delivery.files.clone(),
+            delivery: Some(delivery),
+        });
+        s.stuck.store(false, Ordering::SeqCst);
+    }
+
+    /// `/dung`: the running turn stops and what waits is dropped.
+    pub fn stop_order(&self, key: &str) -> Result<(), String> {
+        let s = lock(&self.sessions).get(key).cloned();
+        let inbox = self.inbox();
+        if let Some(s) = s {
+            let dropped: Vec<Msg> = lock(&s.queue).drain(..).collect();
+            for d in dropped.iter().filter_map(|m| m.delivery.as_ref()) {
+                inbox.done(&d.id)?;
+            }
+            s.limited.store(false, Ordering::SeqCst);
+            if let Some(chat) = chat_of(&self.shared.data_dir, &s.order) {
+                s.pool.stop(&chat);
+            }
+        }
+        self.shared.board.set(key, State::Stopped)
+    }
+
+    /// The cards that wait for the PO: order, code and what is asked.
+    pub fn waiting(&self) -> Vec<(OrderRef, String, String)> {
+        let all: Vec<Arc<Session>> = lock(&self.sessions).values().cloned().collect();
+        let mut out = Vec::new();
+        for s in all {
+            if let Some(c) = s.pool.pending_cards().into_iter().next() {
+                out.push((s.order.clone(), lock(&s.code).clone(), c.card.summary));
+            }
+        }
+        out
+    }
+
+    fn inbox(&self) -> Inbox {
+        Inbox::new(&self.shared.data_dir)
+    }
+
+    /// The lines of the chat of the order now.
+    fn events(&self, s: &Session) -> Vec<E> {
+        let root = s.order.chat_root(&self.shared.data_dir);
+        chat_of(&self.shared.data_dir, &s.order)
+            .and_then(|id| Sessions::new(&root).open(&id).ok())
+            .and_then(|log| log.events().ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|l| l.event)
+            .collect()
+    }
+
+    /// A turn ended: its work leaves the inbox, or waits for the usage limit to open.
+    fn finish(&self, s: &Session, turn: Turn) -> Result<(), String> {
+        let events = self.events(s);
+        let new = events.get(turn.lines..).unwrap_or_default();
+        let failed = new.iter().any(|e| matches!(e, E::Error { .. }));
+        let resets = new.iter().rev().find_map(|e| match e {
+            E::Limit { resets_ms } if failed => Some(*resets_ms),
+            _ => None,
+        });
+        let inbox = self.inbox();
+        let key = s.order.key();
+        let at = self.shared.board.state(&key);
+        // A stopped order stays stopped and waits for nothing.
+        // A time already past would try again at once, over and over.
+        let resets = resets
+            .filter(|_| at != Some(State::Stopped))
+            .map(|at| at.max(now_ms() + 60_000));
+        if let Some(until) = resets {
+            match &turn.msg.delivery {
+                Some(d) => inbox.defer(&d.id, until)?,
+                None => inbox.push(Delivery {
+                    id: format!("limit:{key}:{until}"),
+                    job: Job::Message,
+                    origin: Origin::Local,
+                    order: Some(s.order.clone()),
+                    code: lock(&s.code).clone(),
+                    text: with_note(&turn.msg.text, AFTER_LIMIT),
+                    files: Vec::new(),
+                    sender_id: String::new(),
+                    at_ms: now_ms(),
+                    not_before_ms: until,
+                    started: false,
+                })?,
+            }
+            s.limited.store(true, Ordering::SeqCst);
+        } else if let Some(d) = &turn.msg.delivery {
+            inbox.done(&d.id)?;
+        }
+        if matches!(at, Some(State::Running | State::Waiting)) {
+            let next = if resets.is_some() {
+                State::Waiting
+            } else {
+                State::Done
+            };
+            self.shared.board.set(&key, next)?;
+        }
+        Ok(())
     }
 
     /// A message of the PO.
@@ -260,7 +439,12 @@ impl OrderAi {
     }
 
     fn enqueue(&self, s: &Session, text: String) -> Result<(), String> {
-        lock(&s.queue).push_back(text);
+        s.limited.store(false, Ordering::SeqCst);
+        lock(&s.queue).push_back(Msg {
+            text,
+            files: Vec::new(),
+            delivery: None,
+        });
         s.stuck.store(false, Ordering::SeqCst);
         *lock(&s.notice) = None;
         Ok(())
@@ -279,12 +463,29 @@ impl OrderAi {
         let all: Vec<Arc<Session>> = lock(&self.sessions).values().cloned().collect();
         let board = &self.shared.board;
         for s in &all {
+            // Looked at once: a turn that ends during this pass is taken at the next one.
+            let now = self.state_of(s);
+            let ended = lock(&s.turn).clone();
+            if now.is_none()
+                && let Some(turn) = ended
+            {
+                // The turn keeps its work until the inbox has the outcome.
+                match self.finish(s, turn) {
+                    Ok(()) => *lock(&s.turn) = None,
+                    // Kept, and tried again: the work must not be handed out a second time.
+                    Err(e) => *lock(&s.notice) = Some(e),
+                }
+            }
             let key = s.order.key();
             let at = board.state(&key);
-            let next = match (self.state_of(s), at) {
+            let next = match (now, at) {
                 (Some(ChatState::WaitingConfirm), Some(State::Running)) => Some(State::Waiting),
                 (Some(ChatState::Running), Some(State::Waiting)) => Some(State::Running),
-                (None, Some(State::Running | State::Waiting)) => Some(State::Done),
+                (None, Some(State::Running | State::Waiting))
+                    if !s.limited.load(Ordering::SeqCst) =>
+                {
+                    Some(State::Done)
+                }
                 _ => None,
             };
             if let Some(next) = next {
@@ -295,6 +496,8 @@ impl OrderAi {
         for s in &all {
             if s.stuck.load(Ordering::SeqCst)
                 || self.state_of(s).is_some()
+                // Its last turn is not written down yet.
+                || lock(&s.turn).is_some()
                 || lock(&s.queue).is_empty()
             {
                 continue;
@@ -317,21 +520,61 @@ impl OrderAi {
 
     /// Starts the turn of the first waiting message.
     fn run(&self, s: &Session) -> Result<(), String> {
+        // Taken from Teams: not once the switch is off or the sender off the list.
+        let settings = Settings::load(&self.shared.data_dir);
+        let allowed = |id: &str| (settings.allowed.iter().flatten()).any(|p| p.id == id);
+        lock(&s.queue).retain(|m| {
+            (m.delivery.as_ref())
+                .is_none_or(|d| d.origin != Origin::Teams || settings.auto && allowed(&d.sender_id))
+        });
+        let Some(msg) = lock(&s.queue).front().cloned() else {
+            let _ = self.shared.board.set(&s.order.key(), State::Done);
+            return Ok(());
+        };
         let chat = ensure_chat(&self.shared.data_dir, &s.order)?;
         let folder = s.order.folder(&self.shared.data_dir);
         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-        if !s.fetched.swap(true, Ordering::SeqCst)
-            && let Err(why) = s.teams().fetch_files(&folder)
-        {
+        // New work from outside may come with new files on the order.
+        if msg.delivery.is_some() {
             s.fetched.store(false, Ordering::SeqCst);
-            self.note(s, &t("order.ai.no_files").replace("{why}", &why));
         }
-        let Some(text) = lock(&s.queue).front().cloned() else {
-            return Ok(());
-        };
+        let mut got = Vec::new();
+        if !s.fetched.swap(true, Ordering::SeqCst) {
+            match s.teams().fetch_files(&folder) {
+                Ok(names) => got = names,
+                Err(why) => {
+                    s.fetched.store(false, Ordering::SeqCst);
+                    self.note(s, &t("order.ai.no_files").replace("{why}", &why));
+                }
+            }
+        }
+        let mut text = msg.text.clone();
+        for f in &msg.files {
+            match s.teams().fetch_message_file(&folder, &f.name, &f.url) {
+                Ok(name) => got.extend(name),
+                Err(why) => self.note(s, &t("order.ai.no_files").replace("{why}", &why)),
+            }
+        }
+        // Only work from outside is told what is new.
+        if msg.delivery.is_some() && !got.is_empty() {
+            text = with_note(
+                &text,
+                &format!("Tệp mới trong thư mục đơn: {}", got.join(", ")),
+            );
+        }
+        if let Ok(info) = s.teams().order_info() {
+            let level = info.level.as_deref();
+            self.inbox().set_code(&s.order, &info.code, level)?;
+        }
+        let lines = self.events(s).len();
+        if let Some(d) = &msg.delivery {
+            self.inbox().start(&d.id)?;
+        }
         s.pool
             .start_turn(&chat, &text, None)
             .map_err(|e| e.to_string())?;
+        // Held by the turn before it leaves the line, so it is never seen as not held.
+        *lock(&s.turn) = Some(Turn { msg, lines });
         lock(&s.queue).pop_front();
         Ok(())
     }
@@ -426,7 +669,7 @@ impl OrderAi {
                     .any(|o| o.kind == r.kind && o.unsure_ms.is_some()),
             })
             .collect();
-        let queued: Vec<String> = lock(&s.queue).iter().cloned().collect();
+        let queued: Vec<String> = lock(&s.queue).iter().map(|m| m.text.clone()).collect();
         let in_line = !queued.is_empty() && self.shared.board.state(&key) == Some(State::Queued);
         let started = !lines.is_empty() || running || !queued.is_empty();
         let status = if !cards.is_empty() || !sends.is_empty() {
@@ -476,7 +719,10 @@ impl OrderAi {
             PaneAct::Approve(id) => self.approve(s, &id),
             PaneAct::Reject(id) => Outbox::open(&outbox_dir(&self.shared.data_dir))?.reject(&id),
             PaneAct::DropQueued(at) => {
-                lock(&s.queue).remove(at);
+                let gone = lock(&s.queue).remove(at);
+                if let Some(d) = gone.and_then(|m| m.delivery) {
+                    self.inbox().done(&d.id)?;
+                }
                 s.stuck.store(false, Ordering::SeqCst);
                 Ok(())
             }
@@ -580,6 +826,9 @@ fn maker(
         ));
         let (def, provider) = assistant::claude_placeholder();
         let log = parts.log.with_redactor(Arc::clone(&redactor));
+        if let Some(hub) = lock(&shared.warm).as_ref() {
+            hub.record_engine(&assistant::order_chat_key(&order), engine.clone());
+        }
         Ok(Agent::new(
             shared.ctx.clone(),
             &shared.data_dir,

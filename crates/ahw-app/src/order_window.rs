@@ -51,6 +51,8 @@ pub struct OrderOpen {
     /// How the AI tab reaches the workflows (G17 item 24); `None` draws no AI tab.
     pub ai: Option<crate::order_ai::AiEnv>,
     pub settings: Arc<SettingsStore>,
+    /// Opened for the AI tab (from the coordinator or the bell).
+    pub ai_first: bool,
 }
 
 impl PartialEq for OrderOpen {
@@ -129,6 +131,8 @@ struct Handle {
     win: DesktopContext,
     /// Set by the list to make this window close; the window looks every 100 ms.
     kill: Rc<Cell<bool>>,
+    /// Set to make the window show its AI tab.
+    ai: Rc<Cell<bool>>,
 }
 
 /// Section titles and cell names of a form seen before.
@@ -172,6 +176,9 @@ pub fn open(o: OrderOpen) -> Result<(), String> {
                     h.win.set_visible(true);
                     h.win.set_minimized(false);
                     h.win.set_focus();
+                    if o.ai_first {
+                        h.ai.set(true);
+                    }
                 }
             });
             Ok(())
@@ -316,13 +323,16 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
     let mut restored = use_signal(String::new);
     let mut announce = use_signal(String::new);
     let kill = use_hook(|| Rc::new(Cell::new(false)));
+    let ask_ai = use_hook(|| Rc::new(Cell::new(false)));
+    let mut show_ai = use_signal(|| u32::from(o.ai_first));
 
     // The window is in the list from `open`; its handle goes there now.
     {
         let (key, win, kill) = (key.clone(), win.clone(), kill.clone());
+        let ai = ask_ai.clone();
         use_hook(move || {
             win.set_close_behavior(WindowCloseBehaviour::WindowHides);
-            HANDLES.with(|h| h.borrow_mut().insert(key, Handle { win, kill }));
+            HANDLES.with(|h| h.borrow_mut().insert(key, Handle { win, kill, ai }));
         });
     }
     {
@@ -632,12 +642,15 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
 
     // The 100 ms beat: the undo count, and a close asked by the list (the eighth window making room).
     {
-        let (o, kill) = (o.clone(), kill.clone());
+        let (o, kill, ask_ai) = (o.clone(), kill.clone(), ask_ai.clone());
         use_future(move || {
-            let (o, kill) = (o.clone(), kill.clone());
+            let (o, kill, ask_ai) = (o.clone(), kill.clone(), ask_ai.clone());
             async move {
                 loop {
                     tokio::time::sleep(Duration::from_millis(100)).await;
+                    if ask_ai.take() {
+                        *show_ai.write() += 1;
+                    }
                     // The list asked this window to close to make room; a window with something unsaved stays.
                     if kill.take() {
                         let working = saving.peek().to_owned() || !uploading.peek().is_empty();
@@ -684,6 +697,7 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
         style { {crate::APP_CSS} }
         div { "data-theme": theme_name(theme), class: theme_class(theme), style: crate::settings::accent_style(theme, &accent),
             OrderView {
+                show_ai: show_ai(),
                 title,
                 load: load(),
                 edit: edit(),

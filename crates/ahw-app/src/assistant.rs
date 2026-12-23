@@ -24,8 +24,11 @@ use ahw_core::assistant::pool::{ChatCard, ChatInfo, ChatPool, ChatState, MakeAge
 use ahw_core::assistant::session::{Line, SessionEvent as E, SessionInfo, Sessions};
 use ahw_core::assistant::tools::{Host as ToolHost, Tools};
 use ahw_core::assistant::{AssistantSettings, Redactor};
+use ahw_core::claude::Mode;
 use ahw_core::command::Editor;
 use ahw_core::context::Context;
+use ahw_core::donai::coordinator::{self, PluginNow};
+use ahw_core::donai::order::OrderRef;
 use ahw_core::host::Host as Engine;
 use ahw_core::secrets;
 use ahw_core::types::PortTypes;
@@ -48,8 +51,25 @@ mod timeline;
 mod words;
 
 pub use claude::placeholder as claude_placeholder;
-pub use claude::{Look as ClaudeLook, Open as ClaudeOpen, look as find_claude};
+pub use claude::{Hub as ClaudeHub, Look as ClaudeLook, Open as ClaudeOpen, look as find_claude};
 pub use claude::{MODELS as CLAUDE_MODELS, PREFIX as CLAUDE_PREFIX, Status as ClaudeStatus};
+
+/// The name under which the chat of an order is kept warm, beside the chats of the panel.
+pub fn order_chat_key(order: &OrderRef) -> String {
+    format!("{ORDER_CHAT}{}", order.key())
+}
+
+const ORDER_CHAT: &str = "order:";
+
+fn coordinator_file(data_dir: &Path) -> PathBuf {
+    data_dir.join("donai").join("coordinator.json")
+}
+
+/// The chat "Điều phối", if it was made.
+pub fn coordinator_id(data_dir: &Path) -> Option<String> {
+    let bytes = std::fs::read(coordinator_file(data_dir)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
 
 /// The alias of a chosen model that is one of Claude Code; empty for its default.
 pub fn claude_alias(model: &str) -> Option<String> {
@@ -62,6 +82,7 @@ pub fn claude_model_name(model: &str) -> Option<String> {
         .filter(|a| !a.is_empty())
         .map(claude::alias_name)
 }
+pub use ahw_core::assistant::pool::MAX_RUNNING;
 pub use claude_ui::{Act, Extra};
 pub use composer::{Composer, Menu};
 pub use panel::{AssistantPanel, use_assistant};
@@ -74,6 +95,12 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The tools that change a workflow, so the box can offer to undo the last of them.
+/// The heat of a chat in words, and whether it is cold.
+pub fn mark_words(mark: claude::Mark) -> Option<(String, bool)> {
+    let cold = mark.heat == ahw_core::claude::warm::Heat::Cold;
+    Some((claude_ui::mark_words(mark)?, cold))
+}
+
 const EDIT_TOOLS: [&str; 8] = [
     "add_block",
     "remove_block",
@@ -205,6 +232,9 @@ fn save_names(data_dir: &Path, names: &BTreeMap<String, String>) -> Result<(), S
 /// The skill one turn of a chat asked for with "/name", by chat id.
 type TurnSkills = Arc<Mutex<HashMap<String, String>>>;
 
+/// How the coordinator reaches the installed Teams plugin.
+type PluginSlot = Arc<Mutex<Option<PluginNow>>>;
+
 /// Makes the agent of one turn of one chat: the model, the key masks and the chat's own flow.
 fn maker(
     data_dir: PathBuf,
@@ -213,9 +243,36 @@ fn maker(
     provider: MakeProvider,
     skills: TurnSkills,
     hub: Arc<claude::Hub>,
+    plugin: PluginSlot,
 ) -> MakeAgent {
     Arc::new(move |parts| {
         let mut settings = load_settings(&data_dir);
+        // The coordinator is always Claude Code, restricted, with its own two tools.
+        if coordinator_id(&data_dir).as_deref() == Some(parts.log.id()) {
+            let id = parts.log.id().to_owned();
+            let model = settings.model.clone().unwrap_or_default();
+            let alias = claude::alias_of(&model).unwrap_or_default();
+            let mut engine = hub.engine(&data_dir, &settings, &id, alias)?;
+            engine.mode = Mode::Auto;
+            engine.dirs = vec![coordinator::folder(&data_dir)];
+            hub.record_engine(&id, engine.clone());
+            let now = Arc::clone(&plugin);
+            let tools_of = coordinator::session(
+                &data_dir,
+                Arc::new(move || lock(&now).clone().and_then(|f| f())),
+            );
+            let (def, provider) = claude::placeholder();
+            let redactor = redactor_of(&ctx);
+            let log = parts.log.with_redactor(Arc::clone(&redactor));
+            let tools = Arc::new(Tools::clone(&tools).with_flow(Arc::clone(&parts.flow)));
+            return Ok(
+                Agent::new(ctx.clone(), &data_dir, tools, def, provider, settings, log)
+                    .with_redactor(redactor)
+                    .with_confirmer(parts.confirmer)
+                    .with_claude(engine)
+                    .with_coordinator(tools_of),
+            );
+        }
         // On for this turn even when Settings has it off.
         if let Some(name) = lock(&skills).remove(parts.log.id())
             && !settings.skills.contains(&name)
@@ -278,6 +335,7 @@ pub struct Assistant {
     turn_skill: TurnSkills,
     /// Claude Code: where it is, what each chat ran with, warm keeping (G19).
     hub: Arc<claude::Hub>,
+    plugin: PluginSlot,
 }
 
 impl PartialEq for Assistant {
@@ -309,6 +367,7 @@ impl Assistant {
         let sessions = Sessions::new(data_dir).with_redactor(Arc::clone(&redactor));
         let turn_skill = TurnSkills::default();
         let claude_hub = Arc::new(claude::Hub::default());
+        let plugin = PluginSlot::default();
         let make = maker(
             data_dir.to_owned(),
             ctx.clone(),
@@ -316,6 +375,7 @@ impl Assistant {
             provider,
             Arc::clone(&turn_skill),
             Arc::clone(&claude_hub),
+            Arc::clone(&plugin),
         );
         let pool = ChatPool::new(sessions, hub, make).with_redactor(redactor);
         // A turn the app was closed in gets its line; its draft stays (G5d2 J17).
@@ -329,16 +389,49 @@ impl Assistant {
             queue: Mutex::default(),
             turn_skill,
             hub: claude_hub,
+            plugin,
         };
         me.name_all();
         me
+    }
+
+    pub fn context(&self) -> Context {
+        self.ctx.clone()
+    }
+
+    pub fn set_coordinator_plugin(&self, plugin: PluginNow) {
+        *lock(&self.plugin) = Some(plugin);
+    }
+
+    /// The chat "Điều phối", made on first use (G19 spec 34).
+    pub fn coordinator(&self) -> Result<String, String> {
+        let id = coordinator_id(&self.data_dir).filter(|id| self.sessions().open(id).is_ok());
+        let id = match id {
+            Some(id) => id,
+            None => {
+                let id = self.new_chat()?;
+                let path = coordinator_file(&self.data_dir);
+                let bytes = serde_json::to_vec(&id).map_err(|e| e.to_string())?;
+                std::fs::create_dir_all(self.data_dir.join("donai"))
+                    .and_then(|()| ahw_core::store::write_atomic(&path, &bytes))
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                id
+            }
+        };
+        self.pool.rename(&id, t("donai.coordinator"));
+        Ok(id)
     }
 
     /// Gives every chat its name: the one the user chose, else the start of its first message.
     fn name_all(&self) {
         let custom = lock(&self.names).clone();
         let r = self.redactor();
+        let pinned = coordinator_id(&self.data_dir);
         for info in self.list() {
+            if pinned.as_ref() == Some(&info.id) {
+                self.pool.rename(&info.id, t("donai.coordinator"));
+                continue;
+            }
             let name = custom.get(&info.id).cloned();
             let name = name.unwrap_or_else(|| name_of(&r, &info.title));
             if !name.is_empty() {
@@ -399,6 +492,10 @@ impl Assistant {
     /// The chats for the list, newest first, at most [`LIST_MAX`].
     pub fn chats(&self) -> Vec<ChatInfo> {
         let mut chats = self.pool.list().unwrap_or_default();
+        // The coordinator stays on top, however old.
+        if let Some(pinned) = coordinator_id(&self.data_dir) {
+            chats.sort_by_key(|c| c.id != pinned);
+        }
         chats.truncate(LIST_MAX);
         for c in &mut chats {
             if c.name == c.id {
@@ -410,6 +507,9 @@ impl Assistant {
 
     /// Gives chat `id` the name the user typed; empty goes back to the start of its first message.
     pub fn rename(&self, id: &str, name: &str) -> Result<(), String> {
+        if coordinator_id(&self.data_dir).as_deref() == Some(id) {
+            return Ok(());
+        }
         let name = self.redactor().redact(name);
         let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut names = lock(&self.names);
@@ -769,6 +869,9 @@ pub fn ChatRows(
     /// The engine and the heat of each chat.
     #[props(default)]
     marks: BTreeMap<String, claude::Mark>,
+    /// The coordinator chat, on top of the list.
+    #[props(default)]
+    pinned: Option<String>,
 ) -> Element {
     rsx! {
         ul { class: "max-h-72 overflow-y-auto", "aria-label": t("assistant.chats_label"), "data-role": "chat-rows",
@@ -792,6 +895,9 @@ pub fn ChatRows(
                             move |_| on_open.call(id.clone())
                         },
                         span { class: "max-w-full truncate font-semibold", {c.name.clone()} }
+                        if pinned.as_deref() == Some(c.id.as_str()) {
+                            span { class: "text-xs text-[var(--text-muted)]", "data-role": "chat-pinned", {t("donai.pinned")} }
+                        }
                         span { class: "text-xs text-[var(--text-muted)]", "data-role": "chat-state", {state_words(&c)} }
                         if let Some(mark) = marks.get(&c.id).copied() {
                             span { class: "inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)]", "data-role": "chat-engine",
@@ -1027,6 +1133,11 @@ pub fn ChatBox(
     /// The pictures of questions, by "chat/file".
     #[props(default)]
     pictures: BTreeMap<String, Arc<str>>,
+    /// The coordinator chat: pinned in the list, its name is fixed.
+    #[props(default)]
+    pinned: Option<String>,
+    /// Stays above the messages: the status table of the coordinator chat.
+    top: Option<Element>,
 ) -> Element {
     let of_chat = |chat: Option<&str>| -> BTreeMap<String, Arc<str>> {
         let prefix = format!("{}/", chat.unwrap_or_default());
@@ -1120,6 +1231,7 @@ pub fn ChatBox(
                                 on_open: move |id| on_open_chat.call(id),
                                 on_stop: move |id| on_stop_chat.call(id),
                                 marks: extra.marks.clone(),
+                                pinned: pinned.clone(),
                             }
                         } else {
                             ChatList {
@@ -1130,10 +1242,16 @@ pub fn ChatBox(
                         }
                     }
                 }
-                if let Some((id, name)) = current_name {
+                if let Some((id, name)) = current_name.filter(|(id, _)| Some(id) != pinned.as_ref()) {
                     RenameChat { key: "{id}", id, name, on_rename }
                 } else {
-                    h2 { class: "order-first min-w-0 flex-1 truncate font-semibold", {t("assistant.chat_untitled")} }
+                    h2 { class: "order-first min-w-0 flex-1 truncate font-semibold",
+                        if pinned.is_some() && view.current == pinned {
+                            {t("donai.coordinator")}
+                        } else {
+                            {t("assistant.chat_untitled")}
+                        }
+                    }
                 }
                 // Between the name and the buttons.
                 div { class: "-order-1 flex shrink-0 items-center",
@@ -1145,6 +1263,7 @@ pub fn ChatBox(
                 {claude_ui::heat_popup(&extra, on_claude)}
             }
             {claude_ui::folder_bar(&extra, on_claude)}
+            {top}
             Transcript { lines: view.lines.clone(), running: view.running, pictures: of_chat(view.current.as_deref()) }
             // Cards and the queue share one strip that takes its content height and only shrinks
             // (and scrolls) when the panel runs out of room, so Gộp and Cho phép stay visible; the

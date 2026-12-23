@@ -13,8 +13,9 @@ use ahw_core::context::Context;
 use ahw_core::donai::SendKind;
 use ahw_core::donai::order::OrderRef;
 use ahw_core::donai::outbox::Status as Sent;
-use ahw_core::donai::teams::SystemPlugin;
+use ahw_core::donai::teams::{PluginRun, SystemPlugin};
 use ahw_core::plugin_settings::ProcessEnv;
+use ahw_core::plugins::{PluginManager, Status as PluginStatus};
 use dioxus::prelude::*;
 
 use crate::assistant::{AskCard, ConfirmCard, Transcript};
@@ -22,12 +23,35 @@ use crate::order_window::OrderOpen;
 use crate::strings::t;
 
 mod hub;
+pub mod intake;
 #[cfg(test)]
 mod intake_tests;
+pub mod service;
+pub mod table;
 #[cfg(test)]
 mod tests;
 
 use hub::{OrderAi, Session};
+
+/// The installed plugin with the Orders tab: its id, folder and the tab's command.
+pub fn teams_tab(manager: &PluginManager) -> Option<(String, PathBuf, Vec<String>)> {
+    (manager.list().into_iter())
+        .filter(|r| r.status == PluginStatus::Enabled)
+        .find_map(|r| {
+            let info = manager.info(&r.id)?;
+            let tab = (info.tabs.into_iter())
+                .find(|tab| ahw_core::plugin_bang::is_orders_command(&tab.command))?;
+            Some((r.id.clone(), manager.plugin_dir(&r.id), tab.command))
+        })
+}
+
+/// The Teams plugin, ready to run.
+pub fn teams_plugin(manager: &PluginManager) -> Option<(String, Arc<dyn PluginRun>)> {
+    let (id, dir, tab) = teams_tab(manager)?;
+    let env = manager.process_env(&id).ok()?;
+    let program = tab.first().cloned()?;
+    Some((id, Arc::new(SystemPlugin::new(dir, program, env))))
+}
 
 /// What the window needs to reach the order sessions; absent in tests.
 #[derive(Clone)]

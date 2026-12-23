@@ -14,7 +14,7 @@ use ahw_core::files::base64;
 use ahw_core::order_chat::unbase64;
 
 use super::claude::{self, Status, alias_of};
-use super::{Assistant, load_settings, lock, models_of, name_of};
+use super::{Assistant, coordinator_id, load_settings, lock, models_of, name_of};
 use crate::strings::t;
 
 /// The largest picture that is sent to a model.
@@ -227,7 +227,9 @@ impl Assistant {
             }
         }
         let engine = self.chat_engine(chat);
-        if engine.is_some_and(|e| e != claude::kind_of(id)) {
+        // The coordinator stays on Claude Code, so there is nothing to carry over.
+        let pinned = coordinator_id(&self.data_dir).as_deref() == Some(chat);
+        if !pinned && engine.is_some_and(|e| e != claude::kind_of(id)) {
             return Ok(Picked::Ask);
         }
         self.set_model(id)?;
@@ -281,7 +283,8 @@ impl Assistant {
             .lines(id)
             .iter()
             .any(|l| matches!(l.event, E::User { .. }));
-        if first && !lock(&self.names).contains_key(id) {
+        let pinned = coordinator_id(&self.data_dir).as_deref() == Some(id);
+        if first && !pinned && !lock(&self.names).contains_key(id) {
             // The name is what was typed, without the lines naming attached files.
             let marker = t("assistant.file_line")
                 .split("{path}")
@@ -292,8 +295,13 @@ impl Assistant {
             self.pool.rename(id, &name_of(&self.redactor(), shown));
         }
         let model = load_settings(&self.data_dir).model.unwrap_or_default();
-        let engine = claude::kind_of(&model);
-        if !model.is_empty() {
+        // The coordinator runs on Claude Code whatever the picker says.
+        let engine = if pinned {
+            "claude"
+        } else {
+            claude::kind_of(&model)
+        };
+        if !model.is_empty() || pinned {
             // Backstop of the box: a chat never goes to the other engine by itself.
             if self.needs_switch(id).is_some() {
                 return Err(PoolError::Setup(t("assistant.switch_needed").to_owned()));

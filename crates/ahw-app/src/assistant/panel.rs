@@ -19,7 +19,10 @@ use super::claude_ui::{Act, Extra, Pop, Switch};
 use super::composer::{Menu, MenuKind, chosen, menu_of};
 use super::question::AskDraft;
 use super::queue::{Attach, Picked, attach_pasted, attach_path};
-use super::{Assistant, AssistantCtx, BoxView, ChatBox, DraftView, MultiView, Reload, lock, words};
+use super::{
+    Assistant, AssistantCtx, BoxView, ChatBox, DraftView, MultiView, Reload, coordinator_id, lock,
+    words,
+};
 use crate::bell::AssistantWaiting;
 use crate::strings::t;
 
@@ -233,7 +236,14 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
                 }
                 let id = match current.peek().clone() {
                     Some(id) => id,
-                    None => a.list().first().map(|c| c.id.clone()).unwrap_or_default(),
+                    None => {
+                        // The last chat of the user, not the coordinator the app made.
+                        let pinned = coordinator_id(a.data_dir());
+                        (a.list().into_iter())
+                            .find(|c| pinned.as_ref() != Some(&c.id))
+                            .map(|c| c.id)
+                            .unwrap_or_default()
+                    }
                 };
                 if !id.is_empty() {
                     if current.peek().is_none() {
@@ -646,8 +656,12 @@ pub fn AssistantPanel(state: AssistantState, workflow: String) -> Element {
         }
     };
     let mut refill_pick = refill.clone();
+    let pinned = coordinator_id(ctx.assistant.data_dir());
+    let coordinating = pinned.is_some() && current() == pinned;
     rsx! {
         ChatBox {
+            pinned,
+            top: coordinating.then(|| rsx! { crate::order_ai::service::CoordinatorTable {} }),
             view: BoxView {
                 lines: lines(),
                 running: current_running,
