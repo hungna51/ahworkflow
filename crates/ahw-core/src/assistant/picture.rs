@@ -87,7 +87,8 @@ fn find(given: &str, roots: &[PathBuf]) -> Result<PathBuf, String> {
     let outside = || "tệp nằm ngoài các thư mục được phép".to_owned();
     let given = Path::new(given);
     // A network path is not even looked at unless it is under a folder that is allowed.
-    let network = given.to_string_lossy().starts_with(r"\\") || given.starts_with("//");
+    let text = given.to_string_lossy().replace('/', "\\");
+    let network = text.starts_with(r"\\");
     if network && !roots.iter().any(|r| given.starts_with(r)) {
         return Err(outside());
     }
