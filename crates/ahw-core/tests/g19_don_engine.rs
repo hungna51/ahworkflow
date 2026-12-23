@@ -221,10 +221,13 @@ fn an_order_session_uses_the_stricter_guard() {
     );
     assert_eq!(answer(&seen, "p")["behavior"], "deny");
     drop(seen);
-    // Without an order the same command is only the business of the usual guard.
+    // Without an order the usual guard has it: it asks, it does not refuse.
     let run = turn(&r, vec![hook], false, true);
     let seen = run.seen.lock().unwrap();
-    assert_eq!(answer(&seen, "h"), json!({}));
+    assert_eq!(
+        answer(&seen, "h")["hookSpecificOutput"]["permissionDecision"],
+        "ask"
+    );
 }
 
 #[test]

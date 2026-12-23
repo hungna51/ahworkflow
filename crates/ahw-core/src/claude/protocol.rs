@@ -1,7 +1,7 @@
 //! The control protocol over one Claude Code process: the command line, the `initialize`
 //! handshake, the replies, AHW's tools as an in-process MCP server, and the warm ping.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -28,6 +28,8 @@ pub(crate) struct Setup {
     /// `--strict-mcp-config` and the extra environment of an order session.
     pub strict_mcp: bool,
     pub env: Vec<(String, String)>,
+    /// A tool declared under another name, to the name AHW runs it by.
+    pub aliases: HashMap<String, String>,
 }
 
 // shortcut: kept in memory, so a ping for a session of an earlier run of the app sends no
@@ -185,6 +187,37 @@ pub(crate) fn decision(what: &str, why: &str) -> Value {
         "permissionDecision": what, "permissionDecisionReason": why}})
 }
 
+/// The name Claude Code shows the model for a tool called `name`.
+pub(crate) fn shown(name: &str) -> String {
+    let ok = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    name.chars().map(|c| if ok(c) { c } else { '_' }).collect()
+}
+
+/// Renames a tool the model could not tell from an earlier one (the tools of plugins may hold
+/// any character). Gives the new names with the names they stand for.
+pub(crate) fn distinct_names(tools: &mut [ToolSpec]) -> HashMap<String, String> {
+    // A new name may not be one a later tool already has.
+    let own: HashSet<String> = tools.iter().map(|t| shown(&t.name)).collect();
+    let mut taken = HashSet::new();
+    let mut aliases = HashMap::new();
+    for tool in tools {
+        let key = shown(&tool.name);
+        if taken.insert(key.clone()) {
+            continue;
+        }
+        let mut n = 2;
+        let new = loop {
+            let new = format!("{key}_{n}");
+            if !own.contains(&new) && taken.insert(new.clone()) {
+                break new;
+            }
+            n += 1;
+        };
+        aliases.insert(new.clone(), std::mem::replace(&mut tool.name, new));
+    }
+    aliases
+}
+
 pub(crate) fn text_result(ok: bool, text: &str) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": !ok})
 }
@@ -264,5 +297,35 @@ impl Engine {
                 _ => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn specs(names: &[&str]) -> Vec<ToolSpec> {
+        names
+            .iter()
+            .map(|n| ToolSpec {
+                name: (*n).into(),
+                description: String::new(),
+                input_schema: Value::Null,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn names_the_model_would_see_alike_are_told_apart() {
+        let mut tools = specs(&["cad.draw", "cad_draw", "cad draw", "cad_draw_2", "run"]);
+        let aliases = distinct_names(&mut tools);
+        let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["cad.draw", "cad_draw_3", "cad_draw_4", "cad_draw_2", "run"]
+        );
+        assert_eq!(aliases["cad_draw_3"], "cad_draw");
+        assert_eq!(aliases["cad_draw_4"], "cad draw");
+        assert_eq!(aliases.len(), 2);
     }
 }

@@ -678,3 +678,11 @@ fn g19_19_no_bubble_is_left_and_the_new_files_keep_the_lint() {
         }
     }
 }
+
+#[test]
+fn g19_a_card_of_one_question_says_send_before_anything_is_picked() {
+    let qs = vec![questions().remove(0)];
+    let d = AskDraft::default();
+    assert!(!d.done(&qs, 0));
+    assert_eq!(d.button_words(&qs), "Gửi câu trả lời");
+}

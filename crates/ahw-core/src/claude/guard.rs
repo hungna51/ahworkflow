@@ -48,6 +48,43 @@ const WEB: &[&str] = &[
     "iwr",
     "irm",
 ];
+/// Programs that run the program named after them.
+const LAUNCHERS: &[&str] = &[
+    "cmd",
+    "powershell",
+    "pwsh",
+    "bash",
+    "sh",
+    "wsl",
+    "call",
+    "start",
+    "start-process",
+    "saps",
+    "sudo",
+    "env",
+    "nohup",
+    "time",
+    "timeout",
+    "nice",
+    "xargs",
+    "exec",
+    "command",
+    "iex",
+    "invoke-expression",
+    "npx",
+    "uv",
+    "uvx",
+    "pipx",
+    "poetry",
+    ".",
+];
+/// Words that may stand before the command itself.
+const KEYWORDS: &[&str] = &["if", "then", "elif", "else", "while", "do", "!", "="];
+/// Options of a Teams tool whose value is the next word.
+const TEAMS_VALUE_OPTIONS: &[&str] =
+    &["--profile", "--config", "--account", "--format", "--output"];
+const TEAMS_READS: &[&str] = &["get", "list", "read", "sync", "download", "status"];
+const TEAMS_LOCAL: &[&str] = &["ai", "cad", "lab", "templates"];
 
 /// `tool` with `input`, run in `cwd`. The allowed folders are `dirs`, or `cwd` when there
 /// are none.
@@ -61,7 +98,7 @@ pub fn check(tool: &str, input: &Value, cwd: &Path, dirs: &[PathBuf], data_dir: 
             .map_or(rest, |(_, n)| n)
             .to_lowercase();
         return if RISKY_MCP.iter().any(|w| name.contains(w)) {
-            Guard::Ask(format!("Công cụ `{tool}` có thể gửi hoặc xóa"))
+            Guard::Ask(format!("Công cụ {tool} có thể gửi hoặc xóa"))
         } else {
             Guard::Pass
         };
@@ -103,7 +140,7 @@ pub fn check(tool: &str, input: &Value, cwd: &Path, dirs: &[PathBuf], data_dir: 
             );
         }
         if !inside(&p) {
-            answer = Guard::Ask(format!("`{path}` nằm ngoài các thư mục đã chọn"));
+            answer = Guard::Ask(format!("{path} nằm ngoài các thư mục đã chọn"));
         }
     }
     answer
@@ -177,6 +214,10 @@ fn shell(command: &str, base: &[String], inside: &dyn Fn(&[String]) -> bool) -> 
     if command.to_lowercase().contains("workflow.json") {
         return ask("Lệnh đụng tới tệp workflow.json");
     }
+    // Before the other rules: a send cannot be undone, so it is what the user must read.
+    if writes_teams(command) {
+        return ask("Lệnh gửi hoặc sửa trên Teams");
+    }
     for segment in command.split([';', '|', '&', '\n', '(', ')', '{', '}', '`']) {
         let words: Vec<&str> = segment
             .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ','))
@@ -236,4 +277,318 @@ fn shell(command: &str, base: &[String], inside: &dyn Fn(&[String]) -> bool) -> 
         }
     }
     Guard::Pass
+}
+
+/// Whether a command may send or change something on Teams. It is read twice, with quoted text
+/// kept as one word and with quotes ignored (`cmd /c "..."`, odd escapes); either reading asks.
+fn writes_teams(command: &str) -> bool {
+    let command = command
+        .replace("\r\n", "\n")
+        .replace(" \\\n", " ")
+        .replace(" `\n", " ");
+    [true, false].into_iter().any(|quotes| {
+        segments(&command, quotes)
+            .iter()
+            .any(|words| teams_tool_writes(words) || teams_script_sends(words))
+    })
+}
+
+/// The words of each command in a line. With `quotes`, quoted text is one word.
+fn segments(command: &str, quotes: bool) -> Vec<Vec<String>> {
+    let mut all = Vec::new();
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut open = None;
+    for c in command.chars() {
+        if let Some(q) = open {
+            if c == q {
+                open = None;
+            } else {
+                word.push(c);
+            }
+            continue;
+        }
+        let separator = matches!(c, ';' | '|' | '&' | '\n' | '(' | ')' | '{' | '}' | '`');
+        let quote = matches!(c, '"' | '\'');
+        if quote && quotes {
+            open = Some(c);
+        } else if separator || quote || c.is_whitespace() || matches!(c, '<' | '>' | ',') {
+            if !word.is_empty() {
+                words.push(std::mem::take(&mut word));
+            }
+            if separator && !words.is_empty() {
+                all.push(std::mem::take(&mut words));
+            }
+        } else {
+            word.push(c);
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    all.push(words);
+    all
+}
+
+/// Whether `word` names the program of a Teams tool.
+fn is_teams(word: &str) -> bool {
+    let name = name_of(word);
+    name.contains("teams")
+        && (!name.contains(char::is_whitespace) || word.to_lowercase().ends_with(".exe"))
+}
+
+/// The arguments before `--` or a comment: only there does a flag count.
+fn flags(words: &[String]) -> impl Iterator<Item = &str> {
+    words
+        .iter()
+        .map(String::as_str)
+        .take_while(|w| *w != "--" && !w.starts_with('#'))
+}
+
+/// The words after the Teams program that a command runs, if it runs one.
+fn teams_args(words: &[String]) -> Option<&[String]> {
+    for (at, word) in words.iter().enumerate() {
+        let after = words.get(at + 1..).unwrap_or_default();
+        let value = word.split_once('=').map(|(_, v)| v);
+        // `$name=tool` runs the tool; `NAME=value` and `$name` come before the command.
+        if word.starts_with('$') && value.is_some_and(is_teams) {
+            return Some(after);
+        }
+        if KEYWORDS.contains(&word.as_str())
+            || word.starts_with('$')
+            || (value.is_some() && !word.contains(['/', '\\']))
+        {
+            continue;
+        }
+        if is_teams(word) {
+            return Some(after);
+        }
+        let name = name_of(word);
+        let program = if LAUNCHERS.contains(&name.as_str()) {
+            after.iter().position(|w| is_teams(w))
+        } else if name.starts_with("python") || name == "py" || name == "node" {
+            // The script or `-m` module is the first word that is not an option.
+            after
+                .iter()
+                .position(|w| !w.starts_with('-'))
+                .filter(|&i| is_teams(&after[i]))
+        } else {
+            None
+        };
+        return program.map(|i| &after[i + 1..]);
+    }
+    None
+}
+
+/// A Teams tool run with anything but a read, a local job, a dry run or its help.
+fn teams_tool_writes(words: &[String]) -> bool {
+    let Some(args) = teams_args(words) else {
+        return false;
+    };
+    if flags(args).any(|f| matches!(f, "--dry-run" | "--help" | "--version")) {
+        return false;
+    }
+    let mut commands = Vec::new();
+    let mut rest = args.iter();
+    while let Some(word) = rest.next() {
+        if TEAMS_VALUE_OPTIONS.contains(&word.as_str()) {
+            rest.next();
+        } else if !word.starts_with('-') {
+            commands.push(word.to_lowercase());
+        }
+    }
+    let group = commands.first().map_or("", String::as_str);
+    let verb = commands.get(1).map_or("", String::as_str);
+    let local = TEAMS_LOCAL.contains(&group)
+        || (group == "lamdon"
+            && (matches!(verb, "render" | "redraw" | "open") || verb.starts_with("cap")));
+    !(local || TEAMS_READS.contains(&group) || TEAMS_READS.contains(&verb))
+}
+
+/// A Python or Node script told to send a chain of orders, not as a trial.
+fn teams_script_sends(words: &[String]) -> bool {
+    let script = words.iter().any(|w| {
+        let name = name_of(w);
+        name.starts_with("python")
+            || name == "py"
+            || name == "node"
+            || [".py", ".js", ".mjs", ".cjs"]
+                .iter()
+                .any(|e| name.ends_with(e))
+    });
+    script
+        && flags(words).any(|f| f.split('=').next() == Some("--gui-chuoi-don"))
+        && !flags(words).any(|f| matches!(f, "--thu" | "--dry-run"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn teams(command: &str) -> bool {
+        let input = serde_json::json!({ "command": command });
+        let answer = check(
+            "PowerShell",
+            &input,
+            Path::new(r"C:\work"),
+            &[],
+            Path::new(r"C:\data"),
+        );
+        answer == Guard::Ask("Lệnh gửi hoặc sửa trên Teams".into())
+    }
+
+    fn asks(commands: &[&str]) {
+        for c in commands {
+            assert!(teams(c), "should ask: {c}");
+        }
+    }
+
+    fn passes(commands: &[&str]) {
+        for c in commands {
+            assert!(!teams(c), "should not ask: {c}");
+        }
+    }
+
+    #[test]
+    fn every_write_group_asks() {
+        for group in [
+            "chat reply",
+            "chat send",
+            "orders edit",
+            "orders assign",
+            "orders pin",
+            "files upload",
+            "files delete",
+            "lamdon start",
+            "lamdon send-check",
+            "lamdon send-done",
+        ] {
+            for command in [
+                format!("cli-anything-ohta-teams.exe {group} x"),
+                format!("teams-plugin --json --profile x {group}"),
+            ] {
+                assert!(teams(&command), "should ask: {command}");
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_commands_ask() {
+        asks(&[
+            "teams-plugin tool gui-tin x",
+            "teams-plugin tool sua-don x",
+            "teams-plugin tool dinh-tep x",
+            "teams-plugin tab cua-so-don chat-gui",
+            "teams-plugin tab cua-so-don chat-cam-xuc",
+            "teams-plugin tab cua-so-don luu",
+            "teams-plugin tab cua-so-don tep-them",
+            "teams-plugin tab cua-so-don tep-xoa",
+            "x-teams chat archive",
+            "x-teams lamdon reset",
+            "x-teams --unknown value chat list",
+            "x-teams",
+            "echo chat send hi | x-teams",
+        ]);
+    }
+
+    #[test]
+    fn reads_local_work_and_help_pass() {
+        passes(&[
+            "x-teams chat list",
+            "x-teams --json orders get 1",
+            "x-teams --profile x chat read general",
+            "x-teams files download a.txt",
+            "x-teams orders sync",
+            "x-teams status",
+            "x-teams ai ask hi",
+            "x-teams cad open a.dwg",
+            "x-teams lab run",
+            "x-teams templates edit a",
+            "x-teams lamdon render a",
+            "x-teams lamdon redraw a",
+            "x-teams lamdon open a",
+            "x-teams lamdon capture a",
+            "x-teams --help",
+            "x-teams chat send --help",
+            "x-teams --version",
+            "x-teams orders list | Select-Object -First 3",
+            "x-teams orders \\\n list",
+        ]);
+    }
+
+    #[test]
+    fn other_programs_pass() {
+        passes(&[
+            "cargo test teams",
+            "git switch fix/guard-teams",
+            "cat src/teams.rs",
+            "Get-Command x-teams",
+            "python -m pytest tests/test_teams.py",
+            "# x-teams chat send hi",
+            "cmd /c dir",
+        ]);
+    }
+
+    #[test]
+    fn dry_run_excuses_only_its_own_command() {
+        passes(&[
+            "x-teams chat send hi --dry-run",
+            "x-teams --dry-run orders edit 1",
+            "cmd /c \"x-teams chat send hi --dry-run\"",
+        ]);
+        asks(&[
+            "x-teams chat send hi --dry-run && x-teams chat send hi",
+            "x-teams chat send hi; x-teams orders list --dry-run",
+            "x-teams chat send hi\nx-teams orders list --dry-run",
+            "x-teams chat send hi | tee --dry-run",
+            "x-teams chat send \"use --dry-run first\"",
+            "x-teams chat send hi # --dry-run",
+            "x-teams chat send -- --dry-run",
+        ]);
+    }
+
+    #[test]
+    fn quotes_paths_and_launchers_are_read() {
+        asks(&[
+            r#"& "C:\Program Files\Some Tool\cli-anything-ohta-teams.exe" chat send "hi""#,
+            r#""C:\Program Files (x86)\Tool\x-teams.exe" orders pin 1"#,
+            r"C:\work\bin\x-teams.exe files upload a.txt",
+            "'x-teams' 'chat' 'send' 'hi'",
+            "cmd /c x-teams chat send hi",
+            r#"cmd /c "x-teams chat send hi""#,
+            r#"cmd /c ""C:\Program Files\T\x-teams.exe" chat send hi""#,
+            "bash -c 'cd a && x-teams chat send hi'",
+            r#"Start-Process x-teams.exe -ArgumentList "chat","send""#,
+            "cd a && x-teams chat send hi",
+            "x-teams chat list; x-teams chat send hi",
+            "x-teams chat list | x-teams chat reply",
+            "x-teams chat list\r\nx-teams chat send hi",
+            "x-teams chat `\n send hi",
+            "$r = x-teams chat send hi",
+            "$r=x-teams chat send hi",
+            "A=1 x-teams chat send hi",
+            "timeout 30 x-teams chat send hi",
+            "echo \"$(x-teams chat send hi)\"",
+            "echo \"\\\"\" ; x-teams chat send hi",
+            "python -m x_teams chat send hi",
+            "py ohta_teams.py orders assign 1",
+        ]);
+    }
+
+    #[test]
+    fn the_script_flag_asks_unless_a_trial() {
+        asks(&[
+            "python gui.py --gui-chuoi-don",
+            "node gui.js --gui-chuoi-don=1",
+            r#"& "C:\Program Files\Python\python.exe" gui.py --gui-chuoi-don"#,
+            "cmd /c \"python gui.py --gui-chuoi-don\"",
+            "python gui.py --gui-chuoi-don --thu && python gui.py --gui-chuoi-don",
+        ]);
+        passes(&[
+            "python gui.py --gui-chuoi-don --thu",
+            "node gui.js --dry-run --gui-chuoi-don",
+            "rg -- --gui-chuoi-don src",
+            "python gui.py",
+        ]);
+    }
 }

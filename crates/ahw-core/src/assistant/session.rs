@@ -239,7 +239,11 @@ impl SessionLog {
             "svg" => "image/svg+xml",
             _ => IMAGE_TYPES.iter().find(|(_, e)| *e == ext)?.0,
         };
-        let bytes = fs::read(self.files_dir().join(name)).ok()?;
+        let mut bytes = fs::read(self.files_dir().join(name)).ok()?;
+        // A drawing kept by an earlier build may have no size of its own.
+        if ext == "svg" {
+            bytes = super::picture::sized(&String::from_utf8_lossy(&bytes)).into_bytes();
+        }
         Some(format!("data:{media};base64,{}", base64(&bytes)))
     }
 

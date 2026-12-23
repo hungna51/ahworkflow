@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::io::Read;
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -25,7 +26,14 @@ pub fn resolve(questions: &mut [Question], roots: &[PathBuf], log: &SessionLog) 
     for (n, picture) in ask::pictures_mut(questions) {
         let given = std::mem::take(picture);
         picture.alt = given.alt.clone();
-        match load(&given, roots)
+        let marked = given.marks().and_then(|all| {
+            if given.svg.is_some() && !all.is_empty() {
+                return Err("`mark` chỉ dùng với `path`".into());
+            }
+            Ok(all)
+        });
+        match marked
+            .and_then(|_| load(&given, roots))
             .and_then(|(bytes, ext, source)| Ok((keep(log, &bytes, ext)?, source)))
         {
             Ok((file, source)) => {
@@ -37,6 +45,7 @@ pub fn resolve(questions: &mut [Question], roots: &[PathBuf], log: &SessionLog) 
                 let source: Vec<&str> = std::iter::once(source.as_str()).chain(note).collect();
                 picture.file = Some(file);
                 picture.source = Some(source.join(" · "));
+                picture.mark = given.mark;
             }
             Err(why) => {
                 failed.push(format!(
@@ -79,7 +88,14 @@ fn load(picture: &Picture, roots: &[PathBuf]) -> Result<(Vec<u8>, &'static str, 
     }
     let bytes = read(&path, PICTURE_BYTES)?;
     let ext = kind_of(&bytes).ok_or("nội dung tệp không phải ảnh")?;
-    Ok((bytes, ext, name))
+    let Some(part) = picture.crop else {
+        return Ok((bytes, ext, name));
+    };
+    let png = bitmap::crop(&bytes, part)?;
+    if png.len() as u64 > PICTURE_BYTES {
+        return Err("hình cắt ra quá lớn".into());
+    }
+    Ok((png, "png", name))
 }
 
 /// The real path of `given`, when it lies in one of `roots` once links and `..` are resolved.
@@ -223,7 +239,92 @@ fn drawn(svg: &str) -> Result<Vec<u8>, String> {
             r#" xmlns="http://www.w3.org/2000/svg""#,
         );
     }
-    Ok(out.into_bytes())
+    Ok(sized(&out).into_bytes())
+}
+
+/// The smallest longer side given to an SVG sized from its `viewBox`.
+const SVG_SIDE: f64 = 600.0;
+
+/// An SVG with a size of its own: without one (or with a percentage) an `<img>` that may
+/// shrink to its content draws it 0 wide. The size is that of the `viewBox`, scaled up when
+/// it is tiny.
+pub(super) fn sized(svg: &str) -> String {
+    let low = svg.to_ascii_lowercase();
+    let Some(start) = low.find("<svg").map(|at| at + "<svg".len()) else {
+        return svg.to_owned();
+    };
+    let attrs = attributes(svg, start);
+    let find = |name: &str| attrs.iter().find(|a| a.0.eq_ignore_ascii_case(name));
+    let fixed = |name: &str| {
+        find(name).is_some_and(|(_, v, _)| {
+            let v = v.trim();
+            !v.is_empty() && !v.ends_with('%') && v != "auto"
+        })
+    };
+    if fixed("width") && fixed("height") {
+        return svg.to_owned();
+    }
+    let Some((_, view, _)) = find("viewbox") else {
+        return svg.to_owned();
+    };
+    let view: Vec<f64> = view
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    let [_, _, w, h] = view[..] else {
+        return svg.to_owned();
+    };
+    if !(w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite()) {
+        return svg.to_owned();
+    }
+    let k = (SVG_SIDE / w.max(h)).max(1.0);
+    let mut out = svg.to_owned();
+    for (name, _, span) in attrs.iter().rev() {
+        if name.eq_ignore_ascii_case("width") || name.eq_ignore_ascii_case("height") {
+            out.replace_range(span.clone(), "");
+        }
+    }
+    out.insert_str(start, &format!(r#" width="{}" height="{}""#, w * k, h * k));
+    out
+}
+
+/// The attributes of the tag whose name ends at `from`: name, value and where they stand.
+fn attributes(tag: &str, from: usize) -> Vec<(&str, &str, Range<usize>)> {
+    let bytes = tag.as_bytes();
+    let skip = |mut i: usize, f: &dyn Fn(u8) -> bool| {
+        while i < bytes.len() && f(bytes[i]) {
+            i += 1;
+        }
+        i
+    };
+    let space = |b: u8| b.is_ascii_whitespace();
+    let mut out = Vec::new();
+    let mut i = from;
+    loop {
+        let name = skip(i, &|b| space(b) || b == b'/');
+        let end = skip(name, &|b| !space(b) && !matches!(b, b'=' | b'>' | b'/'));
+        if end == name {
+            return out;
+        }
+        let eq = skip(end, &space);
+        if bytes.get(eq) != Some(&b'=') {
+            i = end;
+            continue;
+        }
+        let value = skip(eq + 1, &space);
+        let (first, last, next) = match bytes.get(value) {
+            Some(&q @ (b'"' | b'\'')) => {
+                let last = skip(value + 1, &|b| b != q);
+                (value + 1, last, (last + 1).min(bytes.len()))
+            }
+            _ => {
+                let last = skip(value, &|b| !space(b) && b != b'>');
+                (value, last, last)
+            }
+        };
+        out.push((&tag[name..end], &tag[first..last], name..next));
+        i = next;
+    }
 }
 
 /// Writes the picture under the chat's `files/` and returns its name.
@@ -239,6 +340,99 @@ fn keep(log: &SessionLog, bytes: &[u8], ext: &str) -> Result<String, String> {
     let name = format!("{ms:013}-ask-{n}.{ext}");
     fs::write(dir.join(&name), bytes).map_err(failed)?;
     Ok(name)
+}
+
+#[cfg(windows)]
+mod bitmap {
+    use windows::Graphics::Imaging::{
+        BitmapAlphaMode, BitmapBounds, BitmapDecoder, BitmapEncoder, BitmapPixelFormat,
+        BitmapTransform, ColorManagementMode, ExifOrientationMode,
+    };
+    use windows::Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream};
+
+    /// The longest side of the part, in pixels; a larger one is scaled down.
+    const SIDE: f64 = 1600.0;
+    /// A picture with more pixels than this is not opened.
+    const PIXELS: u64 = 50_000_000;
+
+    /// The part `[x, y, width, height]` (fractions) of an image file, as PNG.
+    pub fn crop(bytes: &[u8], [x, y, w, h]: [f64; 4]) -> Result<Vec<u8>, String> {
+        let cut = || -> windows::core::Result<Option<Vec<u8>>> {
+            let source = InMemoryRandomAccessStream::new()?;
+            let writer = DataWriter::CreateDataWriter(&source)?;
+            writer.WriteBytes(bytes)?;
+            writer.StoreAsync()?.join()?;
+            writer.DetachStream()?;
+            source.Seek(0)?;
+            let decoder = BitmapDecoder::CreateAsync(&source)?.join()?;
+            let (full_w, full_h) = (
+                decoder.OrientedPixelWidth()?,
+                decoder.OrientedPixelHeight()?,
+            );
+            if u64::from(full_w) * u64::from(full_h) > PIXELS {
+                return Ok(None);
+            }
+            let (full_w, full_h) = (f64::from(full_w), f64::from(full_h));
+            let scale = (SIDE / (w * full_w).max(h * full_h)).min(1.0);
+            let whole = |v: f64| (v * scale).round().max(1.0) as u32;
+            let (all_w, all_h) = (whole(full_w), whole(full_h));
+            let left = ((x * f64::from(all_w)) as u32).min(all_w - 1);
+            let top = ((y * f64::from(all_h)) as u32).min(all_h - 1);
+            let bounds = BitmapBounds {
+                X: left,
+                Y: top,
+                Width: ((w * f64::from(all_w)).round() as u32).clamp(1, all_w - left),
+                Height: ((h * f64::from(all_h)).round() as u32).clamp(1, all_h - top),
+            };
+            // The size is said in the file's own directions, before it is turned upright.
+            let turned = decoder.PixelWidth()? != decoder.OrientedPixelWidth()?;
+            let transform = BitmapTransform::new()?;
+            transform.SetScaledWidth(if turned { all_h } else { all_w })?;
+            transform.SetScaledHeight(if turned { all_w } else { all_h })?;
+            transform.SetBounds(bounds)?;
+            let pixels = decoder
+                .GetPixelDataTransformedAsync(
+                    BitmapPixelFormat::Bgra8,
+                    BitmapAlphaMode::Straight,
+                    &transform,
+                    ExifOrientationMode::RespectExifOrientation,
+                    ColorManagementMode::DoNotColorManage,
+                )?
+                .join()?
+                .DetachPixelData()?;
+            let picture = InMemoryRandomAccessStream::new()?;
+            let encoder =
+                BitmapEncoder::CreateAsync(BitmapEncoder::PngEncoderId()?, &picture)?.join()?;
+            encoder.SetPixelData(
+                BitmapPixelFormat::Bgra8,
+                BitmapAlphaMode::Straight,
+                bounds.Width,
+                bounds.Height,
+                96.0,
+                96.0,
+                &pixels,
+            )?;
+            encoder.FlushAsync()?.join()?;
+            let length = u32::try_from(picture.Size()?).unwrap_or(u32::MAX);
+            let reader = DataReader::CreateDataReader(&picture.GetInputStreamAt(0)?)?;
+            reader.LoadAsync(length)?.join()?;
+            let mut out = vec![0; length as usize];
+            reader.ReadBytes(&mut out)?;
+            Ok(Some(out))
+        };
+        match cut() {
+            Ok(Some(png)) => Ok(png),
+            Ok(None) => Err("ảnh có quá nhiều điểm ảnh để cắt".into()),
+            Err(e) => Err(format!("không cắt được ảnh: {}", e.message())),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod bitmap {
+    pub fn crop(_: &[u8], _: [f64; 4]) -> Result<Vec<u8>, String> {
+        Err("chỉ Windows mới cắt được ảnh".into())
+    }
 }
 
 #[cfg(windows)]
@@ -300,5 +494,41 @@ mod pdf {
 mod pdf {
     pub fn render(_: &[u8], _: u32, _: Option<[f64; 4]>) -> Result<Vec<u8>, String> {
         Err("chỉ Windows mới mở được trang pdf".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sized;
+
+    #[test]
+    fn an_svg_without_a_size_gets_the_one_of_its_view_box() {
+        assert_eq!(
+            sized("<svg xmlns='x' viewBox='0 0 1200 800'><rect width='5'/></svg>"),
+            r#"<svg width="1200" height="800" xmlns='x' viewBox='0 0 1200 800'><rect width='5'/></svg>"#
+        );
+        let percent = sized(r#"<svg width="100%" height = '100%' viewBox="0,0,12,6"/>"#);
+        assert!(
+            percent.starts_with(r#"<svg width="600" height="300" "#),
+            "{percent}"
+        );
+        assert!(!percent.contains('%'), "{percent}");
+        let one = sized(r#"<svg width="40" viewBox="0 0 800 400"/>"#);
+        assert_eq!(
+            one,
+            r#"<svg width="800" height="400"  viewBox="0 0 800 400"/>"#
+        );
+    }
+
+    #[test]
+    fn a_sized_svg_or_one_without_a_view_box_stays() {
+        for svg in [
+            r#"<svg width="10" height="10" viewBox="0 0 1 1"/>"#,
+            r#"<svg xmlns="x"/>"#,
+            r#"<svg viewBox="0 0 0 5"/>"#,
+            r#"<svg data-a="> width=" viewBox="bad"/>"#,
+        ] {
+            assert_eq!(sized(svg), svg);
+        }
     }
 }
