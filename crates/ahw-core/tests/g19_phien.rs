@@ -1,0 +1,547 @@
+//! G19 batch 3, part 1: the sender over the Teams plugin, the tools of an order session and
+//! where an order keeps its files and chat (G19-85 to G19-99). The plugin and Claude Code
+//! are fakes; nothing leaves the machine.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use ahw_core::assistant::session::Sessions;
+use ahw_core::claude::OrderSession;
+use ahw_core::donai::board::Board;
+use ahw_core::donai::order::{OrderRef, chat_of, ensure_chat};
+use ahw_core::donai::outbox::{Draft, Outbox, SendError, Sender, Status};
+use ahw_core::donai::settings::Settings;
+use ahw_core::donai::teams::{PluginRun, Ran, RunError, Teams};
+use ahw_core::donai::tools::{Desk, order_session, outbox_dir};
+use ahw_core::donai::{Permit, SendKind};
+use serde_json::{Value, json};
+
+/// What the fake plugin answers to one command.
+#[derive(Clone)]
+enum Reply {
+    Ok(Value),
+    /// A tool error: `{"error": …}` with exit code 1.
+    Error(&'static str),
+    Timeout,
+    Garbage,
+}
+
+#[derive(Default)]
+struct Fake {
+    /// (command, stdin) of every run.
+    calls: Mutex<Vec<(String, Value)>>,
+    /// Replies that replace the usual one, by command.
+    set: Mutex<BTreeMap<&'static str, Reply>>,
+    level: Mutex<String>,
+}
+
+impl Fake {
+    fn new(level: &str) -> Arc<Self> {
+        let f = Self::default();
+        *f.level.lock().unwrap() = level.into();
+        Arc::new(f)
+    }
+
+    fn set(&self, command: &'static str, reply: Reply) {
+        self.set.lock().unwrap().insert(command, reply);
+    }
+
+    fn ran(&self, command: &str) -> Vec<Value> {
+        (self.calls.lock().unwrap().iter())
+            .filter(|(c, _)| c == command)
+            .map(|(_, v)| v.clone())
+            .collect()
+    }
+}
+
+impl PluginRun for Fake {
+    fn run(&self, args: &[&str], stdin: &Value, _: Duration) -> Result<Ran, RunError> {
+        let command = args.last().copied().unwrap_or_default().to_owned();
+        let command = if args.first() == Some(&"tab") {
+            "account".to_owned()
+        } else {
+            command
+        };
+        self.calls
+            .lock()
+            .unwrap()
+            .push((command.clone(), stdin.clone()));
+        let set = self.set.lock().unwrap().get(command.as_str()).cloned();
+        let usual = match command.as_str() {
+            "account" => json!({"tai_khoan": "AI", "mot_lan": true}),
+            "doc-don" => json!({"result": {"id": "7", "ma": "AB-7",
+                "do_kho": *self.level.lock().unwrap(), "nguoi_check": "Người Kiểm"}}),
+            "doc-chuoi" => json!({"result": {"tin": []}}),
+            "gui-tin" => json!({"result": {"chuoi": "c1", "tao_chuoi_moi": false}}),
+            _ => json!({"result": {}}),
+        };
+        let (code, stdout) = match set.unwrap_or(Reply::Ok(usual)) {
+            Reply::Ok(v) => (0, v.to_string()),
+            Reply::Error(e) => (1, json!({"error": e}).to_string()),
+            Reply::Timeout => return Err(RunError::Timeout),
+            Reply::Garbage => (0, "not json".into()),
+        };
+        Ok(Ran {
+            code: Some(code),
+            stdout,
+            stderr: String::new(),
+        })
+    }
+}
+
+fn order() -> OrderRef {
+    OrderRef {
+        plugin: "teams".into(),
+        source: "Đơn hàng".into(),
+        id: "7".into(),
+    }
+}
+
+fn teams(fake: &Arc<Fake>) -> Teams {
+    Teams::new(Arc::clone(fake) as Arc<dyn PluginRun>, order())
+}
+
+fn draft(kind: SendKind, text: &str, files: Vec<PathBuf>) -> Draft {
+    Draft {
+        order: order().key(),
+        kind,
+        text: text.into(),
+        tags: vec!["Người Kiểm".into()],
+        files,
+        columns: BTreeMap::from([("trang_thai".to_owned(), "Đang check".to_owned())]),
+    }
+}
+
+/// Sends `d` as the outbox would: only the outbox can make a permit, so the draft goes
+/// through one with the PO's press.
+fn press(fake: &Arc<Fake>, d: &Draft) -> (tempfile::TempDir, ahw_core::donai::outbox::Outcome) {
+    let dir = tempfile::tempdir().unwrap();
+    let out = Outbox::open(dir.path()).unwrap();
+    let t = teams(fake);
+    let rules = Default::default();
+    let got = out.submit(d, &t, false, &rules, now_ms()).unwrap();
+    let ahw_core::donai::outbox::Outcome::Waiting(id) = got else {
+        panic!("{got:?}");
+    };
+    let outcome = out.approve(&id, &t, now_ms()).unwrap();
+    (dir, outcome)
+}
+
+fn now_ms() -> u64 {
+    u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap()
+}
+
+// The permit of the sender is only made by the outbox, so this never runs; it pins the trait.
+#[allow(dead_code)]
+fn is_a_sender(t: &Teams, p: &Permit, d: &Draft) -> Result<(), SendError> {
+    Sender::send(t, p, d)
+}
+
+#[test]
+fn g19_85_an_order_has_its_own_folder_and_a_chat_outside_the_assistant_history() {
+    let data = Path::new("C:/data");
+    let o = order();
+    assert_eq!(OrderRef::from_key(&o.key()), Some(o.clone()));
+    assert_eq!(o.folder(data), data.join("don/teams/Đơn hàng/7"));
+    assert_eq!(
+        o.chat_root(data),
+        data.join("donai/chats/teams/Đơn hàng/7")
+    );
+    let odd = OrderRef {
+        plugin: "..".into(),
+        source: "a/b\\c:d".into(),
+        id: "con.".into(),
+    };
+    let folder = odd.folder(data);
+    let rest = folder.strip_prefix(data.join("don")).unwrap();
+    assert_eq!(rest.components().count(), 3, "{rest:?}");
+    for c in rest.components() {
+        let c = c.as_os_str().to_string_lossy();
+        assert!(
+            !c.contains([':', '\\', '/']) && c != ".." && !c.ends_with('.'),
+            "{c}"
+        );
+    }
+    let other = OrderRef {
+        source: "a_b_c_d".into(),
+        ..odd.clone()
+    };
+    assert_ne!(folder, other.folder(data), "two sources, one folder");
+
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(chat_of(dir.path(), &o), None);
+    let id = ensure_chat(dir.path(), &o).unwrap();
+    assert_eq!(ensure_chat(dir.path(), &o).unwrap(), id);
+    assert_eq!(chat_of(dir.path(), &o), Some(id));
+    assert!(Sessions::new(dir.path()).list().unwrap().is_empty());
+}
+
+#[test]
+fn g19_86_the_switch_is_off_until_saved_on_and_off_when_the_file_is_damaged() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Settings::load(dir.path());
+    assert!(!s.auto);
+    s.auto = true;
+    s.save(dir.path()).unwrap();
+    assert!(Settings::load(dir.path()).auto);
+    std::fs::write(dir.path().join("donai/settings.json"), "{ half").unwrap();
+    assert!(!Settings::load(dir.path()).auto);
+}
+
+#[test]
+fn g19_87_the_difficulty_is_read_from_the_order_and_a_failed_read_is_an_error() {
+    let fake = Fake::new("2");
+    let t = teams(&fake);
+    assert_eq!(t.difficulty(&order().key()).as_deref(), Ok("2"));
+    let asked = &fake.ran("doc-don")[0];
+    assert_eq!(
+        (asked["don"].as_str(), asked["nguon"].as_str()),
+        (Some("7"), Some("Đơn hàng"))
+    );
+    assert!(t.difficulty("another order").is_err());
+    for bad in [Reply::Error("Graph 500: x"), Reply::Timeout, Reply::Garbage] {
+        fake.set("doc-don", bad);
+        assert!(t.difficulty(&order().key()).is_err());
+    }
+}
+
+#[test]
+fn g19_88_the_app_names_the_ai_account_and_refuses_without_one() {
+    let fake = Fake::new("5");
+    let (_d, got) = press(&fake, &draft(SendKind::Check, "Nhờ check", vec![]));
+    assert_eq!(got, ahw_core::donai::outbox::Outcome::Sent);
+    let sent = &fake.ran("gui-tin")[0];
+    assert_eq!(sent["tai_khoan"], "AI");
+    assert_eq!(sent["mot_lan"], true);
+    assert_eq!(sent["don"], "7");
+    assert_eq!(sent["noi_dung"], "Nhờ check");
+    assert_eq!(sent["tag"], json!(["Người Kiểm"]));
+
+    for account in [
+        Reply::Ok(json!({"tai_khoan": null, "mot_lan": true})),
+        // An older plugin may post twice.
+        Reply::Ok(json!({"tai_khoan": "AI"})),
+        Reply::Error("usage"),
+    ] {
+        let fake = Fake::new("5");
+        fake.set("account", account);
+        let (_d, got) = press(&fake, &draft(SendKind::Check, "Nhờ check", vec![]));
+        assert!(
+            matches!(got, ahw_core::donai::outbox::Outcome::Failed(_)),
+            "{got:?}"
+        );
+        assert!(fake.ran("gui-tin").is_empty());
+        assert!(fake.ran("sua-don").is_empty());
+    }
+}
+
+#[test]
+fn g19_89_only_a_clear_refusal_is_a_refusal() {
+    use ahw_core::donai::outbox::Outcome;
+    let refused = [
+        "Graph 400: bad",
+        "Graph 403: no",
+        "Tài khoản `AI` cần đăng nhập lại",
+        "Không có `X` trong kênh. Thành viên: A",
+        "Thiếu tham số `noi_dung`",
+    ];
+    for e in refused {
+        let fake = Fake::new("5");
+        fake.set("gui-tin", Reply::Error(e));
+        let (_d, got) = press(&fake, &draft(SendKind::Check, "a", vec![]));
+        assert!(matches!(got, Outcome::Failed(_)), "{e}: {got:?}");
+    }
+    let unsure = [
+        Reply::Error("Graph 500: x"),
+        Reply::Error("Graph 502: x"),
+        Reply::Error("Graph 408: x"),
+        Reply::Error("Lỗi kết nối Graph: reset"),
+        Reply::Error("Microsoft đang giới hạn tần suất, thử lại sau 30 giây"),
+        Reply::Error("Teams không trả id tin vừa tạo."),
+        Reply::Timeout,
+        Reply::Garbage,
+        Reply::Ok(json!({})),
+    ];
+    for reply in unsure {
+        let fake = Fake::new("5");
+        fake.set("gui-tin", reply);
+        let (_d, got) = press(&fake, &draft(SendKind::Check, "a", vec![]));
+        assert!(matches!(got, Outcome::Unknown(_)), "{got:?}");
+        assert_eq!(fake.ran("gui-tin").len(), 1, "sent again on its own");
+        assert!(fake.ran("sua-don").is_empty(), "columns of an unsure send");
+    }
+}
+
+#[test]
+fn g19_90_columns_and_attachments_follow_the_message_and_never_send_it_again() {
+    use ahw_core::donai::outbox::Outcome;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.zip");
+    std::fs::write(&file, "zip").unwrap();
+    let fake = Fake::new("5");
+    fake.set("sua-don", Reply::Error("Graph 403: no"));
+    fake.set("dinh-tep", Reply::Error("Graph 500: x"));
+    let t = teams(&fake);
+    let out = Outbox::open(&dir.path().join("out")).unwrap();
+    let d = draft(SendKind::Submit, "Đã xong", vec![file]);
+    let Ok(Outcome::Waiting(id)) = out.submit(&d, &t, false, &Default::default(), 1) else {
+        panic!("card");
+    };
+    assert_eq!(out.approve(&id, &t, 2), Ok(Outcome::Sent));
+    let commands: Vec<String> = (fake.calls.lock().unwrap().iter())
+        .map(|c| c.0.clone())
+        .filter(|c| matches!(c.as_str(), "gui-tin" | "sua-don" | "dinh-tep"))
+        .collect();
+    assert_eq!(commands, ["gui-tin", "dinh-tep", "sua-don"]);
+    assert_eq!(
+        fake.ran("sua-don")[0]["sua"],
+        json!({"trang_thai": "Đang check"})
+    );
+    assert_eq!(fake.ran("sua-don")[0]["tai_khoan"], "AI");
+    assert!(fake.ran("gui-tin")[0]["tep"][0].as_str().unwrap().ends_with("a.zip"));
+    assert_eq!(t.take_warnings().len(), 2);
+    assert!(t.take_warnings().is_empty());
+
+    // A check attaches nothing to the order.
+    let fake = Fake::new("5");
+    let (_d, _) = press(&fake, &draft(SendKind::Check, "b", vec![]));
+    assert!(fake.ran("dinh-tep").is_empty());
+}
+
+#[test]
+fn g19_91_was_sent_reads_the_whole_thread_or_says_it_could_not() {
+    let fake = Fake::new("1");
+    let t = teams(&fake);
+    let d = draft(SendKind::Check, "Nhờ check đơn\ntấm 2", vec![]);
+    let at = |mins: i64| {
+        (chrono::Local::now() + chrono::Duration::minutes(mins))
+            .format("%Y-%m-%dT%H:%M:%S")
+            .to_string()
+    };
+    let tin = |luc: String, text: &str| {
+        Reply::Ok(json!({"result": {"tin": [{"luc": luc, "noi_dung": text}]}}))
+    };
+    assert_eq!(t.was_sent(&d, now_ms()), Ok(false));
+    fake.set("doc-chuoi", tin(at(0), "Người Kiểm Nhờ check đơn tấm 2"));
+    assert_eq!(t.was_sent(&d, now_ms()), Ok(true));
+    // The server's clock a few minutes behind.
+    fake.set("doc-chuoi", tin(at(-5), "Nhờ check đơn tấm 2"));
+    assert_eq!(t.was_sent(&d, now_ms()), Ok(true));
+    fake.set("doc-chuoi", tin(at(-60), "Nhờ check đơn tấm 2"));
+    assert_eq!(t.was_sent(&d, now_ms()), Ok(false));
+    fake.set("doc-chuoi", tin(at(0), "Tin khác"));
+    assert_eq!(t.was_sent(&d, now_ms()), Ok(false));
+
+    let full: Vec<Value> = (0..1000).map(|_| json!({"noi_dung": "x"})).collect();
+    for unread in [
+        Reply::Error("Graph 500: x"),
+        Reply::Timeout,
+        Reply::Garbage,
+        Reply::Ok(json!({"result": {"tin": [], "canh_bao": "Graph 404"}})),
+        Reply::Ok(json!({"result": {}})),
+        Reply::Ok(json!({"result": {"tin": full}})),
+    ] {
+        fake.set("doc-chuoi", unread);
+        assert!(t.was_sent(&d, now_ms()).is_err());
+    }
+}
+
+struct Rig {
+    dir: tempfile::TempDir,
+    fake: Arc<Fake>,
+    board: Arc<Board>,
+}
+
+impl Rig {
+    fn new(level: &str, auto: bool) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Settings::default();
+        s.auto = auto;
+        s.save(dir.path()).unwrap();
+        std::fs::create_dir_all(order().folder(dir.path())).unwrap();
+        std::fs::create_dir_all(outbox_dir(dir.path())).unwrap();
+        let board = Arc::new(Board::open(&outbox_dir(dir.path()).join("board.json")).unwrap());
+        Self {
+            dir,
+            fake: Fake::new(level),
+            board,
+        }
+    }
+
+    /// The tools of one turn.
+    fn turn(&self) -> OrderSession {
+        order_session(Arc::new(Desk::new(
+            order(),
+            self.dir.path(),
+            Arc::new(teams(&self.fake)),
+            Arc::clone(&self.board),
+        )))
+    }
+
+    fn records(&self) -> Vec<ahw_core::donai::outbox::Record> {
+        Outbox::open(&outbox_dir(self.dir.path())).unwrap().records()
+    }
+
+    fn waiting(&self) -> usize {
+        (self.records().iter())
+            .filter(|r| r.status == Status::Waiting)
+            .count()
+    }
+}
+
+fn call(s: &OrderSession, name: &str, args: Value) -> Result<String, String> {
+    (s.call)(name, &args).map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
+}
+
+#[test]
+fn g19_92_the_app_sets_the_order_and_the_columns_and_the_switch_holds_every_send() {
+    let rig = Rig::new("1", false);
+    let s = rig.turn();
+    let names: Vec<&str> = s.tools.iter().map(|t| t.spec.name.as_str()).collect();
+    assert_eq!(names, ["doc_don", "doc_chuoi", "gui_check", "nop_bai"]);
+    let got = call(
+        &s,
+        "gui_check",
+        json!({"noi_dung": "Nhờ check", "order": "x", "don": "99", "tai_khoan": "Main",
+               "tag": ["Ai đó"], "columns": {"trang_thai": "Đã hoàn thành"}}),
+    )
+    .unwrap();
+    assert!(got.contains("chờ PO duyệt"), "{got}");
+    assert!(rig.fake.ran("gui-tin").is_empty());
+    let r = &rig.records()[0];
+    assert_eq!(r.order, order().key());
+    assert_eq!(r.tags, ["Người Kiểm"]);
+    assert_eq!(
+        r.columns,
+        BTreeMap::from([("trang_thai".to_owned(), "Đang check".to_owned())])
+    );
+    call(&s, "nop_bai", json!({"noi_dung": "Đã xong"})).unwrap();
+    assert_eq!(rig.records()[1].columns["trang_thai"], "Đã hoàn thành");
+    assert!(rig.fake.ran("gui-tin").is_empty());
+    for env in ["AHW_TEAMS_DATA", "AHW_TEAMS_TOKEN_STORE"] {
+        let (_, v) = s.env.iter().find(|(k, _)| k == env).expect(env);
+        assert!(Path::new(v).starts_with(rig.dir.path()));
+        assert!(std::fs::read_dir(v).map_or(true, |mut d| d.next().is_none()));
+    }
+}
+
+#[test]
+fn g19_93_only_files_of_the_order_folder_are_sent() {
+    let rig = Rig::new("1", true);
+    let folder = order().folder(rig.dir.path());
+    std::fs::write(folder.join("ban-ve.dxf"), "d").unwrap();
+    std::fs::write(rig.dir.path().join("secret.txt"), "s").unwrap();
+    let s = rig.turn();
+    let outside = rig.dir.path().join("secret.txt");
+    for bad in [
+        outside.to_string_lossy().into_owned(),
+        "../../../../secret.txt".to_owned(),
+        "khong-co.dxf".to_owned(),
+    ] {
+        let got = call(&s, "gui_check", json!({"noi_dung": "a", "tep": [bad]}));
+        assert!(got.is_err(), "{got:?}");
+    }
+    assert!(rig.records().is_empty());
+    call(&s, "gui_check", json!({"noi_dung": "a", "tep": ["ban-ve.dxf"]})).unwrap();
+    assert_eq!(rig.fake.ran("gui-tin").len(), 1);
+}
+
+#[test]
+fn g19_94_a_second_send_of_the_same_kind_in_one_turn_waits() {
+    let rig = Rig::new("2", true);
+    let s = rig.turn();
+    let got = call(&s, "gui_check", json!({"noi_dung": "Nhờ check"})).unwrap();
+    assert!(got.contains("Đã gửi"), "{got}");
+    let got = call(&s, "gui_check", json!({"noi_dung": "Nhờ check nhé"})).unwrap();
+    assert!(got.contains("chờ PO duyệt"), "{got}");
+    assert_eq!(rig.fake.ran("gui-tin").len(), 1);
+    // Level 2: handing in always waits.
+    let got = call(&s, "nop_bai", json!({"noi_dung": "Đã xong"})).unwrap();
+    assert!(got.contains("chờ PO duyệt"), "{got}");
+}
+
+#[test]
+fn g19_95_a_new_waiting_card_replaces_the_old_one_of_its_kind() {
+    let rig = Rig::new("5", true);
+    let s = rig.turn();
+    call(&s, "gui_check", json!({"noi_dung": "bản 1"})).unwrap();
+    call(&s, "nop_bai", json!({"noi_dung": "xong"})).unwrap();
+    call(&s, "gui_check", json!({"noi_dung": "bản 2"})).unwrap();
+    let waiting: Vec<String> = (rig.records().into_iter())
+        .filter(|r| r.status == Status::Waiting)
+        .map(|r| r.draft.text)
+        .collect();
+    assert_eq!(waiting, ["xong", "bản 2"]);
+}
+
+#[test]
+fn g19_96_after_three_rounds_of_fixing_nothing_more_is_sent() {
+    let rig = Rig::new("1", true);
+    for n in 0..4 {
+        let got = call(&rig.turn(), "gui_check", json!({"noi_dung": format!("bản {n}")}));
+        assert!(got.is_ok(), "round {n}: {got:?}");
+    }
+    let got = call(&rig.turn(), "gui_check", json!({"noi_dung": "bản 5"}));
+    assert!(got.is_err(), "{got:?}");
+    assert_eq!(rig.fake.ran("gui-tin").len(), 4);
+    rig.board.reset_rounds(&order().key()).unwrap();
+    call(&rig.turn(), "gui_check", json!({"noi_dung": "bản 5"})).unwrap();
+}
+
+#[test]
+fn g19_97_who_is_asked_follows_the_difficulty() {
+    let files = tempfile::tempdir().unwrap();
+    let ask = json!({"files_dir": files.path(), "questions": [{
+        "title": "Tấm 3", "question": "Cắt hay uốn?",
+        "options": [{"label": "Cắt"}, {"label": "Uốn", "description": "Theo nét mờ"}]}]});
+    let easy = Rig::new("1", true);
+    let got = call(&easy.turn(), "ask_user", ask.clone()).unwrap();
+    assert!(got.contains("tự quyết"), "{got}");
+    let mid = Rig::new("3", true);
+    assert_eq!((mid.turn().call)("ask_user", &ask), Ok(Value::Null));
+    assert!(mid.records().is_empty());
+
+    // Difficulty 4 and "ask the owner" set: the question waits for the PO with the switch off.
+    let hard = Rig::new("4", false);
+    let mut s = Settings::load(hard.dir.path());
+    s.rules.levels[3].question = ahw_core::donai::Ask::Owner;
+    s.owner = "Người Phụ Trách".into();
+    s.save(hard.dir.path()).unwrap();
+    let got = call(&hard.turn(), "ask_user", ask.clone()).unwrap();
+    assert!(got.contains("chờ PO duyệt"), "{got}");
+    let r = &hard.records()[0];
+    assert_eq!(r.kind, SendKind::Question);
+    assert_eq!(r.tags, ["Người Phụ Trách"]);
+    assert!(r.columns.is_empty());
+    for part in ["AB-7", "Cắt hay uốn?", "Cắt", "Uốn", "Theo nét mờ"] {
+        assert!(r.text.contains(part), "{}", r.text);
+    }
+    assert!(hard.fake.ran("gui-tin").is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn g19_98_the_circles_are_drawn_into_the_picture_that_is_sent() {
+    // A white 40x40 PNG, made by cropping nothing from a drawn one.
+    let white = ahw_core::assistant::picture::blank(40, 40).unwrap();
+    let marked = ahw_core::assistant::picture::burn(&white, &[[0.25, 0.25, 0.5, 0.5]]).unwrap();
+    assert!(marked.starts_with(&[0x89, b'P', b'N', b'G']));
+    assert_ne!(marked, ahw_core::assistant::picture::burn(&white, &[]).unwrap());
+
+    let rig = Rig::new("2", true);
+    let files = tempfile::tempdir().unwrap();
+    std::fs::write(files.path().join("h.png"), &white).unwrap();
+    let mut s = Settings::load(rig.dir.path());
+    s.rules.levels[1].question = ahw_core::donai::Ask::Owner;
+    s.save(rig.dir.path()).unwrap();
+    let ask = json!({"files_dir": files.path(), "questions": [{
+        "title": "Lỗ", "question": "Lỗ nào?",
+        "image": {"file": "h.png", "alt": "tấm", "mark": [[0.25, 0.25, 0.5, 0.5]]},
+        "options": [{"label": "A"}, {"label": "B"}]}]});
+    call(&rig.turn(), "ask_user", ask).unwrap();
+    let sent = rig.fake.ran("gui-tin");
+    let path = sent[0]["tep"][0].as_str().unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), marked);
+}
