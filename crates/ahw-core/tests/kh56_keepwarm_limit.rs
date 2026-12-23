@@ -25,13 +25,14 @@ fn starts(kr: &Kr) -> usize {
 }
 
 #[test]
-fn kh56_three_at_once_by_default_and_the_fourth_says_why() {
+fn kh56_five_by_default_and_the_one_over_the_limit_says_why() {
     assert_eq!(Settings::default().keepwarm_max, 5);
     let kr = four();
     for key in ["D-1", "D-2", "D-3", "D-4"] {
         kr.go(key);
     }
-    let kw = kr.kw().with_max(Settings::default().keepwarm_max as usize);
+    // The limit of this test is 3, one under the four chats.
+    let kw = kr.kw().with_max(3);
     kr.tick(&kw, 0, 0);
     assert_eq!(starts(&kr), 3);
     let full: Vec<_> = ["D-1", "D-2", "D-3", "D-4"]
