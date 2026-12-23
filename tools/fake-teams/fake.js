@@ -11,6 +11,14 @@
 //   $env:USERPROFILE = $t
 //   & "$env:CARGO_TARGET_DIR\debug\ahw-app.exe"
 // Then open the tab "Đơn thử", click the row AB-7, pick "AI" and press "Làm đơn".
+//
+// Taking orders from Teams: turn the switch on (Cài đặt › Trợ lý AI), then add what "arrives"
+// with the copy of this file in the test folder (read by the app within a minute):
+//   $f = "$t\AHWorkflow\plugins\fake-teams\fake.js"
+//   node $f tin po "/lamdon"        # a tag from the allowed account (also: "/dung", any words)
+//   node $f tin la "/lamdon"        # a tag from someone not on the list: a line at the bell
+//   node $f giao po                 # the assignee becomes the AI, set by po, la or khong (unknown)
+//   node $f xoa                     # forget what arrived
 const fs = require('fs');
 const path = require('path');
 
@@ -57,6 +65,39 @@ function tool(name, args) {
   }
 }
 
+// What "arrives" from Teams, added by hand with `tin` and `giao`.
+const feedFile = path.join(__dirname, 'intake.json');
+const feed = () => {
+  try { return JSON.parse(fs.readFileSync(feedFile, 'utf8')); } catch { return { tin: [], giao: [] }; }
+};
+const PEOPLE = { po: 'Bạn (giả)', la: 'Người Lạ (giả)', khong: '' };
+const where = { nguon: 'Đơn thử', don: ORDER.id, ma: ORDER.ma };
+
+function arrive(what, from, text) {
+  const f = feed();
+  const id = from === 'khong' ? '' : from;
+  const luc_ms = Date.now();
+  if (what === 'tin') {
+    f.tin.push({ id: 't' + luc_ms, ...where, nguoi_id: id, nguoi: PEOPLE[from] ?? from, noi_dung: text || '', luc_ms, tep: [] });
+  } else {
+    f.giao.push({ ...where, boi_id: id, boi: PEOPLE[from] ?? from, luc_ms });
+  }
+  fs.writeFileSync(feedFile, JSON.stringify(f, null, 2));
+}
+
+function intake(sub, args) {
+  const accounts = { ai: { id: 'ai', ten: 'AI (giả)' }, chu: { id: 'po', ten: 'Bạn (giả)' } };
+  if (sub === 'tai-khoan') return accounts;
+  if (sub === 'nguoi') {
+    const all = [{ id: 'po', ten: 'Bạn (giả)' }, { id: 'k', ten: CHECKER }, { id: 'la', ten: 'Người Lạ (giả)' }];
+    const want = String(args.ten || '').toLowerCase();
+    return { nguoi: want ? all.filter((p) => p.ten.toLowerCase().includes(want)) : [] };
+  }
+  const f = feed();
+  const since = (x) => x.luc_ms >= (args.tu_ms || 0);
+  return { ...accounts, tin: f.tin.filter(since), giao: f.giao.filter(since), moc: null, loi: [] };
+}
+
 function orderWindow(lenh) {
   const s = state();
   const field = (n, label, value) => ({ name: n, label, kind: 'text', editable: false, required: false, value });
@@ -90,8 +131,7 @@ const table = () => ({
 });
 
 let input = '';
-process.stdin.on('data', (d) => (input += d));
-process.stdin.on('end', () => {
+function run() {
   const [mode, a, b] = process.argv.slice(2);
   let args = {};
   try { args = JSON.parse(input || '{}'); } catch { /* the Orders tab may send nothing */ }
@@ -102,6 +142,7 @@ process.stdin.on('end', () => {
     process.exit(1);
   }
   if (a === 'don') return print(table());
+  if (a === 'nhan-viec') return print(intake(b, args));
   if (a === 'tai-khoan') return print({ tai_khoan: 'AI', mot_lan: true });
   if (a === 'cua-so-don') {
     const out = orderWindow(b);
@@ -109,4 +150,15 @@ process.stdin.on('end', () => {
   }
   process.stderr.write('Plugin giả không có lệnh này.');
   process.exit(1);
-});
+}
+
+const [first, second, third] = process.argv.slice(2);
+if (first === 'tin' || first === 'giao') {
+  arrive(first, second || 'po', third);
+  console.log('Đã thêm. App đọc trong vòng 1 phút.');
+} else if (first === 'xoa') {
+  fs.rmSync(feedFile, { force: true });
+} else {
+  process.stdin.on('data', (d) => (input += d));
+  process.stdin.on('end', run);
+}
