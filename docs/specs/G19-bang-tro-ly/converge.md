@@ -107,7 +107,7 @@ Người phụ trách chạy với Teams thật và Claude Code thật, trên m�
 | Việc | Chỗ code/test chứng minh | Còn thiếu gì |
 |---|---|---|
 | Cài đặt có **Thư mục phiên đơn được dùng**: chỉ đọc hoặc đọc và ghi, mặc định trống | `core/claude/guard/folders.rs`, `app/donai_settings.rs`; G19-152 đến 164, 166 | **Chưa chạy lại skill thật**. Hộp chọn thư mục chưa bấm thử. Chạy script nằm trong thư mục chỉ đọc vẫn hỏi |
-| Phiên đơn được dặn: đơn đã nhận, tệp đã tải, không `--nhan-don`, chép gói check vào thư mục đơn | G19-163 | Là lời dặn model |
+| Phiên đơn được dặn: đơn đã nhận, tệp đã tải, không `--nhan-don`, chép gói check vào thư mục đơn | G19-163, G19-167 | Script nhận đơn bằng cách khác, không qua tham số `--nhan-don`, thì luật không thấy |
 | Bấm Dừng khi thẻ xin phép đang mở không còn để lại "Đang chờ bạn" | G19-165 | Chỉ test |
 | Bấm Làm đơn có đổi Người triển khai không | spec điều 37 chỉ yêu cầu mở phiên | Không đổi, không thêm đường ghi nào |
 

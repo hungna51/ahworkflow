@@ -89,9 +89,10 @@ Phiên đơn chỉ có thư mục đơn, nên skill thật đọc thư mục c�
   - Mục lồng nhau thì mục sâu nhất quyết. Lệnh không chỉ đọc mà chỉ tới thư mục chứa một mục "chỉ đọc" thì hỏi.
   - Đường dẫn hai phía được phân giải (liên kết, `..`) rồi mới so.
   - Mọi luật chặn (gửi, Teams, mạng, `donai/`, tệp của cổng gửi, thư mục plugin, workflow) chạy trước và không đổi.
-- Không nhận mục quá rộng, và bỏ qua nếu nó nằm sẵn trong tệp: gốc ổ đĩa, thư mục người dùng và cha của nó, thư mục dữ liệu AHW (và cha, con), dữ liệu plugin Teams, `.claude` (trừ thư mục `skills` bên trong), nơi giữ khóa và mật khẩu.
+- Không nhận mục quá rộng, và bỏ qua nếu nó nằm sẵn trong tệp: thư mục trên mạng (cả ổ mạng đã gán chữ), gốc ổ đĩa, thư mục người dùng và cha của nó, thư mục dữ liệu AHW (và cha, con), dữ liệu plugin Teams, `.claude` (trừ thư mục `skills` bên trong), nơi giữ khóa và mật khẩu.
 - Thư mục được đưa cho Claude Code bằng `--add-dir` để nó không tự hỏi. `--add-dir` cũng cho sửa tệp theo chế độ quyền (Auto), nên "chỉ đọc" do hook giữ: hook trả `ask` thì Claude Code vẫn phải hỏi.
 - Lời dặn của phiên đơn: đơn đã nhận và tệp đã tải sẵn, không chạy `--nhan-don`, chép gói check vào thư mục đơn trước khi gọi `gui_check`; kể tên các thư mục được dùng.
+- Script chạy với `--nhan-don` (nhận đơn, ghi lên Teams/Lists) mà không có `--thu`/`--dry-run`: phiên đơn bị chặn, nơi khác thì hỏi, như `--gui-chuoi-don` (G19-167).
 - Bấm Dừng khi thẻ xin phép đang mở: bỏ dòng "Đang chờ bạn".
 
 Test: `crates/ahw-core/tests/g19_thu_muc.rs` (G19-152 đến G19-161, G19-166), `crates/ahw-app/src/order_ai/folder_tests.rs` (G19-162 đến G19-165).

@@ -20,7 +20,9 @@ pub struct Folder {
 /// Tools that only read what they name.
 const READERS: &[&str] = &["Read", "Glob", "Grep", "LS", "NotebookRead"];
 /// Folders of keys and sign-ins, wherever they are.
-const KEY_FOLDERS: &[&str] = &[".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker"];
+const KEY_FOLDERS: &[&str] = &[
+    ".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker", ".codex", ".gemini",
+];
 
 /// Where nothing of the list may reach.
 struct Places {
@@ -55,9 +57,27 @@ impl Places {
         closed.extend(under(&home, &[".config"]));
         closed.extend(under(
             &roaming,
-            &["Microsoft", "Mozilla", "gcloud", "GitHub CLI", "Claude"],
+            &[
+                "Microsoft",
+                "Mozilla",
+                "gcloud",
+                "GitHub CLI",
+                "Claude",
+                "Opera Software",
+            ],
         ));
-        closed.extend(under(&local, &["Microsoft", "Google", "BraveSoftware"]));
+        // `Packages` holds the sign-ins of Store apps, the new Teams among them.
+        closed.extend(under(
+            &local,
+            &[
+                "Microsoft",
+                "Google",
+                "BraveSoftware",
+                "CocCoc",
+                "Vivaldi",
+                "Packages",
+            ],
+        ));
         let mut whole: Vec<PathBuf> = closed.clone();
         whole.extend([home, roaming, local].into_iter().flatten());
         Self {
@@ -85,6 +105,10 @@ impl Places {
         if !path.is_absolute() || !path.is_dir() {
             return Err("không phải một thư mục có trên máy này");
         }
+        // A mapped drive or a link may lead to a share.
+        if (path.canonicalize()).is_ok_and(|p| network(&p.to_string_lossy())) {
+            return Err("thư mục trên mạng không dùng được");
+        }
         let real = real(&text, Path::new("")).ok_or("không mở được thư mục")?;
         // A drive is `c:` on Windows and nothing elsewhere.
         if real.len() <= usize::from(cfg!(windows)) {
@@ -106,7 +130,9 @@ pub fn folder_refusal(path: &Path, data_dir: &Path) -> Option<&'static str> {
 
 fn network(path: &str) -> bool {
     let path = path.strip_prefix(r"\\?\").unwrap_or(path);
-    path.starts_with(r"\\") || path.starts_with("//") || path.starts_with(r"UNC\")
+    path.starts_with(r"\\")
+        || path.starts_with("//")
+        || (path.get(..4)).is_some_and(|p| p.eq_ignore_ascii_case(r"UNC\"))
 }
 
 /// The parts of the file `path` names, links followed as far as it exists. `None`: not a path
@@ -303,8 +329,15 @@ impl Grants {
             };
         }
         shell(command, &|word| {
-            self.real_of(&native(word))
-                .is_some_and(|p| self.access(&p) == Some(true) && !self.holds_read_only(&p))
+            let word = native(word);
+            // A wildcard or a variable may stand for anything under the part before it.
+            let fixed = match word.find(['*', '?', '[', '$', '%']) {
+                Some(at) => &word[..word[..at].rfind(['/', '\\']).unwrap_or(0)],
+                None => &word,
+            };
+            !hidden_glob(&word)
+                && (self.real_of(&word)).is_some_and(|p| self.access(&p) == Some(true))
+                && (self.real_of(fixed)).is_some_and(|p| !self.holds_read_only(&p))
         })
     }
 }
@@ -402,6 +435,12 @@ const ACTING: &[&str] = &[
     "-fls",
 ];
 
+/// A wildcard that may match a hidden name: `.*` also matches `..`.
+fn hidden_glob(path: &str) -> bool {
+    path.split(['/', '\\'])
+        .any(|p| p.starts_with(['.', '[']) && p.contains(['*', '?', '[']) && p.len() > 1)
+}
+
 /// The arguments of a command that surely only reads: known programs joined by `|`, `;`,
 /// `&&` or lines, with no redirection, variable, sub-command or block. `None`: not sure.
 fn read_only(command: &str, bash: bool) -> Option<Vec<String>> {
@@ -480,11 +519,7 @@ fn read_only(command: &str, bash: bool) -> Option<Vec<String>> {
                 }
                 continue;
             }
-            // `.*` also matches `..`.
-            let hidden_glob = arg
-                .split(['/', '\\'])
-                .any(|p| p.starts_with(['.', '[']) && p.contains(['*', '?', '[']) && p.len() > 1);
-            if hidden_glob {
+            if hidden_glob(arg) {
                 return None;
             }
             args.push(arg.clone());

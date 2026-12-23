@@ -415,7 +415,8 @@ fn teams_tool_writes(words: &[String]) -> bool {
     !(local || TEAMS_READS.contains(&group) || TEAMS_READS.contains(&verb))
 }
 
-/// A Python or Node script told to send a chain of orders, not as a trial.
+/// A Python or Node script told to send a chain of orders or to take an order (which writes to
+/// Teams and Lists), not as a trial.
 fn teams_script_sends(words: &[String]) -> bool {
     let script = words.iter().any(|w| {
         let name = name_of(w);
@@ -427,7 +428,8 @@ fn teams_script_sends(words: &[String]) -> bool {
                 .any(|e| name.ends_with(e))
     });
     script
-        && flags(words).any(|f| f.split('=').next() == Some("--gui-chuoi-don"))
+        && flags(words)
+            .any(|f| matches!(f.split('=').next(), Some("--gui-chuoi-don" | "--nhan-don")))
         && !flags(words).any(|f| matches!(f, "--thu" | "--dry-run"))
 }
 
