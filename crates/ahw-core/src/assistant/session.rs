@@ -105,6 +105,12 @@ pub enum SessionEvent {
         path: String,
         lines: Vec<String>,
     },
+    /// The questions of the `ask_user` call `id` as their card showed them, with the pictures
+    /// kept in `files/`. For showing the chat again; never sent to the model.
+    AskPictures {
+        id: String,
+        questions: Value,
+    },
     /// The chat went over to another engine (`ahw` or `claude`).
     Engine {
         engine: String,
@@ -219,8 +225,22 @@ impl SessionLog {
             .collect()
     }
 
-    fn files_dir(&self) -> PathBuf {
+    pub(crate) fn files_dir(&self) -> PathBuf {
         self.dir.join("files")
+    }
+
+    /// The picture `name` of the chat's `files/` as a `data:` address for an `<img>`.
+    pub fn picture_url(&self, name: &str) -> Option<String> {
+        let (stem, ext) = name.split_once('.')?;
+        if stem.is_empty() || !stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return None;
+        }
+        let media = match ext {
+            "svg" => "image/svg+xml",
+            _ => IMAGE_TYPES.iter().find(|(_, e)| *e == ext)?.0,
+        };
+        let bytes = fs::read(self.files_dir().join(name)).ok()?;
+        Some(format!("data:{media};base64,{}", base64(&bytes)))
     }
 
     /// Writes the pictures under `files/` and returns their names for an `Images` line.

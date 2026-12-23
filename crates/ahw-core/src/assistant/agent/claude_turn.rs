@@ -192,14 +192,21 @@ impl Agent {
             "Trả lời bằng ngôn ngữ người dùng viết."
         };
         let data = self.data_dir.display();
-        Setup {
-            system: format!(
-                "Bạn đang chạy trong phần mềm AHWorkflow. Thư mục dữ liệu là {data}. \
-                 Chỉ sửa và chạy workflow bằng các công cụ mcp__ahw__, không sửa trực tiếp \
-                 tệp workflow.json. {language}"
-            ),
-            tools: self.tools.specs().into_iter().map(|t| t.spec).collect(),
+        let mut system = format!(
+            "Bạn đang chạy trong phần mềm AHWorkflow. Thư mục dữ liệu là {data}. \
+             Chỉ sửa và chạy workflow bằng các công cụ mcp__ahw__, không sửa trực tiếp \
+             tệp workflow.json. {language}"
+        );
+        let mut tools: Vec<_> = self.tools.specs().into_iter().map(|t| t.spec).collect();
+        if self.questions {
+            // Claude Code's own question tool has no room for a picture.
+            system.push_str(
+                " Khi câu hỏi cần hình (bản vẽ, tấm, hình dạng, giao diện), dùng công cụ \
+                 mcp__ahw__ask_user (có trường image) thay cho AskUserQuestion.",
+            );
+            tools.push(ask::spec());
         }
+        Setup { system, tools }
     }
 
     /// Writes the session line and the last answer line of the turn.
@@ -694,9 +701,11 @@ impl Agent {
                     .map(|o| Choice {
                         label: text(&o["label"]),
                         description: text(&o["description"]),
+                        image: None,
                     })
                     .collect(),
                 multi: q["multiSelect"] == true,
+                image: None,
             })
             .collect();
         if questions.is_empty() {

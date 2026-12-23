@@ -5,9 +5,9 @@
 // shortcut: a second small loop beside `ai/mod.rs`; merge the two when a reason comes (d2).
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -16,12 +16,14 @@ use super::ask::{self, ASK_USER};
 use super::compact::{self, Compactor};
 use super::confirm::{Card, Confirmer, Outcome};
 use super::hub::FlowAccess;
+use super::picture;
 use super::prompt::{self, ScreenContext};
 use super::session::{SessionError, SessionEvent as E, SessionLog};
+use super::textcall;
 use super::tools::Tools;
 use super::{AssistantSettings, Level, Redactor};
 use crate::ai::limits::Limits;
-use crate::ai::models::ModelDef;
+use crate::ai::models::{ModelDef, ModelKind};
 use crate::ai::provider::{ImagePart, Message, Provider, Request, Response, ToolCall};
 use crate::claude::{Engine, Mode};
 use crate::context::Context;
@@ -98,6 +100,8 @@ pub struct Agent {
     refused: AtomicBool,
     /// Turns run on Claude Code instead of the model.
     claude: Option<Engine>,
+    /// The folder name of the workflow on screen in the turn that runs now.
+    workflow: Mutex<String>,
 }
 
 impl Agent {
@@ -127,6 +131,7 @@ impl Agent {
             questions: false,
             refused: AtomicBool::new(false),
             claude: None,
+            workflow: Mutex::default(),
         }
     }
 
@@ -204,6 +209,8 @@ impl Agent {
         cancel: &AtomicBool,
     ) -> TurnReport {
         self.refused.store(false, Ordering::SeqCst);
+        *self.workflow.lock().unwrap_or_else(PoisonError::into_inner) =
+            screen.map_or_else(String::new, |s| s.workflow.clone());
         let mut result = self.turn(text, screen, cancel);
         let logged = match &result {
             Ok(_) => Ok(()),
@@ -334,15 +341,21 @@ impl Agent {
                 // Its own message, just before this turn's user message; never in the log's history.
                 messages.insert(before, c.clone());
             }
-            let reply = self.complete(
-                Request {
-                    system: system.clone(),
-                    messages,
-                    tools: specs.clone(),
-                    timeout: CALL_TIMEOUT,
-                },
-                cancel,
-            )?;
+            let mut request = Request {
+                system: system.clone(),
+                messages,
+                tools: specs.clone(),
+                timeout: CALL_TIMEOUT,
+            };
+            // A command line model takes no tools: they are told and called in words.
+            let in_words = self.def.kind == ModelKind::Cli && !request.tools.is_empty();
+            if in_words {
+                request = textcall::wrap(request);
+            }
+            let mut reply = self.complete(request, cancel)?;
+            if in_words {
+                reply = textcall::parse(reply);
+            }
             last_in = reply.tokens_in;
             tokens_out += reply.tokens_out;
             cost += self.cost(&reply);
@@ -410,6 +423,7 @@ impl Agent {
         })?;
         let planning = self.claude.as_ref().is_some_and(|c| c.mode == Mode::Plan);
         let result = match level {
+            _ if call.name == textcall::BAD => Err(textcall::bad_words(&call.input)),
             Err(e) => Err(e),
             Ok(l) if planning && l != Level::Read => {
                 Err("đang ở chế độ Lập kế hoạch: chỉ dùng được công cụ đọc".into())
@@ -506,30 +520,63 @@ impl Agent {
         call: &ToolCall,
         cancel: &AtomicBool,
     ) -> Result<Result<Value, String>, AgentError> {
-        let questions = match ask::parse(&call.input) {
+        let checked = ask::parse(&call.input).and_then(|mut q| {
+            ask::check_pictures(&mut q)?;
+            Ok(q)
+        });
+        let mut questions = match checked {
             Ok(q) => q,
             Err(e) => return Ok(Err(e)),
         };
         let Some(confirmer) = &self.confirmer else {
             return Ok(Err("không hỏi được người dùng lúc này".into()));
         };
+        let mut args = call.input.clone();
+        let mut failed = Vec::new();
+        if ask::pictures_mut(&mut questions).next().is_some() {
+            failed = picture::resolve(&mut questions, &self.picture_roots(), &self.log);
+            let kept = self
+                .redactor
+                .redact_value(&serde_json::to_value(&questions).expect("questions serialize"));
+            self.log.append(&E::AskPictures {
+                id: call.id.clone(),
+                questions: kept.clone(),
+            })?;
+            args = serde_json::json!({ "questions": kept });
+        }
         let card = Card {
             id: call.id.clone(),
             tool: call.name.clone(),
             summary: questions[0].question.clone(),
-            args: call.input.clone(),
+            args,
             wants_secret: false,
         };
         let why = match confirmer.ask(card, cancel) {
             Outcome::Cancelled => return Err(AgentError::Cancelled),
             Outcome::Answered(a) if a.len() == questions.len() => {
-                return Ok(Ok(Value::String(ask::answers_text(&questions, &a))));
+                let mut text = vec![ask::answers_text(&questions, &a)];
+                text.append(&mut failed);
+                return Ok(Ok(Value::String(text.join("\n"))));
             }
             Outcome::TimedOut => "hết giờ chờ người dùng trả lời",
             _ => "người dùng không trả lời câu hỏi",
         };
         self.refused.store(true, Ordering::SeqCst);
         Ok(Err(why.into()))
+    }
+
+    /// The folders a picture may come from; a relative path is looked for in them in order.
+    fn picture_roots(&self) -> Vec<PathBuf> {
+        let workflow = self.workflow.lock().unwrap_or_else(PoisonError::into_inner);
+        let name = Path::new(workflow.as_str());
+        let open = (!workflow.is_empty() && name.file_name() == Some(name.as_os_str()))
+            .then(|| self.data_dir.join("workflows").join(name));
+        let claude = self.claude.iter().flat_map(|c| c.dirs.iter().cloned());
+        open.into_iter()
+            .chain(claude)
+            .chain(self.settings.claude_dirs.iter().map(PathBuf::from))
+            .chain([self.data_dir.clone()])
+            .collect()
     }
 
     /// The arguments have every required name, of the type the schema says.

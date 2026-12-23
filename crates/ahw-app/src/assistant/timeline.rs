@@ -2,12 +2,15 @@
 //! tool call and its result as one folded line with a dot of its state.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use ahw_core::assistant::ask::{self, ASK_USER};
 use ahw_core::assistant::session::{Line, SessionEvent as E};
 use dioxus::prelude::*;
 use serde_json::Value;
 
+use super::markdown::Markdown;
+use super::picture::Shown;
 use super::{money, words};
 use crate::strings::{t, try_t};
 
@@ -95,10 +98,15 @@ struct Seen<'a> {
     /// Tool and arguments of each call, and the diffs under it.
     calls: HashMap<&'a str, (&'a str, &'a Value)>,
     diffs: HashMap<&'a str, Vec<(&'a str, &'a [String])>>,
+    /// The questions of a call with their kept pictures.
+    asked: HashMap<&'a str, &'a Value>,
+    /// The pictures of the chat, by file name.
+    pictures: &'a BTreeMap<String, Arc<str>>,
 }
 
 impl<'a> Seen<'a> {
-    fn of(lines: &'a [Line]) -> Self {
+    fn of(lines: &'a [Line], pictures: &'a BTreeMap<String, Arc<str>>) -> Self {
+        let mut asked = HashMap::new();
         let mut results = HashMap::new();
         let mut confirms: HashMap<&str, (&str, String)> = HashMap::new();
         let mut calls = HashMap::new();
@@ -107,6 +115,9 @@ impl<'a> Seen<'a> {
             match &l.event {
                 E::ToolCall { id, tool, args, .. } => {
                     calls.insert(id.as_str(), (tool.as_str(), args));
+                }
+                E::AskPictures { id, questions } => {
+                    asked.insert(id.as_str(), questions);
                 }
                 E::Diff { id, path, lines } => {
                     diffs
@@ -137,6 +148,8 @@ impl<'a> Seen<'a> {
             confirms,
             calls,
             diffs,
+            asked,
+            pictures,
         }
     }
 }
@@ -183,8 +196,37 @@ fn call_node(id: &str, tool: &str, args: &Value, seen: &Seen, running: bool) -> 
         for (i, (path, lines)) in diffs.into_iter().enumerate() {
             div { key: "{i}", {diff_block(path, lines)} }
         }
+        if let Some(questions) = seen.asked.get(id) {
+            {asked_pictures(questions, seen.pictures)}
+        }
     };
     (dot, body)
+}
+
+/// The pictures of a question card, shown again with the words they went with.
+fn asked_pictures(questions: &Value, pictures: &BTreeMap<String, Arc<str>>) -> Element {
+    let Ok(questions) = ask::parse(&serde_json::json!({ "questions": questions })) else {
+        return rsx! {};
+    };
+    let url_of = |p: &ask::Picture| p.file.as_ref().and_then(|f| pictures.get(f).cloned());
+    rsx! {
+        for (n, q) in questions.into_iter().enumerate() {
+            div { key: "{n}", class: "mt-1.5 min-w-0", "data-role": "msg-pictures",
+                p { class: "break-words text-xs text-[var(--text-muted)]", {q.question.clone()} }
+                if let Some(picture) = q.image.clone() {
+                    Shown { url: url_of(&picture), picture }
+                }
+                div { class: "flex flex-wrap gap-2",
+                    for (i, label, picture) in q.options.iter().enumerate().filter_map(|(i, o)| Some((i, o.label.clone(), o.image.clone()?))) {
+                        div { key: "{i}", class: "mt-1 min-w-0",
+                            p { class: "w-28 break-words text-xs", {label} }
+                            Shown { url: url_of(&picture), picture, small: true }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// What an edit changes, folded; added and removed lines have a colour and keep their sign.
@@ -227,8 +269,8 @@ fn result_block(ok: bool, summary: &str) -> Element {
     }
 }
 
-fn items(lines: &[Line], running: bool) -> Vec<Item> {
-    let seen = Seen::of(lines);
+fn items(lines: &[Line], running: bool, pictures: &BTreeMap<String, Arc<str>>) -> Vec<Item> {
+    let seen = Seen::of(lines, pictures);
     let bars = summary_bars(lines);
     let calls: Vec<&str> = lines
         .iter()
@@ -267,7 +309,7 @@ fn items(lines: &[Line], running: bool) -> Vec<Item> {
                     rsx! {
                         div { "data-role": "msg-assistant", title: numbers.then_some(tip),
                             span { class: "sr-only", {t("assistant.name")} ": " }
-                            p { class: "whitespace-pre-wrap break-words", {text.clone()} }
+                            Markdown { text: text.clone() }
                             if numbers {
                                 p { class: "sr-only", "data-role": "msg-usage", {used} }
                             }
@@ -344,6 +386,7 @@ fn items(lines: &[Line], running: bool) -> Vec<Item> {
             | E::Summary { .. }
             | E::Context { .. }
             | E::ClaudeSession { .. }
+            | E::AskPictures { .. }
             | E::Diff { .. }
             | E::Engine { .. } => {}
         }
@@ -361,8 +404,12 @@ fn items(lines: &[Line], running: bool) -> Vec<Item> {
 }
 
 #[component]
-pub fn Transcript(lines: Vec<Line>, #[props(default)] running: bool) -> Element {
-    let items = items(&lines, running);
+pub fn Transcript(
+    lines: Vec<Line>,
+    #[props(default)] running: bool,
+    #[props(default)] pictures: BTreeMap<String, Arc<str>>,
+) -> Element {
+    let items = items(&lines, running, &pictures);
     // Whether the line under each one is on the timeline too: it gets the connecting line.
     let joined: Vec<bool> = (0..items.len())
         .map(|i| matches!(items.get(i + 1), Some(Item::Node(..))))

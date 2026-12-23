@@ -53,6 +53,13 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("assistant.ask_fold", "Thu gọn câu hỏi"),
     ("assistant.ask_unfold", "Mở câu hỏi"),
     ("assistant.ask_cancel", "Hủy câu hỏi"),
+    ("assistant.picture_zoom", "Phóng to hình: {alt}"),
+    ("assistant.picture_close", "Đóng hình"),
+    ("assistant.picture_missing", "tệp không còn"),
+    (
+        "assistant.picture_failed",
+        "Không mở được hình «{alt}»: {why}",
+    ),
     ("assistant.ask_keys", "Phím số để chọn, Esc để hủy"),
     ("assistant.ask_elsewhere", "Cuộc «{name}» đang hỏi bạn"),
     ("assistant.wait_title", "Trợ lý đang chờ bạn"),

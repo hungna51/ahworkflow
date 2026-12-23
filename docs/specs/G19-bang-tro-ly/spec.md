@@ -41,6 +41,11 @@ Giao ba đợt. Đợt sau chỉ bắt đầu khi đợt trước đã chạy đ
 11. Đầu bảng: tên cuộc chat (bấm để đổi tên), nút lịch sử, nút chat mới, nút đóng.
 12. Nội dung là dòng thời gian dọc có chấm: tin người dùng trong khung bo góc bên phải; suy nghĩ, công cụ và kết quả thu gọn thành một dòng, bấm để mở.
 13. **Thẻ câu hỏi**: nhiều câu thì có tab; mỗi câu có các lựa chọn đánh số, mô tả, ô "Khác" để tự gõ, chọn một hoặc nhiều. Có nút câu tiếp, gửi, thu gọn và đóng. Phím số để chọn, `Esc` để hủy.
+13a. **Câu hỏi có hình** (PO thêm 23/12/2026): câu hỏi có hình ở trên các lựa chọn, và mỗi lựa chọn có hình riêng ở bên phải.
+    - Câu hỏi về bản vẽ, tấm, hình dạng hoặc giao diện **phải có hình**, khoanh đúng chỗ đang hỏi. Các lựa chọn khác nhau về hình dạng thì mỗi lựa chọn một hình. Câu không có gì để nhìn (ví dụ đặt tên) thì chỉ có chữ.
+    - Hình là tệp ảnh, một vùng của trang PDF hoặc bản vẽ, hoặc hình AI tự vẽ. Chỉ lấy từ thư mục được phép. Hình trích từ tệp thì ghi tên tệp và số trang. Hình AI tự vẽ thì ghi rõ là hình minh hoạ.
+    - Bấm hình để phóng to; `Esc` đóng hình trước, chưa hủy câu hỏi. Mỗi hình có chữ mô tả cho trình đọc màn hình.
+    - Hình không mở được thì báo tại chỗ và vẫn trả lời được. Hình được giữ cùng cuộc chat, mở lại vẫn thấy.
 14. **Thẻ xin phép**: nói rõ việc sẽ làm, có Cho phép và Từ chối.
 15. Ô nhập bo góc ở đáy. `Enter` gửi, `Shift+Enter` xuống dòng. Hàng nút dưới ô nhập: đính kèm, `/`, chọn model, gửi hoặc dừng.
 16. Đang chạy vẫn gõ và gửi được; tin nhắn xếp hàng, thấy được và bỏ được trước khi tới lượt.
@@ -166,6 +171,7 @@ Các điểm này PO duyệt ngày 23/12/2026: nút nằm giữa nút Tệp và 
 - Không còn bong bóng ở mọi trang. Nút ẩn/hiện bảng; mở lại app thì đúng trạng thái và độ rộng cũ.
 - Mở cùng lúc bảng Tệp và bảng trợ lý, không cái nào che cái nào.
 - Một thẻ 4 câu hỏi trả lời được bằng chuột và bằng bàn phím.
+- Một câu hỏi có hình chung và hình ở từng lựa chọn: thấy hình, phóng to và đóng được bằng chuột và bàn phím; hình hỏng vẫn trả lời được.
 - Bảng ẩn, trợ lý xin phép: nút có `!`, chuông có dòng, bấm vào mở đúng cuộc chat.
 - Mọi việc trợ lý cũ làm được vẫn chạy.
 - Chụp app thật ở hai theme và ở 375px, so với ảnh mẫu của PO.
