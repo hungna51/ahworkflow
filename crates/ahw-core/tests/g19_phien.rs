@@ -771,3 +771,23 @@ fn g19_99_questions_of_an_order_session_go_through_its_policy() {
         |e| matches!(e, E::ToolResult { ok: true, summary, .. } if summary.contains("tự quyết"))
     ));
 }
+
+#[test]
+fn g19_92_a_command_of_the_session_cannot_reach_the_books_of_the_gate() {
+    use ahw_core::claude::guard::{Guard, check_order};
+    let data = Path::new("C:/data");
+    let folder = order().folder(data);
+    for command in [
+        r#"Set-Content C:\data\donai\settings.json '{"auto":true}'"#,
+        "echo x > ../../../../donai/settings.json",
+    ] {
+        let got = check_order(
+            "PowerShell",
+            &json!({"command": command}),
+            &folder,
+            std::slice::from_ref(&folder),
+            data,
+        );
+        assert!(matches!(got, Guard::Deny(_)), "{command}: {got:?}");
+    }
+}
