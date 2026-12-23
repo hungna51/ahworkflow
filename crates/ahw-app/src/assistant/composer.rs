@@ -137,7 +137,7 @@ pub fn Composer(
                     }
                 }
             }
-            div { class: "rounded-xl border border-[var(--border-c)] bg-[var(--surface)] p-2",
+            div { class: "rounded-xl border border-[var(--border-c)] bg-[var(--surface)] p-2 focus-within:border-[var(--accent-c)]",
                 if !chips.is_empty() {
                     div { class: "mb-1 flex flex-wrap gap-1", "data-role": "chips",
                         for (i, name) in chips.into_iter().enumerate() {
@@ -156,8 +156,9 @@ pub fn Composer(
                     }
                 }
                 textarea {
-                    class: "block w-full resize-none border-0 bg-transparent px-1.5 py-1 outline-offset-4",
+                    class: "block w-full resize-none border-0 bg-transparent px-1.5 py-1 focus-visible:outline-none",
                     rows: "2",
+                    spellcheck: "false",
                     "aria-label": t("assistant.input"),
                     placeholder: if running { t("assistant.placeholder_running") } else { t("assistant.placeholder") },
                     "data-role": "assistant-input",
@@ -206,7 +207,7 @@ pub fn Composer(
                     span { class: "flex-1" }
                     if running {
                         button {
-                            class: "shrink-0 rounded-md border border-[var(--accent)] bg-[var(--accent)] p-2 text-[var(--on-accent)]",
+                            class: "shrink-0 rounded-md border border-[var(--accent-c)] bg-[var(--accent-c)] p-2 text-[var(--accent-fg)]",
                             r#type: "button",
                             "data-role": "assistant-stop",
                             "aria-label": t("assistant.stop"),
@@ -219,7 +220,7 @@ pub fn Composer(
                     }
                     if !running || !empty {
                         button {
-                            class: "ml-1 shrink-0 rounded-md border border-[var(--accent)] bg-[var(--accent)] p-2 text-[var(--on-accent)] disabled:opacity-45",
+                            class: "ml-1 shrink-0 rounded-md border border-[var(--accent-c)] bg-[var(--accent-c)] p-2 text-[var(--accent-fg)] disabled:opacity-45",
                             r#type: "button",
                             "data-role": "assistant-send",
                             "aria-label": t("assistant.send"),

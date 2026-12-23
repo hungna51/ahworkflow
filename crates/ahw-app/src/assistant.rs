@@ -623,7 +623,7 @@ pub fn ConfirmCard(
             }
             div { class: "mt-3 flex gap-2",
                 button {
-                    class: "rounded-md border border-[var(--accent)] bg-[var(--accent)] px-3 py-1 font-semibold text-[var(--on-accent)]",
+                    class: "rounded-md border border-[var(--accent-c)] bg-[var(--accent-c)] px-3 py-1 font-semibold text-[var(--accent-fg)]",
                     r#type: "button",
                     "data-role": "confirm-allow",
                     "aria-label": t("assistant.allow"),
@@ -758,6 +758,10 @@ pub fn RenameChat(id: String, name: String, on_rename: EventHandler<(String, Str
                     r#type: "text",
                     "aria-label": t("assistant.rename_label"),
                     "data-role": "chat-rename-input",
+                    // The old name is selected, so typing replaces it.
+                    onmounted: move |_| {
+                        document::eval("const i=document.querySelector('[data-role=chat-rename-input]');if(i){i.focus();i.select();}");
+                    },
                     value: text(),
                     oninput: move |e| text.set(e.value()),
                     onkeydown: {
@@ -777,7 +781,7 @@ pub fn RenameChat(id: String, name: String, on_rename: EventHandler<(String, Str
                     },
                 }
                 button {
-                    class: "shrink-0 rounded-md bg-[var(--accent)] px-2 py-1 text-[var(--on-accent)]",
+                    class: "shrink-0 rounded-md bg-[var(--accent-c)] px-2 py-1 text-[var(--accent-fg)]",
                     r#type: "button",
                     "data-role": "chat-rename-save",
                     onclick: move |_| {
@@ -850,7 +854,7 @@ pub fn DraftCard(
             }
             div { class: "mt-3 flex gap-2",
                 button {
-                    class: "rounded-md border border-[var(--accent)] bg-[var(--accent)] px-3 py-1 font-semibold text-[var(--on-accent)]",
+                    class: "rounded-md border border-[var(--accent-c)] bg-[var(--accent-c)] px-3 py-1 font-semibold text-[var(--accent-fg)]",
                     r#type: "button",
                     "data-role": "draft-merge",
                     "aria-label": t("assistant.draft_merge_label").replace("{workflow}", &draft.workflow),

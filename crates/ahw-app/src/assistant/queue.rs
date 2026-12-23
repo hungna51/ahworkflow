@@ -234,7 +234,14 @@ impl Assistant {
             .iter()
             .any(|l| matches!(l.event, E::User { .. }));
         if first && !lock(&self.names).contains_key(id) {
-            self.pool.rename(id, &name_of(&self.redactor(), text));
+            // The name is what was typed, without the lines naming attached files.
+            let marker = t("assistant.file_line")
+                .split("{path}")
+                .next()
+                .unwrap_or_default();
+            let typed = text.split(marker).next().unwrap_or_default().trim();
+            let shown = if typed.is_empty() { text } else { typed };
+            self.pool.rename(id, &name_of(&self.redactor(), shown));
         }
         match asked_skill(text, &self.skills()) {
             Some(name) => lock(&self.turn_skill).insert(id.to_owned(), name.to_owned()),

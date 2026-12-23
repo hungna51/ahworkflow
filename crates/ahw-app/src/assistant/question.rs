@@ -162,7 +162,12 @@ pub fn AskCard(
     };
     let mut change = move |f: &dyn Fn(&mut AskDraft) -> Act| {
         let mut now = draft.peek().clone();
+        let was = now.at;
         let act = f(&mut now);
+        // The button or tab that moved on may be disabled now: the card takes the keys again.
+        if now.at != was {
+            document::eval("document.querySelector('[data-role=ask-card]')?.focus()");
+        }
         draft.set(now.clone());
         on_change.call(now);
         match act {
@@ -196,7 +201,7 @@ pub fn AskCard(
     let next = qs.clone();
     rsx! {
         section {
-            class: "mx-2.5 mb-2 shrink-0 rounded-xl border border-[var(--border-c)] bg-[var(--surface)] p-3",
+            class: "mx-2.5 mb-2 shrink-0 rounded-xl border border-[var(--border-c)] bg-[var(--surface)] p-3 focus-visible:border-[var(--accent-c)] focus-visible:outline-none",
             "aria-label": t("assistant.ask_title"),
             "data-role": "ask-card",
             tabindex: "0",
@@ -278,6 +283,7 @@ pub fn AskCard(
                         "aria-label": t("assistant.ask_other_label"),
                         placeholder: t("assistant.ask_other_place"),
                         "data-role": "ask-other",
+                        onmounted: |e| async move { let _ = e.set_focus(true).await; },
                         value: other_text,
                         oninput: move |e| {
                             let text = e.value();
@@ -292,7 +298,7 @@ pub fn AskCard(
                     }
                 }
                 button {
-                    class: "mt-2 w-full rounded-md border border-[var(--accent)] bg-[var(--accent)] px-3 py-1.5 font-semibold text-[var(--on-accent)] disabled:opacity-45",
+                    class: "mt-2 w-full rounded-md border border-[var(--accent-c)] bg-[var(--accent-c)] px-3 py-1.5 font-semibold text-[var(--accent-fg)] disabled:opacity-45",
                     r#type: "button",
                     "data-role": "ask-next",
                     disabled: !d.done(&qs, at),
