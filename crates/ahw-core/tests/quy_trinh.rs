@@ -848,6 +848,8 @@ fn wf_36_a_missed_time_finds_its_orders_when_it_is_run() {
 fn wf_90_a_real_skill_is_drawn() {
     let dir = PathBuf::from(std::env::var("AHW_WF_SKILLS").unwrap());
     let skill = Skill::open(&dir, &std::env::var("AHW_WF_NAME").unwrap()).unwrap();
+    // An installed copy names its original, and the diagram would be written there.
+    assert!(skill.folder().starts_with(&dir), "take the origin line out");
     let ask = tro_ly::ClaudeOnce {
         program: ahw_core::claude::find().unwrap(),
         cwd: dir.clone(),

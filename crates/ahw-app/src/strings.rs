@@ -2586,7 +2586,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "qt.try_wait",
-        "Đang đọc danh sách đơn từ Teams. Thử lại sau khoảng một phút.",
+        "Chưa đọc được danh sách đơn từ Teams. Kiểm plugin Teams đang bật, rồi thử lại sau khoảng một phút.",
     ),
     ("qt.bell_problem", "Điều kiện của quy trình"),
     ("qt.bell_order", "Đơn giao cho AI"),
@@ -2627,7 +2627,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("nav.orders", "Đơn"),
     (
         "plugintab.off",
-        "Máy này chưa cài hoặc chưa bật plugin {plugin}, nên chưa nối được. Vào Thiết lập, mục Plugin để bật.",
+        "Máy này chưa cài hoặc chưa bật plugin {plugin}, nên chưa nối được. Vào Cài đặt, mục Plugin để bật.",
     ),
     ("qt.unclear", "Chưa rõ bước này ứng với đoạn nào của skill."),
     ("qt.unclear_short", "Chưa rõ đoạn trong skill"),

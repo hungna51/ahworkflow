@@ -109,6 +109,7 @@
 .qt .qt-play button:hover { background: var(--qt-the2); }
 @media (prefers-reduced-motion: reduce) { .qt-sd .vs { transition: none; } .qt-sd .goi { display: none; } }
 /* By the room the page has, not the window: the assistant beside it takes a part. */
+@container (max-width: 1100px) { .qt-filter { grid-template-columns: 1fr 1fr auto; } .qt-filter > :first-child { grid-column: 1 / -1; } }
 @container (max-width: 1100px) { .qt-body.qt-three { grid-template-columns: 180px minmax(0, 1fr) 260px; } .qt-body { grid-template-columns: minmax(0, 1fr) 320px; } }
 @container (max-width: 880px) { .qt-body, .qt-body.qt-three { display: flex; flex-direction: column; flex: none; } .qt-box { flex: none; max-height: 78vh; } }
 @media (max-width: 860px) { .qt { padding: 12px; } }

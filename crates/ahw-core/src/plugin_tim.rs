@@ -200,7 +200,9 @@ pub(crate) fn side(view: &str, obj: &Map<String, Value>, at: &str) -> Result<Sid
                 notes: texts(obj.get("ghi_chu"), "ghi_chu", at)?,
                 notifications: texts(obj.get("thong_bao_app"), "thong_bao_app", at)?,
             };
-            let _ = &mut reply;
+            reply.notifications.extend(
+                (obj.get("workflow_goi")).map_or_else(Vec::new, crate::plugin_auto::old_calls),
+            );
             Side::Auto(reply)
         }
         "thong_bao" => Side::Notify(

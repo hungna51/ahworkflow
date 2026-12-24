@@ -265,6 +265,15 @@ pub fn Rules(page: Page, skill: String) -> Element {
                 }
             }
         }
+        // Above the buttons: below them it is out of sight when there are several rules.
+        if let Some(p) = problem {
+            p { class: "qt-w qt-gap", role: "alert", "{p}" }
+        }
+        match said() {
+            Some(Ok(w)) => rsx! { p { class: "qt-m qt-gap", role: "status", "{w}" } },
+            Some(Err(w)) => rsx! { p { class: "qt-e qt-gap", role: "alert", "{w}" } },
+            None => rsx! {},
+        }
         div { class: "qt-row qt-act",
             button {
                 r#type: "button",
@@ -300,14 +309,6 @@ pub fn Rules(page: Page, skill: String) -> Element {
                 onclick: save,
                 {t("qt.save")}
             }
-        }
-        if let Some(p) = problem {
-            p { class: "qt-w qt-gap", role: "alert", "{p}" }
-        }
-        match said() {
-            Some(Ok(w)) => rsx! { p { class: "qt-m qt-gap", role: "status", "{w}" } },
-            Some(Err(w)) => rsx! { p { class: "qt-e qt-gap", role: "alert", "{w}" } },
-            None => rsx! {},
         }
     }
 }
