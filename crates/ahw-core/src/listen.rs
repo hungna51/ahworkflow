@@ -82,6 +82,11 @@ fn read_piece(r: &mut impl BufRead, buf: &mut Vec<u8>, limit: usize) -> bool {
 fn pump_stderr(pipe: impl Read, log: &Log) {
     let (mut r, mut buf) = (BufReader::new(pipe), Vec::new());
     while read_piece(&mut r, &mut buf, 64 << 10) {
+        // Whole lines already read go in the same write: the log is opened for each write, and a
+        // listener that prints a lot would wait for thousands of them.
+        while buf.len() < 64 << 10 && r.buffer().contains(&b'\n') {
+            let _ = r.read_until(b'\n', &mut buf);
+        }
         log.write(&String::from_utf8_lossy(&buf));
     }
 }
