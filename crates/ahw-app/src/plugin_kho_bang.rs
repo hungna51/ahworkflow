@@ -778,11 +778,21 @@ fn Changes(list: Vec<Diff>) -> Element {
     }
 }
 
-/// UTC text of the store in the person's own clock; as written when it is something else.
+/// UTC text of the store in the person's own clock. A time without a zone (the chat of an order) is
+/// office time already, so only its form changes. Anything else stays as written.
 pub(crate) fn when(s: &str, display: &Display) -> String {
-    let at = chrono::DateTime::parse_from_rfc3339(s).ok();
-    at.and_then(|t| u64::try_from(t.timestamp_millis()).ok())
-        .map_or_else(|| s.to_owned(), |ms| fmt_datetime(ms, display))
+    let (at, display) = match chrono::DateTime::parse_from_rfc3339(s) {
+        Ok(t) => (Some(t.timestamp_millis()), *display),
+        Err(_) => (
+            (s.parse::<chrono::NaiveDateTime>().ok()).map(|t| t.and_utc().timestamp_millis()),
+            Display {
+                offset_min: 0,
+                ..*display
+            },
+        ),
+    };
+    at.and_then(|ms| u64::try_from(ms).ok())
+        .map_or_else(|| s.to_owned(), |ms| fmt_datetime(ms, &display))
 }
 
 #[component]
@@ -1015,6 +1025,21 @@ mod tests {
                 display: Display { offset_min: 0, date: DateFormat::Dmy },
                 act, close,
             }
+        }
+    }
+
+    #[test]
+    fn a_time_is_shown_on_the_office_clock_whatever_its_form() {
+        let vn = Display {
+            offset_min: 420,
+            date: DateFormat::Dmy,
+        };
+        for (from, shown) in [
+            ("2026-01-02T08:00:00Z", "02/01/2026 15:00:00"),
+            ("2026-01-02T08:00:00.041", "02/01/2026 08:00:00"),
+            ("hôm qua", "hôm qua"),
+        ] {
+            assert_eq!(when(from, &vn), shown);
         }
     }
 
