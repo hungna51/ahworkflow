@@ -123,6 +123,7 @@ mod g19_rao_ho_so;
 mod g19_rao_soat;
 mod g19_sed;
 mod g19_the_hoi;
+mod g19_the_hoi_2;
 mod g19_thu_muc;
 mod g19_thu_muc_soat;
 mod g6b_state;
