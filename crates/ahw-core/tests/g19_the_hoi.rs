@@ -267,3 +267,51 @@ fn g19_215_a_teams_program_of_a_read_only_folder_may_work_on_this_machine() {
     let got = r.guard("PowerShell", &send);
     assert!(matches!(got, Guard::Deny(_)), "{got:?}");
 }
+
+#[test]
+fn g19_216_code_does_not_reach_a_read_only_folder_under_a_writable_one() {
+    let mut r = Rig::new();
+    let under = format!(r"{}\mau", r.rw);
+    fs::create_dir_all(&under).unwrap();
+    r.list.push(Folder {
+        path: PathBuf::from(&under),
+        write: false,
+    });
+    let rw = &r.rw;
+    for code in [
+        format!("import os; open(os.path.join(r'{rw}','mau','a'),'w')"),
+        format!("import shutil; shutil.copytree('src', r'{rw}', dirs_exist_ok=True)"),
+        format!("from pathlib import Path; (Path(r'{rw}')/'mau'/'a').write_text('x')"),
+        format!("import zipfile; zipfile.ZipFile('a.zip').extractall(r'{rw}')"),
+    ] {
+        r.asks("Bash", &format!("python -I -c \"{code}\""));
+    }
+    r.passes(
+        "Bash",
+        &format!("python -I -c \"open(r'{rw}\\1\\ai\\a','w')\""),
+    );
+}
+
+#[test]
+fn g19_217_other_ways_to_delete_or_leave_the_folder_still_ask() {
+    let r = Rig::new();
+    let rw = &r.rw;
+    let a = format!(r"{rw}\a.txt");
+    for code in [
+        format!("import asyncio; asyncio.create_subprocess_shell('del a'); open(r'{a}')"),
+        format!("import os; os.execv('x', ['x']); open(r'{a}')"),
+        format!("from send2trash import send2trash; send2trash(r'{a}')"),
+        format!("import win32file; win32file.DeleteFile(r'{a}')"),
+        format!("from pathlib import Path; Path(r'{a}').replace(r'{rw}\\b.txt')"),
+        format!(
+            "import tempfile,os; open(os.path.join(tempfile.gettempdir(),'a'),'w'); open(r'{a}')"
+        ),
+        format!("import os; open(os.path.join(os.path.split(r'{rw}')[0],'a'),'w')"),
+        format!(
+            "from pathlib import Path; Path(r'{rw}').with_name('cong cu').joinpath('a').write_text('x')"
+        ),
+        format!("open(r'{a}','r+').truncate(0)"),
+    ] {
+        r.asks("Bash", &format!("python -I -c \"{code}\""));
+    }
+}

@@ -68,6 +68,34 @@ const UNREADABLE: &[&str] = &[
     "bytearray",
     "fromhex",
     "decode",
+    "create_subprocess_shell",
+    "create_subprocess_exec",
+    "execl",
+    "execle",
+    "execlp",
+    "execv",
+    "execve",
+    "execvp",
+    "execvpe",
+    "spawnle",
+    "spawnlp",
+    "spawnlpe",
+    "spawnve",
+    "spawnvp",
+    "spawnvpe",
+    "posix_spawn",
+    "send2trash",
+    "DeleteFile",
+    "DeleteFileW",
+    "DeleteFolder",
+    "truncate",
+    "gettempdir",
+    "mkstemp",
+    "mkdtemp",
+    "NamedTemporaryFile",
+    "TemporaryFile",
+    "TemporaryDirectory",
+    "with_name",
 ];
 
 struct Quoted {
@@ -403,7 +431,8 @@ fn readable(code: &str, writable: &dyn Fn(&str) -> bool) -> bool {
     if is_absolute(code.trim_start()) || !bare.contains('(') {
         return false;
     }
-    if unreadable(&bare) || bare.contains("os.replace") {
+    // `path.split` gives the folder above.
+    if unreadable(&bare) || bare.contains("os.replace") || bare.contains("path.split") {
         return false;
     }
     found.iter().enumerate().all(|(i, literal)| {
@@ -444,6 +473,10 @@ fn readable(code: &str, writable: &dyn Fn(&str) -> bool) -> bool {
         }
         if !is_absolute(value) && !climbs(value) {
             return true;
+        }
+        // `Path.replace` moves a file over another; the text method takes no path.
+        if before.ends_with(".replace(") {
+            return false;
         }
         // Whole, and handed on as it is: no slice and no method changes it.
         let alone = before.is_empty() || before.ends_with(['(', '=', ',', '[', '{', ':']);

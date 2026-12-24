@@ -248,7 +248,9 @@ impl Grants {
         code::hide_code(command, bash, &|path| {
             !path.contains(['*', '?', '$', '%'])
                 && !self.names_read_only(path)
-                && (self.real_of(path)).is_some_and(|p| self.access(&p) == Some(true))
+                // Code may walk or unpack into what a folder holds.
+                && (self.real_of(path))
+                    .is_some_and(|p| self.access(&p) == Some(true) && !self.holds_read_only(&p))
         })
     }
 
@@ -426,7 +428,14 @@ impl Grants {
         };
         let native = |word: &str| native(word, bash);
         let inside = |word: &str| self.writes(word, bash);
-        (split.segments.iter()).any(|s| self.teams_job(s, &native, &inside))
+        let job = |s: &[Word]| self.teams_job(s, &native, &inside);
+        let reads = |s: &[Word]| {
+            (s.first()).is_none_or(|w| {
+                BASH_READS.contains(&w.text.as_str())
+                    || !bash && POWERSHELL_READS.contains(&w.text.to_lowercase().as_str())
+            })
+        };
+        split.segments.iter().any(|s| job(s)) && split.segments.iter().all(|s| job(s) || reads(s))
     }
 
     fn statement(&self, command: &str, bash: bool) -> Guard {
