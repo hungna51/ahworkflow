@@ -156,11 +156,11 @@ impl Doc {
         }
         let mut ids = BTreeSet::new();
         if let Some(b) = (self.blocks.iter()).find(|b| b.id.is_empty() || !ids.insert(&b.id)) {
-            return Err(format!("Khối \"{}\" thiếu mã hoặc trùng mã.", b.title));
+            return Err(format!("Ô \"{}\" thiếu mã hoặc trùng mã.", b.title));
         }
         if (self.arrows.iter()).any(|a| !ids.contains(&a.from) || !ids.contains(&a.to)) {
             return Err(format!(
-                "Sơ đồ \"{}\" có mũi tên nối tới khối không có.",
+                "Sơ đồ \"{}\" có mũi tên nối tới ô không có.",
                 self.name
             ));
         }

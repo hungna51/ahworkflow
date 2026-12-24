@@ -50,6 +50,7 @@ mod plugin_tab;
 mod plugin_table;
 mod plugin_tags;
 mod plugins_page;
+mod quy_trinh;
 mod run;
 mod settings;
 mod shell;
@@ -131,6 +132,10 @@ fn handle_key(
         }
     }
 }
+
+/// The page of block workflows that G20 replaced. shortcut: hidden, not taken out yet; take it
+/// out with its blocks and runner once the new tab has run well (G20, second part).
+const OLD_WORKFLOWS: bool = false;
 
 /// `%USERPROFILE%\AHWorkflow` (decisions.md).
 pub fn data_dir() -> PathBuf {
@@ -880,6 +885,11 @@ fn app() -> Element {
         }
     });
     use_context_provider(|| order_ai::service::OpenOrder(open_order));
+    quy_trinh::use_workflow(|| quy_trinh::Env {
+        data_dir: data_dir(),
+        skills_dir: quy_trinh::skills_dir(),
+        ask: Arc::new(quy_trinh::Installed(data_dir().join("quy-trinh"))),
+    });
     let ai_on = ai.settings.read().bubble;
     let ai_shown = ai.shown();
     let create = move |()| {
@@ -1138,6 +1148,9 @@ fn app() -> Element {
                     }
                 }
             }
+            if !OLD_WORKFLOWS {
+                quy_trinh::WorkflowPage {}
+            } else {
             Workspace {
                 entries: entries(),
                 tabs: tabs(),
@@ -1148,6 +1161,7 @@ fn app() -> Element {
                 on_import: import,
                 on_rename: move |e: catalog::Entry| { notice.set(None); dialog.set(Some(Dialog::Rename { dir: e.dir, name: e.name })) },
                 on_delete: move |e: catalog::Entry| { notice.set(None); dialog.set(Some(Dialog::Delete { dir: e.dir, name: e.name })) },
+            }
             }
         }
     }

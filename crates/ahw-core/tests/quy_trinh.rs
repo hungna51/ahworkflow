@@ -784,3 +784,16 @@ fn wf_33_a_drawn_document_keeps_its_name_and_drops_arrows_to_nowhere() {
     assert_eq!(d.blocks[1].title, "Chưa rõ");
     assert!(d.blocks[1].y > d.blocks[0].y);
 }
+
+#[test]
+fn wf_34_a_new_skill_is_not_written_over_one_that_is_there() {
+    let d = tempfile::tempdir().unwrap();
+    let text = format!("{TEXT}\nXem [phụ](phu.md) và [ngoài](../x.md).\n");
+    let s = Skill::create(d.path(), "thu", &text).unwrap();
+    std::fs::write(d.path().join("x.md"), "ngoài").unwrap();
+    std::fs::write(d.path().join("thu/phu.md"), "phụ").unwrap();
+    assert_eq!(s.led_to(), [("phu.md".to_owned(), "phụ".to_owned())]);
+    let again = Skill::create(d.path(), "thu", "khác");
+    assert_eq!(again, Err(SkillError::There("thu".into())));
+    assert_eq!(ahw_core::quy_trinh::skill::installed(d.path()), ["thu"]);
+}

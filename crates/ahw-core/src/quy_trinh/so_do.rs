@@ -158,15 +158,15 @@ impl Diagram {
         let mut ids = BTreeSet::new();
         for s in &self.steps {
             if s.id.is_empty() || !ids.insert(s.id.as_str()) {
-                return Err(format!("Khối \"{}\" thiếu mã hoặc trùng mã.", s.title));
+                return Err(format!("Bước \"{}\" thiếu mã hoặc trùng mã.", s.title));
             }
             if s.title.trim().is_empty() {
-                return Err("Có khối chưa có tên.".into());
+                return Err("Có bước chưa có tên.".into());
             }
             for l in &s.links {
                 if item_of(&l.item).is_none() {
                     return Err(format!(
-                        "Khối \"{}\" nối tới \"{}\", kho không có mục đó.",
+                        "Bước \"{}\" nối tới \"{}\", kho không có mục đó.",
                         s.title, l.item
                     ));
                 }
@@ -176,7 +176,7 @@ impl Diagram {
             if let Some(back) = &s.back
                 && !ids.contains(back.as_str())
             {
-                return Err(format!("Khối \"{}\" quay về một khối không có.", s.title));
+                return Err(format!("Bước \"{}\" quay về một bước không có.", s.title));
             }
         }
         Ok(())

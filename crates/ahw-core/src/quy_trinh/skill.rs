@@ -19,11 +19,13 @@ pub enum SkillError {
     Name,
     #[error("Không thấy skill {0} trên máy này.")]
     Missing(String),
+    #[error("Đã có skill {0}. Chọn tên khác.")]
+    There(String),
     #[error("Skill vừa được sửa ở nơi khác. Chưa ghi gì; xem lại phần đổi rồi lưu lại.")]
     Changed,
-    #[error("Không còn thấy đoạn của khối \"{0}\" trong skill. Vẽ lại sơ đồ rồi sửa tiếp.")]
+    #[error("Không còn thấy đoạn của bước \"{0}\" trong skill. Vẽ lại sơ đồ rồi sửa tiếp.")]
     Lost(String),
-    #[error("Đoạn của khối \"{0}\" có ở nhiều chỗ trong skill nên không sửa tự động được.")]
+    #[error("Đoạn của bước \"{0}\" có ở nhiều chỗ trong skill nên không sửa tự động được.")]
     Twice(String),
     #[error("{0}")]
     Io(String),
@@ -137,6 +139,37 @@ impl Skill {
         })
     }
 
+    /// A skill that is not there yet. Nothing is written over.
+    pub fn create(skills_dir: &Path, name: &str, text: &str) -> Result<Self, SkillError> {
+        if !plain_name(name) {
+            return Err(SkillError::Name);
+        }
+        let folder = skills_dir.join(name);
+        let path = folder.join(SKILL_FILE);
+        if path.exists() {
+            return Err(SkillError::There(name.to_owned()));
+        }
+        fs::create_dir_all(&folder).map_err(|e| io(&folder, e))?;
+        write_atomic(&path, text.as_bytes()).map_err(|e| io(&path, e))?;
+        Self::open(skills_dir, name)
+    }
+
+    /// The Markdown files of its folder that its text leads to, by name.
+    pub fn led_to(&self) -> Vec<(String, String)> {
+        let mut names: Vec<&str> = (self.text.split("](").skip(1))
+            .filter_map(|r| r.split_once(')').map(|(to, _)| to))
+            .filter(|n| n.strip_suffix(".md").is_some_and(plain_name))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        (names.into_iter())
+            .filter_map(|n| {
+                let text = fs::read_to_string(self.folder.join(n)).ok()?;
+                Some((n.to_owned(), text))
+            })
+            .collect()
+    }
+
     /// The folder of the original, where `so-do.json` is.
     pub fn folder(&self) -> &Path {
         &self.folder
@@ -191,13 +224,21 @@ impl Skill {
         all
     }
 
-    /// Goes back to a kept text; the text of now is kept as `stamp`.
-    pub fn restore(&self, kept: &str, stamp: &str) -> Result<Saved, SkillError> {
-        if !plain_name(kept) || kept == stamp {
+    /// One of the kept texts.
+    pub fn kept_text(&self, kept: &str) -> Result<String, SkillError> {
+        if !plain_name(kept) {
             return Err(SkillError::Name);
         }
         let path = self.folder.join(OLD_DIR).join(format!("SKILL.{kept}.md"));
-        let old = read(&path, &self.name)?;
+        read(&path, &self.name)
+    }
+
+    /// Goes back to a kept text; the text of now is kept as `stamp`.
+    pub fn restore(&self, kept: &str, stamp: &str) -> Result<Saved, SkillError> {
+        if kept == stamp {
+            return Err(SkillError::Name);
+        }
+        let old = self.kept_text(kept)?;
         self.write(&old, stamp)?;
         let mut installed = true;
         if self.installed != self.folder {
@@ -281,4 +322,18 @@ pub fn diff(old: &str, new: &str) -> Vec<DiffLine> {
     }
     out.extend(a[a.len() - tail..].iter().map(same));
     out
+}
+
+/// The skills installed on this machine, by name.
+pub fn installed(skills_dir: &Path) -> Vec<String> {
+    let mut all: Vec<String> = fs::read_dir(skills_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().join(SKILL_FILE).is_file())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| plain_name(n))
+        .collect();
+    all.sort_unstable();
+    all
 }
