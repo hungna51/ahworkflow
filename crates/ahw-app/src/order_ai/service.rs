@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ahw_core::context::Context;
 use ahw_core::donai::board::State;
-use ahw_core::donai::inbox::{Inbox, Notice};
+use ahw_core::donai::inbox::{Delivery, Inbox, Notice};
 use ahw_core::donai::order::OrderRef;
 use ahw_core::donai::status::{self, Waiting};
 use ahw_core::plugins::PluginManager;
@@ -20,6 +20,7 @@ use super::table::{StatusTable, TableRow, table_rows};
 use super::teams_plugin;
 use crate::assistant::{self, Assistant};
 use crate::bell::AssistantWaiting;
+use crate::quy_trinh::chay::{self, Live, Rules};
 use crate::strings::t;
 
 /// How often the thread looks; the kept chats of orders less often.
@@ -40,6 +41,9 @@ pub struct Intake {
     data_dir: PathBuf,
     hub: Arc<OrderAi>,
     service: Arc<Service>,
+    assistant: Arc<Assistant>,
+    /// The rules of the processes (G20).
+    pub rules: Arc<Rules>,
 }
 
 /// Starts the intake of this app; it ends with the app.
@@ -56,6 +60,24 @@ pub fn start(
     // The pinned chat is there from the first start.
     assistant.coordinator()?;
     let service = Arc::new(Service::new(data_dir, Arc::clone(&hub)));
+    let rules = Arc::new(Rules::new(data_dir, &crate::quy_trinh::skills_dir()));
+    let chats = Arc::clone(&assistant);
+    let open = move |d: &Delivery| {
+        // Another model does not know the skills.
+        if !chats.claude_selected() {
+            return Err(t("qt.need_claude").to_owned());
+        }
+        if chats.active().len() >= assistant::MAX_RUNNING {
+            return Err(String::new());
+        }
+        let id = chats.new_chat()?;
+        chats.rename(&id, &d.code)?;
+        chats.post(&id, &d.text, &[], "").map(|_| ())
+    };
+    service.set_processes(Arc::clone(&rules), Box::new(open));
+    let rules_plugin = Arc::clone(&manager);
+    chay::start(Arc::clone(&rules), move || teams_plugin(&rules_plugin));
+    let kept = Arc::clone(&assistant);
     let looked = Arc::clone(&service);
     std::thread::spawn(move || {
         let mut beat = 0u32;
@@ -86,6 +108,8 @@ pub fn start(
         data_dir: data_dir.to_owned(),
         hub,
         service,
+        assistant: kept,
+        rules,
     })
 }
 
@@ -96,6 +120,26 @@ impl Intake {
             self.hub.board_state(&order.key()),
             Some(State::Running | State::Waiting)
         )
+    }
+
+    /// The sessions that run a skill now, and at which step they are.
+    pub fn live(&self) -> Vec<Live> {
+        let mut all = self.hub.running();
+        let active = self.assistant.active();
+        if !active.is_empty() {
+            let names = self.assistant.chats();
+            for (id, _) in active {
+                let name = (names.iter().find(|c| c.id == id)).map(|c| c.name.clone());
+                let lines = self.assistant.lines(&id).into_iter().map(|l| l.event);
+                all.push((name.unwrap_or_default(), lines.collect()));
+            }
+        }
+        (all.into_iter())
+            .filter_map(|(name, events)| {
+                let (skill, at) = chay::at_of(&events)?;
+                Some(Live { skill, name, at })
+            })
+            .collect()
     }
 
     /// The lines for the bell, taken once.

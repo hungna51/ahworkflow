@@ -243,6 +243,13 @@ impl Teams {
         self.tool("doc-don", json!({}), READ).map_err(Failure::why)
     }
 
+    /// What the rules of the processes look at.
+    pub fn facts(&self) -> Result<crate::quy_trinh::dieu_kien::Order, String> {
+        Ok(crate::quy_trinh::dieu_kien::Order::from_row(
+            &self.order_row()?,
+        ))
+    }
+
     pub fn order_info(&self) -> Result<OrderInfo, String> {
         let row = self.order_row()?;
         let text = |k: &str| match &row[k] {

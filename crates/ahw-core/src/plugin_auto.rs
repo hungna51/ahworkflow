@@ -152,7 +152,24 @@ pub fn run_due(plugin: &dyn PluginRun) -> Result<Vec<String>, String> {
     let v: Value = serde_json::from_str(&ran.stdout).map_err(|e| e.to_string())?;
     Ok((v["thong_bao_app"].as_array().into_iter().flatten())
         .filter_map(|s| s.as_str().map(str::to_owned))
+        .chain(old_calls(&v["workflow_goi"]))
         .collect())
+}
+
+/// Says that the workflows some rules still call run no more (G20 spec 33).
+pub(crate) fn old_calls(calls: &Value) -> Vec<String> {
+    let text = |c: &Value, key: &str| c[key].as_str().unwrap_or_default().to_owned();
+    (calls.as_array().into_iter().flatten())
+        .map(|c| {
+            format!(
+                "Quy tắc Auto «{}» gọi workflow «{}» cho đơn {}: kiểu này đã bỏ, không chạy gì. \
+                 Vào tab Workflow, chọn quy trình rồi thêm điều kiện chạy.",
+                text(c, "ten_quy_tac"),
+                text(c, "workflow"),
+                text(c, "ma_don")
+            )
+        })
+        .collect()
 }
 
 /// Quick JSON presets offered inside the Add/Edit dialog.
@@ -182,21 +199,6 @@ pub const PRESETS: &[(&str, &str)] = &[
   "dieu_kien": [],
   "lam": [
     { "loai": "chuyen_tiep_tin", "kenh_dich": "OHTA-日本" }
-  ]
-}"#,
-    ),
-    (
-        "Báo workflow",
-        r#"{
-  "ten": "Báo workflow khi đơn hoàn thành",
-  "chu_ky_phut": 5,
-  "khi": { "loai": "dinh_ky" },
-  "dieu_kien": [
-    { "cot": "TrangThai", "op": "bang", "gia_tri": "Đã hoàn thành" }
-  ],
-  "lam": [
-    { "loai": "chay_workflow", "workflow": "xu-ly-don-moi" },
-    { "loai": "thong_bao", "noi_dung": "Đã báo workflow cho đơn {{ma_don}}" }
   ]
 }"#,
     ),
@@ -309,6 +311,14 @@ mod tests {
         let ok = Fake(0, r#"{"view":"auto_ds","thong_bao_app":["Đơn mới"]}"#, "");
         assert_eq!(run_due(&ok).unwrap(), ["Đơn mới"]);
         assert_eq!(run_due(&Fake(0, "{}", "")).unwrap(), Vec::<String>::new());
+        let old = Fake(
+            0,
+            r#"{"thong_bao_app":[],"workflow_goi":[{"workflow":"lam-don","ma_don":"131","ten_quy_tac":"Q"}]}"#,
+            "",
+        );
+        let said = run_due(&old).unwrap();
+        assert_eq!(said.len(), 1);
+        assert!(said[0].contains("«lam-don»") && said[0].contains("131"));
         assert_eq!(run_due(&Fake(1, "", "hỏng\n")).unwrap_err(), "hỏng");
     }
     use crate::plugin_tab::FieldKind;

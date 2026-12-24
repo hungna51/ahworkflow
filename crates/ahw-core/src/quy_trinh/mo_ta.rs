@@ -156,11 +156,11 @@ impl Doc {
         }
         let mut ids = BTreeSet::new();
         if let Some(b) = (self.blocks.iter()).find(|b| b.id.is_empty() || !ids.insert(&b.id)) {
-            return Err(format!("Khối \"{}\" thiếu mã hoặc trùng mã.", b.title));
+            return Err(format!("Ô \"{}\" thiếu mã hoặc trùng mã.", b.title));
         }
         if (self.arrows.iter()).any(|a| !ids.contains(&a.from) || !ids.contains(&a.to)) {
             return Err(format!(
-                "Sơ đồ \"{}\" có mũi tên nối tới khối không có.",
+                "Sơ đồ \"{}\" có mũi tên nối tới ô không có.",
                 self.name
             ));
         }
@@ -398,6 +398,13 @@ pub fn wire(from: &Block, to: &Block) -> (String, i32, i32) {
     let x1 = if right { from.x + WIDTH } else { from.x };
     let x2 = if right == facing { to.x } else { to.x + WIDTH };
     let (y1, y2) = (from.y + from.height() / 2, to.y + to.height() / 2);
+    if facing && to.y + to.height() < from.y {
+        // Round the outside, so a way back does not cross the blocks between.
+        let x2 = if right { to.x + WIDTH - 30 } else { to.x + 30 };
+        let d = format!("M{x1} {y1}H{x2}V{}", to.y + to.height());
+        let half_words = if right { -40 } else { 40 };
+        return (d, x2 + half_words, y1 - 8);
+    }
     let out = if right { 60 } else { -60 };
     let back = if facing { -out } else { out };
     let d = format!("M{x1} {y1}C{} {y1} {} {y2} {x2} {y2}", x1 + out, x2 + back);

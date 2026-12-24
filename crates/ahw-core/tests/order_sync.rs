@@ -1103,3 +1103,20 @@ fn os_28_an_order_only_looked_at_gets_its_files_when_it_is_in_work_again() {
     assert!(r.folder(9).join("a.pdf").is_file());
     assert!(r.folder(9).join("tep-chat/c.pdf").is_file());
 }
+
+#[test]
+fn os_90_the_orders_in_work_are_known_only_after_a_whole_look() {
+    let r = Rig::new();
+    r.set(1, |o| o.status = vec!["Đang check"]);
+    r.set(2, |o| o.status = vec!["Đã hoàn thành"]);
+    assert_eq!(r.sync.orders(), None);
+    r.beat();
+    let all = r.sync.orders().unwrap();
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].order, r.order(1));
+    assert_eq!(all[0].status, ["Đang check"]);
+    // A look that did not reach Teams is no empty list.
+    r.w(|w| w.no_plugin = true);
+    r.beat();
+    assert_eq!(r.sync.orders(), None);
+}

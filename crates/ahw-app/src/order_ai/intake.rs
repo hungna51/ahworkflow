@@ -3,7 +3,7 @@
 //! runs while the app runs, in the window or in the tray.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use ahw_core::donai::board::State;
 use ahw_core::donai::inbox::{Delivery, Inbox, Job, Notice, NoticeKind};
@@ -12,6 +12,7 @@ use ahw_core::donai::status;
 use ahw_core::donai::teams::{PluginRun, Teams, ai_name};
 
 use super::hub::OrderAi;
+use crate::quy_trinh::chay::{Heard, Rules};
 use crate::strings::t;
 
 /// How often Teams is read.
@@ -24,6 +25,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Opens a chat of its own for work of no order; an empty error says "later".
+pub type OpenChat = Box<dyn Fn(&Delivery) -> Result<(), String> + Send + Sync>;
+
 pub struct Service {
     data_dir: PathBuf,
     hub: Arc<OrderAi>,
@@ -31,6 +35,10 @@ pub struct Service {
     polled_ms: Mutex<u64>,
     /// The last failure told at the bell.
     told: Mutex<String>,
+    /// The rules of the processes (G20), and who opens a chat for a whole job.
+    processes: OnceLock<(Arc<Rules>, OpenChat)>,
+    /// When a row the rules need may be read again.
+    hear_ms: Mutex<u64>,
 }
 
 impl Service {
@@ -41,7 +49,13 @@ impl Service {
             inbox: Inbox::new(data_dir),
             polled_ms: Mutex::new(0),
             told: Mutex::default(),
+            processes: OnceLock::new(),
+            hear_ms: Mutex::default(),
         }
+    }
+
+    pub fn set_processes(&self, rules: Arc<Rules>, open: OpenChat) {
+        let _ = self.processes.set((rules, open));
     }
 
     /// A failure is told once, until another one or a success.
@@ -103,7 +117,7 @@ impl Service {
         };
         for d in work {
             // An empty error says the work waits for a later look.
-            if let Err(e) = self.hand(d, plugin.as_ref(), post)
+            if let Err(e) = self.hand(d, plugin.as_ref(), now_ms, post)
                 && !e.is_empty()
             {
                 failed = Some(e);
@@ -141,6 +155,7 @@ impl Service {
         &self,
         d: Delivery,
         plugin: Option<&Plugin>,
+        now_ms: u64,
         post: &mut dyn FnMut(&str) -> Result<(), String>,
     ) -> Result<(), String> {
         match (d.job, d.order.clone()) {
@@ -161,11 +176,30 @@ impl Service {
                 let Some((_, run)) = plugin.filter(|(id, _)| *id == order.plugin) else {
                     return Ok(());
                 };
+                if let Some((rules, _)) = self.processes.get() {
+                    if now_ms < *lock(&self.hear_ms) {
+                        return Err(String::new());
+                    }
+                    let teams = Teams::new(Arc::clone(run), order.clone());
+                    let heard = rules.hear(&d, &|| teams.facts(), now_ms);
+                    if heard.is_err() {
+                        *lock(&self.hear_ms) = now_ms + POLL_MS;
+                    }
+                    if heard? == Heard::Taken {
+                        return Ok(());
+                    }
+                }
                 // Told at the bell, and tried again at the next look.
                 self.hub.ready()?;
                 let session = self.hub.session(order, &d.code, Arc::clone(run));
                 self.hub.deliver(&session, d);
                 Ok(())
+            }
+            (Job::Start, None) if self.processes.get().is_some() => {
+                if let Some((_, open)) = self.processes.get() {
+                    open(&d)?;
+                }
+                self.inbox.done(&d.id)
             }
             // Work that names no order has nowhere to go.
             _ => self.inbox.done(&d.id),

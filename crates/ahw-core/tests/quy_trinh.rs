@@ -1,7 +1,7 @@
 //! G20: the Workflow tab. The numbers are the articles of the spec.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
@@ -783,4 +783,79 @@ fn wf_33_a_drawn_document_keeps_its_name_and_drops_arrows_to_nowhere() {
     assert_eq!((d.name.as_str(), d.arrows.len()), ("Tên", 1));
     assert_eq!(d.blocks[1].title, "Chưa rõ");
     assert!(d.blocks[1].y > d.blocks[0].y);
+}
+
+#[test]
+fn wf_34_a_new_skill_is_not_written_over_one_that_is_there() {
+    let d = tempfile::tempdir().unwrap();
+    let text = format!("{TEXT}\nXem [phụ](phu.md) và [ngoài](../x.md).\n");
+    let s = Skill::create(d.path(), "thu", &text).unwrap();
+    std::fs::write(d.path().join("x.md"), "ngoài").unwrap();
+    std::fs::write(d.path().join("thu/phu.md"), "phụ").unwrap();
+    assert_eq!(s.led_to(), [("phu.md".to_owned(), "phụ".to_owned())]);
+    let again = Skill::create(d.path(), "thu", "khác");
+    assert_eq!(again, Err(SkillError::There("thu".into())));
+    assert_eq!(ahw_core::quy_trinh::skill::installed(d.path()), ["thu"]);
+}
+
+#[test]
+fn wf_35_a_row_of_the_list_says_what_the_filters_look_at() {
+    let o = Order::from_row(&json!({
+        "ma": " 130001 ",
+        "do_kho": "3.0",
+        "han": "2026-12-25T12:00:00+07:00",
+        "trang_thai": "Đang check, Câu hỏi - xác nhận",
+        "cot": { "CÔNG TY": "Công ty A", "Số lượng bản vẽ": "", "SỐ LƯỢNG BẢN VẼ": "12" },
+    }));
+    assert_eq!(
+        (o.code.as_str(), o.company.as_str()),
+        ("130001", "Công ty A")
+    );
+    assert_eq!((o.level, o.plates), (Some(3), Some(12)));
+    assert_eq!(o.deadline, NaiveDate::from_ymd_opt(2026, 12, 25));
+    assert_eq!(o.status, ["Đang check", "Câu hỏi - xác nhận"]);
+    // What the row does not say stays unknown.
+    assert_eq!(Order::from_row(&json!({})), Order::default());
+}
+
+#[test]
+fn wf_36_a_missed_time_finds_its_orders_when_it_is_run() {
+    let easy = Rule {
+        filters: vec![is(Col::Level, Op::UpTo, "3")],
+        ..clock("c", "17:00")
+    };
+    let b = book(vec![process("Làm đơn", true, vec![easy])]);
+    assert!(b.wants_orders());
+    let all = orders(&[
+        ("k1", order("1", "Đang check", 2)),
+        ("k2", order("2", "Đang check", 5)),
+    ]);
+    let mut ledger = Ledger::default();
+    let fires = ledger.look(&b, None, at(21, 18, 0), |_| at(1, 0, 0));
+    assert_eq!(fires[0].why, Why::Missed("17:00".into()));
+    assert_eq!(
+        b.missed(&fires[0], &all, day(21)).unwrap(),
+        [("k1".into(), "1".into())]
+    );
+    // A rule that was taken away since runs nothing.
+    assert_eq!(book(Vec::new()).missed(&fires[0], &all, day(21)), None);
+}
+
+/// Asks the real Claude Code to draw a skill: `AHW_WF_SKILLS` is the skills folder, `AHW_WF_NAME`
+/// the skill. It writes `so-do.json`, so give it a copy.
+#[test]
+#[ignore = "asks the real Claude Code"]
+fn wf_90_a_real_skill_is_drawn() {
+    let dir = PathBuf::from(std::env::var("AHW_WF_SKILLS").unwrap());
+    let skill = Skill::open(&dir, &std::env::var("AHW_WF_NAME").unwrap()).unwrap();
+    // An installed copy names its original, and the diagram would be written there.
+    assert!(skill.folder().starts_with(&dir), "take the origin line out");
+    let ask = tro_ly::ClaudeOnce {
+        program: ahw_core::claude::find().unwrap(),
+        cwd: dir.clone(),
+    };
+    let on = AtomicBool::new(false);
+    let d = tro_ly::draw(&ask, &skill.text, &skill.led_to(), None, &on).unwrap();
+    d.save(skill.folder()).unwrap();
+    assert!(d.steps.iter().filter(|s| !s.source.is_empty()).count() * 2 > d.steps.len());
 }

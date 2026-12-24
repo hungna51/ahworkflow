@@ -25,7 +25,7 @@ pub trait Ask: Send + Sync {
     fn ask(&self, prompt: &str, cancel: &AtomicBool) -> Result<String, String>;
 }
 
-/// The installed Claude Code, asked once: no tools, no skills, no MCP, nothing kept.
+/// The installed Claude Code, asked once: no tools, no skills, no hooks, no MCP, nothing kept.
 pub struct ClaudeOnce {
     pub program: PathBuf,
     /// The folder it runs in.
@@ -37,7 +37,7 @@ impl Ask for ClaudeOnce {
         let mut child = hidden(&self.program)
             .args(["-p", "--output-format", "json", "--tools", ""])
             .args(["--strict-mcp-config", "--disable-slash-commands"])
-            .arg("--no-session-persistence")
+            .args(["--no-session-persistence", "--setting-sources", ""])
             .current_dir(&self.cwd)
             .env_remove("CLAUDECODE")
             .stdin(Stdio::piped())
@@ -263,7 +263,7 @@ pub fn changed(old: &Diagram, new: &Diagram) -> Result<Vec<Piece>, String> {
     };
     let unclear = |s: &Step| {
         format!(
-            "Khối \"{}\" chưa rõ ứng với đoạn nào của skill. Vẽ lại từ skill rồi sửa tiếp.",
+            "Bước \"{}\" chưa rõ ứng với đoạn nào của skill. Vẽ lại từ skill rồi sửa tiếp.",
             s.title
         )
     };
@@ -387,14 +387,14 @@ pub fn rewrite(
                     new: s.moi.clone(),
                 }),
                 _ => Err(format!(
-                    "Trợ lý chưa sửa đoạn của khối \"{}\". Thử lại.",
+                    "Trợ lý chưa sửa đoạn của bước \"{}\". Thử lại.",
                     p.step
                 )),
             }
         })
         .collect::<Result<_, _>>()?;
     if edits.iter().all(|e| e.old == e.new) {
-        return Err("Trợ lý không đổi đoạn nào. Tả rõ hơn trong khối rồi thử lại.".into());
+        return Err("Trợ lý không đổi đoạn nào. Tả rõ hơn trong bước rồi thử lại.".into());
     }
     Ok(edits)
 }
@@ -520,7 +520,7 @@ pub fn draw_doc(
         .filter(|a| has(&a.from) && has(&a.to))
         .collect();
     if out.blocks.is_empty() {
-        return Err("Trợ lý không vẽ được khối nào từ nguồn này.".into());
+        return Err("Trợ lý không vẽ được ô nào từ nguồn này.".into());
     }
     out.check()?;
     out.arrange();

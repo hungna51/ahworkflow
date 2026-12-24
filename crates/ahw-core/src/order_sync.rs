@@ -205,8 +205,20 @@ struct State {
     accounts: Option<Vec<String>>,
     /// The last look did not reach Teams.
     offline: bool,
+    /// Every list was read at the last look.
+    whole: bool,
     told_full: bool,
     told_trash: bool,
+}
+
+/// An order that is kept up to date, as the last look saw it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub order: OrderRef,
+    pub code: String,
+    pub status: Vec<String>,
+    /// Changes with every change of its row.
+    pub etag: String,
 }
 
 pub struct OrderSync {
@@ -346,6 +358,7 @@ impl OrderSync {
         }
         let done = self.look_at_all();
         let mut state = self.lock();
+        state.whole = done == Ok(true);
         if done.is_err() {
             // Nothing else gets through either; no try is lost on it.
             state.text_off = true;
@@ -355,17 +368,43 @@ impl OrderSync {
             state.failed.clear();
         }
         state.offline = done.is_err();
-        done
+        done.map(|_| ())
     }
 
-    fn look_at_all(&self) -> Result<(), String> {
+    /// The orders in work, once every list was read. A list that could not be read is `None`,
+    /// never an empty one.
+    pub fn orders(&self) -> Option<Vec<Listed>> {
+        let state = self.lock();
+        if !state.whole {
+            return None;
+        }
+        let of = |(plugin, source): &ListKey, id: &String, e: &Entry| Listed {
+            order: OrderRef {
+                plugin: plugin.clone(),
+                source: source.clone(),
+                id: id.clone(),
+            },
+            code: e.code.clone(),
+            status: e.status.clone(),
+            etag: e.etag.clone(),
+        };
+        let all = state.lists.iter().flat_map(|(key, list)| {
+            (list.orders.iter())
+                .filter(|(_, e)| e.followed && e.gone_at.is_none())
+                .map(move |(id, e)| of(key, id, e))
+        });
+        Some(all.collect())
+    }
+
+    /// Whether every list was read.
+    fn look_at_all(&self) -> Result<bool, String> {
         let (plugin, run) = self.host.plugin().ok_or("không có plugin Teams")?;
         let who = ask(&*run, "dang-dung", &json!({}), READ).map_err(|e| self.wait(e))?;
         let accounts: Vec<String> = ids(&who["cac_id"]).map(str::to_owned).collect();
         self.forget_others(&plugin, accounts);
         let account = account_of(&who);
         if account.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         // One list that cannot be read does not hold the others.
         let mut done = Vec::new();
@@ -376,9 +415,9 @@ impl OrderSync {
             for e in done.iter().filter_map(|d| d.as_ref().err()) {
                 eprintln!("order sync: {e}");
             }
-            return Ok(());
+            return Ok(done.iter().all(Result::is_ok));
         }
-        done.into_iter().next().unwrap_or(Ok(()))
+        done.into_iter().next().unwrap_or(Ok(())).map(|()| false)
     }
 
     /// Keeps the pause Microsoft asked for; the text of the error for the log.
