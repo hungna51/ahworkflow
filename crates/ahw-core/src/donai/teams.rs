@@ -4,14 +4,16 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
 use super::order::OrderRef;
 use super::outbox::{Draft, SendError, Sender};
 use super::{Permit, SendKind};
+use crate::order_copy;
 use crate::plugin_settings::ProcessEnv;
+use crate::store::write_atomic;
 
 /// A read of the plugin.
 const READ: Duration = Duration::from_secs(150);
@@ -328,8 +330,9 @@ impl Teams {
         copy_new(from, into)
     }
 
-    /// Copies the order's attachments into `into`; returns the names of the new ones. A
-    /// file the session changed is never written over.
+    /// Copies the order's attachments into `into`; returns the names of the new ones. A file the
+    /// 60 second look fetched before is replaced when Teams has a newer version (`docs/specs/mo-don-nhanh.md` A5); any other
+    /// file there is never written over.
     pub fn fetch_files(&self, into: &Path) -> Result<Vec<String>, String> {
         let got = self
             .tool("tai-tep", json!({}), SEND)
@@ -338,8 +341,34 @@ impl Teams {
         let mut names = Vec::new();
         for path in got["tep"].as_array().into_iter().flatten() {
             let from = Path::new(path.as_str().unwrap_or_default());
-            if from.file_name().is_some() {
+            let Some(name) = from.file_name().map(|n| n.to_string_lossy()) else {
+                continue;
+            };
+            if !order_copy::is_fetched(into, &name) {
                 names.extend(copy_new(from, into)?);
+                continue;
+            }
+            let bytes = fs::read(from).map_err(|e| format!("{name}: {e}"))?;
+            let size = bytes.len() as u64;
+            let Some(want) = order_copy::newer(into, &name, size) else {
+                continue;
+            };
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64);
+            let to = order_copy::target(into, &want);
+            let same = fs::read(&to).is_ok_and(|b| b == bytes);
+            let done = if same {
+                Ok(())
+            } else {
+                write_atomic(&to, &bytes)
+            }
+            .and_then(|()| order_copy::fetched(into, &want, &want.mark, size, now, false));
+            match done {
+                Ok(()) if same => {}
+                Ok(()) => names.push(name.into_owned()),
+                // Open in CAD, most likely: the 60 second look tries it again (A5.4).
+                Err(e) => self.warn(format!("{name}: {e}")),
             }
         }
         Ok(names)

@@ -231,9 +231,15 @@ fn send_card(card: &SendCard, on: EventHandler<PaneAct>) -> Element {
     }
 }
 
-/// The tab's content; `input` is what the composer holds.
+/// The tab's content; `input` is what the composer holds. `wait`: the order is being read again, so
+/// nothing new is given to the AI.
 #[component]
-pub fn AiPane(view: PaneView, input: String, on: EventHandler<PaneAct>) -> Element {
+pub fn AiPane(
+    view: PaneView,
+    input: String,
+    #[props(default)] wait: bool,
+    on: EventHandler<PaneAct>,
+) -> Element {
     let empty = input.trim().is_empty();
     let footer = if view.model.is_empty() {
         t("order.ai.footer_default").to_owned()
@@ -289,6 +295,7 @@ pub fn AiPane(view: PaneView, input: String, on: EventHandler<PaneAct>) -> Eleme
                         class: PRIMARY,
                         r#type: "button",
                         "data-role": "ai-start",
+                        disabled: wait,
                         onclick: move |_| on.call(PaneAct::Start),
                         {t("order.ai.start")}
                     }
@@ -367,7 +374,9 @@ pub fn AiPane(view: PaneView, input: String, on: EventHandler<PaneAct>) -> Eleme
                     onkeydown: move |e: KeyboardEvent| {
                         if e.key() == Key::Enter && !e.modifiers().shift() && !e.is_composing() {
                             e.prevent_default();
-                            on.call(PaneAct::Send(input.clone()));
+                            if !wait {
+                                on.call(PaneAct::Send(input.clone()));
+                            }
                         }
                     },
                 }
@@ -384,7 +393,7 @@ pub fn AiPane(view: PaneView, input: String, on: EventHandler<PaneAct>) -> Eleme
                     class: PRIMARY,
                     r#type: "button",
                     "data-role": "ai-send",
-                    disabled: empty,
+                    disabled: empty || wait,
                     onclick: move |_| on.call(PaneAct::Send(sent.clone())),
                     {t("order.ai.send")}
                 }
@@ -414,7 +423,12 @@ fn open(env: &AiEnv, o: &OrderOpen) -> Result<(Arc<OrderAi>, Arc<Session>), Stri
 
 /// The AI tab of the window of order `o`. Draws nothing without [`AiCtx`].
 #[component]
-pub fn AiTab(o: OrderOpen, code: String, on_wait: EventHandler<bool>) -> Element {
+pub fn AiTab(
+    o: OrderOpen,
+    code: String,
+    #[props(default)] wait: bool,
+    on_wait: EventHandler<bool>,
+) -> Element {
     let Some(AiCtx(Some(env))) = try_use_context::<AiCtx>() else {
         return rsx! {};
     };
@@ -502,6 +516,6 @@ pub fn AiTab(o: OrderOpen, code: String, on_wait: EventHandler<bool>) -> Element
         shown.notice = Some(e);
     }
     rsx! {
-        AiPane { view: shown, input: input(), on }
+        AiPane { view: shown, input: input(), wait, on }
     }
 }

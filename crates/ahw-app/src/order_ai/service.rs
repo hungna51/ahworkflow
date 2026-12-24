@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ahw_core::context::Context;
+use ahw_core::donai::board::State;
 use ahw_core::donai::inbox::{Inbox, Notice};
 use ahw_core::donai::order::OrderRef;
 use ahw_core::donai::status::{self, Waiting};
@@ -89,6 +90,14 @@ pub fn start(
 }
 
 impl Intake {
+    /// Whether the AI works on `order`, or waits for an answer in the middle of it.
+    pub fn works_on(&self, order: &OrderRef) -> bool {
+        matches!(
+            self.hub.board_state(&order.key()),
+            Some(State::Running | State::Waiting)
+        )
+    }
+
     /// The lines for the bell, taken once.
     pub fn take_notices(&self) -> Vec<Notice> {
         let inbox = Inbox::new(&self.data_dir);

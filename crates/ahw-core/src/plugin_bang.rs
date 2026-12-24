@@ -632,6 +632,19 @@ pub fn run_stdin(source: &str, view: &str, over: Option<&Query>) -> Value {
     json!({ "inputs": { "nguon": source }, "truy_van": q })
 }
 
+/// The list (source, view) a run asks for when a kept copy can stand in for its answer: `None`
+/// inside is the one the tab opens with. A run that says its own group, sort, filters or search
+/// has no copy.
+pub fn kept_as(stdin: &Value) -> Option<Option<(String, String)>> {
+    let q = stdin["truy_van"].as_object()?;
+    if q.len() == 1 && q.get("mo_tab") == Some(&json!(true)) {
+        return Some(None);
+    }
+    let view = q.get("che_do_xem")?.as_str()?;
+    let source = stdin["inputs"]["nguon"].as_str()?;
+    (q.len() == 1).then(|| Some((source.to_owned(), view.to_owned())))
+}
+
 /// What view management commands send to `tab che-do-xem-luu`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ViewOp {

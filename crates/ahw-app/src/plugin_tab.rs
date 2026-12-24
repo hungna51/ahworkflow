@@ -173,8 +173,33 @@ pub fn run_job(manager: Option<&PluginManager>, plugin: &str, job: &Job) -> Resu
         Some(m) => m.process_env(plugin)?,
         None => ProcessEnv::default(),
     };
-    plugin_tab::run_screen(&job.dir, &job.command, &job.stdin, &env, job.timeout)
-        .map_err(|e| e.to_string())
+    let screen = plugin_tab::run_json(&job.dir, &job.command, &job.stdin, &env, job.timeout)
+        .and_then(|v| Ok((plugin_tab::read_screen(&v, &job.dir)?, v)));
+    let (screen, answer) = screen.map_err(|e| e.to_string())?;
+    if plugin_bang::is_orders_command(&job.command) {
+        crate::order_beat::keep_list(&crate::data_dir(), plugin, &job.stdin, &screen, &answer);
+    }
+    Ok(screen)
+}
+
+/// Shows the kept list of what `job` asks for while it runs.
+async fn show_kept(
+    manager: Option<Arc<PluginManager>>,
+    plugin: String,
+    job: Job,
+    mut panel: Signal<Panel>,
+) {
+    let Some(which) = panel.peek().kept_for(&job.stdin) else {
+        return;
+    };
+    let at = job.at;
+    let kept = tokio::task::spawn_blocking(move || {
+        let who = crate::order_beat::account(manager.as_deref(), &plugin, &job.dir, &job.command);
+        crate::order_beat::kept_list(&crate::data_dir(), &plugin, &job.dir, &who, which)
+    });
+    if let Ok(Some((screen, kept_at))) = kept.await {
+        panel.write().show_copy(at, screen, kept_at);
+    }
 }
 
 /// Runs a command next to the tab's own (search hints, tags) off the UI thread, without touching the
@@ -276,6 +301,10 @@ pub struct Panel {
     pub recount: u32,
     /// A page failed: the table does not ask again by itself until "Thử lại" or a new query.
     pub page_failed: bool,
+    /// When the list on screen was read, while it is a copy kept on this computer.
+    pub copy: Option<u64>,
+    /// The screen itself is being read, at first or by a query.
+    pub renewing: bool,
     /// The stdin that made the screen: the next page repeats it with the cursor.
     last: Option<Value>,
     /// The stdin of the query that runs now; it becomes `last` when the screen comes.
@@ -299,6 +328,8 @@ impl Panel {
             edited: None,
             recount: 0,
             page_failed: false,
+            copy: None,
+            renewing: false,
             last: None,
             sent: None,
             seq: 0,
@@ -326,6 +357,7 @@ impl Panel {
             json!({})
         };
         self.sent = Some(stdin.clone());
+        self.renewing = true;
         self.job_of(self.now.clone(), stdin, plugin_tab::TIMEOUT)
     }
 
@@ -345,6 +377,12 @@ impl Panel {
     /// What the user typed goes on stdin only (G8 N4).
     pub fn start(&mut self, run: Run) -> Option<Job> {
         if self.busy.is_some() {
+            return None;
+        }
+        // Only a list that was just read is paged, edited or changed (`docs/specs/mo-don-nhanh.md` A7.2).
+        let query = matches!(run.target, Target::Query(_));
+        let orders = matches!(&self.state, State::Ready(v) if matches!(v.body, TabBody::Orders(_)));
+        if orders && (self.copy.is_some() || self.renewing) && !query {
             return None;
         }
         let (command, stdin, timeout) = match &run.target {
@@ -442,6 +480,7 @@ impl Panel {
             }
         };
         let job = self.job_of(command, stdin, timeout.unwrap_or(plugin_tab::TIMEOUT));
+        self.renewing = query;
         self.busy = Some(run);
         Some(job)
     }
@@ -480,11 +519,40 @@ impl Panel {
         self.notice.is_none().then(|| path.to_owned())
     }
 
+    /// Which kept list can stand in for the answer to `stdin`: not one that is on screen already, a
+    /// refresh would bring older values back for a moment.
+    pub fn kept_for(&self, stdin: &Value) -> Option<Option<(String, String)>> {
+        let which = plugin_bang::kept_as(stdin)?;
+        let now = match &self.state {
+            State::Ready(v) => match &v.body {
+                TabBody::Orders(o) => Some((o.source.clone(), o.view.clone())),
+                _ => None,
+            },
+            _ => None,
+        };
+        (now.is_none() || which != now && which.is_some()).then_some(which)
+    }
+
+    /// The kept list of what the run `at` asks for, read at `kept_at`: it shows until the run ends.
+    pub fn show_copy(&mut self, at: u32, screen: Screen, kept_at: u64) {
+        if at != self.seq || !self.renewing {
+            return;
+        }
+        let over = matches!(&self.state, State::Ready(v) if matches!(v.body, TabBody::Orders(_)));
+        self.state = State::Ready(screen.view);
+        self.more = screen.more;
+        self.notice = None;
+        self.copy = Some(kept_at);
+        self.shown += u32::from(!over);
+        self.rev += 1;
+    }
+
     /// The run `at` ended. One that a newer run has overtaken changes nothing (G8 item 42).
     pub fn finish(&mut self, at: u32, done: Result<Screen, String>) {
         if at != self.seq {
             return;
         }
+        self.renewing = false;
         match (done, self.busy.take()) {
             (Ok(screen), ran) if matches!(screen.view.body, TabBody::Views(_)) => {
                 self.views_done(screen, ran);
@@ -542,6 +610,7 @@ impl Panel {
                 {
                     **new = std::mem::take(&mut **new).over((**old).clone());
                 }
+                self.copy = None;
                 self.last = self.sent.take();
                 // An Orders screen over an Orders screen keeps the toolbar and its open panels (G14 v2 A3);
                 // the knowledge store keeps its panel and what is typed in it (G18c).
@@ -580,6 +649,22 @@ impl Panel {
                 eprintln!("gia_tri_cot `{col}`: {why}");
                 self.values_done(col.clone(), vec![]);
                 self.notice = Some(format!("{} {col}", t("orders.values_failed")));
+            }
+            // The list stays readable (A8); the reload button and the next look try again.
+            (
+                Err(why),
+                None
+                | Some(Run {
+                    target: Target::Query(_),
+                    ..
+                }),
+            ) if self.copy.is_some() => {
+                self.sent = None;
+                self.notice = Some(format!(
+                    "{}. {}",
+                    not_fresh(self.copy.unwrap_or_default()),
+                    refusal(&why)
+                ));
             }
             (Err(why), Some(run)) => {
                 match run.target {
@@ -705,6 +790,11 @@ impl Panel {
     }
 }
 
+/// "Chưa cập nhật được, đang xem bản lưu lúc 14:05".
+pub(crate) fn not_fresh(at: u64) -> String {
+    t("order.not_fresh").replace("{at}", &crate::order_beat::clock(at))
+}
+
 /// What the plugin said when it refused a query: its message without the exit code in front.
 pub(crate) fn refusal(why: &str) -> String {
     match why
@@ -826,6 +916,12 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
             if plugin_bang::is_orders_command(&job.command) {
                 job.stdin = ahw_core::plugin_tim::open_stdin();
             }
+            // Coming back to the tab shows its last screen; only the first time asks the disk.
+            if plugin_bang::is_orders_command(&job.command)
+                && matches!(panel.peek().state, State::Loading)
+            {
+                spawn(show_kept(m.clone(), p.clone(), job.clone(), panel));
+            }
             execute(m, p, job, panel).await;
         }
     });
@@ -854,7 +950,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
         }
     }
     // Each new screen is kept for the next visit.
-    if let State::Ready(view) = &now.state {
+    if let (State::Ready(view), None) = (&now.state, now.copy) {
         remember(&key, view, &now.more);
     }
     rsx! {
@@ -870,6 +966,8 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                 edited: now.edited.clone(),
                 recount: now.recount,
                 page_failed: now.page_failed,
+                copy: now.copy,
+                renewing: now.renewing,
                 edits: now.edits.clone(),
                 rev: now.rev,
                 kho: ahw_core::plugin_kho::is_kho_command(&command_side),
@@ -922,6 +1020,9 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                         let job = panel.write().start(click);
                         if let Some(job) = job {
                             let (m, p) = (m.clone(), p.clone());
+                            if plugin_bang::is_orders_command(&job.command) {
+                                spawn(show_kept(m.clone(), p.clone(), job.clone(), panel));
+                            }
                             spawn(async move {
                                 execute(m.clone(), p.clone(), job, panel).await;
                                 // The screen it returned names a file: open it like an attached one (G13 item 12).
@@ -1203,6 +1304,8 @@ pub fn TabArea(
     edited: Option<ahw_core::plugin_bang::Edited>,
     #[props(default)] recount: u32,
     #[props(default)] page_failed: bool,
+    #[props(default)] copy: Option<u64>,
+    #[props(default)] renewing: bool,
     /// With it, a button sends its inputs here; without it, a button calls `on_action`.
     on_run: Option<EventHandler<Run>>,
     /// A click on an attached file that has a path.
@@ -1298,7 +1401,7 @@ pub fn TabArea(
                             {why}
                         }
                     }
-                    Body { view, on_action, more, busy, on_run, on_open, edits, on_form, rev, side, edited, recount, page_failed, notice: notice.clone() }
+                    Body { view, on_action, more, busy, on_run, on_open, edits, on_form, rev, side, edited, recount, page_failed, copy, renewing, notice: notice.clone() }
                 },
             }
         }
@@ -1320,6 +1423,8 @@ fn Body(
     #[props(default)] edited: Option<ahw_core::plugin_bang::Edited>,
     #[props(default)] recount: u32,
     #[props(default)] page_failed: bool,
+    #[props(default)] copy: Option<u64>,
+    #[props(default)] renewing: bool,
     #[props(default)] notice: Option<String>,
     /// Which section of the screen this is; `None` is the screen itself.
     #[props(default)]
@@ -1445,6 +1550,8 @@ fn Body(
                     edited,
                     recount,
                     page_failed,
+                    copy,
+                    renewing,
                     notice,
                 }
             },
@@ -3599,6 +3706,101 @@ mod g8_tests {
             assert_ne!(pending(&p).as_deref(), Some(next.as_str()));
             assert!(p.notice.is_some());
         }
+    }
+
+    fn row_ids(p: &Panel) -> usize {
+        p.more.row_ids.len()
+    }
+
+    /// MN-05 (`docs/specs/mo-don-nhanh.md` A7): the kept list shows while the tab reads, and the answer
+    /// takes its place without a new screen.
+    #[test]
+    fn mn_05_a_kept_list_shows_until_the_answer_comes() {
+        let mut p = Panel::new(PathBuf::from("."), cmd(&["teams-plugin.exe", "tab", "don"]));
+        let job = p.load();
+        assert!(p.renewing);
+        p.show_copy(job.at, orders_screen(|o| o.has_more = true), 7);
+        assert!(matches!(p.state, State::Ready(_)) && row_ids(&p) > 0);
+        assert_eq!((p.copy, p.renewing), (Some(7), true));
+        // Nothing but another query runs from it.
+        for target in [
+            Target::Page,
+            Target::EditMany(json!({})),
+            Target::Values("TT".into()),
+            Target::Views(ViewOp::ClearDefault),
+        ] {
+            let run = Run {
+                section: None,
+                target,
+                values: vec![],
+            };
+            assert!(p.start(run.clone()).is_none(), "{run:?}");
+        }
+        let screens = p.shown;
+        p.finish(job.at, Ok(orders_screen(|_| {})));
+        assert_eq!((p.copy, p.renewing, p.shown), (None, false, screens));
+        // A copy that comes after the answer changes nothing.
+        p.show_copy(job.at, orders_screen(|o| o.view = "cũ".into()), 7);
+        assert_eq!(p.copy, None);
+    }
+
+    #[test]
+    fn mn_06_without_an_answer_the_kept_list_stays_and_says_from_when_it_is() {
+        let mut p = Panel::new(PathBuf::from("."), cmd(&["teams-plugin.exe", "tab", "don"]));
+        let job = p.load();
+        p.show_copy(job.at, orders_screen(|_| {}), 0);
+        p.finish(job.at, Err("exited with code 1: mất mạng".into()));
+        assert!(matches!(p.state, State::Ready(_)) && p.copy == Some(0));
+        let said = p.notice.clone().unwrap();
+        assert!(
+            said.starts_with("Chưa cập nhật được, đang xem bản lưu lúc ")
+                && said.ends_with("mất mạng"),
+            "{said}"
+        );
+        // The screen of the last visit is not edited either before it is read again.
+        let mut back = orders_panel();
+        back.load();
+        let edit = Run {
+            section: None,
+            target: Target::EditMany(json!({})),
+            values: vec![],
+        };
+        assert!(back.start(edit).is_none());
+        // Asked again, it comes.
+        let job = p.start(query_run(json!({}))).unwrap();
+        assert!(p.renewing);
+        p.finish(job.at, Ok(orders_screen(|_| {})));
+        assert_eq!((p.copy, &p.notice), (None, &None));
+        // Without a copy the reason is all there is, as before.
+        let mut p = Panel::new(PathBuf::from("."), cmd(&["teams-plugin.exe", "tab", "don"]));
+        let job = p.load();
+        p.finish(job.at, Err("x".into()));
+        assert!(matches!(p.state, State::Failed(_)));
+    }
+
+    #[test]
+    fn mn_07_another_view_shows_its_own_copy() {
+        let mut p = orders_panel();
+        let job = p.start(query_run(json!({}))).unwrap();
+        p.show_copy(job.at, orders_screen(|o| o.view = "Gấp".into()), 7);
+        let State::Ready(TabView {
+            body: TabBody::Orders(o),
+            ..
+        }) = &p.state
+        else {
+            panic!()
+        };
+        assert_eq!((o.view.as_str(), p.copy, p.shown), ("Gấp", Some(7), 0));
+        // The one on screen is only read again: an older copy would bring old values back.
+        let (now, other) = (
+            plugin_bang::run_stdin("Đơn hàng", "Gấp", None),
+            plugin_bang::run_stdin("Đơn hàng", "ALL", None),
+        );
+        assert_eq!(p.kept_for(&now), None);
+        assert_eq!(
+            p.kept_for(&other),
+            Some(Some(("Đơn hàng".into(), "ALL".into())))
+        );
     }
 }
 

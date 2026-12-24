@@ -184,6 +184,8 @@ mod ln24_replay;
 mod ln27_limit;
 mod ln30_ceiling;
 mod ln40_sample;
+mod order_copy;
+mod order_sync;
 mod pl01_manifest;
 mod pl03_manager;
 mod pl05_disabled_block;
