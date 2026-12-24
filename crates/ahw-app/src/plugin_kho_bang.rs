@@ -13,9 +13,12 @@ use serde_json::{Map, Value, json};
 use std::time::Duration;
 
 use crate::plugin_kho::{
-    BOX, BTN, CARD, COMPANIES, Choice, Field, LABEL, MAIN, MATERIALS, MINOR, NOTE, Panel, SMALL,
-    Toast, Wrong, focus, focus_row, say, sentence,
+    Act, BOX, BTN, CARD, COMPANIES, Choice, Field, LABEL, MAIN, MATERIALS, MINOR, NOTE, Panel,
+    SMALL, Toast, Wrong, focus, focus_row, say, sentence,
 };
+use crate::plugin_kho_bc::{AskBox, Desk, ProofBox, trace, use_ask, use_proof};
+use crate::plugin_kho_luoi::{BendGrid, Kinds, kinds};
+use crate::plugin_kho_muc::{Facts, whole_table};
 use crate::plugin_tab::{Run, Target};
 use crate::strings::t;
 
@@ -95,15 +98,20 @@ fn talk(
             values: vec![],
         });
     });
-    let act = {
+    let change = {
         let wanted = wanted.clone();
-        use_callback(move |(tool, args): (&'static str, Value)| {
+        use_callback(move |(tool, args, _): Act| {
             refused.set(None);
             done.set(None);
             sent.set(Some((rev, wanted.clone())));
             send.call(ask_stdin(&wanted, Some((tool, args))));
         })
     };
+    let desk = try_use_context::<Desk>();
+    let act = use_callback(move |(tool, args): (&'static str, Value)| match desk {
+        Some(d) => d.send((tool, args, None), change),
+        None => change.call((tool, args, None)),
+    });
     let again = use_callback(move |()| {
         lost.set(false);
         have.set(None);
@@ -282,6 +290,9 @@ impl Group {
     }
 }
 
+/// The table that also stands as a grid.
+const GRID: &str = "be_90";
+
 /// The panel of a table.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Side {
@@ -332,6 +343,9 @@ pub fn KhoData(
     let mut find = use_signal(|| start);
     let mut waiting = use_signal(|| false);
     let mut from = use_signal(|| 0u64);
+    // The bend numbers stand as a grid, unless a link leads to one row of them.
+    let mut as_grid = use_signal(|| one.as_deref() == Some(GRID) && find.peek().is_empty());
+    let mut kind = use_signal(String::new);
     let mut open: Signal<Option<Side>> = use_signal(|| None);
     // The first answer names the tables; the one to show is known from then on.
     let mut known: Signal<Vec<Table>> = use_signal(Vec::new);
@@ -346,7 +360,11 @@ pub fn KhoData(
         if let Some(only) = only {
             args["loc"] = only;
         }
-        wanted.push(query("xem", DATA, args));
+        if as_grid() {
+            wanted.extend(whole_table(GRID, b.so_dong));
+        } else {
+            wanted.push(query("xem", DATA, args));
+        }
         match &*open.read() {
             Some(Side::Log(id)) => {
                 let mut a = json!({ "hanh_dong": "lich-su", "bang": b.ten, "gioi_han": PAGE });
@@ -422,6 +440,14 @@ pub fn KhoData(
     };
     let rows: Option<Rows> = answer::<Rows>(&talk.data.read(), "xem")
         .filter(|r| now.as_ref().is_some_and(|b| b.ten == r.bang));
+    let cells: Option<Vec<Row>> = (as_grid() && now.is_some())
+        .then(|| Facts::read(&talk.data.read()).rows(GRID).to_vec())
+        .filter(|r| talk.settled || !r.is_empty());
+    let all_kinds = kinds(cells.as_deref().unwrap_or_default());
+    let kind_now = Some(kind())
+        .filter(|k| all_kinds.contains(k))
+        .or(all_kinds.first().cloned())
+        .unwrap_or_default();
     let filtered = waiting() || !find.read().is_empty();
     let asked = answer::<Tables>(&talk.data.read(), "ds").is_some();
     rsx! {
@@ -455,6 +481,9 @@ pub fn KhoData(
                     p { class: NOTE, {b.ghi_chu.clone()} }
                 }
                 div { class: "flex flex-wrap items-center gap-2",
+                    if as_grid() {
+                        Kinds { all: all_kinds, kind: kind_now.clone(), on_pick: move |k| kind.set(k) }
+                    } else {
                     input {
                         class: format!("{BOX} [@container(min-width:860px)]:w-[260px]"),
                         r#type: "search",
@@ -464,7 +493,8 @@ pub fn KhoData(
                         value: box_text(),
                         oninput: move |e| box_text.set(e.value()),
                     }
-                    if one.is_none() || waiting() || b.so_can_xac_nhan > 0 {
+                    }
+                    if !as_grid() && (one.is_none() || waiting() || b.so_can_xac_nhan > 0) {
                     button {
                         class: format!("{BTN} aria-pressed:border-[var(--accent-c)] aria-pressed:text-[var(--accent-c)]"),
                         r#type: "button",
@@ -477,7 +507,13 @@ pub fn KhoData(
                         {t("kho.need_check")} " ({b.so_can_xac_nhan})"
                     }
                     }
-                    button { class: format!("{BTN} [@container(min-width:860px)]:ml-auto"), r#type: "button", onclick: move |_| show.call(Side::Log(None)), {t("kho.table_history")} }
+                    if one.as_deref() == Some(GRID) {
+                        button { class: format!("{BTN} [@container(min-width:860px)]:ml-auto"), r#type: "button", "data-role": "kho-luoi-bang", onclick: move |_| {
+                            open.set(None);
+                            as_grid.set(!as_grid());
+                        }, {t(if as_grid() { "kho.as_table" } else { "kho.as_grid" })} }
+                    }
+                    button { class: if one.as_deref() == Some(GRID) { BTN.to_owned() } else { format!("{BTN} [@container(min-width:860px)]:ml-auto") }, r#type: "button", onclick: move |_| show.call(Side::Log(None)), {t("kho.table_history")} }
                     if group != Group::Defs {
                         button { class: MAIN, r#type: "button", "data-role": "kho-them", onclick: move |_| show.call(Side::Row(None)), {t("kho.row_add")} }
                     }
@@ -491,6 +527,17 @@ pub fn KhoData(
                 "aria-busy": (!talk.settled).to_string(),
                 if (talk.lost)() {
                     Note { words: t("kho.ask_failed"), on_retry: talk.again }
+                } else if let Some(cells) = cells.clone() {
+                    if cells.is_empty() {
+                        Note { words: t("kho.rows_none") }
+                    } else {
+                        BendGrid {
+                            rows: cells,
+                            kind: kind_now,
+                            picked: match &*open.read() { Some(Side::Row(Some(row))) => Some(key_of(row)), _ => None },
+                            on_open: move |row| show.call(Side::Row(Some(row))),
+                        }
+                    }
                 } else if let (Some(b), Some(r)) = (now.clone(), rows.clone()) {
                     if r.dong.is_empty() {
                         Note { words: t(if filtered { "kho.rows_no_match" } else if from() > 0 { "kho.page_gone" } else { "kho.rows_none" }) }
@@ -509,6 +556,9 @@ pub fn KhoData(
                 } else {
                     Note { words: t("plugintab.loading"), loading: true }
                 }
+            }
+            if as_grid() {
+                p { class: format!("shrink-0 {NOTE}"), {t("kho.grid_note")} }
             }
             if let Some(r) = &rows {
                 Pager { from: from(), shown: r.dong.len(), total: r.tong, turn: move |to| from.set(to) }
@@ -660,12 +710,17 @@ fn changes(columns: &[Column], before: &Row, boxes: &[String]) -> Result<Row, St
     Ok(after)
 }
 
-/// A change waiting for the person: what it does, and the arguments to send.
-#[derive(Debug, Clone, PartialEq)]
-struct Sure {
-    words: &'static str,
-    list: Vec<Diff>,
-    args: Value,
+/// The column a refusal is about: the store writes its label or the value in «».
+// shortcut: reads the store's sentences, until the store names the column itself.
+fn refused_column(columns: &[Column], boxes: &[String], why: &str) -> Option<String> {
+    let named: Vec<&str> = (why.split('«').skip(1))
+        .filter_map(|s| Some(s.split_once('»')?.0))
+        .collect();
+    let mut all = columns.iter().zip(boxes).filter(|(c, _)| c.kieu != "co");
+    let label = all.clone().find(|(c, _)| named.contains(&c.nhan.as_str()));
+    label
+        .or_else(|| all.find(|(_, b)| named.contains(&b.trim())))
+        .map(|(c, _)| c.ten.clone())
 }
 
 /// A bend or price row has no name of its own: its first values name it.
@@ -726,33 +781,45 @@ pub(crate) fn RowPanel(
     let material = use_signal(String::new);
     let firm = use_signal(String::new);
     let wrong: Signal<Wrong> = use_signal(|| None);
-    let mut nothing = use_signal(|| false);
-    let mut sure: Signal<Option<Sure>> = use_signal(|| None);
+    let ask = use_ask();
+    let proof = use_proof("kho-bc", &table.ten);
+    // The box is found by what was sent: typing in it does not move the reason elsewhere.
+    let all = refused;
+    let refused = proof.left(all.clone());
+    let at = {
+        let (cols, boxes) = (table.cot.clone(), boxes.clone());
+        use_memo(use_reactive!(|refused| {
+            let now: Vec<String> = boxes.iter().map(|b| b.peek().clone()).collect();
+            refused.and_then(|why| refused_column(&cols, &now, &why))
+        }))
+    };
     let save = {
         let (table, old, boxes, id) = (table.clone(), old.clone(), boxes.clone(), id.clone());
         use_callback(move |()| {
-            nothing.set(false);
+            ask.nothing(false);
             let now: Vec<String> = boxes.iter().map(|b| b.peek().clone()).collect();
             let after = match changes(&table.cot, &old, &now) {
                 Ok(a) => a,
                 Err(col) => return say(wrong, format!("kho-c-{col}"), t("kho.bad_number")),
             };
             if after.is_empty() {
-                return nothing.set(true);
+                return ask.nothing(true);
             }
             if new {
-                let args = json!({ "hanh_dong": "them", "bang": table.ten, "dong": after });
-                return act.call((DATA, args));
+                let mut args = json!({ "hanh_dong": "them", "bang": table.ten, "dong": after });
+                if proof.put(&mut args) {
+                    act.call((DATA, args));
+                }
+                return;
             }
             let list = differences(&table.cot, &old, &after);
-            let args = json!({ "hanh_dong": "sua", "bang": table.ten, "id": id, "dong": after });
-            if table.asks_first() {
-                sure.set(Some(Sure {
-                    words: t("kho.sure_change"),
-                    list,
-                    args,
-                }));
-                focus("#kho-thoi");
+            let mut args =
+                json!({ "hanh_dong": "sua", "bang": table.ten, "id": id, "dong": after });
+            if !proof.put(&mut args) {
+                return;
+            }
+            if table.asks_first() || proof.on {
+                ask.edit(list, (DATA, args, None));
             } else {
                 act.call((DATA, args));
             }
@@ -761,18 +828,11 @@ pub(crate) fn RowPanel(
     let remove = {
         let (bang, id) = (table.ten.clone(), id.clone());
         move |_| {
-            sure.set(Some(Sure {
-                words: t("kho.sure_remove"),
-                list: vec![],
-                args: json!({ "hanh_dong": "bo", "bang": bang, "id": id }),
-            }));
-            focus("#kho-thoi");
+            let args = json!({ "hanh_dong": "bo", "bang": bang, "id": id });
+            ask.first(t("kho.sure_remove"), vec![], (DATA, args, None));
         }
     };
-    let mut keep = move || {
-        sure.set(None);
-        focus("#kho-ben-ten");
-    };
+    let sent = use_callback(move |(tool, args, _): Act| act.call((tool, args)));
     let confirm = {
         let (bang, id) = (table.ten.clone(), id.clone());
         move |_| {
@@ -783,7 +843,9 @@ pub(crate) fn RowPanel(
                     args[key] = s.into();
                 }
             }
-            act.call((DATA, args));
+            if proof.put(&mut args) {
+                act.call((DATA, args));
+            }
         }
     };
     let has = |k: &str| table.cot.iter().any(|c| c.ten == k);
@@ -801,7 +863,7 @@ pub(crate) fn RowPanel(
     rsx! {
         Panel {
             title,
-            refused,
+            refused: refused.clone().filter(|_| at.read().is_none()),
             close,
             foot: rsx! {
                 if !new {
@@ -811,7 +873,7 @@ pub(crate) fn RowPanel(
                         move |_| show.call(Side::Log(Some(id.clone())))
                     }, {t("kho.history")} }
                 }
-                button { class: MAIN, r#type: "button", "data-role": "kho-luu", disabled: disabled || sure.read().is_some(), onclick: move |_| save.call(()), {t("kho.save")} }
+                button { class: MAIN, r#type: "button", "data-role": "kho-luu", disabled: disabled || ask.is_open(), onclick: move |_| save.call(()), {t("kho.save")} }
             },
             if !why.is_empty() {
                 div { class: format!("flex flex-col gap-2 {CARD}"),
@@ -848,44 +910,20 @@ pub(crate) fn RowPanel(
                         value,
                         wrong,
                         decimal: c.kieu == "so",
+                        refused: refused.clone().filter(|_| at.read().as_ref() == Some(&c.ten)),
                         on_enter: save,
                     }
                 }
             }
-            if nothing() {
-                p { class: NOTE, role: "status", {t("kho.nothing_changed")} }
-            }
-            if let Some(s) = sure() {
-                div {
-                    class: "flex flex-col gap-2 rounded-lg border border-[var(--warn)] bg-[var(--bg)] p-3",
-                    role: "alertdialog",
-                    "aria-label": s.words,
-                    "data-role": "kho-chac",
-                    onkeydown: move |e: KeyboardEvent| {
-                        if e.key() == Key::Escape {
-                            e.stop_propagation();
-                            keep();
-                        }
-                    },
-                    p { class: LABEL, {s.words} }
-                    Changes { list: s.list.clone() }
-                    div { class: "flex justify-end gap-2",
-                        button { id: "kho-thoi", class: BTN, r#type: "button", onclick: move |_| keep(), {t("kho.cancel")} }
-                        button { class: MAIN, r#type: "button", "data-role": "kho-ghi", disabled, onclick: move |_| {
-                            let args = s.args.clone();
-                            sure.set(None);
-                            act.call((DATA, args));
-                        }, {t("kho.write")} }
-                    }
-                }
-            }
+            ProofBox { proof, refused: all, on_enter: save }
+            AskBox { ask, disabled, act: sent }
         }
     }
 }
 
 /// `Nhãn: cũ thành mới`, one line for each field.
 #[component]
-fn Changes(list: Vec<Diff>) -> Element {
+pub(crate) fn Changes(list: Vec<Diff>) -> Element {
     let or_none = |s: String| {
         if s.is_empty() {
             t("kho.not_yet").to_owned()
@@ -939,10 +977,14 @@ pub(crate) fn LogPanel(
                 None => rsx! { p { class: NOTE, role: "status", {t("plugintab.loading")} } },
                 Some(l) if l.lich_su.is_empty() => rsx! { p { class: NOTE, {t("kho.log_none")} } },
                 Some(l) => rsx! {
-                    for e in l.lich_su {
-                        div { key: "{e.id}", class: format!("flex flex-col gap-1 {CARD}"),
+                    for (i, e) in l.lich_su.into_iter().enumerate() {
+                        div { key: "{i}-{e.id}", class: format!("flex flex-col gap-1 {CARD}"),
                             p { class: "break-words", {sentence(&e.viec)} }
                             p { class: NOTE, "{when(&e.luc, &display)} · {e.may}" }
+                            if e.theo_ten {
+                                p { class: "text-xs text-[var(--warn)]", {t("kho.by_name")} }
+                            }
+                            {trace(&e.vet)}
                             if !e.truoc.is_empty() && !e.sau.is_empty() {
                                 Changes { list: differences(&columns, &e.truoc, &e.sau) }
                             }
@@ -1236,6 +1278,58 @@ mod tests {
         // Without keeping, other queries are asked whole.
         assert_eq!(unasked(&two, Some(&one), false), two);
         assert!(unasked(&two, Some(&two), false).is_empty());
+    }
+
+    #[test]
+    fn kn_34_a_row_asks_for_evidence_and_its_history_says_who() {
+        #[component]
+        fn Kept() -> Element {
+            crate::plugin_kho_bc::tests::desk("An");
+            rsx! { Sheet {} }
+        }
+        let mut dom = VirtualDom::new(Kept);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        for words in ["kho-bc-don", "Loại bằng chứng"] {
+            assert!(h.contains(words), "{words}: {h}");
+        }
+        assert_controls_named(&h);
+        // An older store has neither.
+        let mut dom = VirtualDom::new(Sheet);
+        dom.rebuild_in_place();
+        assert!(!dioxus_ssr::render(&dom).contains("kho-bc-don"));
+        #[component]
+        fn Old() -> Element {
+            let act = use_callback(|_: (&'static str, Value)| {});
+            let close = use_callback(|()| {});
+            let log = json!({ "lich_su": [{ "id": 9, "luc": "2026-01-02T08:00:00Z", "may": "may-01", "viec": "sửa", "ai_lam": "Chưa ghi" }] });
+            rsx! { LogPanel { columns: vec![], log: serde_json::from_value::<Log>(log).unwrap(), refused: None, disabled: false, display: Display { offset_min: 0, date: DateFormat::Dmy }, act, close } }
+        }
+        let mut dom = VirtualDom::new(Old);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        for words in ["Ai làm", "Thay mặt ai", "Lượt chạy", "Theo luật", "Dựa vào"] {
+            assert!(h.contains(words), "{words}: {h}");
+        }
+        assert_eq!(h.matches("Chưa ghi").count(), 5, "{h}");
+    }
+
+    /// The store names the column or the value: the box it is about is marked.
+    #[test]
+    fn a_refused_value_is_found_by_its_column_or_its_text() {
+        let cols = table("x", "gia").cot;
+        let boxes = ["V99".to_owned(), "12.5".into(), "".into()];
+        for (why, at) in [
+            ("«Giá» phải là một số.", Some("gia")),
+            ("Không có khuôn «V99» trong kho.", Some("ten")),
+            ("Không có gì thay đổi.", None),
+        ] {
+            assert_eq!(
+                refused_column(&cols, &boxes, why),
+                at.map(str::to_owned),
+                "{why}"
+            );
+        }
     }
 
     #[test]

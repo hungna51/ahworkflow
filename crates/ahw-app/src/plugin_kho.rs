@@ -7,7 +7,9 @@ use ahw_core::plugin_kho::{
     Ask, Company, CompanySource, Group, GroupAsks, Kho, Like, Material, Relation, Rule, Sheet,
     Word, change_stdin, company, fold, short,
 };
-use ahw_core::settings::SettingsStore;
+use ahw_core::plugin_kho_bc::PROOF;
+use ahw_core::plugin_kho_du::{Diff, Trace, query};
+use ahw_core::settings::{Settings, SettingsStore};
 use dioxus::prelude::*;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -16,8 +18,12 @@ use std::time::Duration;
 
 use crate::plugin_bang_filters::chevron;
 use crate::plugin_kho_bang::{BendNumbers, Group as Data, KhoData, use_kept_talk};
+use crate::plugin_kho_bc::{
+    AskBox, Desk, PEOPLE, ProofBox, ProofForm, WhoBox, trace, trace_lines, use_ask, use_proof,
+};
+use crate::plugin_kho_cho::Waiting;
 use crate::plugin_kho_don::KhoOrders;
-use crate::plugin_kho_ho_so::{Go, Missing, Records};
+use crate::plugin_kho_ho_so::{Go, Records};
 use crate::plugin_kho_muc::{
     Facts, Nav, Part, Place, Sec, Sheet as Extra, Spot, TABS, dot, items, level_words, scope,
     sheet_title, thousands,
@@ -211,6 +217,11 @@ impl Tab {
             col("kho.c_when"),
             minor(col("kho.c_machine")),
             col("kho.c_change"),
+            minor(col("kho.vet_who")),
+            minor(col("kho.vet_for")),
+            minor(col("kho.vet_run")),
+            minor(col("kho.vet_rule")),
+            minor(col("kho.vet_from")),
         ];
         match self {
             Tab::Words => WORDS,
@@ -275,6 +286,9 @@ enum Cell {
     Material(String, Option<String>),
     /// The button of an unknown word.
     Handle,
+    /// Who did it, first of the five columns of the trace. A narrow list has no room for them: they
+    /// are written in the cell before.
+    Trace(String, Trace),
 }
 
 /// A company in the tree of the list.
@@ -515,15 +529,27 @@ fn lines(k: &Kho, tab: Tab, find: &str, display: &Display) -> Vec<Line> {
         Tab::History => (k.lich_su.iter())
             .map(|c| Line {
                 open: None,
-                cells: vec![
-                    n(c.ban),
-                    Cell::Text(
-                        c.at_ms()
-                            .map_or_else(|| c.luc.clone(), |ms| fmt_datetime(ms, display)),
-                    ),
-                    text(&c.may),
-                    Cell::Text(sentence(&c.viec)),
-                ],
+                cells: {
+                    let trace = trace_lines(&c.vet);
+                    let who = |i: usize| {
+                        let words = trace.get(i).map_or(t("kho.vet_old"), |l| l.1.as_str());
+                        Cell::Text(words.to_owned())
+                    };
+                    let mut cells = vec![
+                        n(c.ban),
+                        Cell::Text(
+                            c.at_ms()
+                                .map_or_else(|| c.luc.clone(), |ms| fmt_datetime(ms, display)),
+                        ),
+                        text(&c.may),
+                        Cell::Text(sentence(&c.viec)),
+                    ];
+                    if let Cell::Text(first) = who(0) {
+                        cells.push(Cell::Trace(first, c.vet.clone()));
+                    }
+                    cells.extend((1..5).map(who));
+                    cells
+                },
             })
             .collect(),
         Tab::Standards => {
@@ -726,6 +752,11 @@ pub fn KhoScreen(
     rev: u32,
 ) -> Element {
     let display = crate::display::use_display();
+    let settings = try_use_context::<Arc<SettingsStore>>();
+    // Who writes, for every part of the screen that sends a change.
+    let desk = use_context_provider(|| {
+        Desk::new((settings.as_ref()).map_or_else(String::new, |s| s.get().person.clone()))
+    });
     // Each tab keeps the section that was open in it.
     let mut places: Signal<Vec<Place>> =
         use_signal(|| (TABS.iter().map(|p| Place::new(p.secs()[0], Spot::Main))).collect());
@@ -740,8 +771,13 @@ pub fn KhoScreen(
     // Goes up with each change made here: the record asks the store again.
     let mut stamp = use_signal(|| 0u32);
     let mut facts = use_signal(Facts::default);
+    let four_levels = facts.read().four_levels();
+    let mut asks = facts.read().queries(sec);
+    if four_levels {
+        asks.push(query("nguoi", PROOF, json!({ "hanh_dong": "nguoi" })));
+    }
     let base = use_kept_talk(
-        facts.read().queries(sec),
+        asks,
         kho.as_ref(),
         rev,
         disabled,
@@ -754,6 +790,12 @@ pub fn KhoScreen(
             facts.set(next);
         }
     });
+    use_effect(use_reactive!(|four_levels| {
+        let mut on = desk.on;
+        if *on.peek() != four_levels {
+            on.set(four_levels);
+        }
+    }));
     // One run at a time: a part that asks for itself waits for the tree.
     let busy = disabled || !base.settled;
     let sheet = place.sheet(&facts.read());
@@ -774,7 +816,17 @@ pub fn KhoScreen(
     let mut chosen: Signal<[String; 4]> = use_signal(Default::default);
     let mut look = use_signal(Look::default);
     let mut only = use_signal(|| false);
-    let settings = try_use_context::<Arc<SettingsStore>>();
+    let keep_name = {
+        let settings = settings.clone();
+        use_callback(move |person: String| {
+            if let Some(s) = &settings {
+                let next = Settings { person, ..s.get() };
+                if let Err(e) = s.save(next) {
+                    eprintln!("settings.json: {e}");
+                }
+            }
+        })
+    };
     let mut branches = use_signal(|| Branches {
         kept: (settings.iter().flat_map(|s| s.get().open_companies)).collect(),
         ..Branches::default()
@@ -808,19 +860,20 @@ pub fn KhoScreen(
     let mut refused: Signal<Option<String>> = use_signal(|| None);
     let mut undo: Signal<Option<(i64, String)>> = use_signal(|| None);
 
-    let query = use_callback(move |stdin: Value| {
+    let send = use_callback(move |stdin: Value| {
         run.call(Run {
             section: None,
             target: Target::Query(stdin),
             values: vec![],
         });
     });
-    let act = use_callback(move |(tool, args, then): Act| {
+    let change = use_callback(move |(tool, args, then): Act| {
         refused.set(None);
         undo.set(None);
         sent.set(Some(Sent { rev, then }));
-        query.call(change_stdin(tool, args, looked.peek().clone()));
+        send.call(change_stdin(tool, args, looked.peek().clone()));
     });
+    let act = use_callback(move |what: Act| desk.send(what, change));
 
     // The answer of a change: made, the panel moves on; refused, it stays with what was typed.
     let said = kho.as_ref().map(|k| (k.loi.clone(), k.xong.clone()));
@@ -881,7 +934,7 @@ pub fn KhoScreen(
                 && looked.peek().as_ref() != Some(&f)
             {
                 looked.set(Some(f.clone()));
-                query.call(json!({ "tra": f }));
+                send.call(json!({ "tra": f }));
             }
         });
     }));
@@ -1003,6 +1056,12 @@ pub fn KhoScreen(
             .map(|c| (c.ten.clone(), full_name(c)))
             .collect::<Vec<_>>()
     });
+    let people: BTreeSet<String> = (base.data.read().get("nguoi"))
+        .and_then(|v| v["nguoi"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|n| Some(n["ten"].as_str()?.to_owned()))
+        .collect();
     let todo = kho.as_ref().map_or(0, |k| k.tu_la.len() as u64) + facts.read().missing.unwrap_or(0);
     let limits = scope(&place, &facts.read()).map(|[a, b]| {
         rsx! {
@@ -1012,6 +1071,7 @@ pub fn KhoScreen(
             }
         }
     });
+    let blanks = kho.as_ref().is_some_and(Kho::by_id);
     let own = facts.read().table(sec.table().unwrap_or_default()).cloned();
     let title_here = match (&sheet, sec, &own) {
         (Some(s), ..) => sheet_title(s, &facts.read()),
@@ -1020,8 +1080,8 @@ pub fn KhoScreen(
         (None, sec, None) => sec.title().to_owned(),
     };
     let title_here = match branch.as_deref() {
-        // The server cannot be asked for the rows without a branch: the table shows them all.
-        Some("") if own.is_some() => title_here,
+        // An older store cannot be asked for the rows without a branch: the table shows them all.
+        Some("") if own.is_some() && !blanks => title_here,
         Some("") => format!("{title_here}: {}", t("kho.branch_blank")),
         Some(b) => format!("{title_here}: {b}"),
         None => title_here,
@@ -1051,6 +1111,20 @@ pub fn KhoScreen(
                 h2 { class: "truncate text-base font-semibold", {title} }
                 if let Some(k) = kho.as_ref().filter(|k| k.ban > 0) {
                     span { class: "ml-auto text-xs text-[var(--text-muted)]", {t("kho.version")} " {k.ban}" }
+                }
+                if four_levels {
+                    button {
+                        class: "kt-lien min-w-0 truncate text-xs",
+                        r#type: "button",
+                        "data-role": "kho-nguoi",
+                        title: t("kho.who_change"),
+                        onclick: move |_| {
+                            let mut asking = desk.asking;
+                            asking.set(true);
+                        },
+                        {t("kho.who_is")} ": "
+                        {Some((desk.person)()).filter(|p| !p.is_empty()).unwrap_or_else(|| t("kho.who_none").to_owned())}
+                    }
                 }
             }
             div {
@@ -1099,11 +1173,17 @@ pub fn KhoScreen(
                     option { key: "{ten}", value: ten.clone(), label: both }
                 }
             }
+            datalist { id: PEOPLE,
+                for name in people {
+                    option { key: "{name}", value: name.clone() }
+                }
+            }
             if sec.part() == Part::Levels && lost.is_none() {
                 Nav { place: place.clone(), kho: kho.clone(), facts: facts(), on_go: go }
             }
             div {
                 class: match (sec, cover()) {
+                    _ if sheet == Some(Extra::Missing) => "kt-b3",
                     (Sec::Waiting, true) => "kt-b3 kt-cho kt-mo",
                     (Sec::Waiting, false) => "kt-b3 kt-cho",
                     _ => "kt-b3",
@@ -1152,7 +1232,7 @@ pub fn KhoScreen(
                             {limits}
                         }
                     } else if sheet == Some(Extra::Missing) {
-                        Missing { kho: kho.clone(), rev, disabled: busy, run, {head} }
+                        Waiting { key: "{start}", kho: kho.clone(), facts: facts(), rev, disabled: busy, run, start: start(), on_go: jump, on_made: base.again, {head} }
                     } else if sec == Sec::Orders && sheet.is_none() {
                         KhoOrders { kho: kho.clone(), rev, disabled: busy, display, run, on_made: base.again, {head} }
                     } else if let Some(b) = data_table(&sheet, sec, &facts.read()) {
@@ -1161,7 +1241,7 @@ pub fn KhoScreen(
                             key: "{place:?}-{start}",
                             group: Data::of(&b),
                             one: b.ten.clone(),
-                            only: branch.clone().filter(|v| !v.is_empty()).map(|v| json!({ sec.branch_column(): v })),
+                            only: branch.clone().filter(|v| blanks || !v.is_empty()).map(|v| json!({ sec.branch_column(): Some(v).filter(|v| !v.is_empty()) })),
                             start: start(),
                             kho: kho.clone(),
                             rev,
@@ -1331,6 +1411,9 @@ pub fn KhoScreen(
                 }
             } else if let Some(why) = (base.refused)().filter(|_| facts.read().tables.is_empty()) {
                 p { class: "shrink-0 text-[var(--err)]", role: "alert", {why} }
+            }
+            if (desk.asking)() {
+                WhoBox { desk, keep: keep_name }
             }
             if let Some((ban, what)) = undo() {
                 Toast {
@@ -1534,6 +1617,14 @@ fn Row(
     on_toggle: Callback<String>,
 ) -> Element {
     let id = line.open;
+    let narrow = line
+        .cells
+        .windows(2)
+        .enumerate()
+        .find_map(|(i, w)| match &w[1] {
+            Cell::Trace(_, v) => Some((i, v.clone())),
+            _ => None,
+        });
     let class = match &id {
         Some(i) if picked.as_ref() == Some(i) => "cursor-pointer bg-[var(--hover-bg)]",
         Some(_) => "cursor-pointer hover:bg-[var(--hover-bg)]",
@@ -1548,10 +1639,10 @@ fn Row(
                 let id = id.clone();
                 move |_| if let Some(id) = id.clone() { on_open.call(id) }
             },
-            for (cell, class) in line.cells.into_iter().zip(classes) {
+            for (i, (cell, class)) in line.cells.into_iter().zip(classes).enumerate() {
                 td { class,
                     match cell {
-                        Cell::Text(s) => rsx! { {s} },
+                        Cell::Text(s) | Cell::Trace(s, _) => rsx! { {s} },
                         Cell::Muted(s) => rsx! { span { class: "text-[var(--text-muted)]", {s} } },
                         Cell::State(tone, s) => rsx! { span { class: format!("whitespace-nowrap font-semibold {tone}"), {s} } },
                         Cell::Tags(all) => rsx! {
@@ -1574,6 +1665,9 @@ fn Row(
                             }
                         },
                         Cell::Handle => rsx! { button { class: SMALL, r#type: "button", {t("kho.handle")} } },
+                    }
+                    if let Some((_, v)) = narrow.as_ref().filter(|n| n.0 == i) {
+                        div { class: "mt-1 [@container(min-width:860px)]:hidden", {trace(v)} }
                     }
                 }
             }
@@ -1749,18 +1843,33 @@ pub(crate) fn Field(
     #[props(default)] decimal: bool,
     #[props(default)] fixed: bool,
     #[props(default)] tall: bool,
+    #[props(default)] date: bool,
+    /// What the store said about it.
+    #[props(default)]
+    refused: Option<String>,
     on_enter: Option<Callback<()>>,
 ) -> Element {
     let (mut value, mut wrong) = (value, wrong);
-    let bad = (wrong.read().as_ref())
+    // The refusal that was typed over.
+    let mut past: Signal<Option<String>> = use_signal(|| None);
+    use_effect(use_reactive!(|refused| {
+        if refused.is_none() && past.peek().is_some() {
+            past.set(None);
+        }
+    }));
+    let own = (wrong.read().as_ref())
         .filter(|w| w.0 == id)
         .map(|w| w.1.clone());
     // The reason goes away with the text it was about.
-    let marked = bad.is_some();
+    let marked = own.is_some();
+    let bad = own.or_else(|| refused.clone().filter(|r| past.read().as_ref() != Some(r)));
     let typed = use_callback(move |v: String| {
         value.set(v);
         if marked {
             wrong.set(None);
+        }
+        if *past.peek() != refused {
+            past.set(refused.clone());
         }
     });
     let note = format!("{id}-loi");
@@ -1785,7 +1894,7 @@ pub(crate) fn Field(
                     class: if fixed { SHOWN } else { BOX },
     "data-o": "true",
                     id: "{id}",
-                    r#type: "text",
+                    r#type: if date { "date" } else { "text" },
                     inputmode: if decimal { "decimal" } else { "text" },
                     autocomplete: "off",
                     placeholder: hint,
@@ -1877,6 +1986,28 @@ fn use_draft(m: Material) -> Draft {
 }
 
 impl Draft {
+    /// What the boxes changed of `m`.
+    fn differences(&self, m: &Material) -> Vec<Diff> {
+        let kind = |k: &str| label_of(&KINDS, k);
+        let of = |v: &Option<String>| v.clone().unwrap_or_default();
+        let all = [
+            ("kho.c_grade", of(&m.mac), self.grade),
+            ("kho.c_kind", of(&m.loai), self.kind),
+            ("kho.thick", of(&m.do_day), self.thick),
+            ("kho.c_family", of(&m.ho), self.family),
+            ("kho.c_surface", of(&m.be_mat), self.surface),
+            ("kho.c_cut", of(&m.che_do_cat), self.cut),
+        ];
+        (all.into_iter())
+            .map(|(key, old, now)| (key, old, now.peek().trim().to_owned()))
+            .filter(|(_, old, now)| old.trim() != now)
+            .map(|(key, old, now)| match key {
+                "kho.c_kind" => (t(key).to_owned(), kind(&old), kind(&now)),
+                _ => (t(key).to_owned(), old, now),
+            })
+            .collect()
+    }
+
     /// The arguments to send, or `None` with the bad box marked. `new`: the name must be free.
     fn read(&self, k: &Kho, new: bool, wrong: Signal<Wrong>) -> Option<Value> {
         let name = self.name.peek().trim().to_owned();
@@ -2089,6 +2220,18 @@ fn BranchAsks(asks: GroupAsks, kho: Kho, disabled: bool, act: Callback<Act>) -> 
         g.map(|g| g.ten.clone()).unwrap_or_default()
     };
     let send = move |v: Value| act.call(("cong-ty", v, None));
+    // An answer about a name waits for its evidence.
+    let proof = use_proof("kho-bc-nhom", "khach");
+    let mut told: Signal<Option<(String, bool)>> = use_signal(|| None);
+    let mut answer = move |ten: &str, mine: bool| {
+        let mut v =
+            json!({ "hanh_dong": "tra-loi-nhom", "cong_ty": company(ten, None), "thuoc": mine });
+        if proof.on && *told.peek() != Some((ten.to_owned(), mine)) {
+            told.set(Some((ten.to_owned(), mine)));
+        } else if proof.put(&mut v) {
+            send(v);
+        }
+    };
     rsx! {
         section {
             class: "max-h-[40%] shrink-0 overflow-auto rounded-lg border border-[var(--warn)] bg-[var(--surface)] px-3 py-2",
@@ -2116,13 +2259,25 @@ fn BranchAsks(asks: GroupAsks, kho: Kho, disabled: bool, act: Callback<Act>) -> 
                                 disabled,
                                 onclick: {
                                     let ten = c.ten.clone();
-                                    move |_| {
-                                        let mut v = json!({ "hanh_dong": "tra-loi-nhom", "cong_ty": company(&ten, None) });
-                                        v[key] = value.into();
-                                        send(v);
+                                    move |_| match key {
+                                        "thuoc" => answer(&ten, value),
+                                        _ => send(json!({ "hanh_dong": "tra-loi-nhom", "cong_ty": company(&ten, None), "de_sau": true })),
                                     }
                                 },
                                 {words}
+                            }
+                        }
+                    }
+                    if let Some(mine) = told().filter(|a| a.0 == c.ten).map(|a| a.1) {
+                        li { key: "{c.ten}-bc", class: "flex max-w-[460px] flex-col gap-2 pb-3",
+                            p { class: LABEL, {t(if mine { "kho.ask_branch_new" } else { "kho.ask_branch_no" })} }
+                            ProofBox { proof, refused: None, on_enter: None }
+                            div { class: "flex justify-end gap-2",
+                                button { class: SMALL, r#type: "button", onclick: move |_| told.set(None), {t("kho.cancel")} }
+                                button { class: SMALL, r#type: "button", "data-role": "kho-ghi", disabled, onclick: {
+                                    let ten = c.ten.clone();
+                                    move |_| answer(&ten, mine)
+                                }, {t("kho.write")} }
                             }
                         }
                     }
@@ -2297,6 +2452,7 @@ pub(crate) fn WordPanel(
         loai: Some("SS".into()),
         ..Material::default()
     });
+    let proof = use_proof("kho-bc", "vat_lieu");
     let known = kho.material(&right.read()).map(|m| m.ten.clone());
     let after = match (kind(), &known) {
         ("moi", _) => format!("{} {} {}", t("kho.after"), word.so_tam, t("kho.after_new")),
@@ -2316,17 +2472,22 @@ pub(crate) fn WordPanel(
                 if let Some(mut v) = draft.read(&kho, true, wrong) {
                     v["hanh_dong"] = "muc-moi".into();
                     v["cach_viet"] = word.as_str().into();
-                    act.call(("tu-vung", v, None));
+                    if proof.put(&mut v) {
+                        act.call(("tu-vung", v, None));
+                    }
                 }
                 return;
             }
             match kho.material(&right.peek()) {
-                Some(m) => act.call((
-                    "tu-vung",
-                    json!({ "hanh_dong": "bi-danh", "cach_viet": word, "la": m.ten, "chu_sai": kind() == "sai" }),
-                    None,
-                )),
-                None if right.peek().trim().is_empty() => say(wrong, "kho-dung", t("kho.need_right")),
+                Some(m) => {
+                    let mut v = json!({ "hanh_dong": "bi-danh", "cach_viet": word, "la": m.ten, "chu_sai": kind() == "sai" });
+                    if proof.put(&mut v) {
+                        act.call(("tu-vung", v, None));
+                    }
+                }
+                None if right.peek().trim().is_empty() => {
+                    say(wrong, "kho-dung", t("kho.need_right"))
+                }
                 None => say(wrong, "kho-dung", t("kho.no_right")),
             }
         })
@@ -2334,7 +2495,7 @@ pub(crate) fn WordPanel(
     rsx! {
         Panel {
             title: word.cach_viet.clone(),
-            refused,
+            refused: proof.left(refused.clone()),
             close,
             foot: rsx! { Foot { words: t("kho.save"), disabled, close, save } },
             p { class: NOTE, "{word.so_tam} " {t("kho.word_used")} " " {word.don_vi_du.join(", ")} }
@@ -2380,6 +2541,7 @@ pub(crate) fn WordPanel(
                 }
                 Field { id: "kho-dung", label: t("kho.right"), value: right, wrong, hint: t("kho.type_to_find"), list: MATERIALS, on_enter: save }
             }
+            ProofBox { proof, refused, on_enter: save }
             p { class: CARD, role: "status", {after} }
         }
     }
@@ -2410,12 +2572,27 @@ fn MaterialPanel(
         alias.set(String::new());
     }));
     let draft = use_draft(this.clone());
+    let proof = use_proof("kho-bc", "vat_lieu");
+    let ask = use_ask();
     let stay = Some(Open::Entry(this.ten.clone()));
     let save = {
-        let kho = kho.clone();
+        let (kho, old) = (kho.clone(), this.clone());
         use_callback(move |()| {
-            if let Some(mut v) = draft.read(&kho, new, wrong) {
-                v["hanh_dong"] = if new { "muc-moi" } else { "sua" }.into();
+            ask.nothing(false);
+            let Some(mut v) = draft.read(&kho, new, wrong) else {
+                return;
+            };
+            v["hanh_dong"] = if new { "muc-moi" } else { "sua" }.into();
+            let list = draft.differences(&old);
+            if !new && proof.on && list.is_empty() {
+                return ask.nothing(true);
+            }
+            if !proof.put(&mut v) {
+                return;
+            }
+            if !new && proof.on {
+                ask.edit(list, ("tu-vung", v, None));
+            } else {
                 act.call(("tu-vung", v, None));
             }
         })
@@ -2431,18 +2608,17 @@ fn MaterialPanel(
             if let Some(m) = kho.material(&v) {
                 return say(wrong, "kho-khac", format!("{} {}", t("kho.belongs"), m.ten));
             }
-            act.call((
-                "tu-vung",
-                json!({ "hanh_dong": "bi-danh", "cach_viet": v, "la": name }),
-                stay.clone(),
-            ));
+            let mut v = json!({ "hanh_dong": "bi-danh", "cach_viet": v, "la": name });
+            if proof.put(&mut v) {
+                act.call(("tu-vung", v, stay.clone()));
+            }
         })
     };
     let words = t(if new { "kho.material_add" } else { "kho.save" });
     rsx! {
         Panel {
             title: if new { t("kho.material_add").to_owned() } else { this.ten.clone() },
-            refused,
+            refused: proof.left(refused.clone()),
             close,
             foot: rsx! { Foot { words, disabled, close, save } },
             MaterialFields { draft, wrong, fixed: !new, sheet: this.from_sheet() && !off, save }
@@ -2467,6 +2643,8 @@ fn MaterialPanel(
                     }
                 }
             }
+            ProofBox { proof, refused, on_enter: save }
+            AskBox { ask, disabled, act }
         }
     }
 }
@@ -2513,6 +2691,7 @@ fn CompanyNew(
     let name = use_signal(String::new);
     let reading = use_signal(String::new);
     let up = use_signal(String::new);
+    let proof = use_proof("kho-bc", "khach");
     let wrong: Signal<Wrong> = use_signal(|| None);
     let mut options = vec![(String::new(), t("kho.is_level_1").to_owned())];
     options.extend((kho.cong_ty.iter().filter(|c| c.cap_1.is_none())).map(|c| {
@@ -2550,17 +2729,20 @@ fn CompanyNew(
                 v[key] = s.into();
             }
         }
-        act.call(("cong-ty", v, Some(Open::Entry(this.id()))));
+        if proof.put(&mut v) {
+            act.call(("cong-ty", v, Some(Open::Entry(this.id()))));
+        }
     });
     rsx! {
         Panel {
             title: t("kho.company_add"),
-            refused,
+            refused: proof.left(refused.clone()),
             close,
             foot: rsx! { Foot { words: t("kho.company_add"), disabled, close, save } },
             Field { id: "kho-cty", label: t("kho.company_name"), value: name, wrong, hint: t("kho.company_hint"), on_enter: save }
             Field { id: "kho-am", label: t("kho.company_reading"), value: reading, wrong, hint: t("kho.reading_hint"), on_enter: save }
             Choice { id: "kho-cha", label: t("kho.company_up"), value: up, options }
+            ProofBox { proof, refused, on_enter: save }
             p { class: NOTE, {t("kho.company_next")} }
         }
     }
@@ -2608,6 +2790,7 @@ fn GroupNew(
     let name = use_signal(String::new);
     let reading = use_signal(String::new);
     let shared = use_signal(String::new);
+    let proof = use_proof("kho-bc", "nhom_ct");
     let wrong: Signal<Wrong> = use_signal(|| None);
     let save = use_callback(move |()| {
         let Some(mut v) = group_names(name, reading, shared) else {
@@ -2620,15 +2803,18 @@ fn GroupNew(
             id,
             ..Group::default()
         };
-        act.call(("cong-ty", v, Some(Open::Entry(next.row()))));
+        if proof.put(&mut v) {
+            act.call(("cong-ty", v, Some(Open::Entry(next.row()))));
+        }
     });
     rsx! {
         Panel {
             title: t("kho.firm_add"),
-            refused,
+            refused: proof.left(refused.clone()),
             close,
             foot: rsx! { Foot { words: t("kho.firm_add"), disabled, close, save } },
             GroupFields { name, reading, shared, wrong, save }
+            ProofBox { proof, refused, on_enter: save }
             p { class: NOTE, {t("kho.firm_next")} }
         }
     }
@@ -2652,6 +2838,7 @@ fn GroupPanel(
         add.set(String::new());
     }));
     let wrong: Signal<Wrong> = use_signal(|| None);
+    let proof = use_proof("kho-bc", "nhom_ct");
     let (id, row) = (this.id, this.row());
     let stay = Some(Open::Entry(row.clone()));
     let members: Vec<Company> = kho.members(&this).cloned().collect();
@@ -2664,8 +2851,10 @@ fn GroupPanel(
                 None => say(wrong, "kho-vao-nhom", t("kho.no_peer")),
                 Some(c) if c.id_nhom.is_some() => say(wrong, "kho-vao-nhom", t("kho.branch_taken")),
                 Some(c) => {
-                    let v = json!({ "hanh_dong": "vao-nhom", "id_nhom": id, "cong_ty": company(&c.ten, None) });
-                    act.call(("cong-ty", v, stay.clone()));
+                    let mut v = json!({ "hanh_dong": "vao-nhom", "id_nhom": id, "cong_ty": company(&c.ten, None) });
+                    if proof.put(&mut v) {
+                        act.call(("cong-ty", v, stay.clone()));
+                    }
                 }
             }
         })
@@ -2684,7 +2873,7 @@ fn GroupPanel(
         Panel {
             title: this.ten.clone(),
             wide: true,
-            refused,
+            refused: proof.left(refused.clone()),
             close,
             foot: rsx! { Foot { words: t("kho.branch_add"), disabled, close, save } },
             p { class: NOTE, {orders} }
@@ -2735,8 +2924,10 @@ fn GroupPanel(
             Field { id: "kho-vao-nhom", label: t("kho.branch_add_label"), value: add, wrong, hint: t("kho.merge_hint"), list: COMPANIES, on_enter: save }
             // Boxes start again from the names when these change.
             for this in [this.clone()] {
-                GroupNames { key: "{this.ten} {this.am:?} {this.phan_chung}", this, disabled, act }
+                GroupNames { key: "{this.ten} {this.am:?} {this.phan_chung}", this, proof, disabled, act }
             }
+            // One piece of evidence for the branch and for the names.
+            ProofBox { proof, refused, on_enter: None }
             div { class: "flex items-center gap-2",
                 p { class: NOTE, {t("kho.firm_drop_note")} }
                 button { class: format!("ml-auto {SMALL}"), r#type: "button", "data-role": "kho-bo-nhom", disabled, onclick: move |_| act.call(("cong-ty", json!({ "hanh_dong": "bo-nhom", "id_nhom": id }), None)), {t("kho.firm_drop")} }
@@ -2746,7 +2937,8 @@ fn GroupPanel(
 }
 
 #[component]
-fn GroupNames(this: Group, disabled: bool, act: Callback<Act>) -> Element {
+fn GroupNames(this: Group, proof: ProofForm, disabled: bool, act: Callback<Act>) -> Element {
+    let ask = use_ask();
     let name = use_signal(|| this.ten.clone());
     let reading = use_signal(|| this.am.clone().unwrap_or_default());
     let shared = use_signal(|| this.phan_chung.clone());
@@ -2755,15 +2947,54 @@ fn GroupNames(this: Group, disabled: bool, act: Callback<Act>) -> Element {
         let Some(mut v) = group_names(name, reading, shared) else {
             return say(wrong, "kho-nhom-ten", t("kho.need_firm"));
         };
+        let list = changed(&[
+            ("kho.firm_name", &this.ten, name),
+            (
+                "kho.firm_reading",
+                this.am.as_deref().unwrap_or_default(),
+                reading,
+            ),
+            ("kho.firm_shared", &this.phan_chung, shared),
+        ]);
         v["hanh_dong"] = "sua-nhom".into();
         v["id_nhom"] = this.id.into();
-        act.call(("cong-ty", v, Some(Open::Entry(this.row()))));
+        send_edit((ask, proof, act), list, v, Open::Entry(this.row()));
     });
     rsx! {
         section { class: "flex flex-col gap-2", "data-role": "kho-ten-nhom",
             GroupFields { name, reading, shared, wrong, save }
+            AskBox { ask, disabled, act }
             button { class: format!("self-end {SMALL}"), r#type: "button", disabled, onclick: move |_| save.call(()), {t("kho.firm_save")} }
         }
+    }
+}
+
+/// The boxes that differ from what they started with.
+fn changed(boxes: &[(&'static str, &str, Signal<String>)]) -> Vec<Diff> {
+    (boxes.iter())
+        .map(|(key, old, now)| (*key, old.trim(), now.peek().trim().to_owned()))
+        .filter(|(_, old, now)| old != now)
+        .map(|(key, old, now)| (t(key).to_owned(), old.to_owned(), now))
+        .collect()
+}
+
+/// Sends an edit of a company or a standard: with evidence and after a look at the old and new values
+/// when the store keeps them, else at once.
+fn send_edit(
+    (ask, proof, act): (crate::plugin_kho_bc::Ask, ProofForm, Callback<Act>),
+    list: Vec<Diff>,
+    mut v: Value,
+    then: Open,
+) {
+    ask.nothing(proof.on && list.is_empty());
+    if (proof.on && list.is_empty()) || !proof.put(&mut v) {
+        return;
+    }
+    let what = ("cong-ty", v, Some(then));
+    if proof.on {
+        ask.edit(list, what);
+    } else {
+        act.call(what);
     }
 }
 
@@ -2800,6 +3031,7 @@ fn CompanyPanel(
         merge.set(String::new());
     }));
     let wrong: Signal<Wrong> = use_signal(|| None);
+    let proof = use_proof("kho-bc", "khach");
     let id = this.id();
     let stay = Some(Open::Entry(id.clone()));
     let group = kho.group_of(&this).cloned();
@@ -2825,7 +3057,7 @@ fn CompanyPanel(
         Panel {
             title: this.shown().to_owned(),
             wide: true,
-            refused,
+            refused: proof.left(refused.clone()),
             close,
             foot: rsx! { Foot { words: t("kho.merge"), disabled, close, save } },
             p { class: NOTE,
@@ -2838,7 +3070,7 @@ fn CompanyPanel(
             }
             // Boxes start again from the names when these change.
             for this in [this.clone()] {
-                TwoNames { key: "{this.nhat:?} {this.am:?}", this, disabled, act }
+                TwoNames { key: "{this.nhat:?} {this.am:?}", this, proof, refused: refused.clone(), disabled, act }
             }
             if let Some(g) = group.clone() {
                 section { "data-role": "kho-chung",
@@ -2923,7 +3155,17 @@ fn CompanyPanel(
 /// The Japanese name and the reading of a company. A suggested reading waits in the box: only the
 /// button keeps it.
 #[component]
-fn TwoNames(this: Company, disabled: bool, act: Callback<Act>) -> Element {
+fn TwoNames(
+    this: Company,
+    /// The evidence of the panel it stands in, and why the store refused.
+    proof: Option<ProofForm>,
+    refused: Option<String>,
+    disabled: bool,
+    act: Callback<Act>,
+) -> Element {
+    let ask = use_ask();
+    let own = use_proof("kho-bc", "khach");
+    let proof = proof.unwrap_or(own);
     let hint = this.am_goi_y.clone().filter(|_| this.am.is_none());
     let name = use_signal(|| this.nhat.clone().unwrap_or_default());
     let reading = use_signal(|| (this.am.clone().or(hint.clone())).unwrap_or_default());
@@ -2938,12 +3180,19 @@ fn TwoNames(this: Company, disabled: bool, act: Callback<Act>) -> Element {
             return say(wrong, "kho-ten-nhat", t("kho.need_company"));
         }
         let v = json!({ "hanh_dong": "dat-ten", "cong_ty": this.peer(&this.ten), "nhat": nhat, "am": am });
-        act.call(("cong-ty", v, Some(Open::Entry(this.id()))));
+        let old = |v: &Option<String>| v.clone().unwrap_or_default();
+        let list = changed(&[
+            ("kho.company_name", &old(&this.nhat), name),
+            ("kho.company_reading", &old(&this.am), reading),
+        ]);
+        send_edit((ask, proof, act), list, v, Open::Entry(this.id()));
     });
     rsx! {
         section { class: "flex flex-col gap-2", "data-role": "kho-hai-ten",
             Field { id: "kho-ten-nhat", label: t("kho.company_name"), value: name, wrong, on_enter: save }
             Field { id: "kho-ten-am", label: t("kho.company_reading"), value: reading, wrong, on_enter: save }
+            ProofBox { proof, refused, on_enter: save }
+            AskBox { ask, disabled, act }
             div { class: "flex items-center gap-2",
                 if suggested {
                     p { class: NOTE, role: "status", {t("kho.reading_suggested")} }
@@ -3123,6 +3372,9 @@ fn RulePanel(
     close: Callback<()>,
 ) -> Element {
     let old = (owner.rules.iter().find(|q| Some(q.id) == rule)).cloned();
+    let proof = use_proof("kho-bc", "quy_chuan");
+    let ask = use_ask();
+    let was = old.clone().unwrap_or_default();
     let start = old.unwrap_or_else(|| Rule {
         nhom: "ten".into(),
         ..Rule::default()
@@ -3160,14 +3412,38 @@ fn RulePanel(
                 }
             }
             owner.aim(&mut v, rule, &scope.peek());
-            act.call(("cong-ty", v, Some(Open::Entry(back.clone()))));
+            let then = Open::Entry(back.clone());
+            if rule.is_none() {
+                if proof.put(&mut v) {
+                    act.call(("cong-ty", v, Some(then)));
+                }
+                return;
+            }
+            let of_group = |g: &str| label_of(&GROUPS, g);
+            let of_scope = |s: &str| {
+                let found = owner.scopes.iter().find(|o| o.0 == s);
+                found.map(|o| o.1.clone()).unwrap_or_default()
+            };
+            let mut list = changed(&[
+                ("kho.rule_text", &was.noi_dung, text),
+                ("kho.reason", &was.can_cu, reason),
+            ]);
+            for (key, old, now) in [
+                ("kho.group", of_group(&was.nhom), of_group(&group.peek())),
+                ("kho.scope", of_scope(&owner.scope), of_scope(&scope.peek())),
+            ] {
+                if old != now {
+                    list.push((t(key).to_owned(), old, now));
+                }
+            }
+            send_edit((ask, proof, act), list, v, then);
         })
     };
     rsx! {
         Panel {
             title: t(if rule.is_some() { "kho.rule_edit" } else { "kho.rule_add" }),
             wide: true,
-            refused,
+            refused: proof.left(refused.clone()),
             close,
             foot: rsx! {
                 button { class: BTN, r#type: "button", onclick: move |_| close.call(()), {t("kho.back")} }
@@ -3184,6 +3460,8 @@ fn RulePanel(
             Choice { id: "kho-nhom", label: t("kho.group"), value: group, options: choices(&GROUPS) }
             Field { id: "kho-nd", label: t("kho.rule_text"), value: text, wrong, hint: t("kho.rule_hint"), tall: true }
             Field { id: "kho-can", label: t("kho.reason"), value: reason, wrong, hint: t("kho.reason_hint"), on_enter: save }
+            ProofBox { proof, refused, on_enter: save }
+            AskBox { ask, disabled, act }
         }
     }
 }
@@ -3199,6 +3477,7 @@ fn RelationNew(
     let order = use_signal(String::new);
     let origin = use_signal(String::new);
     let kind = use_signal(|| "lap_lai".to_owned());
+    let proof = use_proof("kho-bc", "quan_he");
     let wrong: Signal<Wrong> = use_signal(|| None);
     let save = use_callback(move |()| {
         let (ma, goc) = (
@@ -3217,21 +3496,29 @@ fn RelationNew(
         if (kho.quan_he.iter()).any(|r| r.ma == ma && r.ma_goc == goc && r.ten_tam.is_empty()) {
             return say(wrong, "kho-goc", t("kho.relation_exists"));
         }
-        let v = json!({ "hanh_dong": "xac-nhan", "ma": ma, "ma_goc": goc, "loai": kind.peek().clone() });
-        act.call(("quan-he", v, None));
+        let mut v = json!({ "hanh_dong": "xac-nhan", "ma": ma, "ma_goc": goc, "loai": kind.peek().clone() });
+        if proof.put(&mut v) {
+            act.call(("quan-he", v, None));
+        }
     });
     rsx! {
         Panel {
             title: t("kho.relation_add"),
-            refused,
+            refused: proof.left(refused.clone()),
             close,
             foot: rsx! { Foot { words: t("kho.relation_add"), disabled, close, save } },
             Field { id: "kho-don", label: t("kho.new_order"), value: order, wrong, hint: t("kho.order_hint"), on_enter: save }
             Field { id: "kho-goc", label: t("kho.c_origin"), value: origin, wrong, hint: t("kho.origin_hint"), on_enter: save }
             Choice { id: "kho-kieu", label: t("kho.c_type"), value: kind, options: choices(&RELS) }
+            ProofBox { proof, refused, on_enter: save }
             p { class: NOTE, {t("kho.relation_note")} }
         }
     }
+}
+
+/// The note of the order does not name the original: a person's word needs evidence.
+fn needs_evidence(r: &Relation) -> bool {
+    !r.chu_y.as_ref().is_some_and(|c| c.contains(&r.ma_goc))
 }
 
 #[component]
@@ -3244,14 +3531,20 @@ fn RelationPanel(
 ) -> Element {
     let kind = use_signal(|| this.loai.clone());
     let (tone, words) = state_of(&this);
+    // The store reads the note its own way: when it wants evidence all the same, the boxes come.
+    let wanted = (refused.as_ref()).is_some_and(|r| r.to_lowercase().contains("bằng chứng"));
+    let mut proof = use_proof("kho-bc", "quan_he");
+    proof.on = proof.on && (needs_evidence(&this) || wanted);
     let decide = {
         let this = this.clone();
         use_callback(move |what: &'static str| {
-            let v = json!({
+            let mut v = json!({
                 "hanh_dong": what, "id_don": this.id_don, "ma_goc": this.ma_goc, "ten_tam": this.ten_tam,
                 "ten_tam_goc": this.ten_tam_goc, "loai": kind.peek().clone(),
             });
-            act.call(("quan-he", v, None));
+            if what == "bac" || proof.put(&mut v) {
+                act.call(("quan-he", v, None));
+            }
         })
     };
     rsx! {
@@ -3262,7 +3555,7 @@ fn RelationPanel(
                 t("kho.from_order"),
                 with_plate(&this.ma_goc, &this.ten_tam_goc),
             ),
-            refused,
+            refused: proof.left(refused.clone()),
             close,
             foot: rsx! {
                 button { class: BTN, r#type: "button", disabled: disabled || this.trang_thai == "da_bac", onclick: move |_| decide.call("bac"), {t("kho.reject")} }
@@ -3276,6 +3569,7 @@ fn RelationPanel(
             }
             p { class: CARD, {t("kho.c_note")} ": " {this.chu_y.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| t("kho.by_hand").into())} }
             Choice { id: "kho-kieu", label: t("kho.c_type"), value: kind, options: choices(&RELS) }
+            ProofBox { proof, refused, on_enter: None }
             if this.tinh_trang_goc == "chua_thay" {
                 p { class: NOTE, {t("kho.origin_later")} }
             }
@@ -3481,6 +3775,74 @@ mod tests {
         let h = &lines(&kho(), Tab::History, "", &UTC)[0];
         assert_eq!(h.cells[1], Cell::Text("22/12/2026 09:14:00".into()));
         assert_eq!(h.cells[3], Cell::Text("Thêm công ty".into()));
+    }
+
+    #[test]
+    fn kn_34_every_panel_that_writes_something_new_asks_for_evidence() {
+        #[component]
+        fn Kept(tab: Tab, what: Open) -> Element {
+            crate::plugin_kho_bc::tests::desk("An");
+            rsx! { One { tab, what, refused: Some("Đơn 900112 không có tin «41».".to_owned()) } }
+        }
+        let by_hand = Relation {
+            chu_y: None,
+            ..kho().quan_he.remove(0)
+        };
+        let all = [
+            (Tab::Words, Open::Entry("SUS304 No1".into()), true),
+            (Tab::Materials, Open::New, true),
+            (Tab::Materials, Open::Entry("SUS304 No.1".into()), true),
+            (Tab::Companies, Open::New, true),
+            (Tab::Companies, Open::NewGroup, true),
+            (Tab::Companies, Open::Entry("Khách A".into()), true),
+            (Tab::Companies, Open::Rule("Khách A".into(), Some(1)), true),
+            (Tab::Relations, Open::New, true),
+            // The note of the order names the original.
+            (Tab::Relations, Open::Entry(kho().quan_he[0].id()), false),
+        ];
+        for (tab, what, asks) in all {
+            let mut dom = VirtualDom::new_with_props(
+                Kept,
+                KeptProps {
+                    tab,
+                    what: what.clone(),
+                },
+            );
+            dom.rebuild_in_place();
+            let h = dioxus_ssr::render(&dom);
+            assert_eq!(h.contains("kho-bc-tin"), asks, "{what:?} {h}");
+            // The refusal is said once: at its box, or below when there is none.
+            assert_eq!(h.matches("không có tin «41»").count(), 1, "{what:?} {h}");
+            assert_controls_named(&h);
+        }
+        assert!(needs_evidence(&by_hand) && !needs_evidence(&kho().quan_he[0]));
+    }
+
+    #[test]
+    fn a_history_line_has_the_five_columns_of_the_trace() {
+        let heads: Vec<&str> = Tab::History.cols().iter().map(|c| t(c.key)).collect();
+        for words in ["Ai làm", "Thay mặt ai", "Lượt chạy", "Theo luật", "Dựa vào"] {
+            assert!(heads.contains(&words), "{words}: {heads:?}");
+        }
+        let line = &lines(&kho(), Tab::History, "", &UTC)[0];
+        assert_eq!(line.cells.len(), heads.len());
+        // A narrow list writes them below what was done.
+        fn app() -> Element {
+            let mut k = kho();
+            k.lich_su[0].vet.ai_lam = Some("Người".into());
+            let line = lines(&k, Tab::History, "", &UTC).remove(0);
+            let on_toggle = use_callback(|_: String| {});
+            rsx! { table { tbody { Row { line, classes: vec![String::new(); 9], picked: None, on_open: |_| {}, on_toggle } } } }
+        }
+        let mut dom = VirtualDom::new(app);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert_eq!(h.matches("kho-dau-vet").count(), 1, "{h}");
+        let below = h.find("Thêm công ty") < h.find("kho-dau-vet");
+        assert!(
+            below && h.contains("[@container(min-width:860px)]:hidden"),
+            "{h}"
+        );
     }
 
     #[test]

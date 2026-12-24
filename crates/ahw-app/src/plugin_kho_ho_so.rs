@@ -4,21 +4,22 @@
 use ahw_core::format::Display;
 use ahw_core::plugin_kho::{Change, Company, Kho, Material};
 use ahw_core::plugin_kho_du::{
-    Bends, Column, DATA, Detail, Log, ORDERS, Orders, PAGE, Proof, Related, Row, Rows, Table,
-    answer, query, summary, text,
+    Bends, Column, DATA, Detail, Log, ORDERS, Opens, Orders, PAGE, Proof, ProofLine, Related, Row,
+    Rows, Table, answer, query, summary, text,
 };
 use dioxus::prelude::*;
 use serde_json::{Map, Value, json};
 
 use crate::plugin_kho::{
-    Act, BOX, BTN, CARD, GROUPS, KINDS, MINOR, NOTE, Open, Panel, RELS, SMALL, WordPanel, focus,
+    Act, BOX, BTN, CARD, GROUPS, KINDS, NOTE, Open, Panel, RELS, SMALL, WordPanel, focus,
     full_name, label_of, level, other_names, sentence,
 };
 use crate::plugin_kho_bang::{
-    LogPanel, Note, Pager, RowPanel, Side, Talk, columns_of, facts_of, key_of, row_title, toast,
-    use_kept_talk, use_settled_text, use_talk, waiting_why, when,
+    LogPanel, RowPanel, Side, Talk, columns_of, facts_of, key_of, row_title, toast, use_kept_talk,
+    use_settled_text, waiting_why, when,
 };
-use crate::plugin_kho_don::{HEAD, OrderView, TD};
+use crate::plugin_kho_bc::{Evidence, use_open};
+use crate::plugin_kho_don::OrderView;
 use crate::plugin_kho_muc::{
     Facts, Item, Place, Sec, Sheet, Spot, dot, items, level_words, thousands, whole_table,
 };
@@ -74,26 +75,30 @@ impl Entry {
         }
     }
 
-    /// The ID the store gave it. A company comes without one.
-    fn id(&self) -> Option<String> {
-        match self {
-            Entry::Material(m) => m.ma_id.clone(),
-            Entry::Row(r) => r.get("ma_id").map(text),
-            Entry::Group(id) => Some(format!("T-NCT-{id:04}")),
-            Entry::Company(_) | Entry::Order(_) => None,
-        }
-        .filter(|s| !s.is_empty())
+    /// The IDs the store gave it. A level 2 company of a group has one for each branch.
+    fn ids(&self) -> Vec<String> {
+        let one: Vec<String> = match self {
+            Entry::Material(m) => m.ma_id.iter().cloned().collect(),
+            Entry::Row(r) => r.get("ma_id").map(text).into_iter().collect(),
+            Entry::Group(id) => vec![format!("T-NCT-{id:04}")],
+            Entry::Company(c) if c.cac_ma.is_empty() => c.ma_id.iter().cloned().collect(),
+            Entry::Company(c) => c.cac_ma.clone(),
+            Entry::Order(id) => (id.as_i64().iter())
+                .map(|n| format!("D-DON-{n:04}"))
+                .collect(),
+        };
+        one.into_iter().filter(|s| !s.is_empty()).collect()
     }
 }
 
 /// What the page of this entry asks the store.
 fn record_queries(sec: Sec, this: &Entry, facts: &Facts) -> Vec<Value> {
     let mut all = vec![];
-    if facts.four_levels()
-        && let Some(ma) = this.id()
-    {
-        let a = json!({ "hanh_dong": "xem", "ma": ma });
-        all.push(query(&format!("bc:{ma}"), "bang-chung", a));
+    if facts.four_levels() {
+        for ma in this.ids() {
+            let a = json!({ "hanh_dong": "xem", "ma": ma });
+            all.push(query(&format!("bc:{ma}"), "bang-chung", a));
+        }
     }
     if let Some(b) = facts
         .table("luat")
@@ -231,6 +236,15 @@ pub(crate) fn Records(
         let a = json!({ "hanh_dong": "lich-su", "bang": table, "id": id, "gioi_han": PAGE });
         wanted.push(query(&format!("ls:{}", text(id)), DATA, a));
     }
+    // Materials, companies and groups have no table of their own: their history goes by ID.
+    let ids = match (&*side.read(), sec.table(), &this) {
+        (Some(Side::Log(_)), None, Some(e)) if kho.as_ref().is_some_and(Kho::by_id) => e.ids(),
+        _ => vec![],
+    };
+    for ma in &ids {
+        let a = json!({ "hanh_dong": "lich-su", "ma": ma, "gioi_han": PAGE });
+        wanted.push(query(&format!("ls:{ma}"), DATA, a));
+    }
     let made = use_callback(move |()| {
         side.set(None);
         on_made.call(());
@@ -360,7 +374,7 @@ pub(crate) fn Records(
         }
         // A panel of the lists is drawn by the screen itself.
         if panel && !beside {
-            Beside { sec, name: this.as_ref().map(|e| e.name(kho.as_ref())), kho, facts, side, talk, disabled, display, close: shut }
+            Beside { sec, ids, name: this.as_ref().map(|e| e.name(kho.as_ref())), kho, facts, side, talk, disabled, display, close: shut }
         } else if sec == Sec::Waiting {
             if let (Some(k), Some(word)) = (kho.clone(), kho.as_ref().and_then(|k| k.tu_la.iter().find(|w| Some(&w.cach_viet) == picked.as_ref())).cloned()) {
                 // Another word is another panel: its boxes start empty.
@@ -390,6 +404,8 @@ pub(crate) fn Records(
 #[component]
 fn Beside(
     sec: Sec,
+    /// What its history is asked by, when it has no table.
+    ids: Vec<String>,
     name: Option<String>,
     kho: Option<Kho>,
     facts: Facts,
@@ -404,6 +420,11 @@ fn Beside(
     let refused = (talk.refused)();
     let Some(table) = sec.table().and_then(|b| facts.table(b)).cloned() else {
         let name = name.unwrap_or_default();
+        if !ids.is_empty() {
+            let log = ids_log(&talk.data.read(), &ids);
+            return rsx! { LogPanel { columns: vec![], log, refused, disabled, display, act: talk.act, close } };
+        }
+        // A store from before the IDs: only the name tells.
         let log = kho.map(|k| changes_of(&k, &name)).unwrap_or_default();
         return rsx! {
             Panel {
@@ -434,6 +455,20 @@ fn Beside(
         }
         _ => rsx! {},
     }
+}
+
+/// The history of every one of these IDs, new lines first; `None` while one is still asked for.
+fn ids_log(data: &Map<String, Value>, ids: &[String]) -> Option<Log> {
+    let mut all = Log::default();
+    for ma in ids {
+        for line in answer::<Log>(data, &format!("ls:{ma}"))?.lich_su {
+            if !all.lich_su.contains(&line) {
+                all.lich_su.push(line);
+            }
+        }
+    }
+    all.lich_su.sort_by(|a, b| b.luc.cmp(&a.luc));
+    Some(all)
 }
 
 /// The changes of the store that name this entry.
@@ -525,6 +560,8 @@ fn thicknesses(rows: &[Row]) -> Vec<String> {
 }
 
 /// The rules that decide about an entry: those of the materials, or those about dies and bends.
+// shortcut: picks them by the start of their code and by words, until the store links a rule to what
+// it applies to by ID (`luat.ap_cho`, K6).
 fn rules_for(sec: Sec, rules: &[Row]) -> Vec<&Row> {
     let of = |r: &Row, k: &str| r.get(k).map(text).unwrap_or_default();
     (rules.iter())
@@ -583,7 +620,13 @@ fn Record(
     let mut side = side;
     let data = talk.data.read();
     let name = this.name(Some(&kho));
-    let id = this.id();
+    let ids = this.ids();
+    let id = ids.first().cloned();
+    let open = use_open(on_go, said);
+    let missing = use_callback(move |ma: String| {
+        let to = Place::new(Sec::Waiting, Spot::Sheet(Sheet::Missing));
+        on_go.call((to, Some(ma)));
+    });
     // The first letter of an ID is its level.
     let level = (id.as_deref())
         .and_then(|s| "TQDL".find(s.chars().next()?))
@@ -604,12 +647,16 @@ fn Record(
             })
             .collect();
         return rsx! {
-            OrderView { detail, disabled, display, act: talk.act, on_origin: to_origin, said, quiet: true }
+            OrderView { detail: detail.clone(), disabled, display, act: talk.act, on_origin: to_origin, said, quiet: true }
             if let Some(why) = (talk.refused)().or(said()) {
                 p { class: "break-words text-[var(--err)]", role: "alert", {why} }
             }
             if !links.is_empty() {
                 {part(t("kho.made_after"), Some(3), grid(head(&["kho.c_origin", "kho.c_type"]), links))}
+            }
+            if let Some(ma) = detail.don.ma_id.clone().filter(|_| facts.four_levels()) {
+                span { class: "kt-ma self-start", "data-role": "kho-ma", {dot(Some(3))} "{level_words(3)}: {ma}" }
+                {proof(&data, &[ma], talk, facts.strict, open, missing)}
             }
         };
     }
@@ -659,9 +706,10 @@ fn Record(
             p { class: "text-[var(--warn)]", {t("kho.need_check")} ": {why}" }
         }
         {facts_of(own_facts(&this, &kho, table.as_ref()))}
-        if let Some(id) = &id {
-            if facts.four_levels() {
-                {proof(answer::<Proof>(&data, &format!("bc:{id}")), talk, facts.strict)}
+        if !ids.is_empty() && facts.four_levels() {
+            {proof(&data, &ids, talk, facts.strict, open, missing)}
+            if let Some(why) = said() {
+                p { class: "break-words text-[var(--err)]", role: "alert", {why} }
             }
         }
         match &this {
@@ -758,32 +806,56 @@ fn own_facts(this: &Entry, kho: &Kho, table: Option<&Table>) -> Vec<(String, Str
         .collect()
 }
 
-/// "Nguồn và bằng chứng". Without any it says what an AI does with the entry.
-fn proof(p: Option<Proof>, talk: Talk, strict: bool) -> Element {
-    let body = match p {
-        None => waiting_for(talk, "kho.ask_failed"),
-        Some(p) => {
-            let mut all: Vec<(String, String)> = vec![];
-            if let Some(s) = p.tu_dong.clone().filter(|s| !s.is_empty()) {
-                all.push((t("kho.proof_source").to_owned(), s));
+/// "Nguồn và bằng chứng" of each ID. Without any it says what an AI does with the entry, and leads to
+/// where a person adds some.
+fn proof(
+    data: &Map<String, Value>,
+    ids: &[String],
+    talk: Talk,
+    strict: bool,
+    open: Callback<Opens>,
+    missing: Callback<String>,
+) -> Element {
+    let one = |ma: &String| {
+        let Some(p) = answer::<Proof>(data, &format!("bc:{ma}")) else {
+            return waiting_for(talk, "kho.ask_failed");
+        };
+        let source = p.tu_dong.clone().filter(|s| !s.is_empty());
+        let lines: Vec<ProofLine> = (p.bang_chung.into_iter())
+            .filter(|b| b.trang_thai != "cu")
+            .collect();
+        let ma = ma.clone();
+        rsx! {
+            if ids.len() > 1 {
+                p { class: NOTE, {ma.clone()} }
             }
-            for b in p.bang_chung.iter().filter(|b| b.trang_thai == "du") {
-                all.push((
-                    (b.loai_chu.clone()).unwrap_or_else(|| t("kho.proof").to_owned()),
-                    b.goi.clone().unwrap_or_default(),
-                ));
-            }
-            rsx! {
-                {facts_of(all)}
-                if !p.co {
-                    p { class: "font-semibold text-[var(--warn)]", "data-role": "kho-thieu",
-                        {t("kho.proof_none")}
-                        if strict {
-                            " " {t("kho.proof_strict")}
-                        }
+            if source.is_some() || !lines.is_empty() {
+                dl { class: "kt-dl",
+                    if let Some(s) = source {
+                        dt { {t("kho.proof_source")} }
+                        dd { {s} }
+                    }
+                    for b in lines {
+                        dt { {b.loai_chu.clone().unwrap_or_else(|| t("kho.proof").to_owned())} }
+                        dd { Evidence { line: b, on_open: open } }
                     }
                 }
             }
+            if !p.co {
+                p { class: "font-semibold text-[var(--warn)]", "data-role": "kho-thieu",
+                    {t("kho.proof_none")}
+                    if strict {
+                        " " {t("kho.proof_strict")}
+                    }
+                }
+                button { class: format!("self-start {SMALL}"), r#type: "button", "data-role": "kho-bo-sung", onclick: move |_| missing.call(ma.clone()), {t("kho.bc_add")} }
+            }
+        }
+    };
+    let all: Vec<Element> = ids.iter().map(one).collect();
+    let body = rsx! {
+        for (i, e) in all.into_iter().enumerate() {
+            div { key: "{i}", class: "flex flex-col gap-2", {e} }
         }
     };
     part(t("kho.proof_title"), None, body)
@@ -1015,91 +1087,6 @@ fn orders_of(all: Option<Orders>, c: &Company, on_go: Callback<Go>) -> Element {
     )
 }
 
-/// The rows a person still has to find evidence for, and why each waits.
-#[component]
-pub(crate) fn Missing(
-    kho: Option<Kho>,
-    rev: u32,
-    disabled: bool,
-    run: EventHandler<Run>,
-    /// Its heading.
-    children: Element,
-) -> Element {
-    let mut typed = use_signal(String::new);
-    let mut find = use_signal(String::new);
-    let mut from = use_signal(|| 0u64);
-    use_settled_text(
-        typed,
-        use_callback(move |s: String| {
-            if *find.peek() != s {
-                find.set(s);
-                from.set(0);
-            }
-        }),
-    );
-    let a = json!({ "hanh_dong": "cho", "tim": *find.read(), "gioi_han": PAGE, "tu": from() });
-    let none = use_callback(|()| {});
-    let wanted = vec![query("cho", "bang-chung", a)];
-    let talk = use_talk(wanted, kho.as_ref(), rev, disabled, run, none);
-    let all = answer::<Rows>(&talk.data.read(), "cho");
-    let of = |r: &Row, k: &str| r.get(k).map(text).unwrap_or_default();
-    // What the store found itself and a person has not agreed to yet.
-    let offered = |r: &Row| {
-        let all = r.get("de_nghi").and_then(Value::as_array);
-        (all.into_iter().flatten())
-            .map(|b| text(&b["goi"]))
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join("; ")
-    };
-    rsx! {
-        section { class: "flex min-w-0 flex-1 flex-col gap-2.5",
-            {children}
-            p { class: NOTE, {t("kho.missing_about")} }
-            input {
-                class: format!("{BOX} [@container(min-width:860px)]:w-[260px]"),
-                r#type: "search",
-                "data-role": "kho-tim",
-                "aria-label": t("kho.table_find"),
-                placeholder: t("kho.table_find"),
-                value: typed(),
-                oninput: move |e| typed.set(e.value()),
-            }
-            div { id: "kho-khung", class: "min-h-0 flex-1 overflow-auto rounded-lg border border-[var(--border-c)] bg-[var(--surface)]", tabindex: "0", "aria-label": t("kho.list"), "aria-busy": (!talk.settled).to_string(),
-                match all.clone() {
-                    Some(w) if w.dong.is_empty() => rsx! { Note { words: t(if find.read().is_empty() { "kho.missing_none" } else { "kho.rows_no_match" }) } },
-                    Some(w) => rsx! {
-                        table { class: "w-full border-collapse", "data-role": "kho-bang",
-                            thead {
-                                tr {
-                                    for (k, more) in [("kho.c_row", ""), ("kho.c_table", ""), ("kho.c_why", ""), ("kho.c_offered", MINOR)] {
-                                        th { key: "{k}", class: format!("{HEAD} {more}"), scope: "col", {t(k)} }
-                                    }
-                                }
-                            }
-                            tbody {
-                                for (i, r) in w.dong.iter().enumerate() {
-                                    tr { key: "{i}", title: of(r, "ma"),
-                                        td { class: TD, {of(r, "dong")} }
-                                        td { class: TD, {of(r, "nhan")} }
-                                        td { class: TD, {of(r, "vi")} }
-                                        td { class: format!("{TD} {MINOR}"), {offered(r)} }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    None if talk.settled => rsx! { Note { words: t("kho.ask_failed"), on_retry: talk.again } },
-                    None => rsx! { Note { words: t("plugintab.loading"), loading: true } },
-                }
-            }
-            if let Some(w) = all {
-                Pager { from: from(), shown: w.dong.len(), total: w.tong, turn: move |to| from.set(to) }
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1241,6 +1228,40 @@ mod tests {
         assert!(!h.contains("900114"), "{h}");
         let h = record(Sec::Firms, "nhom:3", json!({}));
         holds(&h, &["T-NCT-0003", "Hãng N", "Nhánh 1", "V lớn hơn"]);
+    }
+
+    /// A level 2 company of two branches has two IDs: one history, each line once.
+    #[test]
+    fn the_history_of_two_ids_is_one_list_with_the_new_lines_first() {
+        let ids = ["T-KH2-0001".to_owned(), "T-KH2-0002".to_owned()];
+        let line = |luc: &str| json!({ "luc": luc, "viec": "đặt tên" });
+        let mut data = Map::new();
+        data.insert(
+            "ls:T-KH2-0001".into(),
+            json!({ "lich_su": [line("2026-01-03"), line("2026-01-01")] }),
+        );
+        assert_eq!(ids_log(&data, &ids), None);
+        data.insert(
+            "ls:T-KH2-0002".into(),
+            json!({ "lich_su": [line("2026-01-04"), line("2026-01-01")] }),
+        );
+        let log = ids_log(&data, &ids).unwrap();
+        let days: Vec<&str> = log.lich_su.iter().map(|e| e.luc.as_str()).collect();
+        assert_eq!(days, ["2026-01-04", "2026-01-03", "2026-01-01"]);
+    }
+
+    #[test]
+    fn kn_33_a_record_opens_its_evidence_or_leads_to_what_is_missing() {
+        let line = json!({ "loai": "don", "loai_chu": "Tin Teams hoặc tệp của đơn", "goi": "Đơn 900112, tin 4", "trang_thai": "du", "doi_nguon": true, "mo": { "id_don": 7, "tin": 4 } });
+        let h = record(
+            Sec::Dies,
+            "2",
+            json!({ "bc:D-KN-0002": { "co": true, "bang_chung": [line] } }),
+        );
+        holds(&h, &["Đơn 900112, tin 4", "Nguồn đã đổi", "Mở tin"]);
+        assert!(!h.contains("kho-bo-sung"), "{h}");
+        let h = record(Sec::Dies, "2", json!({ "bc:D-KN-0002": { "co": false } }));
+        holds(&h, &["kho-bo-sung", "Bổ sung bằng chứng"]);
     }
 
     #[test]

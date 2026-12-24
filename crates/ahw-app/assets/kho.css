@@ -41,6 +41,20 @@
 .kt-dl { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 6px 16px; }
 .kt-dl dt { color: var(--text-muted); }
 .kt-dl dd { overflow-wrap: anywhere; }
+.kt-vet { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 1px 10px; font-size: 12px; color: var(--text-muted); }
+.kt-vet dd { overflow-wrap: anywhere; color: var(--text); }
+/* In a cell there is no room for two columns: one line of each. */
+td .kt-vet, td .kt-vet :is(dt, dd) { display: inline; }
+td .kt-vet dt::after { content: ": "; }
+td .kt-vet dd::after { content: "\A"; white-space: pre; }
+.kt-luoi :is(th, td) { padding: 5px 6px; border-right: 1px solid var(--border-c); border-top: 1px solid var(--border-c); text-align: center; font-variant-numeric: tabular-nums; }
+.kt-luoi th { background: var(--surface); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.kt-luoi thead th { position: sticky; top: 0; z-index: 1; border-top: 0; box-shadow: inset 0 -1px 0 var(--border-c); }
+.kt-luoi tbody th, .kt-luoi thead th:first-child { position: sticky; left: 0; }
+.kt-luoi thead th:first-child { z-index: 2; }
+.kt-luoi td button { width: 100%; padding: 3px 6px; border-radius: 6px; font-weight: 600; white-space: nowrap; }
+.kt-luoi td button:hover, .kt-luoi td button[aria-current] { background: var(--accent-c); color: var(--accent-fg); }
+.kt-luoi small { display: block; font-size: 11.5px; font-weight: 400; }
 .kt-lien { color: var(--accent-c); font-weight: 600; text-align: left; }
 .kt-lien:hover { text-decoration: underline; }
 .kt-ve { display: none; }
@@ -49,6 +63,7 @@
 }
 @container (max-width: 859px) {
   .kt-b3 { flex-direction: column; gap: 10px; }
+  .kt-b3 > section { min-height: 0; }
   .kt-nav { width: auto; flex-direction: row; overflow-x: auto; padding-bottom: 4px; }
   .kt-nav .kt-dong { width: auto; flex: none; align-items: center; min-height: 40px; white-space: nowrap; }
   .kt-nav .kt-con { padding-left: 10px; }

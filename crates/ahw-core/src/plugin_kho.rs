@@ -87,6 +87,9 @@ pub struct Rule {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct Company {
+    /// Its ID in the store, such as `T-KH-0001`, and those of every row it stands for.
+    pub ma_id: Option<String>,
+    pub cac_ma: Vec<String>,
     /// The name the orders and the plugin's commands use.
     pub ten: String,
     pub cap_1: Option<String>,
@@ -110,6 +113,8 @@ pub struct Company {
 #[serde(default)]
 pub struct Group {
     pub id: i64,
+    /// Its ID in the store, such as `T-NCT-0001`.
+    pub ma_id: Option<String>,
     pub ten: String,
     pub am: Option<String>,
     /// What every branch name starts with.
@@ -268,6 +273,8 @@ pub struct Change {
     pub luc: String,
     pub may: String,
     pub viec: String,
+    #[serde(flatten)]
+    pub vet: crate::plugin_kho_du::Trace,
 }
 
 impl Change {
@@ -337,6 +344,11 @@ pub struct Kho {
 }
 
 impl Kho {
+    /// The store gives companies an ID; from then on it keeps the history by ID and finds blank cells.
+    pub fn by_id(&self) -> bool {
+        self.cong_ty.iter().any(|c| c.ma_id.is_some())
+    }
+
     /// A light answer over the screen before it: the lists stay, the answers are the new ones.
     pub fn over(self, old: Kho) -> Kho {
         if self.hoi.is_none() {

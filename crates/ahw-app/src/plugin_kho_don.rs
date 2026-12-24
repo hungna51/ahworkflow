@@ -13,11 +13,12 @@ use serde_json::{Value, json};
 
 use crate::plugin_kho::{BOX, BTN, CARD, LABEL, MINOR, NOTE, SMALL, focus, focus_row};
 use crate::plugin_kho_bang::{Note, Pager, toast, use_settled_text, use_talk, when};
+use crate::plugin_kho_bc::{Desk, trace};
 use crate::plugin_tab::Run;
 use crate::strings::t;
 
 /// Opens a file of an order with the default program; says why when it does not.
-fn open_file(path: Option<String>, mut said: Signal<Option<String>>) {
+pub(crate) fn open_file(path: Option<String>, mut said: Signal<Option<String>>) {
     let why = match path {
         None => Some(t("kho.file_gone").to_owned()),
         Some(p) if !safe_to_open(&p) => Some(format!("{} {p}", t("kho.file_unsafe"))),
@@ -323,6 +324,13 @@ pub(crate) fn OrderView(
     let don = detail.don.clone();
     let locked = don.da_chot;
     let id = don.id.clone();
+    // A link to a message of this order leads there; the next order opens at its top.
+    let desk = try_use_context::<Desk>();
+    let order = text(&id);
+    let marked = use_hook(|| {
+        let mut message = desk?.message;
+        message.take().filter(|m| m.0 == order).map(|m| m.1)
+    });
     let size = |x: &Value, y: &Value| {
         let (x, y) = (text(x), text(y));
         if x.is_empty() || y.is_empty() {
@@ -516,8 +524,18 @@ pub(crate) fn OrderView(
                 }
                 ul {
                     for (i, m) in detail.chat.iter().enumerate() {
-                        li { key: "{i}", class: "border-t border-[var(--border-c)] py-1.5 first:border-t-0",
-                            p { class: NOTE, "{when(&m.luc, &display)} · {m.nguoi}" }
+                        li {
+                            key: "{i}",
+                            id: "kho-tin-{i}",
+                            class: if marked == Some(i as i64) { "rounded-md border border-[var(--accent-c)] bg-[var(--hover-bg)] px-2 py-1.5" } else { "border-t border-[var(--border-c)] py-1.5 first:border-t-0" },
+                            tabindex: (marked == Some(i as i64)).then_some("-1"),
+                            onmounted: move |e| async move {
+                                if marked == Some(i as i64) {
+                                    let _ = e.set_focus(true).await;
+                                }
+                            },
+                            // Evidence names a message by this number.
+                            p { class: NOTE, {t("kho.message_no")} " {i} · {when(&m.luc, &display)} · {m.nguoi}" }
                             p { class: "whitespace-pre-wrap break-words", {m.chu.clone()} }
                             if !summary(&m.tep).is_empty() {
                                 p { class: NOTE, {summary(&m.tep)} }
@@ -532,7 +550,10 @@ pub(crate) fn OrderView(
                     summary { class: format!("cursor-pointer {LABEL}"), {t("kho.order_history")} " ({detail.lich_su.len()})" }
                     ul { class: "pt-1",
                         for (i, e) in detail.lich_su.iter().enumerate() {
-                            li { key: "{i}", class: NOTE, "{when(&e.luc, &display)} · {e.may} · {e.viec}" }
+                            li { key: "{i}", class: format!("flex flex-col gap-1 border-t border-[var(--border-c)] py-1.5 first:border-t-0 {NOTE}"),
+                                "{when(&e.luc, &display)} · {e.may} · {e.viec}"
+                                {trace(&e.vet)}
+                            }
                         }
                     }
                 }

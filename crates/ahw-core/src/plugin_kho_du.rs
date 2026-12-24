@@ -106,15 +106,106 @@ pub struct Proof {
     /// The source the store itself wrote down.
     pub tu_dong: Option<String>,
     pub bang_chung: Vec<ProofLine>,
+    pub khac_nhau: Vec<Clash>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct ProofLine {
+    pub loai: String,
     pub loai_chu: Option<String>,
     pub goi: Option<String>,
     /// `du`: in use.
     pub trang_thai: String,
+    /// The file or message is no longer what it was.
+    pub doi_nguon: bool,
+    /// Its order is not in the store yet, so nobody could look.
+    pub chua_doi_chieu: bool,
+    pub mo: Option<Source>,
+    /// What was typed for it, box by box.
+    #[serde(flatten)]
+    pub o: Row,
+}
+
+/// What to open to see a piece of evidence: a message or a file of an order.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Source {
+    pub id_don: Value,
+    /// Its place in the chat, from 0.
+    pub tin: Option<i64>,
+    pub ten: Option<String>,
+    pub duong_dan: Option<String>,
+}
+
+/// What pressing a piece of evidence opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opens {
+    /// An order and the place of the message in its chat; without one the message is gone.
+    Message(String, Option<i64>),
+    /// Where the file of an order is; `None`: it is gone.
+    File(Option<String>),
+    Web(String),
+}
+
+impl ProofLine {
+    /// `None`: a name, a company file or a plate is only words.
+    pub fn opens(&self) -> Option<Opens> {
+        if let Some(m) = &self.mo {
+            return Some(match m.ten {
+                Some(_) => Opens::File(m.duong_dan.clone()),
+                None => Opens::Message(m.id_don.to_string(), m.tin),
+            });
+        }
+        let page = self.o.get("dia_chi").and_then(Value::as_str);
+        page.filter(|p| p.starts_with("https://"))
+            .map(|p| Opens::Web(p.to_owned()))
+    }
+}
+
+/// A cell for which a piece of evidence says another value than the row has.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Clash {
+    /// Of the evidence.
+    pub id: i64,
+    pub cot: String,
+    pub dang_dung: Value,
+    pub bang_chung_ghi: Value,
+    pub goi: Option<String>,
+}
+
+/// A row a person has to look at. One row comes once for each reason.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Wait {
+    pub ma: String,
+    pub bang: String,
+    pub nhan: String,
+    pub dong: String,
+    pub vi: String,
+    pub de_nghi: Vec<ProofLine>,
+    pub khac_nhau: Vec<Clash>,
+    /// What the store found for a word: `bang_chung` to confirm, or only the case it is in.
+    pub goi_y: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Waits {
+    pub tong: u64,
+    pub dong: Vec<Wait>,
+}
+
+/// Who did a change, for whom, in which run, by which rule and from what (article 3.9).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Trace {
+    pub ai_lam: Option<String>,
+    pub thay_mat: Option<String>,
+    pub luot: Option<String>,
+    pub luat: Option<String>,
+    pub dua_vao: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -133,6 +224,10 @@ pub struct Entry {
     pub sau: Row,
     /// The change can be undone.
     pub hoan_tac: bool,
+    /// An old line found by its name: it may be about another entry with that name.
+    pub theo_ten: bool,
+    #[serde(flatten)]
+    pub vet: Trace,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -289,6 +384,8 @@ pub struct Related {
 #[serde(default)]
 pub struct Order {
     pub id: Value,
+    /// Its ID in the store, such as `D-DON-0007`.
+    pub ma_id: Option<String>,
     #[serde(deserialize_with = "or_empty")]
     pub ma: String,
     #[serde(deserialize_with = "or_empty")]

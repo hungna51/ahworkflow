@@ -28,6 +28,7 @@ pub mod plugin;
 pub mod plugin_auto;
 pub mod plugin_bang;
 pub mod plugin_kho;
+pub mod plugin_kho_bc;
 pub mod plugin_kho_du;
 pub mod plugin_limits;
 pub mod plugin_mau;
