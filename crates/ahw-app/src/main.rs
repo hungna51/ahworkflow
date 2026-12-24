@@ -778,6 +778,16 @@ fn app() -> Element {
         .map_err(|e| eprintln!("intake: {e}"))
         .ok()
     });
+    // The Auto rules of the Orders tab run whichever tab is open.
+    use_hook(|| {
+        let manager = consume_context::<Arc<PluginManager>>();
+        spawn(plugin_auto::run_in_background(manager, move |words| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+            bell.write().push(Row::info(words, now));
+        }));
+    });
     let mut order_waiting = use_signal(Vec::<bell::AssistantWaiting>::new);
     use_future({
         let intake = intake.clone();
