@@ -158,6 +158,12 @@ fn g19_220_a_path_outside_still_asks() {
         "import os; open(os.path.join(os.path.expanduser('x'),'.ssh','id'))".to_owned(),
         "s='see C:\\\\Windows\\\\a'; print(s)".to_owned(),
         format!("open(r'''{root}\\other\\a''')"),
+        // The profile of the user, asked from the system.
+        "from pathlib import Path; print(list(Path.home().iterdir()))".to_owned(),
+        "from pathlib import Path; f=Path.home; print(f())".to_owned(),
+        "import os; open(os.environ['USERPROFILE']+'/a')".to_owned(),
+        "import os; open(os.getenv('AppData')+'/a')".to_owned(),
+        "import os; open(os.path.expandvars('%LOCALAPPDATA%/a'))".to_owned(),
     ] {
         r.asks("Bash", &r.code(&code));
     }
@@ -337,6 +343,11 @@ fn g19_227_the_gaps_the_review_found_stay_closed() {
     ] {
         r.asks("Bash", &r.code(&code));
     }
+    // A name `home` of the drawing, and a variable that is no folder, are no path.
+    r.passes(
+        "Bash",
+        &r.code("import os; home=1; print(home, os.environ.get('LANG'))"),
+    );
     // Inside the folders to write, moving stays free, and a name of a PDF is no path.
     r.passes(
         "Bash",

@@ -75,6 +75,17 @@ const TEMPORARY: &[&str] = &[
     "TemporaryDirectory",
 ];
 
+/// Variables that name the profile of the user or a folder in it.
+const PROFILE: &[&str] = &[
+    "USERPROFILE",
+    "HOMEPATH",
+    "HOME",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "TEMP",
+    "TMP",
+];
+
 struct Lexed {
     /// The values of the string literals.
     strings: Vec<String>,
@@ -246,8 +257,12 @@ fn paths(value: &str) -> Vec<&str> {
             '*', '?', '<', '>', '|', '(', ')', '[', ']', '{', '}', '^', '$', '+',
         ]);
     let home = value == "~" || value.starts_with("~/") || value.starts_with("~\\");
-    // `/Windows` is a folder here; `/Type` of a PDF is not.
-    let there = value.starts_with(['/', '\\']) && parts > 0 && std::path::Path::new(value).exists();
+    // `/Windows` is a folder here; `/Type` of a PDF is not. The session may stand on another
+    // drive than the app, so the system drive is looked at too.
+    let exists = |p: &str| std::path::Path::new(p).exists();
+    let there = value.starts_with(['/', '\\'])
+        && parts > 0
+        && (exists(value) || exists(&format!("C:{value}")));
     if rooted || home || there || climbs(value) {
         found.push(value);
     }
@@ -347,6 +362,9 @@ pub(super) fn judge(
     if names(&lexed.bare).any(|w| TEMPORARY.contains(&w)) {
         return Verdict::Outside("thư mục tạm".into());
     }
+    if profile(&lexed) {
+        return Verdict::Outside("thư mục người dùng".into());
+    }
     if sliced(code) {
         return Verdict::Outside("một phần của đường dẫn".into());
     }
@@ -359,6 +377,24 @@ pub(super) fn judge(
         None if runs => Verdict::AsBefore,
         None => Verdict::Pass,
     }
+}
+
+/// Whether the code asks the system where the profile of the user is (`Path.home()`,
+/// `os.environ['APPDATA']`). A variable or an attribute named `home` does not.
+fn profile(lexed: &Lexed) -> bool {
+    let tight: String = (lexed.bare.chars())
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let reads = |w: &str| {
+        matches!(
+            w,
+            "environ" | "environb" | "getenv" | "getenvb" | "expandvars"
+        )
+    };
+    tight.contains("Path.home")
+        || names(&lexed.bare).any(reads)
+            && (lexed.strings.iter())
+                .any(|s| names(&s.to_uppercase()).any(|w| PROFILE.contains(&w)))
 }
 
 /// Whether the code moves a file: what leaves a read only folder is gone from it.
