@@ -434,7 +434,13 @@ pub fn OrdersScreen(
     let mut filters_open = use_signal(|| false);
     let mut colors_open = use_signal(|| false);
     let mut auto_open = use_signal(|| false);
-    let mut auto_rules: Signal<Vec<ahw_core::plugin_auto::AutoRule>> = use_signal(Vec::new);
+    let seen_rules = try_use_context::<crate::plugin_auto::SeenRules>();
+    let mut auto_rules: Signal<Vec<ahw_core::plugin_auto::AutoRule>> = use_signal(|| {
+        let seen = seen_rules.and_then(|s| s.0.peek().clone());
+        seen.filter(|(source, _)| *source == orders.source)
+            .map(|(_, rules)| rules)
+            .unwrap_or_default()
+    });
     let mut auto_notice: Signal<Option<String>> = use_signal(|| None);
     let mut auto_busy = use_signal(|| false);
     let auto_side = side.clone();
@@ -452,6 +458,9 @@ pub fn OrdersScreen(
             };
             match s.call_within("auto", op.stdin(&src), timeout).await {
                 Ok(ahw_core::plugin_tim::Side::Auto(reply)) => {
+                    if let Some(mut seen) = seen_rules {
+                        seen.0.set(Some((src.clone(), reply.rules.clone())));
+                    }
                     auto_rules.set(reply.rules);
                     let mut parts = Vec::new();
                     if !reply.message.is_empty() {
@@ -1679,6 +1688,39 @@ pub(crate) mod tests {
             !on.contains("--text-muted") && !on.contains("--border-c"),
             "{on}"
         );
+    }
+
+    /// Coming back to the tab, the ⚡ button is lit from the first frame, for the source the rules were read from.
+    #[test]
+    fn the_auto_button_does_not_blink_on_a_new_visit() {
+        #[derive(Props, Clone, PartialEq)]
+        struct V {
+            source: &'static str,
+        }
+        #[allow(non_snake_case)]
+        fn Visit(p: V) -> Element {
+            let (o, more) = sample(Query::default());
+            let source = if p.source.is_empty() {
+                o.source.clone()
+            } else {
+                p.source.to_owned()
+            };
+            use_context_provider(|| {
+                let rule = serde_json::json!({ "ten": "Chuyển tin", "bat": true });
+                let rules = ahw_core::plugin_auto::AutoRule::from_json(&rule)
+                    .into_iter()
+                    .collect();
+                crate::plugin_auto::SeenRules(Signal::new(Some((source, rules))))
+            });
+            rsx! { Root { o, more, busy: false } }
+        }
+        let lit = |source| {
+            let mut dom = VirtualDom::new_with_props(Visit, V { source });
+            dom.rebuild_in_place();
+            tag_of(&dioxus_ssr::render(&dom), "orders-auto").contains("data-on=\"true\"")
+        };
+        assert!(lit(""));
+        assert!(!lit("nguồn khác"));
     }
 
     /// The ⚡ button says a rule is on as soon as the list is on screen; the panel need not be opened first.
