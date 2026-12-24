@@ -1,15 +1,17 @@
 //! What the panel shows only for Claude Code (G19 batch 2): the folders at its head, the hot or
-//! cold mark and its explanation, the permission mode, the effort, the install guidance and the
+//! cold mark and its explanation, the permission mode, the install guidance and the
 //! box that asks before a chat changes engine. No disk or process here.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use ahw_core::assistant::engines::Engines;
 use ahw_core::claude::Mode;
 use ahw_core::claude::warm::Heat;
 use dioxus::prelude::*;
 
-use super::claude::{EFFORTS, Folder, MODES, Mark, Status};
+use super::claude::{Folder, MODES, Mark, Status};
+use super::picker::Tab;
 use crate::strings::t;
 
 /// Which list or note of Claude Code is open.
@@ -20,6 +22,8 @@ pub enum Pop {
     Heat,
     /// How to install Claude Code.
     Guide,
+    /// The usage limits.
+    Limits,
 }
 
 /// A change of engine that waits for a yes.
@@ -37,7 +41,14 @@ pub struct Switch {
 pub enum Act {
     Toggle(Pop),
     Mode(Mode),
+    /// A level, with `claude::ULTRA` at its end when Ultracode is on.
     Effort(String),
+    /// A tab of the model list.
+    Tab(Tab),
+    /// "Model khác".
+    More,
+    /// "Thêm model API".
+    AddModel,
     AddFolder,
     DropFolder(PathBuf),
     Keep(bool),
@@ -65,6 +76,14 @@ pub struct Extra {
     /// The chats of the history list, by id.
     pub marks: BTreeMap<String, Mark>,
     pub switching: Option<Switch>,
+    /// What the engines offer and how much of their limits is used.
+    pub engines: Engines,
+    /// The API models: (id, name, whose it is).
+    pub api: Vec<(String, String, String)>,
+    /// The tab of the model list; `None` for the one of the model in use.
+    pub tab: Option<Tab>,
+    /// "Model khác" is open.
+    pub more: bool,
 }
 
 const FIRE: &str = "M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5s3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z";
@@ -273,29 +292,6 @@ pub fn mode_list(extra: &Extra, on: EventHandler<Act>) -> Element {
                     }
                     br {}
                     span { class: "text-xs text-[var(--text-muted)]", {t(about)} }
-                }
-            }
-        }
-    }
-}
-
-/// The effort buttons at the end of the model list.
-pub fn effort_row(extra: &Extra, on: EventHandler<Act>) -> Element {
-    if !extra.claude {
-        return rsx! {};
-    }
-    rsx! {
-        div { class: "mt-1 flex flex-wrap items-center gap-1.5 border-t border-[var(--border-c)] px-2.5 pb-1.5 pt-2", "data-role": "effort",
-            span { class: "text-xs text-[var(--text-muted)]", {t("assistant.effort")} }
-            for (value, name) in EFFORTS {
-                button {
-                    key: "{name}",
-                    class: if extra.effort == value { "rounded-md border border-[var(--accent-c)] bg-[var(--accent-c)] px-2 py-0.5 text-xs font-semibold text-[var(--accent-fg)]" } else { SMALL },
-                    r#type: "button",
-                    "data-role": "effort-item",
-                    "aria-pressed": if extra.effort == value { "true" } else { "false" },
-                    onclick: move |_| on.call(Act::Effort(value.to_owned())),
-                    {t(name)}
                 }
             }
         }

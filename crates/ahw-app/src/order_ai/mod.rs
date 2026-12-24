@@ -19,7 +19,8 @@ use ahw_core::plugins::{PluginManager, Status as PluginStatus};
 use dioxus::prelude::*;
 
 use crate::assistant::{
-    Act, AskCard, ConfirmCard, Extra, Mark, Pop, Transcript, cold_line, heat_button, heat_popup,
+    Act, AskCard, ConfirmCard, Extra, Mark, Pop, Quota, Transcript, burst, cold_line, heat_button,
+    heat_popup, orbit, quota_popup, quota_ring,
 };
 use crate::order_window::OrderOpen;
 use crate::strings::t;
@@ -123,6 +124,9 @@ pub struct PaneView {
     pub warm_hours: u32,
     /// The explanation of the mark is open.
     pub heat_open: bool,
+    /// The usage limits of Claude Code, once known.
+    pub quota: Option<Quota>,
+    pub quota_open: bool,
 }
 
 /// What a control of the tab does.
@@ -139,6 +143,8 @@ pub enum PaneAct {
     DropQueued(usize),
     /// Opens or closes the explanation of the hot or cold mark.
     Explain,
+    /// Opens or closes the usage limits.
+    Quota,
     /// The "Giữ ấm chat này" switch.
     Keep(bool),
 }
@@ -261,7 +267,14 @@ pub fn AiPane(
         Act::Keep(keep) => on.call(PaneAct::Keep(keep)),
         _ => {}
     });
-    let open = view.heat_open;
+    let (open, quota_open) = (view.heat_open, view.quota_open);
+    let mut bursts = use_signal(|| 0u32);
+    let mut send = move |text: String| {
+        if !empty {
+            bursts += 1;
+        }
+        on.call(PaneAct::Send(text));
+    };
     let strip = !view.cards.is_empty() || !view.sends.is_empty() || !view.queued.is_empty();
     rsx! {
         section {
@@ -274,6 +287,9 @@ pub fn AiPane(
                     e.stop_propagation();
                     if open {
                         on.call(PaneAct::Explain);
+                    }
+                    if quota_open {
+                        on.call(PaneAct::Quota);
                     }
                 }
             },
@@ -361,7 +377,14 @@ pub fn AiPane(
                 }
             }
             {cold_line(&heat)}
-            div { class: "flex shrink-0 items-end gap-2 rounded-xl border border-[var(--border-c)] bg-[var(--surface-2)] p-2 focus-within:border-[var(--accent-c)]",
+            div { class: "relative flex shrink-0 items-end gap-2 rounded-xl border border-[var(--border-c)] bg-[var(--surface-2)] p-2 focus-within:border-[var(--accent-c)]",
+                if view.running {
+                    {orbit()}
+                }
+                if let Some(q) = view.quota.as_ref().filter(|_| quota_open) {
+                    {quota_popup(q)}
+                }
+                {burst(bursts(), "right:32px;bottom:24px")}
                 textarea {
                     class: "block min-w-0 flex-1 resize-none border-0 bg-transparent px-1.5 py-1 focus-visible:outline-none",
                     rows: "2",
@@ -375,7 +398,7 @@ pub fn AiPane(
                         if e.key() == Key::Enter && !e.modifiers().shift() && !e.is_composing() {
                             e.prevent_default();
                             if !wait {
-                                on.call(PaneAct::Send(input.clone()));
+                                send(input.clone());
                             }
                         }
                     },
@@ -394,11 +417,16 @@ pub fn AiPane(
                     r#type: "button",
                     "data-role": "ai-send",
                     disabled: empty || wait,
-                    onclick: move |_| on.call(PaneAct::Send(sent.clone())),
+                    onclick: move |_| send(sent.clone()),
                     {t("order.ai.send")}
                 }
             }
-            p { class: "shrink-0 text-xs text-[var(--text-muted)]", "data-role": "ai-footer", {footer} }
+            div { class: "flex shrink-0 items-center text-xs text-[var(--text-muted)]",
+                p { class: "min-w-0 flex-1", "data-role": "ai-footer", {footer} }
+                if let Some(q) = view.quota.as_ref() {
+                    {quota_ring(q, quota_open, EventHandler::new(move |()| on.call(PaneAct::Quota)))}
+                }
+            }
         }
     }
 }
@@ -437,6 +465,7 @@ pub fn AiTab(
     let mut error = use_signal(|| None::<String>);
     let mut busy = use_signal(|| false);
     let mut explain = use_signal(|| false);
+    let mut limits = use_signal(|| false);
     let session = use_hook(|| {
         let mut o = o.clone();
         o.code = code.clone();
@@ -455,7 +484,13 @@ pub fn AiTab(
         move || {
             let (hub, s) = (hub.clone(), s.clone());
             async move {
-                let got = tokio::task::spawn_blocking(move || hub.view(&s)).await;
+                let looking = *limits.peek();
+                let got = tokio::task::spawn_blocking(move || {
+                    let view = hub.view(&s);
+                    hub.ask_limits(view.running, looking);
+                    view
+                })
+                .await;
                 if let Ok(now) = got
                     && *view.peek() != now
                 {
@@ -487,6 +522,11 @@ pub fn AiTab(
             explain.set(!open);
             return;
         }
+        if matches!(act, PaneAct::Quota) {
+            let open = *limits.peek();
+            limits.set(!open);
+            return;
+        }
         // Two quick clicks must not run two actions.
         if *busy.peek() {
             return;
@@ -512,6 +552,7 @@ pub fn AiTab(
     };
     let mut shown = view();
     shown.heat_open = explain();
+    shown.quota_open = limits();
     if let Some(e) = error() {
         shown.notice = Some(e);
     }

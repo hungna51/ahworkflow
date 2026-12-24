@@ -19,6 +19,7 @@ use ahw_core::assistant::agent::Agent;
 use ahw_core::assistant::ask::{self, ASK_USER};
 use ahw_core::assistant::confirm::{Card, Decision};
 use ahw_core::assistant::draft::Summary;
+use ahw_core::assistant::engines::{self, Engines};
 use ahw_core::assistant::hub::FlowHub;
 use ahw_core::assistant::pool::{ChatCard, ChatInfo, ChatPool, ChatState, MakeAgent};
 use ahw_core::assistant::session::{Line, SessionEvent as E, SessionInfo, Sessions};
@@ -44,9 +45,11 @@ mod claude_ui;
 mod composer;
 mod markdown;
 mod panel;
+mod picker;
 mod picture;
 mod question;
 mod queue;
+mod stars;
 mod timeline;
 mod words;
 
@@ -80,18 +83,23 @@ pub fn claude_alias(model: &str) -> Option<String> {
     claude::alias_of(model).map(str::to_owned)
 }
 
-/// The name of a chosen model of Claude Code, as the panel writes it.
-pub fn claude_model_name(model: &str) -> Option<String> {
-    claude::alias_of(model)
-        .filter(|a| !a.is_empty())
-        .map(claude::alias_name)
+/// The name of the model an order session runs on: the chosen one of Claude Code, else its own
+/// default. Empty while that one is not known.
+pub fn order_model_name(engines: &Engines, model: Option<&str>) -> String {
+    let alias = model.and_then(claude::alias_of).unwrap_or_default();
+    if alias.is_empty() && engines.claude.models.is_empty() {
+        return String::new();
+    }
+    picker::claude_name(&engines.claude.models, alias)
 }
 pub use ahw_core::assistant::pool::MAX_RUNNING;
 pub use claude_ui::{Act, Extra, Pop, cold_line, heat_button, heat_icon, heat_popup};
 pub use composer::{Composer, Menu};
-pub use panel::{AssistantPanel, use_assistant};
+pub use panel::{AssistantPanel, limits_age, use_assistant};
+pub use picker::{Quota, Tab, claude_quota, quota_popup, quota_ring};
 pub use question::{AskCard, AskDraft};
 pub use queue::{thousands, usage};
+pub use stars::{burst, orbit};
 pub use timeline::Transcript;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -291,8 +299,8 @@ fn maker(
         let (def, provider) = if engine.is_some() {
             claude::placeholder()
         } else {
-            let def = (models_of(&ctx).into_iter())
-                .find(|m| Some(&m.id) == model.as_ref())
+            let def = (model.as_deref().and_then(engines::agy_def))
+                .or_else(|| (models_of(&ctx).into_iter()).find(|m| Some(&m.id) == model.as_ref()))
                 .ok_or_else(|| t("assistant.no_model").to_owned())?;
             let provider = provider(&def)?;
             (def, provider)
@@ -371,6 +379,7 @@ impl Assistant {
         let sessions = Sessions::new(data_dir).with_redactor(Arc::clone(&redactor));
         let turn_skill = TurnSkills::default();
         let claude_hub = Arc::new(claude::Hub::default());
+        claude_hub.load(data_dir);
         let plugin = PluginSlot::default();
         let make = maker(
             data_dir.to_owned(),

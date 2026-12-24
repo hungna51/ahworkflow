@@ -5,17 +5,19 @@ use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use super::{Cli, Pipe};
-use crate::plugin::{bind_to_job, hidden, kill_tree};
+use crate::plugin::{bind_to_job, hidden, kill_tree, run_child};
 
 /// How long a process may take to end once its input is closed, before it is killed.
 const EXIT_GRACE: Duration = Duration::from_secs(3);
+const UPDATE_TIMEOUT: Duration = Duration::from_secs(600);
+const UPDATE_RETRY: Duration = Duration::from_millis(200);
 /// Lines of the error output kept to explain a failure.
 const STDERR_LINES: usize = 5;
 
@@ -63,6 +65,41 @@ pub fn version(program: &Path) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
+/// Processes of [`SystemCli`] that are alive.
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
+/// `claude update` runs.
+static UPDATING: AtomicBool = AtomicBool::new(false);
+
+/// How many Claude Code processes the app has open.
+pub fn running() -> usize {
+    RUNNING.load(Ordering::SeqCst)
+}
+
+/// Runs `claude update` to its end.
+pub fn update(program: &Path) -> Result<(), String> {
+    let none: [(&str, &str); 0] = [];
+    UPDATING.store(true, Ordering::SeqCst);
+    let ran = run_child(
+        &program.to_string_lossy(),
+        &["update".to_owned()],
+        none,
+        &std::env::temp_dir(),
+        String::new(),
+        UPDATE_TIMEOUT,
+    );
+    UPDATING.store(false, Ordering::SeqCst);
+    let (status, stdout, stderr) = ran?;
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!(
+            "`claude update` lỗi ({s}). {} {}",
+            stdout.trim(),
+            stderr.trim()
+        )),
+        Err(e) => Err(format!("`claude update`: {e}")),
+    }
+}
+
 /// A temp file removed on drop.
 struct TempFile(PathBuf);
 
@@ -72,11 +109,11 @@ impl Drop for TempFile {
     }
 }
 
-/// `cmd.exe` mangles quotes in arguments, so for a batch file the inline JSON of
-/// `--mcp-config` is passed as a file.
-fn config_file(args: &mut [String]) -> Result<Option<TempFile>, String> {
+/// `cmd.exe` mangles quotes in arguments, so for a batch file the inline JSON of `flag` is
+/// passed as a file.
+fn config_file(args: &mut [String], flag: &str) -> Result<Option<TempFile>, String> {
     static N: AtomicU64 = AtomicU64::new(0);
-    let Some(at) = args.iter().position(|a| a == "--mcp-config") else {
+    let Some(at) = args.iter().position(|a| a == flag) else {
         return Ok(None);
     };
     let Some(value) = args.get_mut(at + 1) else {
@@ -98,7 +135,7 @@ struct Process {
     input: Option<Sender<String>>,
     lines: Receiver<String>,
     errors: Arc<Mutex<VecDeque<String>>>,
-    _config: Option<TempFile>,
+    _config: [Option<TempFile>; 2],
     #[cfg(windows)]
     _job: Option<win32job::Job>,
 }
@@ -136,17 +173,31 @@ impl Cli for SystemCli {
             .extension()
             .and_then(OsStr::to_str)
             .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
-        let config = if batch { config_file(&mut args)? } else { None };
-        let mut child = hidden(&self.program)
+        let mut config = [None, None];
+        if batch {
+            config = [
+                config_file(&mut args, "--mcp-config")?,
+                config_file(&mut args, "--settings")?,
+            ];
+        }
+        let mut command = hidden(&self.program);
+        command
             .args(&args)
             .current_dir(cwd)
             .env_remove("CLAUDECODE")
             .envs(env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("không chạy được Claude Code: {e}"))?;
+            .stderr(Stdio::piped());
+        let mut child = loop {
+            match command.spawn() {
+                Ok(child) => break child,
+                // The program is away for a moment while an update puts the new one there.
+                Err(_) if UPDATING.load(Ordering::SeqCst) => thread::sleep(UPDATE_RETRY),
+                Err(e) => return Err(format!("không chạy được Claude Code: {e}")),
+            }
+        };
+        RUNNING.fetch_add(1, Ordering::SeqCst);
         bind_to_job(&child);
         #[cfg(windows)]
         let job = crate::listen::own_job(&child);
@@ -230,6 +281,7 @@ impl Drop for Process {
         if matches!(self.child.try_wait(), Ok(None)) {
             kill_tree(&mut self.child);
         }
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -240,7 +292,7 @@ mod tests {
     #[test]
     fn a_batch_file_gets_the_mcp_config_as_a_file() {
         let mut args = vec!["--mcp-config".to_owned(), r#"{"a":"b"}"#.to_owned()];
-        let file = config_file(&mut args).unwrap().unwrap();
+        let file = config_file(&mut args, "--mcp-config").unwrap().unwrap();
         assert_eq!(std::fs::read_to_string(&args[1]).unwrap(), r#"{"a":"b"}"#);
         drop(file);
         assert!(!Path::new(&args[1]).exists());

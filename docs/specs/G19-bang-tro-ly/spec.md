@@ -59,14 +59,14 @@ Giao ba đợt. Đợt sau chỉ bắt đầu khi đợt trước đã chạy đ
 
 ## 3. Đợt 2: Claude Code trong bảng
 
-21. Ô chọn model có hai nhóm: **Claude Code** và **Model AHW**.
+21. Ô chọn model có **Claude Code** và model của AHW, chia thẻ theo điều 66.
 22. App chạy bản Claude Code người dùng tự cài và tự đăng nhập. App không kèm sẵn, không sửa, không đọc hay giữ thông tin đăng nhập. Máy chưa có thì hiện hướng dẫn cài; nhóm Model AHW vẫn dùng được.
 23. Claude Code trong app nhận được các công cụ của AHW, nên dựng và chạy được workflow.
 24. Sửa workflow luôn qua bản nháp và thẻ Gộp / Bỏ. Việc không hoàn tác được (xóa workflow, cài hoặc gỡ plugin, đổi khóa) luôn hỏi. Hai điều này đúng cả ở chế độ Auto.
 25. **Thư mục**: tự có thư mục của workflow đang mở và của đơn đang làm. Đầu bảng có danh sách thư mục để thêm hoặc bỏ. Đọc hay sửa ngoài danh sách thì hiện thẻ xin phép.
     - Quyết định của PO ngày 24/12/2026, cho phiên đơn: mã Python viết trong lệnh (`python -c`) chỉ hỏi khi xóa tệp hoặc đụng ra ngoài các thư mục đã cấp và thư mục đơn. Đánh đổi đã nói rõ: mã đó sửa được tệp ở thư mục chỉ đọc mà không hỏi. Vào một thư mục chỉ đọc rồi chỉ đọc tệp ở đó cũng không hỏi. Lệnh shell, Write và Edit ghi vào thư mục chỉ đọc vẫn hỏi; mọi luật từ chối giữ nguyên.
 26. **Chế độ quyền** như mẫu: Hỏi trước, Tự sửa tệp, Lập kế hoạch, Auto. Lần đầu là **Auto**; sau đó nhớ lựa chọn cuối.
-27. Chọn được model và mức suy nghĩ (effort) của Claude Code.
+27. Chọn được model và mức suy nghĩ (effort) của Claude Code, theo điều 66 và 67.
 28. Có đủ: đính kèm và dán ảnh, `@tệp`, lệnh `/` và skill đã cài, diff mỗi lần sửa tệp, chi phí, token và cảnh báo hạn mức. Số liệu nào Claude Code không cung cấp thì ghi "không có số liệu", không đoán.
 29. **Đổi bộ máy giữa cuộc chat**: hiện hộp nhắc rằng bộ máy mới chỉ nhận bản tóm tắt, có thể mất chi tiết và tốn thêm token. Đồng ý thì chuyển tóm tắt rồi chat tiếp; không thì giữ như cũ.
 30. Lịch sử gồm cả hai loại, có nhãn bộ máy. Mở lại app thì xem và chat tiếp được.
@@ -156,6 +156,21 @@ PO thêm ngày 23/12/2026. Điều 59 đến 64 làm ở đợt 2, điều 65 l�
 64. Giữ ấm kéo dài tối đa 8 giờ từ lượt cuối, tối đa 5 chat cùng lúc trong cả app. Cả hai số chỉnh được trong Cài đặt. Không tự ngừng theo phần trăm hạn mức. Vẫn dừng khi: chat hết đệm, hai lần gửi liền nhau lỗi, hết hạn mức, app thoát, hoặc thời hạn đệm chỉ là 5 phút. Dùng lại bộ giữ ấm của G12, không viết bộ thứ hai.
 65. Phiên đơn đã gửi check và đang chờ phản hồi thì tự giữ ấm, tắt được trong Cài đặt. Có phản hồi hoặc đơn xong thì dừng.
 
+### Chọn model, hạn mức và hiệu ứng
+
+PO duyệt mẫu ngày 24/12/2026. Các điều này thay phần cũ của điều 21 và 27.
+
+66. Ô chọn model mở một khung có ba thẻ: **Claude Code**, **Antigravity**, **API**.
+    - Claude Code: danh sách, tên và số phiên bản lấy từ chính bản Claude Code trên máy. Bản mới của từng dòng (Opus, Fable, Sonnet, Haiku) ở trên, kèm một câu nói dùng cho việc gì; bản cũ nằm sau "Model khác". Không có dòng "Mặc định". Chưa hỏi được danh sách thì hiện bốn tên không kèm phiên bản.
+    - Antigravity: danh sách lấy từ lệnh `agy models`. Model Gemini ở trên, còn lại sau "Model khác".
+    - API: các model khai ở trang Model AI, trừ model gọi qua dòng lệnh. Chưa có thì hiện "Chưa có model API nào." và nút mở trang Model AI.
+    - Người chưa chọn bao giờ thì là Opus, mức Vừa.
+67. **Mức suy nghĩ** là thanh trượt có nấc, theo đúng các mức model đó có (nhiều nhất năm: Thấp, Vừa, Cao, Rất cao, Tối đa). Công tắc **Ultracode** chỉ có ở Claude Code, tách khỏi mức suy nghĩ. Hai dòng này chỉ hiện ở thẻ của bộ máy đang dùng.
+68. **Hạn mức**: cạnh tên model có vòng tròn nhỏ kèm phần trăm đã dùng của hạn mức sát nhất đang áp cho model đó. Từ 75% màu vàng, từ 90% màu đỏ. Bấm vào xem từng hạn mức và giờ đặt lại. Model API không có vòng này. Số liệu cũ hơn 30 phút thì ghi giờ lấy. Hỏi danh sách và hạn mức không gọi model, không tốn hạn mức.
+69. App tự chạy `claude update` mỗi ngày một lần, chỉ khi không có tiến trình Claude Code nào của app đang chạy. Lỗi thì ghi trong thẻ Claude Code. Antigravity CLI tự cập nhật, app không can thiệp.
+70. Khi AI đang chạy, ô nhập có viền màu nhấn và các ngôi sao nhỏ chạy quanh viền, ở cả bảng chính và thẻ AI của đơn. Lúc gửi tin và lúc kéo mức suy nghĩ lên cao nhất có chùm sao nhỏ bung ra. Máy đặt giảm chuyển động thì chỉ còn viền.
+71. Chân thẻ AI của đơn ghi bộ máy, model kèm phiên bản, chế độ, và có vòng hạn mức. Phiên đơn vẫn chỉ chạy bằng Claude Code.
+
 ## 5. Ngoài phạm vi
 
 - Cho model của AHW sửa tệp hoặc chạy lệnh.
@@ -194,6 +209,12 @@ Các điểm này PO duyệt ngày 23/12/2026: nút nằm giữa nút Tệp và 
 - Chat vừa chạy xong có lửa và số phút giảm dần. Quá hạn thì đổi sang băng.
 - Bật giữ ấm: sau 50 phút có một lần gửi, báo đọc được đệm, cuộc chat không thêm dòng nào.
 - Đơn đã gửi check tự giữ ấm. Có phản hồi thì dừng.
+
+**Chọn model, hạn mức và hiệu ứng**
+- Tên và phiên bản trong ô chọn khớp danh sách của Claude Code và của `agy models` trên máy.
+- Một lượt chạy được bằng model Claude Code, một lượt bằng model Antigravity.
+- Phần trăm ở vòng hạn mức khớp số liệu của Claude Code.
+- App thật so với mẫu: hai theme, 375px, và khi máy đặt giảm chuyển động.
 
 ## 8. Quyết định của PO (23/12/2026)
 

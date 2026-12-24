@@ -12,6 +12,7 @@ use super::queue::Picked;
 use super::tests::{Rig, line, multi_box, rig, say, view, wait};
 use super::words::readable;
 use super::*;
+use ahw_core::assistant::engines::{Limit, Model};
 use ahw_core::assistant::session::Sessions;
 use ahw_core::claude::warm::Heat;
 use ahw_core::claude::{Cli, Mode, Pipe};
@@ -147,16 +148,56 @@ fn named(h: &str) {
 }
 
 #[test]
-fn g19_41_the_picker_has_the_claude_code_group_and_the_ahw_group() {
+fn g19_41_the_picker_has_a_tab_for_each_engine() {
     let (r, seen) = with_claude();
-    let x = extra_of(&r, "");
-    let h = boxed(x, "m1", true);
-    let at = |s: &str| h.find(s).unwrap_or_else(|| panic!("{s}: {h}"));
-    assert!(at(">Claude Code</p>") < at(">Model AHW</p>"));
-    assert_eq!(h.matches("data-role=\"claude-model\"").count(), 5);
-    for name in ["Mặc định", "Sonnet", "Opus", "Haiku", "Fable", "M1"] {
+    let mut x = extra_of(&r, "");
+    // Until Claude Code told its list, the four names; its own default is not a choice.
+    let h = boxed(x.clone(), "claude:opus", true);
+    assert_eq!(h.matches("data-role=\"model-tab\"").count(), 3);
+    assert_eq!(h.matches("data-role=\"claude-model\"").count(), 4);
+    for name in ["Opus", "Fable", "Sonnet", "Haiku"] {
         assert!(h.contains(name), "{name}");
     }
+    assert!(!h.contains("Mặc định"));
+    named(&h);
+    // Its list, the older versions behind "Model khác".
+    let model = |id: &str, name: &str| Model {
+        id: id.into(),
+        name: name.into(),
+        levels: vec!["low".into(), "medium".into(), "max".into()],
+        ..Model::default()
+    };
+    x.engines.claude.models = vec![
+        model("default", "Default"),
+        model("opus", "Opus 5.6"),
+        model("claude-opus-5-5", "Opus 5.5"),
+    ];
+    let h = boxed(x.clone(), "claude:opus", true);
+    assert_eq!(h.matches("data-role=\"claude-model\"").count(), 1);
+    assert!(
+        h.contains("Opus 5.6 · Vừa") && !h.contains("Opus 5.5"),
+        "{h}"
+    );
+    x.more = true;
+    assert!(boxed(x.clone(), "claude:opus", true).contains("Opus 5.5"));
+    // Antigravity: the level of the model in use is kept as far as the other one has it.
+    x.tab = Some(Tab::Agy);
+    x.engines.agy.models = vec![model("gemini-4-neon", "Gemini Neon")];
+    let h = boxed(x.clone(), "claude:opus", true);
+    assert_eq!(h.matches("data-role=\"agy-model\"").count(), 1);
+    // The effort is of the engine in use, not of the tab looked at.
+    assert!(!h.contains("data-role=\"effort\""));
+    let h = boxed(x.clone(), "agy:gemini-4-neon-max", true);
+    assert!(h.contains("Gemini Neon · Tối đa"), "{h}");
+    assert!(h.contains("data-role=\"effort\"") && !h.contains("data-role=\"ultracode\""));
+    // API: the models of the Model page, or the way to add one.
+    x.tab = Some(Tab::Api);
+    x.api = vec![];
+    let h = boxed(x.clone(), "claude:opus", true);
+    assert!(h.contains("Chưa có model API nào.") && h.contains("data-role=\"model-add\""));
+    x.api = vec![("m1".into(), "M1".into(), "OpenAI".into())];
+    let h = boxed(x, "m1", true);
+    assert_eq!(h.matches("data-role=\"model-item\"").count(), 1);
     named(&h);
     // A claude value is saved as it is, and runs without any AHW model.
     assert_eq!(r.assistant.pick("", "claude:opus").unwrap(), Picked::Done);
@@ -207,12 +248,49 @@ fn g19_42_four_modes_auto_first_and_the_choice_is_remembered_with_the_effort() {
         args.contains("--permission-mode plan") && args.contains("--effort high"),
         "{args}"
     );
+    // Ultracode goes beside the level.
+    r.assistant.set_effort("max+ultracode").unwrap();
+    let h = boxed(extra_of(&r, ""), "claude:opus", true);
+    assert!(h.contains("Opus · Tối đa") && h.contains("aria-checked=\"true\""));
+    turn(&r, "nữa");
+    let args = lock(&seen.args)[1].join(" ");
+    assert!(
+        args.contains("--effort max ") && args.contains(r#"--settings {"ultracode":true}"#),
+        "{args}"
+    );
     // Nothing of Claude Code shows for an AHW model.
     r.assistant.pick("", "m1").unwrap();
     let h = boxed(extra_of(&r, ""), "m1", true);
     for role in ["assistant-mode", "effort", "folders"] {
         assert!(!h.contains(&format!("data-role=\"{role}\"")), "{role}");
     }
+}
+
+#[test]
+fn the_ring_the_limits_and_the_stars_show_when_they_have_something_to_say() {
+    let (r, _) = with_claude();
+    let mut x = extra_of(&r, "");
+    assert!(!boxed(x.clone(), "claude:opus", false).contains("data-role=\"quota\""));
+    x.engines.claude.limits = vec![Limit {
+        session: true,
+        used: 91,
+        resets: "2020-01-02T03:04:05Z".into(),
+        ..Limit::default()
+    }];
+    let h = boxed(x.clone(), "claude:opus", false);
+    assert!(
+        h.contains("Hạn mức Claude, đã dùng 91%") && h.contains("var(--err)"),
+        "{h}"
+    );
+    x.pop = Some(Pop::Limits);
+    let h = boxed(x.clone(), "claude:opus", false);
+    assert!(h.contains("data-role=\"quota-popup\"") && h.contains("Phiên 5 giờ"));
+    named(&h);
+    // Paid by use, so no limit to show.
+    assert!(!boxed(x, "m1", false).contains("data-role=\"quota\""));
+    let h = |running| super::tests::render_box(view(vec![], running, vec![]));
+    assert!(h(true).contains("data-role=\"orbit\""));
+    assert!(!h(false).contains("data-role=\"orbit\""));
 }
 
 #[test]

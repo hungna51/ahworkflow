@@ -63,6 +63,7 @@ pub struct AssistantSettings {
     pub levels: BTreeMap<String, Level>,
     /// Claude Code's permission mode, effort and the folders added by hand (G19).
     pub claude_mode: Mode,
+    /// With `claude::ULTRA` at its end when Ultracode is on.
     pub claude_effort: Option<String>,
     pub claude_dirs: Vec<String>,
     /// How long after its last turn a chat may be kept warm, and how many at once.
@@ -95,6 +96,13 @@ fn path(data_dir: &Path) -> PathBuf {
 }
 
 impl AssistantSettings {
+    /// The effort of the Claude Code sessions; "medium" for someone who has not chosen one.
+    pub fn effort(&self) -> String {
+        self.claude_effort
+            .clone()
+            .unwrap_or_else(|| "medium".into())
+    }
+
     /// The defaults when the file does not exist.
     pub fn load(data_dir: &Path) -> Result<Self, SettingsError> {
         let path = path(data_dir);
