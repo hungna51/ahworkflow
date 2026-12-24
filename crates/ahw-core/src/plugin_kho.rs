@@ -29,6 +29,8 @@ pub struct Hint {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct Material {
+    /// Its ID in the store with four levels, such as `T-VL-0001`.
+    pub ma_id: Option<String>,
     pub ten: String,
     pub mac: Option<String>,
     pub loai: Option<String>,

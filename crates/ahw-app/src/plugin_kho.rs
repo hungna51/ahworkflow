@@ -1,9 +1,8 @@
-//! G18c: the knowledge store tab of a plugin, laid out like the approved sample
-//! (`docs/specs/G18c-kho-tri-thuc/mau.html`): six lists, one panel to add or change an entry, and an
+//! G18c: the knowledge store tab of a plugin: its lists, one panel to add or change an entry, and an
 //! undo right after each change. The panel sits beside the list when the area is 860 px wide or more
-//! and covers it below that.
+//! and covers it below that. Where each list stands is in `plugin_kho_muc` (G18i).
 
-use ahw_core::format::{Display, fmt_date, fmt_datetime};
+use ahw_core::format::{DateFormat, Display, fmt_date, fmt_datetime};
 use ahw_core::plugin_kho::{
     Ask, Company, CompanySource, Group, GroupAsks, Kho, Like, Material, Relation, Rule, Sheet,
     Word, change_stdin, company, fold, short,
@@ -16,8 +15,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::plugin_bang_filters::chevron;
-use crate::plugin_kho_bang::{BendNumbers, Group as Data, KhoData};
+use crate::plugin_kho_bang::{BendNumbers, Group as Data, KhoData, use_kept_talk};
 use crate::plugin_kho_don::KhoOrders;
+use crate::plugin_kho_ho_so::{Go, Missing, Records};
+use crate::plugin_kho_muc::{
+    Facts, Nav, Part, Place, Sec, Sheet as Extra, Spot, TABS, dot, items, level_words, scope,
+    sheet_title, thousands,
+};
 use crate::plugin_tab::{Run, Target};
 use crate::strings::t;
 
@@ -34,14 +38,15 @@ pub(crate) const CARD: &str = "rounded-lg border border-[var(--border-c)] bg-[va
 /// Columns that matter less leave a narrow area.
 pub(crate) const MINOR: &str = "hidden [@container(min-width:860px)]:table-cell";
 
-const KINDS: [(&str, &str); 4] = [
+pub(crate) const KINDS: [(&str, &str); 4] = [
     ("SS", "kho.kind_ss"),
     ("SUS", "kho.kind_sus"),
     ("AL", "kho.kind_al"),
     ("BON", "kho.kind_bon"),
 ];
-const RELS: [(&str, &str); 2] = [("lap_lai", "kho.rel_repeat"), ("tham_khao", "kho.rel_ref")];
-const GROUPS: [(&str, &str); 7] = [
+pub(crate) const RELS: [(&str, &str); 2] =
+    [("lap_lai", "kho.rel_repeat"), ("tham_khao", "kho.rel_ref")];
+pub(crate) const GROUPS: [(&str, &str); 7] = [
     ("ten", "kho.group_ten"),
     ("vl", "kho.group_vl"),
     ("uon", "kho.group_uon"),
@@ -56,7 +61,7 @@ pub(crate) const COMPANIES: &str = "kho-ds-cong-ty";
 const PLATES: u32 = 200;
 
 /// The label of `value` in one of the lists above; the value itself when the list lacks it.
-fn label_of(list: &[(&'static str, &'static str)], value: &str) -> String {
+pub(crate) fn label_of(list: &[(&'static str, &'static str)], value: &str) -> String {
     let found = list.iter().find(|(v, _)| *v == value);
     found.map_or_else(|| value.to_owned(), |(_, key)| t(key).to_owned())
 }
@@ -68,34 +73,18 @@ pub(crate) fn sentence(s: &str) -> String {
         .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
+/// The lists the plugin sends whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tab {
+pub(crate) enum Tab {
     Words,
     Materials,
-    Work,
-    Prices,
-    Terms,
-    Cases,
     Companies,
+    /// The own standards of every company, one line each.
+    Standards,
     Relations,
-    Orders,
     Plates,
     History,
 }
-
-const TABS: [Tab; 11] = [
-    Tab::Words,
-    Tab::Materials,
-    Tab::Work,
-    Tab::Prices,
-    Tab::Terms,
-    Tab::Cases,
-    Tab::Companies,
-    Tab::Relations,
-    Tab::Orders,
-    Tab::Plates,
-    Tab::History,
-];
 
 struct Col {
     key: &'static str,
@@ -124,49 +113,6 @@ const fn minor(c: Col) -> Col {
 }
 
 impl Tab {
-    /// The tables of a tab that asks the server itself.
-    fn data(self) -> Option<Data> {
-        match self {
-            Tab::Work => Some(Data::Work),
-            Tab::Prices => Some(Data::Prices),
-            Tab::Terms => Some(Data::Terms),
-            Tab::Cases => Some(Data::Cases),
-            _ => None,
-        }
-    }
-
-    fn id(self) -> &'static str {
-        match self {
-            Tab::Words => "kho-tab-la",
-            Tab::Materials => "kho-tab-vl",
-            Tab::Companies => "kho-tab-kh",
-            Tab::Relations => "kho-tab-qh",
-            Tab::Plates => "kho-tab-tra",
-            Tab::History => "kho-tab-su",
-            Tab::Work => "kho-tab-gc",
-            Tab::Prices => "kho-tab-gia",
-            Tab::Terms => "kho-tab-tn",
-            Tab::Cases => "kho-tab-th",
-            Tab::Orders => "kho-tab-don",
-        }
-    }
-
-    fn title(self) -> &'static str {
-        t(match self {
-            Tab::Words => "kho.words",
-            Tab::Materials => "kho.materials",
-            Tab::Companies => "kho.companies",
-            Tab::Relations => "kho.relations",
-            Tab::Plates => "kho.plates",
-            Tab::History => "kho.history",
-            Tab::Work => "kho.work",
-            Tab::Prices => "kho.prices",
-            Tab::Terms => "kho.terms",
-            Tab::Cases => "kho.cases",
-            Tab::Orders => "kho.done_orders",
-        })
-    }
-
     fn about(self) -> &'static str {
         t(match self {
             Tab::Words => "kho.words_about",
@@ -175,8 +121,7 @@ impl Tab {
             Tab::Relations => "kho.relations_about",
             Tab::Plates => "kho.plates_about",
             Tab::History => "kho.history_about",
-            // These draw their own screen.
-            Tab::Work | Tab::Prices | Tab::Terms | Tab::Cases | Tab::Orders => "kho.orders_about",
+            Tab::Standards => "kho.standards_about",
         })
     }
 
@@ -189,9 +134,7 @@ impl Tab {
             Tab::Relations => ("kho.relations_none", "kho.relations_none_why"),
             Tab::Plates => ("kho.plates_none", "kho.plates_none_why"),
             Tab::History => ("kho.history_none", "kho.history_none_why"),
-            Tab::Work | Tab::Prices | Tab::Terms | Tab::Cases | Tab::Orders => {
-                ("kho.rows_none", "kho.rows_none")
-            }
+            Tab::Standards => ("kho.standards_empty", "kho.standards_empty_why"),
         };
         (t(a), t(b))
     }
@@ -202,6 +145,7 @@ impl Tab {
             Tab::Materials => Some(t("kho.materials_find")),
             Tab::Companies => Some(t("kho.companies_find")),
             Tab::Relations => Some(t("kho.relations_find")),
+            Tab::Standards => Some(t("kho.standards_find")),
             _ => None,
         }
     }
@@ -240,6 +184,12 @@ impl Tab {
             minor(col("kho.c_merged")),
             num("kho.c_order_count"),
         ];
+        const STANDARDS: &[Col] = &[
+            col("kho.c_company"),
+            col("kho.c_about"),
+            col("kho.c_content"),
+            minor(col("kho.c_basis")),
+        ];
         const RELATIONS: &[Col] = &[
             col("kho.c_order"),
             col("kho.c_origin"),
@@ -269,12 +219,12 @@ impl Tab {
             Tab::Relations => RELATIONS,
             Tab::Plates => PLATES,
             Tab::History => HISTORY,
-            Tab::Work | Tab::Prices | Tab::Terms | Tab::Cases | Tab::Orders => &[],
+            Tab::Standards => STANDARDS,
         }
     }
 
     /// How many entries, and whether they wait for a person.
-    fn count(self, k: &Kho) -> Option<(usize, bool)> {
+    pub(crate) fn count(self, k: &Kho) -> Option<(usize, bool)> {
         match self {
             Tab::Words => Some((k.tu_la.len(), true)),
             Tab::Materials => Some((k.vat_lieu.len(), false)),
@@ -384,6 +334,18 @@ struct Line {
     /// What a click opens.
     open: Option<String>,
     cells: Vec<Cell>,
+}
+
+/// What the entries of a list that hold `find` are called, in its order.
+pub(crate) fn found(k: &Kho, tab: Tab, find: &str) -> Vec<String> {
+    // No date is among them.
+    let display = Display {
+        offset_min: 0,
+        date: DateFormat::Dmy,
+    };
+    (lines(k, tab, find, &display).into_iter())
+        .filter_map(|l| l.open)
+        .collect()
 }
 
 /// The rows of a list, with only those that hold `find`.
@@ -564,7 +526,26 @@ fn lines(k: &Kho, tab: Tab, find: &str, display: &Display) -> Vec<Line> {
                 ],
             })
             .collect(),
-        Tab::Work | Tab::Prices | Tab::Terms | Tab::Cases | Tab::Orders => vec![],
+        Tab::Standards => {
+            let firms = k
+                .cong_ty
+                .iter()
+                .map(|c| (c.id(), full_name(c), &c.quy_chuan));
+            let groups = (k.nhom_ct.iter()).map(|g| (g.row(), g.ten.clone(), &g.quy_chuan));
+            (groups.chain(firms))
+                .flat_map(|(id, name, all)| all.iter().map(move |q| (id.clone(), name.clone(), q)))
+                .filter(|(_, name, q)| has(name) || has(&q.noi_dung) || has(&q.can_cu))
+                .map(|(id, name, q)| Line {
+                    open: Some(id),
+                    cells: vec![
+                        Cell::Name(name),
+                        Cell::Text(label_of(&GROUPS, &q.nhom)),
+                        text(&q.noi_dung),
+                        text(&q.can_cu),
+                    ],
+                })
+                .collect()
+        }
     }
 }
 
@@ -610,21 +591,21 @@ fn second_name(c: &Company) -> Option<Result<String, &'static str>> {
 }
 
 /// The merged names, and the name on the orders when neither shown name is it.
-fn other_names(c: &Company) -> Vec<String> {
+pub(crate) fn other_names(c: &Company) -> Vec<String> {
     let two = [Some(c.shown()), c.am.as_deref()];
     let own = (!two.contains(&Some(c.ten.as_str()))).then(|| c.ten.clone());
     own.into_iter().chain(c.gop.iter().cloned()).collect()
 }
 
 /// Both names on one line, for a choice or a heading.
-fn full_name(c: &Company) -> String {
+pub(crate) fn full_name(c: &Company) -> String {
     match &c.am {
         Some(am) if am != c.shown() => format!("{} · {am}", c.shown()),
         _ => c.shown().to_owned(),
     }
 }
 
-fn level(c: &Company) -> &'static str {
+pub(crate) fn level(c: &Company) -> &'static str {
     t(match (c.cap_1.is_some(), c.id_nhom.is_some()) {
         (true, true) => "kho.through",
         (true, false) => "kho.level_2",
@@ -693,7 +674,7 @@ fn lookup(look: &Look, only: bool) -> Option<Value> {
 
 /// What the panel shows.
 #[derive(Debug, Clone, PartialEq)]
-enum Open {
+pub(crate) enum Open {
     Entry(String),
     New,
     NewGroup,
@@ -709,7 +690,7 @@ struct Sent {
 }
 
 /// A change a panel asks for: the plugin's tool, its arguments, what to show after it.
-type Act = (&'static str, Value, Option<Open>);
+pub(crate) type Act = (&'static str, Value, Option<Open>);
 
 /// A box and what is wrong with it.
 pub(crate) type Wrong = Option<(String, String)>;
@@ -745,12 +726,52 @@ pub fn KhoScreen(
     rev: u32,
 ) -> Element {
     let display = crate::display::use_display();
-    let mut tab = use_signal(|| Tab::Words);
+    // Each tab keeps the section that was open in it.
+    let mut places: Signal<Vec<Place>> =
+        use_signal(|| (TABS.iter().map(|p| Place::new(p.secs()[0], Spot::Main))).collect());
+    let mut part = use_signal(|| 0usize);
+    let place = places.read()[part()].clone();
+    let sec = place.sec;
+    // The entry whose record is shown, and whether it covers the list on a narrow screen.
+    let mut pick: Signal<Option<String>> = use_signal(|| None);
+    let mut cover = use_signal(|| false);
+    // What the search of a data table starts with.
+    let mut start = use_signal(String::new);
+    // Goes up with each change made here: the record asks the store again.
+    let mut stamp = use_signal(|| 0u32);
+    let mut facts = use_signal(Facts::default);
+    let base = use_kept_talk(
+        facts.read().queries(sec),
+        kho.as_ref(),
+        rev,
+        disabled,
+        run,
+        use_callback(|()| {}),
+    );
+    use_effect(move || {
+        let next = Facts::read(&base.data.read());
+        if *facts.peek() != next {
+            facts.set(next);
+        }
+    });
+    // One run at a time: a part that asks for itself waits for the tree.
+    let busy = disabled || !base.settled;
+    let sheet = place.sheet(&facts.read());
+    let records = sec.has_records() && sheet.is_none() && !place.as_table;
+    let listed = match (&sheet, sec) {
+        (Some(Extra::Standards), _) => Some(Tab::Standards),
+        (Some(Extra::Plates), _) => Some(Tab::Plates),
+        (Some(Extra::Links), _) => Some(Tab::Relations),
+        (Some(Extra::History), _) => Some(Tab::History),
+        (None, Sec::Materials) => Some(Tab::Materials),
+        (None, Sec::Firms) => Some(Tab::Companies),
+        (None, Sec::Waiting) => Some(Tab::Words),
+        _ => None,
+    };
+
     let mut open: Signal<Option<Open>> = use_signal(|| None);
     let mut find = use_signal(String::new);
     let mut chosen: Signal<[String; 4]> = use_signal(Default::default);
-    // The materials tab also opens its two small lists.
-    let mut sheet_of: Signal<Option<Data>> = use_signal(|| None);
     let mut look = use_signal(Look::default);
     let mut only = use_signal(|| false);
     let settings = try_use_context::<Arc<SettingsStore>>();
@@ -817,12 +838,18 @@ pub fn KhoScreen(
             refused.set(loi);
             return;
         }
+        base.again.call(());
+        stamp += 1;
         if s.then != *open.peek() {
             focus(if s.then.is_some() {
                 "#kho-ben-ten"
             } else {
                 "#kho-khung"
             });
+        }
+        match &s.then {
+            Some(Open::Entry(id) | Open::Rule(id, _)) => pick.set(Some(id.clone())),
+            _ => cover.set(false),
         }
         open.set(s.then);
         if let Some(d) = xong {
@@ -838,10 +865,9 @@ pub fn KhoScreen(
     }));
 
     // The lookup follows the boxes, a moment after the last key.
-    let wanted = (tab() == Tab::Plates)
-        .then(|| lookup(&look(), only()))
-        .flatten();
-    let ready = kho.is_some() && !disabled;
+    let plates = listed == Some(Tab::Plates);
+    let wanted = plates.then(|| lookup(&look(), only())).flatten();
+    let ready = kho.is_some() && !busy;
     use_effect(use_reactive!(|(wanted, ready)| {
         let Some(f) = wanted.filter(|f| ready && looked.peek().as_ref() != Some(f)) else {
             return;
@@ -849,7 +875,8 @@ pub fn KhoScreen(
         spawn(async move {
             tokio::time::sleep(Duration::from_millis(350)).await;
             let now = lookup(&look.peek(), *only.peek());
-            if *tab.peek() == Tab::Plates
+            let here = &places.peek()[*part.peek()].spot;
+            if *here == Spot::Sheet(Extra::Plates)
                 && now.as_ref() == Some(&f)
                 && looked.peek().as_ref() != Some(&f)
             {
@@ -859,24 +886,61 @@ pub fn KhoScreen(
         });
     }));
 
-    let go = use_callback(move |to: Tab| {
-        tab.set(to);
-        sheet_of.set(None);
+    let clear = use_callback(move |()| {
         open.set(None);
         refused.set(None);
         search.call(String::new());
-        focus(&format!("#{}", to.id()));
+        chosen.set(Default::default());
+    });
+    // To a place, and there to one entry: a record, the material of the lookup, a word of a table.
+    let jump = use_callback(move |(to, id): Go| {
+        let at = (TABS.iter().position(|p| *p == to.sec.part())).unwrap_or_default();
+        clear.call(());
+        start.set(String::new());
+        pick.set(None);
+        cover.set(id.is_some());
+        match (&to.spot, id) {
+            (Spot::Sheet(Extra::Plates), Some(material)) => look.set(Look {
+                material,
+                ..Look::default()
+            }),
+            (Spot::Sheet(_), id) => start.set(id.unwrap_or_default()),
+            (_, id) => {
+                if id.is_some() {
+                    focus("#kho-ve-ds");
+                }
+                pick.set(id);
+            }
+        }
+        part.set(at);
+        places.write()[at] = to;
+    });
+    let go = use_callback(move |to: Place| jump.call((to, None)));
+    // Another tab opens where it was left.
+    let turn = use_callback(move |to: usize| {
+        let was = places.peek()[to].clone();
+        go.call(was);
+        focus(&format!("#{}", TABS[to].id()));
+    });
+    let as_table = use_callback(move |yes: bool| {
+        clear.call(());
+        start.set(String::new());
+        cover.set(false);
+        places.write()[*part.peek()].as_table = yes;
     });
     let show = use_callback(move |what: Open| {
         let first = match &what {
             Open::Entry(_) => "#kho-ben-ten",
             Open::New | Open::NewGroup | Open::Rule(..) => "#kho-ben [data-o]",
         };
+        if let Open::Entry(id) = &what {
+            pick.set(Some(id.clone()));
+        }
         open.set(Some(what));
         refused.set(None);
         focus(first);
     });
-    // Closing goes one step back: from a standard to its company, else to the list.
+    // Closing goes one step back: from a standard to its company, else to the list or the record.
     let close = use_callback(move |()| {
         refused.set(None);
         let was = open.take();
@@ -885,21 +949,28 @@ pub fn KhoScreen(
                 open.set(Some(Open::Entry(c)));
                 focus("#kho-ben-ten");
             }
+            _ if records => focus("#kho-ho-so-ten"),
             Some(Open::Entry(id)) => focus_row(&id),
             _ => focus("#kho-khung"),
         }
     });
+    let word_done = use_callback(move |()| {
+        cover.set(false);
+        focus("#kho-khung [aria-current=\"true\"]");
+    });
 
-    let at = tab();
     let waiting = kho.is_none() && lost.is_none();
-    let filtered = !find.read().is_empty()
-        || (at == Tab::Plates && look() != Look::default())
-        || (at == Tab::Materials && *chosen.read() != <[String; 4]>::default());
     let picked = match &*open.read() {
         Some(Open::Entry(id) | Open::Rule(id, _)) => Some(id.clone()),
         _ => None,
     };
-    let rows = (kho.as_ref()).map(|k| {
+    // Only one branch of the tree is in the table.
+    let branch = match &place.spot {
+        Spot::Branch(b) => Some(b.clone()),
+        Spot::Twig(b, g) => Some(if g.is_empty() { b.clone() } else { g.clone() }),
+        _ => None,
+    };
+    let rows = (kho.as_ref().zip(listed).filter(|_| !records)).map(|(k, at)| {
         let mut all = lines(k, at, &find.read(), &display);
         if at == Tab::Materials {
             let chosen = chosen.read();
@@ -908,7 +979,21 @@ pub fn KhoScreen(
                 m.is_none_or(|m| fits(m, &chosen))
             });
         }
-        folded(all, &branches.read(), picked.as_deref())
+        if branch.is_none() {
+            return folded(all, &branches.read(), picked.as_deref());
+        }
+        let inside: BTreeSet<String> = (items(sec, k, &facts.read(), "").into_iter())
+            .filter(|i| i.is_in(&place.spot))
+            .map(|i| i.id)
+            .collect();
+        all.retain(|l| l.open.as_ref().is_some_and(|id| inside.contains(id)));
+        // Without the lines above and under it, a company stands alone.
+        for l in &mut all {
+            if let Some(Cell::Company(t)) = l.cells.first_mut() {
+                (t.up, t.kids) = (None, 0);
+            }
+        }
+        all
     });
     let peers = kho.as_ref().map(|k| {
         let this = picked.as_ref().and_then(|id| k.company(id));
@@ -918,9 +1003,49 @@ pub fn KhoScreen(
             .map(|c| (c.ten.clone(), full_name(c)))
             .collect::<Vec<_>>()
     });
+    let todo = kho.as_ref().map_or(0, |k| k.tu_la.len() as u64) + facts.read().missing.unwrap_or(0);
+    let limits = scope(&place, &facts.read()).map(|[a, b]| {
+        rsx! {
+            details { class: NOTE, "data-role": "kho-gom",
+                summary { class: "cursor-pointer", {t("kho.holds")} }
+                p { {t("kho.scope_in")} " {a} " {t("kho.scope_out")} " {b}" }
+            }
+        }
+    });
+    let own = facts.read().table(sec.table().unwrap_or_default()).cloned();
+    let title_here = match (&sheet, sec, &own) {
+        (Some(s), ..) => sheet_title(s, &facts.read()),
+        (None, Sec::Materials, _) => t("kho.catalog").to_owned(),
+        (None, _, Some(b)) => b.nhan.clone(),
+        (None, sec, None) => sec.title().to_owned(),
+    };
+    let title_here = match branch.as_deref() {
+        // The server cannot be asked for the rows without a branch: the table shows them all.
+        Some("") if own.is_some() => title_here,
+        Some("") => format!("{title_here}: {}", t("kho.branch_blank")),
+        Some(b) => format!("{title_here}: {b}"),
+        None => title_here,
+    };
+    let level_here = match &sheet {
+        Some(s) => facts.read().sheet_level(s),
+        None => facts.read().level(sec.stored_as()),
+    };
+    let to_records = (sheet.is_none() && sec.has_records()).then_some(as_table);
+    let head = rsx! {
+        div { class: "flex shrink-0 flex-wrap items-center gap-2",
+            h2 { class: "text-base font-semibold", {title_here} }
+            if let Some(back) = to_records {
+                button { class: SMALL, r#type: "button", "data-role": "kho-dang-ho-so", onclick: move |_| back.call(false), {t("kho.as_records")} }
+            }
+            if let Some(n) = level_here {
+                span { class: "kt-ma ml-auto", {dot(Some(n))} {level_words(n)} }
+            }
+        }
+        {limits.clone()}
+    };
     rsx! {
         div {
-            class: "relative flex min-h-0 min-w-0 flex-1 flex-col gap-3 text-[13px] [container-type:inline-size]",
+            class: "kt relative flex min-h-0 min-w-0 flex-1 flex-col gap-3 text-[13px] [container-type:inline-size]",
             "data-role": "kho",
             div { class: "flex shrink-0 items-baseline gap-3",
                 h2 { class: "truncate text-base font-semibold", {title} }
@@ -935,16 +1060,16 @@ pub fn KhoScreen(
                 for (i, one) in TABS.into_iter().enumerate() {
                     button {
                         id: one.id(),
-                        class: if one == at {
+                        class: if i == part() {
                             "shrink-0 whitespace-nowrap border-b-2 border-[var(--accent-c)] px-3 py-2 font-semibold text-[var(--text)] focus-visible:outline-offset-[-2px]"
                         } else {
                             "shrink-0 whitespace-nowrap border-b-2 border-transparent px-3 py-2 font-semibold text-[var(--text-muted)] hover:text-[var(--text)] focus-visible:outline-offset-[-2px]"
                         },
                         r#type: "button",
                         role: "tab",
-                        "aria-selected": (one == at).to_string(),
-                        tabindex: if one == at { "0" } else { "-1" },
-                        onclick: move |_| go.call(one),
+                        "aria-selected": (i == part()).to_string(),
+                        tabindex: if i == part() { "0" } else { "-1" },
+                        onclick: move |_| turn.call(i),
                         onkeydown: move |e: KeyboardEvent| {
                             let step = match e.key() {
                                 Key::ArrowRight => 1,
@@ -952,17 +1077,13 @@ pub fn KhoScreen(
                                 _ => return,
                             };
                             e.prevent_default();
-                            go.call(TABS[(i + step) % TABS.len()]);
+                            turn.call((i + step) % TABS.len());
                         },
                         {one.title()}
-                        if let Some((n, todo)) = kho.as_ref().and_then(|k| one.count(k)) {
+                        if one == Part::Words && todo > 0 {
                             span {
-                                class: if todo && n > 0 {
-                                    "ml-1.5 inline-block min-w-5 rounded-md bg-[var(--warn)] px-1.5 text-center text-[11.5px] tabular-nums text-[var(--surface)]"
-                                } else {
-                                    "ml-1.5 inline-block min-w-5 rounded-md bg-[var(--hover-bg)] px-1.5 text-center text-[11.5px] tabular-nums text-[var(--text)]"
-                                },
-                                "{n}"
+                                class: "ml-1.5 inline-block min-w-5 rounded-md bg-[var(--warn)] px-1.5 text-center text-[11.5px] tabular-nums text-[var(--surface)]",
+                                {thousands(todo)}
                             }
                         }
                     }
@@ -978,26 +1099,18 @@ pub fn KhoScreen(
                     option { key: "{ten}", value: ten.clone(), label: both }
                 }
             }
-            if at == Tab::Materials {
-                div { class: "flex shrink-0 flex-wrap gap-1", role: "group", "aria-label": t("kho.tables"),
-                    for (one, words) in [(None, "kho.catalog"), (Some(Data::Surfaces), "kho.c_surface"), (Some(Data::Sizes), "kho.sizes")] {
-                        button {
-                            key: "{words}",
-                            class: format!("{SMALL} aria-pressed:border-[var(--accent-c)] aria-pressed:text-[var(--accent-c)]"),
-                            r#type: "button",
-                            "aria-pressed": (sheet_of() == one).to_string(),
-                            onclick: move |_| {
-                                sheet_of.set(one);
-                                open.set(None);
-                                refused.set(None);
-                            },
-                            {t(words)}
-                        }
-                    }
-                }
+            if sec.part() == Part::Levels && lost.is_none() {
+                Nav { place: place.clone(), kho: kho.clone(), facts: facts(), on_go: go }
             }
-            div { class: "flex min-h-0 flex-1 gap-4",
-                if let Some(why) = lost {
+            div {
+                class: match (sec, cover()) {
+                    (Sec::Waiting, true) => "kt-b3 kt-cho kt-mo",
+                    (Sec::Waiting, false) => "kt-b3 kt-cho",
+                    _ => "kt-b3",
+                },
+                role: "tabpanel",
+                "aria-labelledby": TABS[part()].id(),
+                if let Some(why) = lost.clone() {
                     div { class: "flex min-w-0 flex-1 rounded-lg border border-[var(--border-c)] bg-[var(--surface)]",
                         div { class: "w-full px-5 py-12 text-center", role: "alert", "data-role": "plugin-tab-error",
                             h3 { class: "font-semibold", {t("kho.lost")} }
@@ -1006,138 +1119,200 @@ pub fn KhoScreen(
                             button { class: MAIN, r#type: "button", "data-role": "plugin-tab-retry", onclick: move |_| on_retry.call(()), {t("plugintab.retry")} }
                         }
                     }
-                } else if let Some(group) = at.data().or(sheet_of().filter(|_| at == Tab::Materials)) {
-                    // Another tab is another screen: its search and panel start empty.
-                    KhoData { key: "{at.id()}-{group:?}", group, kho: kho.clone(), rev, disabled, display, run }
-                } else if at == Tab::Orders {
-                    KhoOrders { kho: kho.clone(), rev, disabled, display, run }
                 } else {
-                    section {
-                        class: "flex min-w-0 flex-1 flex-col gap-2.5",
-                        role: "tabpanel",
-                        "aria-labelledby": at.id(),
-                        p { class: NOTE, {at.about()} }
-                        if let Some(k) = kho.as_ref().filter(|_| at == Tab::Materials) {
-                            SheetLine {
-                                sheet: k.bang.clone(),
-                                count: k.vat_lieu.iter().filter(|m| m.from_sheet()).count(),
-                                off: k.bang_tat,
-                                disabled,
-                                display,
-                                act,
-                            }
+                    if !matches!(sec.part(), Part::Levels | Part::Skills) {
+                        Nav { place: place.clone(), kho: kho.clone(), facts: facts(), on_go: go }
+                    }
+                    if sec == Sec::Skills {
+                        p { class: "w-full px-5 py-12 text-center text-[var(--text-muted)]", {t("kho.skills_later")} }
+                    } else if records {
+                        Records {
+                            // Another branch is another list: its search starts empty.
+                            key: "{place:?}",
+                            place: place.clone(),
+                            kho: kho.clone(),
+                            facts: facts(),
+                            stamp: stamp(),
+                            rev,
+                            disabled: busy,
+                            display,
+                            run,
+                            pick,
+                            cover,
+                            beside: open.read().is_some(),
+                            source: kho.as_ref().and_then(|k| source_words(sec, k, &display)),
+                            asks: kho.as_ref().filter(|_| sec == Sec::Firms).map_or(0, waiting_asks),
+                            refused: refused(),
+                            act,
+                            on_go: jump,
+                            on_open: show,
+                            on_table: move |()| as_table.call(true),
+                            on_made: base.again,
+                            on_word: word_done,
+                            {limits}
                         }
-                        if let Some(k) = kho.as_ref().filter(|_| at == Tab::Companies) {
-                            CompanyLine { source: k.nguon_ct.clone(), disabled, display, act }
-                            if let Some(s) = k.nguon_ct.clone().filter(|s| !s.hoi.is_empty()) {
-                                Asks { asks: s.hoi, kho: k.clone(), disabled, act }
-                            }
-                            if !(k.cho_nhom.don.is_empty() && k.cho_nhom.cong_ty.is_empty()) {
-                                BranchAsks { asks: k.cho_nhom.clone(), kho: k.clone(), disabled, act }
-                            }
+                    } else if sheet == Some(Extra::Missing) {
+                        Missing { kho: kho.clone(), rev, disabled: busy, run, {head} }
+                    } else if sec == Sec::Orders && sheet.is_none() {
+                        KhoOrders { kho: kho.clone(), rev, disabled: busy, display, run, on_made: base.again, {head} }
+                    } else if let Some(b) = data_table(&sheet, sec, &facts.read()) {
+                        KhoData {
+                            // Another table is another screen: its search and panel start empty.
+                            key: "{place:?}-{start}",
+                            group: Data::of(&b),
+                            one: b.ten.clone(),
+                            only: branch.clone().filter(|v| !v.is_empty()).map(|v| json!({ sec.branch_column(): v })),
+                            start: start(),
+                            kho: kho.clone(),
+                            rev,
+                            disabled: busy,
+                            display,
+                            run,
+                            on_made: base.again,
+                            {head}
                         }
-                        div { class: "flex flex-wrap items-end gap-2",
-                            if let Some(hint) = at.search() {
-                                input {
-                                    class: format!("{BOX} [@container(min-width:860px)]:w-[260px]"),
-                                    r#type: "search",
-                                    "data-role": "kho-tim",
-                                    "aria-label": hint,
-                                    placeholder: hint,
-                                    value: find(),
-                                    oninput: move |e| search.call(e.value()),
+                    } else if let Some(at) = listed {
+                        section {
+                            class: "flex min-w-0 flex-1 flex-col gap-2.5",
+                            {head}
+                            p { class: NOTE, {at.about()} }
+                            if let Some(k) = kho.as_ref().filter(|_| at == Tab::Materials) {
+                                SheetLine {
+                                    sheet: k.bang.clone(),
+                                    count: k.vat_lieu.iter().filter(|m| m.from_sheet()).count(),
+                                    off: k.bang_tat,
+                                    disabled,
+                                    display,
+                                    act,
                                 }
                             }
-                            if at == Tab::Materials {
-                                for (i, (id, label)) in FILTERS.into_iter().enumerate() {
-                                    if let Some(all) = kho.as_ref().map(|k| values(&k.vat_lieu, i)).filter(|v| !v.is_empty()) {
-                                        select {
-                                            key: "{id}",
-                                            class: "h-8 min-w-0 flex-[1_1_40%] rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-2 [@container(min-width:860px)]:flex-none",
-                                            id,
-                                            "aria-label": "{t(\"kho.filter\")} {t(label)}",
-                                            onchange: move |e| chosen.write()[i] = e.value(),
-                                            option { value: "", selected: chosen.read()[i].is_empty(), "{t(label)}: {t(\"kho.all\")}" }
-                                            for v in all {
-                                                option { key: "{v}", value: v.clone(), selected: chosen.read()[i] == v, {v.clone()} }
+                            if let Some(k) = kho.as_ref().filter(|_| at == Tab::Companies) {
+                                CompanyLine { source: k.nguon_ct.clone(), disabled, display, act }
+                                if let Some(s) = k.nguon_ct.clone().filter(|s| !s.hoi.is_empty()) {
+                                    Asks { asks: s.hoi, kho: k.clone(), disabled, act }
+                                }
+                                if !(k.cho_nhom.don.is_empty() && k.cho_nhom.cong_ty.is_empty()) {
+                                    BranchAsks { asks: k.cho_nhom.clone(), kho: k.clone(), disabled, act }
+                                }
+                            }
+                            div { class: "flex flex-wrap items-end gap-2",
+                                if let Some(hint) = at.search() {
+                                    input {
+                                        class: format!("{BOX} [@container(min-width:860px)]:w-[260px]"),
+                                        r#type: "search",
+                                        "data-role": "kho-tim",
+                                        "aria-label": hint,
+                                        placeholder: hint,
+                                        value: find(),
+                                        oninput: move |e| search.call(e.value()),
+                                    }
+                                }
+                                if at == Tab::Materials {
+                                    for (i, (id, label)) in FILTERS.into_iter().enumerate() {
+                                        if let Some(all) = kho.as_ref().map(|k| values(&k.vat_lieu, i)).filter(|v| !v.is_empty()) {
+                                            select {
+                                                key: "{id}",
+                                                class: "h-8 min-w-0 flex-[1_1_40%] rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-2 [@container(min-width:860px)]:flex-none",
+                                                id,
+                                                "aria-label": "{t(\"kho.filter\")} {t(label)}",
+                                                onchange: move |e| chosen.write()[i] = e.value(),
+                                                option { value: "", selected: chosen.read()[i].is_empty(), "{t(label)}: {t(\"kho.all\")}" }
+                                                for v in all {
+                                                    option { key: "{v}", value: v.clone(), selected: chosen.read()[i] == v, {v.clone()} }
+                                                }
+                                                option { value: NONE, selected: chosen.read()[i] == NONE, {t("kho.not_yet")} }
                                             }
-                                            option { value: NONE, selected: chosen.read()[i] == NONE, {t("kho.not_yet")} }
                                         }
                                     }
                                 }
-                            }
-                            if at == Tab::Plates {
-                                LookBox { label: t("kho.c_material"), value: look().material, hint: "SUS304", list: MATERIALS,
-                                    on_input: move |v| look.write().material = v }
-                                LookBox { label: t("kho.from"), value: look().from, narrow: true,
-                                    on_input: move |v| look.write().from = v }
-                                LookBox { label: t("kho.to"), value: look().to, narrow: true,
-                                    on_input: move |v| look.write().to = v }
-                                LookBox { label: t("kho.c_customer"), value: look().company, hint: t("kho.part_of_name"),
-                                    on_input: move |v| look.write().company = v }
-                                if kho.as_ref().is_some_and(|k| !k.nhom_ct.is_empty()) {
-                                    label { class: "flex h-8 items-center gap-1.5",
-                                        input {
-                                            r#type: "checkbox",
-                                            "data-role": "kho-chi-chi-nhanh",
-                                            checked: only(),
-                                            onchange: move |e| only.set(e.checked()),
+                                if at == Tab::Plates {
+                                    LookBox { label: t("kho.c_material"), value: look().material, hint: "SUS304", list: MATERIALS,
+                                        on_input: move |v| look.write().material = v }
+                                    LookBox { label: t("kho.from"), value: look().from, narrow: true,
+                                        on_input: move |v| look.write().from = v }
+                                    LookBox { label: t("kho.to"), value: look().to, narrow: true,
+                                        on_input: move |v| look.write().to = v }
+                                    LookBox { label: t("kho.c_customer"), value: look().company, hint: t("kho.part_of_name"),
+                                        on_input: move |v| look.write().company = v }
+                                    if kho.as_ref().is_some_and(|k| !k.nhom_ct.is_empty()) {
+                                        label { class: "flex h-8 items-center gap-1.5",
+                                            input {
+                                                r#type: "checkbox",
+                                                "data-role": "kho-chi-chi-nhanh",
+                                                checked: only(),
+                                                onchange: move |e| only.set(e.checked()),
+                                            }
+                                            {t("kho.scope_this")}
                                         }
-                                        {t("kho.scope_this")}
+                                    }
+                                }
+                                if at == Tab::Companies && !waiting {
+                                    button {
+                                        class: format!("{BTN} [@container(min-width:860px)]:ml-auto"),
+                                        r#type: "button",
+                                        "data-role": "kho-them-nhom",
+                                        onclick: move |_| show.call(Open::NewGroup),
+                                        {t("kho.firm_add")}
+                                    }
+                                }
+                                if let Some(words) = at.add().filter(|_| !waiting) {
+                                    button {
+                                        class: if at == Tab::Companies { MAIN.to_owned() } else { format!("{MAIN} [@container(min-width:860px)]:ml-auto") },
+                                        r#type: "button",
+                                        "data-role": "kho-them",
+                                        onclick: move |_| show.call(Open::New),
+                                        {words}
                                     }
                                 }
                             }
-                            if at == Tab::Companies && !waiting {
-                                button {
-                                    class: format!("{BTN} [@container(min-width:860px)]:ml-auto"),
-                                    r#type: "button",
-                                    "data-role": "kho-them-nhom",
-                                    onclick: move |_| show.call(Open::NewGroup),
-                                    {t("kho.firm_add")}
+                            div {
+                                id: "kho-khung",
+                                class: "min-h-0 flex-1 overflow-auto rounded-lg border border-[var(--border-c)] bg-[var(--surface)]",
+                                tabindex: "0",
+                                "aria-label": t("kho.list"),
+                                match rows {
+                                    Some(rows) if rows.is_empty() => rsx! {
+                                        Nothing {
+                                            tab: at,
+                                            filtered: !find.read().is_empty() || branch.is_some()
+                                                || (at == Tab::Plates && look() != Look::default())
+                                                || (at == Tab::Materials && *chosen.read() != <[String; 4]>::default()),
+                                            loading: at == Tab::Plates && kho.as_ref().is_some_and(|k| k.tam.is_none()),
+                                            on_clear: move |()| { search.call(String::new()); look.set(Look::default()); chosen.set(Default::default()); },
+                                            on_add: move |()| show.call(Open::New),
+                                        }
+                                    },
+                                    rows => rsx! {
+                                        Rows { tab: at, rows, beside: open.read().is_some(), picked: picked.clone(), on_toggle: toggle, on_open: move |id: String| {
+                                            if at == Tab::Standards {
+                                                // They are changed in the record of their company.
+                                                jump.call((Place::new(Sec::Firms, Spot::Main), Some(id)));
+                                            } else {
+                                                show.call(Open::Entry(id));
+                                            }
+                                        } }
+                                    },
                                 }
                             }
-                            if let Some(words) = at.add().filter(|_| !waiting) {
-                                button {
-                                    class: if at == Tab::Companies { MAIN.to_owned() } else { format!("{MAIN} [@container(min-width:860px)]:ml-auto") },
-                                    r#type: "button",
-                                    "data-role": "kho-them",
-                                    onclick: move |_| show.call(Open::New),
-                                    {words}
-                                }
+                            if at == Tab::Plates && kho.as_ref().is_some_and(|k| k.cat_bot == Some(true)) {
+                                p { class: NOTE, role: "status", {t("kho.cut")} }
                             }
                         }
-                        div {
-                            id: "kho-khung",
-                            class: "min-h-0 flex-1 overflow-auto rounded-lg border border-[var(--border-c)] bg-[var(--surface)]",
-                            tabindex: "0",
-                            "aria-label": t("kho.list"),
-                            match rows {
-                                Some(rows) if rows.is_empty() => rsx! {
-                                    Nothing {
-                                        tab: at,
-                                        filtered,
-                                        loading: at == Tab::Plates && kho.as_ref().is_some_and(|k| k.tam.is_none()),
-                                        on_clear: move |()| { search.call(String::new()); look.set(Look::default()); chosen.set(Default::default()); },
-                                        on_add: move |()| show.call(Open::New),
-                                    }
-                                },
-                                rows => rsx! {
-                                    Rows { tab: at, rows, beside: open.read().is_some(), picked: picked.clone(), on_open: move |id| show.call(Open::Entry(id)), on_toggle: toggle }
-                                },
+                    } else {
+                        section { class: "flex min-w-0 flex-1 flex-col",
+                            p { class: "px-5 py-12 text-center text-[var(--text-muted)]", role: "status", "aria-busy": (!base.settled).to_string(),
+                                {t(if base.settled { "kho.tables_none" } else { "plugintab.loading" })}
                             }
-                        }
-                        if at == Tab::Plates && kho.as_ref().is_some_and(|k| k.cat_bot == Some(true)) {
-                            p { class: NOTE, role: "status", {t("kho.cut")} }
                         }
                     }
                 }
-                if let (Some(k), Some(what)) = (kho.clone(), open()) {
+                if let (Some(k), Some(what), Some(tab)) = (kho.clone(), open(), listed) {
                     Side {
                         // Another entry is another panel: its boxes start from that entry. A new version
                         // of the same entry keeps what is being typed.
                         key: "{what:?}",
                         kho: k,
-                        tab: at,
+                        tab,
                         what,
                         refused: refused(),
                         disabled,
@@ -1149,6 +1324,14 @@ pub fn KhoScreen(
                     }
                 }
             }
+            if (base.lost)() && lost.is_none() {
+                p { class: "flex shrink-0 items-center gap-2 text-[var(--err)]", role: "alert",
+                    {t("kho.ask_failed")}
+                    button { class: SMALL, r#type: "button", onclick: move |_| base.again.call(()), {t("plugintab.retry")} }
+                }
+            } else if let Some(why) = (base.refused)().filter(|_| facts.read().tables.is_empty()) {
+                p { class: "shrink-0 text-[var(--err)]", role: "alert", {why} }
+            }
             if let Some((ban, what)) = undo() {
                 Toast {
                     what,
@@ -1157,11 +1340,44 @@ pub fn KhoScreen(
                 }
             }
             // A refused undo has no panel to say it in.
-            if let Some(why) = refused().filter(|_| open.read().is_none()) {
+            if let Some(why) = refused().filter(|_| open.read().is_none() && !(records && sec == Sec::Waiting)) {
                 p { class: "shrink-0 text-[var(--err)]", role: "alert", {why} }
             }
         }
     }
+}
+
+/// The data table a place shows.
+fn data_table(
+    sheet: &Option<Extra>,
+    sec: Sec,
+    facts: &Facts,
+) -> Option<ahw_core::plugin_kho_du::Table> {
+    match sheet {
+        Some(Extra::Data(b)) => facts.table(b),
+        Some(_) => None,
+        None => facts.table(sec.table()?),
+    }
+    .cloned()
+}
+
+/// Where the entries of a section come from, for the line above its list.
+fn source_words(sec: Sec, k: &Kho, display: &Display) -> Option<String> {
+    match sec {
+        Sec::Materials if k.bang_tat => Some(t("kho.sheet_off").to_owned()),
+        Sec::Materials => (k.bang.as_ref()).map(|s| {
+            let n = k.vat_lieu.iter().filter(|m| m.from_sheet()).count();
+            sheet_words(s, n, display)
+        }),
+        Sec::Firms => k.nguon_ct.as_ref().map(|s| firm_words(s, display)),
+        _ => None,
+    }
+}
+
+/// Questions about companies that wait for a person.
+fn waiting_asks(k: &Kho) -> usize {
+    let source = k.nguon_ct.as_ref().map_or(0, |s| s.hoi.len());
+    source + k.cho_nhom.don.len() + k.cho_nhom.cong_ty.len()
 }
 
 /// The line about the change just made, with its undo.
@@ -1239,6 +1455,14 @@ fn Nothing(
     }
 }
 
+/// A company stands on one line for each of its standards; elsewhere an entry has one line.
+fn row_key(tab: Tab, line: &Line, at: usize) -> String {
+    match &line.open {
+        Some(id) if tab != Tab::Standards => id.clone(),
+        _ => at.to_string(),
+    }
+}
+
 /// The table; without `rows`, its loading shape.
 #[component]
 fn Rows(
@@ -1283,7 +1507,7 @@ fn Rows(
                 if let Some(all) = rows {
                     for (r, line) in all.into_iter().enumerate() {
                         // By what it shows: a row keeps its place in the page when a branch above it opens.
-                        Row { key: "{line.open.clone().unwrap_or_else(|| r.to_string())}", line, classes: cols.iter().map(cell).collect::<Vec<_>>(), picked: picked.clone(), on_open, on_toggle }
+                        Row { key: "{row_key(tab, &line, r)}", line, classes: cols.iter().map(cell).collect::<Vec<_>>(), picked: picked.clone(), on_open, on_toggle }
                     }
                 } else {
                     for r in 0..8 {
@@ -1714,6 +1938,24 @@ fn last_read(
     }
 }
 
+fn sheet_words(s: &Sheet, count: usize, display: &Display) -> String {
+    last_read(
+        [t("kho.sheet_source"), t("kho.sheet_failed")],
+        &format!("{count} {}", t("kho.sheet_materials")),
+        (s.luc, s.luc_duoc, s.loi.as_deref()),
+        display,
+    )
+}
+
+fn firm_words(s: &CompanySource, display: &Display) -> String {
+    last_read(
+        [t("kho.source"), t("kho.source_failed")],
+        &format!("{} {}", s.so, t("kho.source_companies")),
+        (s.luc, s.luc_duoc, s.loi.as_deref()),
+        display,
+    )
+}
+
 /// Where the companies come from, and the button that reads the price database now.
 #[component]
 fn CompanyLine(
@@ -1725,12 +1967,7 @@ fn CompanyLine(
     let Some(s) = source else {
         return rsx! { p { class: NOTE, "data-role": "kho-nguon", {t("kho.source_none")} } };
     };
-    let words = last_read(
-        [t("kho.source"), t("kho.source_failed")],
-        &format!("{} {}", s.so, t("kho.source_companies")),
-        (s.luc, s.luc_duoc, s.loi.as_deref()),
-        &display,
-    );
+    let words = firm_words(&s, &display);
     let update = move |agreed: i64| {
         act.call((
             "cong-ty",
@@ -1974,12 +2211,7 @@ fn SheetLine(
     let Some(s) = sheet else {
         return rsx! { p { class: NOTE, "data-role": "kho-bang", {t("kho.sheet_none")} } };
     };
-    let words = last_read(
-        [t("kho.sheet_source"), t("kho.sheet_failed")],
-        &format!("{count} {}", t("kho.sheet_materials")),
-        (s.luc, s.luc_duoc, s.loi.as_deref()),
-        &display,
-    );
+    let words = sheet_words(&s, count, &display);
     let update = move |agreed: i64| {
         act.call((
             "tu-vung",
@@ -2048,7 +2280,7 @@ fn MaterialFields(
 }
 
 #[component]
-fn WordPanel(
+pub(crate) fn WordPanel(
     word: Word,
     kho: Kho,
     refused: Option<String>,

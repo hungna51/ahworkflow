@@ -20,7 +20,7 @@ use crate::plugin_tab::{Run, Target};
 use crate::strings::t;
 
 /// What a data screen asked and got.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Talk {
     /// The answers by the name of their query.
     pub data: Signal<Map<String, Value>>,
@@ -47,6 +47,40 @@ pub(crate) fn use_talk(
     disabled: bool,
     run: EventHandler<Run>,
     made: Callback<()>,
+) -> Talk {
+    talk(wanted, kho, rev, disabled, run, made, false)
+}
+
+/// The same, but an answer is kept until the store changes: only what was not asked yet is asked.
+/// Each query needs a name of its own.
+pub(crate) fn use_kept_talk(
+    wanted: Vec<Value>,
+    kho: Option<&Kho>,
+    rev: u32,
+    disabled: bool,
+    run: EventHandler<Run>,
+    made: Callback<()>,
+) -> Talk {
+    talk(wanted, kho, rev, disabled, run, made, true)
+}
+
+/// The queries to send now.
+fn unasked(wanted: &[Value], asked: Option<&Vec<Value>>, keep: bool) -> Vec<Value> {
+    match asked {
+        Some(all) if keep => (wanted.iter().filter(|q| !all.contains(q)).cloned()).collect(),
+        Some(all) if all == wanted => vec![],
+        _ => wanted.to_vec(),
+    }
+}
+
+fn talk(
+    wanted: Vec<Value>,
+    kho: Option<&Kho>,
+    rev: u32,
+    disabled: bool,
+    run: EventHandler<Run>,
+    made: Callback<()>,
+    keep: bool,
 ) -> Talk {
     let mut data = use_signal(Map::new);
     let mut have: Signal<Option<Vec<Value>>> = use_signal(|| None);
@@ -77,16 +111,19 @@ pub(crate) fn use_talk(
     let said = kho.map(|k| (k.hoi.clone(), k.loi.clone(), k.xong.clone()));
     let ready = kho.is_some() && !disabled;
     let asked = have();
-    let settled = asked.as_ref() == Some(&wanted);
+    let settled = asked.is_some() && unasked(&wanted, asked.as_ref(), keep).is_empty();
     use_effect(use_reactive!(|(wanted, ready, rev, said, asked)| {
         if !ready {
             return;
         }
         let Some((at, queries)) = sent.take() else {
-            if !wanted.is_empty() && asked.as_ref() != Some(&wanted) {
+            let new = unasked(&wanted, asked.as_ref(), keep);
+            if !new.is_empty() {
                 refused.set(None);
-                sent.set(Some((rev, wanted.clone())));
-                send.call(ask_stdin(&wanted, None));
+                let stdin = ask_stdin(&new, None);
+                let kept = asked.filter(|_| keep).unwrap_or_default();
+                sent.set(Some((rev, [kept, new].concat())));
+                send.call(stdin);
             }
             return;
         };
@@ -198,9 +235,23 @@ pub enum Group {
     /// The two lists opened from the materials: surfaces and sheet sizes.
     Surfaces,
     Sizes,
+    /// Relations, kinds, properties and rules: the store checks them, here they are only shown.
+    Defs,
 }
 
 impl Group {
+    pub(crate) fn of(table: &Table) -> Group {
+        let all = [
+            Group::Prices,
+            Group::Terms,
+            Group::Cases,
+            Group::Surfaces,
+            Group::Sizes,
+            Group::Defs,
+        ];
+        (all.into_iter().find(|g| g.holds(table))).unwrap_or(Group::Work)
+    }
+
     fn holds(self, table: &Table) -> bool {
         match self {
             Group::Work => table.muc == "gia_cong",
@@ -209,6 +260,7 @@ impl Group {
             Group::Cases => table.ten == "truong_hop" || table.ten == "loi_don",
             Group::Surfaces => table.muc == "vat_lieu" && table.ten == "be_mat",
             Group::Sizes => table.muc == "vat_lieu" && table.ten == "kho_vat_lieu",
+            Group::Defs => table.muc == "dinh_nghia",
         }
     }
 
@@ -220,6 +272,7 @@ impl Group {
             Group::Cases => "kho.cases_about",
             Group::Surfaces => "kho.surfaces_about",
             Group::Sizes => "kho.sizes_about",
+            Group::Defs => "kho.defs_about",
         })
     }
 
@@ -231,7 +284,7 @@ impl Group {
 
 /// The panel of a table.
 #[derive(Debug, Clone, PartialEq)]
-enum Side {
+pub(crate) enum Side {
     /// `None` adds one.
     Row(Option<Row>),
     /// The history of one row, or of the table.
@@ -243,12 +296,12 @@ enum Side {
 }
 
 /// The id of a row as the list marks it.
-fn key_of(row: &Row) -> String {
+pub(crate) fn key_of(row: &Row) -> String {
     row.get("id").map(text).unwrap_or_default()
 }
 
 /// Why a row waits for a person.
-fn waiting_why(row: &Row) -> String {
+pub(crate) fn waiting_why(row: &Row) -> String {
     row.get("can_xac_nhan").map(text).unwrap_or_default()
 }
 
@@ -260,10 +313,23 @@ pub fn KhoData(
     disabled: bool,
     display: Display,
     run: EventHandler<Run>,
+    /// This table alone, without the buttons of the others.
+    #[props(default)]
+    one: Option<String>,
+    /// Only the rows with these values.
+    #[props(default)]
+    only: Option<Value>,
+    /// What the search starts with.
+    #[props(default)]
+    start: String,
+    on_made: Option<Callback<()>>,
+    /// Its heading.
+    children: Element,
 ) -> Element {
     let mut table: Signal<Option<String>> = use_signal(|| None);
-    let mut box_text = use_signal(String::new);
-    let mut find = use_signal(String::new);
+    let first = start.clone();
+    let mut box_text = use_signal(|| first);
+    let mut find = use_signal(|| start);
     let mut waiting = use_signal(|| false);
     let mut from = use_signal(|| 0u64);
     let mut open: Signal<Option<Side>> = use_signal(|| None);
@@ -276,7 +342,10 @@ pub fn KhoData(
         .cloned();
     let mut wanted = vec![query("ds", DATA, json!({ "hanh_dong": "ds" }))];
     if let Some(b) = &now {
-        let args = view_args(&b.ten, &find.read(), waiting(), from());
+        let mut args = view_args(&b.ten, &find.read(), waiting(), from());
+        if let Some(only) = only {
+            args["loc"] = only;
+        }
         wanted.push(query("xem", DATA, args));
         match &*open.read() {
             Some(Side::Log(id)) => {
@@ -305,10 +374,15 @@ pub fn KhoData(
         if open.peek().is_some() {
             close.call(());
         }
+        if let Some(f) = on_made {
+            f.call(());
+        }
     });
     let mut talk = use_talk(wanted, kho.as_ref(), rev, disabled, run, made);
-    let listed: Option<Vec<Table>> = answer::<Tables>(&talk.data.read(), "ds")
-        .map(|all| all.bang.into_iter().filter(|t| group.holds(t)).collect());
+    let listed: Option<Vec<Table>> = answer::<Tables>(&talk.data.read(), "ds").map(|all| {
+        let mine = |t: &Table| one.as_ref().map_or(group.holds(t), |o| *o == t.ten);
+        all.bang.into_iter().filter(mine).collect()
+    });
     use_effect(use_reactive!(|listed| {
         if let Some(l) = listed
             && *known.peek() != l
@@ -352,8 +426,11 @@ pub fn KhoData(
     let asked = answer::<Tables>(&talk.data.read(), "ds").is_some();
     rsx! {
         section { class: "flex min-w-0 flex-1 flex-col gap-2.5", role: "tabpanel", "data-role": "kho-du-lieu",
-            p { class: NOTE, {group.about()} }
-            if group.not_read_yet() {
+            {children}
+            if one.is_none() || group == Group::Defs {
+                p { class: NOTE, {group.about()} }
+            }
+            if group == Group::Prices || (one.is_none() && group.not_read_yet()) {
                 p { class: "text-xs font-semibold text-[var(--warn)]", {t("kho.not_read")} }
             }
             if tables.len() > 1 {
@@ -387,6 +464,7 @@ pub fn KhoData(
                         value: box_text(),
                         oninput: move |e| box_text.set(e.value()),
                     }
+                    if one.is_none() || waiting() || b.so_can_xac_nhan > 0 {
                     button {
                         class: format!("{BTN} aria-pressed:border-[var(--accent-c)] aria-pressed:text-[var(--accent-c)]"),
                         r#type: "button",
@@ -398,8 +476,11 @@ pub fn KhoData(
                         },
                         {t("kho.need_check")} " ({b.so_can_xac_nhan})"
                     }
+                    }
                     button { class: format!("{BTN} [@container(min-width:860px)]:ml-auto"), r#type: "button", onclick: move |_| show.call(Side::Log(None)), {t("kho.table_history")} }
-                    button { class: MAIN, r#type: "button", "data-role": "kho-them", onclick: move |_| show.call(Side::Row(None)), {t("kho.row_add")} }
+                    if group != Group::Defs {
+                        button { class: MAIN, r#type: "button", "data-role": "kho-them", onclick: move |_| show.call(Side::Row(None)), {t("kho.row_add")} }
+                    }
                 }
             }
             div {
@@ -438,6 +519,18 @@ pub fn KhoData(
         }
         if let (Some(b), Some(what)) = (now.clone(), open()) {
             match what {
+                Side::Row(Some(row)) if group == Group::Defs => rsx! {
+                    Panel {
+                        title: row_title(&b, &row),
+                        refused: (talk.refused)(),
+                        close,
+                        foot: rsx! { button { class: BTN, r#type: "button", onclick: {
+                            let id = row.get("id").cloned();
+                            move |_| show.call(Side::Log(id.clone()))
+                        }, {t("kho.history")} } },
+                        {facts_of(columns_of(&b, &row))}
+                    }
+                },
                 Side::Row(row) => rsx! {
                     RowPanel {
                         key: "{b.ten}-{row:?}",
@@ -575,8 +668,40 @@ struct Sure {
     args: Value,
 }
 
+/// A bend or price row has no name of its own: its first values name it.
+pub(crate) fn row_title(table: &Table, row: &Row) -> String {
+    (table.cot.iter().take(3))
+        .filter_map(|c| row.get(&c.ten).map(text).filter(|s| !s.is_empty()))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// Label and value of the columns of a row that hold something.
+pub(crate) fn columns_of(table: &Table, row: &Row) -> Vec<(String, String)> {
+    (table.cot.iter())
+        .map(|c| {
+            (
+                c.nhan.clone(),
+                row.get(&c.ten).map(text).unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+/// The fields of a record that hold something, label and value.
+pub(crate) fn facts_of(all: Vec<(String, String)>) -> Element {
+    rsx! {
+        dl { class: "kt-dl",
+            for (label, value) in all.into_iter().filter(|f| !f.1.is_empty()) {
+                dt { {label} }
+                dd { {value} }
+            }
+        }
+    }
+}
+
 #[component]
-fn RowPanel(
+pub(crate) fn RowPanel(
     table: Table,
     row: Option<Row>,
     refused: Option<String>,
@@ -584,6 +709,9 @@ fn RowPanel(
     act: Callback<(&'static str, Value)>,
     close: Callback<()>,
     show: Callback<Side>,
+    /// The record already shows what hangs on this row.
+    #[props(default)]
+    bare: bool,
 ) -> Element {
     let new = row.is_none();
     let old = row.clone().unwrap_or_default();
@@ -659,20 +787,16 @@ fn RowPanel(
         }
     };
     let has = |k: &str| table.cot.iter().any(|c| c.ten == k);
-    let die = (table.ten == "khuon")
+    let die = (table.ten == "khuon" && !bare)
         .then(|| old.get("ten").map(text).unwrap_or_default())
         .filter(|s| !s.is_empty());
-    let related = (table.ten == "cong_doan")
+    let related = (table.ten == "cong_doan" && !bare)
         .then(|| old.get("ten").map(text).unwrap_or_default())
         .filter(|s| !s.is_empty());
-    // A bend or price row has no name of its own: its first values name it.
     let title = if new {
         t("kho.row_add").to_owned()
     } else {
-        (table.cot.iter().take(3))
-            .filter_map(|c| old.get(&c.ten).map(text).filter(|s| !s.is_empty()))
-            .collect::<Vec<_>>()
-            .join(" · ")
+        row_title(&table, &old)
     };
     rsx! {
         Panel {
@@ -796,7 +920,7 @@ pub(crate) fn when(s: &str, display: &Display) -> String {
 }
 
 #[component]
-fn LogPanel(
+pub(crate) fn LogPanel(
     columns: Vec<Column>,
     log: Option<Log>,
     refused: Option<String>,
@@ -1100,6 +1224,18 @@ mod tests {
         for words in ["SUS", "Bẻ 90°", "Khuôn", "V9"] {
             assert!(h.contains(words), "{words}: {h}");
         }
+    }
+
+    #[test]
+    fn a_kept_answer_is_not_asked_again() {
+        let q = |n: &str| query(n, DATA, Value::Null);
+        let (one, two) = (vec![q("a")], vec![q("a"), q("b")]);
+        assert_eq!(unasked(&two, None, true), two);
+        assert_eq!(unasked(&two, Some(&one), true), [q("b")]);
+        assert!(unasked(&one, Some(&two), true).is_empty());
+        // Without keeping, other queries are asked whole.
+        assert_eq!(unasked(&two, Some(&one), false), two);
+        assert!(unasked(&two, Some(&two), false).is_empty());
     }
 
     #[test]

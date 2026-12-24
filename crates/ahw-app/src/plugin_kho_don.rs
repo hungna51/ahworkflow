@@ -39,6 +39,9 @@ pub fn KhoOrders(
     disabled: bool,
     display: Display,
     run: EventHandler<Run>,
+    on_made: Option<Callback<()>>,
+    /// Its heading.
+    children: Element,
 ) -> Element {
     let mut box_text = use_signal(String::new);
     let mut find = use_signal(String::new);
@@ -72,7 +75,11 @@ pub fn KhoOrders(
     if let Some(code) = origin() {
         wanted.push(query("goc", ORDERS, order_args(&code, false, 0)));
     }
-    let made = use_callback(|()| {});
+    let made = use_callback(move |()| {
+        if let Some(f) = on_made {
+            f.call(());
+        }
+    });
     let mut talk = use_talk(wanted, kho.as_ref(), rev, disabled, run, made);
     use_settled_text(
         box_text,
@@ -123,6 +130,7 @@ pub fn KhoOrders(
                     button { class: BTN, r#type: "button", "data-role": "kho-ve", onclick: move |_| back.call(()), {t("kho.order_back")} }
                 }
             } else {
+                {children}
                 p { class: NOTE, {t("kho.orders_about")} }
                 div { class: "flex flex-wrap items-center gap-2",
                     input {
@@ -212,8 +220,8 @@ pub fn KhoOrders(
 
 /// The store's sentence for a sheet nobody gave a size yet: not a warning.
 const NO_SIZE: &str = "Chưa có số khổ";
-const HEAD: &str = "sticky top-0 whitespace-nowrap bg-[var(--surface)] px-3 py-2 text-left text-xs font-semibold text-[var(--text-muted)] shadow-[inset_0_-1px_0_var(--border-c)]";
-const TD: &str = "border-t border-[var(--border-c)] px-3 py-1.5 align-top";
+pub(crate) const HEAD: &str = "sticky top-0 whitespace-nowrap bg-[var(--surface)] px-3 py-2 text-left text-xs font-semibold text-[var(--text-muted)] shadow-[inset_0_-1px_0_var(--border-c)]";
+pub(crate) const TD: &str = "border-t border-[var(--border-c)] px-3 py-1.5 align-top";
 const WARN_TAG: &str = "inline-block whitespace-nowrap rounded-md border border-[var(--warn)] px-2 text-xs text-[var(--warn)]";
 const OK_TAG: &str = "inline-block whitespace-nowrap rounded-md border border-[var(--ok)] px-2 text-xs text-[var(--ok)]";
 
@@ -301,13 +309,16 @@ fn ChatHits(hits: Hits, display: Display, on_open: Callback<Value>) -> Element {
 }
 
 #[component]
-fn OrderView(
+pub(crate) fn OrderView(
     detail: Detail,
     disabled: bool,
     display: Display,
     act: Callback<(&'static str, Value)>,
     on_origin: Callback<String>,
     said: Signal<Option<String>>,
+    /// The focus stays in the list while a person goes through it.
+    #[props(default)]
+    quiet: bool,
 ) -> Element {
     let don = detail.don.clone();
     let locked = don.da_chot;
@@ -325,7 +336,7 @@ fn OrderView(
             div { class: format!("flex flex-wrap items-center gap-2 {CARD}"),
                 div { class: "min-w-0 flex-[1_1_220px]",
                     // The order arrives after the click: focus moves when it is on the page.
-                    h3 { class: "break-words text-sm font-semibold", tabindex: "-1", onmounted: move |e| async move { let _ = e.set_focus(true).await; }, {don.ma.clone()} " " {don.khach.clone()} }
+                    h3 { class: "break-words text-sm font-semibold", tabindex: "-1", onmounted: move |e| async move { if !quiet { let _ = e.set_focus(true).await; } }, {don.ma.clone()} " " {don.khach.clone()} }
                     p { class: NOTE, {t("kho.c_done")} " {don.ngay_hoan_thanh} · {don.so_tam} " {t("kho.plate_count")} " · {don.so_can_xem} " {t("kho.look_count")} }
                     if !don.ghi_chu.is_empty() {
                         p { class: "whitespace-pre-wrap break-words", "data-role": "kho-ghi-chu", {don.ghi_chu.clone()} }

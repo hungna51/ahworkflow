@@ -98,6 +98,25 @@ pub struct Rows {
     pub dong: Vec<Row>,
 }
 
+/// The evidence of one entry.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Proof {
+    pub co: bool,
+    /// The source the store itself wrote down.
+    pub tu_dong: Option<String>,
+    pub bang_chung: Vec<ProofLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct ProofLine {
+    pub loai_chu: Option<String>,
+    pub goi: Option<String>,
+    /// `du`: in use.
+    pub trang_thai: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct Entry {

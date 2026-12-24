@@ -43,6 +43,8 @@ mod plugin_form;
 mod plugin_kho;
 mod plugin_kho_bang;
 mod plugin_kho_don;
+mod plugin_kho_ho_so;
+mod plugin_kho_muc;
 mod plugin_mau;
 mod plugin_orders;
 mod plugin_search;
