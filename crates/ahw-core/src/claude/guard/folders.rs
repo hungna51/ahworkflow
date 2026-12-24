@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::words::{self, Word};
-use super::{Guard, check, climbs, code, is_absolute, parts, protected, shell, text_rules};
+use super::{Guard, check, climbs, code, is_absolute, order, parts, protected, shell, text_rules};
 
 /// One entry of the list in Settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,9 +273,10 @@ impl Grants {
         let mut spans = Vec::new();
         for segment in &split.segments {
             let script = self.check_script(segment, native, inside);
+            let teams = self.teams_job(segment, native, inside);
             for (at, word) in segment.iter().enumerate() {
                 let whole = word.quoted && one_path(&word.text) && inside(&word.text);
-                if whole || script && at == 2 {
+                if whole || script && at == 2 || teams && at == 0 {
                     spans.push((word.span.clone(), short(word)));
                 }
             }
@@ -309,23 +310,30 @@ impl Grants {
             && !script.contains(['*', '?', '['])
             && Path::new(&script).is_file()
             && self.real_of(&script).and_then(|p| self.access(&p)) == Some(false)
-            && args.iter().all(|arg| {
-                let text = arg.text.as_str();
-                let option = text.starts_with('-');
-                // `-oC:/x`: a path glued to its option cannot be told apart.
-                if option && !text.contains('=') {
-                    return !text.contains(['/', '\\']);
-                }
-                // A path may hold `=` itself, so what follows each one is judged, and a
-                // word that is no option also as a whole.
-                let after = text.match_indices('=').map(|(at, _)| &text[at + 1..]);
-                (!option).then_some(text).into_iter().chain(after).all(|p| {
-                    // `.*` also matches `..`.
-                    let named =
-                        is_absolute(p) || climbs(p) || p.contains(['/', '\\']) || hidden_glob(p);
-                    !named || inside(p)
-                })
-            })
+            && plain_arguments(args, inside)
+    }
+
+    /// Whether a command runs the program of Teams that stands in a read only folder, so that
+    /// the session cannot have written it, on work that stays on this machine, and every other
+    /// path it names is one the session may write.
+    fn teams_job(
+        &self,
+        words: &[Word],
+        native: &dyn Fn(&str) -> String,
+        inside: &dyn Fn(&str) -> bool,
+    ) -> bool {
+        let Some((program, args)) = words.split_first() else {
+            return false;
+        };
+        let file = native(&program.text);
+        let texts: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+        Path::new(&file).is_absolute()
+            && file.to_lowercase().ends_with(".exe")
+            && !file.contains(['*', '?', '['])
+            && Path::new(&file).is_file()
+            && self.real_of(&file).and_then(|p| self.access(&p)) == Some(false)
+            && order::works_here(&texts)
+            && plain_arguments(args, inside)
     }
 
     pub(super) fn check(
@@ -384,9 +392,11 @@ impl Grants {
         if read_only(command, bash).is_none()
             && let Some(statements) = code::statements(command, bash)
             && (!statements.iter().any(|s| self.names_read_only(s))
-                || statements
-                    .iter()
-                    .all(|s| read_only(s, bash).is_some() || self.hide_code(s, bash) != *s))
+                || statements.iter().all(|s| {
+                    read_only(s, bash).is_some()
+                        || self.hide_code(s, bash) != *s
+                        || self.runs_teams_job(s, bash)
+                }))
         {
             return (statements.iter())
                 .map(|s| self.statement(s, bash))
@@ -396,22 +406,31 @@ impl Grants {
         self.statement(command, bash)
     }
 
-    fn statement(&self, command: &str, bash: bool) -> Guard {
-        // Git Bash writes `C:\x` as `/c/x`.
-        let native = |word: &str| {
-            let b = word.as_bytes();
-            if bash
-                && cfg!(windows)
-                && b.len() > 2
-                && b[0] == b'/'
-                && b[1].is_ascii_alphabetic()
-                && b[2] == b'/'
-            {
-                format!("{}:{}", &word[1..2], &word[2..])
-            } else {
-                word.to_owned()
-            }
+    /// Whether a word of a command is a path this session may write.
+    fn writes(&self, word: &str, bash: bool) -> bool {
+        let word = native(word, bash);
+        // A wildcard or a variable may stand for anything under the part before it.
+        let fixed = match word.find(['*', '?', '[', '$', '%']) {
+            Some(at) => &word[..word[..at].rfind(['/', '\\']).unwrap_or(0)],
+            None => &word,
         };
+        !hidden_glob(&word)
+            && (self.real_of(&word)).is_some_and(|p| self.access(&p) == Some(true))
+            && (self.real_of(fixed)).is_some_and(|p| !self.holds_read_only(&p))
+    }
+
+    /// Whether one command of a statement is a job of [`Self::teams_job`].
+    fn runs_teams_job(&self, statement: &str, bash: bool) -> bool {
+        let Some(split) = words::split(statement, bash, None) else {
+            return false;
+        };
+        let native = |word: &str| native(word, bash);
+        let inside = |word: &str| self.writes(word, bash);
+        (split.segments.iter()).any(|s| self.teams_job(s, &native, &inside))
+    }
+
+    fn statement(&self, command: &str, bash: bool) -> Guard {
+        let native = |word: &str| native(word, bash);
         if let Some(words) = read_only(command, bash) {
             // Every other rule of the guard still speaks; the paths are read here, whole.
             let other = shell(command, &|_| true);
@@ -433,17 +452,7 @@ impl Grants {
         let curly = command
             .chars()
             .any(|c| ('\u{2018}'..='\u{201f}').contains(&c));
-        let inside = |word: &str| {
-            let word = native(word);
-            // A wildcard or a variable may stand for anything under the part before it.
-            let fixed = match word.find(['*', '?', '[', '$', '%']) {
-                Some(at) => &word[..word[..at].rfind(['/', '\\']).unwrap_or(0)],
-                None => &word,
-            };
-            !hidden_glob(&word)
-                && (self.real_of(&word)).is_some_and(|p| self.access(&p) == Some(true))
-                && (self.real_of(fixed)).is_some_and(|p| !self.holds_read_only(&p))
-        };
+        let inside = |word: &str| self.writes(word, bash);
         // The words below may drop a path, so the rules on the text read the whole command.
         if let Some(other) = text_rules(command) {
             return other;
@@ -473,6 +482,42 @@ impl Grants {
             other => other,
         }
     }
+}
+
+/// Git Bash writes `C:\x` as `/c/x`.
+fn native(word: &str, bash: bool) -> String {
+    let b = word.as_bytes();
+    if bash
+        && cfg!(windows)
+        && b.len() > 2
+        && b[0] == b'/'
+        && b[1].is_ascii_alphabetic()
+        && b[2] == b'/'
+    {
+        format!("{}:{}", &word[1..2], &word[2..])
+    } else {
+        word.to_owned()
+    }
+}
+
+/// Whether every path the arguments of a program name is one that `inside` takes.
+fn plain_arguments(args: &[Word], inside: &dyn Fn(&str) -> bool) -> bool {
+    args.iter().all(|arg| {
+        let text = arg.text.as_str();
+        let option = text.starts_with('-');
+        // `-oC:/x`: a path glued to its option cannot be told apart.
+        if option && !text.contains('=') {
+            return !text.contains(['/', '\\']);
+        }
+        // A path may hold `=` itself, so what follows each one is judged, and a
+        // word that is no option also as a whole.
+        let after = text.match_indices('=').map(|(at, _)| &text[at + 1..]);
+        (!option).then_some(text).into_iter().chain(after).all(|p| {
+            // `.*` also matches `..`.
+            let named = is_absolute(p) || climbs(p) || p.contains(['/', '\\']) || hidden_glob(p);
+            !named || inside(p)
+        })
+    })
 }
 
 /// Whether a path starts at a variable: nothing says where it leads.

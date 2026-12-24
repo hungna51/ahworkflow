@@ -225,3 +225,45 @@ fn g19_214_the_other_rules_still_speak() {
     );
     assert!(matches!(denied, Guard::Deny(_)), "{denied:?}");
 }
+
+#[test]
+fn g19_215_a_teams_program_of_a_read_only_folder_may_work_on_this_machine() {
+    let r = Rig::new();
+    let bin = format!(r"{}\_apps\bin", r.ro);
+    fs::create_dir_all(&bin).unwrap();
+    let cli = format!(r"{bin}\cli-anything-ohta-teams.exe");
+    let other = format!(r"{bin}\other.exe");
+    fs::write(&cli, "").unwrap();
+    fs::write(&other, "").unwrap();
+    let (rw, ro) = (&r.rw, &r.ro);
+    let job = format!(r"{rw}\1\job");
+    for command in [
+        format!("\"{cli}\" lamdon redraw \"{job}\""),
+        format!("\"{cli}\" lamdon render \"{job}\" 2>&1"),
+    ] {
+        r.passes("Bash", &format!("{command} | head -20"));
+        r.passes(
+            "PowerShell",
+            &format!("& {command} | Select-Object -First 20"),
+        );
+        r.passes("Bash", &format!("{command}; python -I -c \"print(1)\""));
+    }
+    for command in [
+        // Another program of that folder, and a path that is not one to write.
+        format!("\"{other}\" lamdon redraw \"{job}\""),
+        format!("\"{cli}\" lamdon redraw \"{ro}\\a\""),
+        format!("\"{cli}\" lamdon redraw \"{}\\other\\a\"", r.root),
+        format!("\"{cli}\" lamdon redraw \"{job}\" --out={ro}\\a"),
+        format!("\"{cli}\" lamdon redraw \"{job}\"; \"{other}\""),
+        format!("\"{cli}\" lamdon redraw \"{job}\" > \"{ro}\\a\""),
+        // A program the session could have written itself is judged as any other.
+        format!("\"{rw} cu\\cli-anything-ohta-teams.exe\" lamdon redraw \"{job}\""),
+    ] {
+        r.asks("Bash", &command);
+        r.asks("PowerShell", &format!("& {command}"));
+    }
+    // What the rules of an order session refuse stays refused.
+    let send = format!("& \"{cli}\" lamdon send-done \"{job}\"");
+    let got = r.guard("PowerShell", &send);
+    assert!(matches!(got, Guard::Deny(_)), "{got:?}");
+}

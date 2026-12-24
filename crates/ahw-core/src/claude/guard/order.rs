@@ -587,6 +587,15 @@ fn teams_program(words: &[String], names: &[String]) -> Option<&'static str> {
     (!teams_allowed(rest)).then_some(TEAMS_WRITE)
 }
 
+/// Whether `words` run a program of Teams on work that only reads or stays on this machine.
+pub(super) fn works_here(words: &[&str]) -> bool {
+    let Some((program, args)) = words.split_first() else {
+        return false;
+    };
+    let args: Vec<String> = args.iter().map(|a| a.to_lowercase()).collect();
+    name_of(program).contains("teams") && teams_allowed(&args)
+}
+
 /// Whether the words after a Teams program only read or work on this machine.
 fn teams_allowed(rest: &[String]) -> bool {
     let args: Vec<&str> = (rest.iter())
