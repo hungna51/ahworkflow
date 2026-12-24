@@ -1,7 +1,6 @@
 //! G6 U-04: `check` against a local server: newer or not, and every way it can fail.
 
-#[path = "support/update_rig.rs"]
-mod rig;
+use crate::update_rig as rig;
 
 use std::net::TcpListener;
 use std::time::Duration;

@@ -2,10 +2,7 @@
 //! key never run in one module at the same time; the waiting one does not count the wait
 //! against `timeout_s`, and a cancel stops it at once.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::time::{Duration, Instant};
 

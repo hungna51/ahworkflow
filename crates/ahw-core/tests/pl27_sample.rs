@@ -18,11 +18,8 @@ use ahw_core::plugin_settings::load_values;
 use ahw_core::plugin_tab::{TabBody, run_tab};
 use serde_json::{Value, json};
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/plugin_rig.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::fake_model;
+use crate::plugin_rig as rig;
 
 const TEST_PLUGIN: &str = env!("CARGO_BIN_EXE_ahw-test-plugin");
 const TABLE: &str =

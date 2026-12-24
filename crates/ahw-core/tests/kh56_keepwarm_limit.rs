@@ -1,10 +1,7 @@
 //! KH-56, KH-57 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B3; items 35, 36): the number of
 //! conversations kept warm at once, and a start from the disk.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use ahw_core::ai::keep;
 use ahw_core::settings::Settings;

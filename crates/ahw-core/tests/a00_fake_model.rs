@@ -3,8 +3,7 @@
 //! 500, slow), and `ahw-test-plugin tool ...` speaks the tool protocol.
 //! Everything is local; no real provider is called.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
+use crate::fake_model;
 
 use std::io::Write;
 use std::process::{Command, Stdio};

@@ -10,9 +10,7 @@ use ahw_core::registry::{self, RunInput};
 use ahw_core::report;
 use serde_json::{Map, Value, json};
 
-#[path = "support/rw_rig.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::rw_rig as rig;
 use rig::*;
 
 /// `wfb` with a `manual_input` `m` that feeds nothing.

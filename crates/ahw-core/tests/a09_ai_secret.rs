@@ -6,8 +6,7 @@
 //! provider the way the loop will and hands its error to the engine, which writes
 //! it to the job's events and `run.log`.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
+use crate::fake_model;
 
 use std::fs;
 use std::path::Path;

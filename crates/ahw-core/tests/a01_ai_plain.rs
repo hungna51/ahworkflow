@@ -3,8 +3,7 @@
 //! and the request carries the model id, the prompt and the key. The block and
 //! its `AiCall` / `AiFinal` events come with the agent loop (T10).
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
+use crate::fake_model;
 
 use std::time::Duration;
 

@@ -4,10 +4,7 @@
 //! Not covered here: a job really waiting at `ahw-test-plugin wait75` and the `resume` line of
 //! its plugin; the marker file stands for it, and `Keepwarm` has no code that reads `state/parked`.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::fs;
 

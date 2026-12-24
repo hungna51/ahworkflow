@@ -1,10 +1,7 @@
 //! KH-40, KH-41, KH-62, KH-65 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B3; items 30, 31, 51,
 //! N3, N5, 12): when the warm-keeping starts, and when it never does.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

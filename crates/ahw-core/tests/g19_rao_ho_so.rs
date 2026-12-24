@@ -183,7 +183,7 @@ fn g19_183_the_profile_folder_is_written_out_before_a_path_is_judged() {
         let out = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "g19_183_the_profile_folder_is_written_out_before_a_path_is_judged",
+                "g19_rao_ho_so::g19_183_the_profile_folder_is_written_out_before_a_path_is_judged",
                 "--nocapture",
             ])
             .env(ROOT, &root)

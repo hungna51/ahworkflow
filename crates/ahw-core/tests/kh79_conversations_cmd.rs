@@ -1,10 +1,7 @@
 //! KH-79, KH-80, KH-82 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B5; items 46, 48, K19): to see
 //! and delete the kept conversations through the common layer and through `ahw`.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::process::Command;
 use std::time::{Duration, Instant};

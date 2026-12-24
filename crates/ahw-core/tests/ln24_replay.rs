@@ -2,9 +2,7 @@
 
 use serde_json::{Value, json};
 
-#[path = "support/plugin_rig.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::plugin_rig as rig;
 use rig::{ListenRig, wait_until};
 
 fn resume(key: &str, rest: Value) -> Value {

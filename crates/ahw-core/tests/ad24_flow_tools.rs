@@ -22,12 +22,9 @@ use ahw_core::store::EngineLock;
 use ahw_core::types::PortTypes;
 use serde_json::{Value, json};
 
-#[path = "support/agent_rig.rs"]
-mod agent_rig;
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/tool_rig.rs"]
-mod tool_rig;
+use crate::agent_rig;
+use crate::fake_model;
+use crate::tool_rig;
 use fake_model::FakeModel;
 use tool_rig::{FakeHost, ToolRig, rig};
 

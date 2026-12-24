@@ -2,10 +2,8 @@
 //! reaches a file in the data folder, even when the model echoes it in a 401; the error
 //! shows `***`; a `Secret` prints as `***` with `Debug`.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/key_rig.rs"]
-mod key_rig;
+use crate::fake_model;
+use crate::key_rig;
 
 use std::fs;
 

@@ -1,0 +1,4 @@
+# The ahw-core tests are one program and many of them time a process they start: with a test per core
+# on a 12-core machine those run late and fail. A value already in the environment wins.
+[env]
+RUST_TEST_THREADS = "8"

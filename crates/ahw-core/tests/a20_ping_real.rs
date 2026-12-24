@@ -2,8 +2,7 @@
 //! `ahw` build it (`ai::provide_ping`), with no ping injected by hand, and the model is
 //! the local fake server, so no test reaches a real provider.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
+use crate::fake_model;
 
 use ahw_core::ai::models::{ConnectResult, ModelDef, ModelKind, test_connection};
 use ahw_core::context::Context;

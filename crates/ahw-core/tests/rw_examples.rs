@@ -6,9 +6,7 @@ use std::path::{Path, PathBuf};
 
 use ahw_core::model::Workflow;
 
-#[path = "support/rw_rig.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::rw_rig as rig;
 use rig::*;
 
 const EXAMPLE: &str = "8-goi-workflow";

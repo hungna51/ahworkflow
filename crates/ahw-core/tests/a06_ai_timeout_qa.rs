@@ -2,10 +2,8 @@
 //! the whole block, not one call. A slow model ends the block with an error well before the
 //! model would have answered, and no `ai_final` is written.
 
-#[path = "support/ai_rig.rs"]
-mod ai_rig;
-#[path = "support/fake_model.rs"]
-mod fake_model;
+use crate::ai_rig;
+use crate::fake_model;
 
 use std::time::{Duration, Instant};
 

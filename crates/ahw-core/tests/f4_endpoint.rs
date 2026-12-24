@@ -1,7 +1,6 @@
 //! G4 F4 (#352): endpoint hint explains base URL and full-path input avoids double suffix.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
+use crate::fake_model;
 
 use std::time::Duration;
 

@@ -1,10 +1,8 @@
 //! E-09 (docs/specs/G5-khung-plugin-tro-ly/g5a-tests.md): an `ai` block whose model's key
 //! is only in the key store (no variable set) sends it in the right header and finishes.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/key_rig.rs"]
-mod key_rig;
+use crate::fake_model;
+use crate::key_rig;
 
 use ahw_core::ai::models::ModelKind;
 use fake_model::FakeModel;

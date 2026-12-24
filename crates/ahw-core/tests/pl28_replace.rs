@@ -24,9 +24,7 @@ use ahw_core::secrets::{self, MemStore, SecretStore};
 use serde_json::{Value, json};
 use zip::write::SimpleFileOptions;
 
-#[path = "support/plugin_rig.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::plugin_rig as rig;
 use rig::{block, make, tool, tree};
 
 const TEST_PLUGIN: &str = env!("CARGO_BIN_EXE_ahw-test-plugin");

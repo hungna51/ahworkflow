@@ -12,8 +12,7 @@ use ahw_core::model::Position;
 use ahw_core::types::PortTypes;
 use serde_json::{Value, json};
 
-#[path = "support/tool_rig.rs"]
-mod tool_rig;
+use crate::tool_rig;
 use tool_rig::{FakeHost, ToolRig, rig};
 
 /// The app's side: one `Editor` per open workflow, shared with whoever asks.

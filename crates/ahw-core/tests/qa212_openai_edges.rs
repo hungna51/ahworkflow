@@ -1,8 +1,7 @@
 //! QA gap for #212 (T3): a 429 without `Retry-After` does not wait; it is an
 //! error at once, left to the block's retry (G1).
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
+use crate::fake_model;
 
 use std::time::{Duration, Instant};
 

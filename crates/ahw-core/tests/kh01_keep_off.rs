@@ -2,10 +2,7 @@
 //! keep (no `keep` cell, or no key) sends the model exactly what it sent before G12, and the
 //! new config cells have the defaults of KH-02.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::fs;
 

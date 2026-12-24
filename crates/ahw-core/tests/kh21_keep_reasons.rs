@@ -2,10 +2,7 @@
 //! module with a kept conversation logs one `ai_keep` event saying why it goes on or starts
 //! fresh, and the text shown is the locked one.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::fs;
 

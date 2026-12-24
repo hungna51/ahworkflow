@@ -1,10 +1,7 @@
 //! KH-03, KH-04 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B1): the key of a conversation
 //! (items 2, 3) and the hours to keep it (item 4).
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::fs;
 

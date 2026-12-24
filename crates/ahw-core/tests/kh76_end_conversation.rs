@@ -1,10 +1,7 @@
 //! KH-76, KH-77, KH-78 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B5; items 52 to 54, K17):
 //! the block that ends a kept conversation.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use ahw_core::context::Context;
 use ahw_core::registry::{self, RunInput};

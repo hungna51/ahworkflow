@@ -1,9 +1,6 @@
 //! KH-86 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B5; item 44): the ping of a CLI session.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use ahw_core::ai::models::ModelKind;
 use keep_rig::Kr;

@@ -1,10 +1,8 @@
 //! A-14 (docs/specs/G4-phong-ai-model/tests.md): when the input tokens a call reported are
 //! over 95% of the model's `context_tokens`, the next call is not made: "vượt cửa sổ ngữ cảnh".
 
-#[path = "support/ai_rig.rs"]
-mod ai_rig;
-#[path = "support/fake_model.rs"]
-mod fake_model;
+use crate::ai_rig;
+use crate::fake_model;
 
 use ai_rig::{model, rig};
 use fake_model::FakeModel;

@@ -1,10 +1,7 @@
 //! KH-05 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B1): a kept conversation belongs to one
 //! (workflow, module, key) and lives inside the workflow folder.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::collections::BTreeSet;
 use std::path::Path;

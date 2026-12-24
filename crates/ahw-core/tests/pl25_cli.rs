@@ -7,9 +7,7 @@ use std::process::{Command, Output};
 use ahw_core::context::Context;
 use ahw_core::plugins::{PluginManager, Status};
 
-#[path = "support/plugin_rig.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::plugin_rig as rig;
 
 fn ahw(data: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ahw"))
