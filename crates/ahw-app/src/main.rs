@@ -43,6 +43,8 @@ mod plugin_form;
 mod plugin_kho;
 mod plugin_kho_bang;
 mod plugin_kho_bc;
+mod plugin_kho_cap;
+mod plugin_kho_cay;
 mod plugin_kho_cho;
 mod plugin_kho_don;
 mod plugin_kho_ho_so;

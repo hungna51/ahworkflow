@@ -21,12 +21,16 @@ use crate::plugin_kho_bang::{BendNumbers, Group as Data, KhoData, use_kept_talk}
 use crate::plugin_kho_bc::{
     AskBox, Desk, PEOPLE, ProofBox, ProofForm, WhoBox, trace, trace_lines, use_ask, use_proof,
 };
+use crate::plugin_kho_cap::{
+    Four, IdButton, LevelButton, See, place_of, place_of_table, relation_id,
+};
+use crate::plugin_kho_cay::{TYPES, Tree};
 use crate::plugin_kho_cho::Waiting;
 use crate::plugin_kho_don::KhoOrders;
 use crate::plugin_kho_ho_so::{Go, Records};
 use crate::plugin_kho_muc::{
-    Facts, Nav, Part, Place, Sec, Sheet as Extra, Spot, TABS, dot, items, level_words, scope,
-    sheet_title, thousands,
+    Facts, Focus, Nav, Part, Place, Sec, Sheet as Extra, Spot, TABS, items, scope, sheet_title,
+    thousands,
 };
 use crate::plugin_tab::{Run, Target};
 use crate::strings::t;
@@ -759,9 +763,9 @@ pub fn KhoScreen(
     });
     // Each tab keeps the section that was open in it.
     let mut places: Signal<Vec<Place>> =
-        use_signal(|| (TABS.iter().map(|p| Place::new(p.secs()[0], Spot::Main))).collect());
+        use_signal(|| TABS.iter().map(|p| Place::first(*p)).collect());
     let mut part = use_signal(|| 0usize);
-    let place = places.read()[part()].clone();
+    let mut place = places.read()[part()].clone();
     let sec = place.sec;
     // The entry whose record is shown, and whether it covers the list on a narrow screen.
     let mut pick: Signal<Option<String>> = use_signal(|| None);
@@ -772,6 +776,10 @@ pub fn KhoScreen(
     let mut stamp = use_signal(|| 0u32);
     let mut facts = use_signal(Facts::default);
     let four_levels = facts.read().four_levels();
+    // An older store has no levels to show: its first table stands there.
+    if !four_levels && matches!(place.spot, Spot::Four(_) | Spot::Map) {
+        place.spot = Spot::Main;
+    }
     let mut asks = facts.read().queries(sec);
     if four_levels {
         asks.push(query("nguoi", PROOF, json!({ "hanh_dong": "nguoi" })));
@@ -957,7 +965,12 @@ pub fn KhoScreen(
                 material,
                 ..Look::default()
             }),
+            (Spot::Sheet(Extra::Links), Some(id)) => open.set(Some(Open::Entry(id))),
             (Spot::Sheet(_), id) => start.set(id.unwrap_or_default()),
+            (_, id) if to.as_table && to.sec.table().is_some() => {
+                start.set(id.unwrap_or_default());
+            }
+            (_, Some(id)) if to.as_table => open.set(Some(Open::Entry(id))),
             (_, id) => {
                 if id.is_some() {
                     focus("#kho-ve-ds");
@@ -969,6 +982,36 @@ pub fn KhoScreen(
         places.write()[at] = to;
     });
     let go = use_callback(move |to: Place| jump.call((to, None)));
+    // Where the page of the levels was opened from, to go back to the very same row.
+    let mut from: Signal<Option<Go>> = use_signal(|| None);
+    let all = kho.clone();
+    let see = use_callback(move |focus_on: Focus| {
+        let here = places.peek()[*part.peek()].clone();
+        if !matches!(here.spot, Spot::Four(_)) && focus_on != Focus::All {
+            let row = match &focus_on {
+                Focus::Entry(ma) => {
+                    let by_id = matches!(here.spot, Spot::Sheet(Extra::Data(_) | Extra::Missing))
+                        || (here.as_table && here.sec.table().is_some());
+                    if by_id {
+                        Some(ma.clone())
+                    } else {
+                        (all.as_ref())
+                            .and_then(|k| place_of(ma, k, &facts.peek()))
+                            .and_then(|to| to.1)
+                    }
+                }
+                _ => None,
+            };
+            from.set(Some((here, row)));
+        }
+        if focus_on == Focus::All {
+            from.set(None);
+        }
+        let lit = matches!(focus_on, Focus::Table(_));
+        jump.call((Place::new(Sec::Levels, Spot::Four(focus_on)), None));
+        focus(if lit { ".kt-sang" } else { "#kho-cap-ten" });
+    });
+    use_context_provider(|| See(see));
     // Another tab opens where it was left.
     let turn = use_callback(move |to: usize| {
         let was = places.peek()[to].clone();
@@ -1063,6 +1106,17 @@ pub fn KhoScreen(
         .filter_map(|n| Some(n["ten"].as_str()?.to_owned()))
         .collect();
     let todo = kho.as_ref().map_or(0, |k| k.tu_la.len() as u64) + facts.read().missing.unwrap_or(0);
+    // To where the page of the levels was opened from; without one, to where its entry is changed.
+    let back = match &place.spot {
+        Spot::Four(Focus::All) => None,
+        Spot::Four(what) => from().or_else(|| match what {
+            Focus::Entry(ma) => place_of(ma, kho.as_ref()?, &facts.read()),
+            Focus::Table(b) => Some((place_of_table(b, &facts.read())?, None)),
+            Focus::All => None,
+        }),
+        _ => None,
+    };
+    let on_back = use_callback(move |to: Go| jump.call(to));
     let limits = scope(&place, &facts.read()).map(|[a, b]| {
         rsx! {
             details { class: NOTE, "data-role": "kho-gom",
@@ -1086,20 +1140,27 @@ pub fn KhoScreen(
         Some(b) => format!("{title_here}: {b}"),
         None => title_here,
     };
-    let level_here = match &sheet {
-        Some(s) => facts.read().sheet_level(s),
-        None => facts.read().level(sec.stored_as()),
-    };
+    let level_here = place.table(&facts.read()).and_then(|b| {
+        let level = facts.read().level(&b)?;
+        Some(rsx! { LevelButton { table: b, level } })
+    });
     let to_records = (sheet.is_none() && sec.has_records()).then_some(as_table);
+    // An ID of the table opens its row, other words start the search.
+    let row_id = data_table(&sheet, sec, &facts.read())
+        .filter(|b| facts.read().table_of(&start.read()) == Some(&b.ten))
+        .map(|_| start());
+    // The types stand as a tree, unless their rows are asked for.
+    let types = sheet == Some(Extra::Data(TYPES.into()));
     let head = rsx! {
         div { class: "flex shrink-0 flex-wrap items-center gap-2",
             h2 { class: "text-base font-semibold", {title_here} }
+            if types && place.as_table {
+                button { class: SMALL, r#type: "button", "data-role": "kho-dang-cay", onclick: move |_| as_table.call(false), {t("kho.as_tree")} }
+            }
             if let Some(back) = to_records {
                 button { class: SMALL, r#type: "button", "data-role": "kho-dang-ho-so", onclick: move |_| back.call(false), {t("kho.as_records")} }
             }
-            if let Some(n) = level_here {
-                span { class: "kt-ma ml-auto", {dot(Some(n))} {level_words(n)} }
-            }
+            {level_here.clone()}
         }
         {limits.clone()}
     };
@@ -1203,7 +1264,19 @@ pub fn KhoScreen(
                     if !matches!(sec.part(), Part::Levels | Part::Skills) {
                         Nav { place: place.clone(), kho: kho.clone(), facts: facts(), on_go: go }
                     }
-                    if sec == Sec::Skills {
+                    if let Spot::Four(what) = place.spot.clone() {
+                        Four {
+                            key: "{what:?}",
+                            focus: what,
+                            kho: kho.clone(),
+                            facts: facts(),
+                            rev,
+                            disabled: busy,
+                            run,
+                            on_back: back.map(|to| Callback::new(move |()| on_back.call(to.clone()))),
+                            on_go: jump,
+                        }
+                    } else if sec == Sec::Skills {
                         p { class: "w-full px-5 py-12 text-center text-[var(--text-muted)]", {t("kho.skills_later")} }
                     } else if records {
                         Records {
@@ -1229,12 +1302,26 @@ pub fn KhoScreen(
                             on_table: move |()| as_table.call(true),
                             on_made: base.again,
                             on_word: word_done,
+                            div { class: "flex flex-wrap items-center gap-2", {level_here} }
                             {limits}
                         }
                     } else if sheet == Some(Extra::Missing) {
                         Waiting { key: "{start}", kho: kho.clone(), facts: facts(), rev, disabled: busy, run, start: start(), on_go: jump, on_made: base.again, {head} }
                     } else if sec == Sec::Orders && sheet.is_none() {
                         KhoOrders { kho: kho.clone(), rev, disabled: busy, display, run, on_made: base.again, {head} }
+                    } else if types && !place.as_table {
+                        Tree {
+                            key: "{start}",
+                            kho: kho.clone(),
+                            facts: facts(),
+                            rev,
+                            disabled: busy,
+                            run,
+                            start: start(),
+                            on_go: jump,
+                            on_table: move |()| as_table.call(true),
+                            {head}
+                        }
                     } else if let Some(b) = data_table(&sheet, sec, &facts.read()) {
                         KhoData {
                             // Another table is another screen: its search and panel start empty.
@@ -1242,7 +1329,8 @@ pub fn KhoScreen(
                             group: Data::of(&b),
                             one: b.ten.clone(),
                             only: branch.clone().filter(|v| blanks || !v.is_empty()).map(|v| json!({ sec.branch_column(): Some(v).filter(|v| !v.is_empty()) })),
-                            start: start(),
+                            start: if row_id.is_some() { String::new() } else { start() },
+                            row: row_id,
                             kho: kho.clone(),
                             rev,
                             disabled: busy,
@@ -1817,7 +1905,7 @@ pub(crate) fn Panel(
             if let Some(why) = refused {
                 p { class: "px-3.5 pb-2 text-[var(--err)]", role: "alert", "data-role": "kho-loi", {why} }
             }
-            footer { class: "flex justify-end gap-2 border-t border-[var(--border-c)] px-3.5 py-3", {foot} }
+            footer { class: "flex empty:hidden justify-end gap-2 border-t border-[var(--border-c)] px-3.5 py-3", {foot} }
         }
     }
 }
@@ -2621,6 +2709,7 @@ fn MaterialPanel(
             refused: proof.left(refused.clone()),
             close,
             foot: rsx! { Foot { words, disabled, close, save } },
+            IdButton { ma: this.ma_id.clone().unwrap_or_default() }
             MaterialFields { draft, wrong, fixed: !new, sheet: this.from_sheet() && !off, save }
             if let Some((rev, run)) = live.filter(|_| !new) {
                 BendNumbers { material: this.ten.clone(), thick: this.do_day.clone().unwrap_or_default(), kho: whole.clone(), rev, disabled, run }
@@ -2877,6 +2966,7 @@ fn GroupPanel(
             close,
             foot: rsx! { Foot { words: t("kho.branch_add"), disabled, close, save } },
             p { class: NOTE, {orders} }
+            IdButton { ma: this.ma_id.clone().unwrap_or_default() }
             Rules { title: t("kho.firm_rules"), none: t("kho.firm_no_rules"), rules: this.quy_chuan.clone(), id: row.clone(), disabled, display, act, show }
             for (title, list, own) in [(t("kho.branch"), members, true), (t("kho.through"), through, false)] {
                 if own || !list.is_empty() {
@@ -3060,6 +3150,7 @@ fn CompanyPanel(
             refused: proof.left(refused.clone()),
             close,
             foot: rsx! { Foot { words: t("kho.merge"), disabled, close, save } },
+            IdButton { ma: this.ma_id.clone().unwrap_or_default() }
             p { class: NOTE,
                 match (&this.cap_1, &group) {
                     (Some(_), Some(g)) => format!("{} {} ({}), {} {}", t("kho.through"), g.ten, this.qua.join(", "), this.so_don, t("kho.orders")),
@@ -3561,6 +3652,7 @@ fn RelationPanel(
                 button { class: BTN, r#type: "button", disabled: disabled || this.trang_thai == "da_bac", onclick: move |_| decide.call("bac"), {t("kho.reject")} }
                 button { class: MAIN, r#type: "button", "data-role": "kho-luu", disabled: disabled || this.trang_thai == "da_xac_nhan", onclick: move |_| decide.call("xac-nhan"), {t("kho.confirm")} }
             },
+            IdButton { ma: relation_id(&this) }
             p {
                 span { class: format!("font-semibold {tone}"), {words} }
                 if let Some(who) = this.may.as_ref().filter(|m| !m.is_empty()) {

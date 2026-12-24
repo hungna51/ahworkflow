@@ -38,6 +38,30 @@
 .kt-hs > section td { padding: 6px 14px 6px 0; border-top: 1px solid var(--border-c); font-variant-numeric: tabular-nums; }
 .kt-phai :is(th, td):not(:first-child) { text-align: right; }
 .kt-ma { display: inline-flex; align-items: center; height: 28px; padding: 0 8px; border: 1px solid var(--border-c); border-radius: 8px; background: var(--surface); font-size: 12px; color: var(--accent-c); white-space: nowrap; }
+button.kt-ma:hover { background: var(--hover-bg); }
+/* The page of the four levels. */
+.kt-bon { flex: 1; min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 2px 4px 16px; }
+.kt-cap { border: 1px solid var(--border-c); border-radius: 8px; background: var(--surface); }
+.kt-bac { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 8px 24px; padding: 14px 16px; }
+.kt-bac + .kt-bac { border-top: 1px solid var(--border-c); }
+.kt-bac h3 { font-size: 15px; font-weight: 600; }
+.kt-bac.kt-co h3 { color: var(--accent-c); }
+.kt-sang { background: var(--accent-c); border-color: var(--accent-c); color: var(--accent-fg); }
+.kt-hang { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.kt-hang > div, .kt-bac .kt-lien { overflow-wrap: anywhere; }
+.kt-bac button { white-space: normal; max-width: 100%; text-align: left; }
+.kt-ke { list-style: disc; padding-left: 18px; }
+/* Worked out by the store, written by nobody. */
+.kt-suy { border-left: 1.6px dashed var(--kt-c2); padding-left: 10px; }
+#kho-ben .kt-bac { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+/* The tree of types. */
+.kt-goc { padding: 8px 12px; }
+.kt-goc ul { margin-left: 11px; padding-left: 14px; border-left: 1px solid var(--border-c); }
+.kt-la { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 30px; border-radius: 6px; }
+.kt-la:hover, .kt-la:has([aria-current="true"]) { background: var(--hover-bg); }
+.kt-nep { flex: none; width: 24px; min-height: 24px; display: inline-flex; align-items: center; justify-content: center; color: var(--text-muted); }
+.kt-ten { padding: 4px 6px; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+.kt-ten:hover { text-decoration: underline; }
 .kt-dl { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 6px 16px; }
 .kt-dl dt { color: var(--text-muted); }
 .kt-dl dd { overflow-wrap: anywhere; }
@@ -62,6 +86,7 @@ td .kt-vet dd::after { content: "\A"; white-space: pre; }
   .kt-cho > #kho-ben > header button { display: none; }
 }
 @container (max-width: 859px) {
+  .kt-bac { grid-template-columns: minmax(0, 1fr); }
   .kt-b3 { flex-direction: column; gap: 10px; }
   .kt-b3 > section { min-height: 0; }
   .kt-nav { width: auto; flex-direction: row; overflow-x: auto; padding-bottom: 4px; }

@@ -19,9 +19,10 @@ use crate::plugin_kho_bang::{
     use_settled_text, waiting_why, when,
 };
 use crate::plugin_kho_bc::{Evidence, use_open};
+use crate::plugin_kho_cap::IdButton;
 use crate::plugin_kho_don::OrderView;
 use crate::plugin_kho_muc::{
-    Facts, Item, Place, Sec, Sheet, Spot, dot, items, level_words, thousands, whole_table,
+    Facts, Item, Place, Sec, Sheet, Spot, dot, items, thousands, whole_table,
 };
 use crate::plugin_tab::Run;
 use crate::strings::t;
@@ -562,7 +563,7 @@ fn thicknesses(rows: &[Row]) -> Vec<String> {
 /// The rules that decide about an entry: those of the materials, or those about dies and bends.
 // shortcut: picks them by the start of their code and by words, until the store links a rule to what
 // it applies to by ID (`luat.ap_cho`, K6).
-fn rules_for(sec: Sec, rules: &[Row]) -> Vec<&Row> {
+pub(crate) fn rules_for(sec: Sec, rules: &[Row]) -> Vec<&Row> {
     let of = |r: &Row, k: &str| r.get(k).map(text).unwrap_or_default();
     (rules.iter())
         .filter(|r| match sec {
@@ -621,16 +622,11 @@ fn Record(
     let data = talk.data.read();
     let name = this.name(Some(&kho));
     let ids = this.ids();
-    let id = ids.first().cloned();
     let open = use_open(on_go, said);
     let missing = use_callback(move |ma: String| {
         let to = Place::new(Sec::Waiting, Spot::Sheet(Sheet::Missing));
         on_go.call((to, Some(ma)));
     });
-    // The first letter of an ID is its level.
-    let level = (id.as_deref())
-        .and_then(|s| "TQDL".find(s.chars().next()?))
-        .and_then(|i| u8::try_from(i + 1).ok());
     if let Entry::Order(id) = &this {
         let detail = answer::<Detail>(&data, &format!("don:{}", text(id)));
         let Some(detail) = detail else {
@@ -655,7 +651,6 @@ fn Record(
                 {part(t("kho.made_after"), Some(3), grid(head(&["kho.c_origin", "kho.c_type"]), links))}
             }
             if let Some(ma) = detail.don.ma_id.clone().filter(|_| facts.four_levels()) {
-                span { class: "kt-ma self-start", "data-role": "kho-ma", {dot(Some(3))} "{level_words(3)}: {ma}" }
                 {proof(&data, &[ma], talk, facts.strict, open, missing)}
             }
         };
@@ -693,8 +688,8 @@ fn Record(
     rsx! {
         header {
             h2 { id: "kho-ho-so-ten", tabindex: "-1", {title} }
-            if let (Some(id), Some(n)) = (&id, level) {
-                span { class: "kt-ma", "data-role": "kho-ma", {dot(Some(n))} "{level_words(n)}: {id}" }
+            if let Some(ma) = ids.first() {
+                IdButton { ma: ma.clone() }
             }
             button { class: SMALL, r#type: "button", "data-role": "kho-lich-su", onclick: move |_| {
                 side.set(Some(Side::Log(row_id.clone())));
@@ -733,7 +728,7 @@ fn Record(
             },
             Entry::Group(id) => match kho.nhom_ct.iter().find(|g| g.id == *id) {
                 Some(g) => rsx! {
-                    {rule_rows(g.quy_chuan.iter().map(|q| (None, q)).collect())}
+                    {rule_rows(&kho, g.quy_chuan.iter().map(|q| (None, q)).collect())}
                     {part(t("kho.branch"), None, grid(head(&["kho.c_company", "kho.c_order_count"]), kho.members(g).chain(kho.through(g)).map(|c| vec![link(full_name(c), (Place::new(Sec::Firms, Spot::Main), Some(c.id())), on_go), plain(c.so_don.to_string())]).collect()))}
                 },
                 None => rsx! {},
@@ -1037,11 +1032,12 @@ fn standards(kho: &Kho, c: &Company) -> Element {
     let above = up
         .into_iter()
         .flat_map(|u| u.quy_chuan.iter().map(|q| (Some(full_name(u)), q)));
-    rule_rows(own.chain(firm).chain(above).collect())
+    rule_rows(kho, own.chain(firm).chain(above).collect())
 }
 
 /// Standards, and whose they are when they are not the entry's own.
-fn rule_rows(all: Vec<(Option<String>, &ahw_core::plugin_kho::Rule)>) -> Element {
+fn rule_rows(kho: &Kho, all: Vec<(Option<String>, &ahw_core::plugin_kho::Rule)>) -> Element {
+    let ids = kho.by_id();
     let shared = all.iter().any(|r| r.0.is_some());
     let mut heads = head(&["kho.c_about", "kho.c_content", "kho.c_basis"]);
     if shared {
@@ -1051,7 +1047,12 @@ fn rule_rows(all: Vec<(Option<String>, &ahw_core::plugin_kho::Rule)>) -> Element
         .map(|(whose, q)| {
             let mut cells = vec![
                 plain(label_of(&GROUPS, &q.nhom)),
-                plain(q.noi_dung.clone()),
+                rsx! {
+                    {q.noi_dung.clone()}
+                    if ids {
+                        div { class: "mt-1", IdButton { ma: format!("L-QC-{:04}", q.id), short: true } }
+                    }
+                },
                 plain(q.can_cu.clone()),
             ];
             if shared {

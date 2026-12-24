@@ -172,6 +172,20 @@ pub(crate) enum Spot {
     Branch(String),
     Twig(String, String),
     Sheet(Sheet),
+    /// The page of the four levels.
+    Four(Focus),
+    /// The diagrams of what is joined to what.
+    Map,
+}
+
+/// What the page of the four levels is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Focus {
+    All,
+    /// All of them, this table lit up.
+    Table(String),
+    /// The entry with this ID, through the levels.
+    Entry(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,18 +209,63 @@ impl Place {
     pub fn sheet(&self, facts: &Facts) -> Option<Sheet> {
         match &self.spot {
             Spot::Sheet(s) => Some(s.clone()),
+            Spot::Four(_) | Spot::Map => None,
             _ if self.sec.has_records() => None,
             _ => sheets(self.sec, facts).into_iter().next(),
         }
     }
+
+    /// What a tab opens with.
+    pub fn first(part: Part) -> Place {
+        let spot = match part {
+            Part::Levels => Spot::Four(Focus::All),
+            _ => Spot::Main,
+        };
+        Place::new(part.secs()[0], spot)
+    }
+
+    /// The table of the store this place shows.
+    pub fn table(&self, facts: &Facts) -> Option<String> {
+        match (self.sheet(facts), &self.spot) {
+            (_, Spot::Four(_) | Spot::Map) => None,
+            (Some(s), _) => s.stored_as().map(str::to_owned),
+            (None, _) => Some(self.sec.stored_as().to_owned()).filter(|s| !s.is_empty()),
+        }
+    }
+}
+
+impl Sheet {
+    /// Its table in the store.
+    pub fn stored_as(&self) -> Option<&str> {
+        Some(match self {
+            Sheet::Data(b) => b,
+            Sheet::Standards => "quy_chuan",
+            Sheet::Plates => "tam",
+            Sheet::Links => "quan_he",
+            Sheet::History => "lich_su_tu_vung",
+            Sheet::Missing => return None,
+        })
+    }
+}
+
+/// A table of the store and where it stands in the four levels.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Stored {
+    pub table: String,
+    /// 1 to 4.
+    pub level: u8,
+    /// What its IDs start with: `T-VL`.
+    pub code: String,
+    pub rows: Option<u64>,
+    /// Rows that wait for evidence.
+    pub missing: u64,
 }
 
 /// What the store said about its tables, read from the answers of the tree's own queries.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Facts {
     pub tables: Vec<Table>,
-    /// Table and level, 1 to 4.
-    levels: Vec<(String, u8)>,
+    pub levels: Vec<Stored>,
     rows: BTreeMap<String, Vec<Row>>,
     /// Rows that wait for evidence; `None` when the store does not count them.
     pub missing: Option<u64>,
@@ -249,13 +308,28 @@ impl Facts {
             (rows.entry(table.to_owned()).or_default())
                 .extend(all.filter_map(|r| r.as_object().cloned()));
         }
+        let missing: BTreeMap<&str, u64> = (data.get("dem").and_then(|v| v["bang"].as_array()))
+            .into_iter()
+            .flatten()
+            .filter_map(|b| Some((b["ten"].as_str()?, b["thieu"].as_u64()?)))
+            .collect();
         let levels = (data.get("bon-cap").and_then(|v| v["cap"].as_array()))
             .into_iter()
             .flatten()
             .flat_map(|c| {
                 let level = c["cap"].as_u64().and_then(|n| u8::try_from(n).ok());
                 let tables = c["bang"].as_array().into_iter().flatten();
-                tables.filter_map(move |b| Some((b["ten"].as_str()?.to_owned(), level?)))
+                tables.map(move |b| (level, b))
+            })
+            .filter_map(|(level, b)| {
+                let table = b["ten"].as_str()?;
+                Some(Stored {
+                    table: table.to_owned(),
+                    level: level?,
+                    code: text(&b["ma"]),
+                    rows: b["so_dong"].as_u64(),
+                    missing: missing.get(table).copied().unwrap_or(0),
+                })
             })
             .collect();
         Facts {
@@ -307,27 +381,38 @@ impl Facts {
     }
 
     pub fn level(&self, table: &str) -> Option<u8> {
-        self.levels.iter().find(|l| l.0 == table).map(|l| l.1)
+        (self.levels.iter())
+            .find(|l| l.table == table)
+            .map(|l| l.level)
+    }
+
+    /// The table a row with this ID stands in. `L-QC-0001` starts like a rule too: the longest wins.
+    pub fn table_of(&self, ma: &str) -> Option<&str> {
+        (self.levels.iter())
+            .filter(|l| !l.code.is_empty())
+            .filter(|l| {
+                ma.strip_prefix(&*l.code)
+                    .is_some_and(|s| s.starts_with('-'))
+            })
+            .max_by_key(|l| l.code.len())
+            .map(|l| l.table.as_str())
     }
 
     /// The level of a sheet, for its dot.
     pub fn sheet_level(&self, sheet: &Sheet) -> Option<u8> {
-        self.level(match sheet {
-            Sheet::Data(b) => b,
-            Sheet::Standards => "quy_chuan",
-            Sheet::Plates => "tam",
-            Sheet::Links => "quan_he",
-            Sheet::History => "lich_su_tu_vung",
-            Sheet::Missing => return None,
-        })
+        self.level(sheet.stored_as()?)
     }
 
     /// Where the ID of a branch stands in the table of side names.
     fn name_tip(&self, kind: &str, name: &str) -> Option<String> {
+        Some(format!("{}: {}", level_words(1), self.name_id(kind, name)?))
+    }
+
+    pub fn name_id(&self, kind: &str, name: &str) -> Option<String> {
         let row = self.rows("ten_phu").iter().find(|r| {
             r.get("loai").is_some_and(|v| v == kind) && r.get("ten").is_some_and(|v| v == name)
         })?;
-        Some(format!("{}: {}", level_words(1), text(row.get("ma_id")?)))
+        Some(text(row.get("ma_id")?))
     }
 }
 
@@ -342,6 +427,12 @@ pub(crate) fn level_words(level: u8) -> String {
     format!("{} {level}, {}", t("kho.c_level"), t(name))
 }
 
+/// The level of an ID: its first letter.
+pub(crate) fn level_of(ma: &str) -> Option<u8> {
+    let i = "TQDL".find(ma.chars().next()?)?;
+    u8::try_from(i + 1).ok()
+}
+
 /// The coloured point of a level.
 pub(crate) fn dot(level: Option<u8>) -> Element {
     let Some(n) = level else { return rsx! {} };
@@ -349,7 +440,7 @@ pub(crate) fn dot(level: Option<u8>) -> Element {
 }
 
 /// The section a data table stands in; `None` when its rows are the records of one.
-fn home(table: &Table) -> Option<Sec> {
+pub(crate) fn home(table: &Table) -> Option<Sec> {
     Some(match (table.ten.as_str(), table.muc.as_str()) {
         ("khuon" | "cong_doan" | "thuat_ngu", _) => return None,
         ("ten_phu", _) => Sec::Terms,
@@ -453,7 +544,7 @@ impl Item {
         match spot {
             Spot::Branch(b) => *b == self.branch,
             Spot::Twig(b, g) => *b == self.branch && Some(g) == self.twig.as_ref(),
-            Spot::Main | Spot::Sheet(_) => true,
+            Spot::Main | Spot::Sheet(_) | Spot::Four(_) | Spot::Map => true,
         }
     }
 }
@@ -635,8 +726,26 @@ pub(crate) fn Nav(place: Place, kho: Option<Kho>, facts: Facts, on_go: Callback<
     let kho = kho.unwrap_or_default();
     let now = place.sheet(&facts);
     if part == Part::Levels {
+        let pages = [("kho.four", Spot::Four(Focus::All)), ("kho.map", Spot::Map)];
+        let here = |spot: &Spot| match spot {
+            Spot::Four(_) => matches!(place.spot, Spot::Four(_)),
+            spot => place.spot == *spot,
+        };
         return rsx! {
             div { class: "flex shrink-0 flex-wrap gap-1.5", role: "group", "aria-label": t("kho.tables"),
+                for (words, spot) in pages.into_iter().filter(|_| facts.four_levels()) {
+                    button {
+                        key: "{words}",
+                        class: format!("{SMALL} aria-pressed:border-[var(--accent-c)] aria-pressed:text-[var(--accent-c)]"),
+                        r#type: "button",
+                        "aria-pressed": here(&spot).to_string(),
+                        onclick: {
+                            let to = Place::new(Sec::Levels, spot);
+                            move |_| on_go.call(to.clone())
+                        },
+                        {t(words)}
+                    }
+                }
                 for s in sheets(Sec::Levels, &facts) {
                     button {
                         key: "{s:?}",

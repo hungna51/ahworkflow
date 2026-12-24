@@ -17,6 +17,7 @@ use crate::plugin_kho::{
     SMALL, Toast, Wrong, focus, focus_row, say, sentence,
 };
 use crate::plugin_kho_bc::{AskBox, Desk, ProofBox, trace, use_ask, use_proof};
+use crate::plugin_kho_cap::IdButton;
 use crate::plugin_kho_luoi::{BendGrid, Kinds, kinds};
 use crate::plugin_kho_muc::{Facts, whole_table};
 use crate::plugin_tab::{Run, Target};
@@ -316,6 +317,17 @@ pub(crate) fn waiting_why(row: &Row) -> String {
     row.get("can_xac_nhan").map(text).unwrap_or_default()
 }
 
+/// The row with this ID among those the table shows, and where its page starts.
+fn stands_at(all: &[Row], only: Option<&Value>, ma: &str) -> Option<(u64, Row)> {
+    let mine = |r: &&Row| {
+        (only.iter().filter_map(|o| o.as_object()).flatten())
+            .all(|(k, v)| r.get(k).unwrap_or(&Value::Null) == v)
+    };
+    let is = |r: &Row| r.get("ma_id").map(text).as_deref() == Some(ma);
+    let (i, row) = all.iter().filter(mine).enumerate().find(|r| is(r.1))?;
+    Some((i as u64 / PAGE * PAGE, row.clone()))
+}
+
 #[component]
 pub fn KhoData(
     group: Group,
@@ -333,6 +345,9 @@ pub fn KhoData(
     /// What the search starts with.
     #[props(default)]
     start: String,
+    /// The ID of the row to open first, on the page it stands on.
+    #[props(default)]
+    row: Option<String>,
     on_made: Option<Callback<()>>,
     /// Its heading.
     children: Element,
@@ -347,6 +362,7 @@ pub fn KhoData(
     let mut as_grid = use_signal(|| one.as_deref() == Some(GRID) && find.peek().is_empty());
     let mut kind = use_signal(String::new);
     let mut open: Signal<Option<Side>> = use_signal(|| None);
+    let mut seek = use_signal(|| row);
     // The first answer names the tables; the one to show is known from then on.
     let mut known: Signal<Vec<Table>> = use_signal(Vec::new);
     let tables: Vec<Table> = known.read().clone();
@@ -354,14 +370,15 @@ pub fn KhoData(
         .and_then(|n| tables.iter().find(|t| &t.ten == n))
         .or(tables.first())
         .cloned();
+    let now_name = now.as_ref().map(|b| b.ten.clone());
     let mut wanted = vec![query("ds", DATA, json!({ "hanh_dong": "ds" }))];
     if let Some(b) = &now {
         let mut args = view_args(&b.ten, &find.read(), waiting(), from());
-        if let Some(only) = only {
-            args["loc"] = only;
+        if let Some(only) = &only {
+            args["loc"] = only.clone();
         }
-        if as_grid() {
-            wanted.extend(whole_table(GRID, b.so_dong));
+        if as_grid() || seek.read().is_some() {
+            wanted.extend(whole_table(&b.ten, b.so_dong));
         } else {
             wanted.push(query("xem", DATA, args));
         }
@@ -417,6 +434,23 @@ pub fn KhoData(
             }
         }),
     );
+    // The row a link leads to: the store searches no IDs, so its place is counted here.
+    let sought = seek
+        .read()
+        .clone()
+        .filter(|_| talk.settled && now.is_some());
+    use_effect(use_reactive!(|(sought, only, now_name)| {
+        let Some(ma) = sought else { return };
+        let all = Facts::read(&talk.data.peek());
+        let table = now_name.unwrap_or_default();
+        if let Some((page, row)) = stands_at(all.rows(&table), only.as_ref(), &ma) {
+            from.set(page);
+            kind.set(row.get("loai").map(text).unwrap_or_default());
+            open.set(Some(Side::Row(Some(row))));
+            focus("#kho-ben-ten");
+        }
+        seek.set(None);
+    }));
     let show = use_callback(move |what: Side| {
         // The answer of another row is not this one's.
         talk.data.write().remove("lich-su");
@@ -578,6 +612,7 @@ pub fn KhoData(
                             let id = row.get("id").cloned();
                             move |_| show.call(Side::Log(id.clone()))
                         }, {t("kho.history")} } },
+                        IdButton { ma: row.get("ma_id").map(text).unwrap_or_default() }
                         {facts_of(columns_of(&b, &row))}
                     }
                 },
@@ -875,6 +910,7 @@ pub(crate) fn RowPanel(
                 }
                 button { class: MAIN, r#type: "button", "data-role": "kho-luu", disabled: disabled || ask.is_open(), onclick: move |_| save.call(()), {t("kho.save")} }
             },
+            IdButton { ma: old.get("ma_id").map(text).unwrap_or_default() }
             if !why.is_empty() {
                 div { class: format!("flex flex-col gap-2 {CARD}"),
                     p { class: "text-[var(--warn)]", {t("kho.need_check")} ": {why}" }
@@ -1162,6 +1198,28 @@ mod tests {
     fn row() -> Row {
         let v = json!({ "id": 4, "can_xac_nhan": "chưa nối vật liệu", "ten": "Dòng thử", "gia": 12.5, "co": null });
         v.as_object().unwrap().clone()
+    }
+
+    /// KN 32: a row is opened on its own page, counted among the rows its branch shows.
+    #[test]
+    fn kn_32_a_row_is_found_on_its_page_by_its_id() {
+        let all: Vec<Row> = (0..120)
+            .map(|i| {
+                let kind = if i % 2 == 0 { json!("V") } else { Value::Null };
+                let r = json!({ "id": i, "ma_id": format!("D-KN-{i:04}"), "kieu": kind });
+                r.as_object().unwrap().clone()
+            })
+            .collect();
+        let at = |only: Option<Value>, ma: &str| {
+            stands_at(&all, only.as_ref(), ma).map(|(page, r)| (page, text(&r["id"])))
+        };
+        assert_eq!(at(None, "D-KN-0103"), Some((100, "103".into())));
+        assert_eq!(at(None, "D-KN-0049"), Some((0, "49".into())));
+        let round = Some(json!({ "kieu": "V" }));
+        assert_eq!(at(round.clone(), "D-KN-0102"), Some((50, "102".into())));
+        assert_eq!(at(round, "D-KN-0103"), None);
+        let none = Some(json!({ "kieu": null }));
+        assert_eq!(at(none, "D-KN-0103"), Some((50, "103".into())));
     }
 
     #[test]

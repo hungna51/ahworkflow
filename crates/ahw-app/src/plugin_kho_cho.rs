@@ -15,6 +15,7 @@ use crate::plugin_kho_bang::{
     Note, Pager, columns_of, facts_of, row_title, toast, use_kept_talk, use_talk,
 };
 use crate::plugin_kho_bc::{Evidence, ProofBox, use_open, use_proof};
+use crate::plugin_kho_cap::IdButton;
 use crate::plugin_kho_don::{HEAD, TD};
 use crate::plugin_kho_ho_so::Go;
 use crate::plugin_kho_muc::{Facts, Place, Sec, Spot, TABS, thousands};
@@ -134,7 +135,7 @@ fn whole(lines: &[Wait], only_offered: bool) -> Whole {
 }
 
 /// The record of the row with this ID. Its number is the id of the row.
-fn record_of(ma: &str, table: &str, kho: &Kho, facts: &Facts) -> Option<Go> {
+pub(crate) fn record_of(ma: &str, table: &str, kho: &Kho, facts: &Facts) -> Option<Go> {
     let to = |sec: Sec, id: String| Some((Place::new(sec, Spot::Main), Some(id)));
     let number = || Some(ma.rsplit('-').next()?.parse::<i64>().ok()?.to_string());
     match table {
@@ -642,7 +643,10 @@ fn WaitPanel(
                     button { class: BTN, r#type: "button", onclick: move |_| close.call(()), {t("kho.back")} }
                 }
             },
-            p { class: NOTE, "{this.nhan}, {ma}" }
+            div { class: "flex flex-wrap items-center gap-2",
+                p { class: NOTE, "{this.nhan}, {ma}" }
+                IdButton { ma: ma.clone() }
+            }
             div { class: "flex flex-wrap gap-1.5",
                 for w in lines.iter() {
                     span { key: "{w.vi}", class: "whitespace-nowrap rounded-md border border-[var(--warn)] px-2 text-xs text-[var(--warn)]", {w.vi.clone()} }

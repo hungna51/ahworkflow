@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::plugin_kho::{BOX, BTN, CARD, LABEL, MINOR, NOTE, SMALL, focus, focus_row};
 use crate::plugin_kho_bang::{Note, Pager, toast, use_settled_text, use_talk, when};
 use crate::plugin_kho_bc::{Desk, trace};
+use crate::plugin_kho_cap::IdButton;
 use crate::plugin_tab::Run;
 use crate::strings::t;
 
@@ -353,6 +354,7 @@ pub(crate) fn OrderView(
                         p { class: "break-words text-xs text-[var(--warn)]", {t("kho.chat_lost")} " {don.chat_thieu.join(\", \")}" }
                     }
                 }
+                IdButton { ma: don.ma_id.clone().unwrap_or_default() }
                 if locked {
                     span { class: OK_TAG, {t("kho.locked")} }
                 }
@@ -401,6 +403,9 @@ pub(crate) fn OrderView(
                                             span { class: "font-semibold", {p.ten.clone()} }
                                             if !text(&p.so_luong).is_empty() {
                                                 span { class: NOTE, " × {text(&p.so_luong)}" }
+                                            }
+                                            if detail.don.ma_id.is_some() {
+                                                div { class: "mt-1", IdButton { ma: format!("D-TAM-{}-{}", text(&detail.don.id), p.ten), short: true } }
                                             }
                                         }
                                         td { class: TD,
