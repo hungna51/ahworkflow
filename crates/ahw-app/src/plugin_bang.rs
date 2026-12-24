@@ -274,6 +274,9 @@ pub fn view_menu_options(o: &Orders, name: &str) -> Vec<Opt> {
     opts
 }
 
+/// `ICON_BTN` of a button that is on. Whole, not added to it: the grey classes come later in app.css and would win.
+const ICON_BTN_ON: &str = "flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--accent-c)] bg-[var(--hover-bg)] text-[var(--accent-c)]";
+
 #[component]
 fn ToolButton(
     title: String,
@@ -290,11 +293,7 @@ fn ToolButton(
     rsx! {
         button {
             r#type: "button",
-            class: if on {
-                format!("{ICON_BTN} border-[var(--accent-c)] bg-[var(--hover-bg)] text-[var(--accent-c)]")
-            } else {
-                ICON_BTN.to_owned()
-            },
+            class: if on { ICON_BTN_ON } else { ICON_BTN },
             title: title.clone(),
             "aria-label": title,
             "aria-haspopup": popup.then_some("listbox"),
@@ -1669,6 +1668,17 @@ pub(crate) mod tests {
     fn SideRoot(p: S) -> Element {
         let run = use_callback(|_: Run| {});
         rsx! { OrdersScreen { orders: p.o, more: p.more, run, disabled: false, side: p.side } }
+    }
+
+    #[test]
+    fn a_button_that_is_on_has_the_accent_and_no_grey() {
+        let s = html(Query::default().pick_group("HAN"), false);
+        let on = tag_of(&s, "orders-group");
+        assert!(on.contains("data-on=\"true\"") && on.contains("text-[var(--accent-c)]"));
+        assert!(
+            !on.contains("--text-muted") && !on.contains("--border-c"),
+            "{on}"
+        );
     }
 
     /// The ⚡ button says a rule is on as soon as the list is on screen; the panel need not be opened first.
