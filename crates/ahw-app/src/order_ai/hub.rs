@@ -382,6 +382,15 @@ impl OrderAi {
         self.shared.board.set(key, State::Stopped)
     }
 
+    /// The orders whose session runs a turn now: the code and the lines of the chat.
+    pub fn running(&self) -> Vec<(String, Vec<E>)> {
+        let all: Vec<Arc<Session>> = lock(&self.sessions).values().cloned().collect();
+        (all.iter())
+            .filter(|s| self.state_of(s).is_some())
+            .map(|s| (lock(&s.code).clone(), self.events(s)))
+            .collect()
+    }
+
     /// The cards that wait for the PO: order, code and what is asked.
     pub fn waiting(&self) -> Vec<(OrderRef, String, String)> {
         let all: Vec<Arc<Session>> = lock(&self.sessions).values().cloned().collect();

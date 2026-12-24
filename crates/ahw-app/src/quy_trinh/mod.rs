@@ -1,5 +1,6 @@
 //! The Workflow tab (G20): the processes the AI runs by their skills, and description diagrams.
 
+pub mod chay;
 pub mod dieu_kien;
 pub mod hinh;
 mod khung;
@@ -54,6 +55,21 @@ impl Ask for Installed {
         };
         once.ask(prompt, cancel)
     }
+}
+
+/// Moves the three processes drawn with the old blocks to `cu` (spec 35). Nothing is deleted:
+/// their folders hold the history of their runs.
+pub fn put_away_old(workflows: &std::path::Path) -> Result<(), String> {
+    for name in ["234", "lam-don", "ohta-lam-don"] {
+        let (from, to) = (workflows.join(name), workflows.join("cu").join(name));
+        if !from.join("workflow.json").is_file() || to.exists() {
+            continue;
+        }
+        std::fs::create_dir_all(workflows.join("cu"))
+            .and_then(|()| std::fs::rename(&from, &to))
+            .map_err(|e| format!("{}: {e}", from.display()))?;
+    }
+    Ok(())
 }
 
 /// Where the tab stands; kept by the app, so that other screens can lead here.
@@ -229,6 +245,29 @@ pub fn WorkflowPage() -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wf_97_the_old_processes_are_put_away_whole_and_nothing_is_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let make = |at: &str, text: &str| {
+            let at = dir.path().join(at);
+            std::fs::create_dir_all(at.join("jobs")).unwrap();
+            std::fs::write(at.join("workflow.json"), text).unwrap();
+            std::fs::write(at.join("jobs").join("1.jsonl"), text).unwrap();
+        };
+        make("234", "a");
+        make("lam-don", "b");
+        make("cu/lam-don", "older");
+        make("cua-toi", "c");
+        put_away_old(dir.path()).unwrap();
+        put_away_old(dir.path()).unwrap();
+        let has = |at: &str| std::fs::read_to_string(dir.path().join(at)).ok();
+        assert_eq!(has("cu/234/jobs/1.jsonl").as_deref(), Some("a"));
+        assert!(!dir.path().join("234").exists());
+        assert_eq!(has("cu/lam-don/workflow.json").as_deref(), Some("older"));
+        assert_eq!(has("lam-don/workflow.json").as_deref(), Some("b"));
+        assert_eq!(has("cua-toi/workflow.json").as_deref(), Some("c"));
+    }
     use ahw_core::quy_trinh::skill::Skill;
     use ahw_core::quy_trinh::so_do::{Diagram, Step};
 

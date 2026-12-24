@@ -49,6 +49,42 @@ pub fn nav_items(manager: &PluginManager) -> Vec<PluginNav> {
     items
 }
 
+/// The tabs every install has (G20 spec 1): plugin, tab and title.
+const ALWAYS: [(&str, &str, &str); 3] = [
+    ("ohta-kho", "kho-tri-thuc", "nav.knowledge"),
+    ("teams", "kho", "nav.data"),
+    ("teams", "don", "nav.orders"),
+];
+
+/// The title a tab has in every install.
+pub fn title_of(plugin: &str, tab: &str) -> Option<&'static str> {
+    let at = ALWAYS.iter().find(|a| (a.0, a.1) == (plugin, tab))?;
+    Some(t(at.2))
+}
+
+/// `items` after the tabs that are always there, whether or not their plugin is on.
+pub fn with_always(mut items: Vec<PluginNav>) -> Vec<PluginNav> {
+    let mut all: Vec<PluginNav> = (ALWAYS.iter())
+        .map(|(plugin, tab, title)| {
+            let have = (items.iter()).position(|i| i.plugin == *plugin && i.tab == *tab);
+            PluginNav {
+                title: t(title).to_owned(),
+                ..have.map_or_else(
+                    || PluginNav {
+                        plugin: (*plugin).to_owned(),
+                        tab: (*tab).to_owned(),
+                        title: String::new(),
+                        icon: None,
+                    },
+                    |i| items.remove(i),
+                )
+            }
+        })
+        .collect();
+    all.append(&mut items);
+    all
+}
+
 /// The plugin folder and command of one tab, when that plugin is on and declares it.
 pub fn target(manager: &PluginManager, plugin: &str, tab: &str) -> Option<(PathBuf, Vec<String>)> {
     let on = manager
@@ -819,12 +855,27 @@ pub fn PluginTab(plugin: String, tab: String) -> Element {
         .and_then(|m| m.info(&plugin))
         .and_then(|i| i.tabs.into_iter().find(|d| d.name == tab))
         .map_or_else(|| tab.clone(), |d| d.title);
+    let always = title_of(&plugin, &tab);
+    let title = always.map_or(title, str::to_owned);
+    let gone = match always {
+        Some(_) => t("plugintab.off").replace("{plugin}", &plugin),
+        None => t("plugintab.gone").to_owned(),
+    };
     match found {
         Some((dir, command)) => {
             rsx! { Loaded { key: "{plugin}/{tab}", title, plugin, dir, command } }
         }
         None => rsx! {
-            TabArea { title, state: State::Failed(t("plugintab.gone").to_owned()), on_retry: |()| {}, on_action: |_| {} }
+            TabArea {
+                title,
+                state: State::Failed(gone),
+                on_retry: move |()| {
+                    if let Some(Rev(mut rev)) = rev {
+                        *rev.write() += 1;
+                    }
+                },
+                on_action: |_| {},
+            }
         },
     }
 }
@@ -2030,6 +2081,23 @@ mod tests {
         assert_eq!(nav_items(&m).len(), 1);
         assert!(target(&m, "b-plugin", "don").is_none());
         assert_eq!(target(&m, "a-plugin", "a").unwrap().1, cmd(&["p"]));
+    }
+
+    #[test]
+    fn wf_99_the_three_tabs_of_every_install_are_there_without_their_plugins() {
+        let titles = |all: Vec<PluginNav>| all.into_iter().map(|n| n.title).collect::<Vec<_>>();
+        let names = ["Kho tri thức", "Kho dữ liệu", "Đơn"];
+        assert_eq!(titles(with_always(Vec::new())), names);
+        let nav = |plugin: &str, tab: &str| PluginNav {
+            plugin: plugin.into(),
+            tab: tab.into(),
+            title: "Tên của plugin".into(),
+            icon: Some("list".into()),
+        };
+        let all = with_always(vec![nav("khac", "a"), nav("teams", "don")]);
+        assert_eq!(all[2].icon.as_deref(), Some("list"));
+        assert_eq!(titles(all)[..3], names);
+        assert_eq!(with_always(vec![nav("khac", "a")]).len(), 4);
     }
 
     /// A tab placed in the settings page has no left-bar item, but its command still runs;

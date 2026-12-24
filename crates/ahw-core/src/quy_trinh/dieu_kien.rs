@@ -7,8 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{DateTime, Datelike, Days, Local, NaiveDate, NaiveDateTime, NaiveTime};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::plain_name;
 use crate::donai::order::OrderRef;
@@ -87,7 +88,7 @@ pub struct Filter {
 }
 
 /// What is known of an order; `None` or empty when its row does not say.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Order {
     pub code: String,
     pub company: String,
@@ -95,6 +96,40 @@ pub struct Order {
     pub deadline: Option<NaiveDate>,
     pub status: Vec<String>,
     pub plates: Option<i64>,
+}
+
+impl Order {
+    /// From the row `doc-don` of the Teams plugin gives.
+    pub fn from_row(row: &Value) -> Self {
+        let text = |v: &Value| match v {
+            Value::String(s) => s.trim().to_owned(),
+            Value::Number(n) => n.to_string(),
+            _ => String::new(),
+        };
+        // Lists writes a whole number as "3.0" too.
+        let number = |s: String| s.parse::<f64>().ok().map(|n| n.round() as i64);
+        // The columns carry the titles the office gave them, in any case.
+        let cell = |title: &str| {
+            (row["cot"].as_object().into_iter().flatten())
+                .filter(|(k, _)| k.trim().to_lowercase() == title)
+                .map(|(_, v)| text(v))
+                .find(|v| !v.is_empty())
+                .unwrap_or_default()
+        };
+        Self {
+            code: text(&row["ma"]),
+            company: cell("công ty"),
+            level: number(text(&row["do_kho"])),
+            deadline: DateTime::parse_from_rfc3339(&text(&row["han"]))
+                .ok()
+                .map(|d| d.with_timezone(&Local).date_naive()),
+            status: (text(&row["trang_thai"]).split(','))
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect(),
+            plates: number(cell("số lượng bản vẽ")),
+        }
+    }
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -172,6 +207,13 @@ pub struct Rule {
 impl Rule {
     pub fn matches(&self, order: &Order, today: NaiveDate) -> bool {
         self.filters.iter().all(|f| f.matches(order, today))
+    }
+
+    fn take(&self, orders: &BTreeMap<String, Order>, today: NaiveDate) -> Vec<(String, String)> {
+        (orders.iter())
+            .filter(|(_, o)| self.matches(o, today))
+            .map(|(key, o)| (key.clone(), o.code.clone()))
+            .collect()
     }
 
     fn clock(&self) -> Option<NaiveTime> {
@@ -353,11 +395,40 @@ impl Book {
         (self.processes.iter()).find(|p| p.rules.iter().any(|r| r.id == rule))
     }
 
+    fn rules(&self) -> impl Iterator<Item = (&Process, &Rule)> {
+        (self.processes.iter()).flat_map(|p| p.rules.iter().map(move |r| (p, r)))
+    }
+
     /// Whether a rule needs what Teams tells.
     pub fn hears_teams(&self) -> bool {
-        (self.processes.iter())
-            .flat_map(|p| &p.rules)
-            .any(|r| r.when.from_teams())
+        self.rules().any(|(_, r)| r.when.from_teams())
+    }
+
+    pub fn hears(&self, when: When) -> bool {
+        self.rules().any(|(_, r)| r.when == when)
+    }
+
+    /// Whether a rule needs the list of orders.
+    pub fn wants_orders(&self) -> bool {
+        self.rules().any(|(p, r)| match r.when {
+            When::StatusChange => true,
+            When::Clock => p.per_order || !r.filters.is_empty(),
+            When::NewOrder | When::Command => false,
+        })
+    }
+
+    /// The orders a missed time would have taken; `None` when its rule is gone or takes none.
+    pub fn missed(
+        &self,
+        fire: &Fire,
+        orders: &BTreeMap<String, Order>,
+        today: NaiveDate,
+    ) -> Option<Vec<(String, String)>> {
+        let (_, rule) = self.rules().find(|(p, r)| {
+            fire.id.starts_with(&format!("{}:{}:", r.id, r.since_ms))
+                && (p.per_order || !r.filters.is_empty())
+        })?;
+        Some(rule.take(orders, today))
     }
 }
 
@@ -381,7 +452,7 @@ pub struct Ledger {
 }
 
 /// Something matched.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fire {
     /// The same match has the same id, so it is told and run once.
     pub id: String,
@@ -395,7 +466,7 @@ pub struct Fire {
     pub why: Why,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Why {
     Match,
     /// Two processes want the same order: the user chooses.
@@ -480,11 +551,7 @@ impl Ledger {
         let mut found = Vec::new();
         if wants_orders && !late {
             // Not marked: tried again until the list can be read, or the time is long past.
-            let orders = orders?;
-            found = (orders.iter())
-                .filter(|(_, o)| r.matches(o, now.date()))
-                .map(|(key, o)| (key.clone(), o.code.clone()))
-                .collect();
+            found = r.take(orders?, now.date());
         }
         self.of(r).day = Some(now.date());
         if wants_orders && !late && found.is_empty() {
@@ -545,15 +612,12 @@ impl Ledger {
         order: (&OrderRef, &Order),
         today: NaiveDate,
     ) -> Option<Vec<Fire>> {
-        let rules = || {
-            (book.processes.iter())
-                .flat_map(|p| p.rules.iter().map(move |r| (p, r)))
-                .filter(|(_, r)| r.when == when)
-        };
-        rules().next()?;
+        if !book.hears(when) {
+            return None;
+        }
         let key = order.0.key();
         let mut fires = Vec::new();
-        for (p, r) in rules() {
+        for (p, r) in book.rules().filter(|(_, r)| r.when == when) {
             // A command names its own skill.
             if skill.is_some_and(|s| s != p.skill)
                 || r.problem().is_some()

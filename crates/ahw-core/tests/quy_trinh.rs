@@ -798,6 +798,49 @@ fn wf_34_a_new_skill_is_not_written_over_one_that_is_there() {
     assert_eq!(ahw_core::quy_trinh::skill::installed(d.path()), ["thu"]);
 }
 
+#[test]
+fn wf_35_a_row_of_the_list_says_what_the_filters_look_at() {
+    let o = Order::from_row(&json!({
+        "ma": " 130001 ",
+        "do_kho": "3.0",
+        "han": "2026-12-25T12:00:00+07:00",
+        "trang_thai": "Đang check, Câu hỏi - xác nhận",
+        "cot": { "CÔNG TY": "Công ty A", "Số lượng bản vẽ": "", "SỐ LƯỢNG BẢN VẼ": "12" },
+    }));
+    assert_eq!(
+        (o.code.as_str(), o.company.as_str()),
+        ("130001", "Công ty A")
+    );
+    assert_eq!((o.level, o.plates), (Some(3), Some(12)));
+    assert_eq!(o.deadline, NaiveDate::from_ymd_opt(2026, 12, 25));
+    assert_eq!(o.status, ["Đang check", "Câu hỏi - xác nhận"]);
+    // What the row does not say stays unknown.
+    assert_eq!(Order::from_row(&json!({})), Order::default());
+}
+
+#[test]
+fn wf_36_a_missed_time_finds_its_orders_when_it_is_run() {
+    let easy = Rule {
+        filters: vec![is(Col::Level, Op::UpTo, "3")],
+        ..clock("c", "17:00")
+    };
+    let b = book(vec![process("Làm đơn", true, vec![easy])]);
+    assert!(b.wants_orders());
+    let all = orders(&[
+        ("k1", order("1", "Đang check", 2)),
+        ("k2", order("2", "Đang check", 5)),
+    ]);
+    let mut ledger = Ledger::default();
+    let fires = ledger.look(&b, None, at(21, 18, 0), |_| at(1, 0, 0));
+    assert_eq!(fires[0].why, Why::Missed("17:00".into()));
+    assert_eq!(
+        b.missed(&fires[0], &all, day(21)).unwrap(),
+        [("k1".into(), "1".into())]
+    );
+    // A rule that was taken away since runs nothing.
+    assert_eq!(book(Vec::new()).missed(&fires[0], &all, day(21)), None);
+}
+
 /// Asks the real Claude Code to draw a skill: `AHW_WF_SKILLS` is the skills folder, `AHW_WF_NAME`
 /// the skill. It writes `so-do.json`, so give it a copy.
 #[test]

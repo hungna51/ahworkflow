@@ -2584,6 +2584,51 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
         "qt.try_said",
         "Thử với {seen} đơn: {n} đơn khớp. Không mở phiên nào.",
     ),
+    (
+        "qt.try_wait",
+        "Đang đọc danh sách đơn từ Teams. Thử lại sau khoảng một phút.",
+    ),
+    ("qt.bell_problem", "Điều kiện của quy trình"),
+    ("qt.bell_order", "Đơn giao cho AI"),
+    (
+        "qt.bell_unmatched",
+        "Đơn {code} không khớp điều kiện nào, hoặc đã báo trước đó. Chưa mở phiên. Muốn làm thì vào Workflow, bấm Chạy.",
+    ),
+    (
+        "qt.bell_match",
+        "Đơn {code} khớp điều kiện. Bấm để mở phiên.",
+    ),
+    (
+        "qt.bell_both",
+        "Đơn {code} khớp nhiều quy trình. Bấm để chạy bằng {name}.",
+    ),
+    ("qt.bell_time", "Tới giờ chạy. Bấm để mở phiên."),
+    ("qt.bell_missed", "Lỡ lượt {time}. Bấm để chạy."),
+    (
+        "qt.run_none",
+        "Không có đơn nào khớp, nên không mở phiên nào.",
+    ),
+    (
+        "qt.run_began",
+        "Đã giao cho phiên của đơn {code}. Đủ 5 phiên đang chạy thì đơn này xếp hàng.",
+    ),
+    (
+        "qt.run_began_job",
+        "Đã giao. Phiên mở thành một cuộc chat mới trong khung trợ lý.",
+    ),
+    (
+        "qt.need_claude",
+        "Quy trình chạy bằng skill nên cần Claude Code. Chọn một mẫu Claude Code trong khung trợ lý.",
+    ),
+    ("qt.live_at", "{name}: đang ở bước {n}, {title}"),
+    ("qt.live_unknown", "{name}: Không rõ đang ở bước nào"),
+    ("nav.knowledge", "Kho tri thức"),
+    ("nav.data", "Kho dữ liệu"),
+    ("nav.orders", "Đơn"),
+    (
+        "plugintab.off",
+        "Máy này chưa cài hoặc chưa bật plugin {plugin}, nên chưa nối được. Vào Thiết lập, mục Plugin để bật.",
+    ),
     ("qt.unclear", "Chưa rõ bước này ứng với đoạn nào của skill."),
     ("qt.unclear_short", "Chưa rõ đoạn trong skill"),
     ("qt.unsaved", "(chưa lưu)"),

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use ahw_core::donai::inbox::{Notice, NoticeKind};
 use ahw_core::engine;
 use ahw_core::events::{self, Event, EventKind};
+use ahw_core::quy_trinh::dieu_kien::{Fire, Why};
 use dioxus::prelude::*;
 use serde_json::{Value, json};
 
@@ -39,6 +40,8 @@ pub struct Row {
     pub tagged: bool,
     /// (Teams user id, name) of someone the row offers to put on the list of the AI.
     pub add: Option<(String, String)>,
+    /// The session of a process a click opens, once (G20).
+    pub fire: Option<Fire>,
 }
 
 /// Shared bell handle in Dioxus context so tabs can push notifications with order links.
@@ -77,6 +80,7 @@ impl Row {
             order: None,
             tagged: false,
             add: None,
+            fire: None,
         })
     }
 
@@ -105,6 +109,7 @@ impl Row {
             order,
             tagged,
             add: None,
+            fire: None,
         }
     }
 
@@ -138,6 +143,15 @@ impl Row {
         }
     }
 
+    /// What a rule of a process says (G20).
+    pub fn ring(ring: crate::quy_trinh::chay::Ring, time_ms: u64) -> Self {
+        Self {
+            title: Some(ring.title),
+            fire: ring.fire,
+            ..Self::plugin_error(ring.words, time_ms)
+        }
+    }
+
     /// A plain message that points at no workflow (a plugin error, a new version).
     pub fn info(message: String, time_ms: u64) -> Self {
         Self::plugin_error(message, time_ms)
@@ -156,6 +170,7 @@ impl Row {
             order: None,
             tagged: false,
             add: None,
+            fire: None,
         }
     }
 
@@ -199,6 +214,7 @@ fn row_to_json(r: &Row) -> Value {
         "order": r.order.as_ref().map(|(s, id, c)| json!([s, id, c])),
         "tagged": r.tagged,
         "add": r.add.as_ref().map(|(id, name)| json!([id, name])),
+        "fire": r.fire,
     })
 }
 
@@ -231,6 +247,7 @@ fn row_from_json(v: &Value) -> Option<Row> {
     });
     Some(Row {
         add,
+        fire: (o.get("fire")).and_then(|f| serde_json::from_value(f.clone()).ok()),
         workflow,
         block: str_of("block"),
         reason: str_of("reason"),
@@ -316,6 +333,7 @@ impl Bell {
                     order: None,
                     tagged: false,
                     add: None,
+                    fire: None,
                 };
                 found.push((p.since_ms, row));
             }
@@ -340,6 +358,24 @@ impl Bell {
         let row = self.rows.get_mut(i)?;
         row.read = true;
         row.order.clone()
+    }
+
+    /// Marks row `i` read and takes the session it opens. Once one process has an order, the
+    /// others that asked for it open nothing any more.
+    pub fn take_fire(&mut self, i: usize) -> Option<Fire> {
+        let row = self.rows.get_mut(i)?;
+        let fire = row.fire.take()?;
+        row.read = true;
+        if fire.why == Why::Both {
+            for r in &mut self.rows {
+                let other = r.fire.as_ref();
+                if other.is_some_and(|o| o.why == Why::Both && o.orders == fire.orders) {
+                    r.fire = None;
+                    r.read = true;
+                }
+            }
+        }
+        Some(fire)
     }
 
     /// Marks row `i` read and returns the workflow folder and block it points at.
@@ -780,6 +816,34 @@ mod tests {
             Some(("wf".into(), "Luồng".into())),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn wf_96_a_row_of_a_process_opens_once_and_outlives_a_restart() {
+        let ring = |process: &str| crate::quy_trinh::chay::Ring {
+            title: process.into(),
+            words: "Đơn 131 khớp".into(),
+            fire: Some(Fire {
+                id: process.into(),
+                process: process.into(),
+                skill: "ohta-lamdon".into(),
+                auto: false,
+                orders: vec![("teams|S|1".into(), "131".into())],
+                per_order: true,
+                why: Why::Both,
+            }),
+        };
+        let mut bell = Bell::default();
+        bell.push(Row::ring(ring("Làm đơn"), 1));
+        bell.push(Row::ring(ring("Báo giá"), 2));
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("n.json");
+        bell.save_file(&file, 3);
+        let mut bell = Bell::load_file(&file, 3);
+        assert_eq!(bell.take_fire(1).unwrap().process, "Làm đơn");
+        // The order has its session: the other process does not open a second one.
+        assert_eq!((bell.take_fire(0), bell.take_fire(1)), (None, None));
+        assert_eq!(bell.unread(), 0);
     }
 
     /// E-06: a row shows its time in the display time zone.

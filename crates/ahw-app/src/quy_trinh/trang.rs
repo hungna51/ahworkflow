@@ -1,12 +1,13 @@
 //! The SKILL page: the processes, the diagram of one, and what stands beside it.
 
 use ahw_core::quy_trinh::skill::{Edit, Skill};
-use ahw_core::quy_trinh::so_do::Kind;
+use ahw_core::quy_trinh::so_do::{self, Kind, Step};
 use dioxus::prelude::*;
 
+use super::chay::{Live, LiveNow};
 use super::hinh::{self, OPENS, Paint, Picture};
 use super::mo_hinh::{self, Model, Opened};
-use super::ve::{Drawing, PlayBar, Show};
+use super::ve::{Drawing, Lit, PlayBar, Show};
 use super::{Env, Place, Work, dieu_kien, khung};
 use crate::strings::t;
 
@@ -248,6 +249,14 @@ fn Diagram(page: Page, skill: Option<String>) -> Element {
             .collect();
         hinh::show_process(&picture, &order, &[hinh::CONFIRMS.to_owned()])
     };
+    let mut lit = (page.show.lit)();
+    let live = try_use_context::<LiveNow>().map_or_else(Vec::new, |l| (l.0)());
+    // The show is an example: while it plays, the real sessions wait.
+    let said = if lit.playing {
+        Vec::new()
+    } else {
+        light(&mut lit, &live, skill.as_deref(), &steps)
+    };
     let name = (skill.as_ref())
         .and_then(|s| model.process(s))
         .map_or_else(|| t("qt.whole").to_owned(), |p| p.name.clone());
@@ -334,6 +343,9 @@ fn Diagram(page: Page, skill: Option<String>) -> Element {
             if stale {
                 p { class: "qt-when qt-w", role: "status", {t("qt.stale")} }
             }
+            for words in said {
+                p { class: "qt-when", role: "status", "data-role": "qt-live", "{words}" }
+            }
             BusyLine { work: page.work }
             if let Some(e) = error {
                 p { class: "qt-when qt-e", role: "alert", "{e}" }
@@ -346,7 +358,7 @@ fn Diagram(page: Page, skill: Option<String>) -> Element {
                         picture,
                         label: t("qt.diagram_of").replace("{name}", &name),
                         chosen,
-                        lit: (page.show.lit)(),
+                        lit,
                         on_pick,
                     }
                 }
@@ -357,6 +369,35 @@ fn Diagram(page: Page, skill: Option<String>) -> Element {
             Legend { whole: skill.is_none() }
         }
     }
+}
+
+/// Lights the steps the running sessions are at (spec 23); what is said of each session.
+fn light(lit: &mut Lit, live: &[Live], skill: Option<&str>, steps: &[Step]) -> Vec<String> {
+    let Some(skill) = skill else {
+        lit.now.extend(live.iter().map(|l| l.skill.clone()));
+        return Vec::new();
+    };
+    let mine: Vec<&Live> = live.iter().filter(|l| l.skill == skill).collect();
+    let drawn = so_do::Diagram {
+        version: 0,
+        skill_hash: String::new(),
+        steps: steps.to_vec(),
+    };
+    let words = (mine.iter()).map(|l| match l.at.place(&drawn) {
+        Some(i) => {
+            lit.now.insert(steps[i].id.clone());
+            // With several sessions a step is done for one and not for another.
+            if mine.len() == 1 {
+                lit.done.extend(steps[..i].iter().map(|s| s.id.clone()));
+            }
+            t("qt.live_at")
+                .replace("{name}", &l.name)
+                .replace("{n}", &(i + 1).to_string())
+                .replace("{title}", &steps[i].title)
+        }
+        None => t("qt.live_unknown").replace("{name}", &l.name),
+    });
+    words.collect()
 }
 
 /// What the assistant is doing now, and the button that stops it.
@@ -449,5 +490,44 @@ fn Legend(whole: bool) -> Element {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::chay::At;
+    use super::*;
+
+    #[test]
+    fn wf_98_the_step_of_a_running_session_is_lit() {
+        let step = |id: &str| Step {
+            id: id.into(),
+            title: format!("Bước {id}"),
+            ..Step::default()
+        };
+        let steps = [step("a"), step("b"), step("c")];
+        let live = |name: &str, step| Live {
+            skill: "s".into(),
+            name: name.into(),
+            at: At {
+                step,
+                called: Vec::new(),
+            },
+        };
+        let mut lit = Lit::default();
+        let said = light(&mut lit, &[live("131", Some(2))], Some("s"), &steps);
+        assert!(said[0].contains("131") && said[0].contains("Bước b"));
+        assert!(lit.now.contains("b") && lit.done.contains("a") && lit.done.len() == 1);
+
+        let mut lit = Lit::default();
+        let said = light(&mut lit, &[live("131", None)], Some("s"), &steps);
+        assert!(said[0].contains("Không rõ") && lit.now.is_empty());
+
+        // Another process shows nothing of it; the whole picture lights the process.
+        let mut lit = Lit::default();
+        assert!(light(&mut lit, &[live("131", Some(1))], Some("x"), &steps).is_empty());
+        assert_eq!(lit, Lit::default());
+        light(&mut lit, &[live("131", Some(1))], None, &[]);
+        assert!(lit.now.contains("s"));
     }
 }
