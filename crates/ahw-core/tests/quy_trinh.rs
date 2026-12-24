@@ -1,7 +1,7 @@
 //! G20: the Workflow tab. The numbers are the articles of the spec.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
@@ -796,4 +796,21 @@ fn wf_34_a_new_skill_is_not_written_over_one_that_is_there() {
     let again = Skill::create(d.path(), "thu", "khác");
     assert_eq!(again, Err(SkillError::There("thu".into())));
     assert_eq!(ahw_core::quy_trinh::skill::installed(d.path()), ["thu"]);
+}
+
+/// Asks the real Claude Code to draw a skill: `AHW_WF_SKILLS` is the skills folder, `AHW_WF_NAME`
+/// the skill. It writes `so-do.json`, so give it a copy.
+#[test]
+#[ignore = "asks the real Claude Code"]
+fn wf_90_a_real_skill_is_drawn() {
+    let dir = PathBuf::from(std::env::var("AHW_WF_SKILLS").unwrap());
+    let skill = Skill::open(&dir, &std::env::var("AHW_WF_NAME").unwrap()).unwrap();
+    let ask = tro_ly::ClaudeOnce {
+        program: ahw_core::claude::find().unwrap(),
+        cwd: dir.clone(),
+    };
+    let on = AtomicBool::new(false);
+    let d = tro_ly::draw(&ask, &skill.text, &skill.led_to(), None, &on).unwrap();
+    d.save(skill.folder()).unwrap();
+    assert!(d.steps.iter().filter(|s| !s.source.is_empty()).count() * 2 > d.steps.len());
 }

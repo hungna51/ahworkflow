@@ -244,7 +244,10 @@ pub fn Documents(parts: Element) -> Element {
     let empty = shelf.docs.is_empty();
     drop(shelf);
     rsx! {
-        div { class: "qt-top", {parts} }
+        div { class: "qt-top",
+            {parts}
+            span { class: "qt-m", {t("qt.docs_note")} }
+        }
         for b in bad {
             p { class: "qt-note qt-w", role: "alert", "{b}" }
         }

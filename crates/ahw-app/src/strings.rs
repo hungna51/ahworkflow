@@ -2375,6 +2375,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("qt.doc_words", "Tả bằng lời"),
     ("qt.doc_words_note", "Bạn kể, trợ lý vẽ, bạn sửa lại."),
     ("qt.docs", "Tài liệu"),
+    ("qt.docs_note", "Sơ đồ để đọc và tham khảo. Không chạy gì."),
     (
         "qt.draft_moved",
         "Sơ đồ đã được sửa thêm sau khi trợ lý viết. Bấm Tạo skill từ sơ đồ lần nữa.",
@@ -2530,7 +2531,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
         "qt.rules_note",
         "Một quy trình có thể có nhiều điều kiện. Khớp một cái là đủ. Lưu trên máy này, không ghi vào skill.",
     ),
-    ("qt.rules_open", "Đổi"),
+    ("qt.rules_open", "Hẹn giờ, thêm điều kiện"),
     ("qt.rules_saved", "Đã lưu."),
     ("qt.run", "Chạy"),
     ("qt.run_no_order", "Chưa có đơn nào đang theo dõi để chọn."),

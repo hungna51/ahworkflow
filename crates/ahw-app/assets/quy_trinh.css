@@ -1,5 +1,5 @@
 /* The Workflow tab (G20). Its look follows the approved draft g20-spec/mau-workflow-4.html. */
-.qt { --qt-at: #1d4ed8; --qt-c1: #257de0; --qt-c3: #0a9478; --qt-bd: #b45309; --qt-ai: #1d4ed8; --qt-ng: #b83272; --qt-tr: #0e7490; --qt-tim: #7a2fb8; --qt-nsd: #f8fafd; --qt-cham: #102a431c; --qt-the: #fff; --qt-the2: #f1f5fb; --qt-vt: #102a4326; --qt-vt2: #102a4340; --qt-loi: #fff; --qt-day: #5b6bd6; --qt-q1: .06; --qt-q2: .13; --qt-q3: 0; --qt-qc: .75; --qt-them: #dcf5ea; --qt-bo: #fde4e4; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; gap: 12px; padding: 16px 20px; font-size: 14px; line-height: 1.5; color: var(--text); background: var(--bg); }
+.qt { --qt-at: #1d4ed8; --qt-c1: #257de0; --qt-c3: #0a9478; --qt-bd: #b45309; --qt-ai: #1d4ed8; --qt-ng: #b83272; --qt-tr: #0e7490; --qt-tim: #7a2fb8; --qt-nsd: #f8fafd; --qt-cham: #102a431c; --qt-the: #fff; --qt-the2: #f1f5fb; --qt-vt: #102a4326; --qt-vt2: #102a4340; --qt-loi: #fff; --qt-day: #5b6bd6; --qt-q1: .06; --qt-q2: .13; --qt-q3: 0; --qt-qc: .75; --qt-them: #dcf5ea; --qt-bo: #fde4e4; container-type: inline-size; overflow: auto; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; gap: 12px; padding: 16px 20px; font-size: 14px; line-height: 1.5; color: var(--text); background: var(--bg); }
 .theme-dark .qt { --qt-at: #8aa4ee; --qt-c1: #338ced; --qt-c3: #00a888; --qt-bd: #f59e0b; --qt-ai: #6f8ff0; --qt-ng: #e879a6; --qt-tr: #14b8c4; --qt-tim: #b07be0; --qt-nsd: #0a0b0e; --qt-cham: #ffffff12; --qt-the: #13161b; --qt-the2: #1a1e25; --qt-vt: #ffffff14; --qt-vt2: #ffffff2e; --qt-loi: #f4f7ff; --qt-day: #8396ff; --qt-q1: .07; --qt-q2: .17; --qt-q3: .85; --qt-qc: .9; --qt-them: #12352c; --qt-bo: #3d1d20; }
 .qt button, .qt .qt-f { font: inherit; color: inherit; }
 .qt button { background: none; border: 1px solid var(--border-c); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
@@ -108,5 +108,7 @@
 .qt .qt-play button { pointer-events: auto; border-radius: 99px; background: var(--qt-the); border-color: var(--qt-vt2); padding: 6px 20px; box-shadow: 0 4px 14px #0004; }
 .qt .qt-play button:hover { background: var(--qt-the2); }
 @media (prefers-reduced-motion: reduce) { .qt-sd .vs { transition: none; } .qt-sd .goi { display: none; } }
-@media (max-width: 1080px) { .qt-body.qt-three { grid-template-columns: 180px minmax(0, 1fr) 260px; } .qt-body { grid-template-columns: minmax(0, 1fr) 320px; } }
-@media (max-width: 860px) { .qt { padding: 12px; overflow: auto; } .qt-body, .qt-body.qt-three { display: flex; flex-direction: column; flex: none; } .qt-box { flex: none; max-height: 78vh; } }
+/* By the room the page has, not the window: the assistant beside it takes a part. */
+@container (max-width: 1100px) { .qt-body.qt-three { grid-template-columns: 180px minmax(0, 1fr) 260px; } .qt-body { grid-template-columns: minmax(0, 1fr) 320px; } }
+@container (max-width: 880px) { .qt-body, .qt-body.qt-three { display: flex; flex-direction: column; flex: none; } .qt-box { flex: none; max-height: 78vh; } }
+@media (max-width: 860px) { .qt { padding: 12px; } }
