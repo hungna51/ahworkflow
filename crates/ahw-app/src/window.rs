@@ -49,6 +49,14 @@ pub fn main_window() -> WindowBuilder {
     builder
 }
 
+/// `--bg` of the theme in `app.css`: what a window shows where its page has not painted.
+pub fn background(theme: ahw_core::settings::Theme) -> (u8, u8, u8, u8) {
+    match theme {
+        ahw_core::settings::Theme::Dark => (0x15, 0x15, 0x17, 0xff),
+        ahw_core::settings::Theme::Light => (0xf4, 0xf6, 0xf9, 0xff),
+    }
+}
+
 /// True when the two screen rectangles share at least one pixel.
 fn overlaps(a: WindowState, b: WindowState) -> bool {
     let (ax, ay, bx, by) = (

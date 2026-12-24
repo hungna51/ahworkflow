@@ -229,10 +229,17 @@ pub fn unsaved() -> Vec<String> {
 pub fn close_all() {
     HANDLES.with(|h| {
         for h in h.borrow().values() {
-            h.win.set_close_behavior(WindowCloseBehaviour::WindowCloses);
-            h.win.close();
+            close(&h.win);
         }
     });
+}
+
+/// Closes the window for good. Hidden first: the page goes before the window does, and Windows
+/// would fade out the empty frame.
+fn close(win: &DesktopContext) {
+    win.set_visible(false);
+    win.set_close_behavior(WindowCloseBehaviour::WindowCloses);
+    win.close();
 }
 
 /// Opens the window of the order, or brings the one it has to the front.
@@ -272,8 +279,10 @@ pub fn open(o: OrderOpen) -> Result<(), String> {
                     .pick(&key, n - 1)
                     .map(|a| screen.map_or(a, |s| ahw_core::order_window::fit(a, s)))
             });
+            let back = window::background(o.settings.get().theme);
             let cfg = window::with_dev_profile(Config::new())
-                .with_window(builder(&o.title(), at))
+                .with_background_color(back)
+                .with_window(builder(&o.title(), at, back))
                 .with_menu(None)
                 .with_close_behaviour(WindowCloseBehaviour::WindowHides);
             let dom = VirtualDom::new_with_props(OrderRoot, OrderRootProps { o });
@@ -283,9 +292,16 @@ pub fn open(o: OrderOpen) -> Result<(), String> {
     }
 }
 
-fn builder(title: &str, at: Option<WindowState>) -> dioxus::desktop::WindowBuilder {
+fn builder(
+    title: &str,
+    at: Option<WindowState>,
+    back: (u8, u8, u8, u8),
+) -> dioxus::desktop::WindowBuilder {
     let b = dioxus::desktop::WindowBuilder::new()
         .with_title(title)
+        // Dioxus shows it once the page has its content; until then it is an empty frame.
+        .with_visible(false)
+        .with_background_color(back)
         .with_window_icon(window::app_icon())
         .with_decorations(false)
         .with_min_inner_size(LogicalSize::new(480.0, 420.0));
@@ -690,8 +706,7 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                 });
             }
             WINDOWS.with(|w| w.borrow_mut().remove(&key));
-            win.set_close_behavior(WindowCloseBehaviour::WindowCloses);
-            win.close();
+            close(&win);
         })
     };
 
@@ -1160,6 +1175,20 @@ pub fn QuitUnsaved(titles: Vec<String>, on_answer: EventHandler<bool>) -> Elemen
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_window_waits_hidden_in_the_color_of_its_page() {
+        use ahw_core::settings::Theme;
+        for (theme, name) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
+            let back = window::background(theme);
+            let w = builder("Đơn 1", None, back).window;
+            assert!(!w.visible);
+            assert_eq!(w.background_color, Some(back));
+            let css = crate::APP_CSS.split(&format!(".theme-{name} {{")).nth(1);
+            let bg = format!("--bg: #{:02x}{:02x}{:02x};", back.0, back.1, back.2);
+            assert!(css.unwrap().trim_start().starts_with(&bg), "{name}: {bg}");
+        }
+    }
 
     #[test]
     fn the_quit_box_lists_every_unsaved_order() {
