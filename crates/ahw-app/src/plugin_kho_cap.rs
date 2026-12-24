@@ -3,6 +3,7 @@
 
 use ahw_core::plugin_kho::{Kho, Relation};
 use ahw_core::plugin_kho_du::{DATA, ORDERS, Orders, Row, Rows, answer, query, text};
+use ahw_core::plugin_kho_kiem::laws_query;
 use ahw_core::plugin_kho_mt::{ARROWS, Arrows, End};
 use dioxus::prelude::*;
 use serde_json::{Value, json};
@@ -11,10 +12,10 @@ use crate::plugin_kho::{NOTE, Panel, SMALL, focus as focus_on, full_name};
 use crate::plugin_kho_bang::use_kept_talk;
 use crate::plugin_kho_bc::Desk;
 use crate::plugin_kho_cho::record_of;
-use crate::plugin_kho_ho_so::{Go, rules_for};
+use crate::plugin_kho_ho_so::{Go, laws_of};
 use crate::plugin_kho_muc::{
-    Facts, Focus, Place, Sec, Sheet, Spot, Stored, TABS, dot, home, level_of, level_words,
-    thousands, whole_table,
+    Facts, Focus, HOLES, Place, Sec, Sheet, Spot, Stored, TABS, dot, home, level_of, level_words,
+    thousands,
 };
 use crate::plugin_tab::Run;
 use crate::strings::t;
@@ -99,6 +100,7 @@ pub(crate) fn table_name(table: &str, facts: &Facts) -> String {
         "tam" => "kho.plates",
         "cho_duyet" => "kho.tb_waiting",
         "quan_he" => "kho.relations",
+        HOLES => "kho.box_holes",
         "don_khach_1" => "kho.tb_order_branch",
         "don_khach_2" => "kho.tb_order_second",
         "don_kho" => "kho.tb_order_folder",
@@ -124,6 +126,9 @@ pub(crate) fn place_of_table(table: &str, facts: &Facts) -> Option<Place> {
         | "nhom_ct_hoi" => records(Sec::Firms),
         "quy_chuan" => sheet(Sec::Firms, Sheet::Standards),
         "quan_he" => sheet(Sec::Orders, Sheet::Links),
+        HOLES => facts
+            .level(HOLES)
+            .and_then(|_| sheet(Sec::Orders, Sheet::Holes)),
         "tam" | "tam_cong_doan" | "tam_hinh" => sheet(Sec::Orders, Sheet::Plates),
         "don" | "tep" | "chat" | "cho_duyet" | "don_kho" | "don_khach_1" | "don_khach_2"
         | "ban_ve_thay" => records(Sec::Orders),
@@ -241,29 +246,6 @@ fn through(a: &Arrows, facts: &Facts) -> Through {
     all
 }
 
-/// The rules of the store that decide about the rows of a table.
-// shortcut: picks them by the start of their code, until a rule names what it applies to by ID
-// (`luat.ap_cho`, K6).
-fn rules_of<'a>(table: &str, rules: &'a [Row]) -> Vec<&'a Row> {
-    let starts: &[&str] = match table {
-        "vat_lieu" => &["VL-"],
-        "khuon" => return rules_for(Sec::Dies, rules),
-        t if t.starts_with("be_") && t != "be_mat" => return rules_for(Sec::Dies, rules),
-        "cong_doan" | "gioi_han" => &["GC-"],
-        "khach" | "khach_2" | "nhom_ct" => &["KH-"],
-        "don" => &["DON-"],
-        "tam" => &["VL-", "GC-"],
-        t if t.starts_with("gia_") => &["GIA-"],
-        _ => &[],
-    };
-    (rules.iter())
-        .filter(|r| {
-            let ma = r.get("ma").map(text).unwrap_or_default();
-            starts.iter().any(|s| ma.starts_with(s))
-        })
-        .collect()
-}
-
 /// The entry an arrow ends at, leading to where a person works with it.
 pub(crate) fn entry_link(e: &End, kho: &Kho, facts: &Facts, on_go: Callback<Go>) -> Element {
     let name = e.name().to_owned();
@@ -328,7 +310,8 @@ fn step(level: u8, on: bool, sample: bool, body: Element) -> Element {
 #[component]
 pub(crate) fn Steps(
     arrows: Arrows,
-    rules: Vec<Row>,
+    /// The laws of the entry, and those of the whole store.
+    laws: (Vec<Row>, Vec<Row>),
     kho: Kho,
     facts: Facts,
     on_go: Callback<Go>,
@@ -406,19 +389,30 @@ pub(crate) fn Steps(
             }
         }
     };
-    let table = facts.table_of(&arrows.tu.ma).unwrap_or_default().to_owned();
-    let of = |r: &Row, k: &str| r.get(k).map(text).unwrap_or_default();
-    let mut decide = all.rules.clone();
-    decide.extend(rules_of(&table, &rules).into_iter().map(|r| End {
-        ma: of(r, "ma_id"),
-        ten: of(r, "khi"),
+    let end = |r: &Row| End {
+        ma: r.get("ma_id").map(text).unwrap_or_default(),
+        ten: r.get("khi").map(text).unwrap_or_default(),
         ..End::default()
-    }));
+    };
+    let (own_laws, whole) = laws;
+    // An arrow may lead to a law the store names too.
+    let mut decide = all.rules.clone();
+    for e in own_laws.iter().map(end) {
+        if !decide.iter().any(|x| x.ma == e.ma) {
+            decide.push(e);
+        }
+    }
     let decide = rsx! {
         if decide.is_empty() {
             {none("kho.no_rules_own")}
         } else {
             {few(decide.iter().map(link).collect())}
+        }
+        if !whole.is_empty() {
+            details { "data-role": "kho-luat-chung",
+                summary { class: format!("cursor-pointer {NOTE}"), {t("kho.laws_whole").replace("{n}", &whole.len().to_string())} }
+                div { class: "kt-hang", for (i, r) in whole.iter().enumerate() { div { key: "{i}", {link(&end(r))} } } }
+            }
         }
     };
     rsx! {
@@ -528,18 +522,15 @@ pub(crate) fn Four(
             }
         }
     }
-    if let Some(b) = facts.table("luat") {
-        wanted.extend(whole_table("luat", b.so_dong));
-    }
     // The plate to follow is the first one of the newest order: each step is known from the last.
     let mut known = use_signal(Vec::<String>::new);
     let entry = match &focus {
         Focus::Entry(ma) => Some(ma.clone()),
         _ => None,
     };
-    wanted.extend(entry.iter().map(|ma| arrows_of(ma)));
+    wanted.extend(entry.iter().flat_map(|ma| [arrows_of(ma), laws_query(ma)]));
     if plate() {
-        wanted.extend(known.read().iter().map(|ma| arrows_of(ma)));
+        wanted.extend((known.read().iter()).flat_map(|ma| [arrows_of(ma), laws_query(ma)]));
     }
     let talk = use_kept_talk(
         wanted,
@@ -564,7 +555,7 @@ pub(crate) fn Four(
             known.set(next);
         }
     }));
-    let rules: Vec<Row> = Facts::read(&data).rows("luat").to_vec();
+    let laws = |a: &Arrows| laws_of(&data, std::slice::from_ref(&a.tu.ma));
     let arrows = |ma: &String| answer::<Arrows>(&data, &format!("di:{ma}"));
     let waiting = || {
         rsx! {
@@ -627,7 +618,7 @@ pub(crate) fn Four(
                 if !a.nhac.is_empty() {
                     p { class: "text-[var(--warn)]", {a.nhac.clone()} }
                 }
-                Steps { arrows: a, rules: rules.clone(), kho: k, facts: facts.clone(), on_go }
+                Steps { laws: laws(&a), arrows: a, kho: k, facts: facts.clone(), on_go }
             } else {
                 {waiting()}
             }
@@ -638,7 +629,7 @@ pub(crate) fn Four(
                 close: move |()| plate.set(false),
                 foot: rsx! {},
                 if let (Some(a), Some(k)) = (follow, kho.clone()) {
-                    Steps { arrows: a, rules, kho: k, facts, on_go }
+                    Steps { laws: laws(&a), arrows: a, kho: k, facts, on_go }
                 } else {
                     {waiting()}
                 }
@@ -875,8 +866,12 @@ pub(crate) mod tests {
                 let r = json!({ "ma": ma, "ma_id": format!("L-{ma}"), "khi": khi });
                 r.as_object().unwrap().clone()
             };
-            let rules = vec![rule("VL-01", "Cách viết lạ"), rule("GC-07", "Khoan mồi")];
-            rsx! { Steps { arrows: arrows(), rules, kho: firms(), facts: Facts::read(&coded()), on_go } }
+            // An arrow leads to the standard already: it stands there once.
+            let laws = (
+                vec![rule("VL-01", "Cách viết lạ"), rule("QC-0001", "V lớn hơn")],
+                vec![rule("AI-01", "Kho không có")],
+            );
+            rsx! { Steps { arrows: arrows(), laws, kho: firms(), facts: Facts::read(&coded()), on_go } }
         }
         let h = drawn(draw);
         for words in [
@@ -894,6 +889,10 @@ pub(crate) mod tests {
             assert!(h.contains(words), "{words}: {h}");
         }
         assert!(!h.contains("Khoan mồi"), "{h}");
+        // Once as the arrow, once as a law.
+        assert_eq!(h.matches("> L-QC-0001<").count(), 2, "{h}");
+        let fold = h.find("Luật của cả kho (1)").unwrap();
+        assert!(h.find("L-VL-01").unwrap() < fold && fold < h.find("L-AI-01").unwrap());
         assert_eq!(h.matches("kt-bac kt-co").count(), 1, "{h}");
         assert_eq!(h.matches("data-cap=").count(), 4);
         // Its own level is the first.

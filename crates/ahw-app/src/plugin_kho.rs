@@ -5,7 +5,7 @@
 use ahw_core::format::{DateFormat, Display, fmt_date, fmt_datetime};
 use ahw_core::plugin_kho::{
     Ask, Company, CompanySource, Group, GroupAsks, Kho, Like, Material, Relation, Rule, Sheet,
-    Word, change_stdin, company, fold, short,
+    Word, change_stdin, company, fold, loose, short,
 };
 use ahw_core::plugin_kho_bc::PROOF;
 use ahw_core::plugin_kho_du::{Diff, Trace, query};
@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::plugin_bang_filters::chevron;
-use crate::plugin_kho_bang::{BendNumbers, Group as Data, KhoData, use_kept_talk};
+use crate::plugin_kho_bang::{BendNumbers, Group as Data, KhoData, toast, use_kept_talk};
 use crate::plugin_kho_bc::{
     AskBox, Desk, PEOPLE, ProofBox, ProofForm, WhoBox, trace, trace_lines, use_ask, use_proof,
 };
@@ -28,11 +28,14 @@ use crate::plugin_kho_cay::{TYPES, Tree};
 use crate::plugin_kho_cho::Waiting;
 use crate::plugin_kho_don::KhoOrders;
 use crate::plugin_kho_ho_so::{Go, Records};
+use crate::plugin_kho_kiem::{CheckPanel, use_check};
+use crate::plugin_kho_lo::Holes;
 use crate::plugin_kho_muc::{
     Facts, Focus, Nav, Part, Place, Sec, Sheet as Extra, Spot, TABS, items, scope, sheet_title,
     thousands,
 };
 use crate::plugin_kho_so_do::{Chart, Links};
+use crate::plugin_kho_tim::{Finder, To, use_words};
 use crate::plugin_tab::{Run, Target};
 use crate::strings::t;
 
@@ -369,8 +372,9 @@ pub(crate) fn found(k: &Kho, tab: Tab, find: &str) -> Vec<String> {
 
 /// The rows of a list, with only those that hold `find`.
 fn lines(k: &Kho, tab: Tab, find: &str, display: &Display) -> Vec<Line> {
-    let find = fold(find);
-    let has = |s: &str| find.is_empty() || fold(s).contains(&find);
+    // The same reading as the search across the store, whose words come here too.
+    let find = loose(find);
+    let has = |s: &str| find.is_empty() || loose(s).contains(&find);
     let text = |s: &str| Cell::Text(s.to_owned());
     let n = |n: i64| Cell::Text(n.to_string());
     match tab {
@@ -755,6 +759,9 @@ pub fn KhoScreen(
     /// Goes up with every answer of the plugin.
     #[props(default)]
     rev: u32,
+    /// The tab it opens with.
+    #[props(default)]
+    first: usize,
 ) -> Element {
     let display = crate::display::use_display();
     let settings = try_use_context::<Arc<SettingsStore>>();
@@ -765,14 +772,15 @@ pub fn KhoScreen(
     // Each tab keeps the section that was open in it.
     let mut places: Signal<Vec<Place>> =
         use_signal(|| TABS.iter().map(|p| Place::first(*p)).collect());
-    let mut part = use_signal(|| 0usize);
+    let mut part = use_signal(|| first);
     let mut place = places.read()[part()].clone();
     let sec = place.sec;
     // The entry whose record is shown, and whether it covers the list on a narrow screen.
     let mut pick: Signal<Option<String>> = use_signal(|| None);
     let mut cover = use_signal(|| false);
-    // What the search of a data table starts with.
+    // What the search of a data table starts with, and that of the chats.
     let mut start = use_signal(String::new);
+    let mut start_chat = use_signal(String::new);
     // Goes up with each change made here: the record asks the store again.
     let mut stamp = use_signal(|| 0u32);
     let mut facts = use_signal(Facts::default);
@@ -805,8 +813,33 @@ pub fn KhoScreen(
             on.set(four_levels);
         }
     }));
-    // One run at a time: a part that asks for itself waits for the tree.
-    let busy = disabled || !base.settled;
+    // The search across the store and the quick check: at the top of every section.
+    let words = use_words();
+    let check = use_check();
+    let mut top_asks = vec![];
+    if four_levels {
+        top_asks.extend(words.query());
+        top_asks.extend(check.queries(&facts.read()));
+    }
+    let top_waits = !top_asks.is_empty();
+    let top = use_kept_talk(
+        top_asks,
+        kho.as_ref(),
+        rev,
+        disabled || !base.settled,
+        run,
+        use_callback(move |()| {
+            base.again.call(());
+            stamp += 1;
+            check.answered();
+        }),
+    );
+    // One run at a time: a part that asks for itself waits for the tree and for the search.
+    let busy = disabled || !base.settled || (top_waits && !top.settled);
+    let made = use_callback(move |()| {
+        base.again.call(());
+        top.again.call(());
+    });
     let sheet = place.sheet(&facts.read());
     let records = sec.has_records() && sheet.is_none() && !place.as_table;
     let listed = match (&sheet, sec) {
@@ -885,6 +918,13 @@ pub fn KhoScreen(
     let act = use_callback(move |what: Act| desk.send(what, change));
 
     // The answer of a change: made, the panel moves on; refused, it stays with what was typed.
+    let named = (kho.as_ref()).and_then(|k| Some((k.loi.clone()?, k.loi_o.clone())));
+    use_effect(use_reactive!(|named| {
+        let mut last = desk.refusal;
+        if let Some(n) = named.filter(|n| *last.peek() != *n) {
+            last.set(n);
+        }
+    }));
     let said = kho.as_ref().map(|k| (k.loi.clone(), k.xong.clone()));
     use_effect(use_reactive!(|(rev, disabled, said)| {
         if disabled {
@@ -900,7 +940,7 @@ pub fn KhoScreen(
             refused.set(loi);
             return;
         }
-        base.again.call(());
+        made.call(());
         stamp += 1;
         if s.then != *open.peek() {
             focus(if s.then.is_some() {
@@ -958,7 +998,9 @@ pub fn KhoScreen(
     let jump = use_callback(move |(to, id): Go| {
         let at = (TABS.iter().position(|p| *p == to.sec.part())).unwrap_or_default();
         clear.call(());
+        check.close();
         start.set(String::new());
+        start_chat.set(String::new());
         pick.set(None);
         cover.set(id.is_some());
         match (&to.spot, id) {
@@ -968,7 +1010,7 @@ pub fn KhoScreen(
             }),
             (Spot::Sheet(Extra::Links), Some(id)) => open.set(Some(Open::Entry(id))),
             (Spot::Sheet(_), id) => start.set(id.unwrap_or_default()),
-            (_, id) if to.as_table && to.sec.table().is_some() => {
+            (_, id) if to.as_table && (to.sec.table().is_some() || to.sec == Sec::Orders) => {
                 start.set(id.unwrap_or_default());
             }
             (_, Some(id)) if to.as_table => open.set(Some(Open::Entry(id))),
@@ -983,6 +1025,28 @@ pub fn KhoScreen(
         places.write()[at] = to;
     });
     let go = use_callback(move |to: Place| jump.call((to, None)));
+    // From the search across the store: to the row, or to a list with the words in its search.
+    let follow = use_callback(move |to: To| {
+        let (table, place, words) = match to {
+            To::Entry(to) => return jump.call(to),
+            To::Table {
+                table,
+                place,
+                words,
+            } => (table, place, words),
+        };
+        let listed = matches!(place.spot, Spot::Sheet(Extra::Standards | Extra::Links))
+            || (place.as_table && matches!(place.sec, Sec::Materials | Sec::Firms));
+        if listed {
+            jump.call((place, None));
+            search.call(words);
+        } else if table == "chat" {
+            jump.call((place, None));
+            start_chat.set(words);
+        } else {
+            jump.call((place, Some(words)));
+        }
+    });
     // Where the page of the levels was opened from, to go back to the very same row.
     let chart = use_signal(Chart::default);
     let mut from: Signal<Option<Go>> = use_signal(|| None);
@@ -1057,6 +1121,17 @@ pub fn KhoScreen(
         focus("#kho-khung [aria-current=\"true\"]");
     });
 
+    let approve = use_callback(move |a: Value| {
+        // What stands beside the check stays as it is.
+        let then = open.peek().clone();
+        act.call(("cong-ty", a, then));
+    });
+    let end_check = use_callback(move |()| {
+        check.close();
+        focus("#kho-kiem-nut");
+    });
+    // An older store knows neither the search nor the check.
+    let finds = lost.is_none() && (four_levels || facts.read().tables.is_empty());
     let waiting = kho.is_none() && lost.is_none();
     let picked = match &*open.read() {
         Some(Open::Entry(id) | Open::Rule(id, _)) => Some(id.clone()),
@@ -1170,8 +1245,26 @@ pub fn KhoScreen(
         div {
             class: "kt relative flex min-h-0 min-w-0 flex-1 flex-col gap-3 text-[13px] [container-type:inline-size]",
             "data-role": "kho",
-            div { class: "flex shrink-0 items-baseline gap-3",
+            div { class: "kt-dau",
                 h2 { class: "truncate text-base font-semibold", {title} }
+                if finds {
+                    Finder { words, kho: kho.clone(), facts: facts(), talk: top, on_go: follow }
+                    button {
+                        id: "kho-kiem-nut",
+                        class: SMALL,
+                        r#type: "button",
+                        "data-role": "kho-kiem-nhanh",
+                        "aria-expanded": (check.open)().to_string(),
+                        onclick: move |_| {
+                            let mut open = check.open;
+                            open.toggle();
+                            if open() {
+                                focus("#kho-kiem [data-o]");
+                            }
+                        },
+                        {t("kho.k_title")}
+                    }
+                }
                 if let Some(k) = kho.as_ref().filter(|k| k.ban > 0) {
                     span { class: "ml-auto text-xs text-[var(--text-muted)]", {t("kho.version")} " {k.ban}" }
                 }
@@ -1312,15 +1405,17 @@ pub fn KhoScreen(
                             on_go: jump,
                             on_open: show,
                             on_table: move |()| as_table.call(true),
-                            on_made: base.again,
+                            on_made: made,
                             on_word: word_done,
                             div { class: "flex flex-wrap items-center gap-2", {level_here} }
                             {limits}
                         }
                     } else if sheet == Some(Extra::Missing) {
-                        Waiting { key: "{start}", kho: kho.clone(), facts: facts(), rev, disabled: busy, run, start: start(), on_go: jump, on_made: base.again, {head} }
+                        Waiting { key: "{start}", kho: kho.clone(), facts: facts(), rev, disabled: busy, run, start: start(), on_go: jump, on_made: made, {head} }
+                    } else if sheet == Some(Extra::Holes) {
+                        Holes { kho: kho.clone(), rev, disabled: busy, run, on_go: jump, {head} }
                     } else if sec == Sec::Orders && sheet.is_none() {
-                        KhoOrders { kho: kho.clone(), rev, disabled: busy, display, run, on_made: base.again, {head} }
+                        KhoOrders { key: "{start}-{start_chat}", start: [start(), start_chat()], kho: kho.clone(), rev, disabled: busy, display, run, on_made: made, {head} }
                     } else if types && !place.as_table {
                         Tree {
                             key: "{start}",
@@ -1348,7 +1443,7 @@ pub fn KhoScreen(
                             disabled: busy,
                             display,
                             run,
-                            on_made: base.again,
+                            on_made: made,
                             {head}
                         }
                     } else if let Some(at) = listed {
@@ -1503,6 +1598,9 @@ pub fn KhoScreen(
                         live: (rev, run),
                     }
                 }
+                if let Some(k) = kho.clone().filter(|_| finds && (check.open)()) {
+                    CheckPanel { check, kho: k, facts: facts(), talk: top, disabled: busy, approve, turned: refused(), on_go: follow, close: end_check }
+                }
             }
             if (base.lost)() && lost.is_none() {
                 p { class: "flex shrink-0 items-center gap-2 text-[var(--err)]", role: "alert",
@@ -1512,6 +1610,7 @@ pub fn KhoScreen(
             } else if let Some(why) = (base.refused)().filter(|_| facts.read().tables.is_empty()) {
                 p { class: "shrink-0 text-[var(--err)]", role: "alert", {why} }
             }
+            {toast(top, busy)}
             if (desk.asking)() {
                 WhoBox { desk, keep: keep_name }
             }
@@ -1523,7 +1622,7 @@ pub fn KhoScreen(
                 }
             }
             // A refused undo has no panel to say it in.
-            if let Some(why) = refused().filter(|_| open.read().is_none() && !(records && sec == Sec::Waiting)) {
+            if let Some(why) = refused().filter(|_| open.read().is_none() && !(check.open)() && !(records && sec == Sec::Waiting)) {
                 p { class: "shrink-0 text-[var(--err)]", role: "alert", {why} }
             }
         }
@@ -1886,6 +1985,7 @@ fn Side(
 /// The frame: title, scrolling body, buttons. Escape closes it.
 #[component]
 pub(crate) fn Panel(
+    #[props(default = "kho-ben")] id: &'static str,
     title: String,
     #[props(default)] wide: bool,
     refused: Option<String>,
@@ -1895,7 +1995,7 @@ pub(crate) fn Panel(
 ) -> Element {
     rsx! {
         aside {
-            id: "kho-ben",
+            id,
             class: if wide {
                 "absolute inset-0 z-20 flex min-h-0 flex-col bg-[var(--surface)] [@container(min-width:860px)]:static [@container(min-width:860px)]:w-[460px] [@container(min-width:860px)]:shrink-0 [@container(min-width:860px)]:rounded-lg [@container(min-width:860px)]:border [@container(min-width:860px)]:border-[var(--border-c)]"
             } else {
@@ -1910,7 +2010,7 @@ pub(crate) fn Panel(
                 }
             },
             header { class: "flex items-center gap-2 border-b border-[var(--border-c)] px-3.5 py-3",
-                h2 { id: "kho-ben-ten", class: "min-w-0 break-words text-sm font-semibold", tabindex: "-1", {title.clone()} }
+                h2 { id: "{id}-ten", class: "min-w-0 break-words text-sm font-semibold", tabindex: "-1", {title.clone()} }
                 button { class: format!("ml-auto {SMALL}"), r#type: "button", onclick: move |_| close.call(()), {t("kho.close")} }
             }
             div { class: "flex min-h-0 flex-1 flex-col gap-3.5 overflow-auto p-3.5", {children} }
@@ -3845,6 +3945,31 @@ mod tests {
             assert!(h.contains(tab.title()), "{h}");
         }
         assert_controls_named(&h);
+    }
+
+    /// 4.8: the search across the store and the quick check stand above every section.
+    #[test]
+    fn the_search_and_the_check_are_there_in_every_tab() {
+        #[component]
+        fn At(i: usize) -> Element {
+            let run = |_| {};
+            rsx! { KhoScreen { title: "Kho", kho: kho(), lost: None, run, on_retry: |()| {}, disabled: false, first: i } }
+        }
+        for (i, tab) in TABS.into_iter().enumerate() {
+            let mut dom = VirtualDom::new_with_props(At, AtProps { i });
+            dom.rebuild_in_place();
+            let h = dioxus_ssr::render(&dom);
+            let on = format!("id=\"{}\"", tab.id());
+            let on = h[h.find(&on).unwrap()..].find("aria-selected=\"true\"");
+            assert!(on.is_some_and(|n| n < 400), "{i} {h}");
+            assert!(
+                h.contains(t("kho.find_all")) && h.contains(t("kho.k_title")),
+                "{i} {h}"
+            );
+            assert_controls_named(&h);
+        }
+        // Nothing to search in without the store.
+        assert!(!whole(None, Some("https://may-chu.test")).contains("kho-tim-het"));
     }
 
     #[test]

@@ -7,6 +7,7 @@ use ahw_core::plugin_kho_du::{
     Bends, Column, DATA, Detail, Log, ORDERS, Opens, Orders, PAGE, Proof, ProofLine, Related, Row,
     Rows, Table, answer, query, summary, text,
 };
+use ahw_core::plugin_kho_kiem::{Laws, laws_query};
 use dioxus::prelude::*;
 use serde_json::{Map, Value, json};
 
@@ -21,9 +22,7 @@ use crate::plugin_kho_bang::{
 use crate::plugin_kho_bc::{Evidence, use_open};
 use crate::plugin_kho_cap::IdButton;
 use crate::plugin_kho_don::OrderView;
-use crate::plugin_kho_muc::{
-    Facts, Item, Place, Sec, Sheet, Spot, dot, items, thousands, whole_table,
-};
+use crate::plugin_kho_muc::{Facts, Item, Place, Sec, Sheet, Spot, dot, items, thousands};
 use crate::plugin_tab::Run;
 use crate::strings::t;
 
@@ -99,13 +98,8 @@ fn record_queries(sec: Sec, this: &Entry, facts: &Facts) -> Vec<Value> {
         for ma in this.ids() {
             let a = json!({ "hanh_dong": "xem", "ma": ma });
             all.push(query(&format!("bc:{ma}"), "bang-chung", a));
+            all.push(laws_query(&ma));
         }
-    }
-    if let Some(b) = facts
-        .table("luat")
-        .filter(|_| matches!(sec, Sec::Materials | Sec::Dies))
-    {
-        all.extend(whole_table("luat", b.so_dong));
     }
     let name = |r: &Row| r.get("ten").map(text).unwrap_or_default();
     let mut ask = |key: String, tool: &str, args: Value| all.push(query(&key, tool, args));
@@ -560,39 +554,62 @@ fn thicknesses(rows: &[Row]) -> Vec<String> {
     all.into_iter().map(|d| d.to_string()).collect()
 }
 
-/// The rules that decide about an entry: those of the materials, or those about dies and bends.
-// shortcut: picks them by the start of their code and by words, until the store links a rule to what
-// it applies to by ID (`luat.ap_cho`, K6).
-pub(crate) fn rules_for(sec: Sec, rules: &[Row]) -> Vec<&Row> {
-    let of = |r: &Row, k: &str| r.get(k).map(text).unwrap_or_default();
-    (rules.iter())
-        .filter(|r| match sec {
-            Sec::Materials => of(r, "ma").starts_with("VL-"),
-            _ => {
-                let words = format!("{} {}", of(r, "khi"), of(r, "thi")).to_lowercase();
-                of(r, "ma").starts_with("GC-")
-                    && ["khuôn", "bẻ", "l nhỏ nhất"]
-                        .iter()
-                        .any(|w| words.contains(w))
+/// The laws of these IDs, each once: those of the entry itself, and those of the whole store.
+pub(crate) fn laws_of(data: &Map<String, Value>, ids: &[String]) -> (Vec<Row>, Vec<Row>) {
+    let mut all = Laws::default();
+    for laws in (ids.iter()).filter_map(|ma| answer::<Laws>(data, &format!("lc:{ma}"))) {
+        for r in laws.dong {
+            if !all.dong.iter().any(|x| x.get("ma_id") == r.get("ma_id")) {
+                all.dong.push(r);
             }
-        })
-        .collect()
+        }
+    }
+    all.split()
 }
 
-fn rule_table(rules: Vec<&Row>, on_go: Callback<Go>) -> Element {
-    let of = |r: &Row, k: &str| r.get(k).map(text).unwrap_or_default();
-    let cells = |r: &Row| {
-        let tone = match of(r, "muc").as_str() {
-            "Chặn" => "text-[var(--err)]",
-            "Hỏi" => "text-[var(--warn)]",
-            _ => "text-[var(--accent-c)]",
-        };
+/// How strict a law is, in words and in the colour that stands for it everywhere.
+pub(crate) fn strict_tag(muc: &str) -> Element {
+    let tone = match muc {
+        "Chặn" => "text-[var(--err)]",
+        "Hỏi" => "text-[var(--warn)]",
+        _ => "text-[var(--accent-c)]",
+    };
+    rsx! { span { class: format!("inline-block self-start whitespace-nowrap rounded-md border border-current px-2 text-xs font-semibold {tone}"), {muc} } }
+}
+
+/// The laws of the entry, and folded away those that hold for everything.
+fn laws_part((own, whole): (Vec<Row>, Vec<Row>), on_go: Callback<Go>) -> Element {
+    if own.is_empty() && whole.is_empty() {
+        return rsx! {};
+    }
+    let left = t("kho.laws_whole").replace("{n}", &whole.len().to_string());
+    part(
+        t("kho.level_rules"),
+        Some(4),
+        rsx! {
+            if own.is_empty() {
+                p { class: NOTE, {t("kho.no_rules_own")} }
+            } else {
+                {rule_table(own, on_go)}
+            }
+            if !whole.is_empty() {
+                details { "data-role": "kho-luat-chung",
+                    summary { class: format!("cursor-pointer {NOTE}"), {left} }
+                    {rule_table(whole, on_go)}
+                }
+            }
+        },
+    )
+}
+
+fn rule_table(rules: Vec<Row>, on_go: Callback<Go>) -> Element {
+    let cells = |r: Row| {
+        let of = |k: &str| r.get(k).map(text).unwrap_or_default();
         let to = Place::new(Sec::Levels, Spot::Sheet(Sheet::Data("luat".into())));
-        let tag = rsx! { span { class: format!("inline-block whitespace-nowrap rounded-md border border-current px-2 text-xs font-semibold {tone}"), {of(r, "muc")} } };
         vec![
-            tag,
-            link(of(r, "khi"), (to, Some(of(r, "ma"))), on_go),
-            plain(of(r, "thi")),
+            strict_tag(&of("muc")),
+            link(of("khi"), (to, Some(of("ma_id"))), on_go),
+            plain(of("thi")),
         ]
     };
     grid(
@@ -653,6 +670,7 @@ fn Record(
             if let Some(ma) = detail.don.ma_id.clone().filter(|_| facts.four_levels()) {
                 {proof(&data, &[ma], talk, facts.strict, open, missing)}
             }
+            {laws_part(laws_of(&data, &ids), on_go)}
         };
     }
     let table = sec.table().and_then(|b| facts.table(b)).cloned();
@@ -735,15 +753,8 @@ fn Record(
             },
             _ => rsx! {},
         }
-        if matches!(sec, Sec::Materials | Sec::Dies) && !facts_rules(&data).is_empty() {
-            {part(t("kho.level_rules"), Some(4), rule_table(rules_for(sec, &facts_rules(&data)), on_go))}
-        }
+        {laws_part(laws_of(&data, &ids), on_go)}
     }
-}
-
-/// The rules among the answers of the record.
-fn facts_rules(data: &Map<String, Value>) -> Vec<Row> {
-    Facts::read(data).rows("luat").to_vec()
 }
 
 /// An answer that is not here: on its way, or it did not come.
@@ -1152,13 +1163,12 @@ mod tests {
     #[test]
     fn kn_7_a_material_shows_its_numbers_bends_evidence_and_rules() {
         let rules = json!({ "dong": [
-            { "ma": "VL-01", "khi": "Cách viết lạ", "thi": "Hỏi người", "muc": "Hỏi" },
-            { "ma": "GC-03", "khi": "Chỉ ghi số khuôn", "thi": "Hiểu là khuôn V", "muc": "Báo" }] });
+            { "ma": "VL-01", "ma_id": "L-VL-01", "khi": "Cách viết lạ", "thi": "Hỏi người", "muc": "Hỏi", "qua": "Vật liệu" }] });
         let h = record(
             Sec::Materials,
             "SUS304 2B",
             json!({
-            "bc:T-VL-0001": { "co": false }, "be:SUS304 2B": bends(), "rows:luat:0": rules }),
+            "bc:T-VL-0001": { "co": false }, "be:SUS304 2B": bends(), "lc:T-VL-0001": rules }),
         );
         holds(
             &h,
@@ -1179,6 +1189,49 @@ mod tests {
         // The thinnest is chosen first; the rules of the dies are not about a material.
         assert!(!h.contains("V12") && !h.contains("Hiểu là khuôn V"), "{h}");
         assert_eq!(h.matches("aria-pressed=\"true\"").count(), 1, "{h}");
+    }
+
+    /// The laws come from the store by the ID of the row, for every kind of record; the ones about
+    /// everything are folded below.
+    #[test]
+    fn a_record_shows_its_own_laws_first_and_folds_those_of_the_whole_store() {
+        let facts = Facts::read(&crate::plugin_kho_cap::tests::coded());
+        for (sec, id) in [
+            (Sec::Materials, "SUS304 2B"),
+            (Sec::Firms, "Khách A › Cuối"),
+            (Sec::Dies, "2"),
+            (Sec::Works, "2"),
+            (Sec::Orders, "7"),
+        ] {
+            let kho = crate::plugin_kho_cap::tests::firms();
+            let this = entry(sec, id, &kho, &facts).unwrap();
+            let all = record_queries(sec, &this, &facts);
+            let asked = |k: String| all.iter().any(|q| q["khoa"] == k);
+            // The test rows of the works have no IDs, as those of an older store.
+            assert_eq!(this.ids().is_empty(), sec == Sec::Works, "{this:?}");
+            for ma in this.ids() {
+                assert!(asked(format!("lc:{ma}")), "{ma}: {all:?}");
+            }
+            assert!(!asked("rows:luat:0".into()), "{all:?}");
+        }
+        let law = |ma: &str, qua: &str| json!({ "ma": ma, "ma_id": format!("L-{ma}"), "khi": format!("Khi {ma}"), "thi": "Hỏi người", "muc": "Hỏi", "qua": qua });
+        let laws = json!({ "dong": [law("GC-07", "Khuôn V"), law("AI-01", "Cả kho"), law("AI-02", "Cả kho")] });
+        let h = record(Sec::Dies, "2", json!({ "lc:D-KN-0002": laws }));
+        let (own, fold) = (
+            h.find("Khi GC-07").unwrap(),
+            h.find("<details data-role=\"kho-luat-chung\"").unwrap(),
+        );
+        assert!(own < fold && fold < h.find("Khi AI-01").unwrap(), "{h}");
+        holds(&h, &["Luật của cả kho (2)"]);
+        let laws = json!({ "dong": [law("AI-01", "Cả kho")] });
+        let h = record(Sec::Dies, "2", json!({ "lc:D-KN-0002": laws }));
+        holds(&h, &[t("kho.no_rules_own"), "Luật của cả kho (1)"]);
+        // Two IDs of one company have the same laws once.
+        let ids = ["T-KH2-0001".to_owned(), "T-KH2-0002".to_owned()];
+        let one = json!({ "dong": [law("KH-01", "Khách"), law("AI-01", "Cả kho")] });
+        let data = json!({ "lc:T-KH2-0001": one, "lc:T-KH2-0002": one });
+        let (own, whole) = laws_of(data.as_object().unwrap(), &ids);
+        assert_eq!((own.len(), whole.len()), (1, 1));
     }
 
     #[test]

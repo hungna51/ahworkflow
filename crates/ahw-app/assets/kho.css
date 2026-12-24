@@ -7,7 +7,25 @@
 .kt-c4 { --c: var(--kt-c4); }
 .kt-o { display: inline-block; flex: none; width: 8px; height: 8px; margin: 0 9px 0 4px; border-radius: 50%; vertical-align: 1px; background: var(--c); box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--c) 22%, transparent), 0 0 8px 3px color-mix(in srgb, var(--c) 42%, transparent); }
 [aria-current="true"] > span > .kt-o { box-shadow: 0 0 0 2px #fff, 0 0 8px 4px rgb(255 255 255 / .45); }
+.kt-dau { display: flex; flex: none; align-items: center; gap: 12px; }
+.kt-tim { position: relative; flex: 1; max-width: 520px; margin: 0 auto; }
+/* Over whatever stands below it, and gone when the focus leaves. */
+.kt-kq { display: none; position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0; max-height: min(60vh, 520px); overflow: auto; padding: 10px 12px; border: 1px solid var(--border-c); border-radius: 8px; background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / .28); }
+.kt-tim:focus-within .kt-kq { display: block; }
+.kt-kq section { margin-top: 10px; }
+.kt-kq h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.kt-kq h2 button { margin-left: auto; }
+.kt-ra { display: block; width: 100%; padding: 6px 8px; border-radius: 6px; text-align: left; overflow-wrap: anywhere; }
+.kt-ra b { font-weight: 600; }
+/* What was asked for comes into view with room for its answer. */
+#kho-kiem-kq, #kho-soan-ten { scroll-margin-bottom: 45vh; }
+[data-role="kho-soan-kq"] { min-height: 45vh; }
+.kt-o2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: end; gap: 14px; }
+button.kt-ra:hover { background: var(--hover-bg); }
+.kt-vuong { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--border-c); border-radius: 8px; background: var(--bg); }
 .kt-b3 { flex: 1; min-height: 0; display: flex; gap: 12px; }
+/* The quick check takes the place of the record or the panel; what is typed there is kept. */
+.kt-b3:has(> #kho-kiem) > :is(.kt-hs, #kho-ben) { display: none; }
 .kt-nav { flex: none; width: 226px; overflow: auto; display: flex; flex-direction: column; gap: 1px; }
 .kt-dong { width: 100%; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 6px; text-align: left; }
 .kt-dong > span:first-child { min-width: 0; overflow-wrap: anywhere; }
@@ -27,7 +45,7 @@
 .kt-nhanh:not(:last-child)::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; border-left: 1.4px solid var(--text-muted); opacity: .7; }
 .kt-nhanh > .kt-cay { margin-left: 9px; }
 .kt-ds { flex: none; width: 250px; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 0 12px; border: solid var(--border-c); border-width: 0 1px; }
-.kt-b3 > .kt-ds ~ #kho-ben { flex: 1; width: auto; max-width: 640px; }
+.kt-b3 > .kt-ds ~ :is(#kho-ben, #kho-kiem) { flex: 1; width: auto; max-width: 640px; }
 .kt-hs { flex: 1; min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 20px; padding: 0 4px 20px; background: var(--bg); }
 .kt-hs > header { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 2px 0 8px; background: var(--bg); }
 .kt-hs > header h2 { flex: 1 1 180px; font-size: 18px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
@@ -114,6 +132,8 @@ td .kt-vet dd::after { content: "\A"; white-space: pre; }
   .kt-tt > ul::before { display: none; }
   .kt-tt li li { grid-template-columns: minmax(70px, 84px) minmax(0, 1fr); gap: 8px; }
   .kt-tt button { height: auto; min-width: 0; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+  .kt-dau { flex-wrap: wrap; gap: 8px; }
+  .kt-tim { order: 3; flex: 1 0 100%; max-width: none; }
   .kt-b3 { flex-direction: column; gap: 10px; }
   .kt-b3 > section { min-height: 0; }
   .kt-nav { width: auto; flex-direction: row; overflow-x: auto; padding-bottom: 4px; }

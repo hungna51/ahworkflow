@@ -121,8 +121,11 @@ fn talk(
     let ready = kho.is_some() && !disabled;
     let asked = have();
     let settled = asked.is_some() && unasked(&wanted, asked.as_ref(), keep).is_empty();
+    // Its own answer is taken even while it has to wait: the next one belongs to somebody else.
+    let here = kho.is_some();
     use_effect(use_reactive!(|(wanted, ready, rev, said, asked)| {
-        if !ready {
+        let came = here && sent.peek().as_ref().is_some_and(|s| s.0 != rev);
+        if !ready && !came {
             return;
         }
         let Some((at, queries)) = sent.take() else {
@@ -745,17 +748,10 @@ fn changes(columns: &[Column], before: &Row, boxes: &[String]) -> Result<Row, St
     Ok(after)
 }
 
-/// The column a refusal is about: the store writes its label or the value in «».
-// shortcut: reads the store's sentences, until the store names the column itself.
-fn refused_column(columns: &[Column], boxes: &[String], why: &str) -> Option<String> {
-    let named: Vec<&str> = (why.split('«').skip(1))
-        .filter_map(|s| Some(s.split_once('»')?.0))
-        .collect();
-    let mut all = columns.iter().zip(boxes).filter(|(c, _)| c.kieu != "co");
-    let label = all.clone().find(|(c, _)| named.contains(&c.nhan.as_str()));
-    label
-        .or_else(|| all.find(|(_, b)| named.contains(&b.trim())))
-        .map(|(c, _)| c.ten.clone())
+/// The first text box among those the store says a refusal is about.
+fn refused_column(columns: &[Column], named: &[String]) -> Option<String> {
+    let mut all = columns.iter().filter(|c| c.kieu != "co");
+    all.find(|c| named.contains(&c.ten)).map(|c| c.ten.clone())
 }
 
 /// A bend or price row has no name of its own: its first values name it.
@@ -818,16 +814,10 @@ pub(crate) fn RowPanel(
     let wrong: Signal<Wrong> = use_signal(|| None);
     let ask = use_ask();
     let proof = use_proof("kho-bc", &table.ten);
-    // The box is found by what was sent: typing in it does not move the reason elsewhere.
     let all = refused;
     let refused = proof.left(all.clone());
-    let at = {
-        let (cols, boxes) = (table.cot.clone(), boxes.clone());
-        use_memo(use_reactive!(|refused| {
-            let now: Vec<String> = boxes.iter().map(|b| b.peek().clone()).collect();
-            refused.and_then(|why| refused_column(&cols, &now, &why))
-        }))
-    };
+    let named = try_use_context::<Desk>().zip(refused.as_ref());
+    let at = named.and_then(|(d, why)| refused_column(&table.cot, &d.boxes(why)));
     let save = {
         let (table, old, boxes, id) = (table.clone(), old.clone(), boxes.clone(), id.clone());
         use_callback(move |()| {
@@ -898,7 +888,7 @@ pub(crate) fn RowPanel(
     rsx! {
         Panel {
             title,
-            refused: refused.clone().filter(|_| at.read().is_none()),
+            refused: refused.clone().filter(|_| at.is_none()),
             close,
             foot: rsx! {
                 if !new {
@@ -946,7 +936,7 @@ pub(crate) fn RowPanel(
                         value,
                         wrong,
                         decimal: c.kieu == "so",
-                        refused: refused.clone().filter(|_| at.read().as_ref() == Some(&c.ten)),
+                        refused: refused.clone().filter(|_| at.as_ref() == Some(&c.ten)),
                         on_enter: save,
                     }
                 }
@@ -1372,21 +1362,19 @@ mod tests {
         assert_eq!(h.matches("Chưa ghi").count(), 5, "{h}");
     }
 
-    /// The store names the column or the value: the box it is about is marked.
+    /// The store names the column: its box is marked, and nothing else.
     #[test]
-    fn a_refused_value_is_found_by_its_column_or_its_text() {
+    fn a_refused_value_stands_at_the_box_the_store_names() {
         let cols = table("x", "gia").cot;
-        let boxes = ["V99".to_owned(), "12.5".into(), "".into()];
-        for (why, at) in [
-            ("«Giá» phải là một số.", Some("gia")),
-            ("Không có khuôn «V99» trong kho.", Some("ten")),
-            ("Không có gì thay đổi.", None),
+        for (named, at) in [
+            (vec!["gia"], Some("gia")),
+            (vec!["gia", "ten"], Some("ten")),
+            (vec!["bang_chung.ngay"], None),
+            (vec![], None),
         ] {
-            assert_eq!(
-                refused_column(&cols, &boxes, why),
-                at.map(str::to_owned),
-                "{why}"
-            );
+            let named: Vec<String> = named.into_iter().map(str::to_owned).collect();
+            let got = refused_column(&cols, &named);
+            assert_eq!(got.as_deref(), at, "{named:?}");
         }
     }
 

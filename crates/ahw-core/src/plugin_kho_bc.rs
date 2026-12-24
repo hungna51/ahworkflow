@@ -81,47 +81,6 @@ pub fn evidence(
     Ok(v)
 }
 
-/// The box a refusal of the evidence is about; `loai` is the choice of its kind.
-// shortcut: reads the store's sentences, until the store names the box itself.
-pub fn refused_at(why: &str) -> Option<&'static str> {
-    // What is missing comes as the labels of the boxes.
-    const LABELS: [(&str, &str); 12] = [
-        ("mã đơn", "don"),
-        ("đoạn trích", "trich"),
-        ("tên tệp", "tep"),
-        ("tab", "tab"),
-        ("dòng", "dong"),
-        ("ngày chép", "ngay"),
-        ("ngày xem", "ngay"),
-        ("ngày", "ngay"),
-        ("tên người", "nguoi"),
-        ("câu trả lời", "tra_loi"),
-        ("địa chỉ", "dia_chi"),
-        ("mã tấm", "ma_tam"),
-    ];
-    const SAID: [(&str, &str); 12] = [
-        ("Góc bẻ thử cần", "ma_tam"),
-        ("Tấm đã bẻ thử chỉ", "loai"),
-        ("Trang web chỉ", "loai"),
-        ("Loại bằng chứng phải", "loai"),
-        ("Ngày của bằng chứng", "ngay"),
-        ("Địa chỉ trang web", "dia_chi"),
-        ("Đoạn trích không có", "trich"),
-        (" không có tin «", "tin"),
-        (" tệp «", "tep"),
-        ("cần `id_don`", "don"),
-        ("trong kho không có id", "don"),
-        (" có nhiều đơn", "don"),
-    ];
-    if let Some((_, need)) = (why.strip_prefix("Bằng chứng «")).and_then(|s| s.split_once("cần "))
-    {
-        let first = need.split([',', '.']).next().unwrap_or_default().trim();
-        let label = LABELS.iter().find(|l| l.0 == first);
-        return Some(label.map_or("tin", |l| l.1));
-    }
-    SAID.iter().find(|s| why.contains(s.0)).map(|s| s.1)
-}
-
 /// Adds the person who makes the change: for the trace in the history, and as the one who confirms
 /// or chooses.
 pub fn signed(tool: &str, mut args: Value, name: &str) -> Value {
@@ -215,49 +174,6 @@ mod tests {
             assert!(!kinds_of(table).contains(&"web"), "{table}");
         }
         assert_eq!(kinds_of("be_thu"), ["tam-thu"]);
-    }
-
-    /// The texts are those of the store at the head this was written for.
-    #[test]
-    fn a_refusal_is_shown_at_the_box_it_is_about() {
-        for (why, at) in [
-            ("Đơn 900112 không có tin «41».", Some("tin")),
-            (
-                "Đoạn trích không có trong tin 4 của đơn 900112.",
-                Some("trich"),
-            ),
-            ("Đơn 900112 không có tệp «a.pdf».", Some("tep")),
-            (
-                "Đơn 900112 có nhiều tệp «a.pdf»: ghi cả tên thư mục.",
-                Some("tep"),
-            ),
-            ("Mã 900112 có nhiều đơn: cần `id_don`.", Some("don")),
-            ("Đơn 900112 trong kho không có id 7.", Some("don")),
-            ("Ngày của bằng chứng phải dạng YYYY-MM-DD.", Some("ngay")),
-            (
-                "Địa chỉ trang web phải bắt đầu bằng https://.",
-                Some("dia_chi"),
-            ),
-            (
-                "Bằng chứng «Tệp gốc của công ty» chưa đủ: cần tab, dòng.",
-                Some("tab"),
-            ),
-            (
-                "Bằng chứng «Người xác nhận» chưa đủ: cần câu trả lời.",
-                Some("tra_loi"),
-            ),
-            (
-                "Trang web chỉ làm bằng chứng cho nghĩa của thuật ngữ, không dùng cho số gia công.",
-                Some("loai"),
-            ),
-            (
-                "Góc bẻ thử cần bằng chứng là tấm đã bẻ thử: mã tấm, và ảnh nếu có.",
-                Some("ma_tam"),
-            ),
-            ("Không có gì thay đổi.", None),
-        ] {
-            assert_eq!(refused_at(why), at, "{why}");
-        }
     }
 
     #[test]

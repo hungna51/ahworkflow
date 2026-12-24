@@ -42,13 +42,17 @@ pub fn KhoOrders(
     display: Display,
     run: EventHandler<Run>,
     on_made: Option<Callback<()>>,
+    /// What the searches start with: that of the orders, and that of the chats.
+    #[props(default)]
+    start: [String; 2],
     /// Its heading.
     children: Element,
 ) -> Element {
-    let mut box_text = use_signal(String::new);
-    let mut find = use_signal(String::new);
-    let mut chat_text = use_signal(String::new);
-    let mut chat = use_signal(String::new);
+    let [first, said] = start;
+    let mut box_text = use_signal(|| first.clone());
+    let mut find = use_signal(|| first);
+    let mut chat_text = use_signal(|| said.clone());
+    let mut chat = use_signal(|| said);
     let mut look = use_signal(|| false);
     let mut from = use_signal(|| 0u64);
     let mut open: Signal<Option<Value>> = use_signal(|| None);
@@ -528,14 +532,14 @@ pub(crate) fn OrderView(
                     p { class: NOTE, {t("kho.order_chat_none")} }
                 }
                 ul {
-                    for (i, m) in detail.chat.iter().enumerate() {
+                    for (i, m) in detail.chat.iter().enumerate().map(|(i, m)| (m.stt.unwrap_or(i as i64), m)) {
                         li {
                             key: "{i}",
                             id: "kho-tin-{i}",
-                            class: if marked == Some(i as i64) { "rounded-md border border-[var(--accent-c)] bg-[var(--hover-bg)] px-2 py-1.5" } else { "border-t border-[var(--border-c)] py-1.5 first:border-t-0" },
-                            tabindex: (marked == Some(i as i64)).then_some("-1"),
+                            class: if marked == Some(i) { "rounded-md border border-[var(--accent-c)] bg-[var(--hover-bg)] px-2 py-1.5" } else { "border-t border-[var(--border-c)] py-1.5 first:border-t-0" },
+                            tabindex: (marked == Some(i)).then_some("-1"),
                             onmounted: move |e| async move {
-                                if marked == Some(i as i64) {
+                                if marked == Some(i) {
                                     let _ = e.set_focus(true).await;
                                 }
                             },
@@ -619,6 +623,27 @@ mod tests {
         let h = dioxus_ssr::render(&dom);
         assert_eq!(h.matches("kho-tung-loi").count(), 1, "{h}");
         assert_controls_named(&h);
+    }
+
+    /// Evidence names a message by its number in the store, not by its place among those shown.
+    #[test]
+    fn a_message_has_the_number_the_store_gives_it() {
+        fn app() -> Element {
+            let act = use_callback(|_: (&'static str, Value)| {});
+            let on_origin = use_callback(|_: String| {});
+            let said = use_signal(|| None);
+            let mut d = detail();
+            let mut later = d.chat[0].clone();
+            later.stt = Some(41);
+            d.chat.push(later);
+            rsx! { OrderView { detail: d, disabled: false, display: UTC, act, on_origin, said } }
+        }
+        let mut dom = VirtualDom::new(app);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        for words in ["id=\"kho-tin-0\"", "id=\"kho-tin-41\"", "Tin 41 · "] {
+            assert!(h.contains(words), "{words}: {h}");
+        }
     }
 
     #[test]

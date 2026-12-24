@@ -1,7 +1,7 @@
 //! G18j articles 2c and 3.9 on the screen: who is at this machine, the evidence asked for with a
 //! change, the old and new values before it is written, and who did what in the history.
 
-use ahw_core::plugin_kho_bc::{Fault, evidence, needs, refused_at, signed};
+use ahw_core::plugin_kho_bc::{Fault, evidence, needs, signed};
 use ahw_core::plugin_kho_du::{Diff, Opens, ProofLine, Row, Trace, text};
 use dioxus::prelude::*;
 use serde_json::Value;
@@ -29,6 +29,8 @@ pub(crate) struct Desk {
     pub asking: Signal<bool>,
     /// The order and the place of the message in its chat.
     pub message: Signal<Option<(String, i64)>>,
+    /// The last refusal and the boxes the store says it is about.
+    pub refusal: Signal<(String, Vec<String>)>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -45,6 +47,17 @@ impl Desk {
             held: Signal::new(None),
             asking: Signal::new(false),
             message: Signal::new(None),
+            refusal: Signal::new(Default::default()),
+        }
+    }
+
+    /// The boxes this refusal is about; none for one that is no longer the last.
+    pub fn boxes(self, why: &str) -> Vec<String> {
+        let last = self.refusal.read();
+        if last.0 == why {
+            last.1.clone()
+        } else {
+            vec![]
         }
     }
 
@@ -149,6 +162,7 @@ pub(crate) struct ProofForm {
     kinds: &'static [&'static str],
     /// The store asks for evidence.
     pub on: bool,
+    desk: Option<Desk>,
     kind: Signal<String>,
     /// `tin` or `tep`: what in the order shows it.
     place: Signal<String>,
@@ -166,6 +180,7 @@ pub(crate) fn use_proof(id: &'static str, table: &str) -> ProofForm {
         id,
         kinds,
         on: desk.is_some_and(|d| (d.on)()),
+        desk,
         kind: use_signal(|| kinds[0].to_owned()),
         place: use_signal(|| "tin".to_owned()),
         boxes: use_hook(|| BOXES.map(|_| Signal::new(String::new()))),
@@ -249,8 +264,14 @@ impl ProofForm {
 
     /// The box on the screen that a refusal is about.
     fn at(self, refused: &Option<String>) -> Option<&'static str> {
-        let key = refused_at(refused.as_ref().filter(|_| self.on)?)?;
-        (key == "loai" || self.shown().contains(&key)).then_some(key)
+        let why = refused.as_ref().filter(|_| self.on)?;
+        let named = self.desk?.boxes(why);
+        let named: Vec<&str> = (named.iter())
+            .filter_map(|b| b.strip_prefix("bang_chung."))
+            // The order is typed by its code; the store looks for it by its id.
+            .map(|b| if b == "id_don" { "don" } else { b })
+            .collect();
+        (["loai"].into_iter().chain(self.shown())).find(|k| named.contains(k))
     }
 
     /// A refusal that is not about one of its boxes.
@@ -494,6 +515,8 @@ pub(crate) mod tests {
         use_context_provider(|| {
             let mut d = Desk::new(person.to_owned());
             d.on.set(true);
+            let why = "Đơn 900112 không có tin «41».".to_owned();
+            d.refusal.set((why, vec!["bang_chung.tin".into()]));
             d
         })
     }
@@ -602,6 +625,49 @@ pub(crate) mod tests {
             ],
         );
         assert_eq!(h.matches("không có tin «41»").count(), 1, "{h}");
+    }
+
+    /// The store names the boxes; one that is not on the screen, or an older refusal, is said below.
+    #[test]
+    fn a_refusal_goes_to_the_box_the_store_names_and_to_no_other() {
+        #[component]
+        fn App(boxes: Vec<String>, last: bool) -> Element {
+            let mut d = desk("An");
+            use_hook(|| {
+                let why = if last {
+                    "Không được."
+                } else {
+                    "Câu khác."
+                };
+                d.refusal.set((why.into(), boxes));
+            });
+            let proof = use_proof("bc", "khuon");
+            let said = Some("Không được.".to_owned());
+            let left = proof.left(said.clone()).is_some();
+            rsx! { ProofBox { proof, refused: said } output { "{left}" } }
+        }
+        let at = |boxes: &[&str], last: bool| {
+            let boxes = boxes.iter().map(|b| (*b).to_owned()).collect();
+            let mut dom = VirtualDom::new_with_props(App, AppProps { boxes, last });
+            dom.rebuild_in_place();
+            dom.render_immediate(&mut dioxus::dioxus_core::NoOpMutations);
+            dioxus_ssr::render(&dom)
+        };
+        let h = at(&["bang_chung.trich"], true);
+        holds(&h, &["bc-trich-loi", "<output>false"]);
+        // Of two boxes the first on the screen; the id of an order is its code to a person.
+        let h = at(&["bang_chung.trich", "bang_chung.id_don"], true);
+        assert!(
+            h.contains("bc-don-loi") && !h.contains("bc-trich-loi"),
+            "{h}"
+        );
+        for h in [
+            at(&["bang_chung.ma_tam"], true),
+            at(&["trich"], true),
+            at(&["bang_chung.trich"], false),
+        ] {
+            assert!(h.contains("<output>true") && !h.contains("-loi\""), "{h}");
+        }
     }
 
     #[test]

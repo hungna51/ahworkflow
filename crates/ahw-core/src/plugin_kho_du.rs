@@ -188,6 +188,8 @@ pub struct Wait {
     pub khac_nhau: Vec<Clash>,
     /// What the store found for a word: `bang_chung` to confirm, or only the case it is in.
     pub goi_y: Value,
+    /// What its own column of the source says.
+    pub nguon: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -551,6 +553,8 @@ pub fn by_part(files: &[OrderFile]) -> Vec<(String, Vec<&OrderFile>)> {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct Message {
+    /// Its place in the chat, from 0, that evidence names; an older store does not say it.
+    pub stt: Option<i64>,
     #[serde(deserialize_with = "or_empty")]
     pub luc: String,
     #[serde(deserialize_with = "or_empty")]

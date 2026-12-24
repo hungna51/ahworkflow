@@ -151,6 +151,9 @@ impl Sec {
     }
 }
 
+/// The table of the holes near a bend line.
+pub(crate) const HOLES: &str = "lo_gan_be";
+
 /// Another table of a section, beside its records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Sheet {
@@ -160,6 +163,8 @@ pub(crate) enum Sheet {
     Plates,
     /// Which order was made after which.
     Links,
+    /// The holes near a bend line, measured in the drawings.
+    Holes,
     /// Rows without evidence.
     Missing,
     History,
@@ -242,6 +247,7 @@ impl Sheet {
             Sheet::Standards => "quy_chuan",
             Sheet::Plates => "tam",
             Sheet::Links => "quan_he",
+            Sheet::Holes => HOLES,
             Sheet::History => "lich_su_tu_vung",
             Sheet::Missing => return None,
         })
@@ -457,7 +463,7 @@ pub(crate) fn home(table: &Table) -> Option<Sec> {
 /// The other tables of a section, in the order of the tree.
 pub(crate) fn sheets(sec: Sec, facts: &Facts) -> Vec<Sheet> {
     let mut data: Vec<&Table> = (facts.tables.iter())
-        .filter(|b| home(b) == Some(sec))
+        .filter(|b| home(b) == Some(sec) && b.ten != HOLES)
         .collect();
     data.sort_by_key(|b| b.ten != "dn_quan_he");
     let mut all: Vec<Sheet> = data
@@ -469,6 +475,8 @@ pub(crate) fn sheets(sec: Sec, facts: &Facts) -> Vec<Sheet> {
         Sec::Orders => {
             all.insert(0, Sheet::Plates);
             all.push(Sheet::Links);
+            // A store that does not measure them has nothing to show.
+            all.extend(facts.level(HOLES).map(|_| Sheet::Holes));
         }
         Sec::Waiting if facts.missing.is_some() => all.push(Sheet::Missing),
         Sec::Levels => all.push(Sheet::History),
@@ -485,6 +493,7 @@ pub(crate) fn sheet_title(sheet: &Sheet, facts: &Facts) -> String {
         Sheet::Standards => "kho.standards",
         Sheet::Plates => "kho.plates",
         Sheet::Links => "kho.relations",
+        Sheet::Holes => "kho.box_holes",
         Sheet::Missing => "kho.missing",
         Sheet::History => "kho.history",
     };
@@ -501,6 +510,7 @@ fn sheet_count(sheet: &Sheet, kho: &Kho, facts: &Facts) -> Option<u64> {
         }
         Sheet::Links => Some(kho.quan_he.len() as u64),
         Sheet::Missing => facts.missing,
+        Sheet::Holes => facts.levels.iter().find(|b| b.table == HOLES)?.rows,
         Sheet::Plates | Sheet::History => None,
     }
 }

@@ -337,6 +337,8 @@ pub struct Kho {
     pub cat_bot: Option<bool>,
     /// Why the store refused the change that was sent; the data is as it was.
     pub loi: Option<String>,
+    /// The boxes that refusal is about; those of the evidence as `bang_chung.ngay`.
+    pub loi_o: Vec<String>,
     pub xong: Option<Done>,
     /// The sheet was copied once: the daily update is off and its materials are edited here (G18h).
     pub bang_tat: bool,
@@ -359,6 +361,7 @@ impl Kho {
         Kho {
             hoi: self.hoi,
             loi: self.loi,
+            loi_o: self.loi_o,
             xong: self.xong,
             ..old
         }
@@ -423,6 +426,21 @@ pub fn fold(s: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
+}
+
+/// The same without marks on Latin letters, spaces and hyphens: how the search across the store reads.
+pub fn loose(s: &str) -> String {
+    icu_normalizer::DecomposingNormalizerBorrowed::new_nfd()
+        .normalize(&fold(s))
+        .chars()
+        // A dakuten stays: it makes another letter.
+        .filter(|c| {
+            !(('\u{300}'..='\u{36f}').contains(c)
+                || c.is_whitespace()
+                || matches!(c, '-' | '−' | '‐' | '‑' | '–' | '—' | '―'))
+        })
+        .map(|c| if c == 'đ' { 'd' } else { c })
+        .collect()
 }
 
 /// A company name without its legal form, polite words, spaces and marks: the rule of the CSV tab of

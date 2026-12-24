@@ -618,7 +618,6 @@ fn WaitPanel(
         let c = table.iter().flat_map(|b| &b.cot).find(|c| c.ten == cot);
         c.map_or_else(|| cot.to_owned(), |c| c.nhan.clone())
     };
-    let source = proof.as_ref().and_then(|p| p.tu_dong.clone());
     let have: Vec<ProofLine> = (proof.iter().flat_map(|p| &p.bang_chung))
         .filter(|b| b.trang_thai != "cu")
         .cloned()
@@ -626,6 +625,10 @@ fn WaitPanel(
     let about = lines.iter().map(offered).find(|s| !s.is_empty());
     let message = lines.iter().find_map(found);
     let facts_here = (table.as_ref().zip(row.as_ref())).map(|(b, r)| columns_of(b, r));
+    // The source the store works out, else what the column of the row says, unless it is shown anyway.
+    let known = |s: &Option<String>| s.clone().filter(|s| !s.is_empty());
+    let own = known(&this.nguon).filter(|s| !facts_here.iter().flatten().any(|f| f.1 == *s));
+    let source = (proof.as_ref().and_then(|p| known(&p.tu_dong))).or(own);
     rsx! {
         Panel {
             title: if this.dong.is_empty() { ma.clone() } else { this.dong.clone() },
@@ -652,7 +655,7 @@ fn WaitPanel(
                     span { key: "{w.vi}", class: "whitespace-nowrap rounded-md border border-[var(--warn)] px-2 text-xs text-[var(--warn)]", {w.vi.clone()} }
                 }
             }
-            if let Some(s) = source.filter(|s| !s.is_empty()) {
+            if let Some(s) = source {
                 p { class: "break-words", {t("kho.source_said")} ": {s}" }
             }
             if let Some(all) = facts_here {
@@ -1044,6 +1047,31 @@ mod tests {
         let on_open = use_callback(|_: Opens| {});
         let proof = serde_json::from_value::<Proof>(proof).ok();
         rsx! { WaitPanel { lines, facts: Facts::read(&data()), row: None, proof, refused: None, said: None, disabled: false, act, close, to: close, on_open } }
+    }
+
+    /// The column "Nguồn" of the row is evidence to look for: it is shown when the store worked out none.
+    #[test]
+    fn a_row_that_waits_shows_what_its_own_source_says() {
+        fn with(proof: Value) -> Element {
+            desk("An");
+            let mut lines: Vec<Wait> = waits();
+            lines.retain(|w| w.ma == "T-CD-0002");
+            for l in &mut lines {
+                l.nguon = Some("Sổ tay xưởng".into());
+            }
+            let act = use_callback(|_: (&'static str, Value)| {});
+            let close = use_callback(|()| {});
+            let on_open = use_callback(|_: Opens| {});
+            let proof = serde_json::from_value::<Proof>(proof).ok();
+            rsx! { WaitPanel { lines, facts: Facts::read(&data()), row: None, proof, refused: None, said: None, disabled: false, act, close, to: close, on_open } }
+        }
+        let h = panel(|| with(json!({ "co": false })));
+        holds(&h, &["Nguồn đang ghi: Sổ tay xưởng"]);
+        let h = panel(|| with(json!({ "co": false, "tu_dong": "Bảng cũ" })));
+        assert!(
+            h.contains("Nguồn đang ghi: Bảng cũ") && !h.contains("Sổ tay"),
+            "{h}"
+        );
     }
 
     #[test]
