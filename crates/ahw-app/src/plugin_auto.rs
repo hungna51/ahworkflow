@@ -6,6 +6,10 @@ use ahw_core::plugin_bang::ColDef;
 use dioxus::prelude::*;
 use serde_json::Value;
 
+/// The rules last read, by source: the Orders tab is built again on each visit, and its button must not blink off.
+#[derive(Clone, Copy)]
+pub struct SeenRules(pub Signal<Option<(String, Vec<AutoRule>)>>);
+
 /// Asks the plugin once a minute, from the app's start, to run the rules that are due. `tell` gets
 /// what a rule wants shown. A failed ask is tried again a minute later.
 pub async fn run_in_background(
