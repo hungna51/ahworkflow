@@ -1,10 +1,7 @@
 //! KH-11 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B1): a turn that does not finish leaves
 //! the kept conversation as it was, and a retry starts from the kept turns plus the new prompt.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::fs;
 use std::sync::Arc;

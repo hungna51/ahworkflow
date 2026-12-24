@@ -10,8 +10,7 @@ use ahw_core::assistant::tools::{Host, Tools};
 use ahw_core::plugins::PluginManager;
 use serde_json::{Value, json};
 
-#[path = "support/tool_rig.rs"]
-mod tool_rig;
+use crate::tool_rig;
 use tool_rig::{ToolRig, rig};
 
 const PLUGIN: &str = env!("CARGO_BIN_EXE_ahw-test-plugin");

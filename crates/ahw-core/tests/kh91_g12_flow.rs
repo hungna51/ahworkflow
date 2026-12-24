@@ -5,10 +5,7 @@
 //! J2 goes through `ai1` and then a second job through `end_conversation` on a source `b`
 //! (the rig has no wire from an `ai` block to the end block).
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use ahw_core::ai::cost::cost_report;
 use keep_rig::{read_step, warm_rig};

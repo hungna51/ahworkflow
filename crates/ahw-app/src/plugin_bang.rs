@@ -274,6 +274,9 @@ pub fn view_menu_options(o: &Orders, name: &str) -> Vec<Opt> {
     opts
 }
 
+/// `ICON_BTN` of a button that is on. Whole, not added to it: the grey classes come later in app.css and would win.
+const ICON_BTN_ON: &str = "flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--accent-c)] bg-[var(--hover-bg)] text-[var(--accent-c)]";
+
 #[component]
 fn ToolButton(
     title: String,
@@ -290,11 +293,7 @@ fn ToolButton(
     rsx! {
         button {
             r#type: "button",
-            class: if on {
-                format!("{ICON_BTN} border-[var(--accent-c)] bg-[var(--hover-bg)] text-[var(--accent-c)]")
-            } else {
-                ICON_BTN.to_owned()
-            },
+            class: if on { ICON_BTN_ON } else { ICON_BTN },
             title: title.clone(),
             "aria-label": title,
             "aria-haspopup": popup.then_some("listbox"),
@@ -435,7 +434,13 @@ pub fn OrdersScreen(
     let mut filters_open = use_signal(|| false);
     let mut colors_open = use_signal(|| false);
     let mut auto_open = use_signal(|| false);
-    let mut auto_rules: Signal<Vec<ahw_core::plugin_auto::AutoRule>> = use_signal(Vec::new);
+    let seen_rules = try_use_context::<crate::plugin_auto::SeenRules>();
+    let mut auto_rules: Signal<Vec<ahw_core::plugin_auto::AutoRule>> = use_signal(|| {
+        let seen = seen_rules.and_then(|s| s.0.peek().clone());
+        seen.filter(|(source, _)| *source == orders.source)
+            .map(|(_, rules)| rules)
+            .unwrap_or_default()
+    });
     let mut auto_notice: Signal<Option<String>> = use_signal(|| None);
     let mut auto_busy = use_signal(|| false);
     let auto_side = side.clone();
@@ -453,6 +458,9 @@ pub fn OrdersScreen(
             };
             match s.call_within("auto", op.stdin(&src), timeout).await {
                 Ok(ahw_core::plugin_tim::Side::Auto(reply)) => {
+                    if let Some(mut seen) = seen_rules {
+                        seen.0.set(Some((src.clone(), reply.rules.clone())));
+                    }
                     auto_rules.set(reply.rules);
                     let mut parts = Vec::new();
                     if !reply.message.is_empty() {
@@ -468,14 +476,14 @@ pub fn OrdersScreen(
             auto_busy.set(false);
         });
     });
-    // Load Auto rules for the current source whenever the source changes or the panel opens.
+    // Load Auto rules when the source comes on screen (the button is lit while one is on) and when the panel opens.
     {
         let src = orders.source.clone();
         let opened = auto_open();
         let has_side = side.is_some();
         use_effect(use_reactive!(|src, opened| {
             let _ = (src, opened);
-            if has_side && opened {
+            if has_side {
                 auto_run.call(ahw_core::plugin_auto::AutoOp::List);
             }
         }));
@@ -1656,5 +1664,100 @@ pub(crate) mod tests {
         let s = html(Query::default(), false);
         assert!(s.contains("placeholder=\"Tìm kiếm\""));
         assert!(!s.contains("Tìm trong danh sách"));
+    }
+
+    #[derive(Props, Clone, PartialEq)]
+    struct S {
+        o: Orders,
+        more: More,
+        side: SideRun,
+    }
+
+    #[allow(non_snake_case)]
+    fn SideRoot(p: S) -> Element {
+        let run = use_callback(|_: Run| {});
+        rsx! { OrdersScreen { orders: p.o, more: p.more, run, disabled: false, side: p.side } }
+    }
+
+    #[test]
+    fn a_button_that_is_on_has_the_accent_and_no_grey() {
+        let s = html(Query::default().pick_group("HAN"), false);
+        let on = tag_of(&s, "orders-group");
+        assert!(on.contains("data-on=\"true\"") && on.contains("text-[var(--accent-c)]"));
+        assert!(
+            !on.contains("--text-muted") && !on.contains("--border-c"),
+            "{on}"
+        );
+    }
+
+    /// Coming back to the tab, the ⚡ button is lit from the first frame, for the source the rules were read from.
+    #[test]
+    fn the_auto_button_does_not_blink_on_a_new_visit() {
+        #[derive(Props, Clone, PartialEq)]
+        struct V {
+            source: &'static str,
+        }
+        #[allow(non_snake_case)]
+        fn Visit(p: V) -> Element {
+            let (o, more) = sample(Query::default());
+            let source = if p.source.is_empty() {
+                o.source.clone()
+            } else {
+                p.source.to_owned()
+            };
+            use_context_provider(|| {
+                let rule = serde_json::json!({ "ten": "Chuyển tin", "bat": true });
+                let rules = ahw_core::plugin_auto::AutoRule::from_json(&rule)
+                    .into_iter()
+                    .collect();
+                crate::plugin_auto::SeenRules(Signal::new(Some((source, rules))))
+            });
+            rsx! { Root { o, more, busy: false } }
+        }
+        let lit = |source| {
+            let mut dom = VirtualDom::new_with_props(Visit, V { source });
+            dom.rebuild_in_place();
+            tag_of(&dioxus_ssr::render(&dom), "orders-auto").contains("data-on=\"true\"")
+        };
+        assert!(lit(""));
+        assert!(!lit("nguồn khác"));
+    }
+
+    /// The ⚡ button says a rule is on as soon as the list is on screen; the panel need not be opened first.
+    #[cfg(windows)]
+    #[test]
+    fn the_auto_button_is_lit_before_its_panel_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("gia.cmd"), "@type tra-loi.json\r\n").unwrap();
+        let lit = |on: bool, secs: u64| {
+            let reply = serde_json::json!({
+                "view": "auto_ds", "auto": [{ "ten": "Chuyển tin", "bat": on }],
+            });
+            std::fs::write(dir.path().join("tra-loi.json"), reply.to_string()).unwrap();
+            let (o, more) = sample(Query::default());
+            let command = ["gia.cmd", "tab", "don"].map(str::to_owned).to_vec();
+            let side = SideRun::new(None, "p".into(), dir.path().into(), command);
+            let mut dom = VirtualDom::new_with_props(SideRoot, S { o, more, side });
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                dom.rebuild_in_place();
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+                while std::time::Instant::now() < until {
+                    let step = std::time::Duration::from_millis(200);
+                    let _ = tokio::time::timeout(step, dom.wait_for_work()).await;
+                    dom.render_immediate(&mut dioxus::core::NoOpMutations);
+                    if tag_of(&dioxus_ssr::render(&dom), "orders-auto").contains("data-on=\"true\"")
+                    {
+                        return true;
+                    }
+                }
+                false
+            })
+        };
+        assert!(lit(true, 20));
+        assert!(!lit(false, 3));
     }
 }

@@ -3,9 +3,7 @@
 use serde_json::{Value, json};
 use std::fs;
 
-#[path = "support/plugin_rig.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::plugin_rig as rig;
 use rig::{ListenRig, wait_until};
 
 fn job(key: &str, outputs: Value) -> Value {

@@ -10,9 +10,7 @@ use ahw_core::command::purge_as;
 use ahw_core::context::Context;
 use ahw_core::retention::{Remover, plan};
 
-#[path = "support/retention.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::retention as rig;
 use rig::{Home, NOW};
 
 /// Fails for paths with `bad` in them.

@@ -1,7 +1,6 @@
 //! G6 U-06: `download` leaves a whole file or nothing.
 
-#[path = "support/update_rig.rs"]
-mod rig;
+use crate::update_rig as rig;
 
 use std::time::Duration;
 

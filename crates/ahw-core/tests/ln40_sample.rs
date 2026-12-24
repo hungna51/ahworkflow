@@ -13,9 +13,7 @@ use ahw_core::plugin_settings::save_value;
 use ahw_core::registry;
 use serde_json::{Value, json};
 
-#[path = "support/plugin_rig.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::plugin_rig as rig;
 
 fn sample() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugins-mau/nghe-mau")

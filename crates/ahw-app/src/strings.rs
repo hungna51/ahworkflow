@@ -1723,7 +1723,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("chat.you", "Bạn"),
     ("chat.image", "Ảnh trong tin"),
     ("chat.copy_link", "Chép liên kết"),
-    ("chat.react", "Thả biểu cảm"),
+    ("chat.react", "Thả tim"),
     ("chat.picker", "Bộ chọn biểu cảm"),
     ("chat.search_emoji", "Tìm biểu cảm"),
     ("chat.recent", "Dùng gần đây"),

@@ -18,12 +18,9 @@ use ahw_core::assistant::session::{SessionEvent as E, SessionLog};
 use ahw_core::claude::{Cli as ClaudeCli, Engine, Mode, Pipe};
 use serde_json::{Value, json};
 
-#[path = "support/agent_rig.rs"]
-mod agent_rig;
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/tool_rig.rs"]
-mod tool_rig;
+use crate::agent_rig;
+use crate::fake_model;
+use crate::tool_rig;
 use agent_rig::{Chat, chat};
 use fake_model::FakeModel;
 use tool_rig::{ToolRig, rig};

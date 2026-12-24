@@ -6,10 +6,7 @@
 //! leaves out what is the data of the job as it came in: the `in` folder of each job of a
 //! block, and the `out` of the source block `a`, which holds the text the job was started with.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::fs;
 use std::path::Path;

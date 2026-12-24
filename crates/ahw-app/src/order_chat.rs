@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use ahw_core::order_chat::{
     Chat, MAX_FILES, MAX_MEMBERS, Member, Msg, Pick, RECENT, Reaction, channel_code, channel_title,
-    drop_mention, emoji, insert_mention, is_image, keywords, mention_query, parse_chat,
-    parse_members, plan_files, split_mentions, tags_in, unbase64,
+    drop_mention, insert_mention, is_image, mention_query, parse_chat, parse_members, plan_files,
+    split_mentions, tags_in, unbase64,
 };
 use ahw_core::order_window::{name_color, safe_to_open, size_text};
 use chrono::Timelike;
@@ -53,9 +53,6 @@ pub enum Ca {
     Over(bool),
     Drop(Vec<PathBuf>),
     Translate(String),
-    OpenPicker(Option<String>),
-    PickerQuery(String),
-    PickerAt(usize),
     React(String, String),
     CopyLink(String),
     OpenImage(String),
@@ -110,7 +107,6 @@ pub struct ChatProps {
 
 /// The accent at 18% over what is behind: mine (bubble, reaction, thread button). Not a class: Tailwind escapes the commas.
 const TINT: &str = "background-color:color-mix(in srgb, var(--accent-c) 18%, transparent)";
-const SPRING: &str = "ease-[cubic-bezier(.34,1.45,.64,1)]";
 const GHOST: &str = "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-c)]";
 
 fn svg(d: &'static str) -> Element {
@@ -147,29 +143,6 @@ pub fn mention_rows<'a>(draft: &str, members: &'a [Member]) -> Vec<&'a Member> {
         .filter(|m| q.is_empty() || match_span(&m.name, q).is_some())
         .take(MAX_MEMBERS)
         .collect()
-}
-
-/// The reactions the picker shows for a search, the recent ones first when nothing is typed.
-pub fn picker_rows(kinds: &[String], recent: &[String], query: &str) -> Vec<String> {
-    let q = query.trim().to_lowercase();
-    let hit = |k: &String| {
-        q.is_empty()
-            || keywords(k).to_lowercase().contains(&q)
-            || k.to_lowercase().contains(&q)
-            || emoji(k) == q
-    };
-    let mut out: Vec<String> = recent
-        .iter()
-        .filter(|r| kinds.contains(r))
-        .cloned()
-        .collect();
-    for k in kinds {
-        if !out.contains(k) {
-            out.push(k.clone());
-        }
-    }
-    out.retain(hit);
-    out
 }
 
 fn bubble(m: &Msg, p: &ChatProps, names: &[String]) -> Element {
@@ -260,171 +233,139 @@ fn bubble(m: &Msg, p: &ChatProps, names: &[String]) -> Element {
     }
 }
 
-fn reactions(m: &Msg, p: &ChatProps, open: bool) -> Element {
-    let on = p.on_act;
-    let kinds = match &p.load {
-        ChatLoad::Ready(c) => c.kinds.clone(),
-        _ => Vec::new(),
-    };
-    let rows = p
-        .picker
-        .as_ref()
-        .map(|k| picker_rows(&kinds, &p.recent, &k.query))
-        .unwrap_or_default();
+fn heart_outline_svg() -> Element {
     rsx! {
-        div { class: format!("relative flex flex-wrap items-center gap-1 {}", if m.mine { "justify-end" } else { "" }), "data-role": "chat-reactions",
-            for r in m.reactions.iter() {
-                {reaction_chip(m, r, &kinds, on)}
-            }
-            button {
-                class: format!("{GHOST} h-6 w-6 {}", if m.reactions.is_empty() && !open { "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" } else { "" }),
-                r#type: "button",
-                title: t("chat.react"),
-                "aria-label": t("chat.react"),
-                "aria-haspopup": "dialog",
-                "aria-expanded": open.to_string(),
-                "data-role": "chat-react-open",
-                id: format!("chat-react-{}", m.id),
-                onclick: { let id = m.id.clone(); move |_| on.call(Ca::OpenPicker(if open { None } else { Some(id.clone()) })) },
-                {svg("M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18zM8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01")}
-            }
-            if open && let Some(k) = &p.picker {
-                {picker(m, k, &rows, &p.recent, on)}
-            }
+        svg {
+            class: "h-3.5 w-3.5",
+            view_box: "0 0 24 24",
+            fill: "none",
+            stroke: "currentColor",
+            stroke_width: "1.9",
+            stroke_linecap: "round",
+            stroke_linejoin: "round",
+            "aria-hidden": "true",
+            path { d: "M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" }
         }
     }
 }
 
-/// The name a reader hears for a reaction; one that is not Teams' own (an emoji put there in Teams) is read as it is.
-fn kind_label(kind: &str) -> String {
-    match kind {
-        "like" => t("chat.k_like"),
-        "heart" => t("chat.k_heart"),
-        "laugh" => t("chat.k_laugh"),
-        "surprised" => t("chat.k_surprised"),
-        "sad" => t("chat.k_sad"),
-        "angry" => t("chat.k_angry"),
-        other => return other.to_owned(),
+fn heart_filled_svg() -> Element {
+    rsx! {
+        svg {
+            class: "h-3.5 w-3.5",
+            view_box: "0 0 24 24",
+            fill: "currentColor",
+            "aria-hidden": "true",
+            path { d: "M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" }
+        }
     }
-    .to_owned()
 }
 
-fn reaction_chip(m: &Msg, r: &Reaction, kinds: &[String], on: EventHandler<Ca>) -> Element {
-    let label = format!("{} {}", kind_label(&r.kind), r.n);
-    // Someone else's reaction that Graph would not take from us (M19) cannot be switched on from here.
-    let locked = !r.mine && !kinds.contains(&r.kind);
+/// Collapses any reaction list into a single `heart` summary.
+/// The Teams plugin already deduplicates by `nguoi_id`; this fallback keeps the UI minimal
+/// if an older plugin or caller passes multiple reaction kinds.
+fn collapse_to_heart(list: &[Reaction]) -> Option<Reaction> {
+    if list.is_empty() {
+        return None;
+    }
+    if list.len() == 1 && list[0].kind == "heart" {
+        return Some(list[0].clone());
+    }
+    let mut who: Vec<String> = Vec::new();
+    let mut max_n = 0u32;
+    let mut mine = false;
+    for r in list {
+        if r.mine {
+            mine = true;
+        }
+        if r.n > max_n {
+            max_n = r.n;
+        }
+        for name in &r.who {
+            let trimmed = name.trim();
+            if !trimmed.is_empty() && !who.iter().any(|w| w == trimmed) {
+                who.push(trimmed.to_owned());
+            }
+        }
+    }
+    let n = if who.is_empty() {
+        max_n.max(1)
+    } else {
+        (who.len() as u32).max(max_n)
+    };
+    Some(Reaction {
+        kind: "heart".to_owned(),
+        n,
+        mine,
+        who,
+    })
+}
+
+/// Optimistically toggles the single heart reaction on a message.
+fn toggle_heart(m: &mut Msg) -> bool {
+    let was_mine = m.reactions.iter().any(|r| r.mine);
+    if let Some(mut h) = collapse_to_heart(&m.reactions) {
+        if was_mine {
+            h.mine = false;
+            h.n = h.n.saturating_sub(1);
+            m.reactions = if h.n == 0 { Vec::new() } else { vec![h] };
+            false
+        } else {
+            h.mine = true;
+            h.n += 1;
+            m.reactions = vec![h];
+            true
+        }
+    } else {
+        m.reactions = vec![Reaction {
+            kind: "heart".to_owned(),
+            n: 1,
+            mine: true,
+            who: Vec::new(),
+        }];
+        true
+    }
+}
+
+fn heart_hover_button(m: &Msg, on: EventHandler<Ca>) -> Element {
+    let id = m.id.clone();
     rsx! {
         button {
-            key: "{r.kind}",
-            class: format!("flex h-6 items-center gap-1 rounded-full border px-2 text-xs {}", if r.mine { "border-[var(--accent-c)]" } else { "border-[var(--border-c)] hover:bg-[var(--hover-bg)] disabled:cursor-default disabled:hover:bg-transparent" }),
-            style: r.mine.then_some(TINT),
+            class: "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] opacity-0 transition hover:bg-[var(--hover-bg)] hover:text-[var(--accent-c)] focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-c)] group-hover:opacity-100 group-focus-within:opacity-100",
             r#type: "button",
-            disabled: locked,
-            "aria-pressed": r.mine.to_string(),
-            "aria-label": label,
-            title: r.who.join(", "),
-            "data-role": "chat-reaction",
-            onclick: { let (id, k) = (m.id.clone(), r.kind.clone()); move |_| on.call(Ca::React(id.clone(), k.clone())) },
-            span { "aria-hidden": "true", {emoji(&r.kind).to_owned()} }
-            span { "{r.n}" }
+            title: t("chat.react"),
+            "aria-label": t("chat.react"),
+            "aria-pressed": "false",
+            "data-role": "chat-react-open",
+            id: format!("chat-react-{}", m.id),
+            onclick: move |_| on.call(Ca::React(id.clone(), "heart".to_owned())),
+            {heart_outline_svg()}
         }
     }
 }
 
-/// The box of item 21.5: search, the recent ones, then the grid of eight columns.
-fn picker(
-    m: &Msg,
-    k: &Picker,
-    rows: &[String],
-    recent: &[String],
-    on: EventHandler<Ca>,
-) -> Element {
-    let n = rows.len();
-    let (at, rows_now) = (k.at, rows.to_vec());
+fn heart_chip(m: &Msg, r: &Reaction, on: EventHandler<Ca>) -> Element {
     let id = m.id.clone();
-    let cell = {
-        let id = id.clone();
-        move |kind: &String, i: Option<usize>| {
-            let (id2, k2) = (id.clone(), kind.clone());
-            let lit = i.is_some_and(|i| i == k.at);
-            rsx! {
-                button {
-                    key: "{kind}-{i:?}",
-                    class: format!("flex h-8 w-8 items-center justify-center rounded-lg text-lg transition-transform duration-200 {SPRING} hover:scale-125 focus-visible:scale-125 motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:focus-visible:scale-100 {}", if lit { "bg-[var(--hover-bg)]" } else { "" }),
-                    r#type: "button",
-                    "aria-label": format!("{} {}", t("chat.react"), kind_label(kind)),
-                    "data-role": "chat-emoji",
-                    onclick: move |_| on.call(Ca::React(id2.clone(), k2.clone())),
-                    span { "aria-hidden": "true", {emoji(kind).to_owned()} }
-                }
-            }
-        }
+    let label = format!("{} {}", t("chat.k_heart"), r.n);
+    let color = if r.mine {
+        "text-[var(--accent-c)]"
+    } else {
+        "text-[var(--text-muted)]"
     };
-    let mid = id.clone();
+    let tip = r.who.join(", ");
     rsx! {
-        div {
-            class: "ahw-pop absolute bottom-full left-0 z-40 mb-1 w-72 max-w-[90vw] rounded-xl bg-[var(--surface)] p-2 shadow-lg ring-1 ring-[var(--border-c)]",
-            role: "dialog",
-            "aria-label": t("chat.picker"),
-            "data-role": "chat-picker",
-            onkeydown: move |e: KeyboardEvent| {
-                if e.key() == Key::Escape {
-                    // Closes the box only; the window stays.
-                    e.stop_propagation();
-                    e.prevent_default();
-                    on.call(Ca::OpenPicker(None));
-                }
-            },
-            input {
-                // The arrows and Enter belong to the search box only: Enter on another button is that button's click.
-                onkeydown: move |e: KeyboardEvent| {
-                    if e.is_composing() {
-                        return;
-                    }
-                    let step = |d: isize| {
-                        if n > 0 {
-                            e.prevent_default();
-                            on.call(Ca::PickerAt((at as isize + d).clamp(0, n as isize - 1) as usize));
-                        }
-                    };
-                    match e.key() {
-                        Key::ArrowRight => step(1),
-                        Key::ArrowLeft => step(-1),
-                        Key::ArrowDown => step(8),
-                        Key::ArrowUp => step(-8),
-                        Key::Home => step(-(at as isize)),
-                        Key::End => step(n as isize),
-                        Key::Enter => {
-                            e.prevent_default();
-                            if let Some(kind) = rows_now.get(at).or(rows_now.first()) {
-                                on.call(Ca::React(mid.clone(), kind.clone()));
-                            }
-                        }
-                        _ => {}
-                    }
-                },
-                class: "mb-2 h-8 w-full rounded-lg border border-[var(--accent-c)] bg-[var(--bg)] px-2 text-sm outline-none",
-                r#type: "text",
-                placeholder: t("chat.search_emoji"),
-                "aria-label": t("chat.search_emoji"),
-                value: k.query.clone(),
-                onmounted: |e: MountedEvent| { let el = e.data(); spawn(async move { let _ = el.set_focus(true).await; }); },
-                oninput: move |e| on.call(Ca::PickerQuery(e.value())),
-            }
-            if k.query.is_empty() && !recent.is_empty() {
-                div { class: "mb-2 grid grid-cols-8 gap-0.5 border-b border-[var(--border-c)] pb-2", role: "group", "aria-label": t("chat.recent"),
-                    for kind in recent.iter().take(RECENT) {
-                        {cell(kind, None)}
-                    }
-                }
-            }
-            div { class: "grid grid-cols-8 gap-0.5", role: "group", "data-role": "chat-emoji-grid",
-                for (i, kind) in rows.iter().enumerate() {
-                    {cell(kind, Some(i))}
-                }
-                if rows.is_empty() {
-                    p { class: "col-span-8 px-1 py-2 text-sm text-[var(--text-muted)]", {t("chat.no_emoji")} }
-                }
+        div { class: format!("flex items-center {}", if m.mine { "justify-end" } else { "" }), "data-role": "chat-reactions",
+            button {
+                class: format!("inline-flex h-5 items-center gap-1 rounded-full px-1.5 text-xs transition-colors hover:bg-[var(--hover-bg)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-c)] {color}"),
+                r#type: "button",
+                "aria-pressed": r.mine.to_string(),
+                "aria-label": label,
+                title: if tip.is_empty() { t("chat.react").to_owned() } else { tip },
+                "data-role": "chat-reaction",
+                id: format!("chat-react-{}", m.id),
+                onclick: move |_| on.call(Ca::React(id.clone(), "heart".to_owned())),
+                {heart_filled_svg()}
+                span { "{r.n}" }
             }
         }
     }
@@ -432,7 +373,7 @@ fn picker(
 
 fn message(m: &Msg, p: &ChatProps, names: &[String]) -> Element {
     let on = p.on_act;
-    let open = p.picker.as_ref().is_some_and(|k| k.msg == m.id);
+    let heart = collapse_to_heart(&m.reactions);
     let tr = p.trans.get(&m.id);
     rsx! {
         article {
@@ -455,7 +396,12 @@ fn message(m: &Msg, p: &ChatProps, names: &[String]) -> Element {
                         }
                     }
                 }
-                {bubble(m, p, names)}
+                div { class: format!("flex max-w-full items-end gap-1 {}", if m.mine { "flex-row-reverse" } else { "" }),
+                    {bubble(m, p, names)}
+                    if heart.is_none() {
+                        {heart_hover_button(m, on)}
+                    }
+                }
                 match tr {
                     Some(Tr::Busy) => rsx! { p { class: "text-xs text-[var(--text-muted)]", role: "status", {t("chat.translating")} } },
                     Some(Tr::Done(s)) => rsx! {
@@ -467,7 +413,9 @@ fn message(m: &Msg, p: &ChatProps, names: &[String]) -> Element {
                     Some(Tr::Failed(why)) => rsx! { p { class: "text-xs text-[var(--err)]", role: "alert", "{why}" } },
                     None => rsx! {},
                 }
-                {reactions(m, p, open)}
+                if let Some(r) = &heart {
+                    {heart_chip(m, r, on)}
+                }
             }
         }
     }
@@ -1643,34 +1591,12 @@ pub fn ChatPane(
                 );
             });
         }
-        Ca::OpenPicker(x) => {
-            if x.is_none()
-                && let Some(k) = picker.peek().as_ref()
-            {
-                focus_react(&k.msg);
-            }
-            picker.set(x.map(|msg| Picker {
-                msg,
-                query: String::new(),
-                at: 0,
-            }));
-        }
-        Ca::PickerQuery(q) => {
-            if let Some(k) = picker.write().as_mut() {
-                k.query = q;
-                k.at = 0;
-            }
-        }
-        Ca::PickerAt(i) => {
-            if let Some(k) = picker.write().as_mut() {
-                k.at = i;
-            }
-        }
-        Ca::React(id, kind) => {
+        Ca::React(id, _kind) => {
             // One call at a time per message: a second click waits for the first to be answered.
             if reacting.peek().contains(&id) {
                 return;
             }
+            let kind = "heart".to_owned();
             picker.set(None);
             focus_react(&id);
             // On screen at once; the plugin call follows and the thread is read again.
@@ -1682,7 +1608,7 @@ pub fn ChatPane(
                     t.msgs
                         .iter_mut()
                         .find(|m| m.id == id)
-                        .map(|m| (i, m.toggle(&kind)))
+                        .map(|m| (i, toggle_heart(m)))
                 });
                 let Some((i, on)) = hit else {
                     return;
@@ -2175,50 +2101,42 @@ mod tests {
     }
 
     #[test]
-    fn cs_34_the_picker_has_search_the_six_reactions_and_labels_for_the_reader() {
+    fn cs_34_no_emoji_picker_is_rendered_in_heart_only_mode() {
         let mut p = props(ChatLoad::Ready(chat(false)));
         p.picker = Some(Picker {
             msg: "m1".into(),
             query: String::new(),
             at: 0,
         });
-        let h = html(p.clone());
+        let h = html(p);
         assert!(
-            h.contains("data-role=\"chat-picker\"")
-                && h.contains("Tìm biểu cảm")
-                && h.contains("w-72"),
-            "{h}"
+            !h.contains("data-role=\"chat-picker\"") && !h.contains("data-role=\"chat-emoji\""),
+            "emoji picker should not render in minimal heart mode: {h}"
         );
-        assert_eq!(h.matches("data-role=\"chat-emoji\"").count(), 6, "{h}");
-        assert!(
-            h.contains("👍") && h.contains("😡") && h.contains("aria-label"),
-            "{h}"
-        );
-        assert!(
-            h.contains("hover:scale-125") && h.contains("aria-pressed"),
-            "{h}"
-        );
-        // A search narrows it; the recent one is first, and the row of recent ones shows when there are any.
-        let kinds = chat(false).kinds;
-        assert_eq!(picker_rows(&kinds, &[], "tim"), vec!["heart".to_owned()]);
-        assert_eq!(picker_rows(&kinds, &["sad".into()], "")[0], "sad");
-        p.recent = vec!["sad".into()];
-        assert_eq!(html(p).matches("data-role=\"chat-emoji\"").count(), 7);
     }
 
     #[test]
-    fn cs_35_a_reaction_chip_is_a_toggle_that_says_if_it_is_mine() {
+    fn cs_35_a_heart_reaction_chip_is_a_toggle_and_zero_state_hides_on_hover() {
         let h = html(props(ChatLoad::Ready(chat(false))));
         assert!(
             h.contains("data-role=\"chat-reaction\"")
                 && h.contains("aria-pressed=\"false\"")
-                && h.contains("❤️"),
+                && h.contains("aria-label=\"Yêu thích 1\"")
+                && h.contains("text-[var(--text-muted)]"),
             "{h}"
         );
         assert!(
             h.contains("data-role=\"chat-react-open\"")
-                && h.contains("opacity-0 group-hover:opacity-100"),
-            "the button of a message with none hides: {h}"
+                && h.contains("opacity-0")
+                && h.contains("group-hover:opacity-100"),
+            "the button of a message with none hides until hover: {h}"
+        );
+        let mut c = chat(false);
+        c.threads[0].msgs[0].reactions[0].mine = true;
+        let mine = html(props(ChatLoad::Ready(c)));
+        assert!(
+            mine.contains("aria-pressed=\"true\"") && mine.contains("text-[var(--accent-c)]"),
+            "{mine}"
         );
     }
 
@@ -2252,26 +2170,40 @@ mod tests {
     }
 
     #[test]
-    fn cs_39_someone_elses_reaction_that_cannot_be_set_is_a_dead_chip_and_the_names_are_words() {
+    fn cs_39_all_reactions_collapse_to_one_heart_and_dedupe_people() {
         let mut c = chat(false);
-        c.threads[0].msgs[0].reactions.push(Reaction {
-            kind: "🙏".into(),
-            n: 2,
-            mine: false,
-            who: vec![],
-        });
+        c.threads[0].msgs[0].reactions = vec![
+            Reaction {
+                kind: "like".into(),
+                n: 1,
+                mine: false,
+                who: vec!["An".into()],
+            },
+            Reaction {
+                kind: "🙏".into(),
+                n: 1,
+                mine: true,
+                who: vec!["An".into()],
+            },
+            Reaction {
+                kind: "custom".into(),
+                n: 1,
+                mine: false,
+                who: vec!["Bình".into()],
+            },
+        ];
         let h = html(props(ChatLoad::Ready(c)));
-        assert_eq!(h.matches("data-role=\"chat-reaction\"").count(), 2, "{h}");
-        let btn = |emoji: &str| {
-            let at = h.find(emoji).unwrap();
-            h[h[..at].rfind("<button").unwrap()..at].to_owned()
-        };
-        assert!(btn("🙏").contains("disabled="), "{h}");
-        assert!(!btn("❤️").contains("disabled="), "{h}");
+        assert_eq!(h.matches("data-role=\"chat-reaction\"").count(), 1, "{h}");
         assert!(
-            h.contains("aria-label=\"Yêu thích 1\""),
-            "the label is a word, not the Graph name: {h}"
+            h.contains("aria-label=\"Yêu thích 2\"")
+                && h.contains("title=\"An, Bình\"")
+                && h.contains("aria-pressed=\"true\"")
+                && h.contains("text-[var(--accent-c)]"),
+            "{h}"
         );
+        let at = h.find("data-role=\"chat-reaction\"").unwrap();
+        let chip = &h[h[..at].rfind("<button").unwrap()..at];
+        assert!(!chip.contains("disabled="), "{chip}");
     }
 
     #[test]

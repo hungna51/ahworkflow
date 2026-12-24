@@ -1,10 +1,7 @@
 //! KH-37, KH-38 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B2; items 15, 26, 29, 47): a turn
 //! that meets a cold cache goes on and pays for the write; a summary call is costed too.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::fs;
 

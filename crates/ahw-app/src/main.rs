@@ -778,6 +778,7 @@ fn app() -> Element {
         .map_err(|e| eprintln!("intake: {e}"))
         .ok()
     });
+    use_context_provider(|| plugin_auto::SeenRules(Signal::new(None)));
     // The Auto rules of the Orders tab run whichever tab is open.
     use_hook(|| {
         let manager = consume_context::<Arc<PluginManager>>();

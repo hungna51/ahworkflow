@@ -1,10 +1,7 @@
 //! KH-67, KH-69 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B4; items 40, 41): a `cli` model
 //! goes on in the session of the turn before, and starts a new one when it cannot.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use ahw_core::ai::models::ModelKind;
 use keep_rig::Kr;

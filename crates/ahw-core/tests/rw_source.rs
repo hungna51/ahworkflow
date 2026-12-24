@@ -7,14 +7,10 @@ use ahw_core::engine::Engine;
 use ahw_core::registry;
 use serde_json::{Value, json};
 
-#[path = "support/plugin_rig.rs"]
-#[allow(dead_code)]
-mod plugin;
+use crate::plugin_rig as plugin;
 use plugin::{ListenRig, wait_until};
 
-#[path = "support/rw_rig.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::rw_rig as rig;
 use rig::{answer, call, drain, drain_err, input, queued, wire};
 
 /// A caller `wfa` beside the rig's workflow `wf`, sharing its context (and so its plugin).

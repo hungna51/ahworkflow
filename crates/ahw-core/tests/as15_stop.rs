@@ -8,12 +8,9 @@ use ahw_core::assistant::AssistantSettings;
 use ahw_core::assistant::agent::AgentError;
 use serde_json::json;
 
-#[path = "support/agent_rig.rs"]
-mod agent_rig;
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/tool_rig.rs"]
-mod tool_rig;
+use crate::agent_rig;
+use crate::fake_model;
+use crate::tool_rig;
 use agent_rig::chat;
 use fake_model::FakeModel;
 use tool_rig::rig;

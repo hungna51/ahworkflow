@@ -2,10 +2,7 @@
 //! `anthropic` module that keeps asks for the cache of the start of the prompt; one that does
 //! not, and an `openai` one, send what they sent before.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use ahw_core::ai::models::ModelKind;
 use keep_rig::{Kr, MIN};

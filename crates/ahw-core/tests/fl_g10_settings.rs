@@ -70,7 +70,11 @@ fn fl_g10_03_rules_round_trip_and_tolerate_malformed_entries() {
     let exe = std::env::current_exe().unwrap();
     for probe in [&non_array, &mixed] {
         let out = Command::new(&exe)
-            .args(["fl_g10_03_stderr_probe", "--exact", "--nocapture"])
+            .args([
+                "fl_g10_settings::fl_g10_03_stderr_probe",
+                "--exact",
+                "--nocapture",
+            ])
             .env("AHW_G10_STDERR_PATH", probe)
             .output()
             .unwrap();
