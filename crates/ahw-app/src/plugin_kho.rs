@@ -16,21 +16,23 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::plugin_bang_filters::chevron;
+use crate::plugin_kho_bang::{BendNumbers, Group as Data, KhoData};
+use crate::plugin_kho_don::KhoOrders;
 use crate::plugin_tab::{Run, Target};
 use crate::strings::t;
 
-const BOX: &str = "h-8 w-full min-w-0 rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-2.5 placeholder:text-[var(--text-muted)] aria-[invalid=true]:border-[var(--err)]";
+pub(crate) const BOX: &str = "h-8 w-full min-w-0 rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-2.5 placeholder:text-[var(--text-muted)] aria-[invalid=true]:border-[var(--err)]";
 const AREA: &str = "min-h-36 w-full min-w-0 resize-y rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-2.5 py-1.5 placeholder:text-[var(--text-muted)] aria-[invalid=true]:border-[var(--err)]";
-const BTN: &str = "h-8 shrink-0 whitespace-nowrap rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-3 font-semibold hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50";
+pub(crate) const BTN: &str = "h-8 shrink-0 whitespace-nowrap rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-3 font-semibold hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50";
 /// A box that only shows its text.
 const SHOWN: &str = "h-8 w-full min-w-0 rounded-lg border border-[var(--border-c)] bg-[var(--bg)] px-2.5 text-[var(--text-muted)]";
-const MAIN: &str = "h-8 shrink-0 whitespace-nowrap rounded-lg border border-[var(--accent-c)] bg-[var(--accent-c)] px-3 font-semibold text-[var(--accent-fg)] hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50";
-const SMALL: &str = "h-7 shrink-0 whitespace-nowrap rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-2 text-xs font-semibold hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50";
-const NOTE: &str = "text-xs text-[var(--text-muted)]";
-const LABEL: &str = "text-xs font-semibold";
-const CARD: &str = "rounded-lg border border-[var(--border-c)] bg-[var(--bg)] px-3 py-2";
+pub(crate) const MAIN: &str = "h-8 shrink-0 whitespace-nowrap rounded-lg border border-[var(--accent-c)] bg-[var(--accent-c)] px-3 font-semibold text-[var(--accent-fg)] hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50";
+pub(crate) const SMALL: &str = "h-7 shrink-0 whitespace-nowrap rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-2 text-xs font-semibold hover:bg-[var(--hover-bg)] disabled:cursor-not-allowed disabled:opacity-50";
+pub(crate) const NOTE: &str = "text-xs text-[var(--text-muted)]";
+pub(crate) const LABEL: &str = "text-xs font-semibold";
+pub(crate) const CARD: &str = "rounded-lg border border-[var(--border-c)] bg-[var(--bg)] px-3 py-2";
 /// Columns that matter less leave a narrow area.
-const MINOR: &str = "hidden [@container(min-width:860px)]:table-cell";
+pub(crate) const MINOR: &str = "hidden [@container(min-width:860px)]:table-cell";
 
 const KINDS: [(&str, &str); 4] = [
     ("SS", "kho.kind_ss"),
@@ -48,8 +50,8 @@ const GROUPS: [(&str, &str); 7] = [
     ("gia", "kho.group_gia"),
     ("khac", "kho.group_khac"),
 ];
-const MATERIALS: &str = "kho-ds-vat-lieu";
-const COMPANIES: &str = "kho-ds-cong-ty";
+pub(crate) const MATERIALS: &str = "kho-ds-vat-lieu";
+pub(crate) const COMPANIES: &str = "kho-ds-cong-ty";
 /// Most plates one lookup shows.
 const PLATES: u32 = 200;
 
@@ -60,7 +62,7 @@ fn label_of(list: &[(&'static str, &'static str)], value: &str) -> String {
 }
 
 /// The plugin writes its history in lower case.
-fn sentence(s: &str) -> String {
+pub(crate) fn sentence(s: &str) -> String {
     let mut c = s.chars();
     c.next()
         .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
@@ -70,17 +72,27 @@ fn sentence(s: &str) -> String {
 enum Tab {
     Words,
     Materials,
+    Work,
+    Prices,
+    Terms,
+    Cases,
     Companies,
     Relations,
+    Orders,
     Plates,
     History,
 }
 
-const TABS: [Tab; 6] = [
+const TABS: [Tab; 11] = [
     Tab::Words,
     Tab::Materials,
+    Tab::Work,
+    Tab::Prices,
+    Tab::Terms,
+    Tab::Cases,
     Tab::Companies,
     Tab::Relations,
+    Tab::Orders,
     Tab::Plates,
     Tab::History,
 ];
@@ -112,6 +124,17 @@ const fn minor(c: Col) -> Col {
 }
 
 impl Tab {
+    /// The tables of a tab that asks the server itself.
+    fn data(self) -> Option<Data> {
+        match self {
+            Tab::Work => Some(Data::Work),
+            Tab::Prices => Some(Data::Prices),
+            Tab::Terms => Some(Data::Terms),
+            Tab::Cases => Some(Data::Cases),
+            _ => None,
+        }
+    }
+
     fn id(self) -> &'static str {
         match self {
             Tab::Words => "kho-tab-la",
@@ -120,6 +143,11 @@ impl Tab {
             Tab::Relations => "kho-tab-qh",
             Tab::Plates => "kho-tab-tra",
             Tab::History => "kho-tab-su",
+            Tab::Work => "kho-tab-gc",
+            Tab::Prices => "kho-tab-gia",
+            Tab::Terms => "kho-tab-tn",
+            Tab::Cases => "kho-tab-th",
+            Tab::Orders => "kho-tab-don",
         }
     }
 
@@ -131,6 +159,11 @@ impl Tab {
             Tab::Relations => "kho.relations",
             Tab::Plates => "kho.plates",
             Tab::History => "kho.history",
+            Tab::Work => "kho.work",
+            Tab::Prices => "kho.prices",
+            Tab::Terms => "kho.terms",
+            Tab::Cases => "kho.cases",
+            Tab::Orders => "kho.done_orders",
         })
     }
 
@@ -142,6 +175,8 @@ impl Tab {
             Tab::Relations => "kho.relations_about",
             Tab::Plates => "kho.plates_about",
             Tab::History => "kho.history_about",
+            // These draw their own screen.
+            Tab::Work | Tab::Prices | Tab::Terms | Tab::Cases | Tab::Orders => "kho.orders_about",
         })
     }
 
@@ -154,6 +189,9 @@ impl Tab {
             Tab::Relations => ("kho.relations_none", "kho.relations_none_why"),
             Tab::Plates => ("kho.plates_none", "kho.plates_none_why"),
             Tab::History => ("kho.history_none", "kho.history_none_why"),
+            Tab::Work | Tab::Prices | Tab::Terms | Tab::Cases | Tab::Orders => {
+                ("kho.rows_none", "kho.rows_none")
+            }
         };
         (t(a), t(b))
     }
@@ -164,7 +202,7 @@ impl Tab {
             Tab::Materials => Some(t("kho.materials_find")),
             Tab::Companies => Some(t("kho.companies_find")),
             Tab::Relations => Some(t("kho.relations_find")),
-            Tab::Plates | Tab::History => None,
+            _ => None,
         }
     }
 
@@ -188,6 +226,9 @@ impl Tab {
             col("kho.c_name"),
             minor(col("kho.c_grade")),
             minor(col("kho.c_kind")),
+            minor(col("kho.c_family")),
+            minor(col("kho.c_surface")),
+            minor(col("kho.c_cut")),
             col("kho.c_thick"),
             col("kho.c_alias"),
             num("kho.c_plates"),
@@ -228,6 +269,7 @@ impl Tab {
             Tab::Relations => RELATIONS,
             Tab::Plates => PLATES,
             Tab::History => HISTORY,
+            Tab::Work | Tab::Prices | Tab::Terms | Tab::Cases | Tab::Orders => &[],
         }
     }
 
@@ -238,7 +280,7 @@ impl Tab {
             Tab::Materials => Some((k.vat_lieu.len(), false)),
             Tab::Companies => Some((k.cong_ty.len(), false)),
             Tab::Relations => Some((k.quan_he.iter().filter(|r| waits(r)).count(), true)),
-            Tab::Plates | Tab::History => None,
+            _ => None,
         }
     }
 }
@@ -376,6 +418,9 @@ fn lines(k: &Kho, tab: Tab, find: &str, display: &Display) -> Vec<Line> {
                     },
                     text(m.mac.as_deref().unwrap_or_default()),
                     text(m.loai.as_deref().unwrap_or_default()),
+                    text(m.ho.as_deref().unwrap_or_default()),
+                    text(m.be_mat.as_deref().unwrap_or_default()),
+                    text(m.che_do_cat.as_deref().unwrap_or_default()),
                     match m.do_day.as_deref().unwrap_or_default() {
                         "" => Cell::Muted(t("kho.not_yet").into()),
                         d => Cell::Muted(d.to_owned()),
@@ -519,7 +564,39 @@ fn lines(k: &Kho, tab: Tab, find: &str, display: &Display) -> Vec<Line> {
                 ],
             })
             .collect(),
+        Tab::Work | Tab::Prices | Tab::Terms | Tab::Cases | Tab::Orders => vec![],
     }
+}
+
+/// The columns of the materials that can be filtered: family, surface, cutting mode, bend kind.
+const FILTERS: [(&str, &str); 4] = [
+    ("kho-loc-ho", "kho.c_family"),
+    ("kho-loc-bm", "kho.c_surface"),
+    ("kho-loc-cat", "kho.c_cut"),
+    ("kho-loc-loai", "kho.c_kind"),
+];
+/// The filter value for a material with nothing written there.
+const NONE: &str = "-";
+
+fn field(m: &Material, i: usize) -> &str {
+    let v = [&m.ho, &m.be_mat, &m.che_do_cat, &m.loai][i];
+    v.as_deref().unwrap_or_default()
+}
+
+/// Whether a material passes every chosen filter; an empty one asks nothing.
+fn fits(m: &Material, chosen: &[String; 4]) -> bool {
+    (chosen.iter().enumerate()).all(|(i, c)| match c.as_str() {
+        "" => true,
+        NONE => field(m, i).is_empty(),
+        c => field(m, i) == c,
+    })
+}
+
+/// The choices of one filter: what the materials hold there, each once.
+fn values(all: &[Material], i: usize) -> BTreeSet<String> {
+    (all.iter().map(|m| field(m, i)).filter(|v| !v.is_empty()))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// What stands under the name in bold.
@@ -635,9 +712,9 @@ struct Sent {
 type Act = (&'static str, Value, Option<Open>);
 
 /// A box and what is wrong with it.
-type Wrong = Option<(&'static str, String)>;
+pub(crate) type Wrong = Option<(String, String)>;
 
-fn focus(selector: &str) {
+pub(crate) fn focus(selector: &str) {
     let selector = Value::from(selector).to_string();
     let _ = document::eval(&format!(
         "requestAnimationFrame(() => document.querySelector({selector})?.focus())"
@@ -645,7 +722,7 @@ fn focus(selector: &str) {
 }
 
 /// The button of the row that opened a panel; the list itself when that row is gone.
-fn focus_row(id: &str) {
+pub(crate) fn focus_row(id: &str) {
     // A JSON string is a CSS string too: both escape quotes and backslashes the same way.
     let row = format!("[data-k={}] button:not([aria-expanded])", Value::from(id));
     let row = Value::from(row).to_string();
@@ -671,6 +748,9 @@ pub fn KhoScreen(
     let mut tab = use_signal(|| Tab::Words);
     let mut open: Signal<Option<Open>> = use_signal(|| None);
     let mut find = use_signal(String::new);
+    let mut chosen: Signal<[String; 4]> = use_signal(Default::default);
+    // The materials tab also opens its two small lists.
+    let mut sheet_of: Signal<Option<Data>> = use_signal(|| None);
     let mut look = use_signal(Look::default);
     let mut only = use_signal(|| false);
     let settings = try_use_context::<Arc<SettingsStore>>();
@@ -781,6 +861,7 @@ pub fn KhoScreen(
 
     let go = use_callback(move |to: Tab| {
         tab.set(to);
+        sheet_of.set(None);
         open.set(None);
         refused.set(None);
         search.call(String::new());
@@ -811,13 +892,22 @@ pub fn KhoScreen(
 
     let at = tab();
     let waiting = kho.is_none() && lost.is_none();
-    let filtered = !find.read().is_empty() || (at == Tab::Plates && look() != Look::default());
+    let filtered = !find.read().is_empty()
+        || (at == Tab::Plates && look() != Look::default())
+        || (at == Tab::Materials && *chosen.read() != <[String; 4]>::default());
     let picked = match &*open.read() {
         Some(Open::Entry(id) | Open::Rule(id, _)) => Some(id.clone()),
         _ => None,
     };
     let rows = (kho.as_ref()).map(|k| {
-        let all = lines(k, at, &find.read(), &display);
+        let mut all = lines(k, at, &find.read(), &display);
+        if at == Tab::Materials {
+            let chosen = chosen.read();
+            all.retain(|l| {
+                let m = k.vat_lieu.iter().find(|m| l.open.as_ref() == Some(&m.ten));
+                m.is_none_or(|m| fits(m, &chosen))
+            });
+        }
         folded(all, &branches.read(), picked.as_deref())
     });
     let peers = kho.as_ref().map(|k| {
@@ -888,6 +978,24 @@ pub fn KhoScreen(
                     option { key: "{ten}", value: ten.clone(), label: both }
                 }
             }
+            if at == Tab::Materials {
+                div { class: "flex shrink-0 flex-wrap gap-1", role: "group", "aria-label": t("kho.tables"),
+                    for (one, words) in [(None, "kho.catalog"), (Some(Data::Surfaces), "kho.c_surface"), (Some(Data::Sizes), "kho.sizes")] {
+                        button {
+                            key: "{words}",
+                            class: format!("{SMALL} aria-pressed:border-[var(--accent-c)] aria-pressed:text-[var(--accent-c)]"),
+                            r#type: "button",
+                            "aria-pressed": (sheet_of() == one).to_string(),
+                            onclick: move |_| {
+                                sheet_of.set(one);
+                                open.set(None);
+                                refused.set(None);
+                            },
+                            {t(words)}
+                        }
+                    }
+                }
+            }
             div { class: "flex min-h-0 flex-1 gap-4",
                 if let Some(why) = lost {
                     div { class: "flex min-w-0 flex-1 rounded-lg border border-[var(--border-c)] bg-[var(--surface)]",
@@ -898,6 +1006,11 @@ pub fn KhoScreen(
                             button { class: MAIN, r#type: "button", "data-role": "plugin-tab-retry", onclick: move |_| on_retry.call(()), {t("plugintab.retry")} }
                         }
                     }
+                } else if let Some(group) = at.data().or(sheet_of().filter(|_| at == Tab::Materials)) {
+                    // Another tab is another screen: its search and panel start empty.
+                    KhoData { key: "{at.id()}-{group:?}", group, kho: kho.clone(), rev, disabled, display, run }
+                } else if at == Tab::Orders {
+                    KhoOrders { kho: kho.clone(), rev, disabled, display, run }
                 } else {
                     section {
                         class: "flex min-w-0 flex-1 flex-col gap-2.5",
@@ -908,6 +1021,7 @@ pub fn KhoScreen(
                             SheetLine {
                                 sheet: k.bang.clone(),
                                 count: k.vat_lieu.iter().filter(|m| m.from_sheet()).count(),
+                                off: k.bang_tat,
                                 disabled,
                                 display,
                                 act,
@@ -932,6 +1046,24 @@ pub fn KhoScreen(
                                     placeholder: hint,
                                     value: find(),
                                     oninput: move |e| search.call(e.value()),
+                                }
+                            }
+                            if at == Tab::Materials {
+                                for (i, (id, label)) in FILTERS.into_iter().enumerate() {
+                                    if let Some(all) = kho.as_ref().map(|k| values(&k.vat_lieu, i)).filter(|v| !v.is_empty()) {
+                                        select {
+                                            key: "{id}",
+                                            class: "h-8 min-w-0 flex-[1_1_40%] rounded-lg border border-[var(--text-muted)] bg-[var(--surface)] px-2 [@container(min-width:860px)]:flex-none",
+                                            id,
+                                            "aria-label": "{t(\"kho.filter\")} {t(label)}",
+                                            onchange: move |e| chosen.write()[i] = e.value(),
+                                            option { value: "", selected: chosen.read()[i].is_empty(), "{t(label)}: {t(\"kho.all\")}" }
+                                            for v in all {
+                                                option { key: "{v}", value: v.clone(), selected: chosen.read()[i] == v, {v.clone()} }
+                                            }
+                                            option { value: NONE, selected: chosen.read()[i] == NONE, {t("kho.not_yet")} }
+                                        }
+                                    }
                                 }
                             }
                             if at == Tab::Plates {
@@ -985,7 +1117,7 @@ pub fn KhoScreen(
                                         tab: at,
                                         filtered,
                                         loading: at == Tab::Plates && kho.as_ref().is_some_and(|k| k.tam.is_none()),
-                                        on_clear: move |()| { search.call(String::new()); look.set(Look::default()); },
+                                        on_clear: move |()| { search.call(String::new()); look.set(Look::default()); chosen.set(Default::default()); },
                                         on_add: move |()| show.call(Open::New),
                                     }
                                 },
@@ -1013,30 +1145,43 @@ pub fn KhoScreen(
                         act,
                         show,
                         close,
+                        live: (rev, run),
                     }
                 }
             }
             if let Some((ban, what)) = undo() {
-                div {
-                    class: "absolute inset-x-3 top-12 z-30 flex items-center justify-between gap-3.5 rounded-lg bg-[var(--text)] py-2 pl-4 pr-2.5 text-[var(--bg)] [@container(min-width:860px)]:inset-x-auto [@container(min-width:860px)]:bottom-5 [@container(min-width:860px)]:left-1/2 [@container(min-width:860px)]:top-auto [@container(min-width:860px)]:-translate-x-1/2",
-                    role: "status",
-                    "data-role": "kho-bao",
-                    span { class: "line-clamp-2 min-w-0 break-words", {what} }
-                    if ban > 0 {
-                        button {
-                            class: "shrink-0 whitespace-nowrap rounded-md border border-current px-2.5 py-0.5 font-semibold disabled:opacity-50",
-                            r#type: "button",
-                            "data-role": "kho-hoan-tac",
-                            disabled,
-                            onclick: move |_| act.call(("tu-vung", json!({ "hanh_dong": "hoan-tac", "ban": ban }), open.peek().clone())),
-                            {t("kho.undo")}
-                        }
-                    }
+                Toast {
+                    what,
+                    disabled,
+                    undo: (ban > 0).then(|| Callback::new(move |()| act.call(("tu-vung", json!({ "hanh_dong": "hoan-tac", "ban": ban }), open.peek().clone())))),
                 }
             }
             // A refused undo has no panel to say it in.
             if let Some(why) = refused().filter(|_| open.read().is_none()) {
                 p { class: "shrink-0 text-[var(--err)]", role: "alert", {why} }
+            }
+        }
+    }
+}
+
+/// The line about the change just made, with its undo.
+#[component]
+pub(crate) fn Toast(what: String, disabled: bool, undo: Option<Callback<()>>) -> Element {
+    rsx! {
+        div {
+            class: "absolute inset-x-3 top-12 z-30 flex items-center justify-between gap-3.5 rounded-lg bg-[var(--text)] py-2 pl-4 pr-2.5 text-[var(--bg)] [@container(min-width:860px)]:inset-x-auto [@container(min-width:860px)]:bottom-5 [@container(min-width:860px)]:left-1/2 [@container(min-width:860px)]:top-auto [@container(min-width:860px)]:-translate-x-1/2",
+            role: "status",
+            "data-role": "kho-bao",
+            span { class: "line-clamp-2 min-w-0 break-words", {what} }
+            if let Some(undo) = undo {
+                button {
+                    class: "shrink-0 whitespace-nowrap rounded-md border border-current px-2.5 py-0.5 font-semibold disabled:opacity-50",
+                    r#type: "button",
+                    "data-role": "kho-hoan-tac",
+                    disabled,
+                    onclick: move |_| undo.call(()),
+                    {t("kho.undo")}
+                }
             }
         }
     }
@@ -1273,6 +1418,9 @@ fn Side(
     act: Callback<Act>,
     show: Callback<Open>,
     close: Callback<()>,
+    /// What a panel needs to ask the server itself.
+    #[props(default)]
+    live: Option<(u32, EventHandler<Run>)>,
 ) -> Element {
     match (tab, what) {
         (Tab::Words, Open::Entry(id)) => {
@@ -1284,7 +1432,7 @@ fn Side(
         }
         (Tab::Materials, Open::Entry(id)) => {
             let material = kho.vat_lieu.iter().find(|m| m.ten == id).cloned();
-            rsx! { if material.is_some() { MaterialPanel { material, kho, refused, disabled, act, close } } }
+            rsx! { if material.is_some() { MaterialPanel { material, kho, refused, disabled, act, close, live } } }
         }
         (Tab::Companies, Open::New) => {
             rsx! { CompanyNew { kho, refused, disabled, act, close } }
@@ -1319,7 +1467,7 @@ fn Side(
 
 /// The frame: title, scrolling body, buttons. Escape closes it.
 #[component]
-fn Panel(
+pub(crate) fn Panel(
     title: String,
     #[props(default)] wide: bool,
     refused: Option<String>,
@@ -1367,9 +1515,9 @@ fn Foot(words: &'static str, disabled: bool, close: Callback<()>, save: Callback
 
 /// A named text box. Enter sends the form it is in.
 #[component]
-fn Field(
-    id: &'static str,
-    label: &'static str,
+pub(crate) fn Field(
+    id: String,
+    label: String,
     value: Signal<String>,
     wrong: Signal<Wrong>,
     #[props(default)] hint: &'static str,
@@ -1395,12 +1543,12 @@ fn Field(
     let described = bad.as_ref().map(|_| note.clone());
     rsx! {
         div { class: "flex min-w-0 flex-col gap-1",
-            label { class: LABEL, r#for: id, {label} }
+            label { class: LABEL, r#for: "{id}", {label} }
             if tall {
                 textarea {
                     class: AREA,
     "data-o": "true",
-                    id,
+                    id: "{id}",
                     rows: "6",
                     placeholder: hint,
                     "aria-invalid": bad.is_some().to_string(),
@@ -1412,7 +1560,7 @@ fn Field(
                 input {
                     class: if fixed { SHOWN } else { BOX },
     "data-o": "true",
-                    id,
+                    id: "{id}",
                     r#type: "text",
                     inputmode: if decimal { "decimal" } else { "text" },
                     autocomplete: "off",
@@ -1438,9 +1586,9 @@ fn Field(
 }
 
 #[component]
-fn Choice(
-    id: &'static str,
-    label: &'static str,
+pub(crate) fn Choice(
+    id: String,
+    label: String,
     value: Signal<String>,
     /// Value and words of each choice.
     options: Vec<(String, String)>,
@@ -1448,11 +1596,11 @@ fn Choice(
     let mut value = value;
     rsx! {
         div { class: "flex min-w-0 flex-col gap-1",
-            label { class: LABEL, r#for: id, {label} }
+            label { class: LABEL, r#for: "{id}", {label} }
             select {
                 class: BOX,
     "data-o": "true",
-                id,
+                id: "{id}",
                 onchange: move |e| value.set(e.value()),
                 for (v, words) in options {
                     option { key: "{v}", value: v.clone(), selected: v == *value.read(), {words} }
@@ -1469,9 +1617,10 @@ fn choices(list: &[(&'static str, &'static str)]) -> Vec<(String, String)> {
 }
 
 /// Marks a box as wrong and moves there.
-fn say(mut wrong: Signal<Wrong>, id: &'static str, why: impl Into<String>) {
-    wrong.set(Some((id, why.into())));
+pub(crate) fn say(mut wrong: Signal<Wrong>, id: impl Into<String>, why: impl Into<String>) {
+    let id = id.into();
     focus(&format!("#{id}"));
+    wrong.set(Some((id, why.into())));
 }
 
 /// The boxes of a material.
@@ -1481,6 +1630,11 @@ struct Draft {
     grade: Signal<String>,
     kind: Signal<String>,
     thick: Signal<String>,
+    family: Signal<String>,
+    surface: Signal<String>,
+    cut: Signal<String>,
+    /// The three above as they came: only a changed one is sent.
+    was: Signal<[String; 3]>,
 }
 
 fn use_draft(m: Material) -> Draft {
@@ -1488,7 +1642,13 @@ fn use_draft(m: Material) -> Draft {
         name: use_signal(|| m.ten),
         grade: use_signal(|| m.mac.unwrap_or_default()),
         kind: use_signal(|| m.loai.unwrap_or_default()),
+        was: use_signal(|| {
+            [&m.ho, &m.be_mat, &m.che_do_cat].map(|v| v.clone().unwrap_or_default())
+        }),
         thick: use_signal(|| m.do_day.unwrap_or_default()),
+        family: use_signal(|| m.ho.unwrap_or_default()),
+        surface: use_signal(|| m.be_mat.unwrap_or_default()),
+        cut: use_signal(|| m.che_do_cat.unwrap_or_default()),
     }
 }
 
@@ -1513,6 +1673,19 @@ impl Draft {
             let s = s.peek().trim().to_owned();
             if !s.is_empty() {
                 v[key] = s.into();
+            }
+        }
+        let was = self.was.peek().clone();
+        let now = [
+            ("ho", self.family),
+            ("be_mat", self.surface),
+            ("che_do_cat", self.cut),
+        ];
+        for ((key, s), old) in now.into_iter().zip(was) {
+            let s = s.peek().trim().to_owned();
+            if s != old {
+                // Emptied: the material has none any more.
+                v[key] = if s.is_empty() { Value::Null } else { s.into() };
             }
         }
         Some(v)
@@ -1787,11 +1960,17 @@ fn BranchAsk(
 #[component]
 fn SheetLine(
     sheet: Option<Sheet>,
+    /// The sheet was copied once: it is not read again.
+    #[props(default)]
+    off: bool,
     count: usize,
     disabled: bool,
     display: Display,
     act: Callback<Act>,
 ) -> Element {
+    if off {
+        return rsx! { p { class: NOTE, "data-role": "kho-bang", {t("kho.sheet_off")} } };
+    }
     let Some(s) = sheet else {
         return rsx! { p { class: NOTE, "data-role": "kho-bang", {t("kho.sheet_none")} } };
     };
@@ -1859,6 +2038,9 @@ fn MaterialFields(
             Choice { id: "kho-loai", label: t("kho.c_kind"), value: draft.kind, options: kinds }
         }
         Field { id: "kho-day", label: t("kho.thick"), value: draft.thick, wrong, hint: "1.5 2 3", decimal: true, fixed: sheet, on_enter: save }
+        Field { id: "kho-ho", label: t("kho.c_family"), value: draft.family, wrong, on_enter: save }
+        Field { id: "kho-bm", label: t("kho.c_surface"), value: draft.surface, wrong, on_enter: save }
+        Field { id: "kho-cat", label: t("kho.c_cut"), value: draft.cut, wrong, on_enter: save }
         if sheet {
             p { class: NOTE, {t("kho.sheet_edit")} }
         }
@@ -1976,6 +2158,7 @@ fn MaterialPanel(
     /// `None` adds one.
     material: Option<Material>,
     kho: Kho,
+    #[props(default)] live: Option<(u32, EventHandler<Run>)>,
     refused: Option<String>,
     disabled: bool,
     act: Callback<Act>,
@@ -2005,6 +2188,7 @@ fn MaterialPanel(
             }
         })
     };
+    let (off, whole) = (kho.bang_tat, kho.clone());
     let add = {
         let (stay, name) = (stay.clone(), this.ten.clone());
         use_callback(move |()| {
@@ -2029,7 +2213,10 @@ fn MaterialPanel(
             refused,
             close,
             foot: rsx! { Foot { words, disabled, close, save } },
-            MaterialFields { draft, wrong, fixed: !new, sheet: this.from_sheet(), save }
+            MaterialFields { draft, wrong, fixed: !new, sheet: this.from_sheet() && !off, save }
+            if let Some((rev, run)) = live.filter(|_| !new) {
+                BendNumbers { material: this.ten.clone(), thick: this.do_day.clone().unwrap_or_default(), kho: whole.clone(), rev, disabled, run }
+            }
             if !new {
                 div { class: "flex min-w-0 flex-col gap-1",
                     h3 { class: LABEL, {t("kho.c_alias")} }
