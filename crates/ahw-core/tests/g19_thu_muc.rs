@@ -195,7 +195,6 @@ fn g19_155_only_a_command_that_surely_reads_passes_in_a_read_only_folder() {
         ("Bash", format!("cat a >> {ro}/SKILL.md")),
         ("Bash", format!("cp a.txt {ro}/a.txt")),
         ("Bash", format!("cd {ro}")),
-        ("Bash", format!("cd {ro} && cat SKILL.md")),
         ("Bash", format!("python {ro}/ve.py")),
         ("Bash", format!("cat {ro}/a; touch {ro}/b")),
         ("Bash", format!("cat {ro}/a && sed -i s/a/b/ {ro}/a")),

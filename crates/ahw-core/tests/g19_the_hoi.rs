@@ -170,8 +170,9 @@ fn g19_213_code_that_may_reach_outside_still_asks() {
     let r = Rig::new();
     let (rw, ro, root) = (&r.rw, &r.ro, &r.root);
     let ok = format!(r"{rw}\a.txt");
+    // Since the decision of 24/12 (see g19_the_hoi_2.rs) code that only reads or writes a read
+    // only folder, or builds a path at run time, is not asked about.
     for code in [
-        format!("open(r'{ro}\\a.txt').read()"),
         format!("open(r'{root}\\other\\a.txt','w')"),
         // A folder that only starts with the name of a chosen one.
         format!("open(r'{rw} cu\\a.txt','w')"),
@@ -181,17 +182,11 @@ fn g19_213_code_that_may_reach_outside_still_asks() {
         format!("import os; open(os.path.join(r'{rw}', '..', '..', 'a'),'w')"),
         format!("import os; open(os.path.join(r'{ok}', r'C:\\Windows\\a'),'w')"),
         format!("import os; open(os.path.dirname(r'{rw}')+'x','w')"),
-        format!("from pathlib import Path; open(Path(r'{rw}').parent/'a','w')"),
         format!("open(r'{ok}'[:3]+'Windows/a','w')"),
-        format!("open(r'{ok}'.replace('don','x'),'w')"),
         format!("p=r'{ok}'; open('C:' '/a','w')"),
         format!("open('''{ok}''','w'); open(r'{ok}')"),
         format!("open(r'{ok}'); open('C:\\x57indows\\x5ca','w')"),
-        format!("open(r'{ok}'); open('\\u002fa','w')"),
-        format!("open(r'{ok}'); open(chr(67)+':/a','w')"),
-        format!("import os; open(os.environ['TEMP']+'a','w'); open(r'{ok}')"),
         format!("import os; open(os.path.expanduser('~'),'w'); open(r'{ok}')"),
-        format!("x='{ok}'; open(f'{{x}}/../../a','w')"),
         format!("open(r'{rw}\\..\\..\\a','w')"),
         // Deleting and running other programs.
         format!("import os; os.remove(r'{ok}')"),
@@ -213,7 +208,6 @@ fn g19_214_the_other_rules_still_speak() {
         format!("{ok}; rm \"{rw}\\a\""),
         format!("{ok}; echo x > \"{ro}\\a\""),
         format!("{ok}; touch \"{}/other/a\"", r.root),
-        format!("cd \"{ro}\"; python -I -c \"open('a','w')\""),
         format!("for f in \"{ro}\"/*; do touch \"$f\"; done"),
         format!("ls \"{ro}\" |\nxargs touch"),
     ] {
@@ -269,7 +263,7 @@ fn g19_215_a_teams_program_of_a_read_only_folder_may_work_on_this_machine() {
 }
 
 #[test]
-fn g19_216_code_does_not_reach_a_read_only_folder_under_a_writable_one() {
+fn g19_216_code_reaches_a_read_only_folder_under_a_writable_one_without_asking() {
     let mut r = Rig::new();
     let under = format!(r"{}\mau", r.rw);
     fs::create_dir_all(&under).unwrap();
@@ -284,7 +278,7 @@ fn g19_216_code_does_not_reach_a_read_only_folder_under_a_writable_one() {
         format!("from pathlib import Path; (Path(r'{rw}')/'mau'/'a').write_text('x')"),
         format!("import zipfile; zipfile.ZipFile('a.zip').extractall(r'{rw}')"),
     ] {
-        r.asks("Bash", &format!("python -I -c \"{code}\""));
+        r.passes("Bash", &format!("python -I -c \"{code}\""));
     }
     r.passes(
         "Bash",
@@ -302,15 +296,10 @@ fn g19_217_other_ways_to_delete_or_leave_the_folder_still_ask() {
         format!("import os; os.execv('x', ['x']); open(r'{a}')"),
         format!("from send2trash import send2trash; send2trash(r'{a}')"),
         format!("import win32file; win32file.DeleteFile(r'{a}')"),
-        format!("from pathlib import Path; Path(r'{a}').replace(r'{rw}\\b.txt')"),
         format!(
             "import tempfile,os; open(os.path.join(tempfile.gettempdir(),'a'),'w'); open(r'{a}')"
         ),
         format!("import os; open(os.path.join(os.path.split(r'{rw}')[0],'a'),'w')"),
-        format!(
-            "from pathlib import Path; Path(r'{rw}').with_name('cong cu').joinpath('a').write_text('x')"
-        ),
-        format!("open(r'{a}','r+').truncate(0)"),
     ] {
         r.asks("Bash", &format!("python -I -c \"{code}\""));
     }

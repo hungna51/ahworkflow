@@ -64,6 +64,7 @@ Giao ba đợt. Đợt sau chỉ bắt đầu khi đợt trước đã chạy đ
 23. Claude Code trong app nhận được các công cụ của AHW, nên dựng và chạy được workflow.
 24. Sửa workflow luôn qua bản nháp và thẻ Gộp / Bỏ. Việc không hoàn tác được (xóa workflow, cài hoặc gỡ plugin, đổi khóa) luôn hỏi. Hai điều này đúng cả ở chế độ Auto.
 25. **Thư mục**: tự có thư mục của workflow đang mở và của đơn đang làm. Đầu bảng có danh sách thư mục để thêm hoặc bỏ. Đọc hay sửa ngoài danh sách thì hiện thẻ xin phép.
+    - Quyết định của PO ngày 24/12/2026, cho phiên đơn: mã Python viết trong lệnh (`python -c`) chỉ hỏi khi xóa tệp hoặc đụng ra ngoài các thư mục đã cấp và thư mục đơn. Đánh đổi đã nói rõ: mã đó sửa được tệp ở thư mục chỉ đọc mà không hỏi. Vào một thư mục chỉ đọc rồi chỉ đọc tệp ở đó cũng không hỏi. Lệnh shell, Write và Edit ghi vào thư mục chỉ đọc vẫn hỏi; mọi luật từ chối giữ nguyên.
 26. **Chế độ quyền** như mẫu: Hỏi trước, Tự sửa tệp, Lập kế hoạch, Auto. Lần đầu là **Auto**; sau đó nhớ lựa chọn cuối.
 27. Chọn được model và mức suy nghĩ (effort) của Claude Code.
 28. Có đủ: đính kèm và dán ảnh, `@tệp`, lệnh `/` và skill đã cài, diff mỗi lần sửa tệp, chi phí, token và cảnh báo hạn mức. Số liệu nào Claude Code không cung cấp thì ghi "không có số liệu", không đoán.

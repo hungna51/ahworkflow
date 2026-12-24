@@ -1588,7 +1588,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("donai.folders", "Thư mục phiên đơn được dùng"),
     (
         "donai.folders_about",
-        "Ngoài thư mục của đơn. \"Chỉ đọc\": đọc không hỏi, sửa vẫn hỏi. \"Đọc và ghi\": sửa và chạy lệnh ở đó không hỏi.",
+        "Ngoài thư mục của đơn. \"Chỉ đọc\": đọc không hỏi, sửa vẫn hỏi, trừ mã Python AI viết thì sửa được mà không hỏi. \"Đọc và ghi\": sửa và chạy lệnh ở đó không hỏi.",
     ),
     (
         "donai.folders_none",

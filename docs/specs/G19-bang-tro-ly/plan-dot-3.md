@@ -137,3 +137,16 @@ Chạy đơn thật vẫn ra nhiều thẻ dù thư mục đã được cấp, p
 Hạn chế: đường dẫn lấy từ tệp hay ghép lúc chạy thì guard không thấy (đây không phải hộp cát); đường dẫn kiểu `/d/…` viết trong mã Python vẫn hỏi.
 
 Test: `crates/ahw-core/tests/g19_the_hoi.rs` (G19-210 đến G19-217).
+
+## Bớt thẻ lần 2: theo quyết định của PO ngày 24/12/2026
+
+Thay phần "Mã `python -c`" ở mục trên.
+
+- **Mã `python -c`** (`claude/guard/pycode.rs`): hỏi "Lệnh xóa" khi mã gọi hàm xóa thật (`os.remove`, `unlink`, `rmtree`, `send2trash`, `DeleteFile`…); hỏi khi nêu đường dẫn tuyệt đối hoặc `..` ra ngoài mọi thư mục được cấp (chỉ đọc cũng tính là được cấp), tên thư mục chứa khóa, thư mục tạm, thư mục cha của một thư mục được cấp, hoặc đường dẫn bị cắt khúc. Còn lại cho qua. Mã chạy chương trình khác (`subprocess`, `os.system`, `exec`…) xét như cũ.
+- **`cd`** vào thư mục được cấp: các đoạn sau xét từ thư mục đó; đã vào thư mục chỉ đọc thì đoạn không chỉ đọc vẫn hỏi.
+- **Dạng PowerShell chỉ đọc:** `ForEach-Object { $_ }`, `(Get-Content …).Lines`, chuỗi `@…@` đưa cho `Add-Content`/`Set-Content`. `sed -i` chỉ thay chữ thì phần biểu thức không bị đọc thành đường dẫn.
+- **Hai chỗ chặn nhầm:** dấu `\` giữa hai tên trong mã Python không chạy chương trình khác được đọc như dấu đường dẫn; chữ trong mã đó không bị coi là lệnh chạy chương trình.
+
+Hạn chế: đường dẫn ghép lúc chạy (biến môi trường, `chr`, đọc từ tệp) thì không thấy; `subprocess` nhận danh sách đối số thì luật từ chối đọc từng chữ như trước đây.
+
+Test: `g19_the_hoi.rs` (đổi 11 ca và G19-216 theo quyết định), `g19_the_hoi_2.rs` (G19-218 đến G19-226), một dòng của G19-155 bỏ.
