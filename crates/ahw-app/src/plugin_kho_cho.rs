@@ -4,7 +4,7 @@
 use ahw_core::plugin_kho::{Kho, fold};
 use ahw_core::plugin_kho_bc::{DIFFERS, LACKS, PROOF};
 use ahw_core::plugin_kho_du::{
-    DATA, Opens, PAGE, Proof, ProofLine, Row, Source, Wait, Waits, answer, query, text,
+    Clash, DATA, Opens, PAGE, Proof, ProofLine, Row, Source, Wait, Waits, answer, query, text,
 };
 use dioxus::prelude::*;
 use serde_json::{Map, Value, json};
@@ -595,7 +595,23 @@ fn WaitPanel(
     };
     let save = use_callback(move |()| send.call(true));
     let needs = lines.iter().any(|w| w.vi != DIFFERS);
-    let clashes: Vec<_> = lines.iter().flat_map(|w| w.khac_nhau.clone()).collect();
+    // The store settles a piece of evidence whole, however many cells it is about.
+    let mut clashes: Vec<Vec<Clash>> = vec![];
+    for c in lines.iter().flat_map(|w| w.khac_nhau.clone()) {
+        match clashes.iter_mut().find(|all| all[0].id == c.id) {
+            Some(all) => all.push(c),
+            None => clashes.push(vec![c]),
+        }
+    }
+    let said_as = |v: &Value| match text(v) {
+        s if s.is_empty() => t("kho.not_yet").to_owned(),
+        s => s,
+    };
+    let joined = |all: &[Clash], of: fn(&Clash) -> &Value| {
+        (all.iter().map(|c| said_as(of(c))))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let table = facts.table(&this.bang).cloned();
     let label = |cot: &str| {
         let c = table.iter().flat_map(|b| &b.cot).find(|c| c.ten == cot);
@@ -638,29 +654,33 @@ fn WaitPanel(
             if let Some(all) = facts_here {
                 {facts_of(all)}
             }
-            for c in clashes {
-                section { key: "{c.id}", class: "flex flex-col gap-2 rounded-lg border border-[var(--warn)] p-3", "data-role": "kho-khac-nhau",
-                    h3 { class: LABEL, {label(&c.cot)} }
-                    p { {t("kho.clash_now")} ": " b { {text(&c.dang_dung)} } }
-                    p { class: "break-words", {t("kho.clash_new")} ": " b { {text(&c.bang_chung_ghi)} }
-                        if let Some(s) = &c.goi {
-                            ". {s}"
-                        }
+            for all in clashes {
+                section { key: "{all[0].id}", class: "flex flex-col gap-2 rounded-lg border border-[var(--warn)] p-3", "data-role": "kho-khac-nhau",
+                    for c in all.iter() {
+                        h3 { class: LABEL, {label(&c.cot)} }
+                        p { {t("kho.clash_now")} ": " b { {said_as(&c.dang_dung)} } }
+                        p { {t("kho.clash_new")} ": " b { {said_as(&c.bang_chung_ghi)} } }
+                    }
+                    if let Some(s) = &all[0].goi {
+                        p { class: format!("break-words {NOTE}"), "{s}" }
                     }
                     div { class: "flex flex-wrap justify-end gap-2",
-                        for (keep, role, words, value) in [(true, "kho-giu", "kho.clash_keep", &c.dang_dung), (false, "kho-lay", "kho.clash_take", &c.bang_chung_ghi)] {
+                        for (keep, role, words, values) in [
+                            (true, "kho-giu", "kho.clash_keep", joined(&all, |c| &c.dang_dung)),
+                            (false, "kho-lay", "kho.clash_take", joined(&all, |c| &c.bang_chung_ghi)),
+                        ] {
                             button {
                                 key: "{role}",
                                 class: BTN,
                                 r#type: "button",
                                 "data-role": role,
-                                "aria-label": "{t(words)} {label(&c.cot)} {text(value)}",
+                                "aria-label": "{t(words)} {values} ({all.iter().map(|c| label(&c.cot)).collect::<Vec<_>>().join(\", \")})",
                                 disabled,
                                 onclick: {
-                                    let id = c.id;
+                                    let id = all[0].id;
                                     move |_| act.call((PROOF, json!({ "hanh_dong": "chon", "id": id, "giu": keep })))
                                 },
-                                {t(words)} " {text(value)}"
+                                {t(words)} " {values}"
                             }
                         }
                     }
@@ -1066,6 +1086,25 @@ mod tests {
         );
         // Nothing is missing: there is no evidence to type.
         assert!(!h.contains("kho-bc-don"), "{h}");
+    }
+
+    /// The store settles a piece of evidence whole: every cell it says another value for.
+    #[test]
+    fn one_evidence_about_two_cells_is_settled_once() {
+        fn app() -> Element {
+            desk("An");
+            let clash = |cot: &str, now: Value, new: f64| json!({ "id": 152, "cot": cot, "dang_dung": now, "bang_chung_ghi": new, "goi": "Đơn Z-008, tệp ban-ve.txt" });
+            let line = json!({ "ma": "D-B90-0005", "bang": "be_90", "dong": "SUS · 3", "vi": DIFFERS, "khac_nhau": [clash("l_min", Value::Null, 9.0), clash("denta", json!(3.4), 3.6)] });
+            let lines = vec![serde_json::from_value(line).unwrap()];
+            let act = use_callback(|_: (&'static str, Value)| {});
+            let close = use_callback(|()| {});
+            let on_open = use_callback(|_: Opens| {});
+            rsx! { WaitPanel { lines, facts: Facts::read(&data()), row: None, proof: None, refused: None, said: None, disabled: false, act, close, on_open } }
+        }
+        let h = panel(app);
+        assert_eq!(h.matches("\"kho-lay\"").count(), 1, "{h}");
+        assert_eq!(h.matches("\"kho-giu\"").count(), 1, "{h}");
+        holds(&h, &["9.0, 3.6", t("kho.not_yet")]);
     }
 
     #[test]
