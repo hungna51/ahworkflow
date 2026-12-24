@@ -35,6 +35,7 @@ pub mod plugin_settings;
 pub mod plugin_tab;
 pub mod plugin_tim;
 pub mod plugins;
+pub mod quy_trinh;
 pub mod registry;
 pub mod report;
 pub mod retention;

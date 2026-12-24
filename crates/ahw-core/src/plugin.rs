@@ -410,7 +410,7 @@ pub(crate) fn kill_tree(child: &mut Child) {
 }
 
 /// Waits for `child`, killing it (and its `tree`) once `timeout` has passed or `kill` is set.
-fn wait(
+pub(crate) fn wait(
     child: &mut Child,
     timeout: Duration,
     kill: &AtomicBool,
@@ -433,7 +433,7 @@ fn wait(
     }
 }
 
-fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<String> {
+pub(crate) fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<String> {
     thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(mut p) = pipe {
@@ -443,7 +443,7 @@ fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<String> {
     })
 }
 
-fn join(h: JoinHandle<String>) -> String {
+pub(crate) fn join(h: JoinHandle<String>) -> String {
     h.join().unwrap_or_default()
 }
 
