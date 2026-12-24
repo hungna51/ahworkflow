@@ -468,14 +468,14 @@ pub fn OrdersScreen(
             auto_busy.set(false);
         });
     });
-    // Load Auto rules for the current source whenever the source changes or the panel opens.
+    // Load Auto rules when the source comes on screen (the button is lit while one is on) and when the panel opens.
     {
         let src = orders.source.clone();
         let opened = auto_open();
         let has_side = side.is_some();
         use_effect(use_reactive!(|src, opened| {
             let _ = (src, opened);
-            if has_side && opened {
+            if has_side {
                 auto_run.call(ahw_core::plugin_auto::AutoOp::List);
             }
         }));
@@ -1656,5 +1656,56 @@ pub(crate) mod tests {
         let s = html(Query::default(), false);
         assert!(s.contains("placeholder=\"Tìm kiếm\""));
         assert!(!s.contains("Tìm trong danh sách"));
+    }
+
+    #[derive(Props, Clone, PartialEq)]
+    struct S {
+        o: Orders,
+        more: More,
+        side: SideRun,
+    }
+
+    #[allow(non_snake_case)]
+    fn SideRoot(p: S) -> Element {
+        let run = use_callback(|_: Run| {});
+        rsx! { OrdersScreen { orders: p.o, more: p.more, run, disabled: false, side: p.side } }
+    }
+
+    /// The ⚡ button says a rule is on as soon as the list is on screen; the panel need not be opened first.
+    #[cfg(windows)]
+    #[test]
+    fn the_auto_button_is_lit_before_its_panel_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("gia.cmd"), "@type tra-loi.json\r\n").unwrap();
+        let lit = |on: bool, secs: u64| {
+            let reply = serde_json::json!({
+                "view": "auto_ds", "auto": [{ "ten": "Chuyển tin", "bat": on }],
+            });
+            std::fs::write(dir.path().join("tra-loi.json"), reply.to_string()).unwrap();
+            let (o, more) = sample(Query::default());
+            let command = ["gia.cmd", "tab", "don"].map(str::to_owned).to_vec();
+            let side = SideRun::new(None, "p".into(), dir.path().into(), command);
+            let mut dom = VirtualDom::new_with_props(SideRoot, S { o, more, side });
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                dom.rebuild_in_place();
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+                while std::time::Instant::now() < until {
+                    let step = std::time::Duration::from_millis(200);
+                    let _ = tokio::time::timeout(step, dom.wait_for_work()).await;
+                    dom.render_immediate(&mut dioxus::core::NoOpMutations);
+                    if tag_of(&dioxus_ssr::render(&dom), "orders-auto").contains("data-on=\"true\"")
+                    {
+                        return true;
+                    }
+                }
+                false
+            })
+        };
+        assert!(lit(true, 20));
+        assert!(!lit(false, 3));
     }
 }
