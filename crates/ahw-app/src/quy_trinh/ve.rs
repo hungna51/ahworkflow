@@ -42,6 +42,12 @@ pub struct Tag {
     pub aria: String,
 }
 
+impl Tag {
+    pub fn tall(&self) -> f64 {
+        if self.more.is_empty() { 25.0 } else { 38.0 }
+    }
+}
+
 /// What can be chosen beside the cards: a wire, or the words on it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Joint {
@@ -59,7 +65,7 @@ fn joint(j: &Joint) -> Element {
         }
         if let Some(g) = &j.tag {
             {
-                let h = if g.more.is_empty() { 25.0 } else { 38.0 };
+                let h = g.tall();
                 rsx! {
                     rect { class: if g.framed { "vk khung" } else { "vk" }, x: "{g.x - g.w / 2.0}", y: "{g.y - h / 2.0}", width: "{g.w}", height: "{h}", rx: "6" }
                     text { class: "nh", x: "{g.x}", y: if g.more.is_empty() { "{g.y + 4.5}" } else { "{g.y - 3.0}" }, text_anchor: "middle", "{g.words}" }

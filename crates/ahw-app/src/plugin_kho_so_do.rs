@@ -788,6 +788,7 @@ const REGIONS: [Region; 13] = [
     Region { key: "kn", title: "kho.dies", x: 1255.0, y: 380.0, types: &["Khuôn nhấn", "Khuôn V", "Khuôn U", "Khuôn E"], table: "khuon", unit: "kho.unit_dies", level: 3, opens: true },
 ];
 const REGION: (f64, f64) = (170.0, 52.0);
+type Dot = (f64, f64);
 
 impl Region {
     fn of(ty: &str) -> Option<&'static Region> {
@@ -875,8 +876,9 @@ impl Flow {
         (sum(|r| r.noi_duoc), sum(|r| r.chua_noi))
     }
 
-    /// The path, and the middle of its words. Two parts joined both ways get two lines side by side.
-    fn path(&self, both: bool) -> Option<(String, f64, f64)> {
+    /// The path, and the ends of the part its words stand on. Two parts joined both ways get two lines
+    /// side by side.
+    fn path(&self, both: bool) -> Option<(String, [Dot; 2])> {
         let (p, q) = (Region::at(self.a)?, Region::at(self.b)?);
         let (w, h) = REGION;
         if self.key == "kh>gia" {
@@ -888,7 +890,7 @@ impl Flow {
                 q.x,
                 q.y + h / 2.0 + 3.0
             );
-            return Some((d, 530.0, 470.0));
+            return Some((d, [(95.0, 470.0), (965.0, 470.0)]));
         }
         let (dx, dy) = (q.x - p.x, q.y - p.y);
         let long = dx.hypot(dy);
@@ -909,7 +911,44 @@ impl Flow {
         let (x1, y1) = (p.x + dx * k1 + sx, p.y + dy * k1 + sy);
         let (x2, y2) = (q.x - dx * k2 + sx, q.y - dy * k2 + sy);
         let d = format!("M{x1:.1} {y1:.1}L{x2:.1} {y2:.1}");
-        Some((d, (x1 + x2) / 2.0, (y1 + y2) / 2.0))
+        Some((d, [(x1, y1), (x2, y2)]))
+    }
+}
+
+/// How far along their line the words may stand; the middle comes first.
+const ALONG: [f64; 9] = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82];
+
+/// Moves the words of an arrow along its line when they would cover those of another one or a box. The
+/// shortest lines have the least room and choose first.
+fn spread(joints: &mut [Joint], ends: &[[Dot; 2]]) {
+    // The room around the words may lie over the edge of a box, the words may not.
+    let mut taken: Vec<[f64; 4]> = (REGIONS.iter())
+        .map(|r| [r.x, r.y, REGION.0 - 12.0, REGION.1 - 12.0])
+        .collect();
+    let long = |i: &usize| {
+        let [a, b] = ends[*i];
+        (b.0 - a.0).hypot(b.1 - a.1)
+    };
+    let mut order: Vec<usize> = (0..joints.len()).collect();
+    order.sort_by(|i, j| long(i).total_cmp(&long(j)));
+    for i in order {
+        let Some(g) = joints[i].tag.as_mut() else {
+            continue;
+        };
+        let [a, b] = ends[i];
+        let at = |k: f64| {
+            let h = g.tall();
+            [a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k, g.w, h]
+        };
+        let free = |p: &[f64; 4]| {
+            !(taken.iter()).any(|q| {
+                (p[0] - q[0]).abs() < (p[2] + q[2]) / 2.0
+                    && (p[1] - q[1]).abs() < (p[3] + q[3]) / 2.0
+            })
+        };
+        let place = (ALONG.iter().map(|k| at(*k))).find(free).unwrap_or(at(0.5));
+        (g.x, g.y) = (place[0], place[1]);
+        taken.push(place);
     }
 }
 
@@ -920,13 +959,14 @@ fn sketch_whole(all: &Whole, facts: &Facts, chosen: Option<&str>) -> Sketch {
         h: 495.0,
         ..Picture::default()
     };
-    let mut joints = vec![];
+    let (mut joints, mut ends) = (vec![], vec![]);
     for f in &all.flows {
         let back = format!("{}>{}", f.b, f.a);
         let both = all.flows.iter().any(|o| o.key == back);
-        let Some((d, x, y)) = f.path(both) else {
+        let Some((d, line)) = f.path(both) else {
             continue;
         };
+        ends.push(line);
         let (joined, left) = f.sums();
         // The one named is one that has rows.
         let named = f.relations.iter().find(|r| r.noi_duoc + r.chua_noi > 0);
@@ -949,8 +989,8 @@ fn sketch_whole(all: &Whole, facts: &Facts, chosen: Option<&str>) -> Sketch {
             key: f.key.clone(),
             d: d.clone(),
             tag: Some(Tag {
-                x,
-                y,
+                x: 0.0,
+                y: 0.0,
                 w: long as f64 * 6.8 + 12.0,
                 words,
                 more,
@@ -973,6 +1013,7 @@ fn sketch_whole(all: &Whole, facts: &Facts, chosen: Option<&str>) -> Sketch {
             ends: (f.a.to_owned(), f.b.to_owned()),
         });
     }
+    spread(&mut joints, &ends);
     for r in &REGIONS {
         let links = (all.flows.iter())
             .filter(|f| f.a == r.key || f.b == r.key)
@@ -1911,6 +1952,45 @@ mod tests {
         let lit = before.lit("vl");
         let want = ["tam", "tam>vl", "vl"].map(str::to_owned);
         assert_eq!(lit, BTreeSet::from(want));
+    }
+
+    /// "nói tới" runs from the messages to the plates, across "gặp ở" from the errors to the orders: both
+    /// middles are the same point.
+    #[test]
+    fn the_words_of_two_crossing_arrows_do_not_cover_each_other() {
+        let mut all = relations();
+        all.push(relation(50, "Tin chat", "nói tới", "Tấm", 7, 1));
+        all.push(relation(52, "Lỗi đã gặp", "gặp ở", "Đơn", 212, 30));
+        let s = sketch_whole(&Whole::of(&all), &Facts::read(&coded()), None);
+        let mut boxes: Vec<(String, [f64; 4])> = (s.picture.cards.iter())
+            .map(|c| {
+                (
+                    c.key.clone(),
+                    [c.x + c.w / 2.0, c.y + c.h / 2.0, c.w - 12.0, c.h - 12.0],
+                )
+            })
+            .collect();
+        for j in &s.joints {
+            let g = j.tag.as_ref().unwrap();
+            boxes.push((j.key.clone(), [g.x, g.y, g.w, g.tall()]));
+        }
+        for (i, (a, p)) in boxes.iter().enumerate() {
+            for (b, q) in &boxes[i + 1..] {
+                let apart = (p[0] - q[0]).abs() >= (p[2] + q[2]) / 2.0
+                    || (p[1] - q[1]).abs() >= (p[3] + q[3]) / 2.0;
+                assert!(apart, "{a} {b}: {p:?} {q:?}");
+            }
+        }
+        // Moved along its own line, not off it.
+        let g = |key: &str| {
+            let j = s.joints.iter().find(|j| j.key == key).unwrap();
+            j.tag.clone().unwrap()
+        };
+        assert_eq!((g("loi>don").x, g("loi>don").y.round()), (385.0, 131.0));
+        let (x, y) = (g("chat>tam").x, g("chat>tam").y);
+        assert!((x - 385.0).abs() > 40.0, "{x}");
+        let on_line = 50.0 + (x - 95.0) * (215.0 - 50.0) / (675.0 - 95.0);
+        assert!((y - on_line).abs() < 0.5, "{y} {on_line}");
     }
 
     #[test]
