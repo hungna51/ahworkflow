@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+mod code;
 mod folders;
 mod order;
 mod words;

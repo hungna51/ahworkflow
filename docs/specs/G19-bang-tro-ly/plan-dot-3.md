@@ -122,3 +122,18 @@ Test: `crates/ahw-core/tests/g19_python.rs` (G19-191 đến G19-201, G19-205, G1
 - `sed -n '<N>p'` và `sed -n '<N>,<M>p'` là lệnh chỉ đọc trong Git Bash; mọi dạng sed khác xét như trước (G19-207, G19-208).
 - Phiên đơn được dặn viết đường dẫn đầy đủ thẳng trong lệnh, không dùng biến; luật chặn không được mở rộng để hiểu biến (G19-209).
 - Không thêm việc dừng lượt sau vài thẻ không ai bấm: chạy thật cho thấy phiên tự đổi cách sau mỗi thẻ.
+
+## Bớt thẻ hỏi thừa (sau đợt 3e)
+
+Chạy đơn thật vẫn ra nhiều thẻ dù thư mục đã được cấp, phần lớn vì đường dẫn có dấu cách nằm trong mã sau `python -c`.
+
+- **Mã `python -c`** (`claude/guard/code.rs`): lấy từng chuỗi trong mã. Mọi đường dẫn tuyệt đối hoặc có `..` đều viết nguyên và nằm trong nơi được ghi (không chứa thư mục chỉ đọc bên trong) thì phần mã không bị xét theo từng từ nữa. Chuỗi ba nháy, `\x`, `\u`, ghép chuỗi đường dẫn, mã có tên hàm xóa, chuyển, chạy chương trình khác, đọc biến môi trường hoặc leo lên thư mục cha: xét như cũ.
+- **Từng đoạn lệnh:** lệnh nhiều đoạn (`;`, `&&`, `||`, xuống dòng) được xét từng đoạn. Đoạn đọc thư mục chỉ đọc chỉ được miễn khi các đoạn còn lại cũng chỉ đọc, là mã Python đã xét được, hoặc là việc Teams tại chỗ. Lệnh có gán biến vẫn xét nguyên khối.
+- **Biến:** biến gán một lần ở đầu lệnh bằng một đường dẫn tuyệt đối trong nháy được thay giá trị rồi xét, kể cả cho luật từ chối.
+- **Việc Teams tại chỗ:** tệp `.exe` của plugin nằm trong thư mục chỉ đọc, lệnh con thuộc `teams_allowed`, mọi đường dẫn khác nằm trong nơi được ghi.
+- **Đọc thêm:** `uniq` không có tệp, `sort` chỉ với cờ sắp xếp.
+- Câu tự từ chối nhắc thêm "đừng xóa tệp tạm"; subagent nhận câu này qua chính công cụ bị từ chối.
+
+Hạn chế: đường dẫn lấy từ tệp hay ghép lúc chạy thì guard không thấy (đây không phải hộp cát); đường dẫn kiểu `/d/…` viết trong mã Python vẫn hỏi.
+
+Test: `crates/ahw-core/tests/g19_the_hoi.rs` (G19-210 đến G19-217).
