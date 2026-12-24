@@ -498,7 +498,7 @@ fn plain(words: String) -> Element {
 }
 
 /// A small table of the record.
-fn grid(heads: Vec<String>, rows: Vec<Vec<Element>>) -> Element {
+pub(crate) fn grid(heads: Vec<String>, rows: Vec<Vec<Element>>) -> Element {
     rsx! {
         div { class: "overflow-x-auto",
             table {
@@ -546,7 +546,7 @@ fn link(words: String, to: Go, on_go: Callback<Go>) -> Element {
     }
 }
 
-fn head(keys: &[&'static str]) -> Vec<String> {
+pub(crate) fn head(keys: &[&'static str]) -> Vec<String> {
     keys.iter().map(|k| t(k).to_owned()).collect()
 }
 

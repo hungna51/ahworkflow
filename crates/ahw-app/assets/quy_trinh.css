@@ -98,6 +98,15 @@
 .qt-sd .k[aria-pressed=true] .v2, .qt-sd .dang .v2 { opacity: .3; }
 .qt-sd .k[aria-pressed=true] .v1, .qt-sd .dang .v1, .qt-sd .k:focus-visible .v1 { opacity: 1; }
 .qt-sd .xong .v1 { opacity: .45; }
+.qt-sd .mu { cursor: pointer; }
+.qt-sd .mu:focus-visible { outline: none; }
+.qt-sd .bam { fill: none; stroke: transparent; stroke-width: 14; }
+.qt-sd .vk { fill: transparent; stroke: transparent; stroke-width: 1.5; }
+.qt-sd .vk.khung { fill: var(--qt-the); stroke: var(--qt-vt2); }
+.qt-sd .mu:hover .vk { fill: var(--qt-the2); }
+.qt-sd .mu:focus-visible .vk, .qt-sd .mu[aria-pressed=true] .vk { stroke: var(--qt-at); fill: var(--qt-the); }
+.qt-sd .mu .khung + .nh { stroke: none; }
+.qt-sd .nh.phu { fill: var(--text-muted); font-size: 12px; }
 .qt-sd .goi path { fill: none; stroke-linecap: round; stroke-dasharray: 14 114; stroke-dashoffset: 14; animation: qt-goi linear both; }
 .qt-sd .goi .g1 { stroke-width: 13; opacity: .22; }
 .qt-sd .goi .g2 { stroke-width: 5; opacity: .85; }

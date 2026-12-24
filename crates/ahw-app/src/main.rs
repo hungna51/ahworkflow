@@ -50,6 +50,7 @@ mod plugin_kho_don;
 mod plugin_kho_ho_so;
 mod plugin_kho_luoi;
 mod plugin_kho_muc;
+mod plugin_kho_so_do;
 mod plugin_mau;
 mod plugin_orders;
 mod plugin_search;

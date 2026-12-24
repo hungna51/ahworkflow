@@ -32,6 +32,7 @@ use crate::plugin_kho_muc::{
     Facts, Focus, Nav, Part, Place, Sec, Sheet as Extra, Spot, TABS, items, scope, sheet_title,
     thousands,
 };
+use crate::plugin_kho_so_do::{Chart, Links};
 use crate::plugin_tab::{Run, Target};
 use crate::strings::t;
 
@@ -983,6 +984,7 @@ pub fn KhoScreen(
     });
     let go = use_callback(move |to: Place| jump.call((to, None)));
     // Where the page of the levels was opened from, to go back to the very same row.
+    let chart = use_signal(Chart::default);
     let mut from: Signal<Option<Go>> = use_signal(|| None);
     let all = kho.clone();
     let see = use_callback(move |focus_on: Focus| {
@@ -1274,6 +1276,16 @@ pub fn KhoScreen(
                             disabled: busy,
                             run,
                             on_back: back.map(|to| Callback::new(move |()| on_back.call(to.clone()))),
+                            on_go: jump,
+                        }
+                    } else if place.spot == Spot::Map {
+                        Links {
+                            kho: kho.clone(),
+                            facts: facts(),
+                            rev,
+                            disabled: busy,
+                            run,
+                            chart,
                             on_go: jump,
                         }
                     } else if sec == Sec::Skills {

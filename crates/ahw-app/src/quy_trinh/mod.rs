@@ -7,7 +7,7 @@ mod khung;
 pub mod mo_hinh;
 mod mo_ta;
 mod trang;
-mod ve;
+pub(crate) mod ve;
 
 use std::path::PathBuf;
 use std::sync::Arc;

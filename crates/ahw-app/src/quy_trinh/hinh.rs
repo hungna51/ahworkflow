@@ -24,6 +24,8 @@ pub fn item_name(key: &str) -> Option<&str> {
 /// The colours of `quy_trinh.css`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Paint {
+    /// One of the four levels of the knowledge store.
+    Level(u8),
     Knowledge,
     Data,
     Flow,
@@ -38,6 +40,10 @@ pub enum Paint {
 impl Paint {
     pub fn var(self) -> &'static str {
         match self {
+            Self::Level(1) => "var(--kt-c1)",
+            Self::Level(2) => "var(--kt-c2)",
+            Self::Level(3) => "var(--kt-c3)",
+            Self::Level(_) => "var(--kt-c4)",
             Self::Knowledge => "var(--qt-c1)",
             Self::Data => "var(--qt-c3)",
             Self::Flow => "var(--qt-day)",
@@ -53,6 +59,10 @@ impl Paint {
     /// The suffix of its gradients and arrow head.
     pub fn id(self) -> &'static str {
         match self {
+            Self::Level(1) => "k1",
+            Self::Level(2) => "k2",
+            Self::Level(3) => "k3",
+            Self::Level(_) => "k4",
             Self::Knowledge => "c1",
             Self::Data => "c3",
             _ => "day",

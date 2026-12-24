@@ -81,6 +81,8 @@ pub struct Rule {
     pub can_cu: String,
     pub ngay: String,
     pub may: String,
+    /// The step it is about, by name.
+    pub cong_doan: Option<String>,
 }
 
 /// A customer; level 2 when `cap_1` names the one it is under.
