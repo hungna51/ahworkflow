@@ -450,3 +450,24 @@ fn g19_106_an_answer_reaches_the_session_and_a_dropped_card_sends_nothing() {
     );
     assert!(rig.records().is_empty());
 }
+
+/// MN-15 (`docs/specs/mo-don-nhanh.md` A6): nothing is given to the AI from an order that is being read.
+#[test]
+fn mn_15_the_ai_waits_for_the_order() {
+    #[component]
+    fn Root(view: PaneView, wait: bool) -> Element {
+        rsx! { AiPane { view, input: "làm đi", wait, on: move |_: PaneAct| {} } }
+    }
+    let off = |wait: bool, role: &str| {
+        let view = PaneView::default();
+        let mut dom = VirtualDom::new_with_props(Root, RootProps { view, wait });
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        let at = h.find(&format!("data-role=\"{role}\"")).unwrap();
+        let from = h[..at].rfind('<').unwrap();
+        h[from..at + h[at..].find('>').unwrap()].contains("disabled=")
+    };
+    for role in ["ai-start", "ai-send"] {
+        assert!(off(true, role) && !off(false, role), "{role}");
+    }
+}

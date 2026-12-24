@@ -272,3 +272,55 @@ fn w05_09_continuous_run_parks_the_job_instead_of_failing_the_block() {
     stop.store(true, Ordering::SeqCst);
     handle.join().unwrap();
 }
+
+/// The engine starts while a person decides: what it finds unfinished then is that decision
+/// at work, not what a crash left.
+#[test]
+fn w05_10_decisions_made_while_the_engine_starts_all_count() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    let tmp = workflow();
+    let e = Arc::new(Engine::open(tmp.path()).unwrap());
+    let jobs: Vec<_> = (0..40)
+        .map(|i| e.trigger("src", Some(&i.to_string()), None).unwrap())
+        .collect();
+    drain(&e);
+    assert_eq!(e.pending().unwrap().len(), jobs.len());
+    let stop = Arc::new(AtomicBool::new(false));
+    let handle = {
+        let (e, stop) = (Arc::clone(&e), Arc::clone(&stop));
+        std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .unwrap()
+                .block_on(e.run(stop))
+        })
+    };
+    for job in &jobs {
+        e.approve("ap", job, Actor::User).unwrap();
+    }
+    let end = Instant::now() + Duration::from_secs(20);
+    let done = |job: &String| {
+        tmp.path()
+            .join("workspaces/yes")
+            .join(job)
+            .join("done.json")
+            .exists()
+    };
+    while !jobs.iter().all(done) && !handle.is_finished() {
+        assert!(Instant::now() < end, "an approved job never went on");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    stop.store(true, Ordering::SeqCst);
+    handle.join().unwrap().unwrap();
+    assert!(jobs.iter().all(done) && e.pending().unwrap().is_empty());
+    for job in &jobs {
+        let n = kinds(tmp.path(), job)
+            .iter()
+            .filter(|k| matches!(k, EventKind::Approved { .. }))
+            .count();
+        assert_eq!(n, 1, "{job}");
+    }
+}

@@ -19,7 +19,7 @@ pub struct OrderRef {
 }
 
 /// `text` as one folder name. A name that had to change carries a hash, so two never meet.
-fn safe_part(text: &str) -> String {
+pub(crate) fn safe_part(text: &str) -> String {
     let kept: String = text
         .chars()
         .map(|c| {

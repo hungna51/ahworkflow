@@ -9,7 +9,10 @@ use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use ahw_core::donai::order::OrderRef;
 use ahw_core::format::Display;
+use ahw_core::order_copy::{self, Part};
+use ahw_core::order_sync::{Event as Beat, gone as is_gone};
 use ahw_core::order_window::{
     Files, Key, Open, OrderEdit, Places, Windows, command, parse_doc, parse_files, safe_to_open,
     stdin, too_big,
@@ -29,7 +32,8 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
 use crate::display::DisplayCtx;
-use crate::order_view::{Act, Load, OrderView};
+use crate::order_beat;
+use crate::order_view::{Act, Load, OrderView, held};
 use crate::shell::{theme_class, theme_name};
 use crate::strings::t;
 use crate::window;
@@ -66,6 +70,14 @@ impl PartialEq for OrderOpen {
 impl OrderOpen {
     fn key(&self) -> Key {
         (self.plugin.clone(), self.source.clone(), self.id.clone())
+    }
+
+    fn saved(&self) -> Saved {
+        Saved {
+            plugin: self.plugin.clone(),
+            source: self.source.clone(),
+            id: self.id.clone(),
+        }
     }
 
     fn title(&self) -> String {
@@ -107,6 +119,63 @@ impl OrderOpen {
             .await
             .map_err(|e| e.to_string())?
             .map_err(vi_error)
+    }
+
+    pub(crate) fn order(&self) -> OrderRef {
+        OrderRef {
+            plugin: self.plugin.clone(),
+            source: self.source.clone(),
+            id: self.id.clone(),
+        }
+    }
+
+    pub(crate) fn folder(&self) -> PathBuf {
+        self.order().folder(&crate::data_dir())
+    }
+
+    /// What is kept of `part` for the account the plugin reads with now.
+    pub(crate) async fn kept(&self, part: Part) -> Option<order_copy::Copy> {
+        let who = self.call("dang-dung", json!({}), 10).await.ok()?;
+        self.kept_of(part, order_copy::account_of(&who).to_owned())
+            .await
+    }
+
+    pub(crate) async fn kept_of(&self, part: Part, who: String) -> Option<order_copy::Copy> {
+        let folder = self.folder();
+        tokio::task::spawn_blocking(move || order_copy::load_part(&folder, part, &who))
+            .await
+            .ok()?
+    }
+
+    /// Keeps what was just read. The answer, with the chat pictures that are here; and whether it
+    /// said anything new.
+    pub(crate) async fn keep(&self, part: Part, answer: Value) -> (Value, bool) {
+        let folder = self.folder();
+        let given = answer.clone();
+        let kept = tokio::task::spawn_blocking(move || {
+            let news = !order_copy::is_kept(&folder, part, &answer);
+            if let Err(e) = order_copy::save_part(&folder, part, &answer, order_beat::now_ms()) {
+                eprintln!("order copy: {e}");
+                return (answer, news);
+            }
+            let who = order_copy::account_of(&answer).to_owned();
+            let now = (part == Part::Chat)
+                .then(|| order_copy::load_part(&folder, part, &who))
+                .flatten();
+            (now.map_or(answer, |c| c.data), news)
+        });
+        kept.await.unwrap_or((given, true))
+    }
+
+    /// Tells the beat of the app that this window read `part`, and what when it is new.
+    pub(crate) async fn read(&self, part: Part, news: Option<Value>) {
+        let order = self.order();
+        let _ = tokio::task::spawn_blocking(move || match (order_beat::sync(), news) {
+            (Some(s), Some(answer)) => s.saved(&order, part, &answer),
+            (Some(s), None) => s.same(&order, part),
+            _ => {}
+        })
+        .await;
     }
 }
 
@@ -325,6 +394,23 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
     let kill = use_hook(|| Rc::new(Cell::new(false)));
     let ask_ai = use_hook(|| Rc::new(Cell::new(false)));
     let mut show_ai = use_signal(|| u32::from(o.ai_first));
+    // The copy of this computer and the reads that replace it (`docs/specs/mo-don-nhanh.md` A6, A8). A read is
+    // numbered: only the newest one, begun after the last save, may change the screen.
+    let mut account = use_signal(String::new);
+    let mut read_at = use_signal(|| None::<u64>);
+    let mut stale = use_signal(|| None::<String>);
+    let mut still = use_signal(|| false);
+    let mut quiet = use_signal(|| order_copy::has_copy(&o.folder(), Part::Doc));
+    let mut gone = use_signal(|| false);
+    let mut busy_doc = use_signal(|| false);
+    let mut busy_files = use_signal(|| false);
+    let mut doc_turn = use_signal(|| 0u64);
+    let mut files_turn = use_signal(|| 0u64);
+    let mut files_known = use_signal(|| false);
+    let mut files_error = use_signal(|| None::<String>);
+    let mut files_wait = use_signal(Vec::<String>::new);
+    // A quiet read failed: the next minute tries again.
+    let mut missed = use_signal(|| false);
 
     // The window is in the list from `open`; its handle goes there now.
     {
@@ -336,8 +422,18 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
         });
     }
     {
-        let key = key.clone();
+        let (key, order, code) = (key.clone(), o.order(), o.code.clone());
+        use_hook(|| {
+            order_beat::set_open(&order, true);
+            let order = order.clone();
+            tokio::task::spawn_blocking(move || {
+                if let Some(s) = order_beat::sync() {
+                    s.viewed(&order, &code);
+                }
+            });
+        });
         use_drop(move || {
+            order_beat::set_open(&order, false);
             HANDLES.with(|h| h.borrow_mut().remove(&key));
             WINDOWS.with(|w| w.borrow_mut().remove(&key));
         });
@@ -348,53 +444,198 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
         (s.theme, s.accent.clone())
     };
     let o2 = o.clone();
-    let fill = use_callback(move |()| {
+    // Reads the cells. `loud`: the window opened, or the reload button: they wait for it.
+    let read_doc = use_callback(move |loud: bool| {
+        if !loud && *busy_doc.peek() {
+            missed.set(true);
+            return;
+        }
         let o = o2.clone();
-        load.set(Load::Loading(first_layout()));
+        let mine = *doc_turn.peek() + 1;
+        doc_turn.set(mine);
+        if loud {
+            busy_doc.set(true);
+        }
         spawn(async move {
-            let (doc, list) = (
-                o.start("doc", json!({}), 150),
-                o.start("tep-ds", json!({}), 150),
-            );
-            let doc = doc.await.map_err(|e| e.to_string()).and_then(|r| r);
-            let list = list.await.map_err(|e| e.to_string()).and_then(|r| r);
-            match doc.and_then(|v| parse_doc(&v, &o.dir)) {
-                Ok(d) => {
-                    SEEN.with(|s| s.borrow_mut().insert(o.source.clone(), layout_of(&d)));
-                    WINDOWS.with(|w| {
-                        w.borrow_mut()
-                            .set_title(&o.key(), &format!("{} {}", t("order.window"), d.code))
-                    });
-                    match list {
-                        Ok(v) => files.set(Files {
-                            list: parse_files(&v),
-                            pending: None,
-                        }),
-                        Err(e) => status.set(Some((true, vi_error(e)))),
-                    }
+            let got = o.call("doc", json!({}), 150).await;
+            if *doc_turn.peek() != mine {
+                return;
+            }
+            let got = got.and_then(|v| Ok((parse_doc(&v, &o.dir).map_err(vi_error)?, v)));
+            match got {
+                Ok((d, v)) => {
+                    named(&o, &d);
+                    let now = Load::Ready(Box::new(d));
                     let grey = match &*load.peek() {
-                        Load::Loading(g) => g.clone(),
-                        _ => Vec::new(),
+                        Load::Loading(g) => Some(g.clone()),
+                        _ => None,
                     };
-                    load.set(Load::Ready(Box::new(d)));
-                    // Keep the main orders table in sync if this order changed externally on SharePoint.
-                    let _ = bus().send(Saved {
-                        plugin: o.plugin.clone(),
-                        source: o.source.clone(),
-                        id: o.id.clone(),
-                    });
+                    // Only the cells that changed are drawn again.
+                    if *load.peek() != now {
+                        load.set(now);
+                        // Keep the main orders table in sync if this order changed externally on SharePoint.
+                        let _ = bus().send(o.saved());
+                    }
                     // The grey blocks fade away over the real cells for a moment (item 17.3).
-                    veil.set(Some(grey));
-                    spawn(async move {
-                        tokio::time::sleep(Duration::from_millis(450)).await;
-                        veil.set(None);
-                    });
+                    if let Some(grey) = grey {
+                        veil.set(Some(grey));
+                        spawn(async move {
+                            tokio::time::sleep(Duration::from_millis(450)).await;
+                            veil.set(None);
+                        });
+                    }
+                    read_at.set(Some(order_beat::now_ms()));
+                    stale.set(None);
+                    gone.set(false);
+                    busy_doc.set(false);
+                    let (v, _) = o.keep(Part::Doc, v).await;
+                    o.read(Part::Doc, Some(v)).await;
                 }
-                Err(e) => load.set(Load::Failed(e)),
+                Err(e) => {
+                    busy_doc.set(false);
+                    if is_gone(&e) {
+                        // Nothing old stays on screen of an order that may not be seen (A8).
+                        gone.set(true);
+                        stale.set(None);
+                        files.set(Files::default());
+                        load.set(Load::Failed(t("order.gone").to_owned()));
+                        let order = o.order();
+                        tokio::task::spawn_blocking(move || {
+                            if let Some(s) = order_beat::sync() {
+                                s.gone(&order);
+                            }
+                        });
+                    } else if !matches!(&*load.peek(), Load::Ready(_)) {
+                        load.set(Load::Failed(e));
+                    } else if loud || stale.peek().is_some() {
+                        stale.set(Some(e));
+                    } else {
+                        missed.set(true);
+                    }
+                }
             }
         });
     });
-    use_hook(move || fill.call(()));
+    let o2 = o.clone();
+    let look_waiting = use_callback(move |()| {
+        let (order, who) = (o2.order(), account.peek().clone());
+        spawn(async move {
+            let names = tokio::task::spawn_blocking(move || order_beat::waiting(&order, &who));
+            let names = names.await.unwrap_or_default();
+            if *files_wait.peek() != names {
+                files_wait.set(names);
+            }
+        });
+    });
+    let o2 = o.clone();
+    let read_files = use_callback(move |loud: bool| {
+        if !loud && *busy_files.peek() {
+            missed.set(true);
+            return;
+        }
+        let o = o2.clone();
+        let mine = *files_turn.peek() + 1;
+        files_turn.set(mine);
+        if loud {
+            busy_files.set(true);
+        }
+        spawn(async move {
+            let got = o.call("tep-ds", json!({}), 150).await;
+            if loud {
+                busy_files.set(false);
+            }
+            if *files_turn.peek() != mine {
+                return;
+            }
+            match got {
+                Ok(v) => {
+                    files_known.set(true);
+                    files_error.set(None);
+                    put_files(files, &v);
+                    let (v, news) = o.keep(Part::Files, v).await;
+                    o.read(Part::Files, (news || loud).then_some(v)).await;
+                    look_waiting.call(());
+                }
+                Err(e) if loud || files_error.peek().is_some() => files_error.set(Some(e)),
+                Err(_) => missed.set(true),
+            }
+        });
+    });
+    let o2 = o.clone();
+    use_hook(move || {
+        read_doc.call(true);
+        read_files.call(true);
+        spawn(async move {
+            // The copy shows until the first answer of Teams, also when that is an error.
+            let who = o2.call("dang-dung", json!({}), 10).await;
+            let who = who.map_or_else(|_| String::new(), |v| order_copy::account_of(&v).to_owned());
+            account.set(who.clone());
+            let list = o2.kept_of(Part::Files, who.clone()).await;
+            let doc = o2.kept_of(Part::Doc, who).await;
+            if let Some(list) = list
+                && !*files_known.peek()
+                && !*gone.peek()
+            {
+                files_known.set(true);
+                put_files(files, &list.data);
+            }
+            if let Some(copy) = doc
+                && !*gone.peek()
+                && let Ok(d) = parse_doc(&copy.data, &o2.dir)
+            {
+                let failed = match &*load.peek() {
+                    Load::Ready(_) => None,
+                    Load::Loading(_) => Some(None),
+                    Load::Failed(e) => Some(Some(e.clone())),
+                };
+                if let Some(why) = failed {
+                    named(&o2, &d);
+                    still.set(true);
+                    read_at.set(Some(copy.at));
+                    stale.set(why);
+                    load.set(Load::Ready(Box::new(d)));
+                }
+            }
+            quiet.set(false);
+        });
+    });
+    // What the beat of the app sees while the window is open, and another try after a failed read.
+    {
+        let order = o.order();
+        use_future(move || {
+            let order = order.clone();
+            async move {
+                let minute = Duration::from_secs(60);
+                let mut news = order_beat::subscribe();
+                let mut due = tokio::time::Instant::now() + minute;
+                loop {
+                    let part = match tokio::time::timeout_at(due, news.recv()).await {
+                        Ok(Ok(Beat::Changed { order: x, part })) if x == order => Some(part),
+                        Ok(Ok(_)) => continue,
+                        Ok(Err(broadcast::error::RecvError::Closed)) => return,
+                        // Too many at once, some are lost: everything is read.
+                        Ok(Err(_)) => None,
+                        Err(_) => {
+                            due = tokio::time::Instant::now() + minute;
+                            look_waiting.call(());
+                            let again = missed.replace(false);
+                            if !again && stale.peek().is_none() && files_error.peek().is_none() {
+                                continue;
+                            }
+                            None
+                        }
+                    };
+                    // A save reads the cells itself when it is done.
+                    if part.is_none_or(|p| p == Part::Doc) && !*saving.peek() {
+                        read_doc.call(false);
+                    }
+                    if part.is_none_or(|p| p == Part::Files) {
+                        read_files.call(false);
+                    }
+                }
+            }
+        });
+    }
     {
         let settings = o.settings.clone();
         use_hook(move || {
@@ -456,6 +697,12 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
 
     let (o3, win2) = (o.clone(), win.clone());
     let on_act = use_callback(move |a: Act| {
+        let cells = *busy_doc.peek() || stale.peek().is_some();
+        let list = cells || *busy_files.peek() || files_error.peek().is_some();
+        // A read that runs beside a save would bring the old values back.
+        if held(&a, cells, list) || matches!(a, Act::Retry) && saving() {
+            return;
+        }
         let o = o3.clone();
         match a {
             Act::Set(n, v) => edit.write().set(&n, v),
@@ -539,9 +786,16 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                 let count = edit.read().count(&d.form);
                 saving.set(true);
                 status.set(None);
+                // A read that began before the save would bring the old values back.
+                *doc_turn.write() += 1;
                 spawn(async move {
                     match o.call("luu", json!({ "cot": cells }), 330).await {
                         Ok(_) => {
+                            let (folder, who) = (o.folder(), account.peek().clone());
+                            let wrote = cells.as_object().cloned().unwrap_or_default();
+                            tokio::task::spawn_blocking(move || {
+                                order_copy::patch_doc(&folder, &who, &wrote);
+                            });
                             if let Load::Ready(d) = &mut *load.write() {
                                 edit.write().commit(&mut d.form);
                             }
@@ -550,15 +804,12 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                                 .replace("{m}", &count.to_string());
                             status.set(Some((false, text)));
                             // The row of the main table follows (item 16.4).
-                            let _ = bus().send(Saved {
-                                plugin: o.plugin.clone(),
-                                source: o.source.clone(),
-                                id: o.id.clone(),
-                            });
+                            let _ = bus().send(o.saved());
                         }
                         Err(e) => status.set(Some((true, e))),
                     }
                     saving.set(false);
+                    read_doc.call(false);
                 });
             }
             Act::Close => {
@@ -581,7 +832,16 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                 ask.set(false);
                 shut.call(());
             }
-            Act::Retry => fill.call(()),
+            Act::Retry => {
+                open.set(None);
+                let again = matches!(&*load.peek(), Load::Failed(_));
+                if again {
+                    let seen = SEEN.with(|s| s.borrow().get(&o.source).cloned());
+                    load.set(Load::Loading(seen.unwrap_or_default()));
+                }
+                read_doc.call(true);
+                read_files.call(true);
+            }
             Act::Remove(name) => {
                 let removed = files.write().remove(&name);
                 if let Some(done) = removed {
@@ -589,7 +849,7 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                     spawn(async move {
                         if let Err(e) = o.call("tep-xoa", json!({ "ten": done.name }), 150).await {
                             status.set(Some((true, e)));
-                            refresh_files(&o, files).await;
+                            refresh_files(&o, files, files_turn).await;
                         }
                     });
                 }
@@ -611,16 +871,25 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                         .await;
                     if let Some(picked) = picked {
                         let paths = picked.iter().map(|f| f.path().to_path_buf()).collect();
-                        add_files(o, paths, files, uploading, status).await;
+                        add_files(o, paths, files, files_turn, uploading, status).await;
                     }
                 });
             }
             Act::AddFiles(paths) => {
-                spawn(add_files(o, paths, files, uploading, status));
+                spawn(add_files(o, paths, files, files_turn, uploading, status));
             }
             Act::OpenFile(path) => {
                 spawn(async move {
-                    match o.call("tep-mo", json!({ "duong_dan": path }), 150).await {
+                    // The one on this computer, when it is the version of the list.
+                    let (folder, who, key) = (o.folder(), account.peek().clone(), path.clone());
+                    let here = tokio::task::spawn_blocking(move || {
+                        order_copy::listed_file(&folder, &who, &key)
+                    });
+                    let got = match here.await {
+                        Ok(Some(p)) => Ok(json!({ "duong_dan_may": p })),
+                        _ => o.call("tep-mo", json!({ "duong_dan": path }), 150).await,
+                    };
+                    match got {
                         Ok(v) => {
                             match v.get("duong_dan_may").and_then(Value::as_str) {
                                 // Never run code with the default program: show the folder instead.
@@ -703,8 +972,20 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                 edit: edit(),
                 files: files(),
                 uploading: uploading(),
-                status: status(),
+                status: status().or_else(|| {
+                    // Without the cells, or on an old copy of them, the form says why already.
+                    let alone = stale().is_none() && matches!(&*load.read(), Load::Ready(_));
+                    files_error().filter(|_| alone).map(|e| (true, e))
+                }),
                 saving: saving(),
+                wait_cells: busy_doc(),
+                wait_files: busy_files(),
+                files_old: files_error().is_some(),
+                read_at: read_at(),
+                stale: stale(),
+                still: still(),
+                quiet: quiet(),
+                files_wait: files_wait(),
                 ask: ask(),
                 open: open(),
                 filter: filter(),
@@ -714,21 +995,43 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
                 veil: veil(),
                 restored: restored(),
                 announce: announce(),
-                chat: Some(o.clone()),
+                chat: (!gone()).then(|| o.clone()),
                 on_act,
             }
         }
     }
 }
 
-/// Reads the list of attachments again; a file whose deletion still waits stays out of it.
-async fn refresh_files(o: &OrderOpen, mut files: Signal<Files>) {
-    if let Ok(v) = o.call("tep-ds", json!({}), 150).await {
-        let mut list = parse_files(&v);
-        if let Some(p) = &files.peek().pending {
-            list.retain(|f| f.name != p.file.name);
-        }
+/// The title and the names of the grey blocks follow an order that shows.
+fn named(o: &OrderOpen, d: &ahw_core::order_window::OrderDoc) {
+    SEEN.with(|s| s.borrow_mut().insert(o.source.clone(), layout_of(d)));
+    WINDOWS.with(|w| {
+        w.borrow_mut()
+            .set_title(&o.key(), &format!("{} {}", t("order.window"), d.code))
+    });
+}
+
+/// Shows the list of an answer; a file whose deletion still waits stays out of it.
+fn put_files(mut files: Signal<Files>, answer: &Value) {
+    let mut list = parse_files(answer);
+    if let Some(p) = &files.peek().pending {
+        list.retain(|f| f.name != p.file.name);
+    }
+    if files.peek().list != list {
         files.write().list = list;
+    }
+}
+
+/// Reads the list of attachments again; `turn` keeps a read that began before from undoing it.
+async fn refresh_files(o: &OrderOpen, files: Signal<Files>, mut turn: Signal<u64>) {
+    let mine = *turn.peek() + 1;
+    turn.set(mine);
+    if let Ok(v) = o.call("tep-ds", json!({}), 150).await
+        && *turn.peek() == mine
+    {
+        put_files(files, &v);
+        let (v, _) = o.keep(Part::Files, v).await;
+        o.read(Part::Files, Some(v)).await;
     }
 }
 
@@ -737,6 +1040,7 @@ async fn add_files(
     o: OrderOpen,
     paths: Vec<PathBuf>,
     mut files: Signal<Files>,
+    turn: Signal<u64>,
     mut uploading: Signal<Vec<String>>,
     mut status: Signal<Option<(bool, String)>>,
 ) {
@@ -784,7 +1088,7 @@ async fn add_files(
         uploading.write().retain(|n| !names.contains(n));
         // A failure half way names the files already attached: the list is read again either way.
         if sent.is_err() {
-            refresh_files(&o, files).await;
+            refresh_files(&o, files, turn).await;
         }
         match sent {
             Ok(v) => {
@@ -805,7 +1109,7 @@ async fn add_files(
                     .flatten())
                 .filter_map(|x| x.get("ten").and_then(Value::as_str).map(str::to_owned))
                 .collect();
-                refresh_files(&o, files).await;
+                refresh_files(&o, files, turn).await;
                 for f in &mut files.write().list {
                     f.fresh = added.contains(&f.name);
                 }

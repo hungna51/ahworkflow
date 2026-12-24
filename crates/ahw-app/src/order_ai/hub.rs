@@ -616,8 +616,14 @@ impl OrderAi {
                 Err(why) => self.note(s, &t("order.ai.no_files").replace("{why}", &why)),
             }
         }
-        // Only work from outside is told what is new.
-        if msg.delivery.is_some() && !got.is_empty() {
+        for name in ahw_core::order_copy::take_untold(&folder) {
+            if !got.contains(&name) {
+                got.push(name);
+            }
+        }
+        // Not the first turn of the user's own work: all files are new then.
+        let told = msg.delivery.is_some() || !self.events(s).is_empty();
+        if told && !got.is_empty() {
             text = with_note(
                 &text,
                 &format!(

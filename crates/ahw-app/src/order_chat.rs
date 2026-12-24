@@ -10,6 +10,8 @@ use ahw_core::order_chat::{
     drop_mention, insert_mention, is_image, mention_query, parse_chat, parse_members, plan_files,
     split_mentions, tags_in, unbase64,
 };
+use ahw_core::order_copy::{self, Part};
+use ahw_core::order_sync::Event;
 use ahw_core::order_window::{name_color, safe_to_open, size_text};
 use chrono::Timelike;
 use dioxus::html::HasFileData;
@@ -102,6 +104,9 @@ pub struct ChatProps {
     /// URL of a chat file attachment currently being downloaded/opened.
     #[props(default)]
     pub opening_file: Option<String>,
+    /// The thread is being read again, or could not be: nothing is sent (`docs/specs/mo-don-nhanh.md` A6).
+    #[props(default)]
+    pub wait: bool,
     pub on_act: EventHandler<Ca>,
 }
 
@@ -327,7 +332,7 @@ fn toggle_heart(m: &mut Msg) -> bool {
     }
 }
 
-fn heart_hover_button(m: &Msg, on: EventHandler<Ca>) -> Element {
+fn heart_hover_button(m: &Msg, wait: bool, on: EventHandler<Ca>) -> Element {
     let id = m.id.clone();
     rsx! {
         button {
@@ -336,6 +341,9 @@ fn heart_hover_button(m: &Msg, on: EventHandler<Ca>) -> Element {
             title: t("chat.react"),
             "aria-label": t("chat.react"),
             "aria-pressed": "false",
+            disabled: wait,
+            // The app's rule for disabled buttons would show every one of them meanwhile.
+            style: if wait { "opacity:0" },
             "data-role": "chat-react-open",
             id: format!("chat-react-{}", m.id),
             onclick: move |_| on.call(Ca::React(id.clone(), "heart".to_owned())),
@@ -344,7 +352,7 @@ fn heart_hover_button(m: &Msg, on: EventHandler<Ca>) -> Element {
     }
 }
 
-fn heart_chip(m: &Msg, r: &Reaction, on: EventHandler<Ca>) -> Element {
+fn heart_chip(m: &Msg, r: &Reaction, wait: bool, on: EventHandler<Ca>) -> Element {
     let id = m.id.clone();
     let label = format!("{} {}", t("chat.k_heart"), r.n);
     let color = if r.mine {
@@ -361,6 +369,8 @@ fn heart_chip(m: &Msg, r: &Reaction, on: EventHandler<Ca>) -> Element {
                 "aria-pressed": r.mine.to_string(),
                 "aria-label": label,
                 title: if tip.is_empty() { t("chat.react").to_owned() } else { tip },
+                disabled: wait,
+                style: if wait { "opacity:1" },
                 "data-role": "chat-reaction",
                 id: format!("chat-react-{}", m.id),
                 onclick: move |_| on.call(Ca::React(id.clone(), "heart".to_owned())),
@@ -399,7 +409,7 @@ fn message(m: &Msg, p: &ChatProps, names: &[String]) -> Element {
                 div { class: format!("flex max-w-full items-end gap-1 {}", if m.mine { "flex-row-reverse" } else { "" }),
                     {bubble(m, p, names)}
                     if heart.is_none() {
-                        {heart_hover_button(m, on)}
+                        {heart_hover_button(m, p.wait, on)}
                     }
                 }
                 match tr {
@@ -414,7 +424,7 @@ fn message(m: &Msg, p: &ChatProps, names: &[String]) -> Element {
                     None => rsx! {},
                 }
                 if let Some(r) = &heart {
-                    {heart_chip(m, r, on)}
+                    {heart_chip(m, r, p.wait, on)}
                 }
             }
         }
@@ -476,7 +486,7 @@ pub fn ChatView(p: ChatProps) -> Element {
     };
     let list_open = !rows.is_empty();
     let query = mention_query(&p.draft).unwrap_or_default().to_owned();
-    let can_send = !p.sending && (!p.draft.trim().is_empty() || !p.picks.is_empty());
+    let can_send = !p.sending && !p.wait && (!p.draft.trim().is_empty() || !p.picks.is_empty());
     let mut day = None;
     rsx! {
         div {
@@ -1282,12 +1292,55 @@ fn ImageLightbox(
     }
 }
 
+/// The most pictures one run of the plugin fetches: the first ones show while the rest come.
+const PICTURES_AT_ONCE: usize = 20;
+
+/// Fetches the pictures `chat` names that are not on this computer; `show` gets the thread with each
+/// batch that came. The answer with what is here at the end.
+async fn fetch_pictures(o: &OrderOpen, chat: Value, show: impl Fn(Chat)) -> Value {
+    let mut chat = chat;
+    let missing = order_copy::missing_pictures(&chat);
+    for some in missing.chunks(PICTURES_AT_ONCE) {
+        let jobs: Vec<Value> = (some.iter())
+            .map(|p| json!({ "loai": "anh", "url": p.url, "dich": p.to }))
+            .collect();
+        let input = json!({ "toi_da": order_copy::MAX_KEPT, "viec": jobs });
+        // The beat of the app tries again the ones that failed.
+        if o.call("tai", input, 330).await.is_err() {
+            break;
+        }
+        let who = order_copy::account_of(&chat).to_owned();
+        let Some(now) = o.kept_of(Part::Chat, who).await else {
+            break;
+        };
+        chat = now.data;
+        if let Ok(c) = parse_chat(&chat) {
+            show(c.with_both_tabs());
+        }
+    }
+    chat
+}
+
+/// Why the thread is read.
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    /// Somebody may have written: waits if a read is still running.
+    Beat,
+    /// After the reader's own message or reaction.
+    Own,
+    /// The window opened, or the reload button: nothing is sent until it is done.
+    Loud,
+}
+
 /// The column, with its state and its plugin calls.
 #[component]
 pub fn ChatPane(
     o: OrderOpen,
     code: String,
     #[props(default)] refresh_seq: Option<ReadSignal<u32>>,
+    /// Whether the reload button turns for the chat.
+    #[props(default)]
+    on_busy: EventHandler<bool>,
 ) -> Element {
     let mut load = use_signal(|| ChatLoad::Loading);
     let mut active = use_signal(|| 0usize);
@@ -1314,82 +1367,150 @@ pub fn ChatPane(
     let mut reading = use_signal(|| 0u32);
     let mut reacting = use_signal(Vec::<String>::new);
     let mut seen = use_signal(|| (0usize, usize::MAX));
+    // Reads that hold the composer; when the thread on screen was read; whether a new read of it failed.
+    let mut loud = use_signal(|| 0u32);
+    let mut read_at = use_signal(|| 0u64);
+    let mut stale = use_signal(|| false);
+    let waits = move || *loud.peek() > 0 || *stale.peek();
 
-    // Reads the thread(s) again. `beat`: the 30 second look, which waits if a read is still running.
+    let show = use_callback(move |c: Chat| {
+        let new: Vec<PathBuf> = c
+            .threads
+            .iter()
+            .flat_map(|t| &t.msgs)
+            .flat_map(|m| m.images.iter().cloned())
+            .filter(|p| !pics.peek().contains_key(&p.to_string_lossy().into_owned()))
+            .collect();
+        let was_loading = matches!(&*load.peek(), ChatLoad::Loading);
+        if was_loading
+            && c.threads.first().is_some_and(|t| t.id.is_empty())
+            && let Some(idx) = c.threads.iter().position(|t| !t.id.is_empty())
+        {
+            active.set(idx);
+        } else if *active.peek() >= c.threads.len() {
+            active.set(0);
+        }
+        // Nothing new: nothing is drawn again (and nothing scrolls).
+        let now = ChatLoad::Ready(c);
+        if *load.peek() != now {
+            load.set(now);
+        }
+        if new.is_empty() {
+            return;
+        }
+        spawn(async move {
+            let found = tokio::task::spawn_blocking(move || {
+                new.into_iter()
+                    .filter_map(|p| {
+                        Some((p.to_string_lossy().into_owned(), data_url(&p, PIC_MAX)?))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default();
+            pics.write().extend(found);
+        });
+    });
+
+    // Reads the thread(s) again.
     let o1 = o.clone();
-    let refresh = use_callback(move |beat: bool| {
-        if beat && *reading.peek() > 0 {
+    let refresh = use_callback(move |look: Look| {
+        if look == Look::Beat && *reading.peek() > 0 {
             return;
         }
         let o = o1.clone();
         let mine = *generation.peek() + 1;
         generation.set(mine);
         *reading.write() += 1;
+        if look == Look::Loud {
+            *loud.write() += 1;
+        }
         spawn(async move {
-            let got = o
-                .call("chat-doc", json!({}), 150)
-                .await
-                .and_then(|v| parse_chat(&v))
-                .map(Chat::with_both_tabs);
-            *reading.write() -= 1;
-            if *generation.peek() != mine {
-                return;
+            // The text first; the pictures that are not here yet follow.
+            let pictures = order_copy::pictures_dir(&o.folder());
+            let extra = json!({ "anh": false, "thu_muc_anh": pictures });
+            let got = match o.call("chat-doc", extra, 150).await {
+                Ok(v) => {
+                    let (v, news) = o.keep(Part::Chat, v).await;
+                    parse_chat(&v).map(|c| (c.with_both_tabs(), v, news))
+                }
+                Err(e) => Err(e),
+            };
+            if look == Look::Loud {
+                *loud.write() -= 1;
             }
+            let current = *generation.peek() == mine;
             match got {
-                Ok(c) => {
-                    let new: Vec<PathBuf> = c
-                        .threads
-                        .iter()
-                        .flat_map(|t| &t.msgs)
-                        .flat_map(|m| m.images.iter().cloned())
-                        .filter(|p| !pics.peek().contains_key(&p.to_string_lossy().into_owned()))
-                        .collect();
-                    let was_loading = matches!(&*load.peek(), ChatLoad::Loading);
-                    if was_loading
-                        && c.threads.first().is_some_and(|t| t.id.is_empty())
-                        && let Some(idx) = c.threads.iter().position(|t| !t.id.is_empty())
-                    {
-                        active.set(idx);
-                    } else if *active.peek() >= c.threads.len() {
-                        active.set(0);
+                Ok((c, v, news)) if current => {
+                    show.call(c);
+                    read_at.set(crate::order_beat::now_ms());
+                    if *stale.peek() {
+                        stale.set(false);
+                        status.set(None);
                     }
-                    // Nothing new: nothing is drawn again (and nothing scrolls).
-                    let now = ChatLoad::Ready(c);
-                    if *load.peek() != now {
-                        load.set(now);
-                    }
-                    if !new.is_empty() {
-                        let found = tokio::task::spawn_blocking(move || {
-                            new.into_iter()
-                                .filter_map(|p| {
-                                    Some((p.to_string_lossy().into_owned(), data_url(&p, PIC_MAX)?))
-                                })
-                                .collect::<Vec<_>>()
-                        })
-                        .await
-                        .unwrap_or_default();
-                        pics.write().extend(found);
+                    let v = fetch_pictures(&o, v, move |c| {
+                        if *generation.peek() == mine {
+                            show.call(c);
+                        }
+                    })
+                    .await;
+                    o.read(Part::Chat, (news || look != Look::Beat).then_some(v))
+                        .await;
+                }
+                Ok(_) => {}
+                // What is on screen stays; a beat that fails says nothing of a thread just read.
+                Err(e) if matches!(&*load.peek(), ChatLoad::Ready(_)) => {
+                    if look == Look::Loud || *stale.peek() {
+                        stale.set(true);
+                        let kept = crate::plugin_tab::not_fresh(*read_at.peek());
+                        status.set(Some(format!("{kept}. {e}")));
+                    } else if current {
+                        status.set(Some(e));
                     }
                 }
-                // A beat that fails keeps what is on screen.
-                Err(e) if matches!(&*load.peek(), ChatLoad::Ready(_)) => status.set(Some(e)),
-                Err(e) => load.set(ChatLoad::Failed(e)),
+                Err(e) if current => load.set(ChatLoad::Failed(e)),
+                Err(_) => {}
             }
+            *reading.write() -= 1;
         });
     });
+    use_effect(move || on_busy.call(loud() > 0));
     let mut last_seq = use_signal(|| refresh_seq.map_or(0, |s| *s.peek()));
     use_effect(move || {
         if let Some(s) = refresh_seq {
             let seq = s();
             if seq != *last_seq.peek() {
                 last_seq.set(seq);
-                refresh.call(false);
+                refresh.call(Look::Loud);
             }
         }
     });
     let o2 = o.clone();
     use_hook(move || {
-        refresh.call(false);
+        refresh.call(Look::Loud);
+        let o1 = o2.clone();
+        spawn(async move {
+            // The copy of this computer shows until the thread is read.
+            let Some(kept) = o1.kept(Part::Chat).await else {
+                return;
+            };
+            if let Ok(c) = parse_chat(&kept.data)
+                && !matches!(&*load.peek(), ChatLoad::Ready(_))
+            {
+                read_at.set(kept.at);
+                // The read was quicker to fail.
+                let failed = match &*load.peek() {
+                    ChatLoad::Failed(e) => Some(e.clone()),
+                    _ => None,
+                };
+                show.call(c.with_both_tabs());
+                if let Some(e) = failed {
+                    stale.set(true);
+                    let kept = crate::plugin_tab::not_fresh(kept.at);
+                    status.set(Some(format!("{kept}. {e}")));
+                }
+            }
+        });
         tokio::task::spawn_blocking(sweep_temp);
         spawn(async move {
             // The people of the order's group: read once, filtered where they are typed.
@@ -1402,12 +1523,25 @@ pub fn ChatPane(
             }
         });
     });
-    // Others write too: the thread is read again every 30 seconds (the command keeps no state).
-    use_future(move || async move {
-        loop {
-            tokio::time::sleep(Duration::from_secs(30)).await;
-            if !*sending.peek() {
-                refresh.call(true);
+    // Others write too: the thread is read again every 60 seconds (the command keeps no state), and
+    // as soon as the beat of the app sees something new in it.
+    let order = o.order();
+    use_future(move || {
+        let order = order.clone();
+        async move {
+            let mut news = crate::order_beat::subscribe();
+            let mut due = tokio::time::Instant::now() + Duration::from_secs(60);
+            loop {
+                let own = |e: &Event| matches!(e, Event::Changed { order: x, part: Part::Chat } if *x == order);
+                match tokio::time::timeout_at(due, news.recv()).await {
+                    Ok(Ok(e)) if !own(&e) => continue,
+                    Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => return,
+                    _ => {}
+                }
+                due = tokio::time::Instant::now() + Duration::from_secs(60);
+                if !*sending.peek() {
+                    refresh.call(Look::Beat);
+                }
             }
         }
     });
@@ -1593,7 +1727,7 @@ pub fn ChatPane(
         }
         Ca::React(id, _kind) => {
             // One call at a time per message: a second click waits for the first to be answered.
-            if reacting.peek().contains(&id) {
+            if waits() || reacting.peek().contains(&id) {
                 return;
             }
             let kind = "heart".to_owned();
@@ -1636,7 +1770,7 @@ pub fn ChatPane(
                     Ok(_) => status.set(None),
                     Err(e) => status.set(Some(e)),
                 }
-                refresh.call(false);
+                refresh.call(Look::Own);
             });
         }
         Ca::CopyLink(url) => {
@@ -1663,10 +1797,18 @@ pub fn ChatPane(
             status.set(None);
             let o = o3.clone();
             spawn(async move {
-                match o
-                    .call("chat-tep-mo", json!({ "ten": name, "url": url }), 330)
-                    .await
-                {
+                let (folder, key) = (o.folder(), url.clone());
+                let here = tokio::task::spawn_blocking(move || {
+                    order_copy::local_file(&folder, order_copy::Kind::Chat, &key, None)
+                });
+                let got = match here.await {
+                    Ok(Some(p)) => Ok(json!({ "duong_dan_may": p })),
+                    _ => {
+                        let input = json!({ "ten": name, "url": url });
+                        o.call("chat-tep-mo", input, 330).await
+                    }
+                };
+                match got {
                     Ok(v) => match v.get("duong_dan_may").and_then(Value::as_str) {
                         Some(p) if !safe_to_open(p) => {
                             status.set(Some(t("order.err_unsafe").replace("{name}", p)))
@@ -1680,7 +1822,7 @@ pub fn ChatPane(
             });
         }
         Ca::Send => {
-            if *sending.peek() {
+            if *sending.peek() || waits() {
                 return;
             }
             let text = draft.peek().trim_end().to_owned();
@@ -1768,7 +1910,7 @@ pub fn ChatPane(
                     }
                 }
                 sending.set(false);
-                refresh.call(false);
+                refresh.call(Look::Own);
             });
         }
     });
@@ -1796,6 +1938,7 @@ pub fn ChatPane(
             trans: trans(),
             pics: cur_pics,
             sending: sending(),
+            wait: loud() > 0 || stale(),
             status: status(),
             over: over(),
             opening_file: opening_file(),
@@ -1915,6 +2058,7 @@ mod tests {
         status: Option<String>,
         over: bool,
         opening_file: Option<String>,
+        wait: bool,
     }
 
     #[allow(non_snake_case)]
@@ -1937,6 +2081,7 @@ mod tests {
                 status: h.status,
                 over: h.over,
                 opening_file: h.opening_file,
+                wait: h.wait,
                 on_act: |_| {},
             }
         }
@@ -1960,6 +2105,7 @@ mod tests {
             status: None,
             over: false,
             opening_file: None,
+            wait: false,
         }
     }
 
@@ -2262,5 +2408,52 @@ mod tests {
                 && h.contains("bv.dxf"),
             "{h}"
         );
+    }
+
+    /// MN-14 (`docs/specs/mo-don-nhanh.md` A6): a kept thread can be read and written under; sending and
+    /// hearts wait for the thread as it is now.
+    #[test]
+    fn mn_14_a_thread_being_read_takes_no_message_and_no_heart() {
+        let buttons = |wait| {
+            let h = html(H {
+                draft: "xin chào".into(),
+                wait,
+                ..props(ChatLoad::Ready(chat(true)))
+            });
+            let off = |role: &str| {
+                let at = h
+                    .find(&format!("data-role=\"{role}\""))
+                    .unwrap_or_else(|| panic!("{role}: {h}"));
+                let from = h[..at].rfind('<').unwrap();
+                h[from..at + h[at..].find('>').unwrap()].contains("disabled=")
+            };
+            assert!(h.contains("xin chào"), "{h}");
+            assert!(!h.contains("chat-loading"), "{h}");
+            let heart = ["chat-react-open", "chat-reaction"]
+                .iter()
+                .filter(|r| h.contains(&format!("data-role=\"{r}\"")))
+                .map(|r| off(r))
+                .collect::<Vec<_>>();
+            assert!(!heart.is_empty(), "{h}");
+            (
+                off("chat-send"),
+                heart.iter().all(|x| *x),
+                off("chat-input"),
+            )
+        };
+        assert_eq!(buttons(true), (true, true, false));
+        assert_eq!(buttons(false), (false, false, false));
+        // Nothing appears or fades for the seconds the read takes.
+        let look = |wait| {
+            html(H {
+                wait,
+                ..props(ChatLoad::Ready(chat(true)))
+            })
+        };
+        let n = |h: &str, s: &str| h.matches(s).count();
+        let (on, off) = (look(true), look(false));
+        assert_eq!(n(&on, "opacity:0"), n(&on, "chat-react-open"), "{on}");
+        assert_eq!(n(&on, "opacity:1\""), n(&on, "\"chat-reaction\""), "{on}");
+        assert!(!off.contains("style=\"opacity"), "{off}");
     }
 }

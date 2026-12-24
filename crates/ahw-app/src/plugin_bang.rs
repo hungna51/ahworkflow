@@ -430,7 +430,16 @@ pub fn OrdersScreen(
     /// A page failed: no more pages by themselves; "Thử lại" asks again.
     #[props(default)]
     page_failed: bool,
+    /// When the list was read, while it is the copy of this computer (`docs/specs/mo-don-nhanh.md` A7).
+    #[props(default)]
+    copy: Option<u64>,
+    /// The list is being read, at first or again: the reload button turns.
+    #[props(default)]
+    renewing: bool,
 ) -> Element {
+    // On a copy that is being renewed only opening an order works.
+    let disabled = disabled || copy.is_some() && renewing;
+    let turning = disabled || loading || renewing;
     let mut filters_open = use_signal(|| false);
     let mut colors_open = use_signal(|| false);
     let mut auto_open = use_signal(|| false);
@@ -750,7 +759,7 @@ pub fn OrdersScreen(
     });
     {
         let (has_more, n) = (orders.has_more, orders.rows.len());
-        let paused = edit_open() || page_failed;
+        let paused = edit_open() || page_failed || renewing || copy.is_some();
         use_effect(use_reactive!(|has_more, n, disabled, paused| {
             if has_more && n > 0 && !disabled && !paused {
                 spawn(async move {
@@ -1024,7 +1033,7 @@ pub fn OrdersScreen(
                 button {
                     class: "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-c)] bg-[var(--surface)] text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)] disabled:opacity-50",
                     r#type: "button",
-                    title: "Làm mới danh sách đơn",
+                    title: copy.map_or_else(|| "Làm mới danh sách đơn".to_owned(), |at| t("order.kept").replace("{at}", &crate::order_beat::clock(at))),
                     "aria-label": "Làm mới danh sách đơn",
                     "data-role": "orders-refresh",
                     disabled: disabled || loading,
@@ -1037,7 +1046,7 @@ pub fn OrdersScreen(
                         }
                     },
                     svg {
-                        class: if disabled || loading { "h-4 w-4 ahw-spin" } else { "h-4 w-4" },
+                        class: if turning { "h-4 w-4 ahw-spin" } else { "h-4 w-4" },
                         view_box: "0 0 24 24",
                         fill: "none",
                         stroke: "currentColor",
@@ -1127,7 +1136,8 @@ pub fn OrdersScreen(
                         rows: orders.rows.clone(),
                         more: more.clone(),
                         row_keys: keys,
-                        disabled,
+                        // An order opens in its own window, whatever the table is doing.
+                        disabled: false,
                         pick,
                         loading,
                         fill: true,
@@ -1250,7 +1260,7 @@ pub fn OrdersScreen(
                 orders: orders.clone(),
                 more: more.clone(),
                 ids: edit_ids(),
-                busy: disabled,
+                busy: disabled || copy.is_some() || renewing,
                 edited: shown_edit(),
                 notice: notice.clone(),
                 on_save: move |stdin: serde_json::Value| {
@@ -1759,5 +1769,46 @@ pub(crate) mod tests {
         };
         assert!(lit(true, 20));
         assert!(!lit(false, 3));
+    }
+
+    #[derive(Props, Clone, PartialEq)]
+    struct Kept {
+        copy: Option<u64>,
+        renewing: bool,
+    }
+
+    /// MN-08 (`docs/specs/mo-don-nhanh.md` A7): on a kept list the reload button turns and says from when it
+    /// is; orders open, the rest waits.
+    #[test]
+    fn mn_08_a_kept_list_opens_orders_while_the_button_turns() {
+        #[allow(non_snake_case)]
+        fn Root(p: Kept) -> Element {
+            let run = use_callback(|_: Run| {});
+            let (orders, more) = sample(Query::default());
+            rsx! { OrdersScreen { orders, more, run, disabled: false, copy: p.copy, renewing: p.renewing } }
+        }
+        let html = |copy, renewing| {
+            let mut dom = VirtualDom::new_with_props(Root, Kept { copy, renewing });
+            dom.rebuild_in_place();
+            dioxus_ssr::render(&dom)
+        };
+        let h = html(Some(0), true);
+        let button = tag_of(&h, "orders-refresh");
+        assert!(
+            button.contains("title=\"Bản lưu lúc ") && button.contains("disabled"),
+            "{button}"
+        );
+        assert!(h.contains("ahw-spin"), "{h}");
+        assert!(tag_of(&h, "orders-group").contains("disabled="), "{h}");
+        let row = &h[h.find("<tbody").unwrap()..];
+        assert!(!row.contains("disabled="), "a row opens its order: {row}");
+        // Not renewed: the button can be pressed again.
+        let h = html(Some(0), false);
+        assert!(!tag_of(&h, "orders-refresh").contains("disabled=") && !h.contains("ahw-spin"));
+        let h = html(None, false);
+        assert!(
+            tag_of(&h, "orders-refresh").contains("Làm mới danh sách đơn"),
+            "{h}"
+        );
     }
 }

@@ -136,6 +136,12 @@ struct Cx<'a> {
     slide: i8,
     /// The row the selection bar is on in an open list.
     active: usize,
+    /// The order is a copy whose new version did not come.
+    stale: bool,
+    /// The cells are being read again: they look the same and take nothing (`docs/specs/mo-don-nhanh.md` A6).
+    wait: bool,
+    /// Shown from a copy: nothing moves when the new values come.
+    still: bool,
     on_act: EventHandler<Act>,
 }
 
@@ -659,6 +665,7 @@ fn date_cell(cx: &Cx, f: &Field, locked: bool, dirty: bool) -> Element {
                     r#type: "time",
                     value: time.unwrap_or_default(),
                     disabled: locked || day.is_none(),
+                    readonly: cx.wait,
                     "aria-label": format!("{} ({})", f.label, t("order.time")),
                     oninput: move |e| on.call(Act::Time(name.clone(), e.value())),
                 }
@@ -694,6 +701,7 @@ fn text_cell(cx: &Cx, f: &Field, locked: bool, dirty: bool) -> Element {
                 rows: "5",
                 value,
                 disabled: locked,
+                readonly: cx.wait,
                 placeholder: t("order.enter_value"),
                 "aria-label": f.label.clone(),
                 "aria-required": required,
@@ -709,6 +717,7 @@ fn text_cell(cx: &Cx, f: &Field, locked: bool, dirty: bool) -> Element {
                 inputmode: if kind == FieldKind::Number { "decimal" } else { "text" },
                 value,
                 disabled: locked,
+                readonly: cx.wait,
                 placeholder: if kind == FieldKind::Number { t("order.enter_number") } else { t("order.enter_value") },
                 "aria-label": f.label.clone(),
                 "aria-required": required,
@@ -720,7 +729,7 @@ fn text_cell(cx: &Cx, f: &Field, locked: bool, dirty: bool) -> Element {
 }
 
 fn cell(cx: &Cx, f: &Field, delay: usize) -> Element {
-    let locked = !cx.doc.can_edit || !f.editable;
+    let locked = !cx.doc.can_edit || !f.editable || cx.stale;
     let dirty = cx.edit.changed(f);
     let wide = matches!(f.kind, FieldKind::Multiline);
     // The cell with a list open paints above the cells after it (each has its own stacking context).
@@ -734,11 +743,12 @@ fn cell(cx: &Cx, f: &Field, delay: usize) -> Element {
     };
     rsx! {
         div {
-            class: format!("ahw-reveal relative flex min-w-0 flex-col gap-1.5 {} {}", if wide { "row-span-2" } else { "" }, if lifted { "z-30" } else { "" }),
+            class: format!("{} relative flex min-w-0 flex-col gap-1.5 {} {}", if cx.still { "" } else { "ahw-reveal" }, if wide { "row-span-2" } else { "" }, if lifted { "z-30" } else { "" }),
             style: format!("animation-delay:{}ms", delay * 35),
             "data-field": f.name.clone(),
             "data-kind": kind_name(f.kind),
             "data-changed": dirty.then_some("true"),
+            "aria-disabled": cx.wait.then_some("true"),
             div { class: "flex min-w-0 items-center gap-1.5 text-xs font-bold uppercase text-[var(--text)]",
                 span { class: "text-[var(--text-muted)]", {icon(f.icon)} }
                 span { class: "truncate", title: f.label.clone(), "data-role": "form-label",
@@ -848,6 +858,8 @@ fn attachments(
     can: bool,
     restored: &str,
     d: &Display,
+    // Being read: at first, or again over the ones on screen.
+    (wait, still): (bool, bool),
     on: EventHandler<Act>,
 ) -> Element {
     let now_ms = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0);
@@ -860,6 +872,8 @@ fn attachments(
                 f,
                 if f.name == restored {
                     "ahw-back"
+                } else if still && !f.fresh {
+                    ""
                 } else {
                     "ahw-reveal"
                 },
@@ -898,7 +912,9 @@ fn attachments(
                     }
                 }
             }
-            if empty {
+            if empty && wait && !still {
+                div { class: "ahw-skel h-[52px] w-full max-w-[320px]", "data-role": "order-files-loading" }
+            } else if empty {
                 p { class: "text-sm text-[var(--text-muted)]", {t("order.no_files")} }
             }
             if can {
@@ -908,6 +924,7 @@ fn attachments(
                     title: t("order.add_file"),
                     "aria-label": t("order.add_file"),
                     "data-role": "order-add-file",
+                    "aria-disabled": wait.then_some("true"),
                     onclick: move |_| on.call(Act::PickFiles),
                     "+"
                 }
@@ -1053,7 +1070,41 @@ pub struct ViewProps {
     /// Each new number brings the AI tab to the front.
     #[props(default)]
     pub show_ai: u32,
+    /// The cells, and the files, are being read again: what is on screen can be looked at only.
+    #[props(default)]
+    pub wait_cells: bool,
+    #[props(default)]
+    pub wait_files: bool,
+    /// The list of files could not be read again.
+    #[props(default)]
+    pub files_old: bool,
+    /// When the order on screen was read.
+    #[props(default)]
+    pub read_at: Option<u64>,
+    /// Why the order on screen could not be read again.
+    #[props(default)]
+    pub stale: Option<String>,
+    /// The order came from the copy on this computer.
+    #[props(default)]
+    pub still: bool,
+    /// A copy is about to show: no grey blocks for that moment.
+    #[props(default)]
+    pub quiet: bool,
+    /// Files with a newer version that waits until the AI stops.
+    #[props(default)]
+    pub files_wait: Vec<String>,
     pub on_act: EventHandler<Act>,
+}
+
+/// Whether `act` has to wait for the cells or the files that are being read (A6).
+pub fn held(act: &Act, wait_cells: bool, wait_files: bool) -> bool {
+    match act {
+        Act::Set(..) | Act::Time(..) | Act::Toggle(..) | Act::Open(Some(_)) | Act::Save => {
+            wait_cells
+        }
+        Act::Remove(_) | Act::AddFiles(_) | Act::PickFiles => wait_files,
+        _ => false,
+    }
 }
 
 /// The code the thread buttons carry: "Re: <code>".
@@ -1083,12 +1134,24 @@ pub fn OrderView(p: ViewProps) -> Element {
         narrow.set(true);
     }
     let mut refresh_seq = use_signal(|| 0u32);
+    let mut chat_busy = use_signal(|| false);
+    // The chat of an order that is gone went away in the middle of its read.
+    let turning = p.wait_cells || p.wait_files || chat_busy() && p.chat.is_some();
+    let reload = match p.read_at {
+        Some(at) if turning || p.stale.is_some() => {
+            t("order.kept").replace("{at}", &crate::order_beat::clock(at))
+        }
+        _ => t("order.reload").to_owned(),
+    };
     let ai_tab = match &p.load {
         Load::Ready(d) => d.tabs.iter().find(|x| x.frame == "job"),
         _ => None,
     };
     let (editable, dirty, can_files) = match &p.load {
-        Load::Ready(d) => (d.can_edit, p.edit.dirty(&d.form), d.can_edit),
+        Load::Ready(d) => {
+            let can = d.can_edit && p.stale.is_none();
+            (can, p.edit.dirty(&d.form), can && !p.files_old)
+        }
         _ => (false, false, false),
     };
     rsx! {
@@ -1140,11 +1203,17 @@ pub fn OrderView(p: ViewProps) -> Element {
                     button {
                         class: "flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
                         r#type: "button",
-                        title: "Làm mới trò chuyện",
-                        "aria-label": "Làm mới trò chuyện",
-                        "data-role": "chat-refresh",
-                        onclick: move |_| *refresh_seq.write() += 1,
-                        svg { class: "h-4 w-4", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
+                        title: reload.clone(),
+                        "aria-label": t("order.reload"),
+                        "aria-busy": turning.to_string(),
+                        "data-role": "order-reload",
+                        onclick: move |_| {
+                            if !turning {
+                                on.call(Act::Retry);
+                                *refresh_seq.write() += 1;
+                            }
+                        },
+                        svg { class: if turning { "h-4 w-4 ahw-spin" } else { "h-4 w-4" }, view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
                             path { d: "M21 12a9 9 0 1 1-2.64-6.36L21 8" }
                             path { d: "M21 3v5h-5" }
                         }
@@ -1161,6 +1230,7 @@ pub fn OrderView(p: ViewProps) -> Element {
                     "data-role": "order-form",
                     h1 { class: "mb-5 text-lg font-bold", {p.title.clone()} }
                     match &p.load {
+                        Load::Loading(_) if p.quiet => rsx! {},
                         Load::Loading(seen) => skeleton(seen),
                         Load::Failed(why) => rsx! {
                             div { class: "flex flex-col items-start gap-3", role: "alert", "data-role": "order-error",
@@ -1174,10 +1244,15 @@ pub fn OrderView(p: ViewProps) -> Element {
                             }
                         },
                         Load::Ready(doc) => {
-                            let cx = Cx { doc, edit: &p.edit, fmt, open: &p.open, filter: &p.filter, cursor: p.cursor, slide: p.slide, active: p.active, on_act: on };
+                            let cx = Cx { doc, edit: &p.edit, fmt, open: &p.open, filter: &p.filter, cursor: p.cursor, slide: p.slide, active: p.active, stale: p.stale.is_some(), wait: p.wait_cells, still: p.still, on_act: on };
                             // Each cell opens after the one before (item 17.3): its place in the whole form.
                             let starts: Vec<usize> = doc.form.groups.iter().scan(0, |acc, g| { let at = *acc; *acc += g.fields.len(); Some(at) }).collect();
                             rsx! {
+                                if let (Some(why), Some(at)) = (&p.stale, p.read_at) {
+                                    p { class: "mb-4 rounded-lg border border-[var(--warn)] bg-[var(--surface)] px-3 py-2 text-sm", role: "status", "data-role": "order-stale",
+                                        {crate::plugin_tab::not_fresh(at)} ". {why}"
+                                    }
+                                }
                                 if !doc.can_edit {
                                     p { class: "mb-4 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text-muted)]", role: "note", "data-role": "order-readonly",
                                         {doc.note.clone().unwrap_or_else(|| t("order.readonly").to_owned())}
@@ -1196,7 +1271,12 @@ pub fn OrderView(p: ViewProps) -> Element {
                                             }
                                         }
                                     }
-                                    {attachments(&p.files, &p.uploading, can_files, &p.restored, &display, on)}
+                                    {attachments(&p.files, &p.uploading, can_files, &p.restored, &display, (p.wait_files, p.still), on)}
+                                    if !p.files_wait.is_empty() {
+                                        p { class: "text-sm text-[var(--warn)]", role: "status", "data-role": "order-files-wait",
+                                            {t("order.files_wait").replace("{names}", &p.files_wait.join(", "))}
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1231,13 +1311,14 @@ pub fn OrderView(p: ViewProps) -> Element {
                                 key: "{tab.name}",
                                 o: o.clone(),
                                 code: tab.ma_don.clone(),
+                                wait: p.wait_cells || p.wait_files || p.files_old || p.stale.is_some(),
                                 on_wait: move |w| ai_wait.set(w),
                             }
                         }
                     }
                     div { class: if ai_on() && ai_tab.is_some() { "hidden" } else { "flex min-h-0 flex-1 flex-col" },
                         if let Some(o) = &p.chat {
-                            crate::order_chat::ChatPane { o: o.clone(), code: chat_code(&p.load, o), refresh_seq: Some(refresh_seq.into()) }
+                            crate::order_chat::ChatPane { o: o.clone(), code: chat_code(&p.load, o), refresh_seq: Some(refresh_seq.into()), on_busy: move |b| chat_busy.set(b) }
                         } else if busy {
                             for (i, w) in [("w-2/3", "w-1/3"), ("w-5/6", "w-1/2"), ("w-3/4", "w-1/4")].iter().enumerate() {
                                 div { key: "{i}", class: "flex gap-2",
@@ -1263,9 +1344,9 @@ pub fn OrderView(p: ViewProps) -> Element {
                 }
                 if editable || busy {
                     button {
-                        class: if dirty && !p.saving { "rounded-lg bg-[var(--accent-c)] px-5 py-2 text-sm font-semibold text-[var(--accent-fg)]" } else { "cursor-not-allowed rounded-lg bg-[var(--hover-bg)] px-5 py-2 text-sm font-semibold text-[var(--text-muted)]" },
+                        class: if dirty && !p.saving && !p.wait_cells { "rounded-lg bg-[var(--accent-c)] px-5 py-2 text-sm font-semibold text-[var(--accent-fg)]" } else { "cursor-not-allowed rounded-lg bg-[var(--hover-bg)] px-5 py-2 text-sm font-semibold text-[var(--text-muted)]" },
                         r#type: "button",
-                        disabled: !dirty || p.saving,
+                        disabled: !dirty || p.saving || p.wait_cells,
                         "aria-busy": p.saving.then_some("true"),
                         "data-role": "order-save",
                         onclick: move |_| on.call(Act::Save),
@@ -1335,6 +1416,20 @@ mod tests {
         active: usize,
         #[props(default)]
         veil: Option<Vec<(String, Vec<String>)>>,
+        #[props(default)]
+        wait: (bool, bool),
+        #[props(default)]
+        read_at: Option<u64>,
+        #[props(default)]
+        stale: Option<String>,
+        #[props(default)]
+        still: bool,
+        #[props(default)]
+        quiet: bool,
+        #[props(default)]
+        files_wait: Vec<String>,
+        #[props(default)]
+        files_old: bool,
     }
 
     #[allow(non_snake_case)]
@@ -1350,6 +1445,14 @@ mod tests {
                 status: h.status,
                 active: h.active,
                 veil: h.veil,
+                wait_cells: h.wait.0,
+                wait_files: h.wait.1,
+                read_at: h.read_at,
+                stale: h.stale,
+                still: h.still,
+                quiet: h.quiet,
+                files_wait: h.files_wait,
+                files_old: h.files_old,
                 on_act: |_| {},
             }
         }
@@ -1371,7 +1474,20 @@ mod tests {
             status: None,
             active: 0,
             veil: None,
+            wait: (false, false),
+            read_at: None,
+            stale: None,
+            still: false,
+            quiet: false,
+            files_wait: vec![],
+            files_old: false,
         }
+    }
+
+    fn changed() -> OrderEdit {
+        let mut e = OrderEdit::default();
+        e.set("CC", FieldValue::Text("mới".into()));
+        e
     }
 
     fn three() -> Files {
@@ -1821,5 +1937,140 @@ mod tests {
                 .expect("write");
             }
         }
+    }
+
+    /// MN-10 (`docs/specs/mo-don-nhanh.md` A6): a kept order shows whole at once while the button turns; it
+    /// can be read, copied and its files opened, not changed.
+    #[test]
+    fn mn_10_a_kept_order_shows_at_once_and_waits() {
+        let h = html(H {
+            wait: (true, true),
+            read_at: Some(0),
+            still: true,
+            files: three(),
+            edit: changed(),
+            ..ready(true)
+        });
+        assert!(
+            !h.contains("skeleton-cell") && !h.contains("ahw-reveal"),
+            "{h}"
+        );
+        let button = tag(&h, "order-reload");
+        assert!(
+            button.contains("aria-busy=\"true\"") && button.contains("title=\"Bản lưu lúc "),
+            "{button}"
+        );
+        assert!(h.contains("ahw-spin"), "{h}");
+        assert!(tag(&h, "order-save").contains("disabled"), "{h}");
+        let cc = &h[h.find("data-field=\"CC\"").unwrap()..];
+        assert!(cc.contains("readonly") && cc.contains("mới"), "{cc}");
+        // It looks as it will a second later: nothing is dimmed.
+        assert!(
+            !cc[..cc.find("</textarea>").unwrap()].contains("disabled=true"),
+            "{cc}"
+        );
+        assert_eq!(h.matches("data-role=\"order-file\"").count(), 3);
+        assert!(!h.contains("order-stale"), "{h}");
+    }
+
+    #[test]
+    fn mn_11_what_waits_for_the_cells_does_not_wait_for_the_files() {
+        let text = || FieldValue::Text("x".into());
+        let cells = [
+            Act::Set("CC".into(), text()),
+            Act::Time("HAN".into(), "10:00".into()),
+            Act::Toggle("GC".into(), "a".into()),
+            Act::Open(Some("GC".into())),
+            Act::Save,
+        ];
+        let files = [
+            Act::Remove("a.pdf".into()),
+            Act::AddFiles(vec![]),
+            Act::PickFiles,
+        ];
+        let free = [
+            Act::OpenFile("/x/a.pdf".into()),
+            Act::Open(None),
+            Act::Close,
+            Act::Undo,
+            Act::Retry,
+        ];
+        for a in &cells {
+            assert!(held(a, true, false) && !held(a, false, true), "{a:?}");
+        }
+        for a in &files {
+            assert!(held(a, false, true) && !held(a, true, false), "{a:?}");
+        }
+        for a in &free {
+            assert!(!held(a, true, true), "{a:?}");
+        }
+    }
+
+    #[test]
+    fn mn_12_an_order_that_could_not_be_read_again_says_from_when_it_is() {
+        let h = html(H {
+            read_at: Some(0),
+            stale: Some("Mất mạng".into()),
+            still: true,
+            files: three(),
+            ..ready(true)
+        });
+        let note = &h[h.find("data-role=\"order-stale\"").expect("the note")..];
+        let note = &note[..note.find("</p>").unwrap()];
+        assert!(
+            note.contains("Chưa cập nhật được, đang xem bản lưu lúc ") && note.contains("Mất mạng"),
+            "{note}"
+        );
+        assert!(!h.contains("ahw-spin") && !h.contains("order-save"), "{h}");
+        assert!(
+            tag(&h, "order-reload").contains("title=\"Bản lưu lúc "),
+            "{h}"
+        );
+        assert!(!h.contains("order-add-file") && h.contains("a.pdf"), "{h}");
+        // Only the files could not be read: they take nothing, the button can be pressed again.
+        let h = html(H {
+            files_old: true,
+            files: three(),
+            ..ready(true)
+        });
+        assert!(!h.contains("order-add-file") && h.contains("a.pdf"), "{h}");
+        assert!(!h.contains("ahw-spin") && h.contains("order-save"), "{h}");
+        // Up to date: the button only offers to read again.
+        let h = html(H {
+            read_at: Some(0),
+            ..ready(true)
+        });
+        assert!(
+            tag(&h, "order-reload").contains("title=\"Tải lại đơn\""),
+            "{h}"
+        );
+        assert!(!h.contains("ahw-spin"), "{h}");
+    }
+
+    #[test]
+    fn mn_13_nothing_flashes_before_the_copy_and_files_show_as_loading_without_one() {
+        let h = html(H {
+            load: Load::Loading(vec![]),
+            quiet: true,
+            ..ready(true)
+        });
+        assert!(!h.contains("skeleton-cell"), "{h}");
+        let h = html(H {
+            wait: (false, true),
+            ..ready(true)
+        });
+        assert!(
+            h.contains("order-files-loading") && !h.contains("Không có tệp"),
+            "{h}"
+        );
+        let h = html(H {
+            files_wait: vec!["a.pdf".into(), "b.dxf".into()],
+            files: three(),
+            ..ready(true)
+        });
+        assert!(
+            h.contains("Teams có bản mới, chờ AI dừng rồi thay: a.pdf, b.dxf"),
+            "{h}"
+        );
     }
 }

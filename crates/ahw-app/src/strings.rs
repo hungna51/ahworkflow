@@ -1482,6 +1482,20 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("order.saved", "Đã sửa {n} đơn, {m} ô"),
     ("order.saving", "Đang lưu…"),
     ("order.retry", "Thử lại"),
+    ("order.reload", "Tải lại đơn"),
+    ("order.kept", "Bản lưu lúc {at}"),
+    (
+        "order.not_fresh",
+        "Chưa cập nhật được, đang xem bản lưu lúc {at}",
+    ),
+    (
+        "order.gone",
+        "Đơn đã bị xóa khỏi danh sách, hoặc tài khoản này không còn quyền xem.",
+    ),
+    (
+        "order.files_wait",
+        "Teams có bản mới, chờ AI dừng rồi thay: {names}",
+    ),
     ("order.load_error", "Không tải được đơn"),
     ("order.close_title", "Đóng mà chưa lưu?"),
     (

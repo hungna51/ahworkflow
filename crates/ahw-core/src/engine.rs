@@ -41,6 +41,11 @@ pub(crate) const VALUE: &str = "value.json";
 /// only writes files, so polling is how the running engine sees them.
 const POLL: Duration = Duration::from_millis(50);
 
+/// A starting engine takes unfinished jobs for what a crash left, so it must not look while a
+/// person's decision is half written. The app decides through its own `Engine`, hence static.
+/// shortcut: one process only; `ahw approve` in another needs a lock file if it is ever used so.
+static DECIDING: Mutex<()> = Mutex::new(());
+
 /// Wait before retry number `n` (0-based): 1s, 2s, 4s... capped at 60s (spec A4).
 fn backoff(n: u32) -> Duration {
     Duration::from_secs((1u64 << n.min(6)).min(60))
@@ -441,6 +446,7 @@ impl Engine {
     /// left by a dead engine. A job its block finished (`done.json`) is only
     /// delivered; any other goes back to its place in the queue to run again.
     fn recover(&self) -> Result<(), EngineError> {
+        let _alone = DECIDING.lock().unwrap_or_else(PoisonError::into_inner);
         for b in &self.current().blocks {
             let q = self.queue(&b.id)?;
             for job in q.inflight()? {
@@ -760,6 +766,7 @@ impl Engine {
         by: Actor,
         reason: &str,
     ) -> Result<(), EngineError> {
+        let _alone = DECIDING.lock().unwrap_or_else(PoisonError::into_inner);
         let wf = self.workflow_for(job)?;
         let b = block_in(&wf, block)?;
         let mark = self.waiting_path(block, job);

@@ -444,7 +444,7 @@ pub fn run_screen(
     timeout: Duration,
 ) -> Result<Screen, TabError> {
     let value = run_json(plugin_dir, command, stdin, env, timeout)?;
-    parse(&value, plugin_dir)
+    read_screen(&value, plugin_dir)
 }
 
 /// [`run_screen`] up to the JSON: what a command that is not a screen prints (G16 `cua-so-don`).
@@ -495,7 +495,8 @@ pub fn run_json(
     serde_json::from_str(&stdout).map_err(|e| TabError::NotJson(e.to_string()))
 }
 
-fn parse(v: &Value, plugin_dir: &Path) -> Result<Screen, TabError> {
+/// What [`run_json`] gave, as a screen.
+pub fn read_screen(v: &Value, plugin_dir: &Path) -> Result<Screen, TabError> {
     let part = part(v, plugin_dir, "", true)?;
     Ok(Screen {
         view: TabView {

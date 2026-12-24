@@ -28,6 +28,7 @@ mod manual;
 mod model_cost;
 mod models_page;
 mod order_ai;
+mod order_beat;
 mod order_chat;
 mod order_view;
 mod order_window;
@@ -777,6 +778,22 @@ fn app() -> Element {
         )
         .map_err(|e| eprintln!("intake: {e}"))
         .ok()
+    });
+    // The 60 second look at the orders, whichever tab is open and in the tray too.
+    use_hook(|| {
+        let intake = intake.clone();
+        let busy = Arc::new(move |order: &ahw_core::donai::order::OrderRef| {
+            intake.as_ref().is_some_and(|i| i.works_on(order))
+        });
+        order_beat::start(&data_dir(), consume_context::<Arc<PluginManager>>(), busy);
+    });
+    use_future(move || async move {
+        loop {
+            for words in order_beat::take_notices() {
+                bell.write().push(Row::info(words, order_beat::now_ms()));
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
     });
     use_context_provider(|| plugin_auto::SeenRules(Signal::new(None)));
     // The Auto rules of the Orders tab run whichever tab is open.
