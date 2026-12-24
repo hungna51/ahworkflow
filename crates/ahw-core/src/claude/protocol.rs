@@ -4,19 +4,21 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{Engine, Pipe};
+use super::{Cli, Engine, Mode, Pipe, ULTRA};
 use crate::ai::provider::ToolSpec;
+use crate::assistant::engines::{Info, claude_limits, claude_models};
 
 pub(crate) const POLL: Duration = Duration::from_millis(50);
 /// How long the process may take to answer `initialize`.
 const START_TIMEOUT: Duration = Duration::from_secs(60);
 const PING_TIMEOUT: Duration = Duration::from_secs(120);
 const PING_TEXT: &str = "Trả lời đúng một chữ: OK";
+const USAGE_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const STRICT_MCP: &str = "--strict-mcp-config";
 const MCP_CONFIG: &str = r#"{"mcpServers":{"ahw":{"type":"sdk","name":"ahw"}}}"#;
 
@@ -85,7 +87,11 @@ pub(crate) fn args(engine: &Engine, cwd: &Path, resume: Option<&str>, system: &s
         pair("--model", m.clone());
     }
     if let Some(e) = &engine.effort {
-        pair("--effort", e.clone());
+        let level = e.strip_suffix(ULTRA);
+        pair("--effort", level.unwrap_or(e).to_owned());
+        if level.is_some() {
+            pair("--settings", r#"{"ultracode":true}"#.to_owned());
+        }
     }
     for d in engine.dirs.iter().filter(|d| d.as_path() != cwd) {
         pair("--add-dir", d.to_string_lossy().into_owned());
@@ -106,6 +112,8 @@ pub(crate) fn args(engine: &Engine, cwd: &Path, resume: Option<&str>, system: &s
 pub(crate) struct Wire {
     pipe: Box<dyn Pipe>,
     backlog: VecDeque<Value>,
+    /// The answer to `initialize`.
+    hello: Value,
 }
 
 impl Wire {
@@ -120,6 +128,7 @@ impl Wire {
         let mut wire = Self {
             pipe: engine.cli.open_with_env(args, cwd, env)?,
             backlog: VecDeque::new(),
+            hello: Value::Null,
         };
         wire.send(
             &json!({"type": "control_request", "request_id": "init", "request": {
@@ -133,11 +142,12 @@ impl Wire {
         let mut early = VecDeque::new();
         while !cancel.load(Ordering::SeqCst) {
             match wire.recv(POLL)? {
-                Some(v) if v["type"] == "control_response" => {
+                Some(mut v) if v["type"] == "control_response" => {
                     if v["response"]["subtype"] == "error" {
                         let why = v["response"]["error"].as_str().unwrap_or("?");
                         return Err(format!("Claude Code không khởi động được: {why}"));
                     }
+                    wire.hello = v["response"]["response"].take();
                     wire.backlog = early;
                     return Ok(wire);
                 }
@@ -264,6 +274,50 @@ pub(crate) fn mcp(message: &Value, tools: &[ToolSpec], result: Option<Value>) ->
         None => reply["error"] = json!({"code": -32601, "message": "method not found"}),
     }
     json!({"mcp_response": reply})
+}
+
+/// Asks Claude Code for its models and the usage limits (G19 items 66 and 68). No model runs,
+/// nothing is saved, and the user's hooks and MCP servers do not start.
+pub fn ask(cli: Arc<dyn Cli>, at_ms: u64) -> Result<Info, String> {
+    let engine = Engine {
+        cli,
+        model: None,
+        effort: None,
+        mode: Mode::Ask,
+        dirs: Vec::new(),
+    };
+    let args = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        STRICT_MCP,
+        "--setting-sources=",
+        "--no-session-persistence",
+        "--disable-slash-commands",
+    ]
+    .map(str::to_owned);
+    let cancel = AtomicBool::new(false);
+    let mut wire = Wire::open(&engine, &args, &[], &std::env::temp_dir(), &cancel)?;
+    wire.send(&json!({"type": "control_request", "request_id": "usage",
+        "request": {"subtype": "get_usage"}}))?;
+    let started = Instant::now();
+    let mut limits = Vec::new();
+    while started.elapsed() < USAGE_TIMEOUT {
+        if let Some(v) = wire.recv(POLL)?
+            && v["response"]["request_id"] == "usage"
+        {
+            limits = claude_limits(&v["response"]["response"]);
+            break;
+        }
+    }
+    Ok(Info {
+        models: claude_models(&wire.hello),
+        limits,
+        at_ms,
+    })
 }
 
 impl Engine {

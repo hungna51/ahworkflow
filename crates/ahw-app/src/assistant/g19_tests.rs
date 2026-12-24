@@ -115,7 +115,7 @@ fn state_of(r: &Rig) -> (VirtualDom, AssistantState) {
         });
         let state = use_assistant(use_callback(|_: PathBuf| {}));
         p.out.0.set(Some(state));
-        rsx! { panel::AssistantPanel { state, workflow: "wf".to_owned() } }
+        rsx! { panel::AssistantPanel { state, workflow: "wf".to_owned(), on_add_model: |_| {} } }
     }
     let out = Arc2(std::rc::Rc::default());
     let mut dom = VirtualDom::new_with_props(

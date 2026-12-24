@@ -887,18 +887,9 @@ impl Cli {
             args.splice(pos..pos, ["--model".to_owned(), self.model_id.clone()]);
         }
 
-        if family == Some("agy")
-            && !args.iter().any(|a| {
-                a == "-p"
-                    || a.starts_with("-p=")
-                    || a == "--print"
-                    || a.starts_with("--print=")
-                    || a == "--prompt"
-                    || a.starts_with("--prompt=")
-                    || a == "--input-format"
-            })
-        {
-            args.push("-p".to_owned());
+        // Its `-p` takes the next word as the prompt; without it the prompt is read from stdin.
+        if family == Some("agy") {
+            args.retain(|a| !matches!(a.as_str(), "-p" | "--print" | "--prompt"));
         }
 
         (args, prompt_text)
@@ -1557,7 +1548,6 @@ mod tests {
             [
                 "--model",
                 "gemini-4-hydrogen-high",
-                "-p",
                 "--output-format",
                 "json",
             ]

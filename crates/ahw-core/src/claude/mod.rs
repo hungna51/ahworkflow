@@ -16,7 +16,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use cli::{SystemCli, find, version};
+pub use cli::{SystemCli, find, running, update, version};
+pub use protocol::ask;
 
 use crate::ai::provider::ToolSpec;
 use crate::assistant::Level;
@@ -24,6 +25,8 @@ use crate::assistant::session::{SessionError, SessionEvent as E, SessionLog};
 
 /// The oldest Claude Code the bridge works with.
 const MIN_VERSION: (u64, u64, u64) = (2, 1, 337);
+/// The end of an effort that also turns Ultracode on: "max+ultracode".
+pub const ULTRA: &str = "+ultracode";
 /// How long a handoff summary may be, in characters.
 const HANDOFF_CHARS: usize = 6000;
 
@@ -84,6 +87,7 @@ impl Mode {
 pub struct Engine {
     pub cli: Arc<dyn Cli>,
     pub model: Option<String>,
+    /// A level of `--effort`, with [`ULTRA`] at its end when Ultracode is on.
     pub effort: Option<String>,
     pub mode: Mode,
     /// The folders Claude Code may work in; the first one is where a new session runs.

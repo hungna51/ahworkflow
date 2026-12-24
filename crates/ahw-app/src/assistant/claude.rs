@@ -12,31 +12,25 @@ use ahw_core::ai::keepwarm::{Schedule, schedule};
 use ahw_core::ai::models::{ModelDef, ModelKind};
 use ahw_core::ai::provider::{Provider, ProviderError, Request, Response};
 use ahw_core::assistant::AssistantSettings;
+use ahw_core::assistant::engines::{self, Engines};
 use ahw_core::assistant::pool::ChatState;
 use ahw_core::assistant::session::{SessionEvent as E, Sessions};
 use ahw_core::claude::warm::{Heat, heat};
 use ahw_core::claude::{self, Cli, Engine, Mode, SystemCli};
 use ahw_core::donai::order::{OrderRef, chat_of};
 
+use super::picker::Tab;
 use super::{Assistant, ORDER_CHAT, coordinator_id, load_settings, lock};
 use crate::strings::t;
 
 /// Picker values of Claude Code are "claude:<alias>"; the alias is empty for its own default.
 pub const PREFIX: &str = "claude:";
-/// (alias, key of its name)
-pub const MODELS: [(&str, &str); 5] = [
-    ("", "assistant.cc_default"),
-    ("sonnet", "assistant.cc_sonnet"),
+/// (alias, key of its name), until Claude Code told its own list.
+pub const MODELS: [(&str, &str); 4] = [
     ("opus", "assistant.cc_opus"),
-    ("haiku", "assistant.cc_haiku"),
     ("fable", "assistant.cc_fable"),
-];
-/// (value of `--effort`, key of its name)
-pub const EFFORTS: [(&str, &str); 4] = [
-    ("", "assistant.effort_default"),
-    ("low", "assistant.effort_low"),
-    ("medium", "assistant.effort_medium"),
-    ("high", "assistant.effort_high"),
+    ("sonnet", "assistant.cc_sonnet"),
+    ("haiku", "assistant.cc_haiku"),
 ];
 /// (mode, key of its name, key of what it does)
 pub const MODES: [(Mode, &str, &str); 4] = [
@@ -62,6 +56,8 @@ pub const MODES: [(Mode, &str, &str); 4] = [
 const WARM_TICK: Duration = Duration::from_secs(30);
 /// A failed ping is tried again after this long.
 const RETRY_MS: u64 = 60_000;
+/// `claude update` runs once in this long.
+const UPDATE_EVERY_MS: u64 = 24 * 60 * 60_000;
 
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -248,6 +244,10 @@ pub struct Hub {
     order: AtomicU64,
     warming: AtomicBool,
     started_ms: u64,
+    /// What the engines offer.
+    offers: Mutex<Engines>,
+    /// When Claude Code and Antigravity were asked last.
+    asked: Mutex<[u64; 2]>,
 }
 
 impl Default for Hub {
@@ -263,6 +263,8 @@ impl Default for Hub {
             order: AtomicU64::new(0),
             warming: AtomicBool::new(false),
             started_ms: now_ms(),
+            offers: Mutex::default(),
+            asked: Mutex::default(),
         }
     }
 }
@@ -305,6 +307,91 @@ impl Hub {
         });
     }
 
+    /// Takes what the engines said in an earlier run of the app.
+    pub(super) fn load(&self, data_dir: &Path) {
+        *lock(&self.offers) = Engines::load(data_dir);
+    }
+
+    /// The models and limits as the engines told them last.
+    pub fn engines(&self) -> Engines {
+        lock(&self.offers).clone()
+    }
+
+    fn keep(&self, data_dir: &Path, edit: impl FnOnce(&mut Engines)) {
+        let mut offers = lock(&self.offers);
+        edit(&mut offers);
+        offers.save(data_dir);
+    }
+
+    /// Asks the engine of `tab` for its models and limits on a thread, unless it was asked less
+    /// than `max_age` ago (at least a minute: one answer takes some seconds).
+    pub fn ask(self: &Arc<Self>, data_dir: &Path, tab: Tab, max_age: u64) {
+        let at = match tab {
+            Tab::Claude => 0,
+            Tab::Agy => 1,
+            Tab::Api => return,
+        };
+        let now = now_ms();
+        {
+            let mut asked = lock(&self.asked);
+            if now.saturating_sub(asked[at]) < max_age.max(60_000) {
+                return;
+            }
+            asked[at] = now;
+        }
+        let (me, data_dir) = (Arc::clone(self), data_dir.to_owned());
+        thread::spawn(move || {
+            let got = if tab == Tab::Agy {
+                engines::ask_agy(now_ms())
+            } else {
+                let Status::Ready { program, .. } = me.known() else {
+                    return;
+                };
+                let open = Arc::clone(&lock(&me.open));
+                claude::ask(open(program), now_ms())
+            };
+            match got {
+                Ok(new) => me.keep(&data_dir, |all| {
+                    let old = if tab == Tab::Agy {
+                        &mut all.agy
+                    } else {
+                        &mut all.claude
+                    };
+                    if !new.models.is_empty() {
+                        old.models = new.models;
+                    }
+                    // The old figures stay, with their time.
+                    if !new.limits.is_empty() {
+                        old.limits = new.limits;
+                        old.at_ms = new.at_ms;
+                    }
+                }),
+                Err(why) => eprintln!("assistant: {why}"),
+            }
+        });
+    }
+
+    /// Updates Claude Code once a day, while the app has no process of it open.
+    pub fn update_daily(self: &Arc<Self>, data_dir: &Path) {
+        let now = now_ms();
+        let due = now.saturating_sub(lock(&self.offers).updated_ms) >= UPDATE_EVERY_MS;
+        let Some(Status::Ready { program, .. }) = self.status().filter(|_| due) else {
+            return;
+        };
+        if claude::running() > 0 {
+            return;
+        }
+        self.keep(data_dir, |e| e.updated_ms = now);
+        let (me, data_dir) = (Arc::clone(self), data_dir.to_owned());
+        thread::spawn(move || {
+            let error = claude::update(&program).err();
+            me.keep(&data_dir, |e| e.update_error = error);
+            me.check();
+            // The new version may have new models.
+            lock(&me.asked)[0] = 0;
+        });
+    }
+
     /// The engine of one turn of chat `chat`, remembered for the warm pings.
     pub(super) fn engine(
         &self,
@@ -338,7 +425,7 @@ impl Hub {
         let engine = Engine {
             cli: open(program),
             model: (!alias.is_empty()).then(|| alias.to_owned()),
-            effort: settings.claude_effort.clone(),
+            effort: Some(settings.effort()),
             mode: settings.claude_mode,
             dirs,
         };
@@ -522,6 +609,20 @@ impl Assistant {
 
     pub fn claude(&self) -> &Arc<Hub> {
         &self.hub
+    }
+
+    /// Opus for someone who has not chosen a model yet, once Claude Code is known to be there.
+    pub(super) fn preset(&self) {
+        if load_settings(&self.data_dir).model.is_some() {
+            return;
+        }
+        match self.hub.status() {
+            None => self.hub.refresh(),
+            Some(Status::Ready { .. }) => {
+                let _ = self.set_model(&format!("{PREFIX}opus"));
+            }
+            Some(_) => {}
+        }
     }
 
     pub fn claude_selected(&self) -> bool {

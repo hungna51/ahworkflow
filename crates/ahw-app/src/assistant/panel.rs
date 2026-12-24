@@ -17,6 +17,7 @@ use dioxus::prelude::*;
 use super::claude::{self, now_ms};
 use super::claude_ui::{Act, Extra, Pop, Switch};
 use super::composer::{Menu, MenuKind, chosen, menu_of};
+use super::picker;
 use super::question::AskDraft;
 use super::queue::{Attach, Picked, attach_pasted, attach_path};
 use super::{
@@ -217,6 +218,7 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
                 mut extra,
                 workflow,
                 list_open,
+                model_open,
                 ..
             } = state;
             let mut tick = 0u32;
@@ -310,14 +312,25 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
                 if busy.len() < was_busy {
                     bump();
                     fresh.set(true);
+                    let used = picker::tab_of(settings.peek().model.as_deref());
+                    a.claude().ask(a.data_dir(), used, LOOKING_MS);
                 }
                 was_busy = busy.len();
                 if *active.peek() != busy {
                     active.set(busy);
                 }
                 let shown = settings.peek().bubble && settings.peek().panel_open;
+                if tick % UPDATE_TICKS == UPDATE_TICKS - 1 {
+                    a.claude().update_daily(a.data_dir());
+                }
                 if shown && (tick.is_multiple_of(4) || *fresh.peek()) {
                     fresh.set(false);
+                    a.preset();
+                    let used = picker::tab_of(settings.peek().model.as_deref());
+                    let tab = extra.peek().tab.filter(|_| *model_open.peek());
+                    let open = *model_open.peek() || extra.peek().pop == Some(Pop::Limits);
+                    let age = limits_age(open, was_busy > 0);
+                    a.claude().ask(a.data_dir(), tab.unwrap_or(used), age);
                     let list = a.chats();
                     if *chats.peek() != list {
                         chats.set(list);
@@ -372,9 +385,11 @@ pub(super) fn fill(a: &Assistant, x: &mut Extra, chat: &str, workflow: &str, lis
         .is_some_and(|m| claude::alias_of(m).is_some());
     x.status = a.claude().status();
     x.mode = s.claude_mode;
-    x.effort = s.claude_effort.clone().unwrap_or_default();
+    x.effort = s.effort();
     x.folders = claude::folders(a.data_dir(), &s, workflow);
     x.warm_hours = s.warm_hours;
+    x.engines = a.claude().engines();
+    x.api = a.api_models();
     let now = now_ms();
     x.mark = a.heat_at(chat, now);
     x.can_ping = a.claude().can_ping(chat);
@@ -387,6 +402,22 @@ pub(super) fn fill(a: &Assistant, x: &mut Extra, chat: &str, workflow: &str, lis
         a.claude().refresh();
     }
 }
+
+/// How old the models and limits may be: something of them is open, a turn runs, or neither.
+const LOOKING_MS: u64 = 60_000;
+const BUSY_MS: u64 = 3 * 60_000;
+const IDLE_MS: u64 = 15 * 60_000;
+/// The age above for what is going on.
+pub fn limits_age(open: bool, running: bool) -> u64 {
+    match (open, running) {
+        (true, _) => LOOKING_MS,
+        (false, true) => BUSY_MS,
+        (false, false) => IDLE_MS,
+    }
+}
+
+/// Looks of the loop between two looks at the daily update: one minute.
+const UPDATE_TICKS: u32 = 240;
 
 /// Pasted pictures of the box reach Rust through this; a new one replaces the old listener.
 const PASTE_JS: &str = r#"
@@ -410,7 +441,12 @@ await new Promise(() => {});
 
 /// The panel's content; `workflow` is the folder name of the tab on screen.
 #[component]
-pub fn AssistantPanel(state: AssistantState, workflow: String) -> Element {
+pub fn AssistantPanel(
+    state: AssistantState,
+    workflow: String,
+    /// "Thêm model API": opens the Model page.
+    on_add_model: EventHandler<()>,
+) -> Element {
     let Some(ctx) = try_use_context::<AssistantCtx>() else {
         return rsx! {};
     };
@@ -601,6 +637,22 @@ pub fn AssistantPanel(state: AssistantState, workflow: String) -> Element {
                     a.set_mode(m)
                 }
                 Act::Effort(e) => a.set_effort(&e),
+                Act::Tab(tab) => {
+                    let mut x = extra.write();
+                    x.tab = Some(tab);
+                    x.more = false;
+                    Ok(())
+                }
+                Act::More => {
+                    let more = extra.peek().more;
+                    extra.write().more = !more;
+                    Ok(())
+                }
+                Act::AddModel => {
+                    model_open.set(false);
+                    on_add_model.call(());
+                    Ok(())
+                }
                 Act::AddFolder => {
                     let a = a.clone();
                     let mut refill = refill.clone();
@@ -770,12 +822,18 @@ pub fn AssistantPanel(state: AssistantState, workflow: String) -> Element {
             on_model_toggle: move |()| {
                 menu.set(None);
                 list_open.set(false);
+                let mut x = extra.write();
+                (x.tab, x.more, x.pop) = (None, false, None);
+                drop(x);
                 model_open.set(!model_open());
                 fresh.set(true);
             },
             on_model: move |id: String| {
                 let chat = current.peek().clone().unwrap_or_default();
-                match pick_model.pick(&chat, &id) {
+                let picked = pick_model.pick(&chat, &id);
+                // The list stays for the effort of the new model.
+                model_open.set(picked == Ok(Picked::Done));
+                match picked {
                     Ok(Picked::Done) => {
                         error.set(None);
                         extra.write().pop = None;
@@ -786,7 +844,6 @@ pub fn AssistantPanel(state: AssistantState, workflow: String) -> Element {
                     Ok(Picked::Install) => extra.write().pop = Some(Pop::Guide),
                     Err(e) => error.set(Some(e)),
                 }
-                model_open.set(false);
                 refill_pick();
             },
             on_dismiss: move |()| {
