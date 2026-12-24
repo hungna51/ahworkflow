@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::pycode::{self, Verdict};
 use super::words::{self, Word};
 use super::{Guard, check, climbs, code, is_absolute, order, parts, protected, shell, text_rules};
 
@@ -26,6 +27,7 @@ const KEY_FOLDERS: &[&str] = &[
 ];
 
 /// Where nothing of the list may reach.
+#[derive(Clone)]
 struct Places {
     /// An entry may neither be one of these nor hold one.
     whole: Vec<Vec<String>>,
@@ -153,6 +155,7 @@ fn real(path: &str, cwd: &Path) -> Option<Vec<String>> {
 }
 
 /// The usable entries for one call, with the order's own folders.
+#[derive(Clone)]
 pub(super) struct Grants {
     own: Vec<Vec<String>>,
     list: Vec<(Vec<String>, bool)>,
@@ -240,18 +243,6 @@ impl Grants {
                         .any(|(e, write)| *write && e.len() > entry.len() && here.starts_with(e))
                 })
             })
-    }
-
-    /// [`code::hide_code`] with the paths this session may write. Python opens neither a
-    /// wildcard nor the `/c/…` of Git Bash, so a path of the code is judged as written.
-    fn hide_code(&self, command: &str, bash: bool) -> String {
-        code::hide_code(command, bash, &|path| {
-            !path.contains(['*', '?', '$', '%'])
-                && !self.names_read_only(path)
-                // Code may walk or unpack into what a folder holds.
-                && (self.real_of(path))
-                    .is_some_and(|p| self.access(&p) == Some(true) && !self.holds_read_only(&p))
-        })
     }
 
     /// The real path of `path`, seen from the folder of the session.
@@ -387,25 +378,144 @@ impl Grants {
         if let Some(other) = text_rules(command) {
             return other;
         }
+        // How Python writes its text changes nothing a command may reach.
+        let command = &pycode::without_encoding(command, bash);
+        let command = &match bash {
+            true => command.clone(),
+            // Only away from the read only folders: what those forms pass on is read there.
+            false if self.names_read_only(command) => command.clone(),
+            false => code::plain_powershell(command),
+        };
         let command = &code::filled(command, bash);
-        // A command that does more than read: each statement by its own rules. A read of a
-        // read only folder is excused only when the rest reads too or is Python code whose
-        // every path is known: any other program could be given what was read.
-        if read_only(command, bash).is_none()
-            && let Some(statements) = code::statements(command, bash)
+        // Each statement by its own rules, from the folder the ones before it left the shell
+        // in. A read of a read only folder is excused only when every command of the call
+        // reads, moves there or is known to write nothing outside: any other program could be
+        // given what was read.
+        if let Some(statements) = code::statements(command, bash)
             && (!statements.iter().any(|s| self.names_read_only(s))
-                || statements.iter().all(|s| {
-                    read_only(s, bash).is_some()
-                        || self.hide_code(s, bash) != *s
-                        || self.runs_teams_job(s, bash)
-                }))
+                || statements.iter().all(|s| self.known(s, bash)))
         {
-            return (statements.iter())
-                .map(|s| self.statement(s, bash))
-                .find(|answer| *answer != Guard::Pass)
-                .unwrap_or(Guard::Pass);
+            let mut here = self.clone();
+            // The shell may stand where it must not write.
+            let mut locked = false;
+            for s in &statements {
+                if let Some(folder) = here.moves(s, bash) {
+                    locked |= !here.writes(&folder.to_string_lossy(), bash);
+                    here.cwd = folder;
+                    continue;
+                }
+                let answer = here.statement(s, bash);
+                if answer != Guard::Pass {
+                    return answer;
+                }
+                if locked && !here.known(s, bash) {
+                    return Guard::Ask("Lệnh đụng tới thư mục chỉ đọc".into());
+                }
+                locked |= changes_folder(s);
+            }
+            return Guard::Pass;
         }
         self.statement(command, bash)
+    }
+
+    /// The folder `cd` leads to, when the session was given it.
+    fn moves(&self, statement: &str, bash: bool) -> Option<PathBuf> {
+        let split = words::split(statement, bash, None)?;
+        let mut commands = split.segments.iter().filter(|s| !s.is_empty());
+        let (command, None) = (commands.next()?, commands.next()) else {
+            return None;
+        };
+        let target = match command.as_slice() {
+            [cd, to] if changes_folder(&cd.text) => to,
+            [cd, option, to]
+                if changes_folder(&cd.text)
+                    && ["-path", "-literalpath"].contains(&option.text.to_lowercase().as_str()) =>
+            {
+                to
+            }
+            _ => return None,
+        };
+        let to = native(&target.text, bash);
+        let full = self.cwd.join(&to);
+        let given = self.real_of(&to).and_then(|p| self.access(&p)).is_some();
+        (given && !to.contains(['*', '?', '[', '-', '~']) || given && full.is_dir())
+            .then_some(full)
+            .filter(|f| f.is_dir())
+    }
+
+    /// Whether every command of a statement reads, or is known to write nothing outside the
+    /// folders to write: it may run while the shell stands in a read only folder.
+    fn known(&self, statement: &str, bash: bool) -> bool {
+        if self.moves(statement, bash).is_some() || read_only(statement, bash).is_some() {
+            return true;
+        }
+        let Some(parts) = code::pipeline(statement, bash) else {
+            return false;
+        };
+        parts.iter().all(|part| {
+            read_only(part, bash).is_some()
+                || !code::redirects(part, bash)
+                    && (self.python_only(part, bash) || self.runs_checked(part, bash))
+        })
+    }
+
+    /// Whether a command is Python code that nothing is asked about.
+    fn python_only(&self, command: &str, bash: bool) -> bool {
+        matches!(self.python(command, bash), Ok(shown) if shown != command)
+    }
+
+    /// Whether a command is a script of a read only folder or a job of Teams.
+    fn runs_checked(&self, command: &str, bash: bool) -> bool {
+        let Some(split) = words::split(command, bash, None) else {
+            return false;
+        };
+        let native = |word: &str| native(word, bash);
+        let inside = |word: &str| self.writes(word, bash);
+        let mut commands = split.segments.iter().filter(|s| !s.is_empty()).peekable();
+        commands.peek().is_some()
+            && commands.all(|s| {
+                self.check_script(s, &native, &inside) || self.teams_job(s, &native, &inside)
+            })
+    }
+
+    /// Judges the code a command gives Python and replaces what nothing is asked about by a
+    /// short word.
+    fn python(&self, command: &str, bash: bool) -> Result<String, Guard> {
+        let text = command.replace("\r\n", "\n");
+        // A path the code names is reached when any folder of the session holds it.
+        let reachable = |path: &str| {
+            let home = words::home().filter(|_| path.starts_with('~'));
+            let path = match home {
+                Some(home) => format!("{home}{}", &path[1..]),
+                None => path.to_owned(),
+            };
+            self.real_of(&path).and_then(|p| self.access(&p)).is_some()
+        };
+        let mut shown = Vec::new();
+        for (span, code) in pycode::codes(&text, bash) {
+            let locked =
+                |path: &str| self.real_of(path).and_then(|p| self.access(&p)) == Some(false);
+            match pycode::judge(&code, &reachable, &locked) {
+                Verdict::Delete => return Err(Guard::Ask("Lệnh xóa".into())),
+                Verdict::Outside(path) => {
+                    return Err(Guard::Ask(format!(
+                        "Lệnh đụng tới đường dẫn ngoài các thư mục đã chọn: {path}"
+                    )));
+                }
+                Verdict::AsBefore => {}
+                Verdict::Pass => {
+                    // With the `-c` before it, so that the rest is read as a plain script.
+                    if let Some(option) = text[..span.start].rfind("-c") {
+                        shown.push((option..span.end, "x.txt".to_owned()));
+                    }
+                }
+            }
+        }
+        if shown.is_empty() {
+            Ok(command.to_owned())
+        } else {
+            Ok(words::replace(&text, &shown))
+        }
     }
 
     /// Whether a word of a command is a path this session may write.
@@ -421,25 +531,39 @@ impl Grants {
             && (self.real_of(fixed)).is_some_and(|p| !self.holds_read_only(&p))
     }
 
-    /// Whether one command of a statement is a job of [`Self::teams_job`].
-    fn runs_teams_job(&self, statement: &str, bash: bool) -> bool {
-        let Some(split) = words::split(statement, bash, None) else {
+    /// Whether a command is one `ls` naming only paths a folder of the session holds. Also for
+    /// a quote left open, which runs nothing: `ls "C:\dir\"{a,b}`.
+    fn lists_only(&self, command: &str, bash: bool) -> bool {
+        let Some(rest) = command.trim().strip_prefix("ls ").filter(|_| bash) else {
             return false;
         };
-        let native = |word: &str| native(word, bash);
-        let inside = |word: &str| self.writes(word, bash);
-        let job = |s: &[Word]| self.teams_job(s, &native, &inside);
-        let reads = |s: &[Word]| {
-            (s.first()).is_none_or(|w| {
-                BASH_READS.contains(&w.text.as_str())
-                    || !bash && POWERSHELL_READS.contains(&w.text.to_lowercase().as_str())
+        if rest.contains([';', '|', '&', '<', '>', '$', '`', '(', ')', '\n']) || climbs(rest) {
+            return false;
+        }
+        // Between quotes one path; outside them one for each word.
+        let paths: Vec<&str> = (rest.split(['"', '\'']).enumerate())
+            .flat_map(|(i, piece)| match i % 2 {
+                1 => vec![piece.trim()],
+                _ => piece.split_whitespace().collect(),
             })
+            .filter(|p| !p.is_empty())
+            .collect();
+        let reachable = |p: &str| {
+            let p = native(p, bash);
+            self.real_of(&p).and_then(|r| self.access(&r)).is_some()
         };
-        split.segments.iter().any(|s| job(s)) && split.segments.iter().all(|s| job(s) || reads(s))
+        paths.iter().any(|p| p.get(1..2) == Some(":"))
+            && paths.iter().all(|p| {
+                let flag = p.starts_with(['-', '{']) && !p.contains(['/', '\\', ':']);
+                flag || is_absolute(p) && reachable(p)
+            })
     }
 
     fn statement(&self, command: &str, bash: bool) -> Guard {
         let native = |word: &str| native(word, bash);
+        if self.lists_only(command, bash) && text_rules(command).is_none() {
+            return Guard::Pass;
+        }
         if let Some(words) = read_only(command, bash) {
             // Every other rule of the guard still speaks; the paths are read here, whole.
             let other = shell(command, &|_| true);
@@ -457,19 +581,18 @@ impl Grants {
             return Guard::Pass;
         }
         // A command that may write: only the order folder and the read and write entries.
+        let shown = match self.python(command, bash) {
+            Ok(shown) => code::hide_sed(&shown, bash),
+            Err(answer) => return answer,
+        };
         // PowerShell takes curly quotes as quotes, and the rules below do not read them.
-        let curly = command
+        let curly = shown
             .chars()
             .any(|c| ('\u{2018}'..='\u{201f}').contains(&c));
         let inside = |word: &str| self.writes(word, bash);
         // The words below may drop a path, so the rules on the text read the whole command.
         if let Some(other) = text_rules(command) {
             return other;
-        }
-        // Code that names a read only folder is never hidden.
-        let shown = self.hide_code(command, bash);
-        if self.names_read_only(command) && !self.names_read_only(&shown) {
-            return Guard::Ask("Lệnh đụng tới thư mục chỉ đọc".into());
         }
         let command = &shown;
         let masked = self.mask(command, bash, &native, &inside);
@@ -491,6 +614,22 @@ impl Grants {
             other => other,
         }
     }
+}
+
+/// Whether a command may leave the shell in another folder.
+fn changes_folder(statement: &str) -> bool {
+    let first = statement.split_whitespace().next().unwrap_or_default();
+    [
+        "cd",
+        "chdir",
+        "pushd",
+        "popd",
+        "set-location",
+        "sl",
+        "push-location",
+        "pop-location",
+    ]
+    .contains(&first.to_lowercase().as_str())
 }
 
 /// Git Bash writes `C:\x` as `/c/x`.
@@ -739,7 +878,7 @@ fn read_only(command: &str, bash: bool) -> Option<Vec<String>> {
     }
     // Variables and escapes hide what is read; PowerShell also takes curly quotes as quotes.
     if text.contains(['$', '`', '%', '\r'])
-        || text.contains(r#"\""#)
+        || !bash && text.contains(r#"\""#)
         || text.chars().any(|c| ('\u{2018}'..='\u{201f}').contains(&c))
     {
         return None;
@@ -752,6 +891,9 @@ fn read_only(command: &str, bash: bool) -> Option<Vec<String>> {
         if let Some(q) = quote {
             match c {
                 '\n' => return None,
+                '\\' if bash && q == '"' && matches!(chars.peek(), Some('"' | '\\')) => {
+                    word.extend(chars.next());
+                }
                 _ if c == q => quote = None,
                 _ => word.push(c),
             }

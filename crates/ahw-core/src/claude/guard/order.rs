@@ -13,7 +13,7 @@ use super::{
     Folder, Guard, SEND_TOOLS, WRITERS, check, flags, is_runner, is_script, is_teams, name_of,
     only_help, parts, script_run, tries,
 };
-use super::{code, words};
+use super::{code, pycode, words};
 
 /// Text that never belongs in a command, path or address of an order session.
 const BANNED: &[(&str, &str)] = &[
@@ -225,9 +225,10 @@ pub fn check_order_python(
         let filled = written
             .as_deref()
             .map(|c| code::filled(c, tool != "PowerShell"));
-        let reason = command_reason(command)
-            .or_else(|| written.as_deref().and_then(command_reason))
-            .or_else(|| filled.as_deref().and_then(command_reason));
+        let bash = tool != "PowerShell";
+        let reason = command_reason(command, bash)
+            .or_else(|| written.as_deref().and_then(|c| command_reason(c, bash)))
+            .or_else(|| filled.as_deref().and_then(|c| command_reason(c, bash)));
         if let Some(why) = reason {
             return deny(why);
         }
@@ -330,14 +331,44 @@ fn risky_mcp(rest: &str) -> bool {
                 .is_some_and(|w| matches!(*w, "get" | "list" | "read" | "search")))
 }
 
-/// Why `command` is refused.
-fn command_reason(command: &str) -> Option<&'static str> {
-    // Lines joined by the continuation of bash, PowerShell or cmd; dashes PowerShell takes.
-    let mut cased = command.replace(['–', '—', '―'], "-");
-    for join in ["\\\r\n", "\\\n", "`\r\n", "`\n", "^\r\n", "^\n"] {
-        cased = cased.replace(join, "");
+/// `command` as the rules on its text and on its programs read it. Code that Python runs and
+/// that can start nothing else holds no program, and a `\\` between two names of it is the one
+/// of a path, not an escape.
+fn readings(command: &str, bash: bool) -> (String, String) {
+    let (mut text, mut programs) = (command.to_owned(), command.to_owned());
+    for (span, code) in pycode::codes(command, bash).iter().rev() {
+        if !pycode::stays_in_python(code) {
+            continue;
+        }
+        let chars: Vec<char> = command[span.clone()].chars().collect();
+        let named = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_');
+        let slashed: String = (chars.iter().enumerate())
+            .map(|(i, &c)| {
+                let from = chars[..i].iter().rposition(|c| *c != '\\');
+                let to = chars[i..].iter().find(|c| **c != '\\');
+                let path = c == '\\' && named(from.map(|at| &chars[at])) && named(to);
+                if path { '/' } else { c }
+            })
+            .collect();
+        text.replace_range(span.clone(), &slashed);
+        programs.replace_range(span.clone(), "x");
     }
-    let text = cased.to_lowercase();
+    (text, programs)
+}
+
+/// Why `command` is refused.
+fn command_reason(command: &str, bash: bool) -> Option<&'static str> {
+    let (command, programs) = readings(command, bash);
+    // Lines joined by the continuation of bash, PowerShell or cmd; dashes PowerShell takes.
+    let joined = |text: &str| {
+        let mut cased = text.replace(['–', '—', '―'], "-");
+        for join in ["\\\r\n", "\\\n", "`\r\n", "`\n", "^\r\n", "^\n"] {
+            cased = cased.replace(join, "");
+        }
+        cased
+    };
+    let text = joined(&command).to_lowercase();
+    let cased = joined(&programs);
     // What a shell drops before it reads a word: quotes and escapes.
     let plain: String = text
         .chars()
