@@ -18,8 +18,6 @@ use dioxus::prelude::*;
 
 use crate::strings::t;
 
-pub const CSS: &str = include_str!("../../assets/quy_trinh.css");
-
 /// Where the page reads and writes, and who draws for it.
 #[derive(Clone)]
 pub struct Env {
@@ -231,7 +229,6 @@ pub fn WorkflowPage() -> Element {
         }
     };
     rsx! {
-        style { {CSS} }
         div { class: "qt", "data-role": "qt-page",
             if documents {
                 mo_ta::Documents { parts }

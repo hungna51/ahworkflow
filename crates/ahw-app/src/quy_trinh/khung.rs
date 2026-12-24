@@ -30,7 +30,9 @@ pub fn Side(page: Page, skill: Option<String>) -> Element {
     // In a narrow window the box stands below the picture, out of sight.
     use_effect(move || {
         if (page.panel)() != Panel::Links {
-            document::eval("document.querySelector('.qt-side')?.scrollIntoView({block:'nearest'})");
+            document::eval(
+                "document.querySelector('[data-role=qt-side]')?.scrollIntoView({block:'nearest'})",
+            );
         }
     });
     let mut panel = page.panel;
@@ -98,7 +100,7 @@ pub fn Side(page: Page, skill: Option<String>) -> Element {
     };
     let error = page.work.error_of(skill.as_deref().unwrap_or_default());
     rsx! {
-        section { class: "qt-box qt-side", "aria-label": t("qt.details"),
+        section { class: "qt-box", "data-role": "qt-side", "aria-label": t("qt.details"),
             header {
                 b { {t("qt.details")} }
                 if skill.is_some() {
