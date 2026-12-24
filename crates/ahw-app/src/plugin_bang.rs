@@ -447,7 +447,11 @@ pub fn OrdersScreen(
         let src = auto_source.clone();
         auto_busy.set(true);
         spawn(async move {
-            match s.call("auto", op.stdin(&src)).await {
+            let timeout = match op {
+                ahw_core::plugin_auto::AutoOp::Run { .. } => ahw_core::plugin_auto::RUN_TIMEOUT,
+                _ => ahw_core::plugin_tab::TIMEOUT,
+            };
+            match s.call_within("auto", op.stdin(&src), timeout).await {
                 Ok(ahw_core::plugin_tim::Side::Auto(reply)) => {
                     auto_rules.set(reply.rules);
                     let mut parts = Vec::new();
@@ -476,11 +480,10 @@ pub fn OrdersScreen(
             }
         }));
     }
-    // Periodic background runner while the Orders tab is open (checks every 60s).
+    // The rules run from the app's start (`plugin_auto::run_in_background`); the open panel only reads
+    // their history again.
     {
         let has_side = side.is_some();
-        let mut last_run: Signal<std::collections::BTreeMap<String, std::time::Instant>> =
-            use_signal(Default::default);
         use_hook(move || {
             if !has_side {
                 return;
@@ -488,29 +491,8 @@ pub fn OrdersScreen(
             spawn(async move {
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-                    if auto_busy() {
-                        continue;
-                    }
-                    let due: Vec<String> = {
-                        let now = std::time::Instant::now();
-                        let lr = last_run.peek();
-                        auto_rules()
-                            .into_iter()
-                            .filter(|r| {
-                                r.bat
-                                    && lr.get(&r.ten).is_none_or(|t| {
-                                        now.duration_since(*t).as_secs()
-                                            >= u64::from(r.chu_ky_phut.max(1)) * 60
-                                    })
-                            })
-                            .map(|r| r.ten)
-                            .collect()
-                    };
-                    if let Some(name) = due.into_iter().next() {
-                        last_run
-                            .write()
-                            .insert(name.clone(), std::time::Instant::now());
-                        auto_run.call(ahw_core::plugin_auto::AutoOp::Run { name });
+                    if auto_open() && !auto_busy() {
+                        auto_run.call(ahw_core::plugin_auto::AutoOp::List);
                     }
                 }
             });

@@ -219,13 +219,22 @@ impl SideRun {
         word: &str,
         stdin: Value,
     ) -> Result<ahw_core::plugin_tim::Side, String> {
+        self.call_within(word, stdin, plugin_tab::TIMEOUT).await
+    }
+
+    pub async fn call_within(
+        &self,
+        word: &str,
+        stdin: Value,
+        timeout: Duration,
+    ) -> Result<ahw_core::plugin_tim::Side, String> {
         let command = ahw_core::plugin_tim::side_command(&self.command, word)
             .ok_or_else(|| t("orders.side_none").to_owned())?;
         let job = Job {
             dir: self.dir.clone(),
             command,
             stdin,
-            timeout: plugin_tab::TIMEOUT,
+            timeout,
             at: 0,
         };
         let (manager, plugin) = (self.manager.clone(), self.plugin.clone());

@@ -6,6 +6,30 @@ use ahw_core::plugin_bang::ColDef;
 use dioxus::prelude::*;
 use serde_json::Value;
 
+/// Asks the plugin once a minute, from the app's start, to run the rules that are due. `tell` gets
+/// what a rule wants shown. A failed ask is tried again a minute later.
+pub async fn run_in_background(
+    manager: std::sync::Arc<ahw_core::plugins::PluginManager>,
+    mut tell: impl FnMut(String) + 'static,
+) {
+    let mut wait = std::time::Duration::from_secs(15);
+    loop {
+        tokio::time::sleep(wait).await;
+        wait = std::time::Duration::from_secs(60);
+        let manager = manager.clone();
+        let got = tokio::task::spawn_blocking(move || {
+            crate::order_ai::teams_plugin(&manager)
+                .map(|(_, plugin)| ahw_core::plugin_auto::run_due(plugin.as_ref()))
+        })
+        .await;
+        match got {
+            Ok(Some(Ok(words))) => words.into_iter().for_each(&mut tell),
+            Ok(Some(Err(e))) => eprintln!("auto rules: {e}"),
+            _ => {}
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct JsonDraft {
     /// Original rule name when editing, or `None` when adding a new rule.

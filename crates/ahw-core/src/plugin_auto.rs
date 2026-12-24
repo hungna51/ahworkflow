@@ -1,9 +1,11 @@
 //! Automated rules (`Auto`) for the Orders tab (spec `auto-quy-tac-bang-don`).
 //! Pure data types, JSON validation, `AutoOp::stdin`, presets, and the AI prompt builder.
 
+use crate::donai::teams::PluginRun;
 use crate::plugin_bang::ColDef;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutoRunLog {
@@ -129,6 +131,28 @@ pub fn auto_command(command: &[String]) -> Option<Vec<String>> {
         return Some(out);
     }
     None
+}
+
+/// A run that forwards files may take minutes; the plugin records each message as it goes out.
+pub const RUN_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Runs every rule that is on and due, in every source; the plugin knows which. Gives what to show
+/// the user. A rule's own error stays in its history.
+pub fn run_due(plugin: &dyn PluginRun) -> Result<Vec<String>, String> {
+    let ran = plugin
+        .run(
+            &["tab", "auto"],
+            &json!({ "thao_tac": "chay_den_han" }),
+            RUN_TIMEOUT,
+        )
+        .map_err(|e| format!("{e:?}"))?;
+    if ran.code != Some(0) {
+        return Err(ran.stderr.trim().to_owned());
+    }
+    let v: Value = serde_json::from_str(&ran.stdout).map_err(|e| e.to_string())?;
+    Ok((v["thong_bao_app"].as_array().into_iter().flatten())
+        .filter_map(|s| s.as_str().map(str::to_owned))
+        .collect())
 }
 
 /// Quick JSON presets offered inside the Add/Edit dialog.
@@ -263,6 +287,30 @@ Biến dùng được trong `noi_dung`: {{{{ma_don}}}}, {{{{nguon}}}}, {{{{ten_q
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::donai::teams::{Ran, RunError};
+
+    /// Answers with an exit code, a stdout and a stderr, after checking what was asked.
+    struct Fake(i32, &'static str, &'static str);
+    impl PluginRun for Fake {
+        fn run(&self, args: &[&str], stdin: &Value, timeout: Duration) -> Result<Ran, RunError> {
+            assert_eq!(args, ["tab", "auto"]);
+            assert_eq!(stdin["thao_tac"], "chay_den_han");
+            assert!(timeout >= Duration::from_secs(300), "files take minutes");
+            Ok(Ran {
+                code: Some(self.0),
+                stdout: self.1.into(),
+                stderr: self.2.into(),
+            })
+        }
+    }
+
+    #[test]
+    fn a_background_run_gives_the_notices_or_the_reason() {
+        let ok = Fake(0, r#"{"view":"auto_ds","thong_bao_app":["Đơn mới"]}"#, "");
+        assert_eq!(run_due(&ok).unwrap(), ["Đơn mới"]);
+        assert_eq!(run_due(&Fake(0, "{}", "")).unwrap(), Vec::<String>::new());
+        assert_eq!(run_due(&Fake(1, "", "hỏng\n")).unwrap_err(), "hỏng");
+    }
     use crate::plugin_tab::FieldKind;
 
     #[test]
