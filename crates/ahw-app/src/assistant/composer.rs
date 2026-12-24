@@ -3,8 +3,8 @@
 
 use dioxus::prelude::*;
 
-use super::claude::{self, EFFORTS, MODELS, PREFIX};
 use super::claude_ui::{self, Act, Extra, Pop};
+use super::{picker, stars};
 use crate::strings::t;
 
 /// What a list above the box is for.
@@ -80,22 +80,17 @@ pub fn Composer(
     #[props(default)] on_claude: EventHandler<Act>,
 ) -> Element {
     let empty = input.trim().is_empty() && chips.is_empty();
-    let model_name = match model.as_deref().and_then(claude::alias_of) {
-        Some(alias) => {
-            let effort = EFFORTS
-                .iter()
-                .find(|(v, _)| !v.is_empty() && *v == extra.effort)
-                .map(|(_, k)| format!(" · {}", t(k)));
-            format!(
-                "{}{}",
-                claude::alias_name(alias),
-                effort.unwrap_or_default()
-            )
+    let now = picker::now_of(&extra, &models, model.as_deref());
+    let model_name = picker::label(now.as_ref());
+    let quota = picker::quota(&extra, now.as_ref());
+    let quota_open = extra.pop == Some(Pop::Limits);
+    // Counts the messages that went, for the burst of stars.
+    let mut sent = use_signal(|| 0u32);
+    let mut send = move || {
+        if !empty {
+            sent += 1;
         }
-        None => models
-            .iter()
-            .find(|(id, _)| Some(id) == model.as_ref())
-            .map_or_else(|| t("assistant.model_pick").to_owned(), |(_, n)| n.clone()),
+        on_send.call(());
     };
     let open_extra = extra.pop == Some(Pop::Mode);
     rsx! {
@@ -132,50 +127,18 @@ pub fn Composer(
                 }
             }
             if model_open {
-                div { class: LIST, role: "group", "aria-label": t("assistant.model_list"), "data-role": "model-list",
-                    p { class: "px-2.5 pt-1 text-xs text-[var(--text-muted)]", "data-role": "model-group", {t("assistant.group_claude")} }
-                    for (alias, name) in MODELS {
-                        button {
-                            key: "claude-{alias}",
-                            class: ROW,
-                            r#type: "button",
-                            "data-role": "claude-model",
-                            "aria-current": if model.as_deref().and_then(claude::alias_of) == Some(alias) { "true" } else { "false" },
-                            onclick: move |_| on_model.call(format!("{PREFIX}{alias}")),
-                            {t(name)}
-                            if model.as_deref().and_then(claude::alias_of) == Some(alias) {
-                                span { class: "text-xs text-[var(--text-muted)]", " " {t("assistant.model_now")} }
-                            }
-                        }
-                    }
-                    p { class: "px-2.5 pt-1.5 text-xs text-[var(--text-muted)]", "data-role": "model-group", {t("assistant.group_ahw")} }
-                    if models.is_empty() {
-                        p { class: "px-2.5 py-1 text-[var(--text-muted)]", {t("assistant.no_model")} }
-                    }
-                    for (id, name) in models.clone() {
-                        button {
-                            key: "{id}",
-                            class: ROW,
-                            r#type: "button",
-                            "data-role": "model-item",
-                            "aria-current": if Some(&id) == model.as_ref() { "true" } else { "false" },
-                            onclick: {
-                                let id = id.clone();
-                                move |_| on_model.call(id.clone())
-                            },
-                            {name}
-                            if Some(&id) == model.as_ref() {
-                                span { class: "text-xs text-[var(--text-muted)]", " " {t("assistant.model_now")} }
-                            }
-                        }
-                    }
-                    {claude_ui::effort_row(&extra, on_claude)}
-                }
+                {picker::popup(&extra, now.as_ref(), on_claude, on_model)}
+            }
+            if let Some(q) = quota.as_ref().filter(|_| quota_open) {
+                {picker::quota_popup(q)}
             }
             if open_extra {
                 {claude_ui::mode_list(&extra, on_claude)}
             }
-            div { class: "rounded-xl border border-[var(--border-c)] bg-[var(--surface)] p-2 focus-within:border-[var(--accent-c)]",
+            div { class: "relative rounded-xl border border-[var(--border-c)] bg-[var(--surface)] p-2 focus-within:border-[var(--accent-c)]",
+                if running {
+                    {stars::orbit()}
+                }
                 if !chips.is_empty() {
                     div { class: "mb-1 flex flex-wrap gap-1", "data-role": "chips",
                         for (i, name) in chips.into_iter().enumerate() {
@@ -205,7 +168,7 @@ pub fn Composer(
                     onkeydown: move |e| {
                         if e.key() == Key::Enter && !e.modifiers().shift() && !e.is_composing() {
                             e.prevent_default();
-                            on_send.call(());
+                            send();
                         }
                     },
                 }
@@ -242,6 +205,9 @@ pub fn Composer(
                         onclick: move |_| on_model_toggle.call(()),
                         {model_name.clone()}
                     }
+                    if let Some(q) = quota.as_ref() {
+                        {picker::quota_ring(q, quota_open, EventHandler::new(move |()| on_claude.call(Act::Toggle(Pop::Limits))))}
+                    }
                     span { class: "flex-1" }
                     {claude_ui::mode_button(&extra, on_claude)}
                     if running {
@@ -265,7 +231,7 @@ pub fn Composer(
                             "aria-label": t("assistant.send"),
                             title: t("assistant.send"),
                             disabled: empty,
-                            onclick: move |_| on_send.call(()),
+                            onclick: move |_| send(),
                             svg { class: "block", width: "14", height: "14", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "3", stroke_linecap: "round", stroke_linejoin: "round", "aria-hidden": "true",
                                 path { d: "M12 19V5M6 11l6-6 6 6" }
                             }
@@ -273,6 +239,7 @@ pub fn Composer(
                     }
                 }
             }
+            {stars::burst(sent(), "right:33px;bottom:27px")}
         }
     }
 }

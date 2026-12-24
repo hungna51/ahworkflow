@@ -207,6 +207,10 @@ pub fn AssistantForm(
                         on_change.call(Change::Model((!v.is_empty()).then_some(v)));
                     },
                     option { value: "", selected: chosen.is_empty(), {t("asp.model_none")} }
+                    // Chosen in the panel, from a list this page does not have.
+                    if chosen.contains(':') && !CLAUDE_MODELS.iter().any(|(a, _)| chosen.strip_prefix(CLAUDE_PREFIX) == Some(a)) {
+                        option { value: "{chosen}", selected: true, "{chosen}" }
+                    }
                     optgroup { label: t("asp.cc_models"),
                         for (alias, name) in CLAUDE_MODELS {
                             option {

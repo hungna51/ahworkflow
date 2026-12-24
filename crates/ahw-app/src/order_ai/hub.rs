@@ -707,6 +707,15 @@ impl OrderAi {
         Ok(Outbox::open(&outbox_dir(&self.shared.data_dir))?.records())
     }
 
+    /// Has the limits of Claude Code read again when they are old for what is on screen.
+    pub fn ask_limits(&self, running: bool, looking: bool) {
+        if let Some(a) = self.assistant() {
+            let age = assistant::limits_age(looking, running);
+            a.claude()
+                .ask(&self.shared.data_dir, assistant::Tab::Claude, age);
+        }
+    }
+
     pub fn view(&self, s: &Session) -> PaneView {
         let key = s.order.key();
         // The tab says at once what is missing, not only after a press.
@@ -768,6 +777,8 @@ impl OrderAi {
             .unwrap_or_default()
             .model;
         let assistant = self.assistant();
+        let engines = (assistant.as_ref()).map_or_else(Default::default, |a| a.claude().engines());
+        let model = assistant::order_model_name(&engines, model.as_deref());
         let chat = assistant::order_chat_key(&s.order);
         let mark = assistant.as_ref().and_then(|a| a.heat_at(&chat, now_ms()));
         let can_ping = (assistant.as_ref()).is_some_and(|a| a.claude().can_ping(&chat));
@@ -788,16 +799,16 @@ impl OrderAi {
             pictures,
             started,
             notice,
-            model: (model.as_deref())
-                .and_then(assistant::claude_model_name)
-                .unwrap_or_default(),
+            quota: assistant::claude_quota(&engines.claude, &model, now_ms()),
+            quota_open: false,
+            model,
         }
     }
 
     pub fn act(&self, s: &Session, act: PaneAct) -> Result<(), String> {
         match act {
             // The window keeps what is typed and what is open.
-            PaneAct::Input(_) | PaneAct::Explain => Ok(()),
+            PaneAct::Input(_) | PaneAct::Explain | PaneAct::Quota => Ok(()),
             PaneAct::Keep(on) => {
                 let Some(assistant) = self.assistant() else {
                     return Ok(());
@@ -909,7 +920,7 @@ fn maker(
             model: (settings.model.as_deref())
                 .and_then(assistant::claude_alias)
                 .filter(|a| !a.is_empty()),
-            effort: settings.claude_effort.clone(),
+            effort: Some(settings.effort()),
             mode: Mode::Auto,
             dirs: vec![order.folder(&shared.data_dir)],
         };

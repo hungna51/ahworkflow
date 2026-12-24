@@ -203,6 +203,11 @@ impl Assistant {
             .collect()
     }
 
+    /// The API models of the picker: (id, name, whose it is).
+    pub fn api_models(&self) -> Vec<(String, String, String)> {
+        super::picker::api_rows(&models_of(&self.ctx))
+    }
+
     /// The model picker of the composer.
     pub fn set_model(&self, id: &str) -> Result<(), String> {
         let mut s = load_settings(&self.data_dir);

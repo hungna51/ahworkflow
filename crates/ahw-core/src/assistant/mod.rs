@@ -7,6 +7,7 @@ pub mod ask;
 pub mod compact;
 pub mod confirm;
 pub mod draft;
+pub mod engines;
 pub mod hub;
 pub mod merge;
 pub mod picture;

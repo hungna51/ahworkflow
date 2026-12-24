@@ -1165,6 +1165,11 @@ fn app() -> Element {
             panel: rsx! {
                 assistant::AssistantPanel {
                     state: ai,
+                    on_add_model: move |()| {
+                        let mut page = settings_page;
+                        page.set(settings::Page::Models);
+                        settings_open.set(true);
+                    },
                     workflow: tabs
                         .read()
                         .list(&entries.read())
