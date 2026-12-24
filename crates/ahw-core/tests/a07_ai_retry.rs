@@ -4,8 +4,7 @@
 //! errors the block's retry (G1) handles. The block-level "Lỗi, tạm dừng" after
 //! the last retry comes with the agent loop (T10).
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
+use crate::fake_model;
 
 use std::time::{Duration, Instant};
 

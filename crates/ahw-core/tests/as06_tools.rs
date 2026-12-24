@@ -6,8 +6,7 @@ use ahw_core::ai::tool::{self, ToolDef, ToolLevel};
 use ahw_core::assistant::{AssistantSettings, Level};
 use serde_json::{Value, json};
 
-#[path = "support/tool_rig.rs"]
-mod tool_rig;
+use crate::tool_rig;
 use tool_rig::{KEY, rig};
 
 #[test]

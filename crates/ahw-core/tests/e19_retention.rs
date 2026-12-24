@@ -9,9 +9,7 @@ use ahw_core::retention::{plan, set_retention};
 use ahw_core::settings::SettingsStore;
 use ahw_core::store::Queue;
 
-#[path = "support/retention.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::retention as rig;
 use rig::{Home, NOW};
 
 fn listed(home: &Home, days: u32) -> Vec<String> {

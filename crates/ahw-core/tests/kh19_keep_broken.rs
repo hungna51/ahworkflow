@@ -1,10 +1,7 @@
 //! KH-19, KH-20 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B1; items 18, 19): a broken file
 //! is not an error, and a conversation does not travel with, or die by, the other data.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::fs;
 use std::io;

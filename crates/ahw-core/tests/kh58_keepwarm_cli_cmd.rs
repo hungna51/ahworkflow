@@ -1,10 +1,7 @@
 //! KH-58 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B3; item 37): a workflow run by `ahw run`
 //! goes on from the kept conversation and never pings.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::process::{Command, Stdio};
 

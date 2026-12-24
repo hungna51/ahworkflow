@@ -1,10 +1,7 @@
 //! KH-06 to KH-09 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B1): a turn is saved whole, the
 //! next job of the same key goes on from it, and a job with no conversation starts fresh.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use ahw_core::ai::models::ModelKind;
 use keep_rig::{Kr, texts};

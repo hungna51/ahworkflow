@@ -4,8 +4,7 @@
 //! all five finish. The jobs here are threads going through `ai.limits` the way
 //! the AI block will; the block itself comes with the agent loop (T10).
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
+use crate::fake_model;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

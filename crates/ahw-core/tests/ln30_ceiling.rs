@@ -4,9 +4,7 @@ use ahw_core::host::Host;
 use ahw_core::plugin_settings::{ceiling, set_ceiling};
 use serde_json::{Value, json};
 
-#[path = "support/plugin_rig.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::plugin_rig as rig;
 use rig::{ListenRig, files_in, wait_until};
 
 /// A script that sends one `job` line per key at `n1`, each with `don`.

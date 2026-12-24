@@ -1,10 +1,7 @@
 //! KH-51, KH-52 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B3; item 34): a new turn, or a
 //! changed model or tools, ends the warm-keeping.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::time::{Duration, Instant};
 

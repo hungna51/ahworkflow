@@ -14,11 +14,8 @@ use ahw_core::plugins::PluginManager;
 use ahw_core::secrets::SecretStore;
 use serde_json::json;
 
-#[path = "support/plugin_rig.rs"]
-#[allow(dead_code)]
-mod rig;
-#[path = "support/tool_rig.rs"]
-mod tool_rig;
+use crate::plugin_rig as rig;
+use crate::tool_rig;
 
 fn ahw(data: &Path, trash: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ahw"))

@@ -1,7 +1,6 @@
 //! G6 U-05: `verify` checks SHA-256 first, then the minisign signature.
 
-#[path = "support/update_rig.rs"]
-mod rig;
+use crate::update_rig as rig;
 
 use ahw_core::update::{UpdateError, verify};
 use rig::{Keys, manifest_for};

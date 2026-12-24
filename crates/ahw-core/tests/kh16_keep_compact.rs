@@ -1,10 +1,7 @@
 //! KH-16, KH-17, KH-18 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B1; items 15 to 17): an old
 //! conversation that is too long, or too big on disk, is summarised before it is used or saved.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::fs;
 

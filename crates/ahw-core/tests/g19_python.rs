@@ -15,12 +15,9 @@ use ahw_core::claude::guard::{Folder, Guard, check_order_python, check_order_wit
 use ahw_core::claude::{Cli, Engine, Mode, OrderSession, Pipe, python};
 use serde_json::{Value, json};
 
-#[path = "support/agent_rig.rs"]
-mod agent_rig;
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/tool_rig.rs"]
-mod tool_rig;
+use crate::agent_rig;
+use crate::fake_model;
+use crate::tool_rig;
 use agent_rig::{Chat, chat};
 use fake_model::FakeModel;
 use tool_rig::rig;

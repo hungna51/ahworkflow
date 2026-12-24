@@ -5,9 +5,7 @@ use ahw_core::events::EventKind;
 use ahw_core::host::Status;
 use serde_json::json;
 
-#[path = "support/plugin_rig.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::plugin_rig as rig;
 use rig::{ListenRig, listen_toml, scripted, wait_until};
 
 fn blocks() -> serde_json::Value {

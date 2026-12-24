@@ -2,8 +2,7 @@
 //! The exact flags follow spike S2 (`spikes.md`); this test pins the parts that
 //! do not depend on it: silent flag, the file, and the app to start again.
 
-#[path = "support/update_rig.rs"]
-mod rig;
+use crate::update_rig as rig;
 
 use ahw_core::update::{install_command, verify};
 use rig::{Keys, manifest_for};

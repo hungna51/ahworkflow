@@ -1,10 +1,7 @@
 //! KH-46 to KH-50 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B3; items 34, 36, 50): the ways a
 //! warm-keeping stops, and that no ping goes after the stop.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

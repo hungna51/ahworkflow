@@ -2,10 +2,7 @@
 //! killed at any moment leaves the kept conversation as it was before the turn or with the whole
 //! turn; a job run again after its turn was saved does not save it twice.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::process::{Command, Stdio};
 use std::time::Duration;

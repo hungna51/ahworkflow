@@ -1,10 +1,7 @@
 //! KH-42 to KH-45 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B3; items 31 to 33, N6): what a
 //! ping is, when it is sent, and that it never keeps a job back.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};

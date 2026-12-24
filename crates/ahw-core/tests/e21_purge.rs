@@ -8,9 +8,7 @@ use std::process::Command;
 
 use ahw_core::retention::{Remover, execute, plan};
 
-#[path = "support/retention.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::retention as rig;
 use rig::{Home, NOW};
 
 /// Records every path it is asked to remove; fails for paths with `bad` in them.

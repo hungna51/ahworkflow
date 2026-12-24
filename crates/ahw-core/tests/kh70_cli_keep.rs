@@ -1,10 +1,7 @@
 //! KH-70, KH-71, KH-72 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B4; items 10 to 14, 42, 55):
 //! what of a conversation is kept for a `cli` model, and how its turns hold.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::fs;
 

@@ -11,9 +11,7 @@ use ahw_core::command::add_model;
 use ahw_core::events;
 use ahw_core::retention::plan;
 
-#[path = "support/retention.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::retention as rig;
 use rig::Home;
 
 const VAR: &str = "AHW_E23_KEY_VAR";

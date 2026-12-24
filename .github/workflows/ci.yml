@@ -20,6 +20,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
+        env:
+          RUST_TEST_THREADS: 4 # số lõi của máy CI; .cargo/config.toml đặt 8 cho máy làm việc
 
   lint:
     runs-on: windows-latest

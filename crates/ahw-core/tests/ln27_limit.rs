@@ -3,9 +3,7 @@
 use ahw_core::engine::BlockState;
 use serde_json::{Value, json};
 
-#[path = "support/plugin_rig.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::plugin_rig as rig;
 use rig::{ListenRig, listen_toml, scripted, wait_until};
 
 /// A script that sends one `job` line per key at `n1`, each with `don`.

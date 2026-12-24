@@ -30,7 +30,8 @@ AI làm cả 9 bước. Người chỉ duyệt 5 bước (1, 2, 3, 4, 7): dừng
   | 9 | `converge.md` (bảng: mục spec, chỗ code/test chứng minh, còn thiếu gì) |
 
 - Bộ test khóa lại ở bước 7: test Rust trong `crates/<crate>/tests/` (test tích hợp) và các workflow mẫu trong `examples/`. Sau khi người dùng duyệt, không sửa test để cho code qua. Test sai thì quay lại bước 7 và xin duyệt lại.
-- Bước 8 xanh nghĩa là cả ba lệnh sau đều qua, giống CI:
+- Test tích hợp gộp vào **một chương trình** cho mỗi crate, không để mỗi tệp thành một chương trình riêng. Ở `ahw-core`: thêm tệp `tests/<tên>.rs` rồi khai báo `mod <tên>;` trong `tests/all.rs`; phần dùng chung gọi bằng `use crate::<tên>`. Chạy riêng một tệp: `cargo test -p ahw-core --test all <tên>::`.
+- Bước 8 của tính năng mới xanh nghĩa là cả ba lệnh sau đều qua, giống CI; sửa lỗi hoặc chỉnh giao diện thì theo mục "Chọn test theo phần sửa":
 
   ```powershell
   cargo fmt --all --check
@@ -43,6 +44,22 @@ AI làm cả 9 bước. Người chỉ duyệt 5 bước (1, 2, 3, 4, 7): dừng
 - Tiêu đề và thân PR viết tiếng Việt, kể cả PR do super-board tạo; người duyệt đọc tiếng Việt. Giữ nguyên định dạng của super-board (`<emoji> [type] scope: subject`, các khối `<!-- sb:... -->`, `Closes #N`); tên hàm, đường dẫn, lệnh giữ nguyên. Commit trong nhánh vẫn tiếng Anh.
 - `main` luôn xanh. Không commit thẳng lên `main`; mọi thay đổi đi qua PR.
 - Sơ đồ thư mục: sau khi merge PR làm đổi cấu trúc thư mục, hoặc khi qua một bước hay một giai đoạn, cập nhật `docs/folder-map.json` (mô tả đường dẫn mới, `current_phase`), chạy `node tools/folder-map/build.mjs` trên `main` rồi republish `target/folder-map/index.html` vào artifact có slug ghi trong file đó.
+
+## Chọn test theo phần sửa
+
+Trước khi chạy test, xem phần sửa đụng tới đâu, ghi ra test cần chạy rồi chỉ chạy những test đó. Test không thể bị ảnh hưởng thì bỏ qua.
+
+| Phần sửa | Test cần chạy |
+|---|---|
+| Tài liệu, ghi chú | Không |
+| Màu, chữ, khoảng cách, icon trong `ahw-app` | Test của đúng tệp vừa sửa (`cargo test -p ahw-app <tệp>::`), rồi mở app xem |
+| Logic trong `ahw-app` | `cargo test -p ahw-app` |
+| Một phần của `ahw-core` | Test của phần đó (`cargo test -p ahw-core --lib <phần>::`, `cargo test -p ahw-core --test all <tệp>::`); hàm đó có `ahw-app` gọi thì thêm `cargo test -p ahw-app` |
+| Kiểu dữ liệu hoặc hàm dùng chung nhiều nơi, `Cargo.toml`, nâng thư viện, `tests/support/` | `cargo test --workspace` |
+
+- Không chắc phần sửa ảnh hưởng tới đâu thì chọn dòng rộng hơn.
+- Sửa mã Rust thì luôn chạy `cargo fmt --all --check` và `cargo clippy` cho gói vừa sửa.
+- PR ghi rõ đã chạy test nào và vì sao bỏ phần còn lại. CI trên `main` vẫn chạy đủ `cargo test --workspace`.
 
 ## Chỉnh app theo ngày (PO sửa nhiều, gửi một lần)
 

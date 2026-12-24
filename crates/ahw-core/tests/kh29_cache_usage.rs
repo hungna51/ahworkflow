@@ -1,10 +1,7 @@
 //! KH-29, KH-30, KH-31 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B2; items 25, 26, N1): the
 //! four numbers of every call, and no `ai_cache` where nothing asks for one.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use ahw_core::ai::models::ModelKind;
 use keep_rig::Kr;

@@ -1,10 +1,7 @@
 //! KH-13 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B1; items 13, 56): a changed model or set
 //! of tools starts the next job fresh; nothing else does.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::collections::BTreeMap;
 

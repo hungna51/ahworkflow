@@ -2,10 +2,8 @@
 //! stops it within 2 seconds as `Cancelled`, not as "Lỗi, tạm dừng"; cancelling while a tool
 //! runs leaves no child process.
 
-#[path = "support/ai_rig.rs"]
-mod ai_rig;
-#[path = "support/fake_model.rs"]
-mod fake_model;
+use crate::ai_rig;
+use crate::fake_model;
 
 use std::sync::Arc;
 use std::thread;

@@ -17,9 +17,7 @@ use ahw_core::retention::Remover;
 use ahw_core::secrets::{self, MemStore, SecretStore};
 use serde_json::json;
 
-#[path = "support/plugin_rig.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::plugin_rig as rig;
 
 const KEY: &str = "sk-test-9f8e7d6c5b4a";
 

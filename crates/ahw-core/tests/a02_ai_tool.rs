@@ -3,8 +3,7 @@
 //! the follow-up request. Repeated for `openai`. The `AiToolCall` /
 //! `AiToolResult` / `AiFinal` events come with the agent loop (T10).
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
+use crate::fake_model;
 
 use std::time::Duration;
 

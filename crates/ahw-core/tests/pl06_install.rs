@@ -6,9 +6,7 @@ use ahw_core::context::Context;
 use ahw_core::plugins::{InstallError, PluginManager, Status};
 use ahw_core::registry;
 
-#[path = "support/plugin_rig.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::plugin_rig as rig;
 use rig::{block, make, tool, tree};
 
 #[test]

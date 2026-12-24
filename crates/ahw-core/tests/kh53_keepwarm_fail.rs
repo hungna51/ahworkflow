@@ -1,10 +1,7 @@
 //! KH-53, KH-54, KH-55, KH-63 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B3; items 34, 36, 57,
 //! Analyze 17): a ping that misses, fails, comes too late, or is refused.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::collections::BTreeMap;
 

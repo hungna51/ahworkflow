@@ -3,9 +3,7 @@
 use serde_json::json;
 use std::process::{Command, Stdio};
 
-#[path = "support/plugin_rig.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::plugin_rig as rig;
 use rig::{ListenRig, alive, listen_toml, scripted, wait_until};
 
 fn ahw(rig: &ListenRig, cmd: &str) -> Command {

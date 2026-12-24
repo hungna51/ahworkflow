@@ -1,10 +1,7 @@
 //! KH-59, KH-61 (docs/specs/G12-giu-am-hoi-thoai-ai/tests.md, B3; items 38, 39, N8): what the ping
 //! log holds, how the pings are costed, and that no key or prompt gets into the logs.
 
-#[path = "support/fake_model.rs"]
-mod fake_model;
-#[path = "support/keep_rig.rs"]
-mod keep_rig;
+use crate::keep_rig;
 
 use std::fs;
 use std::path::Path;

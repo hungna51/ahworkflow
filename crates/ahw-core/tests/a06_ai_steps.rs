@@ -2,10 +2,8 @@
 //! `max_steps` with "quá số bước" and goes through the G1 retry (`retry` more attempts, each
 //! from the first message); `max_steps` too small for the work is an error, enough is done.
 
-#[path = "support/ai_rig.rs"]
-mod ai_rig;
-#[path = "support/fake_model.rs"]
-mod fake_model;
+use crate::ai_rig;
+use crate::fake_model;
 
 use ahw_core::events::EventKind;
 use ai_rig::{model, rig};

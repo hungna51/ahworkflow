@@ -4,9 +4,7 @@ use std::fs;
 
 use serde_json::json;
 
-#[path = "support/rw_rig.rs"]
-#[allow(dead_code)]
-mod rig;
+use crate::rw_rig as rig;
 use rig::*;
 
 fn child_depth(r: &Rig, job: &str) -> u64 {
