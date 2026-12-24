@@ -168,7 +168,7 @@ fn g19_212_a_variable_set_once_to_a_path_is_read_as_that_path() {
 #[test]
 fn g19_213_code_that_may_reach_outside_still_asks() {
     let r = Rig::new();
-    let (rw, ro, root) = (&r.rw, &r.ro, &r.root);
+    let (rw, root) = (&r.rw, &r.root);
     let ok = format!(r"{rw}\a.txt");
     // Since the decision of 24/12 (see g19_the_hoi_2.rs) code that only reads or writes a read
     // only folder, or builds a path at run time, is not asked about.

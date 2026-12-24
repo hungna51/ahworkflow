@@ -493,7 +493,9 @@ impl Grants {
         };
         let mut shown = Vec::new();
         for (span, code) in pycode::codes(&text, bash) {
-            match pycode::judge(&code, &reachable) {
+            let locked =
+                |path: &str| self.real_of(path).and_then(|p| self.access(&p)) == Some(false);
+            match pycode::judge(&code, &reachable, &locked) {
                 Verdict::Delete => return Err(Guard::Ask("Lệnh xóa".into())),
                 Verdict::Outside(path) => {
                     return Err(Guard::Ask(format!(
@@ -538,14 +540,22 @@ impl Grants {
         if rest.contains([';', '|', '&', '<', '>', '$', '`', '(', ')', '\n']) || climbs(rest) {
             return false;
         }
-        let paths: Vec<&str> = (rest.split(['"', '\'']))
-            .filter(|p| !p.is_empty() && !p.trim().is_empty())
+        // Between quotes one path; outside them one for each word.
+        let paths: Vec<&str> = (rest.split(['"', '\'']).enumerate())
+            .flat_map(|(i, piece)| match i % 2 {
+                1 => vec![piece.trim()],
+                _ => piece.split_whitespace().collect(),
+            })
+            .filter(|p| !p.is_empty())
             .collect();
+        let reachable = |p: &str| {
+            let p = native(p, bash);
+            self.real_of(&p).and_then(|r| self.access(&r)).is_some()
+        };
         paths.iter().any(|p| p.get(1..2) == Some(":"))
             && paths.iter().all(|p| {
-                let p = p.trim();
-                p.starts_with('{') && !p.contains(['/', '\\', ':'])
-                    || is_absolute(p) && self.real_of(p).and_then(|r| self.access(&r)).is_some()
+                let flag = p.starts_with(['-', '{']) && !p.contains(['/', '\\', ':']);
+                flag || is_absolute(p) && reachable(p)
             })
     }
 

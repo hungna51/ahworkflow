@@ -356,7 +356,9 @@ pub(super) fn plain_powershell(command: &str) -> String {
             break;
         };
         let ends = (text[end..].chars().next()).is_none_or(|c| matches!(c, '\n' | ';'));
-        if writes && ends && !line.contains('|') {
+        // The file it writes is named in quotes before it, so the text is what is written.
+        let target = line.contains('"') && !line.trim_end().to_lowercase().ends_with("path");
+        if writes && target && ends && !line.contains('|') {
             text.replace_range(open..end, "x");
             from = open + 1;
         } else {

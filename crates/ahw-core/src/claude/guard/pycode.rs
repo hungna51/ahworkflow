@@ -179,7 +179,19 @@ fn deletes(bare: &str) -> bool {
     }
     // The names `os` goes by, and what is taken out of it.
     let mut modules = vec!["os".to_owned(), "nt".to_owned()];
-    for line in tight.split(['\n', ';']) {
+    let mut depth = 0i32;
+    let lines: String = (tight.chars())
+        .map(|c| {
+            depth += i32::from(c == '(') - i32::from(c == ')');
+            if c == '\n' && depth > 0 { ' ' } else { c }
+        })
+        .collect();
+    for line in lines.split(['\n', ';']) {
+        if let Some((name, value)) = line.split_once('=')
+            && matches!(value.trim(), "os" | "nt")
+        {
+            modules.push(name.trim().to_owned());
+        }
         let words: Vec<&str> = names(line).collect();
         if words.first() == Some(&"from")
             && matches!(words.get(1), Some(&"os" | &"nt"))
@@ -234,7 +246,9 @@ fn paths(value: &str) -> Vec<&str> {
             '*', '?', '<', '>', '|', '(', ')', '[', ']', '{', '}', '^', '$', '+',
         ]);
     let home = value == "~" || value.starts_with("~/") || value.starts_with("~\\");
-    if rooted || home || climbs(value) {
+    // `/Windows` is a folder here; `/Type` of a PDF is not.
+    let there = value.starts_with(['/', '\\']) && parts > 0 && std::path::Path::new(value).exists();
+    if rooted || home || there || climbs(value) {
         found.push(value);
     }
     found
@@ -291,12 +305,23 @@ fn keys(strings: &[String]) -> Option<&String> {
 /// Whether the code can run nothing but itself.
 pub(super) fn stays_in_python(code: &str) -> bool {
     lex(code).is_ok_and(|lexed| {
-        !names(&lexed.bare).any(|w| RUNS.contains(&w)) && !lexed.bare.contains("import *")
+        let by_text = names(&lexed.bare).any(|w| w == "getattr")
+            && lexed.strings.iter().any(|s| RUNS.contains(&s.as_str()));
+        let order = (lexed.strings.iter())
+            .any(|s| s.starts_with("--gui-chuoi") || s.starts_with("--nhan-don"));
+        !names(&lexed.bare).any(|w| RUNS.contains(&w))
+            && !lexed.bare.contains("import *")
+            && !by_text
+            && !order
     })
 }
 
 /// `reachable` says whether some folder of the session holds a path.
-pub(super) fn judge(code: &str, reachable: &dyn Fn(&str) -> bool) -> Verdict {
+pub(super) fn judge(
+    code: &str,
+    reachable: &dyn Fn(&str) -> bool,
+    read_only: &dyn Fn(&str) -> bool,
+) -> Verdict {
     // A path alone is not Python: the word may be a script or something else.
     if is_absolute(code.trim_start()) || !code.contains(['(', '=']) && !code.contains("import") {
         return Verdict::AsBefore;
@@ -312,7 +337,7 @@ pub(super) fn judge(code: &str, reachable: &dyn Fn(&str) -> bool) -> Verdict {
     // Text that is run as code is read as code.
     let inner = names(&lexed.bare).any(|w| matches!(w, "exec" | "eval"))
         && (lexed.strings.iter()).any(|s| lex(s).is_ok_and(|l| deletes(&l.bare)));
-    if deletes(&lexed.bare) || by_name || inner {
+    if deletes(&lexed.bare) || by_name || inner || moves(&lexed.bare, &lexed.strings, read_only) {
         return Verdict::Delete;
     }
     // A command for another program is read word by word, not as a path.
@@ -334,6 +359,18 @@ pub(super) fn judge(code: &str, reachable: &dyn Fn(&str) -> bool) -> Verdict {
         None if runs => Verdict::AsBefore,
         None => Verdict::Pass,
     }
+}
+
+/// Whether the code moves a file: what leaves a read only folder is gone from it.
+fn moves(bare: &str, strings: &[String], read_only: &dyn Fn(&str) -> bool) -> bool {
+    let tight = bare.replace(" .", ".").replace(". ", ".");
+    let moving = ["shutil.move", "os.rename", "os.replace", ".rename("]
+        .iter()
+        .any(|m| tight.contains(m))
+        || names(&tight).any(|w| w == "renames")
+        // `Path.replace` takes a path; the text method takes two texts.
+        || tight.contains("Path") && tight.contains(".replace(");
+    moving && strings.iter().flat_map(|s| paths(s)).any(read_only)
 }
 
 /// Code whose literals cannot be told apart: asked about only when its text shows a delete or

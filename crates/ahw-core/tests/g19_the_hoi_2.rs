@@ -307,3 +307,51 @@ fn g19_226_a_here_string_written_to_a_writable_file_does_not_ask() {
     r.asks("PowerShell", &format!("Add-Content \"{ro}\\a.md\" {body}"));
     r.asks("Bash", "cat > /tmp/x.py <<'E'\nprint(1)\nE");
 }
+
+#[test]
+fn g19_227_the_gaps_the_review_found_stay_closed() {
+    let r = Rig::new();
+    let (ro, rw, root) = (&r.ro, &r.rw, &r.root);
+    let outside = root.replace('\\', "/");
+    // `ls` judges each path it is given.
+    for command in [
+        format!("ls {rw}/1 C:/Windows/System32"),
+        format!("ls \"{ro}\\thu_vien\" {outside}/other"),
+        format!("ls {rw}/1 /c/Windows"),
+        format!("ls {rw}/1 {outside}/data/assistant"),
+    ] {
+        r.asks("Bash", &command);
+    }
+    let file = format!(r"r'{ro}\kiem.py'");
+    let to = format!(r"r'{rw}\kiem.py'");
+    for code in [
+        // Moving a file out of a read only folder removes it there.
+        format!("import shutil; shutil.move({file}, {to})"),
+        format!("import os; os.replace({file}, {to})"),
+        format!("import os; os.rename({file}, {to})"),
+        format!("from pathlib import Path; Path({file}).rename({to})"),
+        format!("from pathlib import Path; Path({file}).replace({to})"),
+        format!("from os import (\n    remove,\n)\nremove({file})"),
+        format!("import os; o = os; o.remove({file})"),
+        "open('/Windows','w')".to_owned(),
+    ] {
+        r.asks("Bash", &r.code(&code));
+    }
+    // Inside the folders to write, moving stays free, and a name of a PDF is no path.
+    r.passes(
+        "Bash",
+        &r.code(&format!(
+            "import os; os.replace({to}, r'{rw}\\b'); k='/Type'"
+        )),
+    );
+    for code in [
+        "import os; getattr(os,'system')('ahw run x')",
+        "import sys; sys.argv=['lamdon.py','--gui-chuoi-don','7']; import lamdon; lamdon.main()",
+    ] {
+        r.denied("Bash", &r.code(code));
+    }
+    r.asks(
+        "PowerShell",
+        &format!("Set-Content -Value x -Path @'\n{root}\\other\\a\n'@"),
+    );
+}
