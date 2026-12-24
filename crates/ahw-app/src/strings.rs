@@ -1013,12 +1013,12 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("kho.had_errors", "Từng lỗi"),
     ("kho.cut_only", "Chỉ cắt"),
     ("kho.open_drawing", "Mở file"),
-    ("kho.words", "Từ lạ"),
+    ("kho.words", "Chờ xác nhận"),
     (
         "kho.words_about",
         "Cách viết vật liệu mà kho chưa hiểu. Mỗi dòng cần một người quyết một lần.",
     ),
-    ("kho.words_none", "Không còn từ lạ"),
+    ("kho.words_none", "Không còn từ chờ xác nhận"),
     (
         "kho.words_none_why",
         "Mọi vật liệu trong các đơn đã nạp đều khớp với danh sách.",

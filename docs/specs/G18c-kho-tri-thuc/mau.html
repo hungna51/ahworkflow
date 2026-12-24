@@ -219,9 +219,9 @@ const timKh = id => S.kh.find(k => kid(k) === id);
 const conCua = k => S.kh.filter(c => c.cha && c.cha === k.ten);
 const qid = q => q.don + '>' + q.goc;
 const TAB = {
-  la: { ten: 'Từ lạ', dem: () => S.la.length, tim: 'Tìm cách viết', cot: ['Cách viết trong CSV', '#Số tấm', '-Đơn ví dụ', ''],
+  la: { ten: 'Chờ xác nhận', dem: () => S.la.length, tim: 'Tìm cách viết', cot: ['Cách viết trong CSV', '#Số tấm', '-Đơn ví dụ', ''],
     y: 'Cách viết vật liệu mà kho chưa hiểu. Mỗi dòng cần một người quyết một lần.',
-    trong: ['Không còn từ lạ', 'Mọi vật liệu trong các đơn đã nạp đều khớp với danh sách.'],
+    trong: ['Không còn từ chờ xác nhận', 'Mọi vật liệu trong các đơn đã nạp đều khớp với danh sách.'],
     ds: () => S.la.filter(x => co(x.viet)).map(x => [x.viet, nutTen(x.viet, x.viet), x.tam, nhan(x.don), `<button class="nut nho" data-mo="${h(x.viet)}">Xử lý</button>`]) },
   vl: { ten: 'Vật liệu', dem: () => S.vl.length, tim: 'Tìm tên, mác, cách viết khác', them: 'Thêm vật liệu', cot: ['Tên chuẩn', '-Mác', '-Loại', 'Độ dày (mm)', 'Cách viết khác', '#Số tấm'],
     y: 'Danh sách vật liệu chuẩn. Bấm một dòng để sửa.',
