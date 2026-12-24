@@ -202,6 +202,7 @@ mod pl28_replace;
 mod pl29_replace_cli;
 mod pl29_script_arg;
 mod qa212_openai_edges;
+mod quy_trinh;
 mod registry_qa;
 mod registry_test_plugin;
 mod rw_calling;
