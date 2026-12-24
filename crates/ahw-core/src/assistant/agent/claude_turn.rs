@@ -690,8 +690,8 @@ impl Agent {
         format!(
             "Không ai trả lời thẻ xin phép kịp hạn nên app đã tự từ chối: {why}. Hãy tìm cách \
              khác: chỉ dùng thư mục đang làm và các thư mục được dùng,{python} đọc và ghi tệp \
-             bằng công cụ Read và Write; viết đường dẫn thẳng trong lệnh, không dùng biến; không \
-             gọi lại đúng lệnh này."
+             bằng công cụ Read và Write; viết đường dẫn thẳng trong lệnh, không dùng biến; đừng xóa \
+             tệp tạm; không gọi lại đúng lệnh này."
         )
     }
 

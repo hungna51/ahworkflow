@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::words::{self, Word};
-use super::{Guard, check, climbs, is_absolute, parts, protected, shell, text_rules};
+use super::{Guard, check, climbs, code, is_absolute, parts, protected, shell, text_rules};
 
 /// One entry of the list in Settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -242,6 +242,16 @@ impl Grants {
             })
     }
 
+    /// [`code::hide_code`] with the paths this session may write. Python opens neither a
+    /// wildcard nor the `/c/…` of Git Bash, so a path of the code is judged as written.
+    fn hide_code(&self, command: &str, bash: bool) -> String {
+        code::hide_code(command, bash, &|path| {
+            !path.contains(['*', '?', '$', '%'])
+                && !self.names_read_only(path)
+                && (self.real_of(path)).is_some_and(|p| self.access(&p) == Some(true))
+        })
+    }
+
     /// The real path of `path`, seen from the folder of the session.
     pub(super) fn real_of(&self, path: &str) -> Option<Vec<String>> {
         real(path, &self.cwd)
@@ -363,6 +373,30 @@ impl Grants {
     fn shell(&self, command: &str, bash: bool) -> Guard {
         // The profile folder is written out, so that it is judged like any other path.
         let command = &words::expand(command, bash, words::home().as_deref());
+        // The rules on the text also read what the variables are about to hide.
+        if let Some(other) = text_rules(command) {
+            return other;
+        }
+        let command = &code::filled(command, bash);
+        // A command that does more than read: each statement by its own rules. A read of a
+        // read only folder is excused only when the rest reads too or is Python code whose
+        // every path is known: any other program could be given what was read.
+        if read_only(command, bash).is_none()
+            && let Some(statements) = code::statements(command, bash)
+            && (!statements.iter().any(|s| self.names_read_only(s))
+                || statements
+                    .iter()
+                    .all(|s| read_only(s, bash).is_some() || self.hide_code(s, bash) != *s))
+        {
+            return (statements.iter())
+                .map(|s| self.statement(s, bash))
+                .find(|answer| *answer != Guard::Pass)
+                .unwrap_or(Guard::Pass);
+        }
+        self.statement(command, bash)
+    }
+
+    fn statement(&self, command: &str, bash: bool) -> Guard {
         // Git Bash writes `C:\x` as `/c/x`.
         let native = |word: &str| {
             let b = word.as_bytes();
@@ -414,6 +448,12 @@ impl Grants {
         if let Some(other) = text_rules(command) {
             return other;
         }
+        // Code that names a read only folder is never hidden.
+        let shown = self.hide_code(command, bash);
+        if self.names_read_only(command) && !self.names_read_only(&shown) {
+            return Guard::Ask("Lệnh đụng tới thư mục chỉ đọc".into());
+        }
+        let command = &shown;
         let masked = self.mask(command, bash, &native, &inside);
         if self.names_read_only(&masked) {
             return match shell(&masked, &|_| true) {
@@ -586,6 +626,13 @@ fn printed_lines(args: &[(String, bool)]) -> Option<&[(String, bool)]> {
     (flag == "-n" && numbered && files.iter().all(|(a, _)| plain(a))).then_some(files)
 }
 
+/// A flag of `sort` that only says how to order.
+fn sorting(flag: &str) -> bool {
+    let short = flag.strip_prefix('-').unwrap_or_default();
+    let key = |k: &str| k.chars().all(|c| c.is_ascii_digit() || ",.nr".contains(c));
+    short.strip_prefix('k').is_some_and(key) || short.chars().all(|c| "bdfghiMnRrsuVz".contains(c))
+}
+
 /// The commands that are read only in some forms alone: what is left of their arguments to be
 /// judged as paths that are read.
 fn looks_up<'a>(
@@ -601,6 +648,11 @@ fn looks_up<'a>(
     let only = |flag: &str| matches!(args, [(a, _)] if a == flag);
     match program.as_str() {
         "which" => Some(args),
+        // A second file of `uniq` is written, and so is what `sort -o` names.
+        "uniq" if bash => args.iter().all(|(a, _)| a.starts_with('-')).then_some(&[]),
+        "sort" if bash => (args.iter())
+            .all(|(a, _)| !a.starts_with('-') || sorting(a))
+            .then_some(args),
         "sed" if bash => printed_lines(args),
         // Without `-v` it runs the program.
         "command" => match args {

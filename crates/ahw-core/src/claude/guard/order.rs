@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::folders::{Grants, books};
-use super::words;
 use super::{
     Folder, Guard, SEND_TOOLS, WRITERS, check, flags, is_runner, is_script, is_teams, name_of,
     only_help, parts, script_run, tries,
 };
+use super::{code, words};
 
 /// Text that never belongs in a command, path or address of an order session.
 const BANNED: &[(&str, &str)] = &[
@@ -221,8 +221,13 @@ pub fn check_order_python(
         let written = grants
             .as_ref()
             .map(|_| words::expand(command, tool != "PowerShell", words::home().as_deref()));
-        let reason =
-            command_reason(command).or_else(|| written.as_deref().and_then(command_reason));
+        // And with its own variables written out, which may spell what is refused.
+        let filled = written
+            .as_deref()
+            .map(|c| code::filled(c, tool != "PowerShell"));
+        let reason = command_reason(command)
+            .or_else(|| written.as_deref().and_then(command_reason))
+            .or_else(|| filled.as_deref().and_then(command_reason));
         if let Some(why) = reason {
             return deny(why);
         }
