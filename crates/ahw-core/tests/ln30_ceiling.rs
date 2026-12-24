@@ -5,7 +5,7 @@ use ahw_core::plugin_settings::{ceiling, set_ceiling};
 use serde_json::{Value, json};
 
 use crate::plugin_rig as rig;
-use rig::{ListenRig, files_in, wait_until};
+use rig::{ListenRig, wait_until};
 
 /// A script that sends one `job` line per key at `n1`, each with `don`.
 fn jobs(keys: &[&str], don: Value) -> Vec<Value> {
@@ -15,6 +15,22 @@ fn jobs(keys: &[&str], don: Value) -> Vec<Value> {
         script.push(json!({ "send": { "job": job } }));
     }
     script
+}
+
+/// When each job of the workflow in `wf` came to `block` and when it was done there, in ms.
+fn spans(wf: &std::path::Path, block: &str) -> Vec<(u64, u64)> {
+    use ahw_core::events::{EventKind, read};
+    let jobs = std::fs::read_dir(wf.join("workspaces").join(block)).unwrap();
+    jobs.map(|j| {
+        let job = j.unwrap().file_name().into_string().unwrap();
+        let events = read(wf, &job).unwrap();
+        let at = |kind: EventKind| {
+            let hit = events.iter().find(|e| e.block == block && e.kind == kind);
+            hit.unwrap_or_else(|| panic!("{job}: no {kind:?}")).time_ms
+        };
+        (at(EventKind::Queued), at(EventKind::Finished))
+    })
+    .collect()
 }
 
 #[test]
@@ -38,9 +54,6 @@ fn ln_30_two_workflows_share_the_ceiling_of_the_plugin() {
     rig.host.start().unwrap();
     other.start().unwrap();
 
-    let at_x = |wf: &std::path::Path| {
-        files_in(&wf.join("state/queues/x")) + files_in(&wf.join("state/inflight/x"))
-    };
     let finished = |wf: &std::path::Path| {
         let jobs = std::fs::read_dir(wf.join("workspaces/x"))
             .into_iter()
@@ -48,13 +61,21 @@ fn ln_30_two_workflows_share_the_ceiling_of_the_plugin() {
             .flatten();
         jobs.filter(|j| j.path().join("done.json").exists()).count()
     };
-    let mut most = 0;
     wait_until("the four jobs to finish", || {
-        most = most.max(at_x(&rig.wf()) + at_x(&second));
         finished(&rig.wf()) + finished(&second) == 4
     });
     other.stop().unwrap();
-    assert!(most <= 2, "{most} jobs ran at once under a ceiling of 2");
+    // From the times the engine wrote: counting files folder by folder while jobs move sees one
+    // that just ended next to the one let in for it.
+    let ran: Vec<(u64, u64)> = [rig.wf(), second]
+        .iter()
+        .flat_map(|wf| spans(wf, "x"))
+        .collect();
+    assert_eq!(ran.len(), 4, "{ran:?}");
+    let most = (ran.iter())
+        .map(|a| ran.iter().filter(|b| b.0 <= a.0 && a.0 < b.1).count())
+        .max();
+    assert_eq!(most, Some(2), "jobs at once under a ceiling of 2: {ran:?}");
 
     let start = rig.starts().remove(0);
     let names: Vec<&String> = start["settings"].as_object().unwrap().keys().collect();
