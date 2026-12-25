@@ -2,7 +2,7 @@
 
 ## 1. Cách làm
 
-- Công cụ mới nằm ở `crates/ahw-core/src/assistant/app/`, mỗi nhóm một tệp: `diagrams.rs`, `processes.rs`, `undo.rs` (đợt 1), `orders.rs` (đợt 2), `settings.rs`, `screens.rs` (đợt 3). Mỗi tệp tự khai tên, mô tả, đối số của công cụ (`rows()`). `Tools::with_app(AppEnv)` gắn nhóm này; không gắn thì `Tools` như cũ, nên phiên đơn, Điều phối và test cũ không đổi.
+- Công cụ mới nằm ở `crates/ahw-core/src/assistant/app/`, mỗi nhóm một tệp: `diagrams.rs`, `processes.rs`, `undo.rs` (đợt 1), `orders.rs`, `views.rs` (đợt 2), `config.rs`, `shell.rs`, `viec.rs` (đợt 3). Mỗi tệp tự khai tên, mô tả, đối số của công cụ (`rows()`). `Tools::with_app(AppEnv)` gắn nhóm này; không gắn thì `Tools` như cũ, nên phiên đơn, Điều phối và test cũ không đổi.
 - Mức quyền tính theo đối số của từng lần gọi (`Tools::level(name, args)` đã nhận đối số). Mức người dùng đặt trong Cài đặt đổi được mức thường, không nới được mức Hỏi trước.
 - Việc chỉ giao diện làm được (mở trang, xuất PNG, mở phiên) đi qua `Host::ui(UiAsk)`. App nhận ở luồng giao diện, trả lời qua một kênh riêng. Hết 20 giây không trả lời thì báo lỗi.
 - `UiAsk::Editing(item)` hỏi người dùng có đang sửa dở mục đó không. `UiAsk::Changed(item)` báo màn hình đọc lại.
@@ -23,14 +23,21 @@
 | 1 | `process_rules` | Hoàn tác được; Hỏi khi đụng tới điều kiện đang tự mở hoặc bật tự mở |
 | 1 | `process_remove`, `process_run`, `skill_create`, `skill_edit`, `skill_restore` | Hỏi |
 | 1 | `undo_change` | Hoàn tác được |
-| 2 | `orders_view`, `order_open`, `order_file_open` | Đọc |
-| 2 | `order_edit`, `order_file_delete`, `order_chat`, `order_send` | Hỏi |
-| 2 | `order_views`, `order_tags`, `order_colors` | Theo thao tác |
+| 2 | `orders_table`, `order_get`, `order_open`, `order_file_open` | Đọc |
+| 2 | `order_edit`, `order_file_delete`, `order_message`, `order_react`, `order_send` | Hỏi |
+| 2 | `order_views` (gồm màu theo điều kiện), `order_tags` | Theo thao tác |
 | 2 | `auto_rules` | Theo thao tác |
 | 2 | `order_ai` | Theo thao tác |
-| 3 | `open_page`, `settings_get`, `settings_set`, `model_save`, `model_remove`, `model_test`, `plugin_settings`, `files_dock`, `bell`, `app_update`, `chats` | Theo thao tác |
+| 3 | `open_page`, `settings_get`, `settings_set`, `model_save`, `model_remove`, `model_test`, `files_dock`, `bell`, `app_update`, `chats` | Theo thao tác |
 
-Tên và số công cụ của đợt 2, 3 chốt lại khi làm đợt đó.
+Cài đặt của plugin đi qua `settings_get`, `settings_set` với tên `plugin/<id>/<mục>`; ô bí mật đi qua `set_key`.
+
+Công cụ có `op`: thao tác lạ hoặc thiếu thì tính là Hỏi. Sau khi người dùng đồng ý, thẻ được dựng lại một lần nữa; dữ liệu đã đổi so với thẻ thì không làm.
+
+Khoảng hở đã biết:
+
+- `order_send` chạy đúng mục ở menu bảng Tệp. Plugin Teams hiện trả lời mục đó bằng câu nhắc xác nhận ở tab Đơn, nên bước gửi cuối vẫn do người dùng bấm ở tab Đơn.
+- Luật Auto được đọc rồi mới ghi. Người dùng bật luật đúng vào khoảng rất ngắn giữa hai bước thì lần sửa đó không có thẻ hỏi.
 
 ## 3. Checklist soát spec
 
