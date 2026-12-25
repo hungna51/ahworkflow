@@ -90,7 +90,7 @@ pub fn use_answers(asked: Asked, show: Shows, shell: super::cua_so::Shell) {
                     UiAsk::Editing(Item::Models) => Ok(json!(*models.peek())),
                     // Settings would close, and what is typed there with it.
                     ask if *models.peek() && leaves_settings(&ask) => {
-                        Err(t("assistant.ui_editing").into())
+                        Err(t("assistant.models_editing").into())
                     }
                     UiAsk::Png(svg) => mo_ta::png(&svg).await.map(|b| json!(b)),
                     UiAsk::Table(stdin) => {

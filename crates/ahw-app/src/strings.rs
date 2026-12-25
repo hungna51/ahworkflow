@@ -153,6 +153,10 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
         "Không có trang này. Các trang đang có: {pages}",
     ),
     (
+        "assistant.models_editing",
+        "Người dùng đang sửa dở ở trang Model và API nên không chuyển trang.",
+    ),
+    (
         "assistant.no_update",
         "Chưa thấy bản mới. Gọi `check` rồi xem `status` trước.",
     ),
