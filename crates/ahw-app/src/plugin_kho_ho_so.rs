@@ -343,6 +343,12 @@ pub(crate) fn Records(
                 } else if empty {
                     p { class: "px-2 py-10 text-center text-[var(--text-muted)]", "data-role": "kho-trong",
                         {t(if !find.read().is_empty() { "kho.list_no_match" } else if sec == Sec::Waiting { "kho.words_done" } else { "kho.list_none" })}
+                        // The two lists that orders and people fill say how.
+                        match sec {
+                            Sec::Materials if find.read().is_empty() => rsx! { br {} {t("kho.materials_none_why")} },
+                            Sec::Firms if find.read().is_empty() => rsx! { br {} {t("kho.companies_none_why")} },
+                            _ => rsx! {},
+                        }
                     }
                 }
                 for i in all {

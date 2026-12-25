@@ -3937,7 +3937,7 @@ mod tests {
         );
         assert!(!h.contains("<table"), "{h}");
         let h = whole(Some(Kho::default()), None);
-        assert!(h.contains(t("kho.words_none_why")), "{h}");
+        assert!(h.contains(t("kho.materials_none_why")), "{h}");
         for tab in TABS {
             assert!(h.contains(tab.title()), "{h}");
         }
