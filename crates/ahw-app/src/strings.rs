@@ -1357,6 +1357,14 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ),
     ("kho.in_order_words", "từ dùng khi nói về đơn, tấm và tệp."),
     ("kho.out_order_words", "đơn thật (mục Đơn hoàn thành)."),
+    (
+        "kho.in_price_kinds",
+        "tên các khoản và yếu tố dùng để tính giá.",
+    ),
+    (
+        "kho.out_price_kinds",
+        "số tiền và hệ số (các bảng giá bên dưới).",
+    ),
     ("kho.find_in", "Tìm trong"),
     ("kho.as_table", "Xem dạng bảng"),
     ("kho.as_records", "Xem dạng hồ sơ"),
@@ -1420,6 +1428,17 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
         "kho.prices_about",
         "Giá vật liệu, hệ số và giá theo công ty.",
     ),
+    ("kho.not_counted", "Không dùng để tính"),
+    ("kho.price_none", "Để trống"),
+    ("kho.price_kinds", "Phân loại giá"),
+    ("kho.c_price_branch", "Nhánh"),
+    ("kho.c_unit", "Đơn vị"),
+    ("kho.source_unknown", "Chưa rõ nguồn"),
+    (
+        "kho.seen_about",
+        "Chỉ xem, không sửa ở bảng này. Bấm một dòng rồi «Mở hồ sơ» để tới nơi sửa.",
+    ),
+    ("kho.open_record", "Mở hồ sơ"),
     ("kho.not_read", "CAD và web tính tiền chưa đọc từ đây."),
     (
         "kho.orders_about",

@@ -18,6 +18,7 @@ use crate::plugin_kho::{
 };
 use crate::plugin_kho_bc::{AskBox, Desk, ProofBox, trace, use_ask, use_proof};
 use crate::plugin_kho_cap::IdButton;
+use crate::plugin_kho_gia::{cell, not_counted};
 use crate::plugin_kho_luoi::{BendGrid, Kinds, kinds};
 use crate::plugin_kho_muc::{Facts, whole_table};
 use crate::plugin_tab::{Run, Target};
@@ -249,6 +250,8 @@ pub enum Group {
     Sizes,
     /// Relations, kinds, properties and rules: the store checks them, here they are only shown.
     Defs,
+    /// What the store reads from the finished orders.
+    Seen,
 }
 
 impl Group {
@@ -260,6 +263,7 @@ impl Group {
             Group::Surfaces,
             Group::Sizes,
             Group::Defs,
+            Group::Seen,
         ];
         (all.into_iter().find(|g| g.holds(table))).unwrap_or(Group::Work)
     }
@@ -273,6 +277,7 @@ impl Group {
             Group::Surfaces => table.muc == "vat_lieu" && table.ten == "be_mat",
             Group::Sizes => table.muc == "vat_lieu" && table.ten == "kho_vat_lieu",
             Group::Defs => table.muc == "dinh_nghia",
+            Group::Seen => table.read_only(),
         }
     }
 
@@ -285,7 +290,12 @@ impl Group {
             Group::Surfaces => "kho.surfaces_about",
             Group::Sizes => "kho.sizes_about",
             Group::Defs => "kho.defs_about",
+            Group::Seen => "kho.seen_about",
         })
+    }
+
+    fn read_only(self) -> bool {
+        matches!(self, Group::Defs | Group::Seen)
     }
 
     /// Prices and bend numbers are not read by CAD or the web yet.
@@ -310,9 +320,11 @@ pub(crate) enum Side {
     Die(String),
 }
 
-/// The id of a row as the list marks it.
+/// The id of a row as the list marks it; the views have only IDs.
 pub(crate) fn key_of(row: &Row) -> String {
-    row.get("id").map(text).unwrap_or_default()
+    (row.get("id").or(row.get("ma_id")))
+        .map(text)
+        .unwrap_or_default()
 }
 
 /// Why a row waits for a person.
@@ -352,6 +364,8 @@ pub fn KhoData(
     #[props(default)]
     row: Option<String>,
     on_made: Option<Callback<()>>,
+    /// Opens the record a row of a view belongs to, by the ID of the row.
+    on_record: Option<Callback<String>>,
     /// Its heading.
     children: Element,
 ) -> Element {
@@ -490,7 +504,7 @@ pub fn KhoData(
     rsx! {
         section { class: "flex min-w-0 flex-1 flex-col gap-2.5", role: "tabpanel", "data-role": "kho-du-lieu",
             {children}
-            if one.is_none() || group == Group::Defs {
+            if one.is_none() || group.read_only() {
                 p { class: NOTE, {group.about()} }
             }
             if group == Group::Prices || (one.is_none() && group.not_read_yet()) {
@@ -550,8 +564,10 @@ pub fn KhoData(
                             as_grid.set(!as_grid());
                         }, {t(if as_grid() { "kho.as_table" } else { "kho.as_grid" })} }
                     }
-                    button { class: if one.as_deref() == Some(GRID) { BTN.to_owned() } else { format!("{BTN} [@container(min-width:860px)]:ml-auto") }, r#type: "button", onclick: move |_| show.call(Side::Log(None)), {t("kho.table_history")} }
-                    if group != Group::Defs {
+                    if group != Group::Seen {
+                        button { class: if one.as_deref() == Some(GRID) { BTN.to_owned() } else { format!("{BTN} [@container(min-width:860px)]:ml-auto") }, r#type: "button", onclick: move |_| show.call(Side::Log(None)), {t("kho.table_history")} }
+                    }
+                    if !group.read_only() {
                         button { class: MAIN, r#type: "button", "data-role": "kho-them", onclick: move |_| show.call(Side::Row(None)), {t("kho.row_add")} }
                     }
                 }
@@ -577,10 +593,15 @@ pub fn KhoData(
                     }
                 } else if let (Some(b), Some(r)) = (now.clone(), rows.clone()) {
                     if r.dong.is_empty() {
-                        Note { words: t(if filtered { "kho.rows_no_match" } else if from() > 0 { "kho.page_gone" } else { "kho.rows_none" }) }
+                        Note { words: if filtered || from() > 0 || r.chua_co.is_empty() {
+                            t(if filtered { "kho.rows_no_match" } else if from() > 0 { "kho.page_gone" } else if group == Group::Seen { "kho.list_none" } else { "kho.rows_none" }).to_owned()
+                        } else {
+                            r.chua_co.clone()
+                        } }
                     } else {
                         DataTable {
-                            columns: b.cot.clone(),
+                            columns: b.wide(),
+                            table: b.ten.clone(),
                             rows: r.dong,
                             picked: match &*open.read() { Some(Side::Row(Some(row))) => Some(key_of(row)), _ => None },
                             on_open: move |row| show.call(Side::Row(Some(row))),
@@ -597,6 +618,9 @@ pub fn KhoData(
             if as_grid() {
                 p { class: format!("shrink-0 {NOTE}"), {t("kho.grid_note")} }
             }
+            if let Some(words) = now.as_ref().and_then(not_counted) {
+                p { class: format!("shrink-0 {NOTE}"), {words} }
+            }
             if let Some(r) = &rows {
                 Pager { from: from(), shown: r.dong.len(), total: r.tong, turn: move |to| from.set(to) }
             }
@@ -606,15 +630,24 @@ pub fn KhoData(
         }
         if let (Some(b), Some(what)) = (now.clone(), open()) {
             match what {
-                Side::Row(Some(row)) if group == Group::Defs => rsx! {
+                Side::Row(Some(row)) if group.read_only() => rsx! {
                     Panel {
                         title: row_title(&b, &row),
                         refused: (talk.refused)(),
                         close,
-                        foot: rsx! { button { class: BTN, r#type: "button", onclick: {
-                            let id = row.get("id").cloned();
-                            move |_| show.call(Side::Log(id.clone()))
-                        }, {t("kho.history")} } },
+                        foot: rsx! {
+                            if let (Group::Seen, Some(f)) = (group, on_record) {
+                                button { class: BTN, r#type: "button", "data-role": "kho-mo-ho-so", onclick: {
+                                    let ma = row.get("ma_id").map(text).unwrap_or_default();
+                                    move |_| f.call(ma.clone())
+                                }, {t("kho.open_record")} }
+                            } else if group == Group::Defs {
+                                button { class: BTN, r#type: "button", onclick: {
+                                    let id = row.get("id").cloned();
+                                    move |_| show.call(Side::Log(id.clone()))
+                                }, {t("kho.history")} }
+                            }
+                        },
                         IdButton { ma: row.get("ma_id").map(text).unwrap_or_default() }
                         {facts_of(columns_of(&b, &row))}
                     }
@@ -669,6 +702,9 @@ pub fn KhoData(
 #[component]
 fn DataTable(
     columns: Vec<Column>,
+    /// The table they are of, for what an empty cell means there.
+    #[props(default)]
+    table: String,
     rows: Vec<Row>,
     picked: Option<String>,
     on_open: EventHandler<Row>,
@@ -715,7 +751,7 @@ fn DataTable(
                                         span { class: "ml-2 inline-block whitespace-nowrap rounded-md border border-[var(--warn)] px-2 text-xs text-[var(--warn)]", title: waiting_why(&row), {t("kho.need_check")} }
                                     }
                                 } else {
-                                    {row.get(&c.ten).map(text).unwrap_or_default()}
+                                    {cell(&table, &c.ten, &row)}
                                 }
                             }
                         }
@@ -838,8 +874,7 @@ pub(crate) fn RowPanel(
                 return;
             }
             let list = differences(&table.cot, &old, &after);
-            let mut args =
-                json!({ "hanh_dong": "sua", "bang": table.ten, "id": id, "dong": after });
+            let mut args = table.change(&id, &old, after);
             if !proof.put(&mut args) {
                 return;
             }
@@ -880,6 +915,9 @@ pub(crate) fn RowPanel(
     let related = (table.ten == "cong_doan" && !bare)
         .then(|| old.get("ten").map(text).unwrap_or_default())
         .filter(|s| !s.is_empty());
+    let first_aside = (table.cot.iter())
+        .find(|c| !table.is_counted(&c.ten))
+        .map(|c| c.ten.clone());
     let title = if new {
         t("kho.row_add").to_owned()
     } else {
@@ -919,7 +957,10 @@ pub(crate) fn RowPanel(
             if let Some(name) = related {
                 button { class: format!("self-start {BTN}"), r#type: "button", "data-role": "kho-lien-quan", onclick: move |_| show.call(Side::Related(name.clone())), {t("kho.related")} }
             }
-            for (c, value) in table.cot.iter().zip(boxes.clone()) {
+            for (c, value) in table.cot.iter().zip(boxes.clone()).filter(|c| table.is_counted(&c.0.ten)).chain(table.cot.iter().zip(boxes.clone()).filter(|c| !table.is_counted(&c.0.ten))) {
+                if first_aside.as_ref() == Some(&c.ten) {
+                    h3 { key: "{c.ten}-", class: LABEL, {t("kho.not_counted")} }
+                }
                 if c.kieu == "co" {
                     Choice {
                         key: "{c.ten}",

@@ -2,7 +2,9 @@
 //! the buttons that lead there from every table and every row and back again.
 
 use ahw_core::plugin_kho::{Kho, Relation};
-use ahw_core::plugin_kho_du::{DATA, ORDERS, Orders, Row, Rows, answer, query, text};
+use ahw_core::plugin_kho_du::{
+    DATA, ORDERS, Orders, PLATE_PRICES, Row, Rows, Table, answer, query, text,
+};
 use ahw_core::plugin_kho_kiem::laws_query;
 use ahw_core::plugin_kho_mt::{ARROWS, Arrows, End};
 use dioxus::prelude::*;
@@ -82,7 +84,9 @@ pub(crate) fn LevelButton(table: String, level: u8) -> Element {
 
 /// What a person calls a table of the store.
 pub(crate) fn table_name(table: &str, facts: &Facts) -> String {
-    if let Some(b) = facts.table(table) {
+    // The lists that are only seen keep the names below, which say what they are of.
+    let seen = |b: &&Table| b.read_only() && b.ten != PLATE_PRICES;
+    if let Some(b) = facts.table(table).filter(|b| !seen(b)) {
         return b.nhan.clone();
     }
     let words = match table {
@@ -139,7 +143,7 @@ pub(crate) fn place_of_table(table: &str, facts: &Facts) -> Option<Place> {
                 return sheet(sec, Sheet::Data(b.ten.clone()));
             }
             let mut all = TABS.iter().flat_map(|p| p.secs().iter().copied());
-            records(all.find(|s| s.table() == Some(table))?)
+            records(all.find(|s| facts.records(*s) == Some(table))?)
         }
     }
 }

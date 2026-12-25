@@ -29,6 +29,8 @@ pub(crate) struct Desk {
     pub asking: Signal<bool>,
     /// The order and the place of the message in its chat.
     pub message: Signal<Option<(String, i64)>>,
+    /// A person was led to a record that may still be on its way: its heading takes the focus.
+    pub aim: Signal<bool>,
     /// The last refusal and the boxes the store says it is about.
     pub refusal: Signal<(String, Vec<String>)>,
 }
@@ -47,6 +49,7 @@ impl Desk {
             held: Signal::new(None),
             asking: Signal::new(false),
             message: Signal::new(None),
+            aim: Signal::new(false),
             refusal: Signal::new(Default::default()),
         }
     }

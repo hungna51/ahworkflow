@@ -349,7 +349,7 @@ pub(crate) fn OrderView(
             div { class: format!("flex flex-wrap items-center gap-2 {CARD}"),
                 div { class: "min-w-0 flex-[1_1_220px]",
                     // The order arrives after the click: focus moves when it is on the page.
-                    h3 { class: "break-words text-sm font-semibold", tabindex: "-1", onmounted: move |e| async move { if !quiet { let _ = e.set_focus(true).await; } }, {don.ma.clone()} " " {don.khach.clone()} }
+                    h3 { id: quiet.then_some("kho-ho-so-ten"), class: "break-words text-sm font-semibold", tabindex: "-1", onmounted: move |e| async move { if !quiet { let _ = e.set_focus(true).await; } }, {don.ma.clone()} " " {don.khach.clone()} }
                     p { class: NOTE, {t("kho.c_done")} " {don.ngay_hoan_thanh} · {don.so_tam} " {t("kho.plate_count")} " · {don.so_can_xem} " {t("kho.look_count")} }
                     if !don.ghi_chu.is_empty() {
                         p { class: "whitespace-pre-wrap break-words", "data-role": "kho-ghi-chu", {don.ghi_chu.clone()} }

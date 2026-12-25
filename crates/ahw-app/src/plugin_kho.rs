@@ -841,7 +841,7 @@ pub fn KhoScreen(
         top.again.call(());
     });
     let sheet = place.sheet(&facts.read());
-    let records = sec.has_records() && sheet.is_none() && !place.as_table;
+    let records = facts.read().has_records(sec) && sheet.is_none() && !place.as_table;
     let listed = match (&sheet, sec) {
         (Some(Extra::Standards), _) => Some(Tab::Standards),
         (Some(Extra::Plates), _) => Some(Tab::Plates),
@@ -996,6 +996,8 @@ pub fn KhoScreen(
     });
     // To a place, and there to one entry: a record, the material of the lookup, a word of a table.
     let jump = use_callback(move |(to, id): Go| {
+        let mut aim = desk.aim;
+        aim.set(false);
         let at = (TABS.iter().position(|p| *p == to.sec.part())).unwrap_or_default();
         clear.call(());
         check.close();
@@ -1010,7 +1012,10 @@ pub fn KhoScreen(
             }),
             (Spot::Sheet(Extra::Links), Some(id)) => open.set(Some(Open::Entry(id))),
             (Spot::Sheet(_), id) => start.set(id.unwrap_or_default()),
-            (_, id) if to.as_table && (to.sec.table().is_some() || to.sec == Sec::Orders) => {
+            (_, id)
+                if to.as_table
+                    && (facts.peek().records(to.sec).is_some() || to.sec == Sec::Orders) =>
+            {
                 start.set(id.unwrap_or_default());
             }
             (_, Some(id)) if to.as_table => open.set(Some(Open::Entry(id))),
@@ -1028,7 +1033,12 @@ pub fn KhoScreen(
     // From the search across the store: to the row, or to a list with the words in its search.
     let follow = use_callback(move |to: To| {
         let (table, place, words) = match to {
-            To::Entry(to) => return jump.call(to),
+            To::Entry(to) => {
+                let is_record = to.1.is_some() && to.0.spot == Spot::Main;
+                jump.call(to);
+                let mut aim = desk.aim;
+                return aim.set(is_record);
+            }
             To::Table {
                 table,
                 place,
@@ -1046,6 +1056,7 @@ pub fn KhoScreen(
         } else {
             jump.call((place, Some(words)));
         }
+        focus("#kho-khung");
     });
     // Where the page of the levels was opened from, to go back to the very same row.
     let chart = use_signal(Chart::default);
@@ -1057,7 +1068,7 @@ pub fn KhoScreen(
             let row = match &focus_on {
                 Focus::Entry(ma) => {
                     let by_id = matches!(here.spot, Spot::Sheet(Extra::Data(_) | Extra::Missing))
-                        || (here.as_table && here.sec.table().is_some());
+                        || (here.as_table && facts.peek().records(here.sec).is_some());
                     if by_id {
                         Some(ma.clone())
                     } else {
@@ -1203,7 +1214,7 @@ pub fn KhoScreen(
         }
     });
     let blanks = kho.as_ref().is_some_and(Kho::by_id);
-    let own = facts.read().table(sec.table().unwrap_or_default()).cloned();
+    let own = (facts.read().records(sec)).and_then(|b| facts.read().table(b).cloned());
     let title_here = match (&sheet, sec, &own) {
         (Some(s), ..) => sheet_title(s, &facts.read()),
         (None, Sec::Materials, _) => t("kho.catalog").to_owned(),
@@ -1221,7 +1232,7 @@ pub fn KhoScreen(
         let level = facts.read().level(&b)?;
         Some(rsx! { LevelButton { table: b, level } })
     });
-    let to_records = (sheet.is_none() && sec.has_records()).then_some(as_table);
+    let to_records = (sheet.is_none() && facts.read().has_records(sec)).then_some(as_table);
     // An ID of the table opens its row, other words start the search.
     let row_id = data_table(&sheet, sec, &facts.read())
         .filter(|b| facts.read().table_of(&start.read()) == Some(&b.ten))
@@ -1441,6 +1452,14 @@ pub fn KhoScreen(
                             display,
                             run,
                             on_made: made,
+                            on_record: {
+                                let kho = kho.clone();
+                                move |ma: String| {
+                                    if let Some(to) = kho.as_ref().and_then(|k| place_of(&ma, k, &facts.peek())) {
+                                        follow.call(To::Entry(to));
+                                    }
+                                }
+                            },
                             {head}
                         }
                     } else if let Some(at) = listed {
@@ -1635,7 +1654,7 @@ fn data_table(
     match sheet {
         Some(Extra::Data(b)) => facts.table(b),
         Some(_) => None,
-        None => facts.table(sec.table()?),
+        None => facts.table(facts.records(sec)?),
     }
     .cloned()
 }

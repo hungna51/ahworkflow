@@ -161,7 +161,7 @@ pub(crate) fn record_of(ma: &str, table: &str, kho: &Kho, facts: &Facts) -> Opti
         _ => {
             facts.table(table)?;
             let mut all = TABS.iter().flat_map(|p| p.secs().iter().copied());
-            to(all.find(|s| s.table() == Some(table))?, number()?)
+            to(all.find(|s| facts.records(*s) == Some(table))?, number()?)
         }
     }
 }

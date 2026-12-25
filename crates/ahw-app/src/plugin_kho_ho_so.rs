@@ -4,8 +4,8 @@
 use ahw_core::format::Display;
 use ahw_core::plugin_kho::{Change, Company, Kho, Material};
 use ahw_core::plugin_kho_du::{
-    Bends, Column, DATA, Detail, Log, ORDERS, Opens, Orders, PAGE, Proof, ProofLine, Related, Row,
-    Rows, Table, answer, query, summary, text,
+    Bends, Column, DATA, Detail, Log, ORDERS, Opens, Orders, PAGE, PRICE_KINDS, Proof, ProofLine,
+    Related, Row, Rows, Table, answer, query, summary, text,
 };
 use ahw_core::plugin_kho_kiem::{Laws, laws_query};
 use dioxus::prelude::*;
@@ -19,7 +19,7 @@ use crate::plugin_kho_bang::{
     LogPanel, RowPanel, Side, Talk, columns_of, facts_of, key_of, row_title, toast, use_kept_talk,
     use_settled_text, waiting_why, when,
 };
-use crate::plugin_kho_bc::{Evidence, use_open};
+use crate::plugin_kho_bc::{Desk, Evidence, use_open};
 use crate::plugin_kho_cap::IdButton;
 use crate::plugin_kho_don::OrderView;
 use crate::plugin_kho_muc::{Facts, Item, Place, Sec, Sheet, Spot, dot, items, thousands};
@@ -54,7 +54,7 @@ fn entry(sec: Sec, id: &str, kho: &Kho, facts: &Facts) -> Option<Entry> {
         },
         Sec::Orders => (id.parse::<i64>().ok()).map(|n| Entry::Order(n.into())),
         _ => {
-            let mut rows = facts.rows(sec.table()?).iter();
+            let mut rows = facts.rows(facts.records(sec)?).iter();
             rows.find(|r| key_of(r) == id)
                 .map(|r| Entry::Row(r.clone()))
         }
@@ -227,12 +227,12 @@ pub(crate) fn Records(
     if let Some(e) = &this {
         wanted.extend(record_queries(sec, e, &facts));
     }
-    if let (Some(Side::Log(Some(id))), Some(table)) = (&*side.read(), sec.table()) {
+    if let (Some(Side::Log(Some(id))), Some(table)) = (&*side.read(), facts.records(sec)) {
         let a = json!({ "hanh_dong": "lich-su", "bang": table, "id": id, "gioi_han": PAGE });
         wanted.push(query(&format!("ls:{}", text(id)), DATA, a));
     }
     // Materials, companies and groups have no table of their own: their history goes by ID.
-    let ids = match (&*side.read(), sec.table(), &this) {
+    let ids = match (&*side.read(), facts.records(sec), &this) {
         (Some(Side::Log(_)), None, Some(e)) if kho.as_ref().is_some_and(Kho::by_id) => e.ids(),
         _ => vec![],
     };
@@ -256,6 +256,11 @@ pub(crate) fn Records(
             listed.set(found);
         }
     }));
+    let there = match &this {
+        Some(Entry::Order(id)) => (talk.data.read()).contains_key(&format!("don:{}", text(id))),
+        other => other.is_some(),
+    };
+    use_aim(there);
     let choose = use_callback(move |id: String| {
         pick.set(Some(id));
         side.set(None);
@@ -294,9 +299,10 @@ pub(crate) fn Records(
         Sec::Firms => Some(t("kho.company_add")),
         Sec::Orders | Sec::Waiting => None,
         _ => facts
-            .table(sec.table().unwrap_or_default())
+            .table(facts.records(sec).unwrap_or_default())
             .map(|_| t("kho.add")),
     };
+    let has_table = facts.records(sec).is_some();
     let panel = side.read().is_some();
     rsx! {
         section { class: "kt-ds", "aria-label": sec.title(),
@@ -318,7 +324,7 @@ pub(crate) fn Records(
                 button { class: SMALL, r#type: "button", "data-role": "kho-dang-bang", onclick: move |_| on_table.call(()), {t("kho.as_table")} }
                 if let Some(words) = add {
                     button { class: SMALL, r#type: "button", "data-role": "kho-them", disabled: kho.is_none(), onclick: move |_| {
-                        if sec.table().is_some() {
+                        if has_table {
                             side.set(Some(Side::Row(None)));
                             focus("#kho-ben [data-o]");
                         } else {
@@ -332,6 +338,9 @@ pub(crate) fn Records(
             }
             if let Some(words) = source {
                 p { class: NOTE, {words} }
+            }
+            if sec == Sec::Prices {
+                p { class: "text-xs font-semibold text-[var(--warn)]", {t("kho.not_read")} }
             }
             {children}
             div { id: "kho-khung", class: "min-h-0 flex-1 overflow-auto", tabindex: "-1", "aria-label": t("kho.list"), "aria-busy": loading.to_string(),
@@ -401,6 +410,20 @@ pub(crate) fn Records(
     }
 }
 
+/// Puts the focus on the heading of the record a person was led to, once it is `there`.
+fn use_aim(there: bool) {
+    let desk = try_use_context::<Desk>();
+    use_effect(use_reactive!(|there| {
+        let Some(mut aim) = desk.map(|d| d.aim) else {
+            return;
+        };
+        if there && aim() {
+            aim.set(false);
+            focus("#kho-ho-so-ten");
+        }
+    }));
+}
+
 /// The panel in the place of the record: add or change a row, or the history.
 #[component]
 fn Beside(
@@ -419,7 +442,7 @@ fn Beside(
     let mut side = side;
     let show = use_callback(move |what: Side| side.set(Some(what)));
     let refused = (talk.refused)();
-    let Some(table) = sec.table().and_then(|b| facts.table(b)).cloned() else {
+    let Some(table) = facts.records(sec).and_then(|b| facts.table(b)).cloned() else {
         let name = name.unwrap_or_default();
         if !ids.is_empty() {
             let log = ids_log(&talk.data.read(), &ids);
@@ -679,7 +702,7 @@ fn Record(
             {laws_part(laws_of(&data, &ids), on_go)}
         };
     }
-    let table = sec.table().and_then(|b| facts.table(b)).cloned();
+    let table = facts.records(sec).and_then(|b| facts.table(b)).cloned();
     let edit = {
         let (this, kho) = (this.clone(), kho.clone());
         move |_| match &this {
@@ -1009,7 +1032,18 @@ fn work_parts(
             vec![cell, plain(of(q, "noi_dung"))]
         })
         .collect::<Vec<_>>();
-    let prices: Vec<String> = r.gia.iter().flat_map(|p| p.lines()).collect();
+    let (kinds, prices): (Vec<_>, Vec<_>) = r.gia.iter().partition(|p| p.bang == PRICE_KINDS);
+    let kinds: Vec<_> = (kinds.iter())
+        .flat_map(|p| p.dong.as_array().into_iter().flatten())
+        .map(|k| {
+            let to = (Place::new(Sec::Prices, Spot::Main), Some(of(k, "id")));
+            let cells = ["nhanh", "don_vi"].map(|c| plain(of(k, c)));
+            let mut all = vec![link(of(k, "ten"), to, on_go)];
+            all.extend(cells);
+            all
+        })
+        .collect();
+    let prices: Vec<String> = prices.iter().flat_map(|p| p.lines()).collect();
     let words = answer::<Rows>(data, &format!("tn:{name}")).unwrap_or_default();
     let word_cols = facts
         .table("thuat_ngu")
@@ -1020,6 +1054,9 @@ fn work_parts(
             {part(t("kho.rel_limits"), Some(3), grid(head(&["kho.c_limit", "kho.c_value"]), limits))}
         }
         {part(t("kho.rel_customer_rules"), Some(4), if rules.is_empty() { nothing(t("kho.rel_rules_none")) } else { grid(head(&["kho.c_company", "kho.c_content"]), rules) })}
+        if !kinds.is_empty() {
+            {part(t("kho.price_kinds"), Some(1), grid(head(&["kho.c_name", "kho.c_price_branch", "kho.c_unit"]), kinds))}
+        }
         if !prices.is_empty() {
             {part(t("kho.rel_prices"), Some(3), rsx! { ul { for (i, p) in prices.into_iter().enumerate() { li { key: "{i}", {p} } } } })}
         }
@@ -1288,6 +1325,58 @@ mod tests {
         assert!(!h.contains("900114"), "{h}");
         let h = record(Sec::Firms, "nhom:3", json!({}));
         holds(&h, &["T-NCT-0003", "Hãng N", "Nhánh 1", "V lớn hơn"]);
+    }
+
+    /// G18i 6.4: the kinds of price of a kind of work stand in a table that leads to them.
+    #[test]
+    fn a_kind_of_work_names_the_kinds_of_price_it_is_counted_by() {
+        let kinds = json!({ "bang": "phan_loai_gia", "nhan": "Phân loại giá", "cot": [{ "ten": "ten", "nhan": "Tên", "kieu": "chu" }],
+            "dong": [{ "id": 13, "ma_id": "T-PLG-0013", "ten": "Lỗ nhỏ", "nhanh": "Thành phần tiền", "don_vi": "¥ một lỗ", "nghia": "Dài dòng" }] });
+        let other = json!({ "nhan": "Hệ số gia công", "dong": [{ "ten": "Khoan", "he_so": 1.1 }] });
+        let h = record(
+            Sec::Works,
+            "2",
+            json!({ "cd:Khoan": { "gia": [kinds, other] } }),
+        );
+        let (_, h) = h
+            .split_once("Phân loại giá</h3>")
+            .expect("a part of its own");
+        let (kinds, rest) = h.split_once("</section>").unwrap();
+        holds(
+            kinds,
+            &[
+                "Tên chuẩn",
+                "Nhánh",
+                "Đơn vị",
+                "class=\"kt-lien\"",
+                "Lỗ nhỏ",
+                "Thành phần tiền",
+                "¥ một lỗ",
+            ],
+        );
+        assert!(!h.contains("Dài dòng"), "{h}");
+        holds(rest, &["Hệ số gia công: "]);
+    }
+
+    /// A person led to an order: its heading takes the focus once the order is there, not before.
+    #[test]
+    fn the_heading_of_a_record_takes_the_focus_when_it_is_there() {
+        thread_local! {
+            static LEFT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+        }
+        fn app(come: bool) -> Element {
+            let desk = crate::plugin_kho_bc::tests::desk("An");
+            let mut aim = desk.aim;
+            use_hook(|| aim.set(true));
+            let there = come;
+            use_aim(there);
+            LEFT.set(aim());
+            rsx! {}
+        }
+        crate::hands::Page::new(|| app(false));
+        assert!(LEFT.get());
+        crate::hands::Page::new(|| app(true));
+        assert!(!LEFT.get());
     }
 
     /// A level 2 company of two branches has two IDs: one history, each line once.

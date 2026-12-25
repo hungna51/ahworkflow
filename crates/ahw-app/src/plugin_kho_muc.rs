@@ -2,7 +2,9 @@
 //! branches of a section. The counts of the tree come from the same rows as the list beside it.
 
 use ahw_core::plugin_kho::{Kho, fold};
-use ahw_core::plugin_kho_du::{DATA, ORDERS, Row, Table, Tables, answer, query, text};
+use ahw_core::plugin_kho_du::{
+    DATA, ORDERS, PLATE_PRICES, PRICE_KINDS, Row, SEEN, Table, Tables, answer, query, text,
+};
 use dioxus::prelude::*;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -105,7 +107,7 @@ impl Sec {
         })
     }
 
-    /// The data table whose rows are its records.
+    /// The data table whose rows are its records, in every store.
     pub fn table(self) -> Option<&'static str> {
         match self {
             Sec::Dies => Some("khuon"),
@@ -117,10 +119,14 @@ impl Sec {
 
     /// The column of that table the branches are made of.
     pub fn branch_column(self) -> &'static str {
-        if self == Sec::Dies { "kieu" } else { "nhom" }
+        match self {
+            Sec::Dies => "kieu",
+            Sec::Prices => "nhanh",
+            _ => "nhom",
+        }
     }
 
-    /// The others are only a set of tables.
+    /// The others are only a set of tables, whatever the store has.
     pub fn has_records(self) -> bool {
         self.table().is_some()
             || matches!(
@@ -129,23 +135,13 @@ impl Sec {
             )
     }
 
-    /// The table of the store that gives its level.
-    pub fn stored_as(self) -> &'static str {
-        match self {
-            // A word that waits is a spelling of a material.
-            Sec::Materials | Sec::Waiting => "vat_lieu",
-            Sec::Firms => "khach",
-            Sec::Orders => "don",
-            _ => self.table().unwrap_or_default(),
-        }
-    }
-
     /// The kinds of name its branches are in the table of side names: branch, branch of a branch.
     fn name_kinds(self) -> [&'static str; 2] {
         match self {
             Sec::Materials => ["Nhóm vật liệu", "Mác"],
             Sec::Dies => ["Kiểu khuôn", ""],
             Sec::Works => ["Nhóm công đoạn", ""],
+            Sec::Prices => ["Nhánh giá", ""],
             _ => ["", ""],
         }
     }
@@ -215,7 +211,7 @@ impl Place {
         match &self.spot {
             Spot::Sheet(s) => Some(s.clone()),
             Spot::Four(_) | Spot::Map => None,
-            _ if self.sec.has_records() => None,
+            _ if facts.has_records(self.sec) => None,
             _ => sheets(self.sec, facts).into_iter().next(),
         }
     }
@@ -234,7 +230,7 @@ impl Place {
         match (self.sheet(facts), &self.spot) {
             (_, Spot::Four(_) | Spot::Map) => None,
             (Some(s), _) => s.stored_as().map(str::to_owned),
-            (None, _) => Some(self.sec.stored_as().to_owned()).filter(|s| !s.is_empty()),
+            (None, _) => Some(facts.stored_as(self.sec).to_owned()).filter(|s| !s.is_empty()),
         }
     }
 }
@@ -370,7 +366,7 @@ impl Facts {
             let one = json!({ "hanh_dong": "cho", "tim": "", "gioi_han": 1, "tu": 0 });
             all.push(query("cho", "bang-chung", one));
         }
-        for name in ["ten_phu"].into_iter().chain(sec.table()) {
+        for name in ["ten_phu"].into_iter().chain(self.records(sec)) {
             if let Some(b) = self.table(name) {
                 all.extend(whole_table(name, b.so_dong));
             }
@@ -380,6 +376,27 @@ impl Facts {
 
     pub fn table(&self, name: &str) -> Option<&Table> {
         self.tables.iter().find(|b| b.ten == name)
+    }
+
+    /// The data table whose rows are the records of a section. An older store has no kinds of price.
+    pub fn records(&self, sec: Sec) -> Option<&'static str> {
+        let kinds = || self.table(PRICE_KINDS).map(|_| PRICE_KINDS);
+        (sec.table()).or_else(|| kinds().filter(|_| sec == Sec::Prices))
+    }
+
+    pub fn has_records(&self, sec: Sec) -> bool {
+        sec.has_records() || self.records(sec).is_some()
+    }
+
+    /// The table of the store that gives the level of a section.
+    pub fn stored_as(&self, sec: Sec) -> &'static str {
+        match sec {
+            // A word that waits is a spelling of a material.
+            Sec::Materials | Sec::Waiting => "vat_lieu",
+            Sec::Firms => "khach",
+            Sec::Orders => "don",
+            _ => self.records(sec).unwrap_or_default(),
+        }
     }
 
     pub fn rows(&self, table: &str) -> &[Row] {
@@ -448,7 +465,10 @@ pub(crate) fn dot(level: Option<u8>) -> Element {
 /// The section a data table stands in; `None` when its rows are the records of one.
 pub(crate) fn home(table: &Table) -> Option<Sec> {
     Some(match (table.ten.as_str(), table.muc.as_str()) {
-        ("khuon" | "cong_doan" | "thuat_ngu", _) => return None,
+        ("khuon" | "cong_doan" | "thuat_ngu" | PRICE_KINDS, _) => return None,
+        (PLATE_PRICES, _) => Sec::Prices,
+        // Only the search across the store opens the other views.
+        (_, SEEN) => return None,
         ("ten_phu", _) => Sec::Terms,
         ("lo_gan_be", _) => Sec::Orders,
         (_, "gia") => Sec::Prices,
@@ -502,6 +522,8 @@ pub(crate) fn sheet_title(sheet: &Sheet, facts: &Facts) -> String {
 
 fn sheet_count(sheet: &Sheet, kho: &Kho, facts: &Facts) -> Option<u64> {
     match sheet {
+        // One line for each plate: the store itself counts only those that say something.
+        Sheet::Data(b) if b == PLATE_PRICES => facts.levels.iter().find(|b| b.table == "tam")?.rows,
         Sheet::Data(b) => facts.table(b).map(|b| b.so_dong),
         Sheet::Standards => {
             let firms = kho.cong_ty.iter().map(|c| c.quy_chuan.len());
@@ -532,7 +554,7 @@ pub(crate) fn total(sec: Sec, kho: &Kho, facts: &Facts) -> Option<u64> {
         Sec::Firms => list(Tab::Companies).map(|n| n + kho.nhom_ct.len() as u64),
         Sec::Waiting => list(Tab::Words),
         Sec::Orders => facts.orders,
-        _ => facts.table(sec.table()?).map(|b| b.so_dong),
+        _ => facts.table(facts.records(sec)?).map(|b| b.so_dong),
     }
 }
 
@@ -569,7 +591,7 @@ fn some_of(n: i64, unit: &str) -> String {
 
 /// The records of a section that hold `find`. The orders are asked for a page at a time instead.
 pub(crate) fn items(sec: Sec, kho: &Kho, facts: &Facts, find: &str) -> Vec<Item> {
-    if let Some(table) = sec.table() {
+    if let Some(table) = facts.records(sec) {
         let find = fold(find);
         let of = |r: &Row, k: &str| r.get(k).map(text).unwrap_or_default();
         return (facts.rows(table).iter())
@@ -579,8 +601,9 @@ pub(crate) fn items(sec: Sec, kho: &Kho, facts: &Facts, find: &str) -> Vec<Item>
                 name: Some(of(r, "ten"))
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| t("kho.blank").into()),
-                note: match of(r, "do_day") {
-                    d if sec == Sec::Dies && !d.is_empty() => format!("{d} mm"),
+                note: match (sec, of(r, "do_day")) {
+                    (Sec::Dies, d) if !d.is_empty() => format!("{d} mm"),
+                    (Sec::Prices, _) => of(r, "nhom"),
                     _ => String::new(),
                 },
                 branch: of(r, sec.branch_column()),
@@ -700,7 +723,7 @@ pub(crate) fn scope(place: &Place, facts: &Facts) -> Option<[&'static str; 2]> {
         (Some(_), _) => return None,
         (None, _) if place.sec == Sec::Waiting => return None,
         (None, Spot::Branch(b)) if place.sec == Sec::Terms && b == ORDER_WORDS => b.clone(),
-        (None, _) => place.sec.stored_as().to_owned(),
+        (None, _) => facts.stored_as(place.sec).to_owned(),
     };
     let [a, b] = match table.as_str() {
         "vat_lieu" => ["kho.in_materials", "kho.out_materials"],
@@ -708,6 +731,7 @@ pub(crate) fn scope(place: &Place, facts: &Facts) -> Option<[&'static str; 2]> {
         "cong_doan" => ["kho.in_steps", "kho.out_steps"],
         "khach" => ["kho.in_companies", "kho.out_companies"],
         ORDER_WORDS => ["kho.in_order_words", "kho.out_order_words"],
+        PRICE_KINDS => ["kho.in_price_kinds", "kho.out_price_kinds"],
         _ => return None,
     };
     Some([t(a), t(b)])
@@ -793,8 +817,8 @@ fn Section(sec: Sec, place: Place, kho: Kho, facts: Facts, on_go: Callback<Place
     let own = open && now.is_none();
     // Every branch is a name. The levels come with a later answer than the tables.
     let names = (!facts.levels.is_empty()).then_some(1);
-    let level = match (sec.stored_as(), tables.first()) {
-        ("", Some(s)) if !sec.has_records() => facts.sheet_level(s),
+    let level = match (facts.stored_as(sec), tables.first()) {
+        ("", Some(s)) if !facts.has_records(sec) => facts.sheet_level(s),
         (name, _) => facts.level(name),
     };
     let all = if open {
@@ -803,7 +827,7 @@ fn Section(sec: Sec, place: Place, kho: Kho, facts: Facts, on_go: Callback<Place
         vec![]
     };
     // A section of one table is that table.
-    let tables = if open && (sec.has_records() || tables.len() > 1) {
+    let tables = if open && (facts.has_records(sec) || tables.len() > 1) {
         tables
     } else {
         vec![]
