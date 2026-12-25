@@ -687,6 +687,7 @@ pub fn OrdersScreen(
     if *shown_source.peek() != orders.source {
         shown_source.set(orders.source.clone());
     }
+    let has_side = side.is_some();
     use_hook(|| {
         let mut rx = crate::order_window::subscribe();
         spawn(async move {
@@ -701,6 +702,9 @@ pub fn OrdersScreen(
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                         if !*is_busy.peek() {
                             *refreshed.write() += 1;
+                        }
+                        if has_side {
+                            auto_run.call(ahw_core::plugin_auto::AutoOp::List);
                         }
                     }
                     Err(_) => break,
@@ -732,6 +736,32 @@ pub fn OrdersScreen(
             }
         }));
     }
+    // The table the assistant was asked for (G22 item 23), once the plugin is free. The search box says
+    // what is searched, and the tags go: the filters are the whole of it.
+    let asked = try_use_context::<crate::quy_trinh::nho::AskedTable>();
+    use_effect(use_reactive!(|turning| {
+        let mut search = search;
+        let Some(mut asked) = asked.map(|a| a.0) else {
+            return;
+        };
+        let Some(stdin) = asked.read().clone().filter(|_| !turning) else {
+            return;
+        };
+        asked.set(None);
+        let words = stdin["truy_van"]["tim"]["chuoi"].as_str();
+        let now = Search {
+            text: words.unwrap_or_default().to_owned(),
+            people: vec![],
+        };
+        search.set(now.clone());
+        sent.set(now);
+        cur_tag.set(Default::default());
+        run.call(Run {
+            section: None,
+            target: Target::Query(stdin),
+            values: vec![],
+        });
+    }));
     // The table follows the search once it settles; a run that waited for the plugin goes out after it.
     let applied = orders.applied.clone();
     let applied_now = applied.clone();

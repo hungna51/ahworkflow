@@ -9,6 +9,7 @@ use ahw_core::plugin_bang::Query;
 use ahw_core::plugin_tab::Rgb;
 use ahw_core::plugin_tim::{ALL_TAG, CreateErr, Side, Tag, TagOp, Tags, reorder};
 use dioxus::prelude::*;
+use tokio::sync::broadcast::error::RecvError;
 
 use crate::listbox::{Opt, Point, PopList};
 use crate::plugin_tab::{SideRun, refusal};
@@ -250,6 +251,15 @@ pub fn TagRow(
             }
         });
     }));
+    // The assistant changed them, or orders were written elsewhere.
+    use_hook(|| {
+        let mut news = crate::order_window::subscribe();
+        spawn(async move {
+            while !matches!(news.recv().await, Err(RecvError::Closed)) {
+                *bump.write() += 1;
+            }
+        });
+    });
     // A change at the plugin (create, rename, hide, restore, order): its answer is the new list, the counts
     // are asked again.
     let op = use_callback({

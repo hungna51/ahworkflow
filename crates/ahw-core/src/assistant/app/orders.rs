@@ -341,10 +341,10 @@ impl<'a> Desk<'a> {
     }
 
     /// The tables and windows of `source` read again.
-    pub(super) fn refresh(&self, source: &str, id: Option<&str>) {
+    pub(super) fn refresh(&self, source: &str, ids: Vec<String>) {
         let _ = self.tools.host.ui(UiAsk::OrdersChanged {
             source: source.to_owned(),
-            id: id.map(str::to_owned),
+            ids,
         });
     }
 
@@ -361,7 +361,7 @@ impl<'a> Desk<'a> {
         let done = self.window(what, order, stdin);
         self.note(tool, &target, words, &done);
         let done = done?;
-        self.refresh(&order.source, Some(&order.id));
+        self.refresh(&order.source, vec![order.id.clone()]);
         Ok(done)
     }
 }
@@ -675,7 +675,7 @@ fn order_edit(desk: &Desk, args: &Value) -> Result<Value, String> {
     let done = desk.side("sua-nhieu", &stdin, RUN_TIMEOUT);
     desk.note("order_edit", &format!("orders/{source}"), &words, &done);
     // Some may have been written even when it failed.
-    desk.refresh(source, None);
+    desk.refresh(source, ids);
     let done = done?;
     let code = |id: &Value| {
         let hit = e.orders.iter().find(|o| Some(o.id.as_str()) == id.as_str());

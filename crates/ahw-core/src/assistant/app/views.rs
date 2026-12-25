@@ -154,7 +154,7 @@ fn make(
     actions::note(&tools.ctx, &action);
     let done = done?;
     let source = done["nguon"].as_str().unwrap_or(&desk.source).to_owned();
-    desk.refresh(&source, None);
+    desk.refresh(&source, vec![]);
     if c.back.is_empty() {
         return Ok((done, None));
     }
@@ -181,7 +181,7 @@ pub(super) fn take_back(tools: &Tools, back: &Back) -> Result<(), String> {
     for step in &back.steps {
         desk.side(&back.word, step, RUN_TIMEOUT)?;
     }
-    desk.refresh(&back.source, None);
+    desk.refresh(&back.source, vec![]);
     Ok(())
 }
 

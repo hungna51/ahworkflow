@@ -124,6 +124,15 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
         "assistant.ui_silent",
         "Màn hình của app không trả lời. Mở cửa sổ AHW rồi thử lại.",
     ),
+    ("assistant.no_orders", "Chưa bật plugin có tab Đơn."),
+    (
+        "order.ai.no_session",
+        "Đơn này chưa có phiên AI. Mở phiên trước.",
+    ),
+    (
+        "order.ai.has_session",
+        "Đơn này đã có phiên AI. Dùng `send` để nhắn thêm.",
+    ),
     (
         "assistant.ui_editing",
         "Người dùng đang sửa dở trên tab Workflow nên không chuyển trang.",

@@ -196,6 +196,16 @@ pub fn subscribe() -> broadcast::Receiver<Saved> {
     bus().subscribe()
 }
 
+/// The tables of `source` read again: `id` was changed, or its views, tags or rules when empty.
+pub fn changed(plugin: String, source: String, id: String) {
+    let _ = bus().send(Saved { plugin, source, id });
+}
+
+/// Whether the window of this order has unsaved changes. On the thread of the windows only.
+pub fn is_dirty(source: &str, id: &str) -> bool {
+    WINDOWS.with(|w| w.borrow().is_dirty(source, id))
+}
+
 struct Handle {
     win: DesktopContext,
     /// Set by the list to make this window close; the window looks every 100 ms.

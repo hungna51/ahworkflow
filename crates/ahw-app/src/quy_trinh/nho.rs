@@ -47,13 +47,29 @@ impl Asker {
     }
 }
 
-/// Answers the tools; `show` brings the Workflow tab to the front.
-pub fn use_answers(asked: Asked, show: Callback<()>) {
+/// The query the assistant wants on the Orders tab, until its table takes it.
+#[derive(Clone, Copy)]
+pub struct AskedTable(pub Signal<Option<Value>>);
+
+/// What the assistant may bring to the front.
+#[derive(Clone, Copy)]
+pub struct Shows {
+    pub workflow: Callback<()>,
+    /// False when no plugin has the Orders tab.
+    pub orders: Callback<(), bool>,
+    /// The source, id and code of an order, and whether its AI tab comes first.
+    pub order: Callback<(String, String, String, bool), Result<(), String>>,
+}
+
+/// Answers the tools.
+pub fn use_answers(asked: Asked, show: Shows) {
     let env = use_context::<Env>();
     let page = use_context::<Page>();
     let desk = use_context::<mo_ta::Desk>();
     let runner = use_context::<Runner>();
     let trial = use_context::<TryRules>();
+    let table = use_context::<AskedTable>();
+    let files = use_context::<crate::files_dock::FilesOpen>();
     use_future(move || {
         let (asked, env) = (asked.clone(), env.clone());
         async move {
@@ -70,6 +86,19 @@ pub fn use_answers(asked: Asked, show: Callback<()>) {
                 }
                 let answer = match ask {
                     UiAsk::Png(svg) => mo_ta::png(&svg).await.map(|b| json!(b)),
+                    UiAsk::Table(stdin) => {
+                        let shown = show.orders.call(());
+                        if shown {
+                            { table }.0.set(Some(stdin));
+                        }
+                        shown
+                            .then_some(Value::Null)
+                            .ok_or_else(|| t("assistant.no_orders").to_owned())
+                    }
+                    UiAsk::File(path) => {
+                        { files }.0.set(Some(path));
+                        Ok(Value::Null)
+                    }
                     other => answer(other, &env, page, desk, runner, trial, show),
                 };
                 // The turn may have been stopped meanwhile.
@@ -86,7 +115,7 @@ fn answer(
     desk: mo_ta::Desk,
     runner: Runner,
     trial: TryRules,
-    show: Callback<()>,
+    show: Shows,
 ) -> Answer {
     let mut shelf = desk.shelf;
     match ask {
@@ -99,6 +128,15 @@ fn answer(
                 steps || page.rules_draft.peek().as_ref() == Some(&skill)
             ))
         }
+        UiAsk::Editing(Item::Order { source, id }) => {
+            Ok(json!(crate::order_window::is_dirty(&source, &id)))
+        }
+        UiAsk::Order {
+            source,
+            id,
+            code,
+            ai,
+        } => (show.order.call((source, id, code, ai))).map(|()| Value::Null),
         UiAsk::Changed(Item::Doc(_)) => {
             shelf.write().refresh(&env.data_dir);
             Ok(Value::Null)
@@ -114,10 +152,11 @@ fn answer(
             {
                 return Err(t("assistant.ui_editing").into());
             }
-            show.call(());
+            show.workflow.call(());
             match item {
                 Item::Doc(id) => desk.show_document(id),
                 Item::Process(skill) => page.go(Some(skill), None),
+                Item::Order { .. } => {}
             }
             Ok(Value::Null)
         }
@@ -138,7 +177,13 @@ fn answer(
             let found = trial.0.call(rules)?;
             Ok(json!({ "orders_seen": found.seen, "matching": found.codes }))
         }
-        UiAsk::Png(_) => Err(t("qt.export_failed").into()),
+        // Answered before they get here.
+        UiAsk::Png(_)
+        | UiAsk::Table(_)
+        | UiAsk::File(_)
+        | UiAsk::Changed(Item::Order { .. })
+        | UiAsk::OrdersChanged { .. }
+        | UiAsk::OrderAi { .. } => Err(t("assistant.ui_silent").into()),
     }
 }
 

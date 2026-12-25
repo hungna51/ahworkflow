@@ -67,8 +67,8 @@ pub enum UiAsk {
     },
     /// Opens a file for the user to see.
     File(PathBuf),
-    /// Orders, views, tags or rules of a source changed: read them again.
-    OrdersChanged { source: String, id: Option<String> },
+    /// Orders, or with no `ids` the views, tags or rules, of a source changed: read them again.
+    OrdersChanged { source: String, ids: Vec<String> },
     /// The AI session of an order.
     OrderAi {
         source: String,
