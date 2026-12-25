@@ -133,11 +133,37 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("assistant.tool.order_views", "Chế độ xem"),
     ("assistant.tool.order_tags", "Nhãn"),
     ("assistant.tool.auto_rules", "Quy tắc Auto"),
+    ("assistant.tool.settings_get", "Đọc Cài đặt"),
+    ("assistant.tool.settings_set", "Đổi Cài đặt"),
+    ("assistant.tool.model_save", "Lưu model"),
+    ("assistant.tool.model_remove", "Xóa model"),
+    ("assistant.tool.model_test", "Thử kết nối model"),
+    ("assistant.tool.open_page", "Mở trang"),
+    ("assistant.tool.files_dock", "Bảng Tệp"),
+    ("assistant.tool.bell", "Chuông thông báo"),
+    ("assistant.tool.app_update", "Cập nhật AHW"),
+    ("assistant.tool.chats", "Chat của trợ lý"),
     (
         "assistant.ui_silent",
         "Màn hình của app không trả lời. Mở cửa sổ AHW rồi thử lại.",
     ),
     ("assistant.no_orders", "Chưa bật plugin có tab Đơn."),
+    (
+        "assistant.no_page",
+        "Không có trang này. Các trang đang có: {pages}",
+    ),
+    (
+        "assistant.models_editing",
+        "Người dùng đang sửa dở ở trang Model và API nên không chuyển trang.",
+    ),
+    (
+        "assistant.no_update",
+        "Chưa thấy bản mới. Gọi `check` rồi xem `status` trước.",
+    ),
+    (
+        "assistant.coordinator_name",
+        "Chat Điều phối giữ tên của nó.",
+    ),
     (
         "order.ai.no_session",
         "Đơn này chưa có phiên AI. Mở phiên trước.",
@@ -3121,6 +3147,18 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     (
         "files.open_rule_failed",
         "Không mở được {name} bằng {program}: {why}",
+    ),
+    (
+        "files.not_yours",
+        "Thư mục này không phải do người dùng thêm vào bảng Tệp nên không bỏ được.",
+    ),
+    (
+        "files.open_runs",
+        "Loại tệp này có thể chạy được nên không mở bằng phần mềm ngoài.",
+    ),
+    (
+        "files.not_in_dock",
+        "Tệp này không nằm trong thư mục nào của bảng Tệp. Thêm thư mục của nó trước.",
     ),
     ("files.open_file_gone", "Không tìm thấy tệp {name} trên đĩa"),
     ("files.menu_gone", "Không tìm thấy {name}"),

@@ -97,7 +97,7 @@ pub fn order_model_name(engines: &Engines, model: Option<&str>) -> String {
 pub use ahw_core::assistant::pool::MAX_RUNNING;
 pub use claude_ui::{Act, Extra, Pop, cold_line, heat_button, heat_icon, heat_popup};
 pub use composer::{Composer, Menu};
-pub use panel::{AssistantPanel, limits_age, use_assistant};
+pub use panel::{AssistantPanel, AssistantState, limits_age, use_assistant};
 pub use picker::{Quota, Tab, claude_quota, quota_popup, quota_ring};
 pub use question::{AskCard, AskDraft};
 pub use queue::{thousands, usage};

@@ -136,6 +136,8 @@ fn with_appearance(mut base: Settings, from: &Settings) -> Settings {
     base.grid = from.grid;
     base.utc_offset_min = from.utc_offset_min;
     base.date_format = from.date_format;
+    base.auto_check_updates = from.auto_check_updates;
+    base.keepwarm_max = from.keepwarm_max;
     base
 }
 
@@ -247,7 +249,13 @@ impl Page {
         Page::Update,
     ];
 
-    fn id(self) -> &'static str {
+    /// The page called `id`.
+    pub fn of(id: &str) -> Option<Self> {
+        let more = [Page::Plugins, Page::Files];
+        (Page::ALL.into_iter().chain(more)).find(|p| p.id() == id)
+    }
+
+    pub fn id(self) -> &'static str {
         match self {
             Page::Appearance => "appearance",
             Page::Language => "language",
@@ -275,6 +283,10 @@ impl Page {
         }
     }
 }
+
+/// Whether the Models page holds changes that are not saved.
+#[derive(Clone, Copy)]
+pub struct ModelsDraft(pub Signal<bool>);
 
 /// The Settings modal content: page bar on the left, the chosen page on the right.
 /// Every change is written at once (no Save button). `page` and `plugin` live in the
@@ -310,6 +322,30 @@ pub fn SettingsView(
             data.join("workflows"),
             ctx,
         )
+    });
+    let draft = try_use_context::<ModelsDraft>();
+    use_effect(move || {
+        // The form that adds one is written in too.
+        let dirty = {
+            let page = models.read();
+            page.view.dirty() || page.view.add_open
+        };
+        if let Some(ModelsDraft(mut draft)) = draft
+            && *draft.peek() != dirty
+        {
+            draft.set(dirty);
+        }
+    });
+    use_drop(move || {
+        if let Some(ModelsDraft(mut draft)) = draft {
+            draft.set(false);
+        }
+    });
+    // The assistant changed the list; what is being typed stays.
+    use_effect(move || {
+        if rev.is_some_and(|r| (r.0)() > 0) {
+            models.write().refresh();
+        }
     });
     let mut cli_scanned = use_signal(|| false);
     use_effect(move || {

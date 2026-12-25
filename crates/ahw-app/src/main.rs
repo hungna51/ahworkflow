@@ -535,15 +535,20 @@ fn app() -> Element {
                         update::Op::Download => u.download_blocking(),
                     }
                     let ready = matches!(u.state(), update::State::Ready(_));
-                    let out = (u.view(), u.take_notices(), ready, s);
+                    let out = (u.view(), u.take_notices(), ready);
                     drop(u);
-                    if let Err(e) = store.save(out.3.clone()) {
+                    // The settings may have changed during a long download.
+                    let done = store.update(|now| {
+                        now.last_run_version = s.last_run_version;
+                        now.last_notified_version = s.last_notified_version;
+                    });
+                    if let Err(e) = done {
                         eprintln!("settings: {e}");
                     }
                     out
                 })
                 .await;
-                let Ok((view, notices, ready, _)) = done else {
+                let Ok((view, notices, ready)) = done else {
                     return;
                 };
                 update_view.set(view);
@@ -627,6 +632,7 @@ fn app() -> Element {
                 .with_app(ahw_core::assistant::app::AppEnv {
                     skills_dir: quy_trinh::skills_dir(),
                     downloads: quy_trinh::downloads_dir(),
+                    settings: consume_context::<Arc<SettingsStore>>(),
                 })
                 .with_remover(Arc::new(ahw_core::retention::TrashRemover)),
         );
@@ -675,7 +681,7 @@ fn app() -> Element {
     });
     let mut settings_open = use_signal(|| false);
     let settings_page = use_signal(|| settings::Page::Appearance);
-    let settings_plugin = use_signal(|| None::<String>);
+    let mut settings_plugin = use_signal(|| None::<String>);
     // The plugin tab shown while the view is Plugin (G5b P7).
     let mut plugin_tab = use_signal(|| None::<(String, String)>);
     // Read here, so the left bar and the tab draw again when a plugin is switched, added or removed.
@@ -1027,6 +1033,7 @@ fn app() -> Element {
     });
     use_context_provider(|| quy_trinh::dieu_kien::TryRules(try_rules));
     use_context_provider(|| quy_trinh::nho::AskedTable(Signal::new(None)));
+    use_context_provider(|| settings::ModelsDraft(Signal::new(false)));
     quy_trinh::nho::use_answers(
         use_context(),
         quy_trinh::nho::Shows {
@@ -1046,6 +1053,57 @@ fn app() -> Element {
             }),
             order: show_order,
         },
+        quy_trinh::cua_so::use_shell(
+            ai,
+            use_callback(move |name: String| {
+                let manager = consume_context::<Arc<PluginManager>>();
+                let (mut page, tabs) = (settings_page, plugin_tab::nav_items(&manager));
+                let pages = plugins_page::settings_pages(&manager);
+                let (kind, rest) = name.split_once('/').unwrap_or((name.as_str(), ""));
+                match kind {
+                    "workflow" if rest.is_empty() => {
+                        settings_open.set(false);
+                        view.set(View::Workflow);
+                        return Ok(());
+                    }
+                    "settings" => {
+                        if let Some(p) = settings::Page::of(rest) {
+                            settings_plugin.set(None);
+                            page.set(p);
+                            settings_open.set(true);
+                            return Ok(());
+                        }
+                    }
+                    "plugin" if pages.iter().any(|(id, _)| id == rest) => {
+                        settings_plugin.set(Some(rest.to_owned()));
+                        page.set(settings::Page::Plugins);
+                        settings_open.set(true);
+                        return Ok(());
+                    }
+                    "tab" => {
+                        let (plugin, tab) = rest.split_once('/').unwrap_or((rest, ""));
+                        let hit = (tabs.iter())
+                            .find(|n| n.plugin == plugin && (tab.is_empty() || n.tab == tab));
+                        if let Some(n) = hit {
+                            settings_open.set(false);
+                            plugin_tab.set(Some((n.plugin.clone(), n.tab.clone())));
+                            view.set(View::Plugin);
+                            return Ok(());
+                        }
+                    }
+                    _ => {}
+                }
+                let settings = (settings::Page::ALL.iter())
+                    .chain(&[settings::Page::Plugins, settings::Page::Files])
+                    .map(|p| format!("settings/{}", p.id()));
+                let all: Vec<String> = std::iter::once("workflow".to_owned())
+                    .chain(settings)
+                    .chain(pages.iter().map(|(id, _)| format!("plugin/{id}")))
+                    .chain(tabs.iter().map(|n| format!("tab/{}/{}", n.plugin, n.tab)))
+                    .collect();
+                Err(t("assistant.no_page").replace("{pages}", &all.join(", ")))
+            }),
+        ),
     );
     let open_item = use_callback(move |name: String| {
         use ahw_core::quy_trinh::so_do::{Store, item_of};

@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use ahw_core::assistant::app::{Item, UiAsk};
+use ahw_core::assistant::app::{Item, ShellAct, UiAsk};
 use dioxus::prelude::*;
 use serde_json::{Value, json};
 
@@ -62,7 +62,7 @@ pub struct Shows {
 }
 
 /// Answers the tools.
-pub fn use_answers(asked: Asked, show: Shows) {
+pub fn use_answers(asked: Asked, show: Shows, shell: super::cua_so::Shell) {
     let env = use_context::<Env>();
     let page = use_context::<Page>();
     let desk = use_context::<mo_ta::Desk>();
@@ -70,8 +70,10 @@ pub fn use_answers(asked: Asked, show: Shows) {
     let trial = use_context::<TryRules>();
     let table = use_context::<AskedTable>();
     let files = use_context::<crate::files_dock::FilesOpen>();
+    let rev = use_context::<crate::plugins_page::Rev>();
+    let models = use_context::<crate::settings::ModelsDraft>().0;
     use_future(move || {
-        let (asked, env) = (asked.clone(), env.clone());
+        let (asked, env, shell) = (asked.clone(), env.clone(), shell.clone());
         async move {
             loop {
                 // Taken before waiting: the lock must not live across an await.
@@ -85,6 +87,11 @@ pub fn use_answers(asked: Asked, show: Shows) {
                     continue;
                 }
                 let answer = match ask {
+                    UiAsk::Editing(Item::Models) => Ok(json!(*models.peek())),
+                    // Settings would close, and what is typed there with it.
+                    ask if *models.peek() && leaves_settings(&ask) => {
+                        Err(t("assistant.models_editing").into())
+                    }
                     UiAsk::Png(svg) => mo_ta::png(&svg).await.map(|b| json!(b)),
                     UiAsk::Table(stdin) => {
                         let shown = show.orders.call(());
@@ -99,6 +106,11 @@ pub fn use_answers(asked: Asked, show: Shows) {
                         { files }.0.set(Some(path));
                         Ok(Value::Null)
                     }
+                    UiAsk::Shell(act) => shell.act(act),
+                    UiAsk::Refresh => {
+                        rev.bump();
+                        Ok(Value::Null)
+                    }
                     other => answer(other, &env, page, desk, runner, trial, show),
                 };
                 // The turn may have been stopped meanwhile.
@@ -106,6 +118,16 @@ pub fn use_answers(asked: Asked, show: Shows) {
             }
         }
     });
+}
+
+fn leaves_settings(ask: &UiAsk) -> bool {
+    match ask {
+        UiAsk::Open(_) | UiAsk::Table(_) => true,
+        UiAsk::Shell(ShellAct::Page(name)) => {
+            !["settings/", "plugin/"].iter().any(|p| name.starts_with(p))
+        }
+        _ => false,
+    }
 }
 
 fn answer(
@@ -157,7 +179,7 @@ fn answer(
             match item {
                 Item::Doc(id) => desk.show_document(id),
                 Item::Process(skill) => page.go(Some(skill), None),
-                Item::Orders { .. } => {}
+                Item::Orders { .. } | Item::Models => {}
             }
             Ok(Value::Null)
         }
@@ -180,9 +202,12 @@ fn answer(
         }
         // Answered before they get here.
         UiAsk::Png(_)
+        | UiAsk::Shell(_)
+        | UiAsk::Refresh
         | UiAsk::Table(_)
         | UiAsk::File(_)
-        | UiAsk::Changed(Item::Orders { .. })
+        | UiAsk::Editing(Item::Models)
+        | UiAsk::Changed(Item::Orders { .. } | Item::Models)
         | UiAsk::OrdersChanged { .. }
         | UiAsk::OrderAi { .. } => Err(t("assistant.ui_silent").into()),
     }

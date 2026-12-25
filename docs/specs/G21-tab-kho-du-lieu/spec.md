@@ -36,9 +36,10 @@ Tab này không có đường riêng cho trợ lý. Trợ lý dùng các công c
 | Xem, tìm, đếm đơn; tìm tấm; tìm tin nhắn; mở hồ sơ đơn | `xem_kho_don` |
 | Chốt, mở chốt, đánh dấu tấm đã xem | `sua_kho_don` (AHW hỏi trước) |
 | Tìm đơn giống bằng mã, tệp hoặc mô tả | `tim_tuong_tu` |
-| Xem bản ghi của bảng DuckDB bất kỳ, sơ đồ điểm, đường đi | Chưa có công cụ; phải khai thêm ở plugin `ohta-kho` |
+| Xem dữ liệu tri thức (vật liệu, khuôn, công đoạn, quy chuẩn) | `xem_du_lieu` |
+| Xem bảng DuckDB, sơ đồ điểm, đường đi | Chỉ người dùng: đây là hình để người xem. Trợ lý đọc cùng dữ liệu bằng ba công cụ trên |
 
-Bảng "việc người dùng làm được" của G22 (điều 38) chưa có trên `main`, nên G21 chưa ghi vào đó.
+Việc chỉ người dùng làm đã ghi vào `crates/ahw-core/src/assistant/app/viec.rs` (G22 điều 38). Công cụ của plugin không ghi ở đó, vì bảng ấy chỉ giữ công cụ của app.
 
 ## Test
 

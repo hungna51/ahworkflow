@@ -19,6 +19,7 @@ AI làm cả 9 bước. Người chỉ duyệt 5 bước (1, 2, 3, 4, 7): dừng
 ## Trong dự án này
 
 - Đọc trước: `docs/decisions.md` (quyết định đã chốt), `docs/spec/AHWorkflow_Spec.md` (spec gốc sản phẩm). `docs/DESIGN.md` chỉ mô tả giao diện, không thay spec tính năng.
+- Spec của tính năng mới phải có mục "Trợ lý làm việc này bằng gì": nêu công cụ của trợ lý cho từng việc người dùng làm được, hoặc lý do chỉ người dùng làm (G22). Ghi việc đó vào `crates/ahw-core/src/assistant/app/viec.rs`.
 - Mỗi giai đoạn (G0 đến G5) có thư mục `docs/specs/<giai-đoạn>/`, mỗi bước ghi vào một file:
 
   | Bước | File |

@@ -21,4 +21,7 @@ mod textcall;
 pub mod tools;
 
 pub use redact::Redactor;
-pub use settings::{ALWAYS_ASK, AssistantSettings, Level, PANEL_MIN_WIDTH, SettingsError};
+pub use settings::{
+    ALWAYS_ASK, AssistantSettings, Level, MAX_STEPS, MAX_WARM_CHATS, MAX_WARM_HOURS,
+    PANEL_MIN_WIDTH, SettingsError,
+};
