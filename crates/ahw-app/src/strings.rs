@@ -98,6 +98,10 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("assistant.tool.remove_plugin", "Gỡ plugin"),
     ("assistant.tool.set_key", "Đặt khóa"),
     ("assistant.tool.delete_key", "Xóa khóa"),
+    (
+        "assistant.always_why_app",
+        "Việc này luôn hỏi trước, kể cả ở chế độ Auto.",
+    ),
     ("assistant.tool.diagram_list", "Xem danh sách sơ đồ"),
     ("assistant.tool.diagram_get", "Đọc sơ đồ"),
     ("assistant.tool.diagram_save", "Vẽ sơ đồ"),

@@ -1,6 +1,7 @@
 //! What a call that asks first says in words (G19 batch 2): a readable title, why it asks and,
 //! for Claude Code's own tools, the whole command. The exact arguments stay one click away.
 
+use ahw_core::assistant::ALWAYS_ASK;
 use ahw_core::assistant::tools::always_asks;
 use serde_json::Value;
 
@@ -59,7 +60,14 @@ pub fn readable(tool: &str, args: &Value, summary: &str) -> Readable {
     };
     Readable {
         title,
-        why: always_asks(tool).then(|| t("assistant.always_why").to_owned()),
+        why: always_asks(tool).then(|| {
+            // Those of the app can be taken back; they ask for what they touch.
+            let key = match ALWAYS_ASK.contains(&tool) {
+                true => "assistant.always_why",
+                false => "assistant.always_why_app",
+            };
+            t(key).to_owned()
+        }),
         full,
     }
 }
