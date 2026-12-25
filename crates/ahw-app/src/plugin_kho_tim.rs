@@ -11,7 +11,7 @@ use crate::plugin_kho_bang::{Talk, use_settled_text};
 use crate::plugin_kho_bc::Desk;
 use crate::plugin_kho_cap::{place_of, place_of_table};
 use crate::plugin_kho_ho_so::Go;
-use crate::plugin_kho_muc::{Facts, Place, Sec, Spot, dot, thousands};
+use crate::plugin_kho_muc::{Facts, Place, Sec, Sheet, Spot, dot, thousands};
 use crate::strings::t;
 
 /// Rows of one table among the results; the store sends no more.
@@ -61,6 +61,15 @@ impl Words {
 fn list_of(table: &str, words: &str, kho: &Kho, facts: &Facts) -> Option<To> {
     let mut words = words.to_owned();
     let mut place = match table {
+        // The store can list what its search counts.
+        _ if facts.table(table).is_some_and(|b| b.read_only()) => {
+            let sec = if table == "quy_chuan" {
+                Sec::Firms
+            } else {
+                place_of_table(table, facts).map_or(Sec::Orders, |p| p.sec)
+            };
+            Place::new(sec, Spot::Sheet(Sheet::Data(table.to_owned())))
+        }
         "tam_cong_doan" | "tam_hinh" | "tep" | "don_kho" => return None,
         // The plates are looked up by a material of the store.
         "tam" => {
@@ -77,15 +86,17 @@ fn list_of(table: &str, words: &str, kho: &Kho, facts: &Facts) -> Option<To> {
     })
 }
 
-/// The list with the words as the store wrote them: its own search does not read as loosely.
+/// The list with the typed words in its search.
 fn whole(b: &FoundTable, words: &str, kho: &Kho, facts: &Facts) -> Option<To> {
     let words = match b.dong.first() {
         // The table is found by its name: all of it.
         None => String::new(),
-        Some(r) => ([&r.khop, &r.ten].into_iter())
+        // These two do not read as loosely as the search.
+        Some(r) if ["don", "chat"].contains(&b.bang.as_str()) => ([&r.khop, &r.ten].into_iter())
             .map(|s| as_written(words, s))
             .find(|s| s != words.trim())
             .unwrap_or_else(|| words.trim().to_owned()),
+        Some(_) => words.trim().to_owned(),
     };
     list_of(&b.bang, &words, kho, facts)
 }
@@ -143,11 +154,11 @@ pub(crate) fn Finder(
     let go = use_callback(move |(to, message): (To, Option<(String, i64)>)| {
         words.clear();
         on_go.call(to);
-        if let (Some(d), Some(m)) = (desk, message) {
-            let mut at = d.message;
-            at.set(Some(m));
+        if let (Some(mut d), Some(m)) = (desk, message) {
+            d.message.set(Some(m));
+            // The message takes the focus, not the top of its order.
+            d.aim.set(false);
         }
-        focus(":is(#kho-ho-so-ten, #kho-khung)");
     });
     let status = match &found {
         Some(f) if f.muc.iter().all(|m| m.bang.is_empty()) => {
@@ -248,7 +259,6 @@ mod tests {
     use crate::a11y::assert_controls_named;
     use crate::plugin_kho_bang::use_kept_talk;
     use crate::plugin_kho_cap::tests::{coded, firms};
-    use crate::plugin_kho_muc::Sheet;
     use serde_json::json;
 
     fn row(ma: &str, ten: &str, khop: &str) -> FoundRow {
@@ -352,7 +362,10 @@ mod tests {
             "be mat",
         )
         .unwrap();
-        assert_eq!((text.as_str(), place.as_table), ("Bề mặt", true));
+        assert_eq!((text.as_str(), place.as_table), ("be mat", true));
+        // The list of the orders reads a code only as it is written.
+        let order = vec![row("D-DON-0101", "Z-101", "Z-101")];
+        assert_eq!(words(&b("don", order), "z 101").unwrap().0, "Z-101");
         let (_, place) = words(&b("be_90", vec![row("", "SUS", "")]), "sus").unwrap();
         assert!(!place.as_table);
         // Found by the name of the table: nothing is filtered away.
@@ -365,6 +378,33 @@ mod tests {
         );
         assert_eq!(words(&b("tam", plate()), "A1"), None);
         assert_eq!(words(&b("tep", plate()), "a1"), None);
+    }
+
+    /// A store that can list what its search counts: every table opens, with the typed words.
+    #[test]
+    fn the_whole_table_of_plates_files_and_standards_opens_as_a_list() {
+        let (kho, facts) = (
+            firms(),
+            Facts::read(&crate::plugin_kho_gia::tests::priced()),
+        );
+        for (table, sec) in [
+            ("tam", Sec::Orders),
+            ("tam_cong_doan", Sec::Orders),
+            ("tam_hinh", Sec::Orders),
+            ("tep", Sec::Orders),
+            ("don_kho", Sec::Orders),
+            ("quy_chuan", Sec::Firms),
+        ] {
+            let to = list_of(table, "a 1", &kho, &facts);
+            let place = Place::new(sec, Spot::Sheet(Sheet::Data(table.into())));
+            let want = To::Table {
+                table: table.into(),
+                place,
+                words: "a 1".into(),
+            };
+            assert_eq!(to, Some(want));
+            assert!(facts.table(table).is_some_and(|b| b.read_only()), "{table}");
+        }
     }
 
     fn drawn(q: &'static str, answer: Value, refused: Option<&'static str>) -> String {

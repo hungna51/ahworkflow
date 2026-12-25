@@ -3,7 +3,9 @@
 //! by the drawing code of the Workflow tab.
 
 use ahw_core::plugin_kho::{Company, Kho};
-use ahw_core::plugin_kho_du::{Detail, ORDERS, Order, Orders, Row, answer, query, text};
+use ahw_core::plugin_kho_du::{
+    Detail, ORDERS, Order, Orders, PRICE_KINDS, Row, answer, query, text,
+};
 use ahw_core::plugin_kho_mt::{ARROWS, Arrow, Arrows, Branch, End, Relation, Relations};
 use dioxus::prelude::*;
 use serde_json::{Map as Answers, Value, json};
@@ -165,7 +167,8 @@ impl Map {
         match self {
             Map::Surfaces => &["be_mat"],
             Map::Dies => &["khuon", "be_90", "be_thu", "be_nhon", "be_nhon_r"],
-            Map::Prices | Map::Standards => &["cong_doan"],
+            Map::Prices => &["cong_doan", PRICE_KINDS],
+            Map::Standards => &["cong_doan"],
             _ => &[],
         }
     }
@@ -502,22 +505,42 @@ impl Source<'_> {
         all
     }
 
-    /// The names of the prices are not in the store yet: their columns stay empty.
+    /// A line for each kind of price a kind of work is counted by. A kind of work without one keeps its
+    /// line, the columns of the prices stay empty.
     fn prices(&self) -> Vec<Line> {
         let of = |r: &Row, k: &str| r.get(k).map(text).unwrap_or_default();
-        let one = |r: &Row| Line {
-            cells: vec![
-                self.named("Nhóm công đoạn", Some(&of(r, "nhom"))),
-                self.row("cong_doan", Some(&of(r, "ten"))),
-                None,
-                None,
-            ],
-            steps: vec![Step {
-                relation: "Q-QH-0010",
-                rows: vec![of(r, "ma_id")],
-            }],
+        let step = |relation, r: &Row| Step {
+            relation,
+            rows: vec![of(r, "ma_id")],
         };
-        self.rows.rows("cong_doan").iter().map(one).collect()
+        let mut all = vec![];
+        for r in self.rows.rows("cong_doan") {
+            let work = of(r, "ten");
+            let line = Line {
+                cells: vec![
+                    self.named("Nhóm công đoạn", Some(&of(r, "nhom"))),
+                    self.row("cong_doan", Some(&work)),
+                    None,
+                    None,
+                ],
+                steps: vec![step("Q-QH-0010", r)],
+            };
+            let from = all.len();
+            for k in self.rows.rows(PRICE_KINDS) {
+                if !of(k, "cong_doan").split(',').any(|w| w.trim() == work) {
+                    continue;
+                }
+                let mut one = line.clone();
+                one.cells[2] = self.row(PRICE_KINDS, Some(&of(k, "ten")));
+                one.cells[3] = self.named("Nhánh giá", Some(&of(k, "nhanh")));
+                one.steps.extend([step("Q-QH-0026", k), step("", k)]);
+                all.push(one);
+            }
+            if all.len() == from {
+                all.push(line);
+            }
+        }
+        all
     }
 
     fn standards(&self) -> Vec<Line> {
@@ -1861,7 +1884,7 @@ fn below_columns(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::a11y::assert_controls_named;
     use crate::plugin_kho_cap::tests::{coded, firms};
@@ -2068,6 +2091,23 @@ mod tests {
     fn columns(map: Map) -> Columns {
         let (kho, rows) = (store(), rows());
         columns_of(map, &kho, &rows, &rows, None, &[], &Answers::new())
+    }
+
+    /// The names in each column of the diagram of the prices.
+    pub(crate) fn price_columns(data: &serde_json::Map<String, Value>) -> Vec<Vec<String>> {
+        let facts = Facts::read(data);
+        let c = columns_of(
+            Map::Prices,
+            &store(),
+            &facts,
+            &facts,
+            None,
+            &[],
+            &Answers::new(),
+        );
+        (c.cells.iter())
+            .map(|all| all.iter().map(|b| b.1.name.clone()).collect())
+            .collect()
     }
 
     fn sizes(c: &Columns) -> (Vec<usize>, usize) {

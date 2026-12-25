@@ -55,8 +55,8 @@ pub fn find_query(words: &str) -> Option<Value> {
     Some(query(&format!("tim:{words}"), DATA, args))
 }
 
-/// The words as the store wrote them in `cell`: the filter of a table does not read as loosely as the
-/// search, `be mat` would find nothing in it.
+/// The words as the store wrote them in `cell`: the lists of the orders and of their messages do not
+/// read as loosely as the search, `z 101` would find no order Z-101 there.
 pub fn as_written(words: &str, cell: &str) -> String {
     let want = loose(words);
     let at: Vec<usize> = (cell.char_indices().map(|c| c.0))
@@ -138,6 +138,8 @@ pub struct Past {
     /// Of the hole, or of the case.
     pub ma_id: String,
     pub don: String,
+    /// A case written down for an order the store has no copy of has none.
+    pub id_don: Value,
     #[serde(deserialize_with = "or_empty")]
     pub cong_ty: String,
     #[serde(deserialize_with = "or_empty")]
@@ -285,11 +287,14 @@ pub struct Holes {
     pub lo: Vec<Hole>,
 }
 
-/// One page of the holes; `unsure`: only those the store could not measure.
-pub fn holes_query(firm: &str, unsure: bool, from: u64) -> Value {
+/// One page of the holes of this company, material and die, each a part of the name; `unsure`: only
+/// those the store could not measure.
+pub fn holes_query(of: [&str; 3], unsure: bool, from: u64) -> Value {
     let mut a = json!({ "hanh_dong": "lo-gan-be", "gioi_han": PAGE, "tu": from });
-    if !firm.trim().is_empty() {
-        a["khach"] = firm.trim().into();
+    for (key, s) in ["khach", "vat_lieu", "khuon"].into_iter().zip(of) {
+        if !s.trim().is_empty() {
+            a[key] = s.trim().into();
+        }
     }
     if unsure {
         a["chua_ro"] = true.into();
@@ -400,14 +405,18 @@ mod tests {
 
     #[test]
     fn the_holes_are_asked_a_page_at_a_time() {
-        let q = holes_query(" A ", true, 50);
+        let q = holes_query([" A ", "", " "], true, 50);
         assert_eq!(
             q["args"],
             json!({ "hanh_dong": "lo-gan-be", "gioi_han": 50, "tu": 50, "khach": "A", "chua_ro": true })
         );
         assert_eq!(
-            holes_query("", false, 0)["args"],
+            holes_query([""; 3], false, 0)["args"],
             json!({ "hanh_dong": "lo-gan-be", "gioi_han": 50, "tu": 0 })
+        );
+        assert_eq!(
+            holes_query(["", " SUS304 2B", "V12"], false, 0)["args"],
+            json!({ "hanh_dong": "lo-gan-be", "gioi_han": 50, "tu": 0, "vat_lieu": "SUS304 2B", "khuon": "V12" })
         );
     }
 }

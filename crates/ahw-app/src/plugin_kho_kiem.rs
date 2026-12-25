@@ -18,7 +18,7 @@ use crate::plugin_kho_bang::Talk;
 use crate::plugin_kho_bc::{Desk, ProofBox, use_proof};
 use crate::plugin_kho_cap::{place_of, place_of_table};
 use crate::plugin_kho_ho_so::strict_tag;
-use crate::plugin_kho_muc::{Facts, whole_table};
+use crate::plugin_kho_muc::{Facts, Place, Sec, Spot, whole_table};
 use crate::plugin_kho_tim::To;
 use crate::strings::t;
 
@@ -166,6 +166,12 @@ fn past(p: &Past) -> String {
     );
     all.extend(p.cach_lam.clone().filter(|s| !s.is_empty()));
     all.join(", ")
+}
+
+/// The record of that order, when the store has a copy of it.
+fn place_of_past(p: &Past) -> Option<To> {
+    let id = Some(text(&p.id_don)).filter(|id| !id.is_empty())?;
+    Some(To::Entry((Place::new(Sec::Orders, Spot::Main), Some(id))))
 }
 
 /// The panel at the right.
@@ -400,14 +406,15 @@ fn Question(
         })
     };
     let link = |p: &Past| {
-        // The list of the orders with this code in its search: the store gives no id here.
-        let to = place_of_table("don", &facts).map(|mut place| {
+        // Without a copy of the order: the list of the orders with this code in its search.
+        let to = place_of_past(p).or_else(|| {
+            let mut place = place_of_table("don", &facts)?;
             place.as_table = true;
-            To::Table {
+            Some(To::Table {
                 table: "don".into(),
                 place,
                 words: p.don.clone(),
-            }
+            })
         });
         let words = past(p);
         rsx! {
@@ -679,6 +686,19 @@ mod tests {
         let h = drawn(PLATE, "soan-hoi", json!({ "nay": v }));
         holds(&h, &[t("kho.k_no_question"), "Theo quy chuẩn riêng."]);
         assert!(!h.contains("kho-chep") && !h.contains("kho-tra-loi"), "{h}");
+    }
+
+    /// The order a question goes by opens itself, not a list with its code in the search.
+    #[test]
+    fn an_order_the_question_goes_by_is_opened_by_its_id() {
+        let p = |v: Value| place_of_past(&serde_json::from_value(v).unwrap());
+        let to = (Place::new(Sec::Orders, Spot::Main), Some("7".to_owned()));
+        assert_eq!(
+            p(json!({ "don": "900112", "id_don": 7 })),
+            Some(To::Entry(to))
+        );
+        // A case written down without an order leads nowhere.
+        assert_eq!(p(json!({ "don": "" })), None);
     }
 
     thread_local! {

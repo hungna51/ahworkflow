@@ -6,7 +6,7 @@ use ahw_core::plugin_kho_du::{answer, text};
 use ahw_core::plugin_kho_kiem::{Hole, Holes as Found, holes_query};
 use dioxus::prelude::*;
 
-use crate::plugin_kho::{BOX, BTN, COMPANIES, MINOR, NOTE};
+use crate::plugin_kho::{BOX, BTN, COMPANIES, MATERIALS, MINOR, NOTE};
 use crate::plugin_kho_bang::{Note, Pager, use_settled_text, use_talk};
 use crate::plugin_kho_cap::IdButton;
 use crate::plugin_kho_don::{HEAD, TD};
@@ -14,6 +14,22 @@ use crate::plugin_kho_ho_so::Go;
 use crate::plugin_kho_muc::{Place, Sec, Spot};
 use crate::plugin_tab::Run;
 use crate::strings::t;
+
+/// What is typed in a box, and what the store is asked once the typing stops, from the first page on.
+fn use_filter(mut from: Signal<u64>) -> (Signal<String>, Signal<String>) {
+    let typed = use_signal(String::new);
+    let mut asked = use_signal(String::new);
+    use_settled_text(
+        typed,
+        use_callback(move |s: String| {
+            if *asked.peek() != s {
+                asked.set(s);
+                from.set(0);
+            }
+        }),
+    );
+    (typed, asked)
+}
 
 #[component]
 pub(crate) fn Holes(
@@ -25,21 +41,22 @@ pub(crate) fn Holes(
     /// Its heading.
     children: Element,
 ) -> Element {
-    let mut typed = use_signal(String::new);
-    let mut firm = use_signal(String::new);
-    let mut unsure = use_signal(|| false);
     let mut from = use_signal(|| 0u64);
-    use_settled_text(
-        typed,
-        use_callback(move |s: String| {
-            if *firm.peek() != s {
-                firm.set(s);
-                from.set(0);
-            }
-        }),
-    );
+    let mut unsure = use_signal(|| false);
+    let (firm_typed, firm) = use_filter(from);
+    let (material_typed, material) = use_filter(from);
+    let (die_typed, die) = use_filter(from);
+    let boxes = [
+        (firm_typed, Some(COMPANIES), "kho.c_customer"),
+        (material_typed, Some(MATERIALS), "kho.c_material"),
+        (die_typed, None, "kho.dies"),
+    ];
     let talk = use_talk(
-        vec![holes_query(&firm.read(), unsure(), from())],
+        vec![holes_query(
+            [&firm.read(), &material.read(), &die.read()],
+            unsure(),
+            from(),
+        )],
         kho.as_ref(),
         rev,
         disabled,
@@ -53,14 +70,17 @@ pub(crate) fn Holes(
             {children}
             p { class: NOTE, {t("kho.holes_about")} }
             div { class: "flex flex-wrap items-center gap-2",
-                input {
-                    class: format!("{BOX} [@container(min-width:860px)]:w-[260px]"),
-                    r#type: "search",
-                    list: COMPANIES,
-                    "aria-label": t("kho.c_customer"),
-                    placeholder: t("kho.c_customer"),
-                    value: typed(),
-                    oninput: move |e| typed.set(e.value()),
+                for (mut typed, list, words) in boxes {
+                    input {
+                        key: "{words}",
+                        class: format!("{BOX} [@container(min-width:860px)]:w-[190px]"),
+                        r#type: "search",
+                        list,
+                        "aria-label": t(words),
+                        placeholder: t(words),
+                        value: typed(),
+                        oninput: move |e| typed.set(e.value()),
+                    }
                 }
                 button {
                     class: format!("{BTN} aria-pressed:border-[var(--accent-c)] aria-pressed:text-[var(--accent-c)]"),

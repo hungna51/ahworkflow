@@ -373,6 +373,21 @@ pub(crate) mod tests {
         }
     }
 
+    /// G18i 6.4: the record of a kind of work names the kinds of price it is counted by.
+    #[test]
+    fn the_diagram_of_work_and_prices_has_the_kinds_of_price_and_their_branches() {
+        let got = crate::plugin_kho_so_do::tests::price_columns(&priced());
+        assert_eq!(
+            got,
+            [
+                vec!["Bẻ", "Lỗ"],
+                vec!["Bẻ", "Khoan", "Taro"],
+                vec!["Bẻ"],
+                vec!["Thành phần tiền"]
+            ]
+        );
+    }
+
     /// G18i 5.2 and GIA-17: the old and the new number are seen first, and the old one goes along.
     #[test]
     fn a_number_is_sent_with_the_old_one_after_both_were_seen() {
