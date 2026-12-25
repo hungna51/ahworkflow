@@ -194,7 +194,11 @@ pub(super) fn back(data_dir: &Path, entry: &Entry) -> Result<Option<u64>, String
             None if f.after.is_some() => fs::remove_file(&f.path),
             None => Ok(()),
         };
-        done.map_err(|e| format!("{}: {e}", f.path.display()))?;
+        if let Err(e) = done {
+            // Half of it back would never match again.
+            put_back(now.as_deref().unwrap_or_default());
+            return Err(format!("{}: {e}", f.path.display()));
+        }
     }
     if let Some(e) = all.iter_mut().find(|e| e.id == entry.id) {
         e.undone = true;

@@ -157,6 +157,9 @@ fn process<'a>(book: &'a Book, skill: &str) -> Result<&'a Process, String> {
 /// The rules `args` give, with the ids and times the old ones have.
 fn rules_of(args: &Value, book: &Book, skill: &str) -> Result<Vec<Rule>, String> {
     let mut said = args["rules"].clone();
+    if (said.as_array()).is_some_and(|all| all.iter().any(|r| !r.is_object())) {
+        return Err("mỗi điều kiện trong `rules` phải là một đối tượng".into());
+    }
     let all = || book.processes.iter().flat_map(|p| &p.rules);
     let mut taken: Vec<String> = all().map(|r| r.id.clone()).collect();
     for r in said.as_array_mut().into_iter().flatten() {
@@ -223,7 +226,7 @@ fn rules_words(rules: &[Rule]) -> String {
 }
 
 /// Only the lines that change, as `- old` and `+ new`.
-fn lines_changed(old: &str, new: &str) -> String {
+fn lines_changed(old: &str, new: &str, most: usize) -> String {
     let all: Vec<String> = (skill::diff(old, new).into_iter())
         .filter_map(|l| match l {
             DiffLine::Same(_) => None,
@@ -231,9 +234,9 @@ fn lines_changed(old: &str, new: &str) -> String {
             DiffLine::In(l) => Some(format!("+ {l}")),
         })
         .collect();
-    let mut out = all[..all.len().min(CARD_LINES)].join("\n");
-    if all.len() > CARD_LINES {
-        out += &format!("\n(còn {} dòng nữa)", all.len() - CARD_LINES);
+    let mut out = all[..all.len().min(most)].join("\n");
+    if all.len() > most {
+        out += &format!("\n(còn {} dòng nữa)", all.len() - most);
     }
     out
 }
@@ -253,7 +256,8 @@ fn edits_of(args: &Value) -> Result<Vec<Edit>, String> {
 }
 
 pub(super) fn describe(tools: &Tools, name: &str, args: &Value) -> Option<String> {
-    let skill = args["skill"].as_str().unwrap_or("?");
+    // Read as `call` reads it: the card must speak of what will be written.
+    let skill = text(args, "skill").unwrap_or("?");
     let open = || Skill::open(&tools.env()?.skills_dir, skill).map_err(|e| e.to_string());
     // What cannot be shown is said: the user must not agree to something unseen.
     let or_why =
@@ -262,12 +266,24 @@ pub(super) fn describe(tools: &Tools, name: &str, args: &Value) -> Option<String
         "process_rules" => or_why(Book::load(&tools.data_dir).and_then(|book| {
             let p = process(&book, skill)?;
             let new = rules_of(args, &book, skill)?;
-            Ok(format!(
+            let mut words = format!(
                 "Đổi điều kiện của quy trình \"{}\".\nĐang là: {}\nSẽ là: {}",
                 p.name,
                 rules_words(&p.rules),
                 rules_words(&new)
-            ))
+            );
+            let one = args["per_order"].as_bool().unwrap_or(p.per_order);
+            if one != p.per_order {
+                words += if one {
+                    "\nĐổi sang mỗi đơn khớp mở một phiên riêng"
+                } else {
+                    "\nĐổi sang một phiên chung cho mọi đơn khớp"
+                };
+            }
+            if let Some(name) = args["name"].as_str().filter(|n| n.trim() != p.name) {
+                words += &format!("\nĐổi tên thành \"{}\"", name.trim());
+            }
+            Ok(words)
         })),
         "process_remove" => or_why(Book::load(&tools.data_dir).and_then(|book| {
             let p = process(&book, skill)?;
@@ -283,13 +299,13 @@ pub(super) fn describe(tools: &Tools, name: &str, args: &Value) -> Option<String
         },
         "skill_create" => format!(
             "Tạo skill mới `{skill}`:\n{}",
-            lines_changed("", args["text"].as_str().unwrap_or_default())
+            lines_changed("", args["text"].as_str().unwrap_or_default(), CARD_LINES)
         ),
         "skill_edit" => or_why(open().and_then(|s| {
             let new = skill::apply(&s.text, &edits_of(args)?).map_err(|e| e.to_string())?;
             Ok(format!(
                 "Sửa skill `{skill}`:\n{}",
-                lines_changed(&s.text, &new)
+                lines_changed(&s.text, &new, CARD_LINES)
             ))
         })),
         "skill_restore" => or_why(open().and_then(|s| {
@@ -297,7 +313,8 @@ pub(super) fn describe(tools: &Tools, name: &str, args: &Value) -> Option<String
             let old = s.kept_text(version).map_err(|e| e.to_string())?;
             Ok(format!(
                 "Đưa skill `{skill}` về bản {version}:\n{}",
-                lines_changed(&s.text, &old)
+                // Whole: the arguments of the card hold only the version.
+                lines_changed(&s.text, &old, usize::MAX)
             ))
         })),
         _ => return None,
@@ -307,7 +324,7 @@ pub(super) fn describe(tools: &Tools, name: &str, args: &Value) -> Option<String
 impl Tools {
     /// Whether these rules open sessions by themselves, or change ones that do.
     pub(super) fn rules_ask(&self, args: &Value) -> bool {
-        let skill = args["skill"].as_str().unwrap_or_default();
+        let skill = text(args, "skill").unwrap_or_default();
         let Ok(book) = Book::load(&self.data_dir) else {
             return true;
         };
@@ -370,7 +387,15 @@ pub(super) fn call(tools: &Tools, name: &str, args: &Value) -> Result<Value, Str
         tools.not_editing(item.clone())?;
         tools.write(name, &format!("process/{id}"), words, asked, files, work)
     };
-    let save_book = |old: &Book, new: &Book| new.clone().save(data, old, now_ms());
+    let save_book = |old: &Book, new: &Book| {
+        // The window was asked meanwhile: the user may have saved.
+        if Book::load(data)? != *old {
+            return Err(
+                "quy trình vừa được sửa ở chỗ khác, chưa ghi gì. Đọc lại rồi làm lại".into(),
+            );
+        }
+        new.clone().save(data, old, now_ms())
+    };
     match name {
         "process_get" => {
             let skill = open();

@@ -3,14 +3,14 @@
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ahw_core::assistant::app::{Item, UiAsk};
 use dioxus::prelude::*;
 use serde_json::{Value, json};
 
 use super::dieu_kien::TryRules;
-use super::trang::Page;
+use super::trang::{Page, Panel};
 use super::{Env, Runner, mo_ta};
 use crate::strings::t;
 
@@ -18,7 +18,8 @@ use crate::strings::t;
 const WAIT: Duration = Duration::from_secs(20);
 
 type Answer = Result<Value, String>;
-type Message = (UiAsk, Sender<Answer>);
+/// With the time after which nobody waits for the answer.
+type Message = (UiAsk, Instant, Sender<Answer>);
 
 /// The side of the tools.
 pub struct Asker(Mutex<Sender<Message>>);
@@ -36,7 +37,11 @@ impl Asker {
     pub fn ask(&self, ask: UiAsk) -> Answer {
         let gone = |_| t("assistant.ui_silent").to_owned();
         let (tx, rx) = channel();
-        let sent = (self.0.lock().unwrap_or_else(PoisonError::into_inner)).send((ask, tx));
+        let sent = (self.0.lock().unwrap_or_else(PoisonError::into_inner)).send((
+            ask,
+            Instant::now() + WAIT,
+            tx,
+        ));
         sent.map_err(|_| t("assistant.ui_silent").to_owned())?;
         rx.recv_timeout(WAIT).map_err(gone)?
     }
@@ -55,10 +60,14 @@ pub fn use_answers(asked: Asked, show: Callback<()>) {
             loop {
                 // Taken before waiting: the lock must not live across an await.
                 let next = (asked.0.lock().unwrap_or_else(PoisonError::into_inner)).try_recv();
-                let Ok((ask, back)) = next else {
+                let Ok((ask, until, back)) = next else {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 };
+                // The tool said it failed: doing it now would open a session nobody expects.
+                if Instant::now() >= until {
+                    continue;
+                }
                 let answer = match ask {
                     UiAsk::Png(svg) => mo_ta::png(&svg).await.map(|b| json!(b)),
                     other => answer(other, &env, page, desk, runner, trial, show),
@@ -99,6 +108,12 @@ fn answer(
             Ok(Value::Null)
         }
         UiAsk::Open(item) => {
+            // Leaving would lose what is typed there or waits for a yes.
+            if page.rules_draft.peek().is_some()
+                || matches!(&*page.panel.peek(), Panel::Compare(..) | Panel::NewSkill(_))
+            {
+                return Err(t("assistant.ui_editing").into());
+            }
             show.call(());
             match item {
                 Item::Doc(id) => desk.show_document(id),
@@ -138,7 +153,7 @@ mod tests {
         let window = {
             let asked = asked.clone();
             std::thread::spawn(move || {
-                let (ask, back) = asked.0.lock().unwrap().recv().unwrap();
+                let (ask, _, back) = asked.0.lock().unwrap().recv().unwrap();
                 back.send(Ok(json!(true))).unwrap();
                 ask
             })

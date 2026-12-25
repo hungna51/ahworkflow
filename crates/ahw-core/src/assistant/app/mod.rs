@@ -137,7 +137,8 @@ impl Tools {
     pub(super) fn app_level(&self, row: &Row, args: &Value) -> Level {
         let asks = match row.name {
             "process_rules" => self.rules_ask(args),
-            "undo_change" => undo::find(&self.data_dir, args["id"].as_u64()).is_ok_and(|e| e.asked),
+            // Without an id it is refused, so no card.
+            "undo_change" => !args["id"].is_null() && self.to_undo(args).is_ok_and(|e| e.asked),
             _ => false,
         };
         if asks { Level::Ask } else { row.level }
@@ -146,7 +147,7 @@ impl Tools {
     /// What the card says; `None` when the tool has no words of its own.
     pub(super) fn app_describe(&self, name: &str, args: &Value) -> Option<String> {
         if name == "undo_change" {
-            let e = undo::find(&self.data_dir, args["id"].as_u64()).ok()?;
+            let e = self.to_undo(args).ok()?;
             return Some(format!("Hoàn tác: {}", e.words));
         }
         diagrams::describe(self, name, args).or_else(|| processes::describe(self, name, args))
@@ -207,8 +208,24 @@ impl Tools {
         told && (!open || self.host.ui(UiAsk::Open(item.clone())).is_ok())
     }
 
+    /// The change `undo_change` was told to take back.
+    fn to_undo(&self, args: &Value) -> Result<undo::Entry, String> {
+        let id = &args["id"];
+        if !id.is_null() && !id.is_u64() {
+            return Err("đối số `id` phải là số trong `undo_id`".into());
+        }
+        undo::find(&self.data_dir, id.as_u64())
+    }
+
     fn undo_change(&self, args: &Value) -> Result<Value, String> {
-        let entry = undo::find(&self.data_dir, args["id"].as_u64())?;
+        let entry = self.to_undo(args)?;
+        // Another chat may add a change while the card waits, and "the last one" would move.
+        if entry.asked && args["id"].is_null() {
+            return Err(format!(
+                "việc gần nhất là \"{}\", hoàn tác nó phải hỏi trước. Gọi lại kèm `id` {}",
+                entry.words, entry.id
+            ));
+        }
         let item = match entry.target.split_once('/') {
             Some(("diagram", id)) => Some(Item::Doc(id.to_owned())),
             Some(("process", skill)) => Some(Item::Process(skill.to_owned())),

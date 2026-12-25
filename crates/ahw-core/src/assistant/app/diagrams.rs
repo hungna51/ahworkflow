@@ -97,7 +97,7 @@ pub(super) fn describe(tools: &Tools, name: &str, args: &Value) -> Option<String
     if name != "diagram_delete" {
         return None;
     }
-    let id = args["id"].as_str().unwrap_or("?");
+    let id = text(args, "id").unwrap_or("?");
     let name = Doc::load(&tools.data_dir, id).map_or_else(|_| id.to_owned(), |d| d.name);
     Some(format!(
         "Xóa sơ đồ \"{name}\" (`{id}`) khỏi Mô tả. Bản cuối vẫn lấy lại được."

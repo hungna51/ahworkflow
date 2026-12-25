@@ -259,6 +259,21 @@ fn text_rules(command: &str) -> Option<Guard> {
     if command.to_lowercase().contains("donai") {
         return ask("Lệnh đụng tới sổ và cài đặt gửi của AHW");
     }
+    // The files of `protected`, by name: a command may write them from any folder.
+    const KEPT: [&str; 6] = [
+        "quy-trinh",
+        "quy-trinh.json",
+        "mo-ta",
+        "settings.json",
+        "undo.json",
+        "models.json",
+    ];
+    if (command.to_lowercase())
+        .split(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '-' | '_')))
+        .any(|w| KEPT.contains(&w.trim_end_matches('.')))
+    {
+        return ask("Lệnh đụng tới tệp dữ liệu của AHW");
+    }
     // Before the other rules: a send cannot be undone, so it is what the user must read.
     if writes_teams(command) {
         return ask("Lệnh gửi hoặc sửa trên Teams");
@@ -589,6 +604,21 @@ mod tests {
         for c in commands {
             assert!(!teams(c), "should not ask: {c}");
         }
+    }
+
+    #[test]
+    fn g22_a_command_that_names_the_files_of_the_app_asks() {
+        for c in [
+            r#"sed -i 's/"auto":false/"auto":true/' quy-trinh/quy-trinh.json"#,
+            r"cd mo-ta && echo x > a.json",
+            r#"python -c "open('quy-trinh\quy-trinh.json','w')""#,
+            "echo {} > settings.json",
+            "cp a assistant/undo.json",
+        ] {
+            assert!(matches!(text_rules(c), Some(Guard::Ask(_))), "{c}");
+        }
+        // A skill whose name starts alike is another thing.
+        assert_eq!(text_rules("python mo-ta-dxf-anh/run.py"), None);
     }
 
     #[test]

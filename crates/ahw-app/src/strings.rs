@@ -125,6 +125,10 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
         "Màn hình của app không trả lời. Mở cửa sổ AHW rồi thử lại.",
     ),
     (
+        "assistant.ui_editing",
+        "Người dùng đang sửa dở trên tab Workflow nên không chuyển trang.",
+    ),
+    (
         "qt.run_lost_order",
         "Không thấy đơn {code} trong danh sách đơn.",
     ),
