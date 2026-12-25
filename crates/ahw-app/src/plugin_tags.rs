@@ -251,12 +251,20 @@ pub fn TagRow(
             }
         });
     }));
-    // The assistant changed them, or orders were written elsewhere.
+    // The assistant changed them; saved orders come as `recount`.
+    let mut shown_source = use_signal(|| source.clone());
+    if *shown_source.peek() != source {
+        shown_source.set(source.clone());
+    }
     use_hook(|| {
         let mut news = crate::order_window::subscribe();
         spawn(async move {
-            while !matches!(news.recv().await, Err(RecvError::Closed)) {
-                *bump.write() += 1;
+            loop {
+                match news.recv().await {
+                    Err(RecvError::Closed) => break,
+                    Ok(n) if !n.id.is_empty() || !n.is_of(&shown_source.peek()) => {}
+                    _ => *bump.write() += 1,
+                }
             }
         });
     });

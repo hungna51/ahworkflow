@@ -113,7 +113,12 @@ fn state_in(said: &Value, word: &str, name: &str) -> Value {
         // Its history moves with every run.
         return json!({ "ten": one["ten"], "bat": one["bat"], "quy_tac": one["quy_tac"] });
     }
-    one.clone()
+    let mut one = one.clone();
+    if let Some(one) = one.as_object_mut() {
+        // Said only in the answer to the change itself.
+        one.remove("khong_con");
+    }
+    one
 }
 
 fn stdin(desk: &Desk, mut more: Value) -> Value {
@@ -153,21 +158,65 @@ fn make(
     }
     actions::note(&tools.ctx, &action);
     let done = done?;
+    let mut done = done;
     let source = done["nguon"].as_str().unwrap_or(&desk.source).to_owned();
     desk.refresh(&source, vec![]);
     if c.back.is_empty() {
         return Ok((done, None));
+    }
+    let mut steps = c.back;
+    for step in &mut steps {
+        // The first source may be another one by then.
+        step["inputs"]["nguon"] = json!(source);
     }
     let back = Back {
         after: state_in(&done, c.word, &c.name),
         source,
         word: c.word.to_owned(),
         name: c.name.clone(),
-        steps: c.back,
+        steps,
     };
     let target = format!("{tool}/{}", c.name);
-    let id = undo::keep_back(&tools.data_dir, &c.words, &target, asked, back)?;
-    Ok((done, Some(id)))
+    match undo::keep_back(&tools.data_dir, &c.words, &target, asked, back) {
+        Ok(id) => Ok((done, Some(id))),
+        // It is done: an error here would have it done again.
+        Err(e) => {
+            let said = done["thong_bao"].as_str().unwrap_or("");
+            done["thong_bao"] = json!(format!("{said} Đã làm, nhưng không hoàn tác được: {e}"));
+            Ok((done, None))
+        }
+    }
+}
+
+/// What taking an Auto rule back does, for the card: it may set a rule going.
+pub(super) fn back_words(back: &Back) -> String {
+    if back.word != AUTO {
+        return String::new();
+    }
+    let rule = &back.after["quy_tac"];
+    let on = back.after["bat"] == Value::Bool(true);
+    let mut out = String::new();
+    for step in &back.steps {
+        let to = || -> Value {
+            let said = step["quy_tac"].as_str().unwrap_or_default();
+            serde_json::from_str(said).unwrap_or_default()
+        };
+        out += "\n";
+        out += &match step["thao_tac"].as_str().unwrap_or("") {
+            "bat" if step["bat"] == Value::Bool(true) => {
+                format!("BẬT lại quy tắc này: từ nay nó tự chạy\n{}", pretty(rule))
+            }
+            "bat" => format!("TẮT lại quy tắc này\n{}", pretty(rule)),
+            "them" => format!("Thêm lại quy tắc này, ở trạng thái tắt\n{}", pretty(&to())),
+            "sua" => format!(
+                "Trả quy tắc ({}) về như trước:\n{}",
+                if on { "đang bật" } else { "đang tắt" },
+                lines_changed(&pretty(rule), &pretty(&to()), usize::MAX)
+            ),
+            _ => format!("Xóa quy tắc này\n{}", pretty(rule)),
+        };
+    }
+    out
 }
 
 /// Takes a change of the plugin back.
@@ -178,22 +227,34 @@ pub(super) fn take_back(tools: &Tools, back: &Back) -> Result<(), String> {
             "chỗ này đã được sửa tiếp sau việc đó nên không hoàn tác được. Chưa ghi gì".into(),
         );
     }
-    for step in &back.steps {
-        desk.side(&back.word, step, RUN_TIMEOUT)?;
+    let mut result = Ok(());
+    for (at, step) in back.steps.iter().enumerate() {
+        if let Err(e) = desk.side(&back.word, step, RUN_TIMEOUT) {
+            result = Err(match at {
+                0 => e,
+                _ => format!("đã trả lại một phần rồi dừng: {e}. Đọc lại bằng `list`"),
+            });
+            break;
+        }
     }
     desk.refresh(&back.source, vec![]);
-    Ok(())
+    result
 }
 
 pub(super) fn level(tools: &Tools, name: &str, args: &Value) -> Option<Level> {
-    let op = args["op"].as_str().unwrap_or("");
-    Some(match (name, op) {
+    Some(match (name, super::op(args)) {
         ("order_views" | "order_tags", "list") => Level::Read,
-        ("order_views", "delete") | ("order_tags", "hide" | "restore") => Level::Ask,
-        ("order_views" | "order_tags", _) => Level::Undoable,
+        (
+            "order_views",
+            "save" | "overwrite" | "rename" | "default" | "clear_default" | "colors",
+        )
+        | ("order_tags", "create" | "edit" | "order") => Level::Undoable,
+        ("order_views" | "order_tags", _) => Level::Ask,
         ("auto_rules", "list" | "format" | "check" | "try") => Level::Read,
         ("auto_rules", "add") => Level::Undoable,
         // Only a rule that is surely off is changed unasked.
+        // shortcut: one the user turns on in the second between this and the write is changed too;
+        // needs a plugin command that refuses a live rule.
         ("auto_rules", "update") => {
             let now =
                 Desk::open(tools, args).and_then(|desk| state(&desk, AUTO, text(args, "name")?));
@@ -214,7 +275,7 @@ fn pretty(v: &Value) -> String {
 
 /// What the card says.
 pub(super) fn describe(tools: &Tools, name: &str, args: &Value) -> Option<Result<String, String>> {
-    let op = args["op"].as_str().unwrap_or("");
+    let op = super::op(args);
     let what = args["name"].as_str().map(str::trim).unwrap_or("?");
     let in_source = match args["source"].as_str().unwrap_or("").trim() {
         "" => String::new(),
@@ -247,12 +308,59 @@ pub(super) fn describe(tools: &Tools, name: &str, args: &Value) -> Option<Result
                 "run" => format!("Chạy thật ngay quy tắc Auto \"{what}\" ({on})\n{rule}"),
                 _ => format!(
                     "Sửa quy tắc Auto \"{what}\" ({on}):\n{}",
-                    lines_changed(&rule, &pretty(&args["rule"]), usize::MAX)
+                    lines_changed(&rule, &pretty(&rule_of(args)?.1), usize::MAX)
                 ),
             })
         })(),
         _ => return None,
     })
+}
+
+/// The rule of the call as the plugin keeps it, with its name. The plugin drops a field it does
+/// not know, so one is refused here: the card shows what is written.
+fn rule_of(args: &Value) -> Result<(String, Value), String> {
+    const RULE: &[&str] = &["ten", "chu_ky_phut", "khi", "dieu_kien", "lam"];
+    const WHEN: &[&str] = &["loai", "cot", "kenh_nguon"];
+    const IF: &[&str] = &["cot", "op", "gia_tri"];
+    const DO: &[&str] = &[
+        "loai",
+        "cot",
+        "gia_tri",
+        "kenh_dich",
+        "noi_dung",
+        "workflow",
+    ];
+    let known = |v: &Value, all: &[&str]| {
+        let mut keys = v.as_object().into_iter().flat_map(|o| o.keys());
+        match keys.find(|k| !all.contains(&k.as_str())) {
+            Some(k) => Err(format!("quy tắc không có trường `{k}`. Xem `format`")),
+            None => Ok(()),
+        }
+    };
+    let mut rule = args["rule"].clone();
+    if !rule.is_object() {
+        return Err("cần `rule` là một đối tượng".into());
+    }
+    known(&rule, RULE)?;
+    known(&rule["khi"], WHEN)?;
+    for (list, all) in [("dieu_kien", IF), ("lam", DO)] {
+        for one in rule[list].as_array().into_iter().flatten() {
+            known(one, all)?;
+        }
+    }
+    let name = rule["ten"].as_str().unwrap_or("").trim().to_owned();
+    if name.is_empty() {
+        return Err("quy tắc cần `ten`".into());
+    }
+    rule["ten"] = json!(name);
+    // What the plugin fills in.
+    if rule["chu_ky_phut"].is_null() {
+        rule["chu_ky_phut"] = json!(5);
+    }
+    if rule["dieu_kien"].is_null() {
+        rule["dieu_kien"] = json!([]);
+    }
+    Ok((name, rule))
 }
 
 pub(super) fn call(tools: &Tools, name: &str, args: &Value) -> Result<Value, String> {
@@ -368,7 +476,7 @@ fn order_views(tools: &Tools, desk: &Desk, args: &Value) -> Result<Value, String
         ),
         other => return Err(format!("không có `op` `{other}`")),
     };
-    let asked = args["op"] == "delete";
+    let asked = super::op(args) == "delete";
     let change = Change {
         word: VIEWS,
         give: give(&op),
@@ -479,7 +587,7 @@ fn order_tags(tools: &Tools, desk: &Desk, args: &Value) -> Result<Value, String>
         ),
         other => return Err(format!("không có `op` `{other}`")),
     };
-    let asked = matches!(args["op"].as_str(), Some("hide" | "restore"));
+    let asked = matches!(super::op(args), "hide" | "restore");
     let change = Change {
         word: TAGS,
         give: give(&op),
@@ -494,16 +602,7 @@ fn order_tags(tools: &Tools, desk: &Desk, args: &Value) -> Result<Value, String>
 fn auto_rules(tools: &Tools, desk: &Desk, args: &Value) -> Result<Value, String> {
     let op = text(args, "op")?;
     let give = |op: &AutoOp| op.stdin(&desk.source);
-    let rule = || {
-        let said = args["rule"]
-            .as_object()
-            .ok_or("cần `rule` là một đối tượng")?;
-        let name = said.get("ten").and_then(Value::as_str).unwrap_or("").trim();
-        if name.is_empty() {
-            return Err("quy tắc cần `ten`".to_owned());
-        }
-        Ok((name.to_owned(), args["rule"].to_string()))
-    };
+    let rule = || rule_of(args).map(|(name, rule)| (name, rule.to_string()));
     let name = || text(args, "name").map(str::to_owned);
     let read_only = match op {
         "format" => {

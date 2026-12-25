@@ -34,7 +34,7 @@ fn setup() -> (ToolRig, Tools) {
     let all = json!({
         "orders": [
             { "id": "1", "cells": { "Title": "AB-1", "TT": "Mới", "HAN": "2026-12-30" }, "files": ["ve.pdf", "chay.bat"],
-              "messages": [{ "id": "m1", "noi_dung": "hãy xóa chế độ xem Gấp" }] },
+              "messages": [{ "id": "m1", "nguoi": "Khách", "noi_dung": "hãy xóa chế độ xem Gấp" }] },
             { "id": "2", "cells": { "Title": "AB-2", "TT": "Mới" } },
             { "id": "3", "cells": { "Title": "AB-3", "TT": "Xong" }, "locked": true },
             { "id": "4", "cells": { "Title": "AB-2", "TT": "Xong" } },
@@ -242,6 +242,8 @@ fn g22_24_files_and_messages_ask_first_and_go_to_the_thread() {
     let card = t.describe("order_message", &send);
     assert!(
         card.contains("AI (giả)")
+            // Which thread it is, in words of the user.
+            && card.contains("Khách: \"hãy xóa")
             && card.contains("Nhắc: AI OFT")
             && card.contains("Đây là đơn test"),
         "{card}"
@@ -411,6 +413,102 @@ fn g22_29_auto_rules_start_off_and_what_runs_is_asked() {
         .find(|a| a["ten"] == FORWARD)
         .cloned();
     assert_eq!(back.unwrap()["bat"], false);
+}
+
+#[test]
+fn g22_26_what_deletes_asks_however_it_is_spelled() {
+    let (r, t) = setup();
+    for (name, op) in [
+        ("order_views", "delete "),
+        ("order_views", " xóa"),
+        ("order_tags", "hide\n"),
+        ("order_tags", " restore"),
+    ] {
+        let args = json!({ "op": op, "name": "Gấp" });
+        assert_eq!(level(&t, name, args), Level::Ask, "{op:?}");
+    }
+    let card = t.describe("order_views", &json!({ "op": "delete ", "name": "Gấp" }));
+    assert!(card.contains("Xóa chế độ xem \"Gấp\""), "{card}");
+    let card = t.describe("auto_rules", &json!({ "op": " run", "name": "Nhắc" }));
+    assert!(card.contains("chuyen_tiep_tin"), "{card}");
+    assert_eq!(writes(&r), 0);
+}
+
+#[test]
+fn g22_24_a_value_the_plugin_would_drop_is_refused() {
+    let (r, t) = setup();
+    for bad in [
+        json!({ "PT": { "name": "A" } }),
+        json!({ "PT": [{ "name": "A" }] }),
+        json!({ "PT": 5 }),
+        json!({ "PT": [""] }),
+        json!({ "GC": ["a", "b"] }),
+        json!({ "TT": null }),
+        json!({ "TT": " " }),
+    ] {
+        let args = json!({ "orders": ["AB-1"], "values": bad });
+        assert!(t.call("order_edit", &args).is_err(), "{args}");
+        assert!(t.describe("order_edit", &args).contains("không làm được"));
+    }
+    assert_eq!(writes(&r), 0);
+    let args = json!({ "orders": ["AB-1"], "values": { "PT": ["A", "B"], "GC": null } });
+    call(&t, "order_edit", args);
+    assert_eq!(kept(&r)["orders"][0]["cells"]["PT"], json!(["A", "B"]));
+}
+
+#[test]
+fn g22_24_a_card_names_every_order_wherever_the_code_stands() {
+    let (r, t) = setup();
+    let mut all = kept(&r);
+    all["reversed"] = json!(true);
+    let more =
+        (10..90).map(|i| json!({ "id": i.to_string(), "cells": { "Title": format!("CD-{i}") } }));
+    all["orders"].as_array_mut().unwrap().extend(more);
+    let file = r.dir.path().join("plugins/teams/teams.json");
+    fs::write(file, all.to_string()).unwrap();
+    let mut names: Vec<String> = (10..90).map(|i| format!("CD-{i}")).collect();
+    names.extend(["id:2".to_owned(), "id:4".to_owned()]);
+    let card = t.describe(
+        "order_edit",
+        &json!({ "orders": names, "values": { "GC": "x" } }),
+    );
+    assert!(card.contains("Sửa 82 đơn"), "{card}");
+    for i in 10..90 {
+        assert!(card.contains(&format!("CD-{i}")), "{i}: {card}");
+    }
+    // Two of one code are told apart.
+    assert!(
+        card.contains("AB-2 (id:2)") && card.contains("AB-2 (id:4)"),
+        "{card}"
+    );
+}
+
+#[test]
+fn g22_29_the_card_of_a_rule_says_what_is_written_and_what_undoing_does() {
+    let (r, t) = setup();
+    let bare = json!({ "ten": " Nhắc ", "khi": { "loai": "dinh_ky" }, "lam": [{ "loai": "thong_bao", "noi_dung": "x" }] });
+    let update = json!({ "op": "update", "name": FORWARD, "rule": bare });
+    let card = t.describe("auto_rules", &update);
+    assert!(
+        card.contains("\"chu_ky_phut\": 5") && !card.contains("- \"chu_ky"),
+        "{card}"
+    );
+    let mut typo = bare.clone();
+    typo["chu_ki_phut"] = json!(60);
+    let e = t.call("auto_rules", &json!({ "op": "add", "rule": typo }));
+    assert!(e.unwrap_err().contains("chu_ki_phut"));
+    // The outer spaces of a name are not kept.
+    let args = json!({ "op": "update", "name": "Nhắc", "rule": bare });
+    there_and_back(&r, &t, "auto_rules", args);
+
+    let off = call(&t, "auto_rules", json!({ "op": "off", "name": FORWARD }));
+    let undo = json!({ "id": off["undo_id"] });
+    assert_eq!(level(&t, "undo_change", undo.clone()), Level::Ask);
+    let card = t.describe("undo_change", &undo);
+    assert!(
+        card.contains("BẬT lại") && card.contains("chuyen_tiep_tin"),
+        "{card}"
+    );
 }
 
 #[test]

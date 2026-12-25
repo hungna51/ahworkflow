@@ -67,11 +67,12 @@ fn teams(args: &[String], stdin: &serde_json::Value) -> ExitCode {
     }
 }
 
-const TEAMS_COLS: [(&str, &str, &str); 4] = [
+const TEAMS_COLS: [(&str, &str, &str); 5] = [
     ("Title", "Mã đơn", "text"),
     ("TT", "Trạng thái", "choice"),
     ("HAN", "Hạn", "date"),
     ("GC", "Ghi chú", "text"),
+    ("PT", "Phụ trách", "person"),
 ];
 
 fn teams_answer(
@@ -96,6 +97,10 @@ fn teams_answer(
         }
         out
     };
+    let mut cols = TEAMS_COLS;
+    if all["reversed"] == json!(true) {
+        cols.reverse();
+    }
     match words {
         ["don"] => {
             let q = &stdin["truy_van"];
@@ -109,8 +114,7 @@ fn teams_answer(
             let rows: Vec<Value> = (list(&all["orders"]).iter())
                 .filter(|o| wanted(o))
                 .map(|o| {
-                    let cells =
-                        TEAMS_COLS.map(|(c, ..)| o["cells"][c].as_str().unwrap_or("").to_owned());
+                    let cells = cols.map(|(c, ..)| o["cells"][c].as_str().unwrap_or("").to_owned());
                     json!({ "id": o["id"], "cells": cells })
                 })
                 .collect();
@@ -127,7 +131,7 @@ fn teams_answer(
                 "che_do_xem": q["che_do_xem"].as_str().unwrap_or(&default), "ds_che_do_xem": views(all),
                 "ap_dung": { "nhom": q["nhom"].as_array().cloned().unwrap_or_default(),
                     "sap_xep": q["sap_xep"], "loc": q["loc"].as_object().cloned().unwrap_or_default() },
-                "cot": TEAMS_COLS.map(col), "columns": TEAMS_COLS.map(|c| c.1), "tong": rows.len(), "dong": rows }),
+                "cot": cols.map(col), "columns": cols.map(|c| c.1), "tong": rows.len(), "dong": rows }),
             )
         }
         ["cua-so-don", "dang-dung"] => Ok(json!({ "tai_khoan": "AI (giả)", "tai_khoan_id": "ai" })),
@@ -137,7 +141,7 @@ fn teams_answer(
             match *what {
                 "doc" => {
                     let field = |(n, l, k): (&str, &str, &str)| {
-                        let mut f = json!({ "name": n, "label": l, "kind": k, "editable": n != "Title", "required": false });
+                        let mut f = json!({ "name": n, "label": l, "kind": k, "editable": n != "Title", "required": n == "TT" });
                         if !o["cells"][n].is_null() {
                             f["value"] = o["cells"][n].clone();
                         }

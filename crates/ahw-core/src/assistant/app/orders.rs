@@ -22,8 +22,10 @@ use crate::plugin_tim::side_command;
 const CODES_AT_ONCE: usize = 50;
 /// The most orders the plugin edits at once.
 const MOST_ORDERS: usize = 500;
-/// Orders named one by one on a card.
-const CARD_ORDERS: usize = 60;
+/// Orders named one by one in the log; a card names them all.
+const LOG_ORDERS: usize = 60;
+/// Letters of a message on a card.
+const MESSAGE_START: usize = 80;
 /// Values of a column that are told.
 const MOST_CHOICES: usize = 60;
 /// Files that run something are never opened.
@@ -290,12 +292,16 @@ impl<'a> Desk<'a> {
         let mut all: Vec<Found> = Vec::new();
         for q in asks {
             let (o, more, _) = self.table(&q)?;
+            // The list decides the order of its columns.
+            let code = (o.cols.iter())
+                .position(|c| c.name == "Title" || c.name.starts_with("LinkTitle"))
+                .unwrap_or(0);
             for (id, cells) in more.row_ids.iter().zip(&o.rows) {
                 if !id.is_empty() && all.iter().all(|f| f.id != *id) {
                     all.push(Found {
                         source: o.source.clone(),
                         id: id.clone(),
-                        code: cells.first().cloned().unwrap_or_default(),
+                        code: cells.get(code).cloned().unwrap_or_default(),
                     });
                 }
             }
@@ -375,11 +381,34 @@ fn fields(doc: &Value) -> impl Iterator<Item = &Value> {
 fn shown(v: &Value) -> String {
     match v {
         Value::Null => "(trống)".into(),
-        Value::String(s) if s.is_empty() => "(trống)".into(),
+        Value::String(s) if s.trim().is_empty() => "(trống)".into(),
         Value::String(s) => s.clone(),
         Value::Array(a) if a.is_empty() => "(trống)".into(),
         Value::Array(a) => a.iter().map(shown).collect::<Vec<_>>().join(", "),
         v => v.to_string(),
+    }
+}
+
+/// `new` is of a shape the plugin writes as the card shows it: it drops what it does not know.
+fn fits(field: &Value, new: &Value) -> Result<(), String> {
+    let label = field["label"].as_str().unwrap_or("?");
+    let word = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
+    let empty = match new {
+        Value::Null => true,
+        Value::String(s) => s.trim().is_empty(),
+        Value::Array(a) => a.is_empty(),
+        _ => false,
+    };
+    if empty && field["required"] == Value::Bool(true) {
+        return Err(format!("ô `{label}` bắt buộc có giá trị"));
+    }
+    let many = matches!(field["kind"].as_str(), Some("person" | "multichoice"));
+    match new {
+        Value::Null | Value::String(_) => Ok(()),
+        Value::Array(a) if many && a.iter().all(word) => Ok(()),
+        _ if many => Err(format!("ô `{label}` nhận null, một chữ hoặc danh sách chữ")),
+        Value::Array(_) | Value::Object(_) => Err(format!("ô `{label}` chỉ nhận một giá trị")),
+        _ => Ok(()),
     }
 }
 
@@ -412,6 +441,7 @@ fn edit_of(desk: &Desk, args: &Value) -> Result<Edit, String> {
         if field["editable"] != Value::Bool(true) {
             return Err(format!("ô `{label}` không sửa được"));
         }
+        fits(field, new)?;
         lines.push(if orders.len() == 1 {
             format!("{label}: {} → {}", shown(&field["value"]), shown(new))
         } else {
@@ -430,13 +460,58 @@ fn edit_of(desk: &Desk, args: &Value) -> Result<Edit, String> {
     })
 }
 
-fn listed(orders: &[Found]) -> String {
-    let codes: Vec<&str> = orders.iter().map(|o| o.code.as_str()).collect();
-    let mut out = codes[..codes.len().min(CARD_ORDERS)].join(", ");
-    if codes.len() > CARD_ORDERS {
-        out += &format!(" và {} đơn nữa", codes.len() - CARD_ORDERS);
+/// The codes, at most `most`; one that two orders share is told apart by its row.
+fn listed(orders: &[Found], most: usize) -> String {
+    let twice = |o: &Found| orders.iter().filter(|x| x.code == o.code).count() > 1;
+    let codes: Vec<String> = (orders.iter().take(most))
+        .map(|o| {
+            if twice(o) {
+                format!("{} (id:{})", o.code, o.id)
+            } else {
+                o.code.clone()
+            }
+        })
+        .collect();
+    let mut out = codes.join(", ");
+    if orders.len() > most {
+        out += &format!(" và {} đơn nữa", orders.len() - most);
     }
     out
+}
+
+/// What tells the user which thread `thread` is (none: the first), with its messages.
+fn thread_words(
+    desk: &Desk,
+    order: &Found,
+    thread: Option<&str>,
+) -> Result<(String, Value), String> {
+    let mut chat = desk.window("chat-doc", order, json!({ "anh": false }))?;
+    let mut all = chat["chuoi"].as_array_mut().into_iter().flatten();
+    let one = match thread {
+        Some(id) => {
+            let hit = all.find(|c| c["id"].as_str() == Some(id));
+            hit.ok_or_else(|| format!("đơn {} không có chuỗi `{id}`", order.code))?
+        }
+        None => match all.next() {
+            Some(c) => c,
+            None => return Ok(("chưa có chuỗi nào, sẽ tạo mới".into(), Value::Null)),
+        },
+    };
+    let last = (one["tin"].as_array().into_iter().flatten().last())
+        .map_or("chưa có tin nào".into(), message_words);
+    let column = one["cot"].as_str().unwrap_or("?");
+    let words = format!("cột {column}, tin cuối là {last}");
+    Ok((words, one["tin"].take()))
+}
+
+/// Who wrote a message and how it begins.
+fn message_words(m: &Value) -> String {
+    let said = m["noi_dung"].as_str().unwrap_or("").replace('\n', " ");
+    let mut start: String = said.chars().take(MESSAGE_START).collect();
+    if said.chars().count() > MESSAGE_START {
+        start.push('…');
+    }
+    format!("{}: \"{start}\"", m["nguoi"].as_str().unwrap_or("?"))
 }
 
 fn words_of(args: &Value, key: &str) -> Vec<String> {
@@ -449,9 +524,9 @@ pub(super) fn level(name: &str, args: &Value) -> Option<Level> {
     if name != "order_ai" {
         return None;
     }
-    Some(match args["op"].as_str() {
-        Some("status") => Level::Read,
-        Some("stop" | "send" | "keep") => Level::Direct,
+    Some(match super::op(args) {
+        "status" => Level::Read,
+        "stop" | "send" | "keep" => Level::Direct,
         _ => Level::Ask,
     })
 }
@@ -474,7 +549,7 @@ pub(super) fn describe(tools: &Tools, name: &str, args: &Value) -> Option<Result
                 format!(
                     "Sửa {} đơn trên Lists: {}",
                     e.orders.len(),
-                    listed(&e.orders)
+                    listed(&e.orders, usize::MAX)
                 )
             };
             Ok(format!("{what}\n{}\nĐứng tên: {who}", e.lines.join("\n")))
@@ -489,10 +564,8 @@ pub(super) fn describe(tools: &Tools, name: &str, args: &Value) -> Option<Result
         }),
         "order_message" => on_order(&|desk, o| {
             let mut words = format!("Gửi tin vào chuỗi của đơn {} trên Teams", o.code);
-            match args["thread"].as_str() {
-                Some(t) => words += &format!("\nChuỗi: {t}"),
-                None => words += "\nChuỗi: chuỗi đầu của đơn, chưa có thì tạo mới",
-            }
+            let (thread, _) = thread_words(desk, o, args["thread"].as_str())?;
+            words += &format!("\nChuỗi: {thread}");
             words += &format!("\nĐứng tên: {}", desk.account(o));
             for (label, key) in [("Nhắc", "mentions"), ("Tệp", "files")] {
                 let all = words_of(args, key);
@@ -503,14 +576,18 @@ pub(super) fn describe(tools: &Tools, name: &str, args: &Value) -> Option<Result
             words += &format!("\n\n{}", args["text"].as_str().unwrap_or_default());
             Ok(words)
         }),
-        "order_react" => on_order(&|_, o| {
-            let tin = args["message"].as_str().unwrap_or("?");
+        "order_react" => on_order(&|desk, o| {
+            let tin = text(args, "message")?;
+            let (_, all) = thread_words(desk, o, args["thread"].as_str())?;
+            let mut all = all.as_array().into_iter().flatten();
+            let tin = all.find(|m| m["id"].as_str() == Some(tin));
+            let tin = message_words(tin.ok_or("chuỗi không có tin này")?);
             let act = if args["on"].as_bool().unwrap_or(true) {
                 "Thả tim"
             } else {
                 "Bỏ mọi biểu cảm của bạn"
             };
-            Ok(format!("{act} ở tin {tin} trong chuỗi của đơn {}", o.code))
+            Ok(format!("{act} ở tin trong chuỗi của đơn {}\n{tin}", o.code))
         }),
         "order_send" => {
             let what = if args["kind"] == "done" {
@@ -519,7 +596,10 @@ pub(super) fn describe(tools: &Tools, name: &str, args: &Value) -> Option<Result
                 "Gửi check"
             };
             let folder = args["folder"].as_str().unwrap_or("?");
-            Ok(format!("{what} từ thư mục {folder}"))
+            Ok(format!(
+                "Chạy mục {what} trên thư mục {folder}, như menu ở bảng Tệp. Mục này nói bước tiếp \
+                 theo; có khi còn phải xác nhận ở tab Đơn"
+            ))
         }
         "order_ai" => on_order(&|_, o| {
             Ok(format!(
@@ -649,13 +729,15 @@ fn order_get(desk: &Desk, args: &Value) -> Result<Value, String> {
 
 fn order_edit(desk: &Desk, args: &Value) -> Result<Value, String> {
     let e = edit_of(desk, args)?;
-    for o in &e.orders {
-        desk.tools.not_editing(Item::Order {
-            source: o.source.clone(),
-            id: o.id.clone(),
-        })?;
-    }
-    let words = format!("Sửa đơn {}: {}", listed(&e.orders), e.lines.join("; "));
+    desk.tools.not_editing(Item::Orders {
+        source: e.orders[0].source.clone(),
+        ids: e.orders.iter().map(|o| o.id.clone()).collect(),
+    })?;
+    let words = format!(
+        "Sửa đơn {}: {}",
+        listed(&e.orders, LOG_ORDERS),
+        e.lines.join("; ")
+    );
     if let [order] = e.orders.as_slice() {
         let done = desk.write(
             "order_edit",

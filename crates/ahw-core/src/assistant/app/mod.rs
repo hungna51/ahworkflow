@@ -34,8 +34,8 @@ pub enum Item {
     Doc(String),
     /// A process, by its skill.
     Process(String),
-    /// An order in its window, by its source and row id.
-    Order { source: String, id: String },
+    /// Orders in their windows, by their source and row ids.
+    Orders { source: String, ids: Vec<String> },
 }
 
 /// What only the window can do or knows.
@@ -159,10 +159,20 @@ pub const RETIRED: &[&str] = &[
     "delete_workspace",
 ];
 
+/// Whether `name` is a tool of the app's screens.
+pub(super) fn has(name: &str) -> bool {
+    rows().iter().any(|r| r.name == name)
+}
+
 fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     (args[key].as_str().map(str::trim))
         .filter(|s| !s.is_empty())
         .ok_or_else(|| format!("thiếu đối số `{key}` (chuỗi)"))
+}
+
+/// The `op` of a call, as `text` reads it: the level and the card must see the one that runs.
+fn op(args: &Value) -> &str {
+    args["op"].as_str().map_or("", str::trim)
 }
 
 /// An argument of a richer shape; what does not fit is said in the words of the reader.
@@ -191,7 +201,8 @@ impl Tools {
     pub(super) fn app_describe(&self, name: &str, args: &Value) -> Option<String> {
         if name == "undo_change" {
             let e = self.to_undo(args).ok()?;
-            return Some(format!("Hoàn tác: {}", e.words));
+            let steps = e.plugin.as_ref().map_or(String::new(), views::back_words);
+            return Some(format!("Hoàn tác: {}{steps}", e.words));
         }
         // What cannot be shown is said: the user must not agree to something unseen.
         let or_why = |said: Result<String, String>| {

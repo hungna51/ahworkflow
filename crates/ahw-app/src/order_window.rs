@@ -184,7 +184,14 @@ impl OrderOpen {
 pub struct Saved {
     pub plugin: String,
     pub source: String,
+    /// Empty: not an order but what the table keeps (views, tags, Auto rules).
     pub id: String,
+}
+
+impl Saved {
+    pub fn is_of(&self, source: &str) -> bool {
+        self.source.trim().eq_ignore_ascii_case(source.trim())
+    }
 }
 
 fn bus() -> &'static broadcast::Sender<Saved> {

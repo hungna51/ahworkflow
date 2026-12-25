@@ -694,16 +694,15 @@ pub fn OrdersScreen(
             // Only a save/reload in this source refreshes this table; a lag may have missed one, so it refreshes too.
             loop {
                 match rx.recv().await {
-                    Ok(saved)
-                        if !saved
-                            .source
-                            .trim()
-                            .eq_ignore_ascii_case(shown_source.peek().trim()) => {}
-                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    Ok(saved) if !saved.is_of(&shown_source.peek()) => {}
+                    news @ (Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {
                         if !*is_busy.peek() {
                             *refreshed.write() += 1;
                         }
-                        if has_side {
+                        // Without an order: the rules may have changed. A run of the user keeps
+                        // its notice and its lock.
+                        let rules = news.is_ok_and(|n| n.id.is_empty());
+                        if has_side && rules && !*auto_busy.peek() {
                             auto_run.call(ahw_core::plugin_auto::AutoOp::List);
                         }
                     }

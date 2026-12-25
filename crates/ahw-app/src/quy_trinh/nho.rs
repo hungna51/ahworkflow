@@ -128,9 +128,10 @@ fn answer(
                 steps || page.rules_draft.peek().as_ref() == Some(&skill)
             ))
         }
-        UiAsk::Editing(Item::Order { source, id }) => {
-            Ok(json!(crate::order_window::is_dirty(&source, &id)))
-        }
+        UiAsk::Editing(Item::Orders { source, ids }) => Ok(json!(
+            ids.iter()
+                .any(|id| crate::order_window::is_dirty(&source, id))
+        )),
         UiAsk::Order {
             source,
             id,
@@ -156,7 +157,7 @@ fn answer(
             match item {
                 Item::Doc(id) => desk.show_document(id),
                 Item::Process(skill) => page.go(Some(skill), None),
-                Item::Order { .. } => {}
+                Item::Orders { .. } => {}
             }
             Ok(Value::Null)
         }
@@ -181,7 +182,7 @@ fn answer(
         UiAsk::Png(_)
         | UiAsk::Table(_)
         | UiAsk::File(_)
-        | UiAsk::Changed(Item::Order { .. })
+        | UiAsk::Changed(Item::Orders { .. })
         | UiAsk::OrdersChanged { .. }
         | UiAsk::OrderAi { .. } => Err(t("assistant.ui_silent").into()),
     }
