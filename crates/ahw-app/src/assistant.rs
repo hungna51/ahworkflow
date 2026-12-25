@@ -48,7 +48,7 @@ mod composer;
 pub(crate) mod markdown;
 mod panel;
 mod picker;
-mod picture;
+pub(crate) mod picture;
 mod question;
 mod queue;
 mod stars;
