@@ -81,6 +81,7 @@ pub struct ToolRig {
     pub tools: Arc<Tools>,
     pub store: Arc<MemStore>,
     pub removed: Arc<RecRemover>,
+    pub settings: Arc<ahw_core::settings::SettingsStore>,
     _regs: Vec<Registration>,
 }
 
@@ -160,7 +161,9 @@ pub fn rig() -> ToolRig {
             Context::new(),
             data,
         )));
+    let (settings, _) = ahw_core::settings::SettingsStore::open(data.join("settings.json"));
     ToolRig {
+        settings: Arc::new(settings),
         dir,
         ctx,
         host,
@@ -177,6 +180,7 @@ impl ToolRig {
         Tools::clone(&self.tools).with_app(AppEnv {
             skills_dir: self.dir.path().join("claude-skills"),
             downloads: self.dir.path().to_owned(),
+            settings: self.settings.clone(),
         })
     }
 

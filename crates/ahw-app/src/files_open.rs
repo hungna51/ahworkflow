@@ -100,6 +100,13 @@ pub struct FilesRulesController {
     pub pending_replace: Option<PendingReplace>,
 }
 
+/// The assistant may have changed something while the picker was open.
+fn read_again(settings: &mut Settings, store: Option<&SettingsStore>) {
+    if let Some(store) = store {
+        *settings = store.get();
+    }
+}
+
 fn save_settings(settings: &Settings, store: Option<&SettingsStore>) {
     if let Some(s) = store
         && let Err(e) = s.save(settings.clone())
@@ -134,6 +141,7 @@ impl FilesRulesController {
         };
         let prog_str = full.to_string_lossy().into_owned();
         self.ext_error = None;
+        read_again(settings, store);
         if settings.file_open_rules.iter().any(|r| r.ext == ext) {
             self.pending_replace = Some(PendingReplace {
                 ext,
@@ -198,6 +206,7 @@ impl FilesRulesController {
                 return false;
             }
         };
+        read_again(settings, store);
         let Some(rule) = settings.file_open_rules.iter_mut().find(|r| r.ext == ext) else {
             return false;
         };

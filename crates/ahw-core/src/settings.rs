@@ -233,10 +233,27 @@ pub fn load_settings(path: &Path) -> Result<Settings, SettingsError> {
     read_json(path)
 }
 
+/// The accents that have a name; the app has their colours.
+pub const ACCENTS: [&str; 5] = ["blue", "teal", "indigo", "purple", "pink"];
+
+impl Settings {
+    /// Whether every value is one the settings pages can give.
+    pub fn valid(&self) -> bool {
+        let free = self.accent.strip_prefix('#');
+        (ACCENTS.contains(&self.accent.as_str())
+            || free.is_some_and(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit())))
+            && (self.utc_offset_min).is_none_or(|m| (-12 * 60..=14 * 60).contains(&m))
+            && (self.retention_days).is_none_or(|d| crate::retention::CHOICES.contains(&d))
+            && self.keepwarm_max >= 1
+    }
+}
+
 /// The app's `settings.json` plus a `watch` channel carrying its current value.
+#[derive(Debug)]
 pub struct SettingsStore {
     path: PathBuf,
     tx: watch::Sender<Settings>,
+    updating: std::sync::Mutex<()>,
 }
 
 impl SettingsStore {
@@ -249,7 +266,8 @@ impl SettingsStore {
             Err(e) => (Settings::default(), Some(e)),
         };
         let (tx, _) = watch::channel(settings);
-        (Self { path, tx }, err)
+        let updating = std::sync::Mutex::default();
+        (Self { path, tx, updating }, err)
     }
 
     pub fn get(&self) -> Settings {
@@ -258,6 +276,15 @@ impl SettingsStore {
 
     pub fn subscribe(&self) -> watch::Receiver<Settings> {
         self.tx.subscribe()
+    }
+
+    /// Changes what is there now: two of these at once lose nothing.
+    pub fn update(&self, change: impl FnOnce(&mut Settings)) -> io::Result<()> {
+        let _one = (self.updating.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+        let old = self.get();
+        let mut new = old.clone();
+        change(&mut new);
+        if new == old { Ok(()) } else { self.save(new) }
     }
 
     /// Writes `settings` and, once it is on disk, sends it to every listener.

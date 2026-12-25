@@ -408,9 +408,19 @@ impl Tools {
                     args.get("days").unwrap_or(&Value::Null)
                 ),
             },
+            "set_key" if args["plugin"].is_string() => format!(
+                "Đặt ô bí mật `{}` của plugin `{}` (bạn tự nhập ở đây)",
+                arg("setting"),
+                arg("plugin")
+            ),
             "set_key" => format!(
                 "Đặt khóa API của model `{}` (bạn tự nhập khóa ở đây)",
                 arg("model")
+            ),
+            "delete_key" if args["plugin"].is_string() => format!(
+                "Xóa ô bí mật `{}` đã lưu của plugin `{}`. Không lấy lại được",
+                arg("setting"),
+                arg("plugin")
             ),
             "delete_key" => format!("Xóa khóa API đã lưu của model `{}`", arg("model")),
             "install_plugin" => self.describe_install(
@@ -506,6 +516,24 @@ impl Tools {
             .ok_or_else(|| "chưa có trình quản lý plugin".to_owned())
     }
 
+    /// An empty `secret` deletes the one that is there.
+    fn plugin_secret(&self, id: &str, key: &str, secret: &str) -> Result<Value, String> {
+        let (plugins, decl, _) = app::config::declared(self, id, key)?;
+        if decl.kind != crate::plugin::SettingKind::Secret {
+            return Err(format!("`{key}` không phải ô bí mật. Dùng `settings_set`"));
+        }
+        let store = self.secret_store()?;
+        let (by, value) = (Actor::Assistant, json!(secret));
+        command::set_plugin_setting_as(&self.ctx, by, &plugins, Some(&*store), id, key, &value)?;
+        app::config::refresh(self);
+        let done = if secret.is_empty() {
+            "deleted"
+        } else {
+            "saved"
+        };
+        Ok(json!({ done: format!("{id}/{key}") }))
+    }
+
     fn purge_plan(&self, days: u64) -> Result<retention::Plan, String> {
         let days = u32::try_from(days).map_err(|_| "số ngày quá lớn".to_owned())?;
         let now = std::time::SystemTime::now()
@@ -529,6 +557,14 @@ impl Tools {
             })
             .collect();
         if self.app.is_some() {
+            // On the app's own page a plugin has secrets too.
+            for t in out.iter_mut().map(|t| &mut t.spec) {
+                if t.name == "set_key" || t.name == "delete_key" {
+                    t.description += " Hoặc của một ô bí mật của plugin: truyền `plugin` và `setting` thay cho `model`.";
+                    t.input_schema =
+                        schema(&["model:string?", "plugin:string?", "setting:string?"]);
+                }
+            }
             out.extend(app::rows().iter().map(|r| ToolInfo {
                 spec: ToolSpec {
                     name: r.name.into(),
@@ -715,6 +751,12 @@ impl Tools {
             "set_key" => {
                 let secret =
                     secret.ok_or("`set_key` cần khóa do người dùng nhập ở thẻ xác nhận")?;
+                if args["plugin"].is_string() {
+                    if secret.trim().is_empty() {
+                        return Err("khóa không được để trống".into());
+                    }
+                    return self.plugin_secret(text("plugin")?, text("setting")?, secret.trim());
+                }
                 let id = text("model")?;
                 command::set_key_as(
                     &self.ctx,
@@ -724,13 +766,18 @@ impl Tools {
                     secret,
                 )
                 .map_err(|e| e.to_string())?;
+                app::config::refresh(self);
                 Ok(json!({ "saved": id }))
             }
             "delete_key" => {
+                if args["plugin"].is_string() {
+                    return self.plugin_secret(text("plugin")?, text("setting")?, "");
+                }
                 let id = text("model")?;
                 let had =
                     command::delete_key_as(&self.ctx, Actor::Assistant, &*self.secret_store()?, id)
                         .map_err(|e| e.to_string())?;
+                app::config::refresh(self);
                 Ok(json!({ "deleted": had }))
             }
             "add_block" | "remove_block" | "move_block" | "rename_block" | "connect"
@@ -744,10 +791,7 @@ impl Tools {
                         .and_then(Value::as_bool)
                         .ok_or("công cụ `set_plugin_enabled`: thiếu đối số `enabled` (đúng/sai)")?,
                 );
-                self.plugin_manager()?
-                    .set_enabled(id, on)
-                    .map_err(|e| e.to_string())?;
-                Ok(json!({ "plugin": id, "enabled": on }))
+                app::config::switch_plugin(self, id, on)
             }
             "install_plugin" => {
                 let path = Path::new(text("path")?);
@@ -765,6 +809,7 @@ impl Tools {
                     let rep =
                         replace_plugin_as(&self.ctx, Actor::Assistant, m, remover, &keys, path)
                             .map_err(|e| e.to_string())?;
+                    app::config::refresh(self);
                     return Ok(json!({
                         "installed": rep.info.id,
                         "plugin": rep.info.id,
@@ -778,15 +823,10 @@ impl Tools {
                         "warnings": rep.warnings,
                     }));
                 }
-                let zip = path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
-                let id = if zip {
-                    m.install_zip(path)
-                } else {
-                    m.install_dir(path)
-                };
-                Ok(json!({ "installed": id.map_err(|e| e.to_string())? }))
+                let id = command::install_plugin_as(&self.ctx, Actor::Assistant, m, path)
+                    .map_err(|e| e.to_string())?;
+                app::config::refresh(self);
+                Ok(json!({ "installed": id }))
             }
             "remove_plugin" => {
                 let id = text("plugin")?;
@@ -795,10 +835,11 @@ impl Tools {
                     .as_deref()
                     .ok_or("chưa có bộ xóa (Thùng rác)")?;
                 let keys = StoreKeys(self.secret_store()?);
-                let usage = self
-                    .plugin_manager()?
-                    .remove(id, remover, &keys)
-                    .map_err(|e| e.to_string())?;
+                let m = self.plugin_manager()?;
+                let usage =
+                    command::remove_plugin_as(&self.ctx, Actor::Assistant, m, remover, &keys, id)
+                        .map_err(|e| e.to_string())?;
+                app::config::refresh(self);
                 Ok(
                     json!({ "removed": id, "blocks_used": usage.blocks, "workflows": usage.workflows }),
                 )
@@ -1092,14 +1133,14 @@ impl Tools {
     }
 
     fn list_models(&self) -> Result<Value, String> {
+        let options = Models::open(self.data_dir.join("models.json")).load_options();
         Ok(Value::Array(
             self.models()?
                 .into_iter()
                 .map(|m| {
-                    json!({
-                        "id": m.id, "name": m.name, "model_id": m.model_id,
-                        "key_env": m.key_env, "context_tokens": m.context_tokens,
-                    })
+                    let mut one = crate::ai::models::to_value(&m);
+                    one["options"] = json!(options.get(&m.id).cloned().unwrap_or_default());
+                    one
                 })
                 .collect(),
         ))
@@ -1115,7 +1156,7 @@ impl Tools {
         }))
     }
 
-    fn secret_store(&self) -> Result<Arc<dyn secrets::SecretStore>, String> {
+    pub(super) fn secret_store(&self) -> Result<Arc<dyn secrets::SecretStore>, String> {
         secrets::store(&self.ctx).ok_or_else(|| "chưa có kho khóa".to_owned())
     }
 

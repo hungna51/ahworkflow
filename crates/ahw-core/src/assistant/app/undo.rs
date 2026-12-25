@@ -8,6 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::config::Was;
 use super::views::Back;
 use crate::store::write_atomic;
 
@@ -40,6 +41,9 @@ pub struct Entry {
     /// The plugin keeps it, not a file of the app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin: Option<Back>,
+    /// One setting or model, not a whole file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setting: Option<Was>,
     #[serde(default)]
     undone: bool,
     /// It is itself the taking back of a change.
@@ -140,6 +144,7 @@ fn push(
         asked,
         files,
         plugin: None,
+        setting: None,
         undone: false,
         back,
     });
@@ -156,11 +161,32 @@ pub(super) fn keep_back(
     asked: bool,
     plugin: Back,
 ) -> Result<u64, String> {
+    keep_with(data_dir, words, target, asked, |e| e.plugin = Some(plugin))
+}
+
+/// Keeps the change of one setting; its id.
+pub(super) fn keep_setting(
+    data_dir: &Path,
+    words: &str,
+    target: &str,
+    asked: bool,
+    was: Was,
+) -> Result<u64, String> {
+    keep_with(data_dir, words, target, asked, |e| e.setting = Some(was))
+}
+
+fn keep_with(
+    data_dir: &Path,
+    words: &str,
+    target: &str,
+    asked: bool,
+    fill: impl FnOnce(&mut Entry),
+) -> Result<u64, String> {
     let _one = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let mut all = load(data_dir)?;
     let id = push(&mut all, words, target, asked, vec![], false)?;
     if let Some(e) = all.last_mut() {
-        e.plugin = Some(plugin);
+        fill(e);
     }
     store(data_dir, &all)?;
     Ok(id)

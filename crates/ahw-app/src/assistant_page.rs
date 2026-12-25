@@ -9,17 +9,12 @@ use ahw_core::ai::skill::MAX_BYTES;
 use ahw_core::ai::tool::{self, ToolLevel};
 use ahw_core::assistant::tools::{always_asks, panel_levels};
 use ahw_core::assistant::{AssistantSettings, Level};
+use ahw_core::assistant::{MAX_STEPS, MAX_WARM_CHATS, MAX_WARM_HOURS};
 use ahw_core::context::Context;
 use dioxus::prelude::*;
 
 use crate::assistant::{AssistantCtx, CLAUDE_MODELS, CLAUDE_PREFIX, ClaudeStatus};
 use crate::strings::t;
-
-/// The most steps a turn may be given.
-const MAX_STEPS: u32 = 50;
-/// The most hours and chats the warm keeping may be set to.
-const MAX_WARM_HOURS: u32 = 24;
-const MAX_WARM_CHATS: u32 = 10;
 
 /// One change the user made on the page.
 #[derive(Debug, Clone, PartialEq)]
@@ -384,6 +379,8 @@ pub fn AssistantPage() -> Element {
     // Bumped after each save so the page reads the file again.
     let mut rev = use_signal(|| 0u32);
     rev();
+    // The assistant changed something while the page is open.
+    let _ = try_use_context::<crate::plugins_page::Rev>().map(|r| (r.0)());
     let ctx = try_use_context::<Context>().unwrap_or_default();
     let mut view = load(&data_dir, &ctx, error());
     // The check runs a program, so it happens off this thread; the page looks until it ends.

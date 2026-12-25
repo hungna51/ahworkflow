@@ -385,7 +385,13 @@ impl DockModel {
             return false;
         }
         let gone = self.root_path().to_owned();
-        self.users.retain(|p| *p != gone);
+        self.forget(&gone);
+        self.show(RootSort::Data, self.data.clone(), fs);
+        true
+    }
+
+    fn forget(&mut self, gone: &Path) {
+        self.users.retain(|p| p != gone);
         let chosen_file = self.active.map(|i| self.tabs[i].file.clone());
         self.tabs.retain(|t| t.file.root != gone);
         self.active = chosen_file.and_then(|f| self.tabs.iter().position(|t| t.file == f));
@@ -393,8 +399,53 @@ impl DockModel {
         if self.last_file.as_ref().is_some_and(|f| f.root == gone) {
             self.last_file = None;
         }
-        self.show(RootSort::Data, self.data.clone(), fs);
-        true
+    }
+
+    /// Takes the root `path` off the list, whichever root is chosen. False when it is not one the
+    /// user added.
+    pub fn remove_user_root(&mut self, path: &Path, fs: &dyn Fs) -> bool {
+        if self.chosen == RootSort::User && self.root_path() == path {
+            return self.remove_root(fs);
+        }
+        let had = self.users.iter().any(|p| p == path);
+        // Not looked at: it may be on a machine that no longer answers.
+        self.forget(path);
+        had
+    }
+
+    /// The file at the full path `path` under the deepest root that holds it, so its tab shows the
+    /// shortest path.
+    fn held(&self, path: &Path) -> Option<FileRef> {
+        (self.roots().into_iter())
+            .filter_map(|r| {
+                let rel = path.strip_prefix(&r.path).ok()?.to_owned();
+                Some(FileRef { root: r.path, rel })
+            })
+            .min_by_key(|f| f.rel.as_os_str().len())
+    }
+
+    /// Opens the file at the full path `path`, in one of the roots, as `run_open_with` does.
+    pub fn open_outside(
+        &mut self,
+        path: &Path,
+        rules: &[FileOpenRule],
+        runner: &dyn ProgramRunner,
+        opener: &dyn OpenFolder,
+    ) -> Result<(), String> {
+        use crate::strings::t;
+        let held = self.held(path);
+        let file = held.filter(|f| plain(&f.rel) && inside(&f.root, path));
+        let file = file.ok_or_else(|| t("files.not_in_dock").to_owned())?;
+        self.open_error = None;
+        match open_with_rule(rules, &file.rel.to_string_lossy()) {
+            Some(rule) => self.run_rule(&file, rule, runner),
+            None if !ahw_core::order_window::safe_to_open(&path.to_string_lossy()) => {
+                return Err(t("files.open_runs").into());
+            }
+            // By its parts: Explorer opens Documents for a path with both kinds of slash.
+            None => opener.open_file(&path.components().collect::<PathBuf>()),
+        }
+        self.open_error.clone().map_or(Ok(()), Err)
     }
 
     /// Opens the file at the full path `path` in a tab and shows the dock (G8 item 17). A file
@@ -405,16 +456,15 @@ impl DockModel {
         else {
             return false;
         };
-        // The deepest root that holds it, so the tab shows the shortest path.
-        let held = (self.roots().into_iter())
-            .filter_map(|r| Some((path.strip_prefix(&r.path).ok()?.to_owned(), r.path)))
-            .min_by_key(|(rel, _)| rel.as_os_str().len());
-        let (rel, root) = held.unwrap_or_else(|| {
+        let file = self.held(path).unwrap_or_else(|| {
             self.add_root(Some(dir.to_owned()), fs);
-            (name.into(), dir.to_owned())
+            FileRef {
+                root: dir.to_owned(),
+                rel: name.into(),
+            }
         });
         self.shown = true;
-        self.open_ref(FileRef { root, rel }, fs);
+        self.open_ref(file, fs);
         true
     }
 
