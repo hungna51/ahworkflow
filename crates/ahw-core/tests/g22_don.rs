@@ -661,3 +661,68 @@ fn g22_a_real_engine_does_what_the_user_says() {
     over.store(true, Ordering::Relaxed);
     yes.join().unwrap();
 }
+
+/// The real Lists and Teams plugin, on one order that is there for trying: `AHW_REAL_ROOT` is the
+/// data folder that holds the plugins, `AHW_REAL_ORDER` the order, `AHW_REAL_COLUMN` a text column.
+/// With no column it only reads. Everything it writes it takes back.
+#[test]
+#[ignore = "writes to the real Lists; run by hand on the order kept for trying"]
+fn g22_on_the_real_lists_every_change_comes_back() {
+    let var = |name: &str| std::env::var(name).ok();
+    let root = var("AHW_REAL_ROOT").expect("AHW_REAL_ROOT");
+    let order = var("AHW_REAL_ORDER").expect("AHW_REAL_ORDER");
+    let r = rig();
+    let plugins = PluginManager::new(Context::new(), root.as_ref());
+    let t = r.app_tools().with_plugins(Arc::new(plugins));
+    let get = || call(&t, "order_get", json!({ "order": order }));
+    // What a rule is, without when it last ran.
+    let rules = || {
+        let all = call(&t, "auto_rules", json!({ "op": "list" }));
+        let all = all["rules"].as_array().expect("rules").clone();
+        let known = |a: &Value| json!([a["ten"], a["bat"], a["quy_tac"]]);
+        all.iter().map(known).collect::<Vec<_>>()
+    };
+    let names = |tool: &str| call(&t, tool, json!({ "op": "list" }));
+    let (before, views, tags) = (rules(), names("order_views"), names("order_tags"));
+    for a in &before {
+        println!("RULE {} {}", a[0], a[1]);
+    }
+    println!("ORDER {:#}", get());
+    let Some(column) = var("AHW_REAL_COLUMN") else {
+        return;
+    };
+
+    let args = json!({ "orders": [order], "values": { column.clone(): "đơn test G22" } });
+    println!("CARD {}", t.describe("order_edit", &args));
+    let done = call(&t, "order_edit", args);
+    println!("EDIT {done}");
+    println!("NOW {:#}", get());
+    let old = done["before"].clone();
+    println!("OLD {old}");
+    call(
+        &t,
+        "order_edit",
+        json!({ "orders": [order], "values": old }),
+    );
+    println!("BACK {:#}", get());
+
+    const NAME: &str = "G22 test";
+    let undo = |done: Value| {
+        println!("{done}");
+        call(&t, "undo_change", json!({ "id": done["undo_id"] }));
+    };
+    let query = json!({ "filter": {} });
+    let save = json!({ "op": "save", "name": NAME, "query": query });
+    let saved = call(&t, "order_views", save);
+    let again = json!({ "op": "rename", "name": NAME, "new_name": "G22 test 2" });
+    undo(call(&t, "order_views", again));
+    undo(saved);
+    assert_eq!(names("order_views"), views);
+    let rule = json!({ "ten": NAME, "chu_ky_phut": 60, "khi": { "loai": "dinh_ky" }, "dieu_kien": [],
+        "lam": [{ "loai": "thong_bao", "noi_dung": "đơn test G22" }] });
+    let added = call(&t, "auto_rules", json!({ "op": "add", "rule": rule }));
+    assert_eq!(rules().len(), before.len() + 1);
+    undo(added);
+    assert_eq!(rules(), before);
+    assert_eq!(names("order_tags"), tags);
+}
