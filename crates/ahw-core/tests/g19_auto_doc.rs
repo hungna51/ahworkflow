@@ -330,7 +330,6 @@ fn what_the_second_review_got_through_asks() {
     std::fs::write(repo.join("id_rsa_work"), "x").unwrap();
     std::fs::write(repo.join(".env"), "x").unwrap();
     r.all_ask(&[
-        "cd ~; cd C:/Windows/System32/config; grep -r token .",
         "cd ~; for x in ''; do grep -r $x Documents; done",
         "cd ~; grep -r Documents/a*",
         "cat FAR/repo/*_work",
@@ -341,6 +340,23 @@ fn what_the_second_review_got_through_asks() {
         "cd FAR/repo; find . -d*",
         "cd FAR/repo; find . *",
     ]);
+    // The shell stays where it is when it may not go in.
+    let shut = repo.join("shut");
+    std::fs::create_dir(&shut).unwrap();
+    let icacls = |right: &[&str]| {
+        let mut icacls = std::process::Command::new("icacls");
+        let out = icacls.arg(&shut).args(right).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    r.all_pass(&["cd FAR/repo/shut; grep -r token ."]);
+    icacls(&["/deny", "*S-1-1-0:(RX)"]);
+    let goes = r.ask(
+        "Bash",
+        &json!({ "command": "cd ~; cd SHUT; grep -r token ."
+        .replace("SHUT", &shut.to_string_lossy().replace('\\', "/")) }),
+    );
+    icacls(&["/remove:d", "*S-1-1-0"]);
+    assert!(matches!(goes, Guard::Ask(_)));
     let far = r.far.path().to_string_lossy().replace('\\', "/");
     for command in ["repo/*env", "*/*env"] {
         let input = json!({ "command": format!("Get-Content {far}/{command}") });
