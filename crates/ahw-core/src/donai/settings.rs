@@ -85,6 +85,15 @@ impl Settings {
         }
     }
 
+    /// The Teams name the settings give for `short`, or `short` itself.
+    pub fn teams_name<'a>(&'a self, short: &'a str) -> &'a str {
+        (self.owner_names.split([';', '\n']))
+            .filter_map(|pair| pair.split_once('='))
+            .map(|(a, b)| (a.trim(), b.trim()))
+            .find(|(a, b)| *a == short && !b.is_empty())
+            .map_or(short, |(_, b)| b)
+    }
+
     /// Whether the AI listens to the person of this Teams id.
     pub fn allows(&self, id: &str) -> bool {
         (self.allowed.iter().flatten()).any(|p| p.id == id)

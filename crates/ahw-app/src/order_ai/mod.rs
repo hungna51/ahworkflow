@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ahw_core::assistant::ask::{self, ASK_USER};
+use ahw_core::assistant::ask::{self, ASK_USER, Picture};
 use ahw_core::assistant::confirm::{Card, Decision};
 use ahw_core::assistant::session::Line;
 use ahw_core::context::Context;
@@ -18,6 +18,7 @@ use ahw_core::plugin_settings::ProcessEnv;
 use ahw_core::plugins::{PluginManager, Status as PluginStatus};
 use dioxus::prelude::*;
 
+use crate::assistant::picture::Shown;
 use crate::assistant::{
     Act, AskCard, ConfirmCard, Extra, Mark, Pop, Quota, Transcript, burst, cold_line, heat_button,
     heat_popup, orbit, quota_popup, quota_ring,
@@ -183,7 +184,9 @@ fn send_card(card: &SendCard, on: EventHandler<PaneAct>) -> Element {
     };
     let columns: Vec<String> = (card.columns.iter())
         .map(|(role, value)| {
-            let name = if role == "trang_thai" {
+            let name = if role == "trang_thai" && card.kind == SendKind::Question {
+                t("order.ai.status_added")
+            } else if role == "trang_thai" {
                 t("order.ai.status_column")
             } else {
                 role.as_str()
@@ -212,6 +215,17 @@ fn send_card(card: &SendCard, on: EventHandler<PaneAct>) -> Element {
                 for (name, value) in rows {
                     dt { class: "text-[var(--text-muted)]", {name} }
                     dd { class: "min-w-0 whitespace-pre-wrap break-words", {value} }
+                }
+            }
+            if !card.pictures.is_empty() {
+                div { class: "mt-2 flex flex-wrap gap-2",
+                    for (name, url) in card.pictures.iter() {
+                        Shown {
+                            key: "{name}",
+                            picture: Picture { alt: name.clone(), source: Some(name.clone()), ..Picture::default() },
+                            url: Some(Arc::clone(url)),
+                        }
+                    }
                 }
             }
             if card.warn {

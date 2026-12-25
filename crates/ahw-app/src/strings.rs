@@ -2265,7 +2265,11 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "donai.owner",
-        "Người phụ trách (để trống: người check của đơn)",
+        "Người phụ trách (nộp bài: để trống thì tag người check; hỏi: dùng khi đơn trống cột 担当者)",
+    ),
+    (
+        "donai.owner_names",
+        "Tên trên Teams của tên ở cột 担当者 (tên ở cột = tên trên Teams; cách nhau bằng dấu ;)",
     ),
     ("donai.check_status", "Trạng thái ghi khi gửi check"),
     ("donai.done_status", "Trạng thái ghi khi nộp hoàn thành"),
@@ -2405,6 +2409,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("order.ai.columns", "Đổi cột"),
     ("order.ai.no_column", "Không đổi"),
     ("order.ai.status_column", "Trạng thái"),
+    ("order.ai.status_added", "Thêm trạng thái"),
     ("order.ai.drop", "Bỏ"),
     (
         "order.ai.warn_unknown",
