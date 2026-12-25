@@ -96,6 +96,19 @@ enum Reply {
     Garbage,
 }
 
+/// The members of the channel.
+const MEMBERS: [&str; 9] = [
+    "Người Kiểm",
+    "Người Phụ Trách",
+    "グエン・クォック・コイ",
+    "ドー・フー・チャック",
+    "グエン・ディン・ホン",
+    "グエン・ホン・ハイン",
+    "Trần Văn An",
+    "Lê Thị An",
+    "Phạm Bình",
+];
+
 #[derive(Default)]
 struct Fake {
     /// (command, stdin) of every run.
@@ -127,7 +140,9 @@ impl Fake {
 impl PluginRun for Fake {
     fn run(&self, args: &[&str], stdin: &Value, _: Duration) -> Result<Ran, RunError> {
         let command = args.last().copied().unwrap_or_default().to_owned();
-        let command = if args.first() == Some(&"tab") {
+        let command = if command == "chat-thanh-vien" {
+            command
+        } else if args.first() == Some(&"tab") {
             "account".to_owned()
         } else {
             command
@@ -142,6 +157,16 @@ impl PluginRun for Fake {
             "doc-don" => json!({"result": {"id": "7", "ma": "AB-7",
                 "do_kho": *self.level.lock().unwrap(), "nguoi_check": "Người Kiểm"}}),
             "doc-chuoi" => json!({"result": {"tin": []}}),
+            "chat-thanh-vien" => {
+                // The plugin leaves the accents out when it looks for a name.
+                let bare = |s: &str| s.to_lowercase().replace(['ì', 'í'], "i");
+                let part = bare(stdin["loc"].as_str().unwrap_or_default());
+                let found: Vec<Value> = (MEMBERS.iter())
+                    .filter(|m| bare(m).contains(&part))
+                    .map(|m| json!({"ten": m}))
+                    .collect();
+                json!({"thanh_vien": found})
+            }
             "gui-tin" => json!({"result": {"chuoi": "c1", "tao_chuoi_moi": false}}),
             _ => json!({"result": {}}),
         };
@@ -154,7 +179,13 @@ impl PluginRun for Fake {
         Ok(Ran {
             code: Some(code),
             stdout,
-            stderr: String::new(),
+            // A tab command says there why it failed.
+            stderr: if code == 0 {
+                ""
+            } else {
+                "AI OFT cần đăng nhập"
+            }
+            .into(),
         })
     }
 }
@@ -510,7 +541,16 @@ fn g19_92_the_app_sets_the_order_and_the_columns_and_the_switch_holds_every_send
     let rig = Rig::new("1", false);
     let s = rig.turn();
     let names: Vec<&str> = s.tools.iter().map(|t| t.spec.name.as_str()).collect();
-    assert_eq!(names, ["doc_don", "doc_chuoi", "gui_check", "nop_bai"]);
+    assert_eq!(
+        names,
+        [
+            "doc_don",
+            "doc_chuoi",
+            "gui_check",
+            "gui_cau_hoi",
+            "nop_bai"
+        ]
+    );
     let got = call(
         &s,
         "gui_check",
@@ -644,7 +684,7 @@ fn g19_97_who_is_asked_follows_the_difficulty() {
     let r = &hard.records()[0];
     assert_eq!(r.kind, SendKind::Question);
     assert_eq!(r.tags, ["Người Phụ Trách"]);
-    assert!(r.columns.is_empty());
+    assert_eq!(r.columns["trang_thai"], "Câu hỏi - xác nhận");
     for part in ["AB-7", "Cắt hay uốn?", "Cắt", "Uốn", "Theo nét mờ"] {
         assert!(r.text.contains(part), "{}", r.text);
     }
@@ -667,6 +707,7 @@ fn g19_98_the_circles_are_drawn_into_the_picture_that_is_sent() {
     std::fs::write(files.path().join("h.png"), &white).unwrap();
     let mut s = Settings::load(rig.dir.path());
     s.rules.levels[1].question = ahw_core::donai::Ask::Owner;
+    s.owner = "Người Phụ Trách".into();
     s.save(rig.dir.path()).unwrap();
     let ask = json!({"files_dir": files.path(), "questions": [{
         "title": "Lỗ", "question": "Lỗ nào?",
@@ -676,6 +717,176 @@ fn g19_98_the_circles_are_drawn_into_the_picture_that_is_sent() {
     let sent = rig.fake.ran("gui-tin");
     let path = sent[0]["tep"][0].as_str().unwrap();
     assert_eq!(std::fs::read(path).unwrap(), marked);
+}
+
+/// The row of the order with this person in charge and these statuses.
+fn row(charge: &str, status: &str) -> Reply {
+    Reply::Ok(json!({"result": {"id": "7", "ma": "AB-7", "do_kho": "2",
+        "nguoi_check": "Người Kiểm", "trang_thai": status,
+        "cot": {"Tiêu đề": "AB-7", "担当者 (Phụ Trách)": charge}}}))
+}
+
+fn approve(rig: &Rig) -> Teams {
+    let t = teams(&rig.fake);
+    let out = Outbox::open(&outbox_dir(rig.dir.path())).unwrap();
+    let id = rig.records()[0].id.clone();
+    let got = out.approve(&id, &t, now_ms()).unwrap();
+    assert_eq!(got, ahw_core::donai::outbox::Outcome::Sent);
+    t
+}
+
+#[test]
+fn g19_228_a_question_goes_to_the_person_in_charge_and_adds_a_status() {
+    let rig = Rig::new("2", false);
+    rig.fake
+        .set("doc-don", row("チャック", "Chưa triển khai, Liên lạc"));
+    let folder = order().folder(rig.dir.path());
+    std::fs::write(folder.join("hoi.png"), "p").unwrap();
+    let got = call(
+        &rig.turn(),
+        "gui_cau_hoi",
+        json!({"noi_dung": "Lỗ nào?", "tep": ["hoi.png"], "tag": ["Người Kiểm"]}),
+    )
+    .unwrap();
+    assert!(got.contains("chờ PO duyệt"), "{got}");
+    assert!(rig.fake.ran("gui-tin").is_empty());
+    let r = &rig.records()[0];
+    assert_eq!(r.kind, SendKind::Question);
+    assert_eq!(r.tags, ["ドー・フー・チャック"]);
+    assert_eq!(r.files.len(), 1);
+    assert_eq!(r.columns["trang_thai"], "Câu hỏi - xác nhận");
+
+    approve(&rig);
+    assert_eq!(
+        rig.fake.ran("gui-tin")[0]["tag"],
+        json!(["ドー・フー・チャック"])
+    );
+    assert_eq!(
+        rig.fake.ran("sua-don")[0]["sua"],
+        json!({"trang_thai": ["Chưa triển khai", "Liên lạc", "Câu hỏi - xác nhận"]})
+    );
+}
+
+#[test]
+fn g19_229_a_name_that_is_not_one_member_sends_nothing_and_the_po_is_told() {
+    let ask = |charge: &str, owner: &str, names: &str| {
+        let rig = Rig::new("2", true);
+        rig.fake.set("doc-don", row(charge, ""));
+        let mut s = Settings::load(rig.dir.path());
+        s.owner = owner.into();
+        s.owner_names = names.into();
+        s.save(rig.dir.path()).unwrap();
+        let chat = ensure_chat(rig.dir.path(), &order()).unwrap();
+        let got = call(&rig.turn(), "gui_cau_hoi", json!({"noi_dung": "Lỗ nào?"}));
+        let log = Sessions::new(&order().chat_root(rig.dir.path()))
+            .open(&chat)
+            .unwrap();
+        let notes: Vec<String> = (log.events().unwrap().into_iter())
+            .filter_map(|l| match l.event {
+                E::SystemNote { text } => Some(text),
+                _ => None,
+            })
+            .collect();
+        let tags = rig.records().first().map(|r| r.tags.clone());
+        assert_eq!(rig.fake.ran("gui-tin").len(), usize::from(tags.is_some()));
+        assert_eq!(got.is_ok(), tags.is_some(), "{got:?}");
+        tags.ok_or_else(|| {
+            assert!(!notes.is_empty(), "{charge}: the PO is not told");
+            let bell = ahw_core::donai::inbox::Inbox::new(rig.dir.path()).notices();
+            assert_eq!(bell.len(), 1, "{charge}: nothing at the bell");
+            assert!(bell[0].who.contains("AB-7"), "{}", bell[0].who);
+            got.unwrap_err()
+        })
+    };
+    let ok = [
+        // Two people in one value.
+        (
+            "コイ+チャック",
+            "",
+            "",
+            vec!["グエン・クォック・コイ", "ドー・フー・チャック"],
+        ),
+        // The last part of a name before a part inside it.
+        ("ホン", "", "", vec!["グエン・ディン・ホン"]),
+        ("Bình", "Người Phụ Trách", "", vec!["Phạm Bình"]),
+        // The names of the settings come first.
+        (
+            "アン",
+            "",
+            "ビン = Phạm Bình; アン = Lê Thị An",
+            vec!["Lê Thị An"],
+        ),
+        ("チャック", "", "チャック=Phạm Bình", vec!["Phạm Bình"]),
+        ("", "Người Phụ Trách", "", vec!["Người Phụ Trách"]),
+    ];
+    for (charge, owner, names, want) in ok {
+        let want: Vec<String> = want.into_iter().map(str::to_owned).collect();
+        assert_eq!(ask(charge, owner, names), Ok(want), "{charge}");
+    }
+    // Nobody, two people, one of two unknown, another accent, only a part of a name; the
+    // checker is never asked instead.
+    for charge in ["アン", "An", "コイ+アン", "Bính", "ハイ"] {
+        let why = ask(charge, "Người Phụ Trách", "").unwrap_err();
+        assert!(why.contains(charge.rsplit('+').next().unwrap()), "{why}");
+    }
+    assert!(ask("", "", "").is_err());
+
+    let rig = Rig::new("2", true);
+    rig.fake.set("doc-don", row("チャック", ""));
+    rig.fake.set("chat-thanh-vien", Reply::Error("x"));
+    let why = call(&rig.turn(), "gui_cau_hoi", json!({"noi_dung": "a"})).unwrap_err();
+    assert!(rig.records().is_empty());
+    // A plugin that does not answer is not a wrong name.
+    assert!(
+        why.contains("AI OFT cần đăng nhập") && !why.contains("Cài đặt"),
+        "{why}"
+    );
+}
+
+#[test]
+fn g19_230_statuses_that_are_there_or_cannot_be_read_are_not_written_over() {
+    let rig = Rig::new("2", false);
+    let there = row("チャック", "Đang sửa, Câu hỏi - xác nhận");
+    rig.fake.set("doc-don", there);
+    call(&rig.turn(), "gui_cau_hoi", json!({"noi_dung": "a"})).unwrap();
+    assert!(approve(&rig).take_warnings().is_empty());
+    assert!(rig.fake.ran("sua-don").is_empty());
+
+    let unread = Reply::Ok(json!({"result": {"id": "7", "ma": "AB-7"}}));
+    for bad in [Reply::Error("Graph 500: x"), unread] {
+        let rig = Rig::new("2", false);
+        rig.fake.set("doc-don", row("チャック", "Đang sửa"));
+        call(&rig.turn(), "gui_cau_hoi", json!({"noi_dung": "a"})).unwrap();
+        rig.fake.set("doc-don", bad);
+        let warnings = approve(&rig).take_warnings();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("trạng thái"), "{warnings:?}");
+        assert!(rig.fake.ran("sua-don").is_empty());
+    }
+
+    let rig = Rig::new("2", false);
+    rig.fake.set("doc-don", row("チャック", ""));
+    call(&rig.turn(), "gui_cau_hoi", json!({"noi_dung": "a"})).unwrap();
+    approve(&rig);
+    assert_eq!(
+        rig.fake.ran("sua-don")[0]["sua"],
+        json!({"trang_thai": ["Câu hỏi - xác nhận"]})
+    );
+}
+
+#[test]
+fn g19_231_with_nobody_to_ask_the_question_stays_with_the_po() {
+    let rig = Rig::new("2", true);
+    rig.fake.set("doc-don", row("アン", ""));
+    let mut s = Settings::load(rig.dir.path());
+    s.rules.levels[1].question = ahw_core::donai::Ask::Owner;
+    s.save(rig.dir.path()).unwrap();
+    let files = tempfile::tempdir().unwrap();
+    let ask = json!({"files_dir": files.path(), "questions": [{"title": "t", "question": "q",
+        "options": [{"label": "A"}, {"label": "B"}]}]});
+    // Null: the card in the app.
+    assert_eq!((rig.turn().call)("ask_user", &ask), Ok(Value::Null));
+    assert!(rig.records().is_empty());
 }
 
 /// A turn of an order session on a fake Claude Code that sends `requests`.

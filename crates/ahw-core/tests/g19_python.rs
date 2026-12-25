@@ -600,3 +600,9 @@ fn g19_209_an_order_session_is_told_to_write_paths_in_the_command() {
     let said = answer["message"].as_str().unwrap();
     assert!(said.contains("không dùng biến"), "{said}");
 }
+
+#[test]
+fn g19_234_the_session_is_told_how_to_send_a_question() {
+    let told = Setup::new(vec![]).run().system();
+    assert!(told.contains("mcp__ahw__gui_cau_hoi"), "{told}");
+}

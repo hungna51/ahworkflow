@@ -21,6 +21,11 @@ const READ: Duration = Duration::from_secs(150);
 const SEND: Duration = Duration::from_secs(330);
 /// The plugin reads a thread of at most this many messages; a full one may have been cut.
 const THREAD_MAX: usize = 1000;
+const NAME_IT: &str = "Ghi tên trên Teams của tên này ở Cài đặt › Trợ lý AI rồi gửi lại.";
+/// How the title of the column of the person in charge begins.
+const IN_CHARGE: &str = "担当者";
+/// The role of the status column.
+pub(super) const STATUS: &str = "trang_thai";
 /// How far the clock of Teams may be behind this machine's.
 const SKEW_MS: u64 = 10 * 60 * 1000;
 
@@ -167,6 +172,8 @@ pub struct OrderInfo {
     /// The text of the difficulty column; `None` when the row did not give it.
     pub level: Option<String>,
     pub checkers: Vec<String>,
+    /// The column of the person in charge, as it stands; empty when there is none.
+    pub in_charge: String,
 }
 
 /// The plugin, bound to one order.
@@ -269,7 +276,68 @@ impl Teams {
                 .filter(|n| !n.is_empty())
                 .map(str::to_owned)
                 .collect(),
+            in_charge: (row["cot"].as_object().into_iter().flatten())
+                .find(|(title, _)| title.trim_start().starts_with(IN_CHARGE))
+                .and_then(|(_, v)| v.as_str())
+                .unwrap_or_default()
+                .trim()
+                .to_owned(),
         })
+    }
+
+    /// The full name of the one member of the channel that `name` means: the whole name, else
+    /// its last part. The plugin leaves accents out when it looks, so what it found is
+    /// compared again: a name that is only near is another person.
+    pub fn member(&self, name: &str) -> Result<String, String> {
+        let args = json!({"nguon": self.order.source, "loc": name});
+        let ran = (self.run)
+            .run(&["tab", "cua-so-don", "chat-thanh-vien"], &args, READ)
+            .map_err(|_| "không chạy được plugin Teams".to_owned())?;
+        let got: Value = serde_json::from_str(&ran.stdout).unwrap_or_default();
+        let found: Vec<&str> = (got["thanh_vien"].as_array())
+            .filter(|_| ran.code == Some(0))
+            .ok_or_else(|| {
+                let why = ran.stderr.trim();
+                format!("không đọc được thành viên của kênh: {why}")
+            })?
+            .iter()
+            .filter_map(|m| m["ten"].as_str())
+            .collect();
+        let wanted = name.trim().to_lowercase();
+        let pick = |same: &dyn Fn(&str) -> bool| -> Vec<&str> {
+            (found.iter().copied())
+                .filter(|m| same(&m.trim().to_lowercase()))
+                .collect()
+        };
+        let whole = pick(&|m| m == wanted);
+        let last = pick(&|m| m.rsplit([' ', '・', '\u{3000}']).next() == Some(wanted.as_str()));
+        let best = if whole.is_empty() { last } else { whole };
+        match best[..] {
+            [one] => Ok(one.to_owned()),
+            [] => Err(format!("không có ai tên `{name}` trong kênh. {NAME_IT}")),
+            _ => Err(format!(
+                "`{name}` khớp nhiều người: {}. {NAME_IT}",
+                best.join(", ")
+            )),
+        }
+    }
+
+    /// The statuses of the order with `new` added; `None` when it is there. The column takes
+    /// several, and a write replaces them all, so they are read just before it.
+    /// shortcut: a status someone adds between this read and the write is lost; an "add" of
+    /// the plugin closes that, when it happens.
+    fn with_status(&self, new: &str) -> Result<Option<Value>, String> {
+        let row = self.order_row()?;
+        let now = (row["trang_thai"].as_str()).ok_or("không đọc được trạng thái đang có")?;
+        let mut all: Vec<&str> = (now.split(','))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if all.contains(&new) {
+            return Ok(None);
+        }
+        all.push(new);
+        Ok(Some(json!(all)))
     }
 
     /// Every message of the order's thread, or why it cannot be had whole.
@@ -462,10 +530,25 @@ impl Sender for Teams {
                 self.warn(format!("Đã gửi tin nhưng chưa đính tệp vào đơn: {why}"));
             }
         }
-        if !draft.columns.is_empty() {
-            let columns: Map<String, Value> = (draft.columns.iter())
-                .map(|(k, v)| (k.clone(), json!(v)))
-                .collect();
+        let mut columns: Map<String, Value> = (draft.columns.iter())
+            .map(|(k, v)| (k.clone(), json!(v)))
+            .collect();
+        // A question does not end what the order is in: its status goes beside the others.
+        if draft.kind == SendKind::Question
+            && let Some(new) = draft.columns.get(STATUS)
+        {
+            columns.remove(STATUS);
+            match self.with_status(new) {
+                Ok(Some(all)) => {
+                    columns.insert(STATUS.to_owned(), all);
+                }
+                Ok(None) => {}
+                Err(why) => self.warn(format!(
+                    "Đã gửi tin nhưng chưa thêm trạng thái \"{new}\" vào đơn: {why}"
+                )),
+            }
+        }
+        if !columns.is_empty() {
             let change = json!({"tai_khoan": account, "sua": columns});
             if let Err(f) = self.tool("sua-don", change, READ) {
                 let why = f.why();
