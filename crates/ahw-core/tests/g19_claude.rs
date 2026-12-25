@@ -634,6 +634,46 @@ fn g19_30_the_hook_answers_with_the_guard_and_an_edit_shows_its_diff() {
     assert!(lines.contains(&"+line 2".to_owned()), "{lines:?}");
 }
 
+/// The PO's rule of 25/12/2026: only Auto reads outside the folders without a card.
+#[test]
+fn g19_30b_a_read_outside_the_folders_asks_in_every_mode_but_auto() {
+    let far = tempfile::tempdir().unwrap();
+    let path = far.path().join("a.txt");
+    for (mode, asks) in [
+        (Mode::Auto, false),
+        (Mode::Ask, true),
+        (Mode::AcceptEdits, true),
+        (Mode::Plan, true),
+    ] {
+        let r = rig();
+        let path = path.clone();
+        let cli = fake(move |v| {
+            if is_user(v) {
+                return vec![
+                    init("s-1"),
+                    request(
+                        "h1",
+                        json!({"subtype": "hook_callback", "callback_id": "h0", "tool_use_id": "t1",
+                        "input": {"tool_name": "Read", "tool_input": {"file_path": path}}}),
+                    ),
+                ];
+            }
+            if answer_of(v, "h1").is_some() {
+                return vec![say("ok"), done("s-1", 0.0)];
+            }
+            vec![]
+        });
+        run_on(&r, &cli, mode)
+            .agent
+            .run_turn("read", None, &NO)
+            .unwrap();
+        let seen = cli.seen.lock().unwrap();
+        let answer = seen.lines.iter().find_map(|v| answer_of(v, "h1")).unwrap();
+        let asked = answer["hookSpecificOutput"]["permissionDecision"] == "ask";
+        assert_eq!(asked, asks, "{mode:?}: {answer}");
+    }
+}
+
 #[test]
 fn g19_31_stop_interrupts_the_turn() {
     let r = rig();

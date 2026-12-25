@@ -50,7 +50,7 @@ const POWERSHELL_CONTENT: &[&str] = &[
     "findstr",
     "rg",
 ];
-/// The commands one call may hold once its loops are written out.
+/// The commands and rounds of loops one call may hold.
 const MOST_COMMANDS: usize = 500;
 
 /// How much of a path a command shows.
@@ -432,6 +432,7 @@ impl Shell {
         }
         let here = self.here.clone();
         for value in values {
+            self.left = self.left.checked_sub(1)?;
             self.values.insert(name.text.clone(), value);
             self.run(tokens.get(from..at)?)?;
         }
@@ -604,8 +605,11 @@ impl Shell {
     }
 
     fn open(&self, path: &[String], look: Look) -> bool {
+        // A mapped drive or a link may lead to a share.
+        let network = path.first().is_some_and(|p| p.eq_ignore_ascii_case("unc"));
         self.mine(path)
-            || !self.places.shuts(path, CLAUDE_OPEN)
+            || !network
+                && !self.places.shuts(path, CLAUDE_OPEN)
                 && (look == Look::Names || !path.last().is_some_and(|name| key_file(name)))
     }
 
