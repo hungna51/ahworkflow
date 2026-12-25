@@ -112,7 +112,7 @@ fn answer(
                     let head = format!("{code} · ");
                     let found = (runner.orders.call(()).into_iter())
                         .find(|(_, words)| words.starts_with(&head));
-                    let lost = || t("qt.run_no_order").replace("{code}", &code);
+                    let lost = || t("qt.run_lost_order").replace("{code}", &code);
                     Some(found.ok_or_else(lost)?.0)
                 }
                 None => None,

@@ -555,7 +555,7 @@ mod tests {
         apply(p, Change::Bubble(false)).unwrap();
         apply(p, Change::Steps(99)).unwrap();
         apply(p, Change::Skill("tong-hop".into(), true)).unwrap();
-        apply(p, Change::Level("create_job".into(), Level::Undoable)).unwrap();
+        apply(p, Change::Level("diagram_save".into(), Level::Direct)).unwrap();
         let v = load(p, &Context::new(), None);
         let s = &v.settings;
         assert_eq!(s.model.as_deref(), Some("m2"));
@@ -569,10 +569,10 @@ mod tests {
         assert_eq!(
             v.tools
                 .iter()
-                .find(|r| r.name == "create_job")
+                .find(|r| r.name == "diagram_save")
                 .unwrap()
                 .level,
-            Level::Undoable
+            Level::Direct
         );
         // Off again, and a step count of 0 is raised to 1.
         apply(p, Change::Skill("tong-hop".into(), false)).unwrap();

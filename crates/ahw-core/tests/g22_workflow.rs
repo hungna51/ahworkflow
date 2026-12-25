@@ -319,7 +319,8 @@ fn g22_rules_that_open_sessions_ask_and_the_others_do_not() {
     let since = mine().rules[0].since_ms;
     let mut same = rules(true);
     same["rules"][0]["id"] = json!(mine().rules[0].id);
-    assert_eq!(level(&same), Level::Undoable);
+    // As lowered above: it opens nothing new.
+    assert_eq!(level(&same), Level::Direct);
     call(&t, "process_rules", same);
     assert_eq!(mine().rules[0].since_ms, since);
     // The other processes are as they were.

@@ -121,7 +121,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
         "Màn hình của app không trả lời. Mở cửa sổ AHW rồi thử lại.",
     ),
     (
-        "qt.run_no_order",
+        "qt.run_lost_order",
         "Không thấy đơn {code} trong danh sách đơn.",
     ),
     ("assistant.group_claude", "Claude Code"),
