@@ -10,6 +10,7 @@ mod code;
 mod folders;
 mod order;
 mod pycode;
+mod reads;
 mod words;
 pub use folders::{Folder, folder_refusal};
 pub use order::{check_order, check_order_python, check_order_with};
@@ -163,6 +164,21 @@ pub fn check(tool: &str, input: &Value, cwd: &Path, dirs: &[PathBuf], data_dir: 
         }
     }
     answer
+}
+
+/// [`check`] for the assistant in Auto (the PO's rule of 25/12/2026): what surely only reads
+/// needs no card wherever it reads, but for the places of keys.
+pub fn check_auto(
+    tool: &str,
+    input: &Value,
+    cwd: &Path,
+    dirs: &[PathBuf],
+    data_dir: &Path,
+) -> Guard {
+    match check(tool, input, cwd, dirs, data_dir) {
+        Guard::Ask(_) if reads::only(tool, input, cwd, dirs, data_dir) => Guard::Pass,
+        other => other,
+    }
 }
 
 /// A workflow file, the assistant's settings or the model list of the data folder, or
@@ -390,6 +406,17 @@ fn is_script(name: &str) -> bool {
     SCRIPT_ENDS.iter().any(|e| name.ends_with(e))
 }
 
+/// Whether `timeout` runs a program that only reads: a name after it is a file or a folder.
+fn times_a_read(launcher: &str, after: &[String]) -> bool {
+    let program = (after.iter())
+        .find(|w| !w.starts_with(|c: char| c == '-' || c.is_ascii_digit()))
+        .map(|w| name_of(w));
+    launcher == "timeout"
+        && program.is_some_and(|p| {
+            ["grep", "egrep", "fgrep", "cat", "head", "tail", "ls", "wc"].contains(&p.as_str())
+        })
+}
+
 /// The script (or `-m` module) that a command runs with Python or Node, and its arguments.
 fn script_run(words: &[String]) -> Option<(&str, &[String])> {
     for (at, word) in words.iter().enumerate() {
@@ -422,6 +449,9 @@ fn script_run(words: &[String]) -> Option<(&str, &[String])> {
             return None;
         }
         if LAUNCHERS.contains(&name.as_str()) {
+            if times_a_read(&name, after) {
+                return None;
+            }
             // A Teams program named first is what runs, whatever files it is given.
             let next = after.iter().position(|w| {
                 let n = name_of(w);
@@ -459,7 +489,8 @@ fn teams_args(words: &[String]) -> Option<(&[String], bool)> {
         if is_teams(word) {
             return Some((after, false));
         }
-        if !LAUNCHERS.contains(&name_of(word).as_str()) {
+        let name = name_of(word);
+        if !LAUNCHERS.contains(&name.as_str()) || times_a_read(&name, after) {
             return None;
         }
         let program = after.iter().position(|w| is_teams(w));
