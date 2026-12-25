@@ -746,7 +746,7 @@ fn sketch_columns(map: Map, all: &Columns, chosen: Option<&str>) -> Sketch {
             id: l.key.clone(),
             d,
             paint: Paint::Level(2),
-            dash: l.relation.is_empty().then_some("6 5"),
+            dash: None,
             plug: None,
             ends: (l.a.clone(), l.b.clone()),
         });
