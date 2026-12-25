@@ -352,7 +352,7 @@ fn focus_menu_item(index: usize) {
 }
 
 /// "12 B", "3.4 KB", "1.2 MB".
-fn human(bytes: u64) -> String {
+pub(crate) fn human(bytes: u64) -> String {
     match bytes {
         0..=1023 => format!("{bytes} B"),
         1024..=1_048_575 => format!("{:.1} KB", bytes as f64 / 1024.0),

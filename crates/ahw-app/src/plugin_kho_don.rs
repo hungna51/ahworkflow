@@ -5,13 +5,14 @@ use ahw_core::format::Display;
 use ahw_core::order_window::safe_to_open;
 use ahw_core::plugin_kho::Kho;
 use ahw_core::plugin_kho_du::{
-    Detail, Hits, ORDERS, Orders, PAGE, PictureState, answer, by_part, order_args, query, summary,
-    text,
+    Detail, Hits, ORDERS, OrderFile, Orders, PAGE, PictureState, answer, by_part, order_args,
+    query, summary, text,
 };
 use dioxus::prelude::*;
 use serde_json::{Value, json};
 
-use crate::plugin_kho::{BOX, BTN, CARD, LABEL, MINOR, NOTE, SMALL, focus, focus_row};
+use crate::plugin_dl::{KnowLink, Known};
+use crate::plugin_kho::{BOX, BTN, LABEL, MINOR, NOTE, SMALL, focus, focus_row};
 use crate::plugin_kho_bang::{Note, Pager, toast, use_settled_text, use_talk, when};
 use crate::plugin_kho_bc::{Desk, trace};
 use crate::plugin_kho_cap::IdButton;
@@ -228,8 +229,9 @@ pub fn KhoOrders(
 const NO_SIZE: &str = "Chưa có số khổ";
 pub(crate) const HEAD: &str = "sticky top-0 whitespace-nowrap bg-[var(--surface)] px-3 py-2 text-left text-xs font-semibold text-[var(--text-muted)] shadow-[inset_0_-1px_0_var(--border-c)]";
 pub(crate) const TD: &str = "border-t border-[var(--border-c)] px-3 py-1.5 align-top";
-const WARN_TAG: &str = "inline-block whitespace-nowrap rounded-md border border-[var(--warn)] px-2 text-xs text-[var(--warn)]";
-const OK_TAG: &str = "inline-block whitespace-nowrap rounded-md border border-[var(--ok)] px-2 text-xs text-[var(--ok)]";
+pub(crate) const WARN_TAG: &str = "inline-block whitespace-nowrap rounded-md border border-[var(--warn)] px-2 text-xs text-[var(--warn)]";
+pub(crate) const PLAIN_TAG: &str = "inline-block whitespace-nowrap rounded-md border border-[var(--text-muted)] px-2 text-xs text-[var(--text-muted)]";
+pub(crate) const OK_TAG: &str = "inline-block whitespace-nowrap rounded-md border border-[var(--ok)] px-2 text-xs text-[var(--ok)]";
 
 #[component]
 fn OrderList(orders: Orders, on_open: Callback<Value>) -> Element {
@@ -314,6 +316,17 @@ fn ChatHits(hits: Hits, display: Display, on_open: Callback<Value>) -> Element {
     }
 }
 
+/// The parts of the record of an order, in the order of their buttons.
+const PARTS: [&str; 5] = [
+    "kho.order_plates",
+    "kho.part_files",
+    "kho.order_chat",
+    "kho.part_kin",
+    "kho.part_log",
+];
+pub(crate) const CHAT: usize = 2;
+
+/// One order. The two store tabs show the same record.
 #[component]
 pub(crate) fn OrderView(
     detail: Detail,
@@ -325,17 +338,26 @@ pub(crate) fn OrderView(
     /// The focus stays in the list while a person goes through it.
     #[props(default)]
     quiet: bool,
+    /// The part on the screen, when it stays from one order to the next.
+    part: Option<Signal<usize>>,
 ) -> Element {
     let don = detail.don.clone();
     let locked = don.da_chot;
     let id = don.id.clone();
     // A link to a message of this order leads there; the next order opens at its top.
     let desk = try_use_context::<Desk>();
+    let links = try_use_context::<KnowLink>();
     let order = text(&id);
     let marked = use_hook(|| {
         let mut message = desk?.message;
         message.take().filter(|m| m.0 == order).map(|m| m.1)
     });
+    let own = use_signal(|| if marked.is_some() { CHAT } else { 0 });
+    let mut part = part.unwrap_or(own);
+    // An older store does not say where the files are: they are tried when pressed.
+    let folder = don.thu_muc.clone();
+    let has_folder = use_hook(|| !folder.is_empty() && std::path::Path::new(&folder).is_dir());
+    let here = has_folder || folder.is_empty();
     let size = |x: &Value, y: &Value| {
         let (x, y) = (text(x), text(y));
         if x.is_empty() || y.is_empty() {
@@ -344,34 +366,76 @@ pub(crate) fn OrderView(
             format!("{x}×{y}")
         }
     };
+    let kin = &detail.lien_quan;
+    let counts = [
+        detail.tam.len(),
+        detail.tep.len(),
+        detail.chat.len(),
+        kin.goc.len() + kin.sau.len(),
+        detail.lich_su.len(),
+    ];
+    let done = Some(when_day(&don.ngay_hoan_thanh)).filter(|d| !d.is_empty());
     rsx! {
-        div { class: "flex flex-col gap-4 p-3",
-            div { class: format!("flex flex-wrap items-center gap-2 {CARD}"),
-                div { class: "min-w-0 flex-[1_1_220px]",
+        div { class: "flex flex-col gap-3 p-3",
+            div { class: "flex flex-col gap-1.5",
+                div { class: "flex flex-wrap items-center gap-2",
                     // The order arrives after the click: focus moves when it is on the page.
-                    h3 { id: quiet.then_some("kho-ho-so-ten"), class: "break-words text-sm font-semibold", tabindex: "-1", onmounted: move |e| async move { if !quiet { let _ = e.set_focus(true).await; } }, {don.ma.clone()} " " {don.khach.clone()} }
-                    p { class: NOTE, {t("kho.c_done")} " {don.ngay_hoan_thanh} · {don.so_tam} " {t("kho.plate_count")} " · {don.so_can_xem} " {t("kho.look_count")} }
-                    if !don.ghi_chu.is_empty() {
-                        p { class: "whitespace-pre-wrap break-words", "data-role": "kho-ghi-chu", {don.ghi_chu.clone()} }
+                    h3 { id: quiet.then_some("kho-ho-so-ten"), class: "mr-auto break-words text-[17px] font-semibold", tabindex: "-1", onmounted: move |e| async move { if !quiet { let _ = e.set_focus(true).await; } }, {don.ma.clone()} }
+                    span { class: if locked { OK_TAG } else { PLAIN_TAG }, {t(if locked { "kho.locked" } else { "kho.not_locked" })} }
+                    IdButton { ma: don.ma_id.clone().unwrap_or_default() }
+                    if has_folder {
+                        button {
+                            class: BTN,
+                            r#type: "button",
+                            "data-role": "kho-mo-thu-muc",
+                            onclick: {
+                                let folder = folder.clone();
+                                move |_| crate::tabs::open_folder(std::path::Path::new(&folder))
+                            },
+                            {t("kho.open_folder")}
+                        }
                     }
-                    if !don.chat_thieu.is_empty() {
-                        p { class: "break-words text-xs text-[var(--warn)]", {t("kho.chat_lost")} " {don.chat_thieu.join(\", \")}" }
+                    button {
+                        class: BTN,
+                        r#type: "button",
+                        "data-role": "kho-chot",
+                        disabled,
+                        onclick: {
+                            let id = id.clone();
+                            move |_| act.call((ORDERS, json!({ "hanh_dong": "chot", "id": id, "chot": !locked })))
+                        },
+                        {t(if locked { "kho.unlock" } else { "kho.lock" })}
                     }
                 }
-                IdButton { ma: don.ma_id.clone().unwrap_or_default() }
-                if locked {
-                    span { class: OK_TAG, {t("kho.locked")} }
+                p { class: "break-words",
+                    if !don.khach.is_empty() {
+                        {know(links, Known::Firm(don.khach.clone()), &don.khach)}
+                        span { class: "text-[var(--text-muted)]", " · " }
+                    }
+                    span { class: "text-[var(--text-muted)]",
+                        match done {
+                            Some(d) => format!("{} {d}", t("kho.done_on")),
+                            None => t("kho.done_blank").to_owned(),
+                        }
+                        " · {don.so_tam} "
+                        {t("kho.plate_count")}
+                        if don.so_can_xem > 0 {
+                            " · {don.so_can_xem} "
+                            {t("kho.look_plates")}
+                        }
+                    }
                 }
-                button {
-                    class: BTN,
-                    r#type: "button",
-                    "data-role": "kho-chot",
-                    disabled,
-                    onclick: {
-                        let id = id.clone();
-                        move |_| act.call((ORDERS, json!({ "hanh_dong": "chot", "id": id, "chot": !locked })))
-                    },
-                    {t(if locked { "kho.unlock" } else { "kho.lock" })}
+                if !don.ghi_chu.is_empty() {
+                    p { class: "whitespace-pre-wrap break-words", "data-role": "kho-ghi-chu", {don.ghi_chu.clone()} }
+                }
+                if !don.chat_thieu.is_empty() {
+                    p { class: "break-words text-xs text-[var(--warn)]", {t("kho.chat_lost")} " {don.chat_thieu.join(\", \")}" }
+                }
+            }
+            if !don.chu_y.is_empty() {
+                div { class: "kd-chu", "data-role": "kho-chu-y",
+                    b { "注意" }
+                    "\n{don.chu_y}"
                 }
             }
             if !don.loi.is_empty() {
@@ -384,20 +448,29 @@ pub(crate) fn OrderView(
                     }
                 }
             }
-            section { class: "flex flex-col gap-1",
-                h3 { class: LABEL, {t("kho.order_plates")} }
+            div { class: "kd-phan", role: "group", "aria-label": t("kho.order_parts"),
+                for (i, name) in PARTS.into_iter().enumerate() {
+                    button {
+                        r#type: "button",
+                        "data-role": "kho-phan-{i}",
+                        "aria-pressed": (part() == i).to_string(),
+                        onclick: move |_| part.set(i),
+                        {t(name)}
+                        span { class: "kt-so", " {counts[i]}" }
+                    }
+                }
+            }
+            section { hidden: part() != 0, "aria-label": t(PARTS[0]),
                 if detail.tam.is_empty() {
                     p { class: NOTE, {t("kho.order_plates_none")} }
                 } else {
-                    div { class: "overflow-x-auto",
+                    div { class: "kd-bang",
                         table { class: "w-full border-collapse", "data-role": "kho-tam",
                             thead {
                                 tr {
-                                    th { class: HEAD, scope: "col", {t("kho.c_plate")} }
-                                    th { class: HEAD, scope: "col", {t("kho.c_material")} }
-                                    th { class: format!("{HEAD} {MINOR}"), scope: "col", {t("kho.c_flat")} }
-                                    th { class: format!("{HEAD} {MINOR}"), scope: "col", {t("kho.c_work")} }
-                                    th { class: HEAD, scope: "col", {t("kho.c_picture")} }
+                                    for name in ["kho.c_plate", "kho.c_material", "kho.c_flat", "kho.c_work", "kho.c_picture"] {
+                                        th { class: HEAD, scope: "col", {t(name)} }
+                                    }
                                 }
                             }
                             tbody {
@@ -409,11 +482,11 @@ pub(crate) fn OrderView(
                                                 span { class: NOTE, " × {text(&p.so_luong)}" }
                                             }
                                             if detail.don.ma_id.is_some() {
-                                                div { class: "mt-1", IdButton { ma: format!("D-TAM-{}-{}", text(&detail.don.id), p.ten), short: true } }
+                                                div { class: "kd-ma mt-1", IdButton { ma: format!("D-TAM-{}-{}", text(&detail.don.id), p.ten), short: true } }
                                             }
                                         }
                                         td { class: TD,
-                                            {text(&p.vat_lieu)}
+                                            {know(links, Known::Material(text(&p.vat_lieu)), &text(&p.vat_lieu))}
                                             if !text(&p.do_day).is_empty() {
                                                 " t{text(&p.do_day)}"
                                             }
@@ -421,14 +494,22 @@ pub(crate) fn OrderView(
                                             if !text(&p.kho).is_empty() {
                                                 p { class: if text(&p.kho) == NO_SIZE { NOTE } else { "text-xs font-semibold text-[var(--warn)]" }, {text(&p.kho)} }
                                             }
+                                            if !text(&p.canh_bao).is_empty() {
+                                                p { class: "text-xs font-semibold text-[var(--warn)]", {text(&p.canh_bao)} }
+                                            }
                                         }
-                                        td { class: format!("{TD} {MINOR}"),
-                                            {size(&p.x, &p.y)}
-
+                                        td { class: TD,
+                                            match size(&p.x, &p.y) {
+                                                s if s.is_empty() => rsx! { span { class: NOTE, {t("dl.unwritten")} } },
+                                                s => rsx! { {s} },
+                                            }
                                         }
-                                        td { class: format!("{TD} {MINOR}"),
+                                        td { class: TD,
                                             for (i, s) in p.cong_doan.iter().enumerate() {
-                                                p { key: "{i}", title: s.nguon.clone(), {s.words()} }
+                                                p { key: "{i}", title: s.nguon.clone(),
+                                                    {know(links, Known::Work(s.ten.clone()), &s.ten)}
+                                                    {s.words().strip_prefix(&s.ten).unwrap_or_default().to_owned()}
+                                                }
                                             }
                                         }
                                         td { class: TD,
@@ -467,7 +548,7 @@ pub(crate) fn OrderView(
                                                     },
                                                     PictureState::Other(s) => rsx! { span { class: NOTE, {if s == "lap_lai" { t("kho.repeat_plate").to_owned() } else { s }} } },
                                                 }
-                                                if !p.hinh.tep.is_empty() {
+                                                if here && !p.hinh.tep.is_empty() {
                                                     button {
                                                         class: SMALL,
                                                         r#type: "button",
@@ -479,7 +560,7 @@ pub(crate) fn OrderView(
                                                         {t("kho.open_picture")}
                                                     }
                                                 }
-                                                if p.hinh.state() == PictureState::CutOnly {
+                                                if here && p.hinh.state() == PictureState::CutOnly {
                                                     if let Some((name, path)) = detail.cut_drawing() {
                                                         button {
                                                             class: SMALL,
@@ -500,34 +581,26 @@ pub(crate) fn OrderView(
                     }
                 }
             }
-            section { class: "flex flex-col gap-2",
-                h3 { class: LABEL, {t("kho.order_files")} }
+            section { hidden: part() != 1, "aria-label": t(PARTS[1]),
+                if !here {
+                    p { class: "pb-2 text-[var(--text-muted)]", "data-role": "kho-khong-tep", {t("kho.files_away")} }
+                }
                 if detail.tep.is_empty() {
                     p { class: NOTE, {t("kho.order_files_none")} }
                 }
                 for (heading, files) in by_part(&detail.tep) {
-                    div { key: "{heading}",
-                        h4 { class: "text-xs font-semibold text-[var(--text-muted)]", {heading.clone()} }
-                        div { class: "flex flex-wrap gap-1.5 pt-1",
-                            for (i, f) in files.into_iter().enumerate() {
-                                button {
-                                    key: "{i}",
-                                    class: "max-w-full break-all rounded-lg border border-[var(--border-c)] bg-[var(--bg)] px-2.5 py-1 text-left hover:bg-[var(--hover-bg)]",
-                                    r#type: "button",
-                                    "data-role": "kho-tep",
-                                    onclick: {
-                                        let path = f.duong_dan.clone();
-                                        move |_| open_file(Some(path.clone()), said)
-                                    },
-                                    {f.ten.clone()}
-                                }
-                            }
+                    details { key: "{heading}", class: "kd-gap", open: true,
+                        summary {
+                            {heading.clone()}
+                            span { " {files.len()} " {t("kho.file_count")} }
+                        }
+                        for (i, f) in files.into_iter().enumerate() {
+                            {file_row(i, &detail, f, here, said)}
                         }
                     }
                 }
             }
-            section { class: "flex flex-col gap-1",
-                h3 { class: LABEL, {t("kho.order_chat")} }
+            section { hidden: part() != CHAT, "aria-label": t(PARTS[2]),
                 if detail.chat.is_empty() {
                     p { class: NOTE, {t("kho.order_chat_none")} }
                 }
@@ -536,7 +609,7 @@ pub(crate) fn OrderView(
                         li {
                             key: "{i}",
                             id: "kho-tin-{i}",
-                            class: if marked == Some(i) { "rounded-md border border-[var(--accent-c)] bg-[var(--hover-bg)] px-2 py-1.5" } else { "border-t border-[var(--border-c)] py-1.5 first:border-t-0" },
+                            class: if marked == Some(i) { "kd-tin kd-trung" } else { "kd-tin" },
                             tabindex: (marked == Some(i)).then_some("-1"),
                             onmounted: move |e| async move {
                                 if marked == Some(i) {
@@ -547,25 +620,142 @@ pub(crate) fn OrderView(
                             p { class: NOTE, {t("kho.message_no")} " {i} · {when(&m.luc, &display)} · {m.nguoi}" }
                             p { class: "whitespace-pre-wrap break-words", {m.chu.clone()} }
                             if !summary(&m.tep).is_empty() {
-                                p { class: NOTE, {summary(&m.tep)} }
+                                p { class: NOTE, {t("kho.message_files")} " {summary(&m.tep)}" }
                             }
                         }
                     }
                 }
             }
-            // Folded: read when someone asks who did what.
-            if !detail.lich_su.is_empty() {
-                details { "data-role": "kho-lich-su-don",
-                    summary { class: format!("cursor-pointer {LABEL}"), {t("kho.order_history")} " ({detail.lich_su.len()})" }
-                    ul { class: "pt-1",
-                        for (i, e) in detail.lich_su.iter().enumerate() {
-                            li { key: "{i}", class: format!("flex flex-col gap-1 border-t border-[var(--border-c)] py-1.5 first:border-t-0 {NOTE}"),
-                                "{when(&e.luc, &display)} · {e.may} · {e.viec}"
-                                {trace(&e.vet)}
+            section { hidden: part() != 3, "aria-label": t(PARTS[3]),
+                if kin.goc.is_empty() && kin.sau.is_empty() {
+                    p { class: "py-4 text-[var(--text-muted)]", {t("kho.kin_none")} }
+                } else {
+                    div { class: "kd-bang",
+                        table { class: "w-full border-collapse", "data-role": "kho-lien-quan",
+                            thead {
+                                tr {
+                                    th { class: HEAD, scope: "col", {t("kho.c_order")} }
+                                    th { class: HEAD, scope: "col", {t("kho.c_type")} }
+                                    th { class: format!("{HEAD} kd-phai"), scope: "col", {t("kho.c_plates")} }
+                                }
+                            }
+                            tbody {
+                                for (i, (o, kind)) in kin.goc.iter().map(|o| (o, "kho.kin_origin")).chain(kin.sau.iter().map(|o| (o, "kho.kin_after"))).enumerate() {
+                                    tr { key: "{i}",
+                                        td { class: TD,
+                                            button {
+                                                class: "kt-lien",
+                                                r#type: "button",
+                                                onclick: {
+                                                    let (code, gone) = (o.ma.clone(), o.id.is_null());
+                                                    let mut said = said;
+                                                    move |_| if gone { said.set(Some(t("kho.kin_gone").to_owned())) } else { on_origin.call(code.clone()) }
+                                                },
+                                                {o.ma.clone()}
+                                            }
+                                        }
+                                        td { class: TD, {t(kind)} }
+                                        td { class: format!("{TD} kd-phai"), "{o.so_tam}" }
+                                    }
+                                }
                             }
                         }
                     }
                 }
+            }
+            section { hidden: part() != 4, "aria-label": t(PARTS[4]),
+                if detail.lich_su.is_empty() {
+                    p { class: "py-4 text-[var(--text-muted)]", {t("kho.log_none")} }
+                } else {
+                    div { class: "kd-bang",
+                        table { class: "w-full border-collapse", "data-role": "kho-lich-su-don",
+                            thead {
+                                tr {
+                                    th { class: HEAD, scope: "col", {t("kho.c_when")} }
+                                    th { class: HEAD, scope: "col", {t("kho.c_change")} }
+                                    th { class: HEAD, scope: "col", {t("kho.c_machine")} }
+                                }
+                            }
+                            tbody {
+                                for (i, e) in detail.lich_su.iter().enumerate() {
+                                    tr { key: "{i}",
+                                        td { class: format!("{TD} whitespace-nowrap"), {when(&e.luc, &display)} }
+                                        td { class: TD, {e.viec.clone()} {trace(&e.vet)} }
+                                        td { class: TD, {e.may.clone()} }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Why a file did not open, or an order is not there.
+pub(crate) fn open_said(said: Signal<Option<String>>) -> Element {
+    rsx! {
+        if let Some(why) = said() {
+            p { class: "break-words px-3 text-[var(--err)]", role: "alert", {why} }
+        }
+    }
+}
+
+/// A name that opens in the knowledge store, where there is a way to it.
+pub(crate) fn know(links: Option<KnowLink>, to: Known, words: &str) -> Element {
+    let words = words.to_owned();
+    match links.filter(|_| !words.is_empty()) {
+        Some(KnowLink(go)) => rsx! {
+            button { class: "kt-lien", r#type: "button", title: t("kho.open_known"), onclick: move |_| go.call(to.clone()), {words} }
+        },
+        None => rsx! { {words} },
+    }
+}
+
+/// The day of `2026-12-24` or `2026-12-24T…` as it is written here.
+pub(crate) fn when_day(s: &str) -> String {
+    let day: Vec<&str> = s.get(..10).unwrap_or(s).split('-').collect();
+    match day[..] {
+        [y, m, d] if y.len() == 4 => format!("{d}/{m}/{y}"),
+        _ => s.to_owned(),
+    }
+}
+
+fn file_row(
+    i: usize,
+    detail: &Detail,
+    f: &OrderFile,
+    here: bool,
+    said: Signal<Option<String>>,
+) -> Element {
+    let open = |f: &OrderFile| {
+        let path = f.duong_dan.clone();
+        move |_| open_file(Some(path.clone()), said)
+    };
+    let bytes = f.dung_luong.as_u64();
+    let dxf = detail.dxf_of(f).filter(|_| here);
+    let why = detail.not_done(f);
+    rsx! {
+        div { key: "{i}", class: "kd-tep",
+            div { class: "min-w-0",
+                if here {
+                    button { class: "kt-lien break-all", r#type: "button", "data-role": "kho-tep", onclick: open(f), {f.ten.clone()} }
+                } else {
+                    span { class: "break-all", {f.ten.clone()} }
+                }
+                if let Some(from) = &f.doi_tu {
+                    p { class: NOTE, {t("kho.dxf_from")} " {from}" }
+                }
+                if let Some(why) = why {
+                    p { class: "text-xs text-[var(--warn)]", "data-role": "kho-chua-doi", {t("kho.dxf_not")} " {why}" }
+                }
+            }
+            if let Some(d) = dxf {
+                button { class: SMALL, r#type: "button", "data-role": "kho-mo-dxf", "aria-label": "{t(\"kho.open_dxf\")} {d.ten}", onclick: open(d), {t("kho.open_dxf")} }
+            }
+            if let Some(n) = bytes {
+                span { class: "kt-so ml-auto", {crate::files_dock::human(n)} }
             }
         }
     }
@@ -673,5 +863,110 @@ mod tests {
         assert!(at("Dòng lỗi thử") < at("data-role=\"kho-tam\""), "{h}");
         assert!(at("1-Bản vẽ khách") < at("3-File gốc"), "{h}");
         assert_controls_named(&h);
+    }
+
+    fn drawn(more: Value) -> String {
+        #[component]
+        fn Shown(detail: Detail) -> Element {
+            let act = use_callback(|_: (&'static str, Value)| {});
+            let on_origin = use_callback(|_: String| {});
+            let said = use_signal(|| None);
+            rsx! { OrderView { detail, disabled: false, display: UTC, act, on_origin, said } }
+        }
+        let mut dom = VirtualDom::new_with_props(
+            Shown,
+            ShownProps {
+                detail: serde_json::from_value(more).unwrap(),
+            },
+        );
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert_controls_named(&h);
+        h
+    }
+
+    /// G21: a machine without the folder of the order reads the names of its files and opens none.
+    #[test]
+    fn files_open_only_where_the_folder_of_the_order_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let order = |folder: &str| {
+            json!({ "don": { "id": 7, "ma": "900001", "thu_muc": folder, "chu_y": "không để vết kẹp",
+                    "chua_doi": [{ "phan": "1-Bản vẽ khách", "ten": "b.jww", "ly_do": "lệch kích thước" }] },
+                "tam": [{ "ten": "T-1", "hinh": { "trang_thai": "da_tach", "tep": "T-1.dxf" } }],
+                "tep": [{ "phan": "1-Bản vẽ khách", "ten": "a.dwg", "dung_luong": 2048 },
+                    { "phan": "1-Bản vẽ khách", "ten": "a.dwg.dxf", "doi_tu": "a.dwg" },
+                    { "phan": "1-Bản vẽ khách", "ten": "b.jww" }],
+                "lien_quan": { "goc": [{ "id": 5, "ma": "900000", "so_tam": 2 }], "sau": [] } })
+        };
+        let h = drawn(order(&dir.path().to_string_lossy()));
+        for words in [
+            "kho-mo-thu-muc",
+            "Mở hình",
+            "kho-tep",
+            "kho-mo-dxf",
+            "2.0 KB",
+        ] {
+            assert!(h.contains(words), "{words}: {h}");
+        }
+        assert_eq!(h.matches("kho-mo-dxf").count(), 1, "{h}");
+        assert!(!h.contains("kho-khong-tep"), "{h}");
+        let h = drawn(order(&dir.path().join("khong-co").to_string_lossy()));
+        for words in ["kho-mo-thu-muc", "Mở hình", "\"kho-tep\"", "kho-mo-dxf"] {
+            assert!(!h.contains(words), "{words}: {h}");
+        }
+        for words in [
+            "Tệp nằm trên máy chủ. Máy này xem được tên tệp, không mở được.",
+            "a.dwg",
+            "Chưa đổi được sang DXF: lệch kích thước",
+            "Đổi từ a.dwg",
+            "không để vết kẹp",
+            "Chưa ghi",
+            "Làm theo đơn này",
+        ] {
+            assert!(h.contains(words), "{words}: {h}");
+        }
+    }
+
+    #[test]
+    fn an_order_has_five_parts_and_opens_at_the_message_asked_for() {
+        let h = drawn(
+            serde_json::json!({ "don": { "id": 7, "ma": "900001" }, "chat": [{ "stt": 3, "chu": "xin chào" }] }),
+        );
+        let on =
+            |i: usize| h.contains(&format!("data-role=\"kho-phan-{i}\" aria-pressed=\"true\""));
+        assert_eq!(
+            [0, 1, 2, 3, 4].map(on),
+            [true, false, false, false, false],
+            "{h}"
+        );
+        assert!(
+            h.contains("Đơn này không làm theo đơn nào, và chưa có đơn nào làm theo nó."),
+            "{h}"
+        );
+        #[component]
+        fn Asked() -> Element {
+            use_context_provider(|| {
+                let desk = Desk::new(String::new());
+                let mut message = desk.message;
+                message.set(Some(("7".into(), 3)));
+                desk
+            });
+            One()
+        }
+        let mut dom = VirtualDom::new(Asked);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert!(
+            h.contains("data-role=\"kho-phan-2\" aria-pressed=\"true\""),
+            "{h}"
+        );
+    }
+
+    #[test]
+    fn a_day_is_written_day_first() {
+        assert_eq!(when_day("2026-12-24"), "24/12/2026");
+        assert_eq!(when_day("2026-12-24T09:00:00Z"), "24/12/2026");
+        assert_eq!(when_day("24/12/2026"), "24/12/2026");
+        assert_eq!(when_day(""), "");
     }
 }

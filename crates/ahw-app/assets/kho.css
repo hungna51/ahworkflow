@@ -163,3 +163,123 @@ td .kt-vet dd::after { content: "\A"; white-space: pre; }
   .kt-ve { display: block; align-self: flex-start; flex: none; }
   .kt-dl { grid-template-columns: 108px minmax(0, 1fr); }
 }
+/* The data store tab (G21). Its look follows the approved draft g21-spec/mau-kho-du-lieu.html. */
+.kd { --kd-g0: #257de0; --kd-g1: #f47230; --kd-g2: #00b894; --kd-g3: #f2a600; --kd-g4: #ee7fac; --kd-g5: #008a17; --kd-g6: #6a4ce2; }
+.theme-dark .kd { --kd-g0: #338ced; --kd-g1: #e76624; --kd-g2: #00a888; --kd-g3: #d28e05; --kd-g4: #e24d8b; --kd-g5: #0aac23; --kd-g6: #9887ef; }
+.kd-than { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.kd-giua { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.kd-cuon { flex: 1; min-height: 0; overflow: auto; }
+.kd-ben { flex: none; width: 280px; min-height: 0; overflow: auto; padding: 0 6px 12px 8px; }
+/* The record beside the list is narrow: the plate is already named, its ID stands in the knowledge store. */
+.kd .kd-ma { display: none; }
+.kd-ben td { text-wrap: pretty; }
+.kd-h4 { margin: 18px 0 6px; font-weight: 600; }
+.kd-nhom { margin: 12px 10px 4px; font-weight: 600; }
+.kd-nhom:first-child { margin-top: 2px; }
+.kd code { font: 12px/1.5 Consolas, monospace; color: var(--text-muted); }
+.kd-trong { padding: 24px 12px; color: var(--text-muted); }
+.kd-loi { margin: auto; max-width: 460px; padding: 24px 12px; display: grid; gap: 10px; justify-items: center; text-align: center; }
+/* The parts of a record, and the ways of seeing a table. */
+.kd-phan { display: flex; flex-wrap: wrap; gap: 6px; }
+.kd-phan button { padding: 4px 13px; border: 1px solid var(--border-c); border-radius: 99px; font-weight: 600; color: var(--text-muted); }
+.kd-phan button:hover { background: var(--hover-bg); }
+.kd-phan button[aria-pressed="true"] { border-color: var(--accent-c); color: var(--accent-c); }
+.kd-chu { padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent); border-radius: 8px; white-space: pre-line; overflow-wrap: anywhere; }
+.kd-bang { overflow: auto; border: 1px solid var(--border-c); border-radius: 8px; background: var(--surface); }
+.kd-bang :is(th, td) { padding: 7px 12px; text-align: left; vertical-align: top; }
+.kd-bang td { border-top: 1px solid var(--border-c); }
+.kd-bang tbody:first-child > tr:first-child > td { border-top: 0; }
+.kd-bang th { position: sticky; top: 0; z-index: 1; background: var(--surface); font-size: 12px; font-weight: 600; color: var(--text-muted); white-space: nowrap; }
+.kd-bang tr[aria-current="true"] { background: var(--hover-bg); }
+.kd-bang .kd-phai { text-align: right; font-variant-numeric: tabular-nums; }
+.kd-bang .kd-dai { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kd-gap { margin-bottom: 8px; border: 1px solid var(--border-c); border-radius: 8px; background: var(--surface); }
+.kd-gap summary { padding: 8px 12px; cursor: pointer; font-weight: 600; }
+.kd-gap summary span { margin-left: 8px; font-weight: 400; color: var(--text-muted); }
+.kd-tep { display: flex; align-items: center; gap: 12px; padding: 6px 12px; border-top: 1px solid var(--border-c); }
+.kd-tep .kt-so { white-space: nowrap; }
+.kd-tin { padding: 9px 12px; border-radius: 8px; }
+.kd-tin + .kd-tin { margin-top: 4px; }
+.kd-tin-nut { display: block; width: 100%; text-align: left; }
+.kd-tin-nut:hover { background: var(--hover-bg); }
+.kd-tin-nut:focus-visible { outline-offset: -2px; }
+.kd-trung { background: var(--hover-bg); box-shadow: inset 0 0 0 1px var(--accent-c); }
+.kd mark { border-radius: 3px; background: color-mix(in srgb, var(--warn) 40%, transparent); color: inherit; }
+.kt-dong.kd-don { align-items: center; justify-content: flex-start; }
+.kd-don b { font-weight: 600; white-space: nowrap; }
+.kd-don i { flex: none; font-style: normal; }
+.kd-don[aria-current="true"] i { border-color: currentColor; color: inherit; }
+.kd-don .kd-cat { flex: 1; min-width: 0; max-width: none; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.kd select.kd-chon { width: auto; max-width: 100%; }
+.kd-cg { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--text-muted); }
+.kd-cg i { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; background: var(--c); }
+.kd-cg i.kd-vach { width: 20px; height: 0; border-top: 2px solid var(--text-muted); border-radius: 0; background: none; vertical-align: middle; }
+.kd-cg i.kd-dut { border-top-style: dashed; }
+.kd-dl { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 5px 10px; margin-top: 6px; }
+.kd-dl dt { color: var(--text-muted); }
+.kd-dl dd { min-width: 0; overflow-wrap: anywhere; }
+/* Drawings: boxes with their names, lines between them. */
+.kd-sd { display: block; width: 100%; min-width: 760px; height: auto; }
+.kd-sd rect { fill: var(--bg); stroke: var(--text-muted); stroke-opacity: .7; }
+.kd-sd text { fill: var(--text); font-size: 13.5px; font-weight: 600; }
+.kd-sd .kd-p { fill: var(--text-muted); font-size: 12px; font-weight: 400; }
+.kd-sd path { fill: none; stroke: var(--kt-c1); stroke-width: 1.6; }
+.kd-sd path.kd-dau { fill: var(--kt-c1); stroke: none; }
+.kd-sd path.kd-dau2 { fill: var(--text-muted); stroke: none; }
+.kd-nut, .kd-lop { cursor: pointer; }
+:is(.kd-nut, .kd-lop):hover rect { fill: var(--hover-bg); }
+:is(.kd-nut, .kd-lop):focus-visible { outline: none; }
+:is(.kd-nut, .kd-lop):focus-visible rect { stroke: var(--accent-c); stroke-opacity: 1; stroke-width: 2; }
+.kd-chung rect { stroke: var(--kt-c1); stroke-opacity: 1; }
+.kd-sd.kd-ed { min-width: 690px; }
+.kd-ed text { font-size: 13px; text-anchor: middle; }
+.kd-ed .kd-t { font-weight: 600; text-anchor: start; }
+.kd-ed path { stroke: var(--text-muted); }
+.kd-ed path.kd-g { stroke-dasharray: 6 4; }
+.kd-ed path.kd-pt { stroke-dasharray: 3 4; stroke-width: 1; }
+.kd-ed rect.kd-pt { fill: none; stroke-dasharray: 3 4; }
+.kd-ed .kd-mh rect { fill: color-mix(in srgb, var(--accent-c) 16%, var(--bg)); stroke: var(--accent-c); stroke-opacity: 1; stroke-width: 2; }
+.kd-ed .kd-khoo rect { fill: color-mix(in srgb, var(--kt-c3) 14%, var(--bg)); stroke: var(--kt-c3); stroke-opacity: 1; stroke-width: 2; }
+.kd-ed .kd-dai8 rect { fill: var(--text-muted); }
+.kd-ed path.kd-sang { stroke: var(--text); stroke-width: 2.4; }
+.kd-ed .kd-mo { opacity: .25; }
+.kd-lop[aria-pressed="true"] rect { stroke: var(--text); stroke-opacity: 1; stroke-width: 2; }
+/* The map of points. */
+.kd-map { flex: 1; min-height: 260px; position: relative; overflow: hidden; border: 1px solid var(--border-c); border-radius: 8px; background: var(--surface); }
+.kd-map canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.kd-map canvas:active { cursor: grabbing; }
+.kd-map canvas:focus-visible { outline-offset: -2px; }
+.kd-goi { position: absolute; padding: 4px 9px; border-radius: 6px; background: var(--text); color: var(--bg); font-size: 12px; white-space: nowrap; pointer-events: none; }
+.kd-mn { position: absolute; right: 8px; bottom: 8px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.kd-mn [aria-pressed="true"] { border-color: var(--accent-c); color: var(--accent-c); }
+.kd-nhs label { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
+.kd-nhs label:hover { background: var(--hover-bg); }
+.kd-nhs label i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+.kd-nhs label span:not(.kt-so) { flex: 1; min-width: 0; }
+.kd-nhs input { accent-color: var(--accent-c); }
+.kd-tn { display: block; width: 100%; aspect-ratio: 160 / 110; object-fit: contain; border: 1px solid var(--border-c); border-radius: 6px; background: #fff; }
+.kd-tn.kd-cho { background: var(--hover-bg); }
+td > .kd-tn { width: 64px; }
+.kd-luoi { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); align-content: start; gap: 12px; padding: 3px; }
+.kd-luoi button { display: flex; flex-direction: column; gap: 2px; padding: 7px; border: 1px solid var(--border-c); border-radius: 8px; background: var(--surface); text-align: left; }
+.kd-luoi button:hover { border-color: var(--text-muted); }
+.kd-luoi button[aria-current="true"] { border-color: var(--accent-c); box-shadow: 0 0 0 1px var(--accent-c); }
+@container (min-width: 860px) and (max-width: 1020px) {
+  .kd-vt { flex-wrap: wrap; overflow: auto; }
+  .kd-vt > .kd-giua { min-height: 420px; }
+  .kd-vt > .kd-ben { width: 100%; }
+  .kd .kt-ds { width: 220px; }
+}
+@container (max-width: 859px) {
+  .kd-vt, .kd-hai { overflow: auto; }
+  .kd-vt > *, .kd-hai > * { flex: none; min-width: 0; }
+  .kd-vt > .kd-ben { width: auto; overflow: visible; padding: 0; }
+  .kd .kd-nhom { display: none; }
+  .kd-nhs { display: flex; }
+  .kd-nhs label { flex: none; min-height: 40px; white-space: nowrap; }
+  .kd-map { flex: none; height: 300px; }
+  .kd-luoi { flex: none; height: 420px; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); }
+  .kd-hai .kd-bang.kd-cuon, .kd-vt .kd-bang.kd-cuon { flex: none; max-height: 420px; }
+  .kd-bang > table { min-width: 520px; }
+  .kd-ben .kd-bang > table, .kd-bang > table[data-role="dl-quy-trinh"] { min-width: 0; }
+}

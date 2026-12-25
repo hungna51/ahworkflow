@@ -716,7 +716,10 @@ pub(crate) fn part(v: &Value, plugin_dir: &Path, at: &str, top: bool) -> Result<
             truncated |= cut;
             TabBody::Orders(Box::new(o))
         }
-        "kho_tri_thuc" if top => TabBody::Kho(Box::new(crate::plugin_kho::kho(obj, at)?)),
+        // The data store answers in the same envelope: `hoi`, `loi`, `loi_o`, `xong`.
+        "kho_tri_thuc" | "kho_du_lieu" if top => {
+            TabBody::Kho(Box::new(crate::plugin_kho::kho(obj, at)?))
+        }
         "sua_nhieu" if top => TabBody::Edited(Box::new(crate::plugin_bang::edited(obj))),
         "che_do_xem_ds" if top => TabBody::Views(Box::new(crate::plugin_bang::views(obj, at)?)),
         "tag_ds" | "tim_goi_y" | "tim_nguoi" | "auto_ds" | "thong_bao" if top => {

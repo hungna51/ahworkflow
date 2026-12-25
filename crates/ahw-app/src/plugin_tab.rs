@@ -52,7 +52,7 @@ pub fn nav_items(manager: &PluginManager) -> Vec<PluginNav> {
 /// The tabs every install has (G20 spec 1): plugin, tab and title.
 const ALWAYS: [(&str, &str, &str); 3] = [
     ("ohta-kho", "kho-tri-thuc", "nav.knowledge"),
-    ("teams", "kho", "nav.data"),
+    ("ohta-kho", "kho-du-lieu", "nav.data"),
     ("teams", "don", "nav.orders"),
 ];
 
@@ -1022,6 +1022,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                 edits: now.edits.clone(),
                 rev: now.rev,
                 kho: ahw_core::plugin_kho::is_kho_command(&command_side),
+                data: ahw_core::plugin_kho_dl::is_data_command(&command_side),
                 side: SideRun::new(manager.clone(), plugin.clone(), dir_side.clone(), command_side.clone()),
                 on_retry: move |()| {
                     panel.write().retry();
@@ -1372,22 +1373,43 @@ pub fn TabArea(
     /// The knowledge store tab: it draws its own loading and lost states (G18c).
     #[props(default)]
     kho: bool,
+    /// The data store tab (G21), which does the same.
+    #[props(default)]
+    data: bool,
 ) -> Element {
     let orders = matches!(&state, State::Ready(v) if matches!(v.body, TabBody::Orders(_)));
     let noop = use_callback(|_: Run| {});
     let store = match &state {
-        State::Loading if kho => Some((None, None)),
-        State::Failed(why) if kho => Some((None, Some(refusal(why)))),
+        State::Loading if kho || data => Some((None, None)),
+        State::Failed(why) if kho || data => Some((None, Some(refusal(why)))),
         State::Ready(TabView {
             body: TabBody::Kho(k),
             ..
         }) => Some(((Some((**k).clone())), None)),
         _ => None,
     };
-    if let Some((data, lost)) = store {
+    if let Some((kho, lost)) = store {
+        let frame = "flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden p-4";
+        if data {
+            // Old lists would look as if they were new: a run that failed is a lost store.
+            let lost = lost.or(notice);
+            return rsx! {
+                section { class: frame, "aria-label": title.clone(), "data-role": "plugin-tab",
+                    crate::plugin_dl::DataScreen {
+                        title: title.clone(),
+                        kho,
+                        lost,
+                        run: on_run.unwrap_or(noop),
+                        on_retry,
+                        disabled: busy.is_some(),
+                        rev,
+                    }
+                }
+            };
+        }
         return rsx! {
             section {
-                class: "flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden p-4",
+                class: frame,
                 "aria-label": title.clone(),
                 "data-role": "plugin-tab",
                 if let Some(why) = notice {
@@ -1400,7 +1422,7 @@ pub fn TabArea(
                 }
                 crate::plugin_kho::KhoScreen {
                     title: title.clone(),
-                    kho: data,
+                    kho,
                     lost,
                     run: on_run.unwrap_or(noop),
                     on_retry,

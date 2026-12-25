@@ -41,6 +41,11 @@ mod plugin_auto;
 mod plugin_bang;
 mod plugin_bang_filters;
 mod plugin_chon;
+mod plugin_dl;
+mod plugin_dl_bang;
+mod plugin_dl_don;
+mod plugin_dl_ve;
+mod plugin_dl_vec;
 mod plugin_form;
 mod plugin_kho;
 mod plugin_kho_bang;
@@ -1016,13 +1021,30 @@ fn app() -> Element {
     let open_item = use_callback(move |name: String| {
         use ahw_core::quy_trinh::so_do::{Store, item_of};
         let (plugin, tab) = match item_of(&name).map(|i| i.store) {
-            Some(Store::Data) => ("teams", "kho"),
+            Some(Store::Data) => ("ohta-kho", "kho-du-lieu"),
             _ => ("ohta-kho", "kho-tri-thuc"),
         };
         plugin_tab.set(Some((plugin.to_owned(), tab.to_owned())));
         view.set(View::Plugin);
     });
     use_context_provider(|| quy_trinh::OpenItem(open_item));
+    let ways = plugin_dl::Ways {
+        tab: use_callback(move |tab: &'static str| {
+            plugin_tab.set(Some(("ohta-kho".to_owned(), tab.to_owned())));
+            view.set(View::Plugin);
+        }),
+        settings: use_callback(move |()| {
+            let (mut page, mut plugin) = (settings_page, settings_plugin);
+            page.set(settings::Page::Plugins);
+            plugin.set(Some("ohta-kho".to_owned()));
+            settings_open.set(true);
+        }),
+        workflow: use_callback(move |()| view.set(View::Workflow)),
+        know: use_signal(|| None),
+        order: use_signal(|| None),
+        back: use_signal(|| None),
+    };
+    use_context_provider(|| ways);
     let ai_on = ai.settings.read().bubble;
     let ai_shown = ai.shown();
     let create = move |()| {
