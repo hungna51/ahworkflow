@@ -2,8 +2,10 @@
 //! there only for the assistant panel (`Tools::with_app`), never for an order session.
 
 mod diagrams;
+pub mod orders;
 mod processes;
 pub mod undo;
+pub mod views;
 
 use std::path::PathBuf;
 use std::sync::LazyLock;
@@ -32,6 +34,8 @@ pub enum Item {
     Doc(String),
     /// A process, by its skill.
     Process(String),
+    /// An order in its window, by its source and row id.
+    Order { source: String, id: String },
 }
 
 /// What only the window can do or knows.
@@ -52,6 +56,38 @@ pub enum UiAsk {
     },
     /// Which orders the rules match now; answers `{seen, codes}`.
     Try(Vec<Rule>),
+    /// Shows the Orders tab with this query, the stdin of `tab don`.
+    Table(Value),
+    /// Opens the window of an order, at its AI tab when `ai`.
+    Order {
+        source: String,
+        id: String,
+        code: String,
+        ai: bool,
+    },
+    /// Opens a file for the user to see.
+    File(PathBuf),
+    /// Orders, views, tags or rules of a source changed: read them again.
+    OrdersChanged { source: String, id: Option<String> },
+    /// The AI session of an order.
+    OrderAi {
+        source: String,
+        id: String,
+        code: String,
+        act: AiAct,
+    },
+}
+
+/// What is done to the AI session of an order. Answering its cards is not here: that is the
+/// user's own (G22 item 37).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiAct {
+    /// Answers how it stands.
+    Look,
+    Start,
+    Send(String),
+    Stop,
+    Keep(bool),
 }
 
 /// One tool: what the model is told of it, and its level when its arguments do not raise it.
@@ -80,6 +116,8 @@ fn row(
 static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
     let mut all = diagrams::rows();
     all.extend(processes::rows());
+    all.extend(orders::rows());
+    all.extend(views::rows());
     all.push(row(
         "undo_change",
         "Hoàn tác một việc bạn vừa làm trong app: trả nội dung về như trước. Không truyền `id` thì \
@@ -135,6 +173,11 @@ fn read<T: DeserializeOwned>(args: &Value, key: &str) -> Result<T, String> {
 impl Tools {
     /// How much a call may do unasked, before the user's own settings.
     pub(super) fn app_level(&self, row: &Row, args: &Value) -> Level {
+        if let Some(level) =
+            orders::level(row.name, args).or_else(|| views::level(self, row.name, args))
+        {
+            return level;
+        }
         let asks = match row.name {
             "process_rules" => self.rules_ask(args),
             // Without an id it is refused, so no card.
@@ -150,13 +193,22 @@ impl Tools {
             let e = self.to_undo(args).ok()?;
             return Some(format!("Hoàn tác: {}", e.words));
         }
-        diagrams::describe(self, name, args).or_else(|| processes::describe(self, name, args))
+        // What cannot be shown is said: the user must not agree to something unseen.
+        let or_why = |said: Result<String, String>| {
+            said.unwrap_or_else(|e| format!("(không làm được: {e})"))
+        };
+        diagrams::describe(self, name, args)
+            .or_else(|| processes::describe(self, name, args))
+            .or_else(|| orders::describe(self, name, args).map(or_why))
+            .or_else(|| views::describe(self, name, args).map(or_why))
     }
 
     pub(super) fn app_call(&self, name: &str, args: &Value) -> Result<Value, String> {
         let done = match name {
             "undo_change" => self.undo_change(args),
             _ if name.starts_with("diagram_") => diagrams::call(self, name, args),
+            "order_views" | "order_tags" | "auto_rules" => views::call(self, name, args),
+            _ if name.starts_with("order") => orders::call(self, name, args),
             _ => processes::call(self, name, args),
         };
         done.map_err(|e| format!("công cụ `{name}`: {e}"))
@@ -234,7 +286,14 @@ impl Tools {
         if let Some(item) = &item {
             self.not_editing(item.clone())?;
         }
-        let redo = undo::back(&self.data_dir, &entry)?;
+        let redo = match &entry.plugin {
+            Some(back) => {
+                views::take_back(self, back)?;
+                undo::done(&self.data_dir, entry.id)?;
+                None
+            }
+            None => undo::back(&self.data_dir, &entry)?,
+        };
         let words = format!("Hoàn tác: {}", entry.words);
         let action = Action::now(Actor::Assistant, "undo_change", &entry.target, &words);
         actions::note(&self.ctx, &action);

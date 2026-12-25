@@ -13,6 +13,7 @@ use super::outbox::{Draft, SendError, Sender};
 use super::{Permit, SendKind};
 use crate::order_copy;
 use crate::plugin_settings::ProcessEnv;
+use crate::plugins::{self, PluginManager};
 use crate::store::write_atomic;
 
 /// A read of the plugin.
@@ -23,6 +24,18 @@ const SEND: Duration = Duration::from_secs(330);
 const THREAD_MAX: usize = 1000;
 /// How far the clock of Teams may be behind this machine's.
 const SKEW_MS: u64 = 10 * 60 * 1000;
+
+/// The installed plugin with the Orders tab: its id, folder and the tab's command.
+pub fn teams_tab(manager: &PluginManager) -> Option<(String, PathBuf, Vec<String>)> {
+    (manager.list().into_iter())
+        .filter(|r| r.status == plugins::Status::Enabled)
+        .find_map(|r| {
+            let info = manager.info(&r.id)?;
+            let tab = (info.tabs.into_iter())
+                .find(|tab| crate::plugin_bang::is_orders_command(&tab.command))?;
+            Some((r.id.clone(), manager.plugin_dir(&r.id), tab.command))
+        })
+}
 
 /// What a run of the plugin printed.
 #[derive(Debug, Clone)]

@@ -8,6 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::views::Back;
 use crate::store::write_atomic;
 
 /// Changes that can be taken back; older ones are forgotten.
@@ -36,6 +37,9 @@ pub struct Entry {
     /// The user was asked first; taking it back asks too.
     pub asked: bool,
     files: Vec<FileWas>,
+    /// The plugin keeps it, not a file of the app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<Back>,
     #[serde(default)]
     undone: bool,
     /// It is itself the taking back of a change.
@@ -135,12 +139,41 @@ fn push(
         target: target.to_owned(),
         asked,
         files,
+        plugin: None,
         undone: false,
         back,
     });
     let extra = all.len().saturating_sub(MOST);
     all.drain(..extra);
     Ok(id)
+}
+
+/// Keeps a change the plugin made; its id.
+pub(super) fn keep_back(
+    data_dir: &Path,
+    words: &str,
+    target: &str,
+    asked: bool,
+    plugin: Back,
+) -> Result<u64, String> {
+    let _one = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut all = load(data_dir)?;
+    let id = push(&mut all, words, target, asked, vec![], false)?;
+    if let Some(e) = all.last_mut() {
+        e.plugin = Some(plugin);
+    }
+    store(data_dir, &all)?;
+    Ok(id)
+}
+
+/// Change `id` was taken back by the plugin.
+pub(super) fn done(data_dir: &Path, id: u64) -> Result<(), String> {
+    let _one = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut all = load(data_dir)?;
+    for e in all.iter_mut().filter(|e| e.id == id) {
+        e.undone = true;
+    }
+    store(data_dir, &all)
 }
 
 /// Keeps a change that was just written over `before`; its id.
