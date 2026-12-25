@@ -12,7 +12,7 @@ use super::super::tools::Tools;
 use super::{AiAct, Item, Row, UiAsk, row, text};
 use crate::actions::{self, Action, Actor};
 use crate::donai::teams::teams_tab;
-use crate::plugin_auto::RUN_TIMEOUT;
+use crate::plugin_auto::{RUN_TIMEOUT, kind_name};
 use crate::plugin_bang::{self, Filter, Orders, Query, Rel, Sort};
 use crate::plugin_settings::ProcessEnv;
 use crate::plugin_tab::{self, More, TIMEOUT, TabBody, TabError};
@@ -259,7 +259,7 @@ impl<'a> Desk<'a> {
         let raw = self.run(&self.tab, &stdin, 2 * TIMEOUT)?;
         let screen = plugin_tab::read_screen(&raw, &self.dir).map_err(|e| e.to_string())?;
         match screen.view.body {
-            TabBody::Orders(o) => Ok((o, screen.more, raw)),
+            TabBody::Orders(o) => Ok((*o, screen.more, raw)),
             _ => Err("plugin không trả về bảng đơn".into()),
         }
     }
@@ -581,7 +581,7 @@ fn orders_table(tools: &Tools, args: &Value) -> Result<Value, String> {
                 .take(MOST_CHOICES)
                 .map(|p| p.label.as_str())
                 .collect();
-            json!({ "name": c.name, "label": c.label, "type": c.kind, "many": c.multi, "choices": choices })
+            json!({ "name": c.name, "label": c.label, "type": kind_name(&c.kind), "many": c.multi, "choices": choices })
         })
         .collect();
     let mut out = json!({

@@ -204,7 +204,7 @@ pub const PRESETS: &[(&str, &str)] = &[
     ),
 ];
 
-fn kind_name(k: &crate::plugin_tab::FieldKind) -> &'static str {
+pub(crate) fn kind_name(k: &crate::plugin_tab::FieldKind) -> &'static str {
     use crate::plugin_tab::FieldKind;
     match k {
         FieldKind::Text => "text",
