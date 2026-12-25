@@ -37,6 +37,8 @@ pub struct Page {
     pub model: Signal<Model>,
     pub panel: Signal<Panel>,
     pub notice: Signal<Option<String>>,
+    /// The process whose conditions are being changed and not saved.
+    pub rules_draft: Signal<Option<String>>,
     pub work: Work,
     pub show: Show,
 }

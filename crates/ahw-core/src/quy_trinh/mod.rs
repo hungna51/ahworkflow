@@ -16,6 +16,11 @@ pub fn hash(text: &str) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// "20261224-170501", local: the name of a kept text.
+pub fn stamp() -> String {
+    chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
+}
+
 /// Whether `name` can name one file or folder and nothing outside of its parent.
 pub fn plain_name(name: &str) -> bool {
     !name.is_empty()

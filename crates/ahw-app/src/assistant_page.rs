@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use ahw_core::ai::models::Models;
 use ahw_core::ai::skill::MAX_BYTES;
 use ahw_core::ai::tool::{self, ToolLevel};
-use ahw_core::assistant::tools::builtin_levels;
-use ahw_core::assistant::{ALWAYS_ASK, AssistantSettings, Level};
+use ahw_core::assistant::tools::{always_asks, panel_levels};
+use ahw_core::assistant::{AssistantSettings, Level};
 use ahw_core::context::Context;
 use dioxus::prelude::*;
 
@@ -129,9 +129,9 @@ pub fn load(data_dir: &Path, ctx: &Context, error: Option<String>) -> View {
             };
             (d.name.clone(), d.description.clone(), base, locked)
         });
-    let tools = builtin_levels()
+    let tools = panel_levels()
         .into_iter()
-        .map(|(n, d, base)| (n.to_owned(), d.to_owned(), base, ALWAYS_ASK.contains(&n)))
+        .map(|(n, d, base)| (n.to_owned(), d.to_owned(), base, always_asks(n)))
         .chain(plugin)
         .map(|(name, description, base, locked)| {
             let level = if locked {
@@ -438,6 +438,8 @@ pub fn AssistantPage() -> Element {
 mod tests {
     use super::*;
     use crate::a11y::unnamed_controls;
+    use ahw_core::assistant::ALWAYS_ASK;
+    use ahw_core::assistant::app::RETIRED;
 
     fn render(view: View) -> String {
         #[component]
@@ -516,7 +518,8 @@ mod tests {
             .filter(|r| r.locked)
             .map(|r| r.name.as_str())
             .collect();
-        for tool in ALWAYS_ASK {
+        // Those of the old block canvas are not on the page any more (G22, spec 21).
+        for tool in (ALWAYS_ASK.iter()).filter(|t| !RETIRED.contains(t)) {
             assert!(locked.contains(tool), "{tool}");
         }
         assert!(

@@ -141,6 +141,11 @@ pub fn Rules(page: Page, skill: String) -> Element {
         said.set(None);
     });
     let edited = *rules.read() != *saved.read();
+    let mut draft = page.rules_draft;
+    use_effect(use_reactive!(|(edited, skill)| {
+        draft.set(edited.then_some(skill));
+    }));
+    use_drop(move || draft.set(None));
     let problem = rules.read().iter().find_map(Rule::problem);
     let now = chrono::Local::now().naive_local();
     let mut change = move |i: usize, f: &dyn Fn(&mut Rule)| {

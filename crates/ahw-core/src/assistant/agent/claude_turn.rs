@@ -284,8 +284,10 @@ impl Agent {
             ),
             None => format!(
                 "Bạn đang chạy trong phần mềm AHWorkflow. Thư mục dữ liệu là {data}. \
-                 Chỉ sửa và chạy workflow bằng các công cụ mcp__ahw__, không sửa trực tiếp \
-                 tệp workflow.json. {language}"
+                 Xem và sửa mọi thứ trong app bằng các công cụ mcp__ahw__, không sửa trực tiếp \
+                 tệp của app. Người dùng nhờ vẽ, tạo hoặc sửa gì trong app thì tự làm bằng công \
+                 cụ, không nhờ họ bấm nút thay; không có công cụ thì nói thẳng là chưa làm được. \
+                 {language}"
             ),
         };
         let mut tools: Vec<_> = match &self.order {

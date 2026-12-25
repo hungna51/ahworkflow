@@ -1,0 +1,229 @@
+//! What the user does on the screens of the app, as tools of the assistant (G22). They are
+//! there only for the assistant panel (`Tools::with_app`), never for an order session.
+
+mod diagrams;
+mod processes;
+pub mod undo;
+
+use std::path::PathBuf;
+use std::sync::LazyLock;
+
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use super::Level;
+use super::tools::Tools;
+use crate::actions::{self, Action, Actor};
+use crate::quy_trinh::dieu_kien::Rule;
+
+/// Where the tools find what is not in the data folder.
+#[derive(Debug, Clone)]
+pub struct AppEnv {
+    /// `~/.claude/skills`.
+    pub skills_dir: PathBuf,
+    /// Where an exported file goes when the user names no place.
+    pub downloads: PathBuf,
+}
+
+/// A thing on screen the user may be changing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Item {
+    /// A description diagram, by its id.
+    Doc(String),
+    /// A process, by its skill.
+    Process(String),
+}
+
+/// What only the window can do or knows.
+#[derive(Debug, Clone, PartialEq)]
+pub enum UiAsk {
+    /// Shows it.
+    Open(Item),
+    /// Whether the user has changes of it that are not saved; answers a bool.
+    Editing(Item),
+    /// It changed on disk: read it again.
+    Changed(Item),
+    /// The picture as PNG bytes; answers a list of numbers.
+    Png(String),
+    /// Opens the session of a process, for the order with this code; answers what is said.
+    Run {
+        skill: String,
+        order: Option<String>,
+    },
+    /// Which orders the rules match now; answers `{seen, codes}`.
+    Try(Vec<Rule>),
+}
+
+/// One tool: what the model is told of it, and its level when its arguments do not raise it.
+pub(super) struct Row {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub level: Level,
+    pub schema: Value,
+}
+
+fn row(
+    name: &'static str,
+    description: &'static str,
+    level: Level,
+    required: &[&str],
+    properties: Value,
+) -> Row {
+    Row {
+        name,
+        description,
+        level,
+        schema: json!({ "type": "object", "properties": properties, "required": required }),
+    }
+}
+
+static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
+    let mut all = diagrams::rows();
+    all.extend(processes::rows());
+    all.push(row(
+        "undo_change",
+        "Hoàn tác một việc bạn vừa làm trong app: trả nội dung về như trước. Không truyền `id` thì \
+         hoàn tác việc gần nhất chưa hoàn tác. Chỗ đó đã bị sửa tiếp thì không ghi đè và báo lại.",
+        Level::Undoable,
+        &[],
+        json!({ "id": { "type": "integer", "description": "Mã trong `undo_id` của kết quả" } }),
+    ));
+    all
+});
+
+pub(super) fn rows() -> &'static [Row] {
+    &ROWS
+}
+
+/// The tools of the old block canvas, which has no page any more.
+pub const RETIRED: &[&str] = &[
+    "list_workflows",
+    "get_workflow",
+    "get_status",
+    "get_cost",
+    "open_workflow",
+    "run",
+    "pause_block",
+    "resume_block",
+    "step",
+    "create_job",
+    "add_block",
+    "remove_block",
+    "move_block",
+    "rename_block",
+    "connect",
+    "disconnect",
+    "set_block_config",
+    "assign_model",
+    "undo",
+    "redo",
+    "delete_workflow",
+    "delete_workspace",
+];
+
+fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    (args[key].as_str().map(str::trim))
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("thiếu đối số `{key}` (chuỗi)"))
+}
+
+/// An argument of a richer shape; what does not fit is said in the words of the reader.
+fn read<T: DeserializeOwned>(args: &Value, key: &str) -> Result<T, String> {
+    serde_json::from_value(args[key].clone()).map_err(|e| format!("đối số `{key}` không đúng: {e}"))
+}
+
+impl Tools {
+    /// How much a call may do unasked, before the user's own settings.
+    pub(super) fn app_level(&self, row: &Row, args: &Value) -> Level {
+        let asks = match row.name {
+            "process_rules" => self.rules_ask(args),
+            "undo_change" => undo::find(&self.data_dir, args["id"].as_u64()).is_ok_and(|e| e.asked),
+            _ => false,
+        };
+        if asks { Level::Ask } else { row.level }
+    }
+
+    /// What the card says; `None` when the tool has no words of its own.
+    pub(super) fn app_describe(&self, name: &str, args: &Value) -> Option<String> {
+        if name == "undo_change" {
+            let e = undo::find(&self.data_dir, args["id"].as_u64()).ok()?;
+            return Some(format!("Hoàn tác: {}", e.words));
+        }
+        diagrams::describe(self, name, args).or_else(|| processes::describe(self, name, args))
+    }
+
+    pub(super) fn app_call(&self, name: &str, args: &Value) -> Result<Value, String> {
+        let done = match name {
+            "undo_change" => self.undo_change(args),
+            _ if name.starts_with("diagram_") => diagrams::call(self, name, args),
+            _ => processes::call(self, name, args),
+        };
+        done.map_err(|e| format!("công cụ `{name}`: {e}"))
+    }
+
+    fn env(&self) -> Result<&AppEnv, String> {
+        self.app.as_deref().ok_or_else(|| "không có ở đây".into())
+    }
+
+    /// Does nothing over what the user is still changing.
+    fn not_editing(&self, item: Item) -> Result<(), String> {
+        if self.host.ui(UiAsk::Editing(item))? == Value::Bool(true) {
+            return Err(
+                "người dùng đang sửa dở chỗ này và chưa lưu, nên chưa ghi gì. Nhờ họ lưu hoặc bỏ \
+                 phần đang sửa rồi làm lại"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Runs `work`, which writes `files`; what they were is kept for `undo_change`.
+    fn write(
+        &self,
+        tool: &str,
+        target: &str,
+        words: &str,
+        asked: bool,
+        files: &[PathBuf],
+        work: impl FnOnce() -> Result<(), String>,
+    ) -> Result<u64, String> {
+        undo::ready(&self.data_dir)?;
+        let before = undo::states(files)?;
+        let result = work();
+        let mut action = Action::now(Actor::Assistant, tool, target, words);
+        if let Err(e) = &result {
+            (action.ok, action.summary) = (false, e.clone());
+            // Written whole or not at all.
+            undo::put_back(&before);
+        }
+        actions::note(&self.ctx, &action);
+        result?;
+        undo::keep(&self.data_dir, words, target, asked, before)
+    }
+
+    /// Tells the screen; what was written stays written when nobody listens.
+    fn show(&self, item: &Item, open: bool) -> bool {
+        let told = self.host.ui(UiAsk::Changed(item.clone())).is_ok();
+        told && (!open || self.host.ui(UiAsk::Open(item.clone())).is_ok())
+    }
+
+    fn undo_change(&self, args: &Value) -> Result<Value, String> {
+        let entry = undo::find(&self.data_dir, args["id"].as_u64())?;
+        let item = match entry.target.split_once('/') {
+            Some(("diagram", id)) => Some(Item::Doc(id.to_owned())),
+            Some(("process", skill)) => Some(Item::Process(skill.to_owned())),
+            _ => None,
+        };
+        if let Some(item) = &item {
+            self.not_editing(item.clone())?;
+        }
+        let redo = undo::back(&self.data_dir, &entry)?;
+        let words = format!("Hoàn tác: {}", entry.words);
+        let action = Action::now(Actor::Assistant, "undo_change", &entry.target, &words);
+        actions::note(&self.ctx, &action);
+        if let Some(item) = &item {
+            self.show(item, false);
+        }
+        Ok(json!({ "undone": entry.words, "undo_id": redo }))
+    }
+}

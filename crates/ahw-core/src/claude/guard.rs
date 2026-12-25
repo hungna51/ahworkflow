@@ -153,8 +153,8 @@ pub fn check(tool: &str, input: &Value, cwd: &Path, dirs: &[PathBuf], data_dir: 
         let p = parts(path, &base);
         if WRITERS.contains(&tool) && protected(&p, &data) {
             return Guard::Deny(
-                "Tệp này của AHW không sửa trực tiếp được: sửa workflow bằng các công cụ \
-                 mcp__ahw__, cài đặt do người dùng đổi trong app."
+                "Tệp này của AHW không sửa trực tiếp được: sửa sơ đồ, quy trình, workflow bằng \
+                 các công cụ mcp__ahw__, cài đặt do người dùng đổi trong app."
                     .into(),
             );
         }
@@ -165,8 +165,9 @@ pub fn check(tool: &str, input: &Value, cwd: &Path, dirs: &[PathBuf], data_dir: 
     answer
 }
 
-/// A workflow file, the assistant's settings or the model list of the data folder, or
-/// anything of the send gate (`donai`: its switch, rules and outbox).
+/// What the app keeps in the data folder and changes only through its own tools: workflows,
+/// diagrams, processes and their conditions, settings, the model list, the assistant's settings
+/// and undo book, or anything of the send gate (`donai`: its switch, rules and outbox).
 fn protected(path: &[String], data: &[String]) -> bool {
     let Some(rest) = path.strip_prefix(data) else {
         return false;
@@ -175,8 +176,9 @@ fn protected(path: &[String], data: &[String]) -> bool {
     matches!(
         rest.as_slice(),
         ["workflows", .., "workflow.json"]
-            | ["assistant", "settings.json"]
-            | ["models.json"]
+            | ["assistant", "settings.json" | "undo.json"]
+            | ["models.json" | "settings.json"]
+            | ["mo-ta" | "quy-trinh", ..]
             | ["donai", ..]
     )
 }

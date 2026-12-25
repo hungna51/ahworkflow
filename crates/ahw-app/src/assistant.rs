@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use ahw_core::ai::models::{ModelDef, Models};
 use ahw_core::ai::provider::Provider;
 use ahw_core::assistant::agent::Agent;
+use ahw_core::assistant::app::UiAsk;
 use ahw_core::assistant::ask::{self, ASK_USER};
 use ahw_core::assistant::confirm::{Card, Decision};
 use ahw_core::assistant::draft::Summary;
@@ -131,6 +132,7 @@ pub struct AppHost {
     hosts: Hosts,
     editors: Mutex<HashMap<PathBuf, Arc<Mutex<Editor>>>>,
     open: Mutex<Sender<PathBuf>>,
+    ui: Option<crate::quy_trinh::nho::Asker>,
 }
 
 impl AppHost {
@@ -141,7 +143,14 @@ impl AppHost {
             hosts,
             editors: Mutex::default(),
             open: Mutex::new(open),
+            ui: None,
         }
+    }
+
+    /// Lets the tools ask the window (G22).
+    pub fn with_ui(mut self, ui: crate::quy_trinh::nho::Asker) -> Self {
+        self.ui = Some(ui);
+        self
     }
 
     fn dir(&self, workflow: &str) -> Result<PathBuf, String> {
@@ -159,6 +168,11 @@ impl AppHost {
 }
 
 impl ToolHost for AppHost {
+    fn ui(&self, ask: UiAsk) -> Result<serde_json::Value, String> {
+        let ui = (self.ui.as_ref()).ok_or_else(|| t("assistant.ui_silent").to_owned())?;
+        ui.ask(ask)
+    }
+
     fn engine(&self, workflow: &str) -> Result<Arc<Engine>, String> {
         let dir = self.dir(workflow)?;
         Ok(self.hosts.get(&dir, self.ctx.clone()))
