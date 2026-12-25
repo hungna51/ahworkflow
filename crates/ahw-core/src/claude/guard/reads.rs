@@ -167,7 +167,7 @@ pub(super) fn only(
             };
             (paths_of(tool, input).into_iter()).all(|p| shell.sees(&Arg::plain(p.to_owned()), look))
                 // `Glob` in the profile folder with the pattern `.ssh/*`.
-                && (tool != "Glob" || !shell.names_closed(&input["pattern"]))
+                && (tool != "Glob" || shell.lists(&input["path"], &input["pattern"]))
         }
         _ => false,
     }
@@ -404,8 +404,12 @@ impl Shell {
                 true => self.values.get(&p.text)?.clone(),
                 false => Arg::plain(p.text.clone()),
             };
-            // Without quotes the shell would split the value.
-            if p.variable && !p.quoted && value.text.contains(char::is_whitespace) {
+            // Without quotes the shell would split the value, or the names a wildcard stands for,
+            // and an empty one is no word at all.
+            if p.variable
+                && !p.quoted
+                && (value.glob || value.text.is_empty() || value.text.contains(char::is_whitespace))
+            {
                 return None;
             }
             arg.glob |= value.glob || !p.quoted && wild(&value.text);
@@ -480,7 +484,9 @@ impl Shell {
         let mut values = Vec::new();
         let mut at = at + 3;
         while let Token::Word(pieces) = tokens.get(at)? {
-            values.push(self.arg(pieces)?);
+            let value = self.arg(pieces)?;
+            (!value.glob || self.sees(&value, Look::Names)).then_some(())?;
+            values.push(value);
             at += 1;
         }
         while matches!(tokens.get(at)?, Token::Link(Link::Next)) {
@@ -524,7 +530,8 @@ impl Shell {
             return None;
         }
         let to = self.here.join(self.native(&to.text));
-        self.here = to.is_dir().then_some(to)?;
+        // Where the shell may not go in, it stays, and the next command runs there.
+        self.here = to.read_dir().is_ok().then_some(to)?;
         Some(())
     }
 
@@ -611,15 +618,19 @@ impl Shell {
 
     /// The folders of `find` stand before its first test.
     fn finds(&self, args: &[Arg]) -> bool {
-        let folders = (args.iter())
-            .skip_while(|a| matches!(a.text.as_str(), "-L" | "-H" | "-P"))
-            .take_while(|a| !a.text.starts_with(['-', '(', '!']));
-        folders.into_iter().all(|a| self.sees(a, Look::Names))
-            && !(args.iter()).any(|a| {
-                ACTING.contains(&a.text.as_str())
-                    || ["-files0", "-O", "-D"]
-                        .iter()
-                        .any(|o| a.text.starts_with(o))
+        let first = (args.iter())
+            .take_while(|a| matches!(a.text.as_str(), "-L" | "-H" | "-P"))
+            .count();
+        let folders = (args[first..].iter())
+            .take_while(|a| !a.text.starts_with(['-', '(', '!']))
+            .count();
+        let (folders, tests) = args[first..].split_at(folders);
+        folders.iter().all(|a| self.sees(a, Look::Names))
+            // A wildcard among the tests may be filled in by a name such as `-delete`.
+            && !tests.iter().any(|a| {
+                a.glob
+                    || ACTING.contains(&a.text.as_str())
+                    || ["-files0", "-O", "-D"].iter().any(|o| a.text.starts_with(o))
             })
     }
 
@@ -688,7 +699,11 @@ impl Shell {
                 return false;
             }
         }
-        // The shell fills in a pattern with a wildcard too: then it is files.
+        // The shell fills in a pattern with a wildcard too: then it is files. When just one fits,
+        // it is the pattern, and the search goes through the folder the shell stands in.
+        if deep && !given && words.first().is_some_and(|w| w.glob) {
+            return false;
+        }
         let skip = usize::from(!given && words.first().is_some_and(|w| !w.glob));
         let places = words.get(skip..).unwrap_or_default();
         let look = if deep { Look::Deep } else { Look::Content };
@@ -748,9 +763,12 @@ impl Shell {
         }
         let last = names.rsplit(['/', '\\']).next().unwrap_or_default();
         self.wide(&real_folder)
-            && (look == Look::Names
-                || !may_be_key(last)
-                || !inner && !holds_key(&self.here.join(folder), last))
+            && match inner {
+                _ if look == Look::Names => true,
+                // In PowerShell `*` stands for hidden names too.
+                true => self.bash && !may_be_key(last),
+                false => !holds_key(&self.here.join(folder), last),
+            }
     }
 
     fn open(&self, path: &[String], look: Look) -> bool {
@@ -762,10 +780,22 @@ impl Shell {
                 && (look == Look::Names || !path.last().is_some_and(|name| key_file(name)))
     }
 
-    fn names_closed(&self, pattern: &Value) -> bool {
+    /// Whether `Glob` lists no closed place: the folder its pattern starts in is judged too.
+    fn lists(&self, path: &Value, pattern: &Value) -> bool {
         let pattern = pattern.as_str().unwrap_or_default();
+        let fixed = &pattern[..pattern.find(['*', '?', '[', '{']).unwrap_or(pattern.len())];
+        let folder = &fixed[..fixed.rfind(['/', '\\']).map_or(0, |slash| slash + 1)];
+        let absolute = folder.starts_with(['/', '\\', '~']) || folder.contains(':');
+        let from = match path.as_str() {
+            Some(path) if !absolute && !path.is_empty() => format!("{path}/{folder}"),
+            _ if folder.is_empty() => ".".to_owned(),
+            _ => folder.to_owned(),
+        };
         let parts: Vec<String> = pattern.split(['/', '\\']).map(str::to_owned).collect();
-        hidden_glob(pattern) || self.places.shuts(&parts, CLAUDE_OPEN)
+        !hidden_glob(pattern)
+            && !["{.", ",."].iter().any(|hidden| pattern.contains(hidden))
+            && !self.places.shuts(&parts, CLAUDE_OPEN)
+            && self.sees(&Arg::plain(from), Look::Names)
     }
 
     fn mine(&self, path: &[String]) -> bool {
@@ -814,19 +844,20 @@ fn around(name: &str) -> (String, String) {
     }
 }
 
-/// Whether a name with a wildcard may stand for a file of keys.
+/// Whether a name with a wildcard may stand for a file of keys, in folders that are not looked
+/// into. Bash leaves out hidden names.
 fn may_be_key(name: &str) -> bool {
     if !wild(name) {
         return key_file(name);
     }
     let (start, end) = around(name);
-    (KEY_ENDS.iter()).any(|e| e.ends_with(&end) || end.ends_with(e))
-        || (KEY_FILES.iter().chain(KEY_STARTS)).any(|k| {
-            // A wildcard does not stand for the dot a hidden name starts with.
-            (!start.is_empty() || !k.starts_with('.')) && k.starts_with(&start) && k.ends_with(&end)
-        })
-        || (KEY_STARTS.iter()).any(|k| start.starts_with(k) && end != ".pub")
-        || start.starts_with(".env")
+    // `*` and `*_work` may be anything; `*.md` is a page.
+    !end.contains('.')
+        || start.starts_with('.')
+        || (KEY_ENDS.iter()).any(|e| e.ends_with(&end) || end.ends_with(e))
+        || (KEY_FILES.iter()).any(|k| k.starts_with(&start) && k.ends_with(&end))
+        || !start.is_empty()
+            && (KEY_STARTS.iter()).any(|k| k.starts_with(&start) || start.starts_with(k))
 }
 
 /// Whether `folder` has a file of keys that `name` may stand for.

@@ -321,3 +321,45 @@ fn what_the_review_got_through_asks() {
         "rg -n -g '*.rs' 'fn x' FAR",
     ]);
 }
+
+/// What the second round of that review got through.
+#[test]
+fn what_the_second_review_got_through_asks() {
+    let r = Rig::new();
+    let repo = r.far.path().join("repo");
+    std::fs::write(repo.join("id_rsa_work"), "x").unwrap();
+    std::fs::write(repo.join(".env"), "x").unwrap();
+    r.all_ask(&[
+        "cd ~; cd C:/Windows/System32/config; grep -r token .",
+        "cd ~; for x in ''; do grep -r $x Documents; done",
+        "cd ~; grep -r Documents/a*",
+        "cat FAR/repo/*_work",
+        "cat FAR/repo/id_rs?_work",
+        "cat FAR/*/*_work",
+        "for f in //host/share/*; do echo hi; done",
+        "for f in FAR/repo/*; do sort $f; done",
+        "cd FAR/repo; find . -d*",
+        "cd FAR/repo; find . *",
+    ]);
+    let far = r.far.path().to_string_lossy().replace('\\', "/");
+    for command in ["repo/*env", "*/*env"] {
+        let input = json!({ "command": format!("Get-Content {far}/{command}") });
+        assert!(
+            matches!(r.ask("PowerShell", &input), Guard::Ask(_)),
+            "{command}"
+        );
+    }
+    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME"));
+    let home = home.unwrap();
+    for pattern in ["AppData/Local/Google/**", "{.ssh,x}/*"] {
+        let glob = json!({ "path": home, "pattern": pattern });
+        assert!(matches!(r.ask("Glob", &glob), Guard::Ask(_)), "{pattern}");
+    }
+    let glob = json!({ "path": far, "pattern": "repo/**/*.{md,rs}" });
+    assert!(matches!(r.ask("Glob", &glob), Guard::Pass));
+    r.all_pass(&[
+        "cat FAR/*/*.md",
+        "for f in FAR/repo/*.md; do head -3 \"$f\"; done",
+        "find FAR -name '*.md' -type f",
+    ]);
+}
