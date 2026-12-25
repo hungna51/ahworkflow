@@ -21,6 +21,7 @@ const READ: Duration = Duration::from_secs(150);
 const SEND: Duration = Duration::from_secs(330);
 /// The plugin reads a thread of at most this many messages; a full one may have been cut.
 const THREAD_MAX: usize = 1000;
+const NAME_IT: &str = "Ghi tên trên Teams của tên này ở Cài đặt › Trợ lý AI rồi gửi lại.";
 /// How the title of the column of the person in charge begins.
 const IN_CHARGE: &str = "担当者";
 /// The role of the status column.
@@ -285,7 +286,8 @@ impl Teams {
     }
 
     /// The full name of the one member of the channel that `name` means: the whole name, else
-    /// its last part, else a part inside it.
+    /// its last part. The plugin leaves accents out when it looks, so what it found is
+    /// compared again: a name that is only near is another person.
     pub fn member(&self, name: &str) -> Result<String, String> {
         let args = json!({"nguon": self.order.source, "loc": name});
         let ran = (self.run)
@@ -294,7 +296,10 @@ impl Teams {
         let got: Value = serde_json::from_str(&ran.stdout).unwrap_or_default();
         let found: Vec<&str> = (got["thanh_vien"].as_array())
             .filter(|_| ran.code == Some(0))
-            .ok_or("không đọc được thành viên của kênh")?
+            .ok_or_else(|| {
+                let why = ran.stderr.trim();
+                format!("không đọc được thành viên của kênh: {why}")
+            })?
             .iter()
             .filter_map(|m| m["ten"].as_str())
             .collect();
@@ -306,19 +311,21 @@ impl Teams {
         };
         let whole = pick(&|m| m == wanted);
         let last = pick(&|m| m.rsplit([' ', '・', '\u{3000}']).next() == Some(wanted.as_str()));
-        let best = [whole, last, found.clone()]
-            .into_iter()
-            .find(|l| !l.is_empty())
-            .unwrap_or_default();
+        let best = if whole.is_empty() { last } else { whole };
         match best[..] {
             [one] => Ok(one.to_owned()),
-            [] => Err(format!("không có ai tên `{name}` trong kênh")),
-            _ => Err(format!("`{name}` khớp nhiều người: {}", best.join(", "))),
+            [] => Err(format!("không có ai tên `{name}` trong kênh. {NAME_IT}")),
+            _ => Err(format!(
+                "`{name}` khớp nhiều người: {}. {NAME_IT}",
+                best.join(", ")
+            )),
         }
     }
 
     /// The statuses of the order with `new` added; `None` when it is there. The column takes
     /// several, and a write replaces them all, so they are read just before it.
+    /// shortcut: a status someone adds between this read and the write is lost; an "add" of
+    /// the plugin closes that, when it happens.
     fn with_status(&self, new: &str) -> Result<Option<Value>, String> {
         let row = self.order_row()?;
         let now = (row["trang_thai"].as_str()).ok_or("không đọc được trạng thái đang có")?;

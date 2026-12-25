@@ -88,7 +88,7 @@ impl Desk {
 
     /// Who a question is for, by the names Teams has: everyone in the column of the person in
     /// charge, or the one of the settings when it is empty. One name that is not one member of
-    /// the channel is an error, also told to the PO in the chat.
+    /// the channel is an error, also told to the PO in the chat and at the bell.
     fn in_charge(&self, info: &OrderInfo, settings: &Settings) -> Result<Vec<String>, String> {
         let column = if info.in_charge.is_empty() {
             settings.owner.trim()
@@ -97,7 +97,7 @@ impl Desk {
         };
         let mut names: Vec<String> = Vec::new();
         let mut wrong = (column.is_empty())
-            .then(|| "đơn trống cột 担当者 và Cài đặt chưa có người phụ trách".to_owned());
+            .then(|| "đơn trống cột 担当者 và Cài đặt chưa có người phụ trách.".to_owned());
         for short in column.split('+').map(str::trim).filter(|s| !s.is_empty()) {
             match self.teams.member(settings.teams_name(short)) {
                 Ok(name) if names.contains(&name) => {}
@@ -111,11 +111,17 @@ impl Desk {
         match wrong {
             None if !names.is_empty() => Ok(names),
             why => {
-                let why = why.unwrap_or_else(|| format!("cột 担当者 ghi `{column}`"));
-                let text = format!(
-                    "Chưa gửi câu hỏi: {why}. Ghi tên trên Teams ở Cài đặt › Trợ lý AI rồi gửi lại."
-                );
+                let why = why.unwrap_or_else(|| format!("cột 担当者 ghi `{column}`."));
+                let text = format!("Chưa gửi câu hỏi: {why}");
                 self.note(text.clone());
+                // The error stands without the bell.
+                let _ = Inbox::new(&self.data_dir).notify(Notice {
+                    id: format!("ask:{}:{column}", self.order.key()),
+                    kind: NoticeKind::Problem,
+                    who: format!("Đơn {}: {text}", info.code),
+                    code: info.code.clone(),
+                    add: None,
+                });
                 Err(text)
             }
         }

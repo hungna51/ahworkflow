@@ -158,9 +158,11 @@ impl PluginRun for Fake {
                 "do_kho": *self.level.lock().unwrap(), "nguoi_check": "Người Kiểm"}}),
             "doc-chuoi" => json!({"result": {"tin": []}}),
             "chat-thanh-vien" => {
-                let part = stdin["loc"].as_str().unwrap_or_default().to_lowercase();
+                // The plugin leaves the accents out when it looks for a name.
+                let bare = |s: &str| s.to_lowercase().replace(['ì', 'í'], "i");
+                let part = bare(stdin["loc"].as_str().unwrap_or_default());
                 let found: Vec<Value> = (MEMBERS.iter())
-                    .filter(|m| m.to_lowercase().contains(&part))
+                    .filter(|m| bare(m).contains(&part))
                     .map(|m| json!({"ten": m}))
                     .collect();
                 json!({"thanh_vien": found})
@@ -177,7 +179,13 @@ impl PluginRun for Fake {
         Ok(Ran {
             code: Some(code),
             stdout,
-            stderr: String::new(),
+            // A tab command says there why it failed.
+            stderr: if code == 0 {
+                ""
+            } else {
+                "AI OFT cần đăng nhập"
+            }
+            .into(),
         })
     }
 }
@@ -784,6 +792,9 @@ fn g19_229_a_name_that_is_not_one_member_sends_nothing_and_the_po_is_told() {
         assert_eq!(got.is_ok(), tags.is_some(), "{got:?}");
         tags.ok_or_else(|| {
             assert!(!notes.is_empty(), "{charge}: the PO is not told");
+            let bell = ahw_core::donai::inbox::Inbox::new(rig.dir.path()).notices();
+            assert_eq!(bell.len(), 1, "{charge}: nothing at the bell");
+            assert!(bell[0].who.contains("AB-7"), "{}", bell[0].who);
             got.unwrap_err()
         })
     };
@@ -812,8 +823,9 @@ fn g19_229_a_name_that_is_not_one_member_sends_nothing_and_the_po_is_told() {
         let want: Vec<String> = want.into_iter().map(str::to_owned).collect();
         assert_eq!(ask(charge, owner, names), Ok(want), "{charge}");
     }
-    // Nobody, two people, one of two unknown; the checker is never asked instead.
-    for charge in ["アン", "An", "コイ+アン"] {
+    // Nobody, two people, one of two unknown, another accent, only a part of a name; the
+    // checker is never asked instead.
+    for charge in ["アン", "An", "コイ+アン", "Bính", "ハイ"] {
         let why = ask(charge, "Người Phụ Trách", "").unwrap_err();
         assert!(why.contains(charge.rsplit('+').next().unwrap()), "{why}");
     }
@@ -821,9 +833,14 @@ fn g19_229_a_name_that_is_not_one_member_sends_nothing_and_the_po_is_told() {
 
     let rig = Rig::new("2", true);
     rig.fake.set("doc-don", row("チャック", ""));
-    rig.fake.set("chat-thanh-vien", Reply::Timeout);
-    let got = call(&rig.turn(), "gui_cau_hoi", json!({"noi_dung": "a"}));
-    assert!(got.is_err() && rig.records().is_empty(), "{got:?}");
+    rig.fake.set("chat-thanh-vien", Reply::Error("x"));
+    let why = call(&rig.turn(), "gui_cau_hoi", json!({"noi_dung": "a"})).unwrap_err();
+    assert!(rig.records().is_empty());
+    // A plugin that does not answer is not a wrong name.
+    assert!(
+        why.contains("AI OFT cần đăng nhập") && !why.contains("Cài đặt"),
+        "{why}"
+    );
 }
 
 #[test]

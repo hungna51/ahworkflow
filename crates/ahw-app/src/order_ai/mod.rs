@@ -219,9 +219,9 @@ fn send_card(card: &SendCard, on: EventHandler<PaneAct>) -> Element {
             }
             if !card.pictures.is_empty() {
                 div { class: "mt-2 flex flex-wrap gap-2",
-                    for (name, url) in card.pictures.iter() {
+                    for (i, (name, url)) in card.pictures.iter().enumerate() {
                         Shown {
-                            key: "{name}",
+                            key: "{i}",
                             picture: Picture { alt: name.clone(), source: Some(name.clone()), ..Picture::default() },
                             url: Some(Arc::clone(url)),
                         }
