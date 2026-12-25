@@ -776,7 +776,7 @@ fn g19_235_files_of_the_order_in_a_granted_folder_can_be_sent_and_no_others() {
     let work = rig.dir.path().join("DTK");
     for order in ["AB-7", "AB-8", "7"] {
         std::fs::create_dir_all(work.join(order).join("ai")).unwrap();
-        std::fs::write(work.join(order).join("ai").join("hoi.png"), "p").unwrap();
+        std::fs::write(work.join(order).join("ai").join("hoi.png"), order).unwrap();
     }
     let full = |order: &str| {
         let f = work.join(order).join("ai").join("hoi.png");
@@ -801,7 +801,9 @@ fn g19_235_files_of_the_order_in_a_granted_folder_can_be_sent_and_no_others() {
     assert!(rig.records().is_empty());
     let got = ask(full("AB-7")).unwrap();
     assert!(got.contains("chờ PO duyệt"), "{got}");
-    assert!(rig.records()[0].files[0].ends_with("AB-7/ai/hoi.png"));
+    // The gate keeps a copy: told apart by what is in it.
+    let kept = std::fs::read_to_string(&rig.records()[0].files[0]).unwrap();
+    assert_eq!(kept, "AB-7");
 
     // A link named like the order leads to the files of another place.
     #[cfg(windows)]
