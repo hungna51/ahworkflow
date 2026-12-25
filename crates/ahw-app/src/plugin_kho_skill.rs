@@ -519,7 +519,7 @@ pub(crate) fn SkillTable(
                 value: "{find}",
                 oninput: move |e| find.set(e.value()),
             }
-            div { class: "kt-sk min-h-0 flex-1 overflow-auto",
+            div { id: "kho-khung", class: "kt-sk min-h-0 flex-1 overflow-auto", role: "group", tabindex: "-1", "aria-label": t("kho.part_skills"),
                 if facts.skills.is_none() {
                     {nothing(t("plugintab.loading"))}
                 } else if skills.all.is_empty() && skills.tools.is_empty() {
@@ -687,6 +687,8 @@ Xem [bài thêm](con/them.md).
         let h = dioxus_ssr::render(&dom);
         assert_controls_named(&h);
         assert!(h.contains("Công cụ của plugin OHTA</span>"), "{h}");
+        // Skills are none of the four levels.
+        assert!(!h.contains("Cấp 1"), "{h}");
     }
 
     fn kho_of() -> ahw_core::plugin_kho::Kho {

@@ -121,6 +121,11 @@ fn record_queries(sec: Sec, this: &Entry, facts: &Facts) -> Vec<Value> {
             let a = json!({ "hanh_dong": "xem", "bang": "thuat_ngu", "loc": { "nhom": ten }, "gioi_han": PAGE });
             ask(format!("tn:{ten}"), DATA, a);
         }
+        // They are about prices as a whole, so the store gives them for no single kind.
+        Entry::Row(_) if sec == Sec::Prices && facts.table("luat").is_some() => {
+            let a = json!({ "hanh_dong": "xem", "bang": "luat", "loc": { "mang": "GIA" }, "gioi_han": PAGE });
+            ask("lg".into(), DATA, a);
+        }
         Entry::Company(c) if !facts.tables.is_empty() => {
             let a = json!({ "hanh_dong": "ds", "tim": c.ten, "gioi_han": ORDERS_SHOWN, "tu": 0 });
             ask(format!("dk:{}", c.ten), ORDERS, a);
@@ -617,13 +622,17 @@ pub(crate) fn strict_tag(muc: &str) -> Element {
 }
 
 /// The laws of the entry, and folded away those that hold for everything.
-fn laws_part((own, whole): (Vec<Row>, Vec<Row>), on_go: Callback<Go>) -> Element {
+fn laws_part(
+    title: &'static str,
+    (own, whole): (Vec<Row>, Vec<Row>),
+    on_go: Callback<Go>,
+) -> Element {
     if own.is_empty() && whole.is_empty() {
         return rsx! {};
     }
     let left = t("kho.laws_whole").replace("{n}", &whole.len().to_string());
     part(
-        t("kho.level_rules"),
+        t(title),
         Some(4),
         rsx! {
             if own.is_empty() {
@@ -709,9 +718,17 @@ fn Record(
             if let Some(ma) = detail.don.ma_id.clone().filter(|_| facts.four_levels()) {
                 {proof(&data, &[ma], talk, facts.strict, open, missing)}
             }
-            {laws_part(laws_of(&data, &ids), on_go)}
+            {laws_part("kho.level_rules", laws_of(&data, &ids), on_go)}
         };
     }
+    let mut laws = laws_of(&data, &ids);
+    let about = if sec == Sec::Prices {
+        laws.0
+            .extend(answer::<Laws>(&data, "lg").map_or(vec![], |l| l.dong));
+        "kho.price_rules"
+    } else {
+        "kho.level_rules"
+    };
     let table = facts.records(sec).and_then(|b| facts.table(b)).cloned();
     let edit = {
         let (this, kho) = (this.clone(), kho.clone());
@@ -792,7 +809,7 @@ fn Record(
             },
             _ => rsx! {},
         }
-        {laws_part(laws_of(&data, &ids), on_go)}
+        {laws_part(about, laws, on_go)}
     }
 }
 

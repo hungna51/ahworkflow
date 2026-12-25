@@ -1034,6 +1034,7 @@ pub fn KhoScreen(
         places.write()[at] = to;
     });
     let go = use_callback(move |to: Place| jump.call((to, None)));
+    let mut to_table = use_signal(|| false);
     // From the search across the store: to the row, or to a list with the words in its search.
     let follow = use_callback(move |to: To| {
         let (table, place, words) = match to {
@@ -1060,7 +1061,14 @@ pub fn KhoScreen(
         } else {
             jump.call((place, Some(words)));
         }
-        focus("#kho-khung");
+        to_table.set(true);
+    });
+    // Not before the table is there: the frame of the page that was open goes away with the focus.
+    use_effect(move || {
+        if to_table() {
+            to_table.set(false);
+            focus("#kho-khung");
+        }
     });
     // Where the page of the levels was opened from, to go back to the very same row.
     let chart = use_signal(Chart::default);

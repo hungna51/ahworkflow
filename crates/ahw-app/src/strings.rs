@@ -1327,6 +1327,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("kho.level_links", "Quan hệ"),
     ("kho.level_facts", "Dữ kiện"),
     ("kho.level_rules", "Luật"),
+    ("kho.price_rules", "Luật về giá"),
     ("kho.c_strict", "Mức"),
     ("kho.c_if", "Khi"),
     ("kho.c_then", "Thì"),

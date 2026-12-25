@@ -824,7 +824,8 @@ fn Section(sec: Sec, place: Place, kho: Kho, facts: Facts, on_go: Callback<Place
     let to = move |spot: Spot| on_go.call(Place::new(sec, spot));
     let own = open && now.is_none();
     // Every branch is a name. The levels come with a later answer than the tables.
-    let names = (!facts.levels.is_empty()).then_some(1);
+    // The skills are none of the four levels.
+    let names = (!facts.levels.is_empty() && sec != Sec::Skills).then_some(1);
     let level = match (facts.stored_as(sec), tables.first()) {
         ("", Some(s)) if !facts.has_records(sec) => facts.sheet_level(s),
         (name, _) => facts.level(name),

@@ -296,6 +296,8 @@ pub(crate) mod tests {
                     ("xem", Some("gia_tam")) => json!({ "bang": "gia_tam", "tong": 2, "dong": [
                         { "ma_id": "D-TAM-7-T-1", "don": "900112", "tam": "T-1", "nguon_gia": null, "gia_tam": 0 },
                         { "ma_id": "D-TAM-7-T-2", "don": "900112", "tam": "T-2", "nguon_gia": "Vật liệu chưa có giá", "gia_tam": null, "ly_do": "Chưa có đơn giá" }] }),
+                    ("lg", Some("luat")) => json!({ "dong": [
+                        { "ma": "GIA-90", "ma_id": "L-GIA-90", "mang": "GIA", "khi": "Một tấm có hai nguồn", "thi": "Chỉ nhận một", "muc": "Chặn" }] }),
                     ("xem", Some(b)) => {
                         json!({ "bang": b, "dong": [], "chua_co": "Kho chưa có bảng này: chưa chép database giá." })
                     }
@@ -368,6 +370,9 @@ pub(crate) mod tests {
             "Tên chuẩn",
             "Giá của tấm",
             t("kho.not_read"),
+            // The laws of the prices hold for every kind of them.
+            "Luật về giá</h3>",
+            "Một tấm có hai nguồn</button>",
         ] {
             assert!(h.contains(words), "{words}: {h}");
         }
