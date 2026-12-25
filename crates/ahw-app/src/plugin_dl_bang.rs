@@ -378,7 +378,7 @@ const LINES: [(&str, &str); 15] = [
     ("tam", "tam_hinh"),
     ("tam", "gia_tam"),
     ("tam", "lo_gan_be"),
-    ("vector", "trang"),
+    ("tam", "trang"),
     ("tam_cong_doan", "cong_doan"),
     ("lo_gan_be", "khuon"),
     ("don", "khach"),
