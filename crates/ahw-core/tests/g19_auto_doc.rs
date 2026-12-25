@@ -369,7 +369,7 @@ fn what_the_second_review_got_through_asks() {
     }
     let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME"));
     let home = home.unwrap();
-    for pattern in ["AppData/Local/Google/**", "{.ssh,x}/*"] {
+    for pattern in ["AppData/Local/Google/**", "{.ssh,x}/*", ".{ssh,aws}/*"] {
         let glob = json!({ "path": home, "pattern": pattern });
         assert!(matches!(r.ask("Glob", &glob), Guard::Ask(_)), "{pattern}");
     }

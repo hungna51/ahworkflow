@@ -794,6 +794,7 @@ impl Shell {
         let parts: Vec<String> = pattern.split(['/', '\\']).map(str::to_owned).collect();
         !hidden_glob(pattern)
             && !["{.", ",."].iter().any(|hidden| pattern.contains(hidden))
+            && !parts.iter().any(|p| p.starts_with('.') && p.contains('{'))
             && !self.places.shuts(&parts, CLAUDE_OPEN)
             && self.sees(&Arg::plain(from), Look::Names)
     }
