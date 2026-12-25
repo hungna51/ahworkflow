@@ -18,9 +18,9 @@ use crate::strings::t;
 type Prepared = (&'static str, &'static [(&'static str, &'static str)]);
 
 const SHEETS: &[(&str, &str)] = &[
+    ("Thu nhỏ", "cạnh dài 1000 px"),
     ("Chia loại", "bản vẽ, vẽ tay, email"),
     ("AI đọc chữ", "vật liệu, dày, khổ"),
-    ("Cắt vùng hình", "bỏ khung và lề"),
 ];
 
 fn prepared(set: &str) -> Prepared {
@@ -28,9 +28,9 @@ fn prepared(set: &str) -> Prepared {
         "anh" => (
             "Ảnh trong Teams",
             &[
+                ("Thu nhỏ", "cạnh dài 1000 px"),
                 ("Chia loại", "bản vẽ, màn hình"),
                 ("AI đọc chữ", "vật liệu, dày, khổ"),
-                ("Cắt vùng hình", "bỏ khung và lề"),
             ],
         ),
         "chat" => (
