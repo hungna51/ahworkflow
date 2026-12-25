@@ -452,6 +452,11 @@ impl Windows {
         self.list.is_empty()
     }
 
+    /// Whether the window of this order has unsaved changes.
+    pub fn is_dirty(&self, source: &str, id: &str) -> bool {
+        (self.list.iter()).any(|e| e.dirty && e.key.1 == source && e.key.2 == id)
+    }
+
     /// Titles of the windows with unsaved changes, for the question when the app closes (item 16.4).
     pub fn unsaved(&self) -> Vec<String> {
         (self.list.iter())

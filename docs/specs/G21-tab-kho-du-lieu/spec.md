@@ -29,7 +29,16 @@ Màn hình gọi `<plugin> tab kho-du-lieu` với `{"hoi": [{khoa, cong_cu, args
 
 ## Trợ lý làm việc này bằng gì
 
-Theo G22, trợ lý phải làm được mọi việc người dùng làm trên màn hình. Tab này không có đường riêng: trợ lý gọi đúng ba công cụ `kho-don`, `bang-kho`, `vector` của plugin `ohta-kho`. Trên `main` chưa có chỗ khai công cụ của tab cho trợ lý, nên G21 không khai gì trong mã.
+Tab này không có đường riêng cho trợ lý. Trợ lý dùng các công cụ mà plugin `ohta-kho` khai trong `plugin.toml`:
+
+| Việc trên màn hình | Công cụ của trợ lý |
+|---|---|
+| Xem, tìm, đếm đơn; tìm tấm; tìm tin nhắn; mở hồ sơ đơn | `xem_kho_don` |
+| Chốt, mở chốt, đánh dấu tấm đã xem | `sua_kho_don` (AHW hỏi trước) |
+| Tìm đơn giống bằng mã, tệp hoặc mô tả | `tim_tuong_tu` |
+| Xem bản ghi của bảng DuckDB bất kỳ, sơ đồ điểm, đường đi | Chưa có công cụ; phải khai thêm ở plugin `ohta-kho` |
+
+Bảng "việc người dùng làm được" của G22 (điều 38) chưa có trên `main`, nên G21 chưa ghi vào đó.
 
 ## Test
 

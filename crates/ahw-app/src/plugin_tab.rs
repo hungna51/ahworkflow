@@ -23,6 +23,14 @@ use crate::plugins_page::Rev;
 use crate::shell::PluginNav;
 use crate::strings::t;
 
+/// The Orders tab: its plugin and name.
+pub fn orders_tab(manager: &PluginManager) -> Option<(String, String)> {
+    let (id, ..) = crate::order_ai::teams_tab(manager)?;
+    let tabs = manager.info(&id)?.tabs;
+    let tab = (tabs.into_iter()).find(|tab| plugin_bang::is_orders_command(&tab.command))?;
+    Some((id, tab.name))
+}
+
 /// One left-bar item per `[[tab]]` of every plugin that is on, in plugin order. A tab placed
 /// in the settings page is drawn there instead.
 pub fn nav_items(manager: &PluginManager) -> Vec<PluginNav> {

@@ -23,7 +23,7 @@ use super::intake::{POLL_MS, Service};
 use super::table::{StatusTable, table_rows};
 use crate::assistant::ClaudeStatus;
 use crate::bell::{Bell, BellMenu, Row};
-use crate::donai_settings::{DonaiForm, DonaiView};
+use crate::donai_settings::{DonaiChange, DonaiForm, DonaiView, apply};
 
 const ON: u64 = 1_800_000_000_000;
 
@@ -307,6 +307,30 @@ fn g19_133_the_switch_page_warns_to_turn_it_on_on_one_machine_only() {
     ] {
         assert!(h.contains(part), "{part}: {h}");
     }
+}
+
+#[test]
+fn g19_233_the_teams_names_of_the_short_names_are_kept_and_shown() {
+    fn page() -> Element {
+        let view = DonaiView {
+            settings: Settings {
+                owner_names: "アン = Lê Thị An".into(),
+                ..Settings::default()
+            },
+            asking: false,
+            found: vec![],
+            error: None,
+        };
+        rsx! { DonaiForm { view, on: move |_| {} } }
+    }
+    let h = render(page);
+    for part in ["Tên trên Teams của tên ở cột 担当者", "アン = Lê Thị An"] {
+        assert!(h.contains(part), "{part}: {h}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let change = DonaiChange::OwnerNames(" アン = Lê Thị An ".into());
+    apply(dir.path(), &change).unwrap();
+    assert_eq!(Settings::load(dir.path()).owner_names, "アン = Lê Thị An");
 }
 
 #[test]

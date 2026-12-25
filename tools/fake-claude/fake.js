@@ -18,6 +18,7 @@
 //   sua      reads and edits ve_tam.py in the session folder (tool lines and a diff)
 //   lenh     asks to run a delete command (permission card of Claude Code)
 //   xoa NAME calls AHW's delete_workflow on NAME (AHW's permission card)
+//   goi NAME JSON  calls the AHW tool NAME with JSON (the rest of the message) and says its answer
 //   hoi      shows a question card
 //   hinh     calls AHW's ask_user with pictures (writes mau-tam.png and mau-tam.pdf, made up
 //            here, into the session folder) and replies with Markdown
@@ -203,6 +204,8 @@ async function turn(text) {
     const answer = await ask({ subtype: 'can_use_tool', tool_name: 'Bash', input, tool_use_id: call });
     done(call, answer.behavior === 'allow' ? 'ok' : 'denied', answer.behavior !== 'allow');
   }
+  const call = /\bgoi (\w+) (\{.*\})/s.exec(text);
+  if (call) say(await ahw(call[1], JSON.parse(call[2])));
   const gone = /\bxoa (\S+)/.exec(text);
   if (gone) {
     await ask({

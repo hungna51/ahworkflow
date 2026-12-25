@@ -73,6 +73,7 @@ Kết quả chạy thật ở mục dưới. Phiên đơn chạy skill `ohta-lam
 | 44. Vòng làm, gửi check, sửa, nộp | G19-92, 121, 130 | Tải tệp đính kèm trong tin mới (`fetch_message_file`) chưa có test riêng. CAP do skill lo, chưa chạy thật |
 | 45. Quyền theo độ khó, sửa được | `core/donai` (`gate`); G19-71, 72, 76, 133 | Không |
 | 46. Hỏi PO, gửi người phụ trách | G19-97, 99, 105 | Không |
+| 46a–46d. Phiên gửi câu hỏi, tag người phụ trách, thêm trạng thái | G19-228 đến 234 | Không |
 | 47. Chỗ tự quyết ghi vào tin check | lời dặn trong `core/donai/tools.rs`; G19-97 | Chỉ là lời dặn model, app không kiểm tin |
 | 48. Thẻ duyệt không hết hạn | `core/donai/outbox.rs`; G19-74, 101 | Không |
 | 49. Một cổng gửi | `Permit`; G19-84, 92, 109, 127 | Là lớp chặn lỗi: phiên chạy được lệnh trên máy nên mã cố ý vẫn đi vòng được (`plan-dot-3.md`) |

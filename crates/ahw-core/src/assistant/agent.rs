@@ -544,6 +544,7 @@ impl Agent {
             Some(_) => format!("{}: {}", call.name, call.input),
             None => self.tools.describe(&call.name, &call.input),
         };
+        let shown = summary.clone();
         let summary = self.redactor.redact(&summary);
         self.log.append(&E::Confirm {
             id: call.id.clone(),
@@ -581,6 +582,18 @@ impl Agent {
             self.refused.store(true, Ordering::SeqCst);
         }
         Ok(match outcome {
+            // The user agreed to what the card said, and others change orders meanwhile.
+            Outcome::Allowed { .. }
+                if self.order.is_none()
+                    && super::app::has(&call.name)
+                    && self.tools.describe(&call.name, &call.input) != shown =>
+            {
+                Err(
+                    "dữ liệu đã đổi từ lúc hiện thẻ nên chưa làm gì. Gọi lại để người dùng xem \
+                     thẻ mới"
+                        .into(),
+                )
+            }
             Outcome::Allowed { secret } => self.execute(call, secret.as_deref()),
             Outcome::TimedOut => Err(format!(
                 "không được phép: hết giờ chờ xác nhận `{}`",

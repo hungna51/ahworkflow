@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use ahw_core::catalog::{SystemTrash, Trash};
 use ahw_core::donai::order::OrderRef;
 use ahw_core::donai::teams::{PluginRun, SystemPlugin};
-use ahw_core::order_copy::{self, account_of, load_copy, save_copy, view_file, view_of};
+use ahw_core::order_copy::{self, Part, account_of, load_copy, save_copy, view_file, view_of};
 use ahw_core::order_sync::{Event, Host, OrderSync, Stored};
 use ahw_core::plugin_tab::{Screen, read_screen, run_json};
 use ahw_core::plugins::{PluginManager, Status as PluginStatus};
@@ -58,6 +58,22 @@ pub fn set_open(order: &OrderRef, open: bool) {
         all.insert(order.key());
     } else {
         all.remove(&order.key());
+    }
+}
+
+/// The open windows of these orders read them again.
+pub fn changed(source: &str, ids: &[String]) {
+    let open: Vec<OrderRef> = (lock(&OPEN).iter())
+        .filter_map(|key| OrderRef::from_key(key))
+        .collect();
+    for order in open {
+        if order.source != source || !ids.contains(&order.id) {
+            continue;
+        }
+        for part in Part::ALL {
+            let order = order.clone();
+            let _ = bus().send(Event::Changed { order, part });
+        }
     }
 }
 

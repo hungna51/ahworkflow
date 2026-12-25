@@ -2,6 +2,7 @@
 //! for Claude Code's own tools, the whole command. The exact arguments stay one click away.
 
 use ahw_core::assistant::ALWAYS_ASK;
+use ahw_core::assistant::tools::always_asks;
 use serde_json::Value;
 
 use super::timeline::{short_args, tool_words};
@@ -52,12 +53,22 @@ pub fn readable(tool: &str, args: &Value, summary: &str) -> Readable {
     } else {
         summary.to_owned()
     };
+    // The lines after the first are what changes, line by line.
+    let (title, full) = match title.split_once('\n') {
+        Some((head, rest)) => (head.to_owned(), Some(rest.to_owned())),
+        None => (title, None),
+    };
     Readable {
         title,
-        why: ALWAYS_ASK
-            .contains(&tool)
-            .then(|| t("assistant.always_why").to_owned()),
-        full: None,
+        why: always_asks(tool).then(|| {
+            // Those of the app can be taken back; they ask for what they touch.
+            let key = match ALWAYS_ASK.contains(&tool) {
+                true => "assistant.always_why",
+                false => "assistant.always_why_app",
+            };
+            t(key).to_owned()
+        }),
+        full,
     }
 }
 

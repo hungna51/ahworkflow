@@ -37,7 +37,9 @@ impl Plugin {
 
 impl PluginRun for Plugin {
     fn run(&self, args: &[&str], _: &Value, _: Duration) -> Result<Ran, RunError> {
-        let command = if args.first() == Some(&"tab") {
+        let command = if args.last() == Some(&"chat-thanh-vien") {
+            "chat-thanh-vien"
+        } else if args.first() == Some(&"tab") {
             "account"
         } else {
             args.last().copied().unwrap_or_default()
@@ -46,8 +48,10 @@ impl PluginRun for Plugin {
         let out = match command {
             "account" => json!({"tai_khoan": "AI", "mot_lan": true}),
             "doc-don" => {
-                json!({"result": {"ma": "AB-7", "do_kho": "5", "nguoi_check": "Người Kiểm"}})
+                json!({"result": {"ma": "AB-7", "do_kho": "5", "nguoi_check": "Người Kiểm",
+                    "trang_thai": "", "cot": {"担当者 (Phụ Trách)": "Trách"}}})
             }
+            "chat-thanh-vien" => json!({"thanh_vien": [{"ten": "Người Phụ Trách"}]}),
             "tai-tep" => json!({"result": {"tep": []}}),
             _ => json!({"result": {"tin": []}}),
         };
@@ -234,6 +238,7 @@ fn send_card(status: Sent, warn: bool) -> SendCard {
         text: "Nhờ check đơn".into(),
         files: vec!["a.zip".into()],
         columns: vec![("trang_thai".into(), "Đang check".into())],
+        pictures: Vec::new(),
         warn,
     }
 }
@@ -413,6 +418,7 @@ fn g19_105_a_question_can_go_to_the_person_in_charge_through_the_gate() {
     let records = rig.records();
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].kind, SendKind::Question);
+    assert_eq!(records[0].tags, ["Người Phụ Trách"]);
     // The switch is off: it waits for the PO.
     assert_eq!(records[0].status, Sent::Waiting);
     assert_eq!(rig.plugin.count("gui-tin"), 0);
@@ -425,6 +431,43 @@ fn g19_105_a_question_can_go_to_the_person_in_charge_through_the_gate() {
         .unwrap();
     assert_eq!(rig.plugin.count("gui-tin"), 1);
     assert!(rig.hub.view(&s).sends.is_empty());
+}
+
+#[test]
+fn g19_232_the_card_of_a_question_shows_its_pictures_and_says_the_status_is_added() {
+    let rig = Rig::new(vec![]);
+    let s = rig.session("7");
+    let folder = s.order().folder(rig.dir.path());
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("hoi.png"), b"PNG").unwrap();
+    std::fs::write(folder.join("a.zip"), b"zip").unwrap();
+    let teams = ahw_core::donai::teams::Teams::new(
+        Arc::clone(&rig.plugin) as Arc<dyn PluginRun>,
+        s.order().clone(),
+    );
+    let draft = ahw_core::donai::outbox::Draft {
+        order: s.order().key(),
+        kind: SendKind::Question,
+        text: "Lỗ nào?".into(),
+        tags: vec!["Người Phụ Trách".into()],
+        files: vec![folder.join("hoi.png"), folder.join("a.zip")],
+        columns: [("trang_thai".to_owned(), "Câu hỏi - xác nhận".to_owned())].into(),
+    };
+    Outbox::open(&outbox_dir(rig.dir.path()))
+        .unwrap()
+        .submit(&draft, &teams, false, &Default::default(), 1)
+        .unwrap();
+    let h = html(rig.hub.view(&s));
+    for part in [
+        "hoi.png",
+        "a.zip",
+        "data:image/png;base64,",
+        "Thêm trạng thái: Câu hỏi - xác nhận",
+    ] {
+        assert!(h.contains(part), "{part}: {h}");
+    }
+    assert_eq!(h.matches("picture-open").count(), 1);
+    assert!(crate::a11y::unnamed_controls(&h).is_empty());
 }
 
 #[test]

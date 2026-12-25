@@ -31,6 +31,7 @@ pub enum DonaiChange {
     DropCommand(usize),
     Level(usize, LevelRule),
     Owner(String),
+    OwnerNames(String),
     CheckStatus(String),
     DoneStatus(String),
     KeepWarm(bool),
@@ -107,6 +108,7 @@ pub fn apply(data_dir: &Path, change: &DonaiChange) -> Result<(), String> {
                 }
             }
             C::Owner(v) => v.trim().clone_into(&mut s.owner),
+            C::OwnerNames(v) => v.trim().clone_into(&mut s.owner_names),
             C::CheckStatus(v) if !v.trim().is_empty() => v.trim().clone_into(&mut s.check_status),
             C::DoneStatus(v) if !v.trim().is_empty() => v.trim().clone_into(&mut s.done_status),
             C::KeepWarm(on) => s.keep_warm = *on,
@@ -278,6 +280,7 @@ pub fn DonaiForm(view: DonaiView, on: EventHandler<DonaiChange>) -> Element {
                     }
                 }
                 {text_row(t("donai.owner"), s.owner.clone(), move |v| on.call(DonaiChange::Owner(v)))}
+                {text_row(t("donai.owner_names"), s.owner_names.clone(), move |v| on.call(DonaiChange::OwnerNames(v)))}
                 {text_row(t("donai.check_status"), s.check_status.clone(), move |v| on.call(DonaiChange::CheckStatus(v)))}
                 {text_row(t("donai.done_status"), s.done_status.clone(), move |v| on.call(DonaiChange::DoneStatus(v)))}
             }

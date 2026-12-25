@@ -154,8 +154,8 @@ pub fn check(tool: &str, input: &Value, cwd: &Path, dirs: &[PathBuf], data_dir: 
         let p = parts(path, &base);
         if WRITERS.contains(&tool) && protected(&p, &data) {
             return Guard::Deny(
-                "Tệp này của AHW không sửa trực tiếp được: sửa workflow bằng các công cụ \
-                 mcp__ahw__, cài đặt do người dùng đổi trong app."
+                "Tệp này của AHW không sửa trực tiếp được: sửa sơ đồ, quy trình, workflow bằng \
+                 các công cụ mcp__ahw__, cài đặt do người dùng đổi trong app."
                     .into(),
             );
         }
@@ -181,8 +181,9 @@ pub fn check_auto(
     }
 }
 
-/// A workflow file, the assistant's settings or the model list of the data folder, or
-/// anything of the send gate (`donai`: its switch, rules and outbox).
+/// What the app keeps in the data folder and changes only through its own tools: workflows,
+/// diagrams, processes and their conditions, settings, the model list, the assistant's settings
+/// and undo book, or anything of the send gate (`donai`: its switch, rules and outbox).
 fn protected(path: &[String], data: &[String]) -> bool {
     let Some(rest) = path.strip_prefix(data) else {
         return false;
@@ -191,8 +192,9 @@ fn protected(path: &[String], data: &[String]) -> bool {
     matches!(
         rest.as_slice(),
         ["workflows", .., "workflow.json"]
-            | ["assistant", "settings.json"]
-            | ["models.json"]
+            | ["assistant", "settings.json" | "undo.json"]
+            | ["models.json" | "settings.json"]
+            | ["mo-ta" | "quy-trinh", ..]
             | ["donai", ..]
     )
 }
@@ -256,6 +258,21 @@ fn text_rules(command: &str) -> Option<Guard> {
     }
     if command.to_lowercase().contains("donai") {
         return ask("Lệnh đụng tới sổ và cài đặt gửi của AHW");
+    }
+    // The files of `protected`, by name: a command may write them from any folder.
+    const KEPT: [&str; 6] = [
+        "quy-trinh",
+        "quy-trinh.json",
+        "mo-ta",
+        "settings.json",
+        "undo.json",
+        "models.json",
+    ];
+    if (command.to_lowercase())
+        .split(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '-' | '_')))
+        .any(|w| KEPT.contains(&w.trim_end_matches('.')))
+    {
+        return ask("Lệnh đụng tới tệp dữ liệu của AHW");
     }
     // Before the other rules: a send cannot be undone, so it is what the user must read.
     if writes_teams(command) {
@@ -587,6 +604,21 @@ mod tests {
         for c in commands {
             assert!(!teams(c), "should not ask: {c}");
         }
+    }
+
+    #[test]
+    fn g22_a_command_that_names_the_files_of_the_app_asks() {
+        for c in [
+            r#"sed -i 's/"auto":false/"auto":true/' quy-trinh/quy-trinh.json"#,
+            r"cd mo-ta && echo x > a.json",
+            r#"python -c "open('quy-trinh\quy-trinh.json','w')""#,
+            "echo {} > settings.json",
+            "cp a assistant/undo.json",
+        ] {
+            assert!(matches!(text_rules(c), Some(Guard::Ask(_))), "{c}");
+        }
+        // A skill whose name starts alike is another thing.
+        assert_eq!(text_rules("python mo-ta-dxf-anh/run.py"), None);
     }
 
     #[test]

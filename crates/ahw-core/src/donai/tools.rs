@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -15,7 +15,7 @@ use super::inbox::{Inbox, Notice, NoticeKind};
 use super::order::{OrderRef, chat_of};
 use super::outbox::{Draft, Outbox, Outcome, Status};
 use super::settings::Settings;
-use super::teams::Teams;
+use super::teams::{OrderInfo, STATUS, Teams};
 use super::{Ask, SendKind, difficulty, question_policy};
 use crate::ai::provider::ToolSpec;
 use crate::assistant::Level;
@@ -23,6 +23,9 @@ use crate::assistant::ask::{self, ASK_USER, Picture, Question};
 use crate::assistant::picture;
 use crate::assistant::session::{SessionEvent, Sessions};
 use crate::claude::{OrderSession, OrderTool};
+
+/// The status an order gets beside its others with a question (item 46c).
+const ASKED: &str = "Câu hỏi - xác nhận";
 
 /// The folder of the outbox, the board and the settings.
 pub fn outbox_dir(data_dir: &Path) -> PathBuf {
@@ -69,18 +72,77 @@ impl Desk {
         outbox.submit(draft, &*self.teams, auto, &settings.rules, now_ms())
     }
 
-    /// The path of a file the model names, if it is a file of the order folder.
-    fn own_file(&self, name: &str) -> Result<PathBuf, String> {
-        let folder = self.order.folder(&self.data_dir);
-        let outside = || format!("`{name}` không phải tệp trong thư mục đơn");
-        let root = folder.canonicalize().map_err(|_| outside())?;
-        let full = folder.join(name).canonicalize().map_err(|_| outside())?;
-        if !full.starts_with(&root) || !full.is_file() {
-            return Err(outside());
+    /// The folders of this order: the one of its session, and the one named by its code in
+    /// each folder the PO granted, where the skills keep the drawings and the pictures.
+    fn own_folders(&self, code: &str, settings: &Settings) -> Vec<PathBuf> {
+        let mut own = vec![self.order.folder(&self.data_dir)];
+        let mut parts = Path::new(code).components();
+        let plain = matches!(parts.next(), Some(Component::Normal(n)) if n == code);
+        // A row without a code gives its id, which may be the code of another order.
+        if plain && parts.next().is_none() && code != self.order.id {
+            own.extend(settings.folders.iter().map(|f| f.path.join(code)));
         }
-        // The plain path, not the `\\?\` one `canonicalize` gives on Windows.
-        let rest = full.strip_prefix(&root).map_err(|_| outside())?;
-        Ok(folder.join(rest))
+        own
+    }
+
+    /// The path of a file the model names, if it is a file of one of the order's folders.
+    fn own_file(name: &str, folders: &[PathBuf]) -> Result<PathBuf, String> {
+        (folders.iter())
+            .find_map(|folder| {
+                // Not where a link of that name leads: a session can make one.
+                let root = folder.parent()?.canonicalize().ok()?;
+                let root = root.join(folder.file_name()?);
+                let full = folder.join(name).canonicalize().ok()?;
+                // The plain path, not the `\\?\` one `canonicalize` gives on Windows.
+                let rest = full.strip_prefix(&root).ok()?;
+                full.is_file().then(|| folder.join(rest))
+            })
+            .ok_or_else(|| {
+                let own: Vec<_> = folders.iter().map(|f| f.display().to_string()).collect();
+                let own = own.join("`, `");
+                format!("`{name}` không phải tệp trong thư mục đơn (`{own}`)")
+            })
+    }
+
+    /// Who a question is for, by the names Teams has: everyone in the column of the person in
+    /// charge, or the one of the settings when it is empty. One name that is not one member of
+    /// the channel is an error, also told to the PO in the chat and at the bell.
+    fn in_charge(&self, info: &OrderInfo, settings: &Settings) -> Result<Vec<String>, String> {
+        let column = if info.in_charge.is_empty() {
+            settings.owner.trim()
+        } else {
+            &info.in_charge
+        };
+        let mut names: Vec<String> = Vec::new();
+        let mut wrong = (column.is_empty())
+            .then(|| "đơn trống cột 担当者 và Cài đặt chưa có người phụ trách.".to_owned());
+        for short in column.split('+').map(str::trim).filter(|s| !s.is_empty()) {
+            match self.teams.member(settings.teams_name(short)) {
+                Ok(name) if names.contains(&name) => {}
+                Ok(name) => names.push(name),
+                Err(why) => {
+                    wrong = Some(format!("người phụ trách `{short}`: {why}"));
+                    break;
+                }
+            }
+        }
+        match wrong {
+            None if !names.is_empty() => Ok(names),
+            why => {
+                let why = why.unwrap_or_else(|| format!("cột 担当者 ghi `{column}`."));
+                let text = format!("Chưa gửi câu hỏi: {why}");
+                self.note(text.clone());
+                // The error stands without the bell.
+                let _ = Inbox::new(&self.data_dir).notify(Notice {
+                    id: format!("ask:{}:{column}", self.order.key()),
+                    kind: NoticeKind::Problem,
+                    who: format!("Đơn {}: {text}", info.code),
+                    code: info.code.clone(),
+                    add: None,
+                });
+                Err(text)
+            }
+        }
     }
 
     fn send(&self, kind: SendKind, args: &Value) -> Result<Value, String> {
@@ -88,26 +150,28 @@ impl Desk {
         if text.is_empty() {
             return Err("thiếu `noi_dung`".into());
         }
-        let files = (args["tep"].as_array().into_iter().flatten())
-            .map(|f| self.own_file(f.as_str().unwrap_or_default()))
-            .collect::<Result<Vec<_>, _>>()?;
         let settings = Settings::load(&self.data_dir);
         let info = self.teams.order_info()?;
-        let (status, owner) = match kind {
-            SendKind::Submit => (&settings.done_status, settings.owner.trim()),
-            _ => (&settings.check_status, ""),
+        let own = self.own_folders(&info.code, &settings);
+        let files = (args["tep"].as_array().into_iter().flatten())
+            .map(|f| Self::own_file(f.as_str().unwrap_or_default(), &own))
+            .collect::<Result<Vec<_>, _>>()?;
+        let (status, tags) = match kind {
+            SendKind::Submit if !settings.owner.trim().is_empty() => (
+                settings.done_status.as_str(),
+                vec![settings.owner.trim().to_owned()],
+            ),
+            SendKind::Submit => (settings.done_status.as_str(), info.checkers),
+            SendKind::Check => (settings.check_status.as_str(), info.checkers),
+            SendKind::Question => (ASKED, self.in_charge(&info, &settings)?),
         };
         let draft = Draft {
             order: self.order.key(),
             kind,
             text: text.to_owned(),
-            tags: if owner.is_empty() {
-                info.checkers
-            } else {
-                vec![owner.to_owned()]
-            },
+            tags,
             files,
-            columns: BTreeMap::from([("trang_thai".to_owned(), status.clone())]),
+            columns: BTreeMap::from([(STATUS.to_owned(), status.to_owned())]),
         };
         // Another check after one that went out is a round of fixing, also in the same words
         // when it carries drawings, which may have changed.
@@ -187,15 +251,18 @@ impl Desk {
     /// Who answers the questions of `ask_user` (spec 46). `Null`: the PO, on the card.
     fn policy(&self, args: &Value) -> Result<Value, String> {
         let settings = Settings::load(&self.data_dir);
-        let level = (self.teams.order_info().ok())
-            .and_then(|i| i.level)
-            .map_or(difficulty(""), |l| difficulty(&l));
+        let info = self.teams.order_info();
+        let level = (info.as_ref().ok())
+            .and_then(|i| i.level.as_deref())
+            .map_or(difficulty(""), difficulty);
         Ok(match question_policy(level, &settings.rules) {
             Ask::Po => Value::Null,
             Ask::Decide => Value::String(format!(
                 "Độ khó {level}: bạn tự quyết. Chọn phương án hợp lý nhất, làm tiếp, và ghi rõ \
                  chỗ tự quyết trong tin gửi check."
             )),
+            // Nobody to send it to: the PO gets the card instead.
+            Ask::Owner if info.is_ok_and(|i| self.in_charge(&i, &settings).is_err()) => Value::Null,
             Ask::Owner => {
                 let questions = ask::parse(args)?;
                 let dir = args["files_dir"].as_str().ok_or("thiếu thư mục hình")?;
@@ -210,6 +277,7 @@ impl Desk {
             "doc_don" => self.teams.order_row(),
             "doc_chuoi" => self.teams.thread().map(|tin| json!({ "tin": tin })),
             "gui_check" => self.send(SendKind::Check, args),
+            "gui_cau_hoi" => self.send(SendKind::Question, args),
             "nop_bai" => self.send(SendKind::Submit, args),
             ASK_USER => self.policy(args),
             _ => Err(format!("công cụ `{name}` không có trong phiên đơn")),
@@ -223,6 +291,7 @@ impl Desk {
 pub fn ask_owner(desk: &Desk, questions: &[Question], files_dir: &Path) -> Result<String, String> {
     let settings = Settings::load(&desk.data_dir);
     let info = desk.teams.order_info()?;
+    let tags = desk.in_charge(&info, &settings)?;
     let folder = desk.order.folder(&desk.data_dir).join("hoi");
     fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let mut files = Vec::new();
@@ -260,18 +329,13 @@ pub fn ask_owner(desk: &Desk, questions: &[Question], files_dir: &Path) -> Resul
             text.push_str(&attach(&o.image)?);
         }
     }
-    let owner = settings.owner.trim();
     let draft = Draft {
         order: desk.order.key(),
         kind: SendKind::Question,
         text,
-        tags: if owner.is_empty() {
-            info.checkers
-        } else {
-            vec![owner.to_owned()]
-        },
+        tags,
         files,
-        columns: BTreeMap::new(),
+        columns: BTreeMap::from([(STATUS.to_owned(), ASKED.to_owned())]),
     };
     let outcome = desk.submit(&draft, &settings)?;
     let said = desk.told(outcome)?;
@@ -312,7 +376,12 @@ pub fn order_session(desk: Arc<Desk>) -> OrderSession {
     let message = json!({"type": "object", "properties": {
         "noi_dung": {"type": "string", "description": "Nội dung tin, tiếng Việt. Ghi rõ chỗ đã tự quyết."},
         "tep": {"type": "array", "items": {"type": "string"},
-                "description": "Tệp gửi kèm, đường dẫn trong thư mục đơn"}
+                "description": "Tệp gửi kèm, đường dẫn trong thư mục đơn (thư mục đang làm, hoặc thư mục con mang mã đơn trong thư mục được dùng)"}
+    }, "required": ["noi_dung"]});
+    let question = json!({"type": "object", "properties": {
+        "noi_dung": {"type": "string", "description": "Nguyên văn tin hỏi, đủ để trả lời mà không cần mở app. Không ghi tên người được tag."},
+        "tep": {"type": "array", "items": {"type": "string"},
+                "description": "Ảnh minh hoạ hoặc tệp gửi kèm, đường dẫn trong thư mục đơn (thư mục đang làm, hoặc thư mục con mang mã đơn trong thư mục được dùng)"}
     }, "required": ["noi_dung"]});
     let tools = vec![
         tool(
@@ -332,6 +401,14 @@ pub fn order_session(desk: Arc<Desk>) -> OrderSession {
             "Gửi tin nhờ check, hoặc gửi bài đã sửa. AHW tự đặt đơn, người được tag và cột trạng \
              thái, và quyết gửi ngay hay chờ PO duyệt.",
             message.clone(),
+            Level::Direct,
+        ),
+        tool(
+            "gui_cau_hoi",
+            "Gửi câu hỏi về đơn cho người phụ trách trên Teams. Dùng khi người dùng bảo gửi câu \
+             hỏi hoặc chọn hỏi phụ trách. AHW tự tag người phụ trách của đơn, thêm trạng thái \
+             câu hỏi, và quyết gửi ngay hay chờ PO duyệt.",
+            question,
             Level::Direct,
         ),
         tool(

@@ -150,3 +150,15 @@ Thay phần "Mã `python -c`" ở mục trên.
 Hạn chế: đường dẫn ghép lúc chạy (biến môi trường, `chr`, đọc từ tệp) thì không thấy; `subprocess` nhận danh sách đối số thì luật từ chối đọc từng chữ như trước đây.
 
 Test: `g19_the_hoi.rs` (đổi 11 ca và G19-216 theo quyết định), `g19_the_hoi_2.rs` (G19-218 đến G19-226), một dòng của G19-155 bỏ.
+
+## Gửi câu hỏi cho người phụ trách: PO duyệt ngày 25/12/2026 (spec 46a–46d)
+
+Nguyên nhân: phiên đơn không có công cụ gửi câu hỏi; nút trên thẻ câu hỏi mất khi thẻ đóng, tag người check và không thêm trạng thái.
+
+- `donai/tools.rs`: công cụ `gui_cau_hoi` (loại `Question`), đi cùng `Desk::send`. `in_charge` tìm người được tag, dùng chung cho công cụ, nút trên thẻ và mức "gửi người phụ trách"; lỗi thì ghi một dòng vào chat của đơn. Mức đó mà không tìm được người thì câu hỏi về thẻ của PO.
+- `donai/teams.rs`: `OrderInfo::in_charge` đọc cột có tên bắt đầu bằng `担当者`; `member` đối chiếu qua lệnh `chat-thanh-vien` của plugin; `with_status` đọc trạng thái ngay trước khi ghi và thêm vào sau. Plugin không phải đổi.
+- `donai/settings.rs`: `owner_names`, thêm một ô ở trang Cài đặt.
+- Thẻ duyệt gửi hiện ảnh gửi kèm (tới 10 MB) và ghi "Thêm trạng thái".
+- Lời dặn phiên nêu công cụ mới.
+
+Test: `g19_phien.rs` (G19-228 đến G19-231), `g19_python.rs` (G19-234), `order_ai/tests.rs` (G19-232), `order_ai/intake_tests.rs` (G19-233). Đổi theo luật mới: danh sách công cụ ở G19-92, cột đổi ở G19-97, người được tag ở G19-98 và G19-105.

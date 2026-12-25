@@ -3,6 +3,7 @@
 //! `Agent::with_order`. The sessions share one board (at most five run at once).
 
 use std::collections::{BTreeMap, VecDeque};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -26,6 +27,7 @@ use ahw_core::donai::outbox::{Outbox, Outcome, Record, Status as Sent};
 use ahw_core::donai::settings::Settings;
 use ahw_core::donai::teams::{PluginRun, Teams};
 use ahw_core::donai::tools::{Desk, ask_owner, order_session, outbox_dir};
+use ahw_core::files::base64;
 use ahw_core::host::Host as Engines;
 use ahw_core::types::PortTypes;
 
@@ -175,9 +177,23 @@ pub struct Session {
     looked: AtomicBool,
     notice: Mutex<Option<String>>,
     pictures: Mutex<BTreeMap<String, Arc<str>>>,
+    /// By the path of the file; `None`: not a picture.
+    sent_pictures: Mutex<BTreeMap<PathBuf, Option<Arc<str>>>>,
 }
 
 impl Session {
+    /// The pictures among the files of a send, each read once: a card's copies never change.
+    fn send_pictures(&self, files: &[PathBuf]) -> Vec<(String, Arc<str>)> {
+        let mut kept = lock(&self.sent_pictures);
+        (files.iter())
+            .filter_map(|f| {
+                let url = (kept.entry(f.clone())).or_insert_with(|| picture_url(f));
+                let name = f.file_name()?.to_string_lossy().into_owned();
+                Some((name, url.clone()?))
+            })
+            .collect()
+    }
+
     #[cfg(test)]
     pub fn order(&self) -> &OrderRef {
         &self.order
@@ -291,6 +307,7 @@ impl OrderAi {
             looked: AtomicBool::new(false),
             notice: Mutex::default(),
             pictures: Mutex::default(),
+            sent_pictures: Mutex::default(),
         });
         all.insert(key, Arc::clone(&s));
         // Looked for as the session opens, so that its first turn need not wait.
@@ -748,6 +765,7 @@ impl OrderAi {
                 files: (r.files.iter())
                     .filter_map(|f| Some(f.file_name()?.to_string_lossy().into_owned()))
                     .collect(),
+                pictures: s.send_pictures(&r.files),
                 columns: r
                     .columns
                     .iter()
@@ -902,6 +920,23 @@ impl OrderAi {
             Outcome::InProgress(_) | Outcome::Waiting(_) => Ok(()),
         }
     }
+}
+
+/// The `data:` address of a picture file; `None` for another kind, and for one too big to show.
+fn picture_url(path: &Path) -> Option<Arc<str>> {
+    const MAX: u64 = 10 << 20;
+    let mime = match path.extension()?.to_str()?.to_lowercase().as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        _ => return None,
+    };
+    if fs::metadata(path).ok()?.len() > MAX {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    Some(format!("data:{mime};base64,{}", base64(&bytes)).into())
 }
 
 /// Makes the agent of one turn of one order: always an order session, in the order folder

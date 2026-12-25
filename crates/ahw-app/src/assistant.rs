@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use ahw_core::ai::models::{ModelDef, Models};
 use ahw_core::ai::provider::Provider;
 use ahw_core::assistant::agent::Agent;
+use ahw_core::assistant::app::UiAsk;
 use ahw_core::assistant::ask::{self, ASK_USER};
 use ahw_core::assistant::confirm::{Card, Decision};
 use ahw_core::assistant::draft::Summary;
@@ -31,6 +32,7 @@ use ahw_core::context::Context;
 use ahw_core::donai::coordinator::{self, PluginNow};
 use ahw_core::donai::order::OrderRef;
 use ahw_core::host::Host as Engine;
+use ahw_core::plugins::PluginManager;
 use ahw_core::secrets;
 use ahw_core::types::PortTypes;
 use dioxus::prelude::*;
@@ -46,7 +48,7 @@ mod composer;
 pub(crate) mod markdown;
 mod panel;
 mod picker;
-mod picture;
+pub(crate) mod picture;
 mod question;
 mod queue;
 mod stars;
@@ -131,6 +133,7 @@ pub struct AppHost {
     hosts: Hosts,
     editors: Mutex<HashMap<PathBuf, Arc<Mutex<Editor>>>>,
     open: Mutex<Sender<PathBuf>>,
+    ui: Option<(crate::quy_trinh::nho::Asker, Arc<PluginManager>)>,
 }
 
 impl AppHost {
@@ -141,7 +144,18 @@ impl AppHost {
             hosts,
             editors: Mutex::default(),
             open: Mutex::new(open),
+            ui: None,
         }
+    }
+
+    /// Lets the tools ask the window (G22).
+    pub fn with_ui(
+        mut self,
+        ui: crate::quy_trinh::nho::Asker,
+        plugins: Arc<PluginManager>,
+    ) -> Self {
+        self.ui = Some((ui, plugins));
+        self
     }
 
     fn dir(&self, workflow: &str) -> Result<PathBuf, String> {
@@ -159,6 +173,34 @@ impl AppHost {
 }
 
 impl ToolHost for AppHost {
+    fn ui(&self, ask: UiAsk) -> Result<serde_json::Value, String> {
+        let (ui, plugins) =
+            (self.ui.as_ref()).ok_or_else(|| t("assistant.ui_silent").to_owned())?;
+        // These need no window, and may wait for a disk or a process.
+        let ask = match ask {
+            UiAsk::OrdersChanged { source, ids } => {
+                crate::order_beat::changed(&source, &ids);
+                let one = ids.into_iter().next().unwrap_or_default();
+                crate::order_window::changed(String::new(), source, one);
+                return Ok(serde_json::Value::Null);
+            }
+            UiAsk::OrderAi {
+                source,
+                id,
+                code,
+                act,
+            } => {
+                let env = crate::order_ai::AiEnv {
+                    ctx: self.ctx.clone(),
+                    data_dir: crate::data_dir(),
+                };
+                return crate::order_ai::asked(plugins, &env, source, id, &code, act);
+            }
+            other => other,
+        };
+        ui.ask(ask)
+    }
+
     fn engine(&self, workflow: &str) -> Result<Arc<Engine>, String> {
         let dir = self.dir(workflow)?;
         Ok(self.hosts.get(&dir, self.ctx.clone()))

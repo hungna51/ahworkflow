@@ -27,8 +27,12 @@ pub struct Settings {
     /// What the status column gets with a check request and with a finished order.
     pub check_status: String,
     pub done_status: String,
-    /// The person in charge, asked and told of a finished order; empty: the order's checker.
+    /// The person told of a finished order (empty: the order's checker), and asked when the
+    /// order names nobody in charge.
     pub owner: String,
+    /// The Teams names of the short names in the column of the person in charge:
+    /// `short = name; short = name` (item 46b).
+    pub owner_names: String,
     pub rules: Rules,
     /// When the switch was last turned on; only what came after is taken.
     pub on_since_ms: Option<u64>,
@@ -48,6 +52,7 @@ impl Default for Settings {
             check_status: "Đang check".into(),
             done_status: "Đã hoàn thành".into(),
             owner: String::new(),
+            owner_names: String::new(),
             rules: Rules::default(),
             on_since_ms: None,
             allowed: None,
@@ -78,6 +83,15 @@ impl Settings {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(format!("{}: {e}", path.display())),
         }
+    }
+
+    /// The Teams name the settings give for `short`, or `short` itself.
+    pub fn teams_name<'a>(&'a self, short: &'a str) -> &'a str {
+        (self.owner_names.split([';', '\n']))
+            .filter_map(|pair| pair.split_once('='))
+            .map(|(a, b)| (a.trim(), b.trim()))
+            .find(|(a, b)| *a == short && !b.is_empty())
+            .map_or(short, |(_, b)| b)
     }
 
     /// Whether the AI listens to the person of this Teams id.
