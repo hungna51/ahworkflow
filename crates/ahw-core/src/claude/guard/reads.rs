@@ -1,0 +1,644 @@
+//! What the assistant reads without asking in Auto (G19 item 25, the PO's rule of
+//! 25/12/2026): any file or folder of this machine but the places of keys and sign-ins.
+//! Whatever this file does not surely know to be a read is left to the rules of before.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use super::folders::{
+    ACTING, Places, READERS, hidden_glob, native, paths_of, printed_lines, read_only, real, sorting,
+};
+use super::words;
+
+/// The folders of `.claude` that hold no sign-in, setting or hook.
+const CLAUDE_OPEN: &[&str] = &[
+    "skills", "projects", "plans", "plugins", "agents", "commands",
+];
+const KEY_FILES: &[&str] = &[
+    ".env",
+    ".git-credentials",
+    ".netrc",
+    "_netrc",
+    ".npmrc",
+    ".pypirc",
+    ".pgpass",
+    ".claude.json",
+    ".credentials.json",
+    "credentials.json",
+    "credentials",
+];
+const KEY_ENDS: &[&str] = &[
+    ".pem",
+    ".pfx",
+    ".p12",
+    ".key",
+    ".ppk",
+    ".kdbx",
+    ".jks",
+    ".keystore",
+];
+/// Commands of PowerShell that show what stands in the files they are given.
+const POWERSHELL_CONTENT: &[&str] = &[
+    "get-content",
+    "gc",
+    "cat",
+    "type",
+    "select-string",
+    "sls",
+    "findstr",
+    "rg",
+];
+/// The commands one call may hold once its loops are written out.
+const MOST_COMMANDS: usize = 500;
+
+/// How much of a path a command shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    /// The names of files.
+    Names,
+    /// What stands in one file.
+    Content,
+    /// What stands in every file under a folder.
+    Deep,
+}
+
+/// Whether a call surely only reads, and only what the assistant may read.
+pub(super) fn only(
+    tool: &str,
+    input: &Value,
+    cwd: &Path,
+    dirs: &[PathBuf],
+    data_dir: &Path,
+) -> bool {
+    let own: Vec<&Path> = if dirs.is_empty() {
+        vec![cwd]
+    } else {
+        dirs.iter().map(PathBuf::as_path).collect()
+    };
+    let mut shell = Shell {
+        places: Places::of(data_dir),
+        own: (own.iter())
+            .filter_map(|d| real(&d.to_string_lossy(), cwd))
+            .collect(),
+        here: cwd.to_owned(),
+        values: words::home()
+            .map(|h| ("HOME".to_owned(), Arg::plain(h)))
+            .into_iter()
+            .collect(),
+        left: MOST_COMMANDS,
+        bash: tool != "PowerShell",
+    };
+    let command = input["command"].as_str().unwrap_or_default();
+    match tool {
+        "Bash" | "Monitor" => tokens(command).is_some_and(|t| shell.run(&t).is_some()),
+        "PowerShell" => shell.powershell(command),
+        _ if READERS.contains(&tool) => {
+            let look = match tool {
+                "Glob" | "LS" => Look::Names,
+                "Grep" => Look::Deep,
+                _ => Look::Content,
+            };
+            (paths_of(tool, input).into_iter()).all(|p| shell.sees(&Arg::plain(p.to_owned()), look))
+        }
+        _ => false,
+    }
+}
+
+/// What joins a command to the one before it.
+#[derive(Clone, Copy, PartialEq)]
+enum Link {
+    Next,
+    And,
+    Or,
+    Pipe,
+}
+
+enum Token {
+    Word(Vec<Piece>),
+    Link(Link),
+}
+
+/// A part of a word: text, or the name of a variable.
+struct Piece {
+    text: String,
+    variable: bool,
+    quoted: bool,
+}
+
+/// A word with its variables written out.
+#[derive(Clone)]
+struct Arg {
+    text: String,
+    /// Holds a wildcard that the shell fills in.
+    glob: bool,
+}
+
+impl Arg {
+    fn plain(text: String) -> Self {
+        Self { text, glob: false }
+    }
+}
+
+impl Token {
+    fn is(&self, keyword: &str) -> bool {
+        matches!(self, Token::Word(pieces) if matches!(pieces.as_slice(),
+            [p] if !p.quoted && !p.variable && p.text == keyword))
+    }
+}
+
+fn wild(text: &str) -> bool {
+    text.contains(['*', '?', '['])
+}
+
+/// The words and links of a POSIX command. `None` for anything that could write or hide what is
+/// read: a redirection to a file, a sub-command, a group, a background job, a comment.
+fn tokens(command: &str) -> Option<Vec<Token>> {
+    let text: Vec<char> = command.replace("\r\n", "\n").chars().collect();
+    let mut out = Vec::new();
+    // The word being read; `Some` as soon as a quote opens, so that `''` is a word.
+    let mut word: Option<Vec<Piece>> = None;
+    let mut quotes = false;
+    let mut at = 0;
+    let ends = |at: usize| {
+        (text.get(at)).is_none_or(|c| c.is_whitespace() || matches!(c, ';' | '|' | '&'))
+    };
+    let follows = |at: usize, what: &str| {
+        let what: Vec<char> = what.chars().collect();
+        text.get(at..at + what.len()) == Some(what.as_slice()) && ends(at + what.len())
+    };
+    fn add(word: &mut Option<Vec<Piece>>, c: char, quoted: bool) {
+        let pieces = word.get_or_insert_default();
+        match pieces.last_mut() {
+            Some(p) if !p.variable && p.quoted == quoted => p.text.push(c),
+            _ => pieces.push(Piece {
+                text: c.into(),
+                variable: false,
+                quoted,
+            }),
+        }
+    }
+    while let Some(&c) = text.get(at) {
+        at += 1;
+        let next = text.get(at).copied();
+        if c == '$' {
+            let braced = next == Some('{');
+            let from = at + usize::from(braced);
+            let len = (text.get(from..)?.iter())
+                .take_while(|c| c.is_ascii_alphanumeric() || **c == '_')
+                .count();
+            let name: String = text.get(from..from + len)?.iter().collect();
+            if name.starts_with(|c: char| c.is_ascii_digit())
+                || braced && (name.is_empty() || text.get(from + len) != Some(&'}'))
+                || !quotes && matches!(next, Some('\'' | '"'))
+                || matches!(next, Some('(' | '?' | '!' | '@' | '*' | '#' | '$' | '-'))
+            {
+                return None;
+            }
+            if name.is_empty() {
+                add(&mut word, c, quotes);
+                continue;
+            }
+            word.get_or_insert_default().push(Piece {
+                text: name,
+                variable: true,
+                quoted: quotes,
+            });
+            at = from + len + usize::from(braced);
+            continue;
+        }
+        if c == '`' {
+            return None;
+        }
+        if quotes {
+            match (c, next) {
+                ('"', _) => quotes = false,
+                ('\\', Some('\n')) => at += 1,
+                ('\\', Some(e @ ('"' | '\\' | '$' | '`'))) => {
+                    add(&mut word, e, true);
+                    at += 1;
+                }
+                _ => add(&mut word, c, true),
+            }
+            continue;
+        }
+        let link = match c {
+            '"' => {
+                quotes = true;
+                word.get_or_insert_default();
+                continue;
+            }
+            '\'' => {
+                word.get_or_insert_default();
+                let len = text.get(at..)?.iter().position(|c| *c == '\'')?;
+                for c in text.get(at..at + len)? {
+                    add(&mut word, *c, true);
+                }
+                at += len + 1;
+                continue;
+            }
+            '\\' => {
+                at += 1;
+                if next? != '\n' {
+                    add(&mut word, next?, true);
+                }
+                continue;
+            }
+            '>' | '&' if c == '>' || next == Some('>') => {
+                // Only to nowhere, or one stream into the other.
+                let number = matches!(word.as_deref(), Some([p])
+                    if !p.quoted && !p.variable && matches!(p.text.as_str(), "1" | "2"));
+                if number && c == '>' {
+                    word = None;
+                }
+                let mut to = at + usize::from(c == '&');
+                if follows(to, "&1") || follows(to, "&2") {
+                    at = to + 2;
+                } else {
+                    while text.get(to) == Some(&' ') {
+                        to += 1;
+                    }
+                    if !follows(to, "/dev/null") {
+                        return None;
+                    }
+                    at = to + "/dev/null".len();
+                }
+                None
+            }
+            '<' | '(' | ')' => return None,
+            '{' | '}' => {
+                // `--include=*.{a,b}` makes more words that start the same.
+                let choice = matches!(word.as_deref().and_then(<[_]>::first), Some(p)
+                    if p.text.starts_with("--include=") || p.text.starts_with("--exclude"));
+                if !choice {
+                    return None;
+                }
+                add(&mut word, c, true);
+                continue;
+            }
+            '#' if word.is_none() => return None,
+            '~' if word.is_none() => {
+                if next != Some('/') && !ends(at) {
+                    return None;
+                }
+                word = Some(vec![Piece {
+                    text: "HOME".into(),
+                    variable: true,
+                    quoted: true,
+                }]);
+                continue;
+            }
+            '\n' => Some(Link::Next),
+            ';' if next != Some(';') => Some(Link::Next),
+            '&' if next == Some('&') => Some(Link::And),
+            '|' if next == Some('|') => Some(Link::Or),
+            '|' if next != Some('&') => Some(Link::Pipe),
+            ';' | '&' | '|' => return None,
+            c if c.is_whitespace() => None,
+            c => {
+                add(&mut word, c, false);
+                continue;
+            }
+        };
+        out.extend(word.take().map(Token::Word));
+        if let Some(link) = link {
+            at += usize::from(matches!(link, Link::And | Link::Or));
+            out.push(Token::Link(link));
+        }
+    }
+    if quotes {
+        return None;
+    }
+    out.extend(word.map(Token::Word));
+    Some(out)
+}
+
+struct Shell {
+    places: Places,
+    own: Vec<Vec<String>>,
+    /// The folder the shell stands in.
+    here: PathBuf,
+    values: BTreeMap<String, Arg>,
+    left: usize,
+    bash: bool,
+}
+
+impl Shell {
+    fn arg(&self, pieces: &[Piece]) -> Option<Arg> {
+        let mut arg = Arg::plain(String::new());
+        for p in pieces {
+            let value = match p.variable {
+                true => self.values.get(&p.text)?.clone(),
+                false => Arg::plain(p.text.clone()),
+            };
+            // Without quotes the shell would split the value.
+            if p.variable && !p.quoted && value.text.contains(char::is_whitespace) {
+                return None;
+            }
+            arg.glob |= value.glob || !p.quoted && wild(&value.text);
+            arg.text.push_str(&value.text);
+        }
+        Some(arg)
+    }
+
+    /// Follows the commands from the folder the shell stands in. `None`: not all of them are
+    /// known to read what may be read.
+    fn run(&mut self, tokens: &[Token]) -> Option<()> {
+        let mut at = 0;
+        let mut before = Link::Next;
+        // Whether the command surely runs: only then does its `cd` say where the next one is.
+        let mut sure = true;
+        let mut moved = false;
+        while let Some(token) = tokens.get(at) {
+            if let Token::Link(link) = token {
+                sure = match link {
+                    Link::Next => true,
+                    Link::And => sure && moved,
+                    Link::Or => false,
+                    Link::Pipe => sure,
+                };
+                before = *link;
+                at += 1;
+                continue;
+            }
+            if token.is("for") {
+                at = self.each(tokens, at)?;
+                moved = false;
+                continue;
+            }
+            let words: Vec<&[Piece]> = (tokens.get(at..)?.iter())
+                .map_while(|t| match t {
+                    Token::Word(pieces) => Some(pieces.as_slice()),
+                    Token::Link(_) => None,
+                })
+                .collect();
+            at += words.len();
+            let args = (words.iter().map(|w| self.arg(w))).collect::<Option<Vec<_>>>()?;
+            let piped =
+                before == Link::Pipe || matches!(tokens.get(at), Some(Token::Link(Link::Pipe)));
+            moved = args.first().is_some_and(|a| a.text == "cd");
+            if moved {
+                (sure && !piped).then_some(())?;
+                self.moves(args.get(1..)?)?;
+            } else {
+                self.reads(&args).then_some(())?;
+            }
+        }
+        Some(())
+    }
+
+    /// Runs `for x in …; do …; done` once for each value; the place after it.
+    fn each(&mut self, tokens: &[Token], at: usize) -> Option<usize> {
+        let Token::Word(name) = tokens.get(at + 1)? else {
+            return None;
+        };
+        let [name] = name.as_slice() else {
+            return None;
+        };
+        // `PATH` and the like change what a command runs.
+        if name.quoted
+            || name.variable
+            || name.text.len() > 1 && name.text != name.text.to_lowercase()
+        {
+            return None;
+        }
+        tokens.get(at + 2)?.is("in").then_some(())?;
+        let mut values = Vec::new();
+        let mut at = at + 3;
+        while let Token::Word(pieces) = tokens.get(at)? {
+            values.push(self.arg(pieces)?);
+            at += 1;
+        }
+        while matches!(tokens.get(at)?, Token::Link(Link::Next)) {
+            at += 1;
+        }
+        tokens.get(at)?.is("do").then_some(())?;
+        let from = at + 1;
+        let mut depth = 0;
+        let mut starts = true;
+        at = from;
+        loop {
+            let token = tokens.get(at)?;
+            if starts && token.is("done") {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            }
+            depth += usize::from(starts && token.is("for"));
+            starts = matches!(token, Token::Link(_)) || starts && token.is("do");
+            at += 1;
+        }
+        let here = self.here.clone();
+        for value in values {
+            self.values.insert(name.text.clone(), value);
+            self.run(tokens.get(from..at)?)?;
+        }
+        // Behind a pipe or a condition the folder may be another one.
+        (self.here == here).then_some(())?;
+        matches!(tokens.get(at + 1), None | Some(Token::Link(_))).then_some(at + 1)
+    }
+
+    fn moves(&mut self, args: &[Arg]) -> Option<()> {
+        let [to] = args else {
+            return None;
+        };
+        if to.glob || to.text.is_empty() || to.text.starts_with('-') || !self.sees(to, Look::Names)
+        {
+            return None;
+        }
+        let to = self.here.join(self.native(&to.text));
+        self.here = to.is_dir().then_some(to)?;
+        Some(())
+    }
+
+    /// Whether one command is known to only read, and reads what may be read.
+    fn reads(&mut self, args: &[Arg]) -> bool {
+        self.left = self.left.saturating_sub(1);
+        let Some((program, args)) = args.split_first() else {
+            return true;
+        };
+        if self.left == 0 || program.glob {
+            return false;
+        }
+        let safe = |a: &Arg| {
+            !a.text.starts_with('-')
+                || !ACTING.contains(&a.text.split('=').next().unwrap_or_default())
+                    && !a.text.contains(['/', '\\'])
+                    && !a.text.contains("..")
+        };
+        let files = |look: Look| {
+            args.iter()
+                .all(|a| safe(a) && (a.text.starts_with('-') || self.sees(a, look)))
+        };
+        match program.text.as_str() {
+            "timeout" => {
+                let lasts = args.first().is_some_and(|a| {
+                    let n = a.text.trim_end_matches(['s', 'm', 'h']);
+                    !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+                });
+                lasts && args.len() > 1 && self.reads(&args[1..])
+            }
+            "echo" | "true" | "pwd" | "basename" | "dirname" | "tr" => true,
+            "date" => args.iter().all(|a| a.text.starts_with('+')),
+            "ls" | "du" | "stat" | "realpath" | "readlink" | "which" => files(Look::Names),
+            "find" => self.finds(args),
+            "cat" | "head" | "tail" | "wc" | "nl" | "tac" | "cmp" | "comm" | "md5sum"
+            | "sha1sum" | "sha256sum" => files(Look::Content),
+            "diff" => files(Look::Deep),
+            // A second file of `uniq` is written, and so is what `sort -o` names.
+            "uniq" => args.iter().all(|a| a.text.starts_with('-') && safe(a)),
+            "sort" => {
+                args.iter()
+                    .all(|a| !a.text.starts_with('-') || sorting(&a.text))
+                    && files(Look::Content)
+            }
+            "sed" => {
+                let words: Vec<_> = args.iter().map(|a| (a.text.clone(), a.glob)).collect();
+                let lines = printed_lines(&words).map(<[_]>::len);
+                lines.is_some_and(|n| {
+                    (args[args.len() - n..].iter()).all(|a| self.sees(a, Look::Content))
+                })
+            }
+            "cut" => {
+                let mut rest = args.iter();
+                while let Some(a) = rest.next() {
+                    // The separator may be a slash.
+                    if a.text == "-d" {
+                        rest.next();
+                    } else if !a.text.starts_with("-d")
+                        && !(safe(a) && (a.text.starts_with('-') || self.sees(a, Look::Content)))
+                    {
+                        return false;
+                    }
+                }
+                true
+            }
+            "grep" | "egrep" | "fgrep" | "rg" => {
+                args.iter().all(safe) && self.searches(program.text == "rg", args)
+            }
+            _ => false,
+        }
+    }
+
+    /// The folders of `find` stand before its first test.
+    fn finds(&self, args: &[Arg]) -> bool {
+        let folders = (args.iter())
+            .skip_while(|a| matches!(a.text.as_str(), "-L" | "-H" | "-P"))
+            .take_while(|a| !a.text.starts_with(['-', '(', '!']));
+        folders.into_iter().all(|a| self.sees(a, Look::Names))
+            && !(args.iter())
+                .any(|a| ACTING.contains(&a.text.as_str()) || a.text.starts_with("-files0"))
+    }
+
+    fn searches(&self, rg: bool, args: &[Arg]) -> bool {
+        // After `--` nothing is an option.
+        let split = args.iter().position(|a| a.text == "--");
+        let (options, last) = match split {
+            Some(at) => (&args[..at], &args[at + 1..]),
+            None => (args, &[][..]),
+        };
+        let long = |start: &str| options.iter().any(|a| a.text.starts_with(start));
+        let short = |letters: &[char]| {
+            (options.iter()).any(|a| {
+                a.text.starts_with('-') && !a.text.starts_with("--") && a.text.contains(letters)
+            })
+        };
+        let deep = rg || short(&['r', 'R', 'd']) || long("--r") || long("--di") || long("--de");
+        let look = if deep { Look::Deep } else { Look::Content };
+        // The first word is the pattern (or the value of an option before it), unless an option
+        // gives the pattern.
+        let given = short(&['e', 'f']) || long("--re") || long("--f");
+        let named: Vec<&Arg> = (options.iter().filter(|a| !a.text.starts_with('-')))
+            .chain(last)
+            .skip(usize::from(!given))
+            .collect();
+        let exists = |a: &Arg| a.glob || self.here.join(self.native(&a.text)).exists();
+        named.iter().all(|a| self.sees(a, look))
+            // With no folder named, `-r` goes through the one the shell stands in.
+            && (!deep
+                || named.iter().any(|a| exists(a))
+                || self.sees(&Arg::plain(".".into()), look))
+    }
+
+    fn native(&self, word: &str) -> String {
+        let drive = word.len() == 2 && word.starts_with('/');
+        native(
+            &if drive {
+                format!("{word}/")
+            } else {
+                word.to_owned()
+            },
+            self.bash,
+        )
+    }
+
+    /// Whether the assistant may look at `path` that much.
+    fn sees(&self, path: &Arg, look: Look) -> bool {
+        let text = self.native(&path.text);
+        // `env:x`, `a.txt:stream`.
+        if text.rfind(':').is_some_and(|at| at != 1) || path.glob && hidden_glob(&text) {
+            return false;
+        }
+        let Some(real_path) = real(&text, &self.here) else {
+            return false;
+        };
+        if !self.open(&real_path, look) {
+            return false;
+        }
+        let Some(star) = text.find(['*', '?', '[']).filter(|_| path.glob) else {
+            return look != Look::Deep || self.wide(&real_path);
+        };
+        // What the wildcard may stand for is judged by the folder before it.
+        let folder = match text[..star].rfind(['/', '\\']) {
+            Some(slash) => &text[..=slash],
+            None => ".",
+        };
+        let inner = text[star..]
+            .trim_end_matches(['/', '\\'])
+            .contains(['/', '\\']);
+        real(folder, &self.here).is_some_and(|p| {
+            self.open(&p, look) && (look == Look::Names && !inner || self.wide(&p))
+        })
+    }
+
+    fn open(&self, path: &[String], look: Look) -> bool {
+        self.mine(path)
+            || !self.places.shuts(path, CLAUDE_OPEN)
+                && (look == Look::Names || !path.last().is_some_and(|name| key_file(name)))
+    }
+
+    fn mine(&self, path: &[String]) -> bool {
+        self.own.iter().any(|d| path.starts_with(d))
+    }
+
+    /// Whether going through all of `path` meets no closed place.
+    fn wide(&self, path: &[String]) -> bool {
+        self.mine(path) || !self.places.holds(path)
+    }
+
+    fn powershell(&self, command: &str) -> bool {
+        let Some(args) = read_only(command, false) else {
+            return false;
+        };
+        let content = (command.to_lowercase())
+            .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&'))
+            .any(|w| POWERSHELL_CONTENT.contains(&w));
+        let look = if content { Look::Deep } else { Look::Names };
+        args.into_iter().all(|text| {
+            let glob = wild(&text);
+            self.sees(&Arg { text, glob }, look)
+        })
+    }
+}
+
+fn key_file(name: &str) -> bool {
+    let name = name.to_lowercase();
+    KEY_FILES.contains(&name.as_str())
+        || name.starts_with(".env.")
+        || KEY_ENDS.iter().any(|e| name.ends_with(e))
+        || ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]
+            .iter()
+            .any(|k| name.starts_with(k) && !name.ends_with(".pub"))
+}

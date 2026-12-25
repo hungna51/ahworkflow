@@ -20,7 +20,7 @@ pub struct Folder {
 }
 
 /// Tools that only read what they name.
-const READERS: &[&str] = &["Read", "Glob", "Grep", "LS", "NotebookRead"];
+pub(super) const READERS: &[&str] = &["Read", "Glob", "Grep", "LS", "NotebookRead"];
 /// Folders of keys and sign-ins, wherever they are.
 const KEY_FOLDERS: &[&str] = &[
     ".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker", ".codex", ".gemini",
@@ -28,7 +28,7 @@ const KEY_FOLDERS: &[&str] = &[
 
 /// Where nothing of the list may reach.
 #[derive(Clone)]
-struct Places {
+pub(super) struct Places {
     /// An entry may neither be one of these nor hold one.
     whole: Vec<Vec<String>>,
     /// Nothing under these, whatever entry holds it.
@@ -36,7 +36,7 @@ struct Places {
 }
 
 impl Places {
-    fn of(data_dir: &Path) -> Self {
+    pub(super) fn of(data_dir: &Path) -> Self {
         let var = |name: &str| {
             std::env::var_os(name)
                 .filter(|v| !v.is_empty())
@@ -91,12 +91,24 @@ impl Places {
 
     /// Whether the real path `path` is never reached through an entry.
     fn closes(&self, path: &[String]) -> bool {
+        self.shuts(path, &["skills"])
+    }
+
+    /// [`Self::closes`] with the folders of `.claude` that are open.
+    pub(super) fn shuts(&self, path: &[String], claude: &[&str]) -> bool {
         let names: Vec<String> = path.iter().map(|p| p.to_lowercase()).collect();
         self.closed.iter().any(|c| path.starts_with(c))
             || names.iter().any(|n| KEY_FOLDERS.contains(&n.as_str()))
-            // Of `.claude` only the skills: the rest holds sign-ins, settings and hooks.
-            || (names.iter().enumerate())
-                .any(|(i, n)| n == ".claude" && names.get(i + 1).is_none_or(|m| m != "skills"))
+            // The rest of `.claude` holds sign-ins, settings and hooks.
+            || (names.iter().enumerate()).any(|(i, n)| {
+                n == ".claude"
+                    && (names.get(i + 1)).is_none_or(|m| !claude.contains(&m.as_str()))
+            })
+    }
+
+    /// Whether a search through `path` would go through a closed place.
+    pub(super) fn holds(&self, path: &[String]) -> bool {
+        self.whole.iter().any(|w| w.starts_with(path))
     }
 
     /// The real path of an entry, or why it is not taken.
@@ -140,7 +152,7 @@ fn network(path: &str) -> bool {
 
 /// The parts of the file `path` names, links followed as far as it exists. `None`: not a path
 /// that can be looked at (a network share is not even opened, `~`, `\x`, `C:x`).
-fn real(path: &str, cwd: &Path) -> Option<Vec<String>> {
+pub(super) fn real(path: &str, cwd: &Path) -> Option<Vec<String>> {
     if path.is_empty() || network(path) {
         return None;
     }
@@ -633,7 +645,7 @@ fn changes_folder(statement: &str) -> bool {
 }
 
 /// Git Bash writes `C:\x` as `/c/x`.
-fn native(word: &str, bash: bool) -> String {
+pub(super) fn native(word: &str, bash: bool) -> String {
     let b = word.as_bytes();
     if bash
         && cfg!(windows)
@@ -714,7 +726,7 @@ fn spelling(text: &str) -> String {
 }
 
 /// The paths a tool that is not a shell names.
-fn paths_of<'a>(tool: &str, input: &'a Value) -> Vec<&'a str> {
+pub(super) fn paths_of<'a>(tool: &str, input: &'a Value) -> Vec<&'a str> {
     let mut paths: Vec<&str> = ["file_path", "notebook_path", "path"]
         .iter()
         .filter_map(|k| input[*k].as_str())
@@ -780,7 +792,7 @@ const POWERSHELL_READS: &[&str] = &[
     "write-output",
 ];
 /// Options of `rg` and `find` that run a program or write a file.
-const ACTING: &[&str] = &[
+pub(super) const ACTING: &[&str] = &[
     "--pre",
     "--hostname-bin",
     "--search-zip",
@@ -797,14 +809,14 @@ const ACTING: &[&str] = &[
 ];
 
 /// A wildcard that may match a hidden name: `.*` also matches `..`.
-fn hidden_glob(path: &str) -> bool {
+pub(super) fn hidden_glob(path: &str) -> bool {
     path.split(['/', '\\'])
         .any(|p| p.starts_with(['.', '[']) && p.contains(['*', '?', '[']) && p.len() > 1)
 }
 
 /// The files of `sed -n '<N>p'` and `sed -n '<N>,<M>p'`, which only print lines. Any other
 /// sed may write or run a program: `None`.
-fn printed_lines(args: &[(String, bool)]) -> Option<&[(String, bool)]> {
+pub(super) fn printed_lines(args: &[(String, bool)]) -> Option<&[(String, bool)]> {
     let [(flag, _), (script, _), files @ ..] = args else {
         return None;
     };
@@ -820,7 +832,7 @@ fn printed_lines(args: &[(String, bool)]) -> Option<&[(String, bool)]> {
 }
 
 /// A flag of `sort` that only says how to order.
-fn sorting(flag: &str) -> bool {
+pub(super) fn sorting(flag: &str) -> bool {
     let short = flag.strip_prefix('-').unwrap_or_default();
     let key = |k: &str| k.chars().all(|c| c.is_ascii_digit() || ",.nr".contains(c));
     short.strip_prefix('k').is_some_and(key) || short.chars().all(|c| "bdfghiMnRrsuVz".contains(c))
@@ -871,7 +883,7 @@ fn looks_up<'a>(
 
 /// The arguments of a command that surely only reads: known programs joined by `|`, `;`,
 /// `&&` or lines, with no redirection, variable, sub-command or block. `None`: not sure.
-fn read_only(command: &str, bash: bool) -> Option<Vec<String>> {
+pub(super) fn read_only(command: &str, bash: bool) -> Option<Vec<String>> {
     let mut text = command.replace("\r\n", "\n");
     for quiet in ["2>/dev/null", "2>$null", "2>&1"] {
         text = text.replace(quiet, " ");

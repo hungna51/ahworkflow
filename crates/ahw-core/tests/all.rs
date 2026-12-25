@@ -103,6 +103,7 @@ mod g18d_bang_vat_lieu;
 mod g18e_cong_ty_hai_ten;
 mod g18f_nhom_cong_ty;
 mod g18h_kho_don;
+mod g19_auto_doc;
 mod g19_bang_tro_ly;
 mod g19_claude;
 mod g19_don;
