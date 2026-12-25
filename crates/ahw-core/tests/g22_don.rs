@@ -182,10 +182,10 @@ fn g22_25_an_edit_shows_old_and_new_and_writes_only_what_it_names() {
         source: "Đơn thử".into(),
         ids: vec!["1".into()],
     }));
-    let log = ActionLog::open(r.dir.path()).list(&Filter::default());
+    let log = ActionLog::open(r.dir.path()).read(&Filter::default());
     assert!(
         log.iter()
-            .any(|a| a.actor == Actor::Assistant && a.summary.contains("Mới → Đang làm"))
+            .any(|a| a.by == Actor::Assistant && a.summary.contains("Mới → Đang làm"))
     );
     // Nothing over what the user is typing in its window.
     *r.host.editing.lock().unwrap() = true;
