@@ -1,14 +1,17 @@
 //! What the user does on the screens of the app, as tools of the assistant (G22). They are
 //! there only for the assistant panel (`Tools::with_app`), never for an order session.
 
+pub mod config;
 mod diagrams;
 pub mod orders;
 mod processes;
+pub mod shell;
 pub mod undo;
+pub mod viec;
 pub mod views;
 
 use std::path::PathBuf;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -17,6 +20,8 @@ use super::Level;
 use super::tools::Tools;
 use crate::actions::{self, Action, Actor};
 use crate::quy_trinh::dieu_kien::Rule;
+use crate::settings::SettingsStore;
+pub use shell::ShellAct;
 
 /// Where the tools find what is not in the data folder.
 #[derive(Debug, Clone)]
@@ -25,6 +30,8 @@ pub struct AppEnv {
     pub skills_dir: PathBuf,
     /// Where an exported file goes when the user names no place.
     pub downloads: PathBuf,
+    /// The settings the window shows.
+    pub settings: Arc<SettingsStore>,
 }
 
 /// A thing on screen the user may be changing.
@@ -36,6 +43,8 @@ pub enum Item {
     Process(String),
     /// Orders in their windows, by their source and row ids.
     Orders { source: String, ids: Vec<String> },
+    /// The list of models.
+    Models,
 }
 
 /// What only the window can do or knows.
@@ -68,7 +77,10 @@ pub enum UiAsk {
     /// Opens a file for the user to see.
     File(PathBuf),
     /// Orders, or with no `ids` the views, tags or rules, of a source changed: read them again.
-    OrdersChanged { source: String, ids: Vec<String> },
+    OrdersChanged {
+        source: String,
+        ids: Vec<String>,
+    },
     /// The AI session of an order.
     OrderAi {
         source: String,
@@ -76,6 +88,9 @@ pub enum UiAsk {
         code: String,
         act: AiAct,
     },
+    /// Settings, models or plugins changed: read them again.
+    Refresh,
+    Shell(ShellAct),
 }
 
 /// What is done to the AI session of an order. Answering its cards is not here: that is the
@@ -118,6 +133,8 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
     all.extend(processes::rows());
     all.extend(orders::rows());
     all.extend(views::rows());
+    all.extend(config::rows());
+    all.extend(shell::rows());
     all.push(row(
         "undo_change",
         "Hoàn tác một việc bạn vừa làm trong app: trả nội dung về như trước. Không truyền `id` thì \
@@ -183,9 +200,11 @@ fn read<T: DeserializeOwned>(args: &Value, key: &str) -> Result<T, String> {
 impl Tools {
     /// How much a call may do unasked, before the user's own settings.
     pub(super) fn app_level(&self, row: &Row, args: &Value) -> Level {
-        if let Some(level) =
-            orders::level(row.name, args).or_else(|| views::level(self, row.name, args))
-        {
+        let own = orders::level(row.name, args)
+            .or_else(|| views::level(self, row.name, args))
+            .or_else(|| config::level(self, row.name, args))
+            .or_else(|| shell::level(row.name, args));
+        if let Some(level) = own {
             return level;
         }
         let asks = match row.name {
@@ -202,7 +221,14 @@ impl Tools {
         if name == "undo_change" {
             let e = self.to_undo(args).ok()?;
             let steps = e.plugin.as_ref().map_or(String::new(), views::back_words);
-            return Some(format!("Hoàn tác: {}{steps}", e.words));
+            // Its key was typed after it was added.
+            let added = |w: &config::Was| w.name.starts_with("model/") && w.before.is_null();
+            let key = if e.setting.as_ref().is_some_and(added) {
+                "\nXóa cả khóa đã lưu của model này. Khóa không lấy lại được"
+            } else {
+                ""
+            };
+            return Some(format!("Hoàn tác: {}{steps}{key}", e.words));
         }
         // What cannot be shown is said: the user must not agree to something unseen.
         let or_why = |said: Result<String, String>| {
@@ -212,6 +238,8 @@ impl Tools {
             .or_else(|| processes::describe(self, name, args))
             .or_else(|| orders::describe(self, name, args).map(or_why))
             .or_else(|| views::describe(self, name, args).map(or_why))
+            .or_else(|| config::describe(self, name, args).map(or_why))
+            .or_else(|| shell::describe(name, args))
     }
 
     pub(super) fn app_call(&self, name: &str, args: &Value) -> Result<Value, String> {
@@ -220,6 +248,12 @@ impl Tools {
             _ if name.starts_with("diagram_") => diagrams::call(self, name, args),
             "order_views" | "order_tags" | "auto_rules" => views::call(self, name, args),
             _ if name.starts_with("order") => orders::call(self, name, args),
+            _ if name.starts_with("settings_") || name.starts_with("model_") => {
+                config::call(self, name, args)
+            }
+            "open_page" | "files_dock" | "bell" | "app_update" | "chats" => {
+                shell::call(self, name, args)
+            }
             _ => processes::call(self, name, args),
         };
         done.map_err(|e| format!("công cụ `{name}`: {e}"))
@@ -297,13 +331,18 @@ impl Tools {
         if let Some(item) = &item {
             self.not_editing(item.clone())?;
         }
-        let redo = match &entry.plugin {
-            Some(back) => {
-                views::take_back(self, back)?;
+        let redo = match (&entry.plugin, &entry.setting) {
+            (None, None) => undo::back(&self.data_dir, &entry)?,
+            (plugin, setting) => {
+                if let Some(back) = plugin {
+                    views::take_back(self, back)?;
+                }
+                if let Some(was) = setting {
+                    config::take_back(self, was)?;
+                }
                 undo::done(&self.data_dir, entry.id)?;
                 None
             }
-            None => undo::back(&self.data_dir, &entry)?,
         };
         let words = format!("Hoàn tác: {}", entry.words);
         let action = Action::now(Actor::Assistant, "undo_change", &entry.target, &words);

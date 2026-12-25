@@ -22,6 +22,11 @@ pub const ALWAYS_ASK: &[&str] = &[
 /// The narrowest the assistant panel may be made, in pixels.
 pub const PANEL_MIN_WIDTH: u32 = 320;
 
+/// The most the page lets the user choose.
+pub const MAX_STEPS: u32 = 50;
+pub const MAX_WARM_HOURS: u32 = 24;
+pub const MAX_WARM_CHATS: u32 = 10;
+
 /// How much a tool may do without asking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

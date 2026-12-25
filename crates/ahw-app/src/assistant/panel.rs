@@ -83,6 +83,16 @@ impl AssistantState {
         }
     }
 
+    /// The chat on screen.
+    pub fn chat(&self) -> Option<String> {
+        self.current.peek().clone()
+    }
+
+    /// The list of chats is read again at once.
+    pub fn reread(mut self) {
+        self.fresh.set(true);
+    }
+
     /// Puts chat `id` on screen.
     pub fn open_chat(mut self, id: String) {
         self.current.set(Some(id));

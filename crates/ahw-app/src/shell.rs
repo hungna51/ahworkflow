@@ -323,6 +323,10 @@ pub fn Shell(
     let mut dock_drag = use_signal(|| None::<(f64, u32)>);
     let dock_w = dock_width();
     let mut side_width = use_signal(|| panel_width.max(PANEL_MIN_WIDTH));
+    // The assistant changed it in the settings.
+    use_effect(use_reactive!(|panel_width| {
+        side_width.set(panel_width.max(PANEL_MIN_WIDTH));
+    }));
     let mut side_drag = use_signal(|| None::<(f64, u32)>);
     let side_w = side_width();
     let on_plugin = view == View::Plugin;

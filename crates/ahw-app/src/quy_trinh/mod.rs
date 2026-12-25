@@ -1,6 +1,7 @@
 //! The Workflow tab (G20): the processes the AI runs by their skills, and description diagrams.
 
 pub mod chay;
+pub mod cua_so;
 pub mod dieu_kien;
 pub mod hinh;
 mod khung;

@@ -1,0 +1,283 @@
+//! What the user can do in the app and how the assistant does it (G22 items 37 to 39). A setting or
+//! a command that is not written down here fails the tests below, so that the assistant does not
+//! fall behind the app again.
+
+/// How the assistant does something the user can do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum By {
+    /// With one of these tools.
+    Tools(&'static [&'static str]),
+    /// Only the user does it, and why.
+    User(&'static str),
+}
+
+use By::{Tools, User};
+
+/// By page, from the list made on 2026-12-25. Settings are in `config`, by their names.
+pub const WORK: &[(&str, &str, By)] = &[
+    // Workflow
+    (
+        "Workflow",
+        "xem danh sách và nội dung sơ đồ Mô tả",
+        Tools(&["diagram_list", "diagram_get"]),
+    ),
+    (
+        "Workflow",
+        "tạo, vẽ, sửa, đổi tên, xếp nhóm sơ đồ Mô tả",
+        Tools(&["diagram_save"]),
+    ),
+    (
+        "Workflow",
+        "xem và lấy lại bản cũ của sơ đồ",
+        Tools(&["diagram_restore"]),
+    ),
+    ("Workflow", "xóa sơ đồ", Tools(&["diagram_delete"])),
+    (
+        "Workflow",
+        "xuất sơ đồ ra HTML, PNG",
+        Tools(&["diagram_export"]),
+    ),
+    (
+        "Workflow",
+        "xem quy trình và các bước",
+        Tools(&["process_list", "process_get"]),
+    ),
+    (
+        "Workflow",
+        "thêm, bỏ quy trình",
+        Tools(&["process_add", "process_remove"]),
+    ),
+    (
+        "Workflow",
+        "sửa bước và liên kết của quy trình",
+        Tools(&["process_diagram_save"]),
+    ),
+    (
+        "Workflow",
+        "đặt điều kiện, hẹn giờ, chạy thử điều kiện",
+        Tools(&["process_rules", "process_try"]),
+    ),
+    ("Workflow", "chạy quy trình", Tools(&["process_run"])),
+    (
+        "Workflow",
+        "tạo, sửa, lấy lại SKILL.md",
+        Tools(&["skill_create", "skill_edit", "skill_restore"]),
+    ),
+    // Đơn
+    (
+        "Đơn",
+        "lọc, sắp xếp, nhóm bảng đơn",
+        Tools(&["orders_table"]),
+    ),
+    (
+        "Đơn",
+        "mở và đọc một đơn, chuỗi tin của đơn",
+        Tools(&["order_get", "order_open"]),
+    ),
+    (
+        "Đơn",
+        "mở, xóa tệp của đơn",
+        Tools(&["order_file_open", "order_file_delete"]),
+    ),
+    (
+        "Đơn",
+        "sửa cột của một hay nhiều đơn",
+        Tools(&["order_edit"]),
+    ),
+    (
+        "Đơn",
+        "nhắn tin, trả lời, thả tim",
+        Tools(&["order_message", "order_react"]),
+    ),
+    ("Đơn", "gửi check, gửi hoàn thành", Tools(&["order_send"])),
+    (
+        "Đơn",
+        "phiên AI của đơn: xem, mở, nhắn, dừng, giữ ấm",
+        Tools(&["order_ai"]),
+    ),
+    (
+        "Đơn",
+        "chế độ xem và màu theo điều kiện",
+        Tools(&["order_views"]),
+    ),
+    ("Đơn", "nhãn", Tools(&["order_tags"])),
+    ("Đơn", "luật Auto", Tools(&["auto_rules"])),
+    (
+        "Đơn",
+        "bấm Gửi ở thẻ chờ duyệt của phiên đơn",
+        User("chỗ người duyệt tin gửi khách và người check"),
+    ),
+    // Cài đặt
+    (
+        "Cài đặt",
+        "đọc và đổi các mục",
+        Tools(&["settings_get", "settings_set"]),
+    ),
+    (
+        "Cài đặt",
+        "thêm, sửa, xóa, thử model",
+        Tools(&["list_models", "model_save", "model_remove", "model_test"]),
+    ),
+    (
+        "Cài đặt",
+        "đặt, xóa khóa API và ô bí mật của plugin (người dùng gõ khóa vào thẻ)",
+        Tools(&["key_status", "set_key", "delete_key"]),
+    ),
+    (
+        "Cài đặt",
+        "xem khóa API đã lưu",
+        User("thông tin đăng nhập"),
+    ),
+    (
+        "Cài đặt",
+        "đăng nhập Microsoft",
+        User("thông tin đăng nhập"),
+    ),
+    (
+        "Cài đặt",
+        "cài, cài đè, gỡ, bật, tắt plugin",
+        Tools(&[
+            "list_plugins",
+            "install_plugin",
+            "remove_plugin",
+            "set_plugin_enabled",
+        ]),
+    ),
+    ("Cài đặt", "dọn job cũ", Tools(&["purge"])),
+    ("Cài đặt", "đọc nhật ký", Tools(&["read_log"])),
+    ("Cài đặt", "hoàn tác", Tools(&["undo_change"])),
+    ("Cài đặt", "tìm bản mới, tải và cài", Tools(&["app_update"])),
+    // Khung app
+    ("Khung app", "mở một trang", Tools(&["open_page"])),
+    (
+        "Khung app",
+        "bảng Tệp: thêm, bỏ thư mục, mở tệp, tìm tệp",
+        Tools(&["files_dock", "find_files"]),
+    ),
+    ("Khung app", "chuông thông báo", Tools(&["bell"])),
+    (
+        "Khung app",
+        "chat của trợ lý: mới, mở, tìm, đổi tên",
+        Tools(&["chats"]),
+    ),
+    (
+        "Khung app",
+        "trả lời thẻ xin phép và thẻ câu hỏi của trợ lý",
+        User("trợ lý sẽ tự cho phép mình"),
+    ),
+    // Kho tri thức: the tools are the plugin's own.
+    (
+        "Kho tri thức",
+        "xác nhận bằng chứng, xác nhận dòng dữ liệu, chọn một trong hai",
+        User("kho cần dấu của người"),
+    ),
+];
+
+/// The command layer, by its functions that write the log.
+pub const COMMANDS: &[(&str, By)] = &[
+    ("add_model_as", Tools(&["model_save"])),
+    ("update_model_as", Tools(&["model_save"])),
+    ("remove_model_as", Tools(&["model_remove"])),
+    ("remove_model_and_key_as", Tools(&["model_remove"])),
+    ("undo_model_as", Tools(&["undo_change"])),
+    ("set_key_as", Tools(&["set_key"])),
+    ("delete_key_as", Tools(&["delete_key"])),
+    ("reveal_key_as", User("xem khóa API: thông tin đăng nhập")),
+    ("set_retention_as", Tools(&["settings_set"])),
+    ("purge_as", Tools(&["purge"])),
+    ("install_plugin_as", Tools(&["install_plugin"])),
+    ("replace_plugin_as", Tools(&["install_plugin"])),
+    ("remove_plugin_as", Tools(&["remove_plugin"])),
+    ("set_plugin_enabled_as", Tools(&["set_plugin_enabled"])),
+    ("set_plugin_setting_as", Tools(&["settings_set", "set_key"])),
+];
+
+/// The other functions of the command layer: no work of a user of the app.
+#[cfg(test)]
+const NO_WORK: &[&str] = &[
+    // The parts of those above that write no log.
+    "add_model",
+    "update_model",
+    "remove_model",
+    "remove_model_and_key",
+    "undo_model",
+    "set_key",
+    "delete_key",
+    "reveal_key",
+    "record_replace_error",
+    // They only read.
+    "list_models",
+    "key_status",
+    // Conversations of blocks, on the screen of old workflows that is no longer shown.
+    "list_conversations",
+    "delete_conversation",
+];
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use serde::Serialize;
+
+    use super::super::{RETIRED, config, rows};
+    use super::*;
+    use crate::assistant::AssistantSettings;
+    use crate::assistant::tools::panel_levels;
+    use crate::settings::Settings;
+
+    fn fields(v: &impl Serialize, prefix: &str) -> BTreeSet<String> {
+        let v = serde_json::to_value(v).unwrap();
+        let keys = v.as_object().unwrap().keys();
+        keys.map(|k| format!("{prefix}{k}")).collect()
+    }
+
+    #[test]
+    fn g22_39_every_setting_is_written_down() {
+        let mut there = fields(&Settings::default(), "");
+        there.extend(fields(&AssistantSettings::default(), "assistant."));
+        let mut known: BTreeSet<String> = (config::APP.iter().chain(config::ASSISTANT))
+            .map(|k| k.0.to_owned())
+            .collect();
+        known.extend(config::INNER.iter().map(|k| (*k).to_owned()));
+        // Not a field of these files: the orders the app takes by itself have a file of their own.
+        let own = config::USER_ONLY.iter().filter(|k| k.0 != "auto_orders");
+        known.extend(own.map(|k| k.0.to_owned()));
+        assert_eq!(
+            there, known,
+            "mục cài đặt mới phải ghi vào APP, ASSISTANT, USER_ONLY hoặc INNER của config.rs"
+        );
+    }
+
+    #[test]
+    fn g22_39_every_command_is_written_down() {
+        let source = include_str!("../../command.rs");
+        let there: BTreeSet<&str> = (source.lines())
+            .filter_map(|l| l.strip_prefix("pub fn ")?.split(['(', '<']).next())
+            .collect();
+        let known = COMMANDS.iter().map(|c| c.0).chain(NO_WORK.iter().copied());
+        assert_eq!(
+            there,
+            known.collect(),
+            "thao tác mới phải ghi vào COMMANDS, hoặc NO_WORK"
+        );
+    }
+
+    #[test]
+    fn g22_38_the_tools_named_are_there_and_none_is_left_out() {
+        let there: BTreeSet<String> = (rows().iter().map(|r| r.name.to_owned()))
+            .chain(panel_levels().into_iter().map(|t| t.0.to_owned()))
+            .collect();
+        let mut named = BTreeSet::new();
+        for by in (WORK.iter().map(|w| w.2)).chain(COMMANDS.iter().map(|c| c.1)) {
+            match by {
+                Tools(names) => {
+                    assert!(!names.is_empty());
+                    named.extend(names.iter().map(|n| (*n).to_owned()));
+                }
+                User(why) => assert!(!why.is_empty()),
+            }
+        }
+        assert!(named.iter().all(|n| !RETIRED.contains(&n.as_str())));
+        assert_eq!(there, named);
+    }
+}
