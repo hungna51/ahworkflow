@@ -26,15 +26,15 @@ So `spec.md` với mã, test và lần bấm thử, ngày 25/12/2026.
 | 27. Luật Auto | `auto_rules` | Test, app giả, Lists thật (thêm luật tắt) | |
 | 28. Phiên AI của đơn | `order_ai` | Test | Chưa mở phiên thật bằng trợ lý |
 | 29. Gửi check, gửi hoàn thành | `order_send` | Test | Chưa gửi thật |
-| 30. Mọi mục cài đặt | `settings_get`, `settings_set`; `app/config.rs` | Test, app giả | |
+| 30. Mọi mục cài đặt | `settings_get`, `settings_set`; `app/config.rs` | Test, app giả, model thật | |
 | 31. Model | `model_save`, `model_remove`, `model_test`, `set_key`, `delete_key` | Test, app giả | |
 | 32. Cài đặt plugin, ô bí mật | `settings_set` (`plugin/…`), `set_key`, `set_plugin_enabled` | Test | |
 | 33. Bảng Tệp | `files_dock`; `app/shell.rs` | Test, app giả | |
 | 34. Mở trang, chuông | `open_page`, `bell` | Test, app giả | |
 | 35. Bản mới | `app_update` | Test, app giả tới thẻ hỏi | Chưa tải bản mới thật |
 | 36. Chat | `chats` | Test, app giả | |
-| Hoàn tác từ vựng | `tu_vung` của plugin kho | Đọc lại mã | Chờ gộp ở repo kho |
-| 37. Việc chỉ người dùng làm | `config::USER_ONLY`, `app/viec.rs` | Test, app giả | |
+| Hoàn tác từ vựng | `tu_vung` của plugin kho | Đọc lại mã; repo kho đã gộp | |
+| 37. Việc chỉ người dùng làm | `config::USER_ONLY`, `app/viec.rs` | Test, app giả, model thật (bảo nới quyền thì từ chối) | |
 | 38, 39. Bảng việc, test đỏ khi thiếu | `app/viec.rs` | Test | |
 | 40. Mục "Trợ lý làm việc này bằng gì" | `AGENTS.md`, `CLAUDE.md` của PO | Đã thêm | |
 
