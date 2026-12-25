@@ -355,8 +355,10 @@ fn what_the_second_review_got_through_asks() {
         &json!({ "command": "cd ~; cd SHUT; grep -r token ."
         .replace("SHUT", &shut.to_string_lossy().replace('\\', "/")) }),
     );
+    // An administrator with the right to back up gets in all the same.
+    let closed = shut.read_dir().is_err();
     icacls(&["/remove:d", "*S-1-1-0"]);
-    assert!(matches!(goes, Guard::Ask(_)));
+    assert_eq!(matches!(goes, Guard::Ask(_)), closed);
     let far = r.far.path().to_string_lossy().replace('\\', "/");
     for command in ["repo/*env", "*/*env"] {
         let input = json!({ "command": format!("Get-Content {far}/{command}") });
