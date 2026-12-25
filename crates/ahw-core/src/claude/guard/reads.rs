@@ -27,6 +27,7 @@ const KEY_FILES: &[&str] = &[
     ".claude.json",
     ".credentials.json",
     "credentials.json",
+    "credentials.toml",
     "credentials",
 ];
 const KEY_ENDS: &[&str] = &[
@@ -49,6 +50,70 @@ const POWERSHELL_CONTENT: &[&str] = &[
     "sls",
     "findstr",
     "rg",
+];
+const KEY_STARTS: &[&str] = &["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
+/// Long options of the commands below whose value after `=` names no file.
+const PLAIN_VALUES: &[&str] = &[
+    "--color",
+    "--format",
+    "--printf",
+    "--sort",
+    "--time",
+    "--time-style",
+    "--block-size",
+    "--max-depth",
+    "--exclude",
+    "--lines",
+    "--bytes",
+    "--unified",
+];
+/// The options of `grep` and `rg` that take a value, none of them a file.
+const SEARCH_VALUES: &[&str] = &[
+    "--include",
+    "--exclude",
+    "--exclude-dir",
+    "--color",
+    "--colour",
+    "--context",
+    "--after-context",
+    "--before-context",
+    "--max-count",
+    "--max-depth",
+    "--binary-files",
+    "--glob",
+    "--iglob",
+    "--type",
+    "--type-not",
+    "--sort",
+];
+const SEARCH_FLAGS: &[&str] = &[
+    "--line-number",
+    "--ignore-case",
+    "--files-with-matches",
+    "--files-without-match",
+    "--count",
+    "--only-matching",
+    "--no-messages",
+    "--no-filename",
+    "--with-filename",
+    "--word-regexp",
+    "--line-regexp",
+    "--invert-match",
+    "--extended-regexp",
+    "--fixed-strings",
+    "--perl-regexp",
+    "--basic-regexp",
+    "--text",
+    "--quiet",
+    "--silent",
+    "--hidden",
+    "--no-ignore",
+    "--no-heading",
+    "--heading",
+    "--stats",
+    "--multiline",
+    "--smart-case",
+    "--column",
 ];
 /// The commands and rounds of loops one call may hold.
 const MOST_COMMANDS: usize = 500;
@@ -101,6 +166,8 @@ pub(super) fn only(
                 _ => Look::Content,
             };
             (paths_of(tool, input).into_iter()).all(|p| shell.sees(&Arg::plain(p.to_owned()), look))
+                // `Glob` in the profile folder with the pattern `.ssh/*`.
+                && (tool != "Glob" || !shell.names_closed(&input["pattern"]))
         }
         _ => false,
     }
@@ -192,7 +259,10 @@ fn tokens(command: &str) -> Option<Vec<Token>> {
             if name.starts_with(|c: char| c.is_ascii_digit())
                 || braced && (name.is_empty() || text.get(from + len) != Some(&'}'))
                 || !quotes && matches!(next, Some('\'' | '"'))
-                || matches!(next, Some('(' | '?' | '!' | '@' | '*' | '#' | '$' | '-'))
+                || matches!(
+                    next,
+                    Some('(' | '[' | '?' | '!' | '@' | '*' | '#' | '$' | '-')
+                )
             {
                 return None;
             }
@@ -302,7 +372,9 @@ fn tokens(command: &str) -> Option<Vec<Token>> {
             }
         };
         out.extend(word.take().map(Token::Word));
-        if let Some(link) = link {
+        // A line may break after `&&`, `||` and `|`.
+        let goes_on = matches!(out.last(), Some(Token::Link(l)) if *l != Link::Next);
+        if let Some(link) = link.filter(|_| c != '\n' || !goes_on) {
             at += usize::from(matches!(link, Link::And | Link::Or));
             out.push(Token::Link(link));
         }
@@ -396,9 +468,10 @@ impl Shell {
         let [name] = name.as_slice() else {
             return None;
         };
-        // `PATH` and the like change what a command runs.
+        // `PATH` and the like change what a command runs, and the shell itself sets `_`.
         if name.quoted
             || name.variable
+            || !name.text.starts_with(|c: char| c.is_ascii_alphabetic())
             || name.text.len() > 1 && name.text != name.text.to_lowercase()
         {
             return None;
@@ -436,7 +509,8 @@ impl Shell {
             self.values.insert(name.text.clone(), value);
             self.run(tokens.get(from..at)?)?;
         }
-        // Behind a pipe or a condition the folder may be another one.
+        // Behind a pipe or a condition the value and the folder may be others.
+        self.values.remove(&name.text);
         (self.here == here).then_some(())?;
         matches!(tokens.get(at + 1), None | Some(Token::Link(_))).then_some(at + 1)
     }
@@ -463,15 +537,19 @@ impl Shell {
         if self.left == 0 || program.glob {
             return false;
         }
+        // A name that starts with a wildcard may be filled in by one that reads as an option.
+        let bare = args.iter().any(starts_wild);
         let safe = |a: &Arg| {
+            let name = a.text.split('=').next().unwrap_or_default();
             !a.text.starts_with('-')
-                || !ACTING.contains(&a.text.split('=').next().unwrap_or_default())
+                || !a.glob
+                    && !ACTING.contains(&name)
                     && !a.text.contains(['/', '\\'])
                     && !a.text.contains("..")
+                    && (name == a.text || PLAIN_VALUES.contains(&name))
         };
         let files = |look: Look| {
-            args.iter()
-                .all(|a| safe(a) && (a.text.starts_with('-') || self.sees(a, look)))
+            (args.iter()).all(|a| safe(a) && (a.text.starts_with('-') || self.sees(a, look)))
         };
         match program.text.as_str() {
             "timeout" => {
@@ -481,12 +559,21 @@ impl Shell {
                 });
                 lasts && args.len() > 1 && self.reads(&args[1..])
             }
-            "echo" | "true" | "pwd" | "basename" | "dirname" | "tr" => true,
+            // The shell looks into the folder of a wildcard, whatever the command does with it.
+            "echo" | "true" | "pwd" | "basename" | "dirname" | "tr" => {
+                args.iter().all(|a| !a.glob || self.sees(a, Look::Names))
+            }
             "date" => args.iter().all(|a| a.text.starts_with('+')),
-            "ls" | "du" | "stat" | "realpath" | "readlink" | "which" => files(Look::Names),
+            "ls" => files(Look::Names),
+            "cat" | "head" | "tail" => files(Look::Content),
+            "grep" | "egrep" | "fgrep" => self.searches(false, args),
+            _ if bare => false,
+            "rg" => self.searches(true, args),
+            "du" | "stat" | "realpath" | "readlink" | "which" => files(Look::Names),
             "find" => self.finds(args),
-            "cat" | "head" | "tail" | "wc" | "nl" | "tac" | "cmp" | "comm" | "md5sum"
-            | "sha1sum" | "sha256sum" => files(Look::Content),
+            "wc" | "nl" | "tac" | "cmp" | "comm" | "md5sum" | "sha1sum" | "sha256sum" => {
+                files(Look::Content)
+            }
             "diff" => files(Look::Deep),
             // A second file of `uniq` is written, and so is what `sort -o` names.
             "uniq" => args.iter().all(|a| a.text.starts_with('-') && safe(a)),
@@ -505,19 +592,18 @@ impl Shell {
             "cut" => {
                 let mut rest = args.iter();
                 while let Some(a) = rest.next() {
-                    // The separator may be a slash.
-                    if a.text == "-d" {
-                        rest.next();
-                    } else if !a.text.starts_with("-d")
-                        && !(safe(a) && (a.text.starts_with('-') || self.sees(a, Look::Content)))
-                    {
+                    let ok = match a.text.as_str() {
+                        // The separator may be a slash.
+                        "-b" | "-c" | "-f" | "-d" => rest.next().is_some_and(|v| !v.glob),
+                        long if long.starts_with("--") => false,
+                        short if short.starts_with('-') => !a.glob,
+                        _ => self.sees(a, Look::Content),
+                    };
+                    if !ok {
                         return false;
                     }
                 }
                 true
-            }
-            "grep" | "egrep" | "fgrep" | "rg" => {
-                args.iter().all(safe) && self.searches(program.text == "rg", args)
             }
             _ => false,
         }
@@ -529,38 +615,86 @@ impl Shell {
             .skip_while(|a| matches!(a.text.as_str(), "-L" | "-H" | "-P"))
             .take_while(|a| !a.text.starts_with(['-', '(', '!']));
         folders.into_iter().all(|a| self.sees(a, Look::Names))
-            && !(args.iter())
-                .any(|a| ACTING.contains(&a.text.as_str()) || a.text.starts_with("-files0"))
+            && !(args.iter()).any(|a| {
+                ACTING.contains(&a.text.as_str())
+                    || ["-files0", "-O", "-D"]
+                        .iter()
+                        .any(|o| a.text.starts_with(o))
+            })
     }
 
+    /// `grep` and `rg`: each word is an option, the value of one, the pattern or a place that
+    /// is searched. An option that is not known asks.
     fn searches(&self, rg: bool, args: &[Arg]) -> bool {
-        // After `--` nothing is an option.
-        let split = args.iter().position(|a| a.text == "--");
-        let (options, last) = match split {
-            Some(at) => (&args[..at], &args[at + 1..]),
-            None => (args, &[][..]),
+        let (valued, flags) = match rg {
+            true => ("ABCegjmMrtTE", "abciIlLnNopPqsSuUvwxFH0."),
+            false => ("ABCemdD", "EFGPiywxvcnHhoqsLlrRaITUbzZ0123456789"),
         };
-        let long = |start: &str| options.iter().any(|a| a.text.starts_with(start));
-        let short = |letters: &[char]| {
-            (options.iter()).any(|a| {
-                a.text.starts_with('-') && !a.text.starts_with("--") && a.text.contains(letters)
-            })
-        };
-        let deep = rg || short(&['r', 'R', 'd']) || long("--r") || long("--di") || long("--de");
+        let (mut deep, mut given, mut options) = (rg, false, true);
+        let mut words = Vec::new();
+        let mut rest = args.iter();
+        while let Some(a) = rest.next() {
+            let text = a.text.as_str();
+            if !options || !text.starts_with('-') || text == "-" {
+                words.push(a);
+                continue;
+            }
+            if text == "--" {
+                options = false;
+                continue;
+            }
+            let mut value_follows = false;
+            if text.starts_with("--") {
+                let (name, value) = match text.split_once('=') {
+                    Some((name, value)) => (name, Some(value)),
+                    None => (text, None),
+                };
+                match name {
+                    "--recursive" | "--dereference-recursive" if value.is_none() => deep = true,
+                    // It takes no pattern.
+                    "--files" if rg && value.is_none() => given = true,
+                    "--regexp" => {
+                        given = true;
+                        value_follows = value.is_none();
+                    }
+                    // `--color` alone takes no value.
+                    "--color" | "--colour" if !rg => {}
+                    _ if value.is_none() && SEARCH_FLAGS.contains(&name) => {}
+                    _ if SEARCH_VALUES.contains(&name) => value_follows = value.is_none(),
+                    _ => return false,
+                }
+                // `--include=*.rs` may only stand for words that start the same.
+                if a.glob && !name.starts_with("--include") && !name.starts_with("--exclude") {
+                    return false;
+                }
+            } else {
+                if a.glob {
+                    return false;
+                }
+                for (i, letter) in text.char_indices().skip(1) {
+                    if valued.contains(letter) {
+                        given |= letter == 'e';
+                        deep |= matches!(letter, 'd' | 'D');
+                        value_follows = i + letter.len_utf8() == text.len();
+                        break;
+                    }
+                    if !flags.contains(letter) {
+                        return false;
+                    }
+                    deep |= !rg && matches!(letter, 'r' | 'R');
+                }
+            }
+            if value_follows && rest.next().is_none_or(|v| v.glob) {
+                return false;
+            }
+        }
+        // The shell fills in a pattern with a wildcard too: then it is files.
+        let skip = usize::from(!given && words.first().is_some_and(|w| !w.glob));
+        let places = words.get(skip..).unwrap_or_default();
         let look = if deep { Look::Deep } else { Look::Content };
-        // The first word is the pattern (or the value of an option before it), unless an option
-        // gives the pattern.
-        let given = short(&['e', 'f']) || long("--re") || long("--f");
-        let named: Vec<&Arg> = (options.iter().filter(|a| !a.text.starts_with('-')))
-            .chain(last)
-            .skip(usize::from(!given))
-            .collect();
-        let exists = |a: &Arg| a.glob || self.here.join(self.native(&a.text)).exists();
-        named.iter().all(|a| self.sees(a, look))
-            // With no folder named, `-r` goes through the one the shell stands in.
-            && (!deep
-                || named.iter().any(|a| exists(a))
-                || self.sees(&Arg::plain(".".into()), look))
+        places.iter().all(|a| self.sees(a, look))
+            // With no place named, `-r` goes through the folder the shell stands in.
+            && (!deep || !places.is_empty() || self.sees(&Arg::plain(".".into()), look))
     }
 
     fn native(&self, word: &str) -> String {
@@ -582,6 +716,11 @@ impl Shell {
         if text.rfind(':').is_some_and(|at| at != 1) || path.glob && hidden_glob(&text) {
             return false;
         }
+        // Git Bash does not go up the way the path is written (`/d/..` is `/`), and Windows
+        // drops the dots and spaces at the end of a name.
+        if (text.split(['/', '\\'])).any(|p| p != "." && p.ends_with(['.', ' '])) {
+            return false;
+        }
         let Some(real_path) = real(&text, &self.here) else {
             return false;
         };
@@ -592,16 +731,26 @@ impl Shell {
             return look != Look::Deep || self.wide(&real_path);
         };
         // What the wildcard may stand for is judged by the folder before it.
-        let folder = match text[..star].rfind(['/', '\\']) {
-            Some(slash) => &text[..=slash],
-            None => ".",
+        let (folder, names) = match text[..star].rfind(['/', '\\']) {
+            Some(slash) => (&text[..=slash], &text[slash + 1..]),
+            None => (".", text.as_str()),
         };
-        let inner = text[star..]
-            .trim_end_matches(['/', '\\'])
-            .contains(['/', '\\']);
-        real(folder, &self.here).is_some_and(|p| {
-            self.open(&p, look) && (look == Look::Names && !inner || self.wide(&p))
-        })
+        let names = names.trim_end_matches(['/', '\\']);
+        let inner = names.contains(['/', '\\']);
+        let Some(real_folder) = real(folder, &self.here) else {
+            return false;
+        };
+        if !self.open(&real_folder, look) {
+            return false;
+        }
+        if look == Look::Names && !inner || self.mine(&real_folder) {
+            return true;
+        }
+        let last = names.rsplit(['/', '\\']).next().unwrap_or_default();
+        self.wide(&real_folder)
+            && (look == Look::Names
+                || !may_be_key(last)
+                || !inner && !holds_key(&self.here.join(folder), last))
     }
 
     fn open(&self, path: &[String], look: Look) -> bool {
@@ -611,6 +760,12 @@ impl Shell {
             || !network
                 && !self.places.shuts(path, CLAUDE_OPEN)
                 && (look == Look::Names || !path.last().is_some_and(|name| key_file(name)))
+    }
+
+    fn names_closed(&self, pattern: &Value) -> bool {
+        let pattern = pattern.as_str().unwrap_or_default();
+        let parts: Vec<String> = pattern.split(['/', '\\']).map(str::to_owned).collect();
+        hidden_glob(pattern) || self.places.shuts(&parts, CLAUDE_OPEN)
     }
 
     fn mine(&self, path: &[String]) -> bool {
@@ -637,12 +792,51 @@ impl Shell {
     }
 }
 
+fn starts_wild(arg: &Arg) -> bool {
+    arg.glob && arg.text.starts_with(['*', '?', '['])
+}
+
 fn key_file(name: &str) -> bool {
     let name = name.to_lowercase();
     KEY_FILES.contains(&name.as_str())
         || name.starts_with(".env.")
         || KEY_ENDS.iter().any(|e| name.ends_with(e))
-        || ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]
-            .iter()
-            .any(|k| name.starts_with(k) && !name.ends_with(".pub"))
+        || (KEY_STARTS.iter()).any(|k| name.starts_with(k) && !name.ends_with(".pub"))
+}
+
+/// What stands before the first wildcard of a name and after the last one, in lower case.
+fn around(name: &str) -> (String, String) {
+    let signs = ['*', '?', '[', ']'];
+    let name = name.to_lowercase();
+    match (name.find(signs), name.rfind(signs)) {
+        (Some(from), Some(to)) => (name[..from].to_owned(), name[to + 1..].to_owned()),
+        _ => (name.clone(), name),
+    }
+}
+
+/// Whether a name with a wildcard may stand for a file of keys.
+fn may_be_key(name: &str) -> bool {
+    if !wild(name) {
+        return key_file(name);
+    }
+    let (start, end) = around(name);
+    (KEY_ENDS.iter()).any(|e| e.ends_with(&end) || end.ends_with(e))
+        || (KEY_FILES.iter().chain(KEY_STARTS)).any(|k| {
+            // A wildcard does not stand for the dot a hidden name starts with.
+            (!start.is_empty() || !k.starts_with('.')) && k.starts_with(&start) && k.ends_with(&end)
+        })
+        || (KEY_STARTS.iter()).any(|k| start.starts_with(k) && end != ".pub")
+        || start.starts_with(".env")
+}
+
+/// Whether `folder` has a file of keys that `name` may stand for.
+fn holds_key(folder: &Path, name: &str) -> bool {
+    let (start, end) = around(name);
+    let Ok(files) = folder.read_dir() else {
+        return true;
+    };
+    files.flatten().any(|f| {
+        let file = f.file_name().to_string_lossy().to_lowercase();
+        key_file(&file) && file.starts_with(&start) && file.ends_with(&end)
+    })
 }

@@ -265,3 +265,59 @@ fn outside_auto_a_read_outside_asks() {
         Guard::Ask(_)
     ));
 }
+
+/// What an independent review of the rule got through on 25/12/2026.
+#[test]
+fn what_the_review_got_through_asks() {
+    let r = Rig::new();
+    let repo = r.far.path().join("repo");
+    std::fs::write(repo.join("server.pem"), "x").unwrap();
+    r.all_ask(&[
+        "cd FAR; for x in 'a[$(rm -rf y)]'; do echo $[x]; done",
+        "grep -v ~/.ssh/* FAR/repo/notes.md",
+        "grep -e -- -re . ~",
+        "grep --include -- -r . ~",
+        "cd FAR; grep -r token ../../..",
+        "cat /d/../proc/self/environ",
+        "cd ~; cd 'Documents.'; grep -r token .",
+        "cd ~; cd 'Documents '; grep -r token .",
+        "cd ~; cd none/..; grep -r token .",
+        "cd ~ ||\ncd FAR\ngrep -r token .",
+        "cd ~ |\ncd FAR\ngrep -r token .",
+        "cd FAR; for x in .ssh/config; do true; done; for x in a; do true; done | true; cat ~/$x",
+        "for _ in a.txt; do echo ~/.ssh/id_rsa; cat ~/$_; done",
+        "grep -r token ~/.claude/skills/*/../../..",
+        "cut -c1- -- -d ~/.ssh/config",
+        "cut -c1- --output-delimiter -d ~/.ssh/config",
+        "cut -f -d ~/.ssh/config",
+        "cd ~; wc --files0-from=.git-credentials",
+        "cd ~; du --files0-from=.git-credentials",
+        "cd ~; diff --from-file=.git-credentials FAR/repo/notes.md",
+        "cd ~; grep -f.git-credentials FAR/repo/notes.md",
+        "cd ~; grep --file=.git-credentials x FAR/repo/notes.md",
+        "cd ~; grep -r -A 3 .claude",
+        "cat FAR/repo/server.pe*",
+        "cat FAR/repo/*",
+        "cat FAR/*/s*.pem",
+        "head FAR/*/*",
+        "echo //host/share/*",
+        "echo ~/.ssh/*",
+        "cd FAR/repo; sort *",
+        "cd FAR/repo; rg x *",
+        "find -O3 ~/.ssh",
+        "cat ~/.cargo/credentials.toml",
+    ]);
+    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME"));
+    let glob = json!({ "path": home.unwrap(), "pattern": ".ssh/*" });
+    assert!(matches!(r.ask("Glob", &glob), Guard::Ask(_)));
+    // The same shapes where nothing of keys is near.
+    r.all_pass(&[
+        "cat FAR/repo/n*.md",
+        "cat FAR/repo/*.md",
+        "head -3 FAR/*/*.md",
+        "cd FAR/repo; grep -n -A 3 'a::b' *.md",
+        "grep -rn --color=never -e x -m 5 FAR",
+        "ls FAR |\n head -3 &&\n ls FAR",
+        "rg -n -g '*.rs' 'fn x' FAR",
+    ]);
+}
