@@ -748,6 +748,7 @@ impl OrderAi {
                 files: (r.files.iter())
                     .filter_map(|f| Some(f.file_name()?.to_string_lossy().into_owned()))
                     .collect(),
+                pictures: Vec::new(),
                 columns: r
                     .columns
                     .iter()

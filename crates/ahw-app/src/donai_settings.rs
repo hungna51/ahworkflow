@@ -31,6 +31,7 @@ pub enum DonaiChange {
     DropCommand(usize),
     Level(usize, LevelRule),
     Owner(String),
+    OwnerNames(String),
     CheckStatus(String),
     DoneStatus(String),
     KeepWarm(bool),

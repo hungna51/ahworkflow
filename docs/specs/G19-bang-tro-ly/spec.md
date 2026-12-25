@@ -126,6 +126,10 @@ Việc nào không làm được thì chọn cách gần spec nhất và an toà
 | 4-5 hoặc trống | Hỏi PO | PO duyệt | PO duyệt |
 
 46. "Hỏi PO" là thẻ câu hỏi trong thẻ AI, có báo ở Điều phối và chuông, kèm nút gửi câu hỏi cho người phụ trách trên Teams. Mỗi mức chọn được: tự quyết, hỏi PO, hoặc gửi người phụ trách.
+46a. (PO duyệt 25/12/2026) Phiên đơn có công cụ **gửi câu hỏi** (`gui_cau_hoi`): AI viết nội dung và nêu tệp, ảnh trong thư mục đơn; AHW tự đặt đơn, người được tag và cột đổi. Dùng khi PO bảo gửi câu hỏi, kể cả sau khi thẻ câu hỏi đã đóng. Nút trên thẻ câu hỏi và mức "gửi người phụ trách" đi cùng đường này.
+46b. Người được tag là **người phụ trách ở cột 担当者** của đơn, không phải người check. Tên ở cột đối chiếu với thành viên của kênh: đúng cả tên, rồi đúng phần tên cuối, rồi có chứa; ô có dấu `+` là nhiều người, tag đủ từng người. Cột trống thì lấy ô "Người phụ trách" trong Cài đặt. Tên nào không khớp đúng một người thì **không gửi, không tạo thẻ**, báo PO tên đó. Cài đặt có ô ghi tên trên Teams của tên viết tắt (`tên ở cột = tên trên Teams`), dùng trước khi đối chiếu. AI không chọn người nhận.
+46c. Gửi xong thì **thêm** trạng thái "Câu hỏi - xác nhận", giữ các trạng thái đang có; đã có sẵn thì không đổi. Không đọc được trạng thái đang có thì không ghi, chỉ báo.
+46d. Quyền gửi câu hỏi theo cột "Gửi check" của bảng ở mục 45. Công tắc tắt thì luôn là thẻ xem trước của mục 48; thẻ hiện cả ảnh gửi kèm.
 47. Chỗ nào AI tự quyết thì ghi vào tin gửi check.
 48. "PO duyệt" là thẻ xem trước: nội dung tin, người nhận, tệp, cột sẽ đổi. Bấm Gửi mới gửi. Thẻ này không hết hạn.
 48a. (Thêm sau lần chạy thật) Thẻ **xin phép làm việc** của phiên đơn (ra ngoài thư mục, lệnh xóa, lệnh lạ…) không ai trả lời trong 3 phút thì tự **từ chối**, không bao giờ tự cho phép; phiên nhận lý do để tìm cách khác. Bấm Từ chối cũng gửi lý do đó. Thẻ duyệt gửi và thẻ câu hỏi vẫn chờ. Bảng chính không đổi.

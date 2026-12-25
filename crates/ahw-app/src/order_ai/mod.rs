@@ -95,6 +95,8 @@ pub struct SendCard {
     pub to: Vec<String>,
     pub text: String,
     pub files: Vec<String>,
+    /// Those of the files that are pictures: (name, `data:` address).
+    pub pictures: Vec<(String, Arc<str>)>,
     /// (role of the column, new value).
     pub columns: Vec<(String, String)>,
     /// An earlier send of this kind may have arrived.

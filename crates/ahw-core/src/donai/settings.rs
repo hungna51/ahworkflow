@@ -27,8 +27,12 @@ pub struct Settings {
     /// What the status column gets with a check request and with a finished order.
     pub check_status: String,
     pub done_status: String,
-    /// The person in charge, asked and told of a finished order; empty: the order's checker.
+    /// The person told of a finished order (empty: the order's checker), and asked when the
+    /// order names nobody in charge.
     pub owner: String,
+    /// The Teams names of the short names in the column of the person in charge:
+    /// `short = name; short = name` (item 46b).
+    pub owner_names: String,
     pub rules: Rules,
     /// When the switch was last turned on; only what came after is taken.
     pub on_since_ms: Option<u64>,
@@ -48,6 +52,7 @@ impl Default for Settings {
             check_status: "Đang check".into(),
             done_status: "Đã hoàn thành".into(),
             owner: String::new(),
+            owner_names: String::new(),
             rules: Rules::default(),
             on_since_ms: None,
             allowed: None,
