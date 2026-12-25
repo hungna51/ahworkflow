@@ -634,7 +634,7 @@ fn g22_a_real_engine_does_what_the_user_says() {
         "Vẽ và lưu sơ đồ Mô tả tên \"Làm đơn thử\": nhận đơn, kiểm tra bản vẽ; thiếu thông tin thì \
          hỏi khách rồi kiểm tra lại, đủ thì vẽ, tự kiểm, gửi.",
     );
-    let drawn = call(&r.app_tools(), "diagrams_list", json!({}));
+    let drawn = call(&r.app_tools(), "diagram_list", json!({}));
     println!("{drawn}");
     assert!(drawn.to_string().contains("Làm đơn thử"));
 
