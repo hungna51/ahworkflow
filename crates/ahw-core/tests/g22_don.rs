@@ -487,10 +487,18 @@ fn g22_24_a_card_names_every_order_wherever_the_code_stands() {
 fn g22_29_the_card_of_a_rule_says_what_is_written_and_what_undoing_does() {
     let (r, t) = setup();
     let bare = json!({ "ten": " Nhắc ", "khi": { "loai": "dinh_ky" }, "lam": [{ "loai": "thong_bao", "noi_dung": "x" }] });
+    // Left out, the plugin runs it every 5 minutes: the card says so.
+    let mut all = kept(&r);
+    all["auto"][0]["quy_tac"]["chu_ky_phut"] = json!(60);
+    fs::write(
+        r.dir.path().join("plugins/teams/teams.json"),
+        all.to_string(),
+    )
+    .unwrap();
     let update = json!({ "op": "update", "name": FORWARD, "rule": bare });
     let card = t.describe("auto_rules", &update);
     assert!(
-        card.contains("\"chu_ky_phut\": 5") && !card.contains("- \"chu_ky"),
+        card.contains("\"chu_ky_phut\": 60") && card.contains("\"chu_ky_phut\": 5,"),
         "{card}"
     );
     let mut typo = bare.clone();

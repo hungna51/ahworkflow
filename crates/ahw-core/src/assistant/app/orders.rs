@@ -29,9 +29,10 @@ const MESSAGE_START: usize = 80;
 /// Values of a column that are told.
 const MOST_CHOICES: usize = 60;
 /// Files that run something are never opened.
-const RUNS: [&str; 16] = [
+const RUNS: [&str; 29] = [
     "exe", "com", "scr", "msi", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf",
-    "hta", "lnk", "reg",
+    "hta", "lnk", "reg", "pif", "cpl", "msc", "msp", "jar", "wsh", "url", "scf", "chm", "msix",
+    "appx", "py", "pyw",
 ];
 
 pub(super) fn query_schema() -> Value {
