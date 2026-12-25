@@ -247,15 +247,15 @@ const TABLE: &[Row] = &[
     // No argument holds a key: the user types it on the confirmation card (AS-20).
     (
         "set_key",
-        "Đặt khóa API của một model (`model`), hoặc một ô bí mật của plugin (`plugin` và `setting`); người dùng tự nhập giá trị ở thẻ xác nhận.",
+        "Đặt khóa API của một model; người dùng tự nhập giá trị ở thẻ xác nhận.",
         Level::Ask,
-        &["model:string?", "plugin:string?", "setting:string?"],
+        &["model:string"],
     ),
     (
         "delete_key",
-        "Xóa khóa API đã lưu của một model (`model`), hoặc một ô bí mật của plugin (`plugin` và `setting`).",
+        "Xóa khóa API đã lưu của một model.",
         Level::Ask,
-        &["model:string?", "plugin:string?", "setting:string?"],
+        &["model:string"],
     ),
 ];
 
@@ -557,6 +557,14 @@ impl Tools {
             })
             .collect();
         if self.app.is_some() {
+            // On the app's own page a plugin has secrets too.
+            for t in out.iter_mut().map(|t| &mut t.spec) {
+                if t.name == "set_key" || t.name == "delete_key" {
+                    t.description += " Hoặc của một ô bí mật của plugin: truyền `plugin` và `setting` thay cho `model`.";
+                    t.input_schema =
+                        schema(&["model:string?", "plugin:string?", "setting:string?"]);
+                }
+            }
             out.extend(app::rows().iter().map(|r| ToolInfo {
                 spec: ToolSpec {
                     name: r.name.into(),

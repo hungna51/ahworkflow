@@ -249,7 +249,7 @@ fn g22_32_a_plugin_is_switched_shown_logged_and_taken_back() {
 fn g22_32_how_much_a_listening_plugin_runs_at_once_is_a_setting_too() {
     let (r, t) = setup();
     let name = "plugin/kho/ahw.max_in_flight";
-    assert!(no(&t, "settings_set", set(name, json!(3))).contains("không có mục"));
+    assert!(no(&t, "settings_set", set(name, json!(5))).contains("không có mục"));
     let file = r.dir.path().join("plugins/kho/plugin.toml");
     let toml = fs::read_to_string(&file).unwrap() + "\n[listen]\ncommand = [\"x\"]\n";
     fs::write(&file, toml).unwrap();
@@ -261,9 +261,9 @@ fn g22_32_how_much_a_listening_plugin_runs_at_once_is_a_setting_too() {
         all.into_iter().find(|s| s["name"] == name).unwrap()["value"].clone()
     };
     let before = read();
-    assert_eq!(level(&t, "settings_set", set(name, json!(3))), Level::Ask);
-    let done = call(&t, "settings_set", set(name, json!(3)));
-    assert_eq!(read(), 3);
+    assert_eq!(level(&t, "settings_set", set(name, json!(5))), Level::Ask);
+    let done = call(&t, "settings_set", set(name, json!(5)));
+    assert_eq!(read(), 5);
     no(&t, "settings_set", set(name, json!(0)));
     call(&t, "undo_change", json!({ "id": done["undo_id"] }));
     assert_eq!(read(), before);
@@ -331,6 +331,9 @@ fn g22_32_a_secret_of_a_plugin_is_typed_by_the_user_only() {
     assert!(e.contains("set_key"), "{e}");
     let args = json!({ "plugin": "kho", "setting": "mat_khau" });
     assert_eq!(level(&t, "set_key", args.clone()), Level::Ask);
+    let specs = t.specs();
+    let spec = specs.iter().find(|i| i.spec.name == "set_key").unwrap();
+    assert!(spec.spec.input_schema["properties"]["setting"].is_object());
     t.call_with_secret("set_key", &args, Some("bi-mat-9"))
         .unwrap();
     let all = call(&t, "settings_get", json!({})).to_string();
