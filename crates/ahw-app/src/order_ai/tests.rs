@@ -49,7 +49,7 @@ impl PluginRun for Plugin {
             "account" => json!({"tai_khoan": "AI", "mot_lan": true}),
             "doc-don" => {
                 json!({"result": {"ma": "AB-7", "do_kho": "5", "nguoi_check": "Người Kiểm",
-                    "trang_thai": "", "cot": {"担当者 (Phụ Trách)": "Phụ Trách"}}})
+                    "trang_thai": "", "cot": {"担当者 (Phụ Trách)": "Trách"}}})
             }
             "chat-thanh-vien" => json!({"thanh_vien": [{"ten": "Người Phụ Trách"}]}),
             "tai-tep" => json!({"result": {"tep": []}}),
