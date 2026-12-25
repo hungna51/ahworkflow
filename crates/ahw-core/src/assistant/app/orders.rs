@@ -12,6 +12,7 @@ use super::super::tools::Tools;
 use super::{AiAct, Item, Row, UiAsk, row, text};
 use crate::actions::{self, Action, Actor};
 use crate::donai::teams::teams_tab;
+use crate::order_window::safe_to_open;
 use crate::plugin_auto::{RUN_TIMEOUT, kind_name};
 use crate::plugin_bang::{self, Filter, Orders, Query, Rel, Sort};
 use crate::plugin_settings::ProcessEnv;
@@ -28,12 +29,6 @@ const LOG_ORDERS: usize = 60;
 const MESSAGE_START: usize = 80;
 /// Values of a column that are told.
 const MOST_CHOICES: usize = 60;
-/// Files that run something are never opened.
-const RUNS: [&str; 29] = [
-    "exe", "com", "scr", "msi", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf",
-    "hta", "lnk", "reg", "pif", "cpl", "msc", "msp", "jar", "wsh", "url", "scf", "chm", "msix",
-    "appx", "py", "pyw",
-];
 
 pub(super) fn query_schema() -> Value {
     json!({ "type": "object", "description": "Cột là tên trong (`name`) mà orders_table trả về", "properties": {
@@ -88,7 +83,7 @@ pub(super) fn rows() -> Vec<Row> {
         ),
         row(
             "order_file_open",
-            "Tải một tệp đính kèm của đơn về máy và mở cho người dùng xem. Không mở tệp chạy được.",
+            "Tải một tệp đính kèm của đơn về máy và mở cho người dùng xem. Chỉ mở tài liệu, bản vẽ, ảnh, chữ và zip.",
             Level::Read,
             &["order", "file"],
             json!({ "source": source, "order": order, "file": { "type": "string", "description": "Tên tệp" } }),
@@ -773,13 +768,6 @@ fn order_edit(desk: &Desk, args: &Value) -> Result<Value, String> {
     }))
 }
 
-/// Whether a file of this name would run something when opened.
-pub fn runs(path: &Path) -> bool {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let ext = ext.trim_end_matches(['.', ' ']).to_lowercase();
-    RUNS.contains(&ext.as_str())
-}
-
 fn order_send(tools: &Tools, args: &Value) -> Result<Value, String> {
     let folder = PathBuf::from(text(args, "folder")?);
     if !folder.is_absolute() || !folder.is_dir() {
@@ -862,13 +850,17 @@ pub(super) fn call(tools: &Tools, name: &str, args: &Value) -> Result<Value, Str
         "order_file_open" => {
             let o = desk.one(args)?;
             let file = file_of(&desk, &o, args)?;
-            if runs(Path::new(file["ten"].as_str().unwrap_or_default())) {
-                return Err("tệp này chạy được nên không mở hộ. Người dùng tự mở nếu cần".into());
+            if !safe_to_open(file["ten"].as_str().unwrap_or_default()) {
+                return Err(
+                    "loại tệp này có thể chạy được nên không mở hộ. Người dùng tự mở nếu cần"
+                        .into(),
+                );
             }
             let got = desk.window("tep-mo", &o, json!({ "duong_dan": file["duong_dan"] }))?;
             let path = got["duong_dan_may"]
                 .as_str()
-                .ok_or("plugin không trả về tệp")?;
+                .filter(|p| safe_to_open(p))
+                .ok_or("plugin không trả về tệp mở được")?;
             tools.host.ui(UiAsk::File(PathBuf::from(path)))?;
             Ok(json!({ "opened": path }))
         }
