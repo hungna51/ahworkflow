@@ -18,7 +18,7 @@ use crate::assistant::prompt::ScreenContext;
 use crate::assistant::session::SessionEvent as E;
 use crate::claude::guard::{self, Folder, Guard};
 use crate::claude::protocol::{self, POLL, Setup, Wire};
-use crate::claude::{Engine, diff};
+use crate::claude::{Engine, Mode, diff};
 
 /// Silence this long, with no card and no AHW tool waited on, fails the turn.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -632,6 +632,9 @@ impl Agent {
                 &self.folders,
                 self.found_python(),
             ),
+            None if run.engine.mode == Mode::Auto => {
+                guard::check_auto(tool, input, &run.cwd, dirs, data)
+            }
             None => guard::check(tool, input, &run.cwd, dirs, data),
         }
     }
