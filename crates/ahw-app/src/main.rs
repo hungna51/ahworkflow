@@ -19,6 +19,8 @@ mod files_dock;
 mod files_menu;
 mod files_model;
 mod files_open;
+#[cfg(test)]
+mod hands;
 mod inspector;
 mod instance;
 mod job_view;

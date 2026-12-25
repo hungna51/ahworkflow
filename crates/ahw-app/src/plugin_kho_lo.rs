@@ -127,20 +127,23 @@ fn HoleRows(all: Vec<Hole>, on_go: Callback<Go>) -> Element {
             s
         }
     };
+    // Eleven columns: a long name takes two lines, so that the table fits beside the tree.
+    let head = HEAD.replace("whitespace-nowrap", "align-bottom");
+    let line = format!("{TD} whitespace-nowrap");
     rsx! {
         table { class: "w-full border-collapse", "data-role": "kho-bang",
             thead {
                 tr {
                     for (key, minor) in heads {
-                        th { key: "{key}", class: class(HEAD, minor), scope: "col", {t(key)} }
+                        th { key: "{key}", class: class(&head, minor), scope: "col", {t(key)} }
                     }
-                    th { class: class(HEAD, true), scope: "col", {t("kho.code")} }
+                    th { class: class(&head, true), scope: "col", {t("kho.code")} }
                 }
             }
             for h in all {
                 tbody { key: "{h.ma_id}", "data-k": h.ma_id.clone(),
                     tr {
-                        td { class: format!("{TD} whitespace-nowrap"),
+                        td { class: line.clone(),
                             button { class: "kt-lien", r#type: "button", onclick: {
                                 let to = (Place::new(Sec::Orders, Spot::Main), Some(text(&h.id_don)));
                                 move |_| on_go.call(to.clone())
@@ -150,11 +153,11 @@ fn HoleRows(all: Vec<Hole>, on_go: Callback<Go>) -> Element {
                         td { class: TD, {h.tam.clone()} }
                         td { class: class(TD, true), {h.vat_lieu.clone()} }
                         td { class: class(TD, true), {text(&h.do_day)} }
-                        td { class: class(TD, true), {or_unsure(h.khuon.clone())} }
+                        td { class: class(&line, true), {or_unsure(h.khuon.clone())} }
                         td { class: TD, {or_unsure(text(&h.cach))} }
                         td { class: class(TD, true), {or_unsure(text(&h.l_min))} }
-                        td { class: TD, {t(match h.rach_slit { Some(true) => "kho.yes", Some(false) => "kho.no", None => "kho.unsure" })} }
-                        td { class: class(TD, true), {h.ngay_xong.clone()} }
+                        td { class: line.clone(), {t(match h.rach_slit { Some(true) => "kho.yes", Some(false) => "kho.no", None => "kho.unsure" })} }
+                        td { class: class(&line, true), {h.ngay_xong.clone()} }
                         td { class: class(TD, true), IdButton { ma: h.ma_id.clone(), short: true } }
                     }
                     if h.unsure() && !h.ly_do.is_empty() {

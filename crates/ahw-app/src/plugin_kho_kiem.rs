@@ -90,7 +90,7 @@ impl Check {
     }
 
     fn args(self, action: &str) -> Result<Value, &'static str> {
-        let [khach, vat_lieu, do_day, khuon, cach, don] = self.boxes.map(|b| b.peek().clone());
+        let [khach, vat_lieu, do_day, khuon, cach, don] = self.boxes.map(|b| b.read().clone());
         let plate = Plate {
             khach,
             vat_lieu,
@@ -100,6 +100,18 @@ impl Check {
             don,
         };
         plate.args(action)
+    }
+
+    /// What was sent, while the boxes still say the same.
+    fn stands(self, sent: Signal<Option<Value>>) -> Option<Value> {
+        let sent = sent.read().clone()?;
+        let mut now = self.args(sent["hanh_dong"].as_str()?).ok()?;
+        for (key, s) in [("nhom", self.group), ("noi_dung", self.what)] {
+            if sent.get(key).is_some() {
+                now[key] = s.read().trim().into();
+            }
+        }
+        (now == sent).then_some(sent)
     }
 
     /// The arguments, or the box that is not a number says so.
@@ -187,7 +199,8 @@ pub(crate) fn CheckPanel(
     let mut ran = check.ran;
     let mut drafted = check.drafted;
     // Where to go once it is drawn: a part that is new is not there yet when the button is pressed.
-    let mut aim: Signal<Option<&'static str>> = use_signal(|| None);
+    // First to the first box of the panel itself.
+    let mut aim = use_signal(|| Some("#kho-kiem [data-o]"));
     use_effect(move || {
         if let Some(s) = aim() {
             focus(s);
@@ -197,8 +210,6 @@ pub(crate) fn CheckPanel(
     let run = use_callback(move |()| {
         drafted.set(None);
         let Some(a) = check.read("nhanh") else {
-            // The last verdict is not about what the boxes say now.
-            ran.set(None);
             return;
         };
         // The same plate again: the store may have changed since.
@@ -234,13 +245,9 @@ pub(crate) fn CheckPanel(
         aim.set(Some("#kho-soan-ten"));
     });
     let checked = |a: &Value| answer::<Checked>(&data, &named(a));
-    let result = check.ran.read().as_ref().map(checked);
-    let no_die = (check.ran.read().as_ref()).is_some_and(|a| a.get("khuon").is_none());
-    let question = check
-        .drafted
-        .read()
-        .clone()
-        .map(|a| (named(&a), answer::<Drafted>(&data, &named(&a))));
+    let result = check.stands(check.ran).as_ref().map(checked);
+    let question =
+        (check.stands(check.drafted)).map(|a| (named(&a), answer::<Drafted>(&data, &named(&a))));
     let proposals = answer::<Proposals>(&data, "de-nghi")
         .unwrap_or_default()
         .de_nghi;
@@ -314,7 +321,6 @@ pub(crate) fn CheckPanel(
                         }
                         for b in c.vuong.iter() { {law(b)} }
                         {unchecked(&c.chua_kiem)}
-                        if no_die { p { class: "text-[var(--warn)]", {t("kho.k_no_die")} } }
                         if c.vuong.iter().any(|b| b.cau_hoi.is_some()) {
                             button { class: format!("self-start {SMALL}"), r#type: "button", "data-role": "kho-soan", disabled, onclick: move |_| ask.call(false), {t("kho.k_draft")} }
                         }
@@ -336,7 +342,7 @@ pub(crate) fn CheckPanel(
                 div { class: "flex flex-col gap-2.5 pt-2",
                     Field { id: "kk-nhom", label: t("kho.k_group"), value: check.group, wrong: check.wrong, refused: at("nhom") }
                     Field { id: "kk-noi_dung", label: t("kho.k_what"), value: check.what, wrong: check.wrong, refused: at("noi_dung") }
-                    button { class: format!("self-start {SMALL}"), r#type: "button", disabled, onclick: move |_| ask.call(true), {t("kho.k_draft")} }
+                    button { class: format!("self-start {SMALL}"), r#type: "button", "data-role": "kho-soan-khac", disabled, onclick: move |_| ask.call(true), {t("kho.k_draft")} }
                 }
             }
             if let Some((key, q)) = question {
@@ -520,8 +526,12 @@ fn Offers(
 mod tests {
     use super::*;
     use crate::a11y::assert_controls_named;
+    use crate::hands::Page;
+    use crate::plugin_kho::KhoScreen;
     use crate::plugin_kho_bang::use_kept_talk;
     use crate::plugin_kho_cap::tests::{coded, firms};
+    use crate::plugin_tab::{Run, Target};
+    use std::cell::RefCell;
 
     /// The panel after these checks were sent and these answers came.
     fn drawn(boxes: [&'static str; 6], action: &'static str, answers: Value) -> String {
@@ -576,18 +586,20 @@ mod tests {
     /// KN 18: a plate without a die may be bent all the same, so that part is said to be unchecked.
     #[test]
     fn kn_18_an_empty_die_box_is_not_passed_in_silence() {
-        let ok = || json!({ "nay": { "ket_luan": "Được" } });
-        let words = "Chưa kiểm phần bẻ, vì ô khuôn để trống.";
-        let h = drawn(["Khách A", "SUS304 2B", "2", "", "", ""], "nhanh", ok());
+        let v = json!({ "ket_luan": "Chưa đủ số để kết luận",
+            "chua_kiem": [{ "viec": "bẻ", "vi": "chưa nhập khuôn" }] });
+        let plate = ["Khách A", "SUS304 2B", "2", "", "", ""];
+        let h = drawn(plate, "nhanh", json!({ "nay": v }));
         holds(
             &h,
             &[
-                "Kết luận: Được. Không vướng luật nào ở phần đã kiểm.",
-                words,
+                "Kết luận: Chưa đủ số để kết luận.",
+                "Chưa kiểm được: bẻ, vì chưa nhập khuôn.",
             ],
         );
-        let h = drawn(PLATE, "nhanh", ok());
-        assert!(!h.contains(words), "{h}");
+        // The reason is the store's, and it is said once.
+        assert_eq!(h.matches("Chưa kiểm").count(), 1, "{h}");
+        assert!(!h.contains("Kết luận: Được"), "{h}");
     }
 
     /// KN 18: the verdict, each law with how strict it is and a way to it, and what was not checked.
@@ -669,6 +681,181 @@ mod tests {
         assert!(!h.contains("kho-chep") && !h.contains("kho-tra-loi"), "{h}");
     }
 
+    thread_local! {
+        /// What the screen sent, in order.
+        static SENT: RefCell<Vec<Value>> = const { RefCell::new(vec![]) };
+    }
+
+    /// The change that was sent last.
+    fn change() -> Option<Value> {
+        SENT.with_borrow(|all| {
+            all.iter()
+                .rev()
+                .map(|v| v["lenh"].clone())
+                .find(|v| !v.is_null())
+        })
+    }
+
+    fn proposal() -> Value {
+        json!({ "cong_ty": "Khách A", "nhom": "Lỗ", "noi_dung": "Khoan mồi", "cach_lam": "Không khoan",
+            "don": [{ "don": "900112" }, { "don": "900113" }, { "don": "900114" }],
+            "yeu_cau": { "hanh_dong": "them-quy-chuan", "cong_ty": { "ten": "Khách A" }, "nhom": "khac",
+                "noi_dung": "Khoan mồi: Không khoan", "can_cu": "Trả lời giống nhau 3 lần" } })
+    }
+
+    /// The whole screen in front of a store that answers at once.
+    fn closed() -> Page {
+        fn app() -> Element {
+            let mut kho = use_signal(firms);
+            let mut rev = use_signal(|| 0u32);
+            let run = move |r: Run| {
+                let Target::Query(stdin) = r.target else {
+                    return;
+                };
+                let mut next = firms();
+                if stdin["lenh"].is_null() {
+                    let known = coded();
+                    let said = (stdin["hoi"].as_array().unwrap().iter()).filter_map(|q| {
+                        let key = q["khoa"].as_str().unwrap();
+                        let v = match q["args"]["hanh_dong"].as_str() {
+                            Some("nhanh") => json!({ "ket_luan": "Hỏi",
+                                "vuong": [{ "ma": "GC-07", "ma_id": "L-GC-07", "muc": "Hỏi", "vi": "Lỗ sát mép.", "cau_hoi": "Rạch không?" }] }),
+                            Some("soan-hoi") => json!({ "cau_hoi": "Có rạch slit không?" }),
+                            Some("de-nghi") => json!({ "de_nghi": [proposal()] }),
+                            _ => known.get(key)?.clone(),
+                        };
+                        Some((key.to_owned(), v))
+                    });
+                    next.hoi = Some(said.collect());
+                } else {
+                    next.xong = Some(
+                        serde_json::from_value(json!({ "ban": 13, "viec": "thêm quy chuẩn" }))
+                            .unwrap(),
+                    );
+                }
+                SENT.with_borrow_mut(|all| all.push(stdin));
+                kho.set(next);
+                rev += 1;
+            };
+            rsx! { KhoScreen { title: "Kho", kho: kho(), lost: None, run, on_retry: |()| {}, disabled: false, rev: rev() } }
+        }
+        Page::new(app)
+    }
+
+    /// The same with the quick check open.
+    fn screen() -> Page {
+        let mut page = closed();
+        page.press("kho-kiem-nut");
+        page
+    }
+
+    const VERDICT: &str = "id=\"kho-kiem-kq\"";
+    const QUESTION: &str = "id=\"kho-soan-ten\"";
+
+    /// A verdict and a question never stand beside boxes they are not about.
+    #[test]
+    fn a_changed_box_takes_the_verdict_and_the_question_away() {
+        for (key, _) in BOXES {
+            let mut page = screen();
+            for (i, (key, _)) in BOXES.iter().enumerate() {
+                page.write(&format!("kk-{key}"), PLATE[i]);
+            }
+            page.press("kho-kiem-chay");
+            page.press("kho-soan");
+            let h = page.html();
+            holds(
+                &h,
+                &[VERDICT, "Lỗ sát mép.", QUESTION, "Có rạch slit không?"],
+            );
+            page.write(&format!("kk-{key}"), "7");
+            let h = page.html();
+            assert!(!h.contains(VERDICT) && !h.contains(QUESTION), "{key}: {h}");
+            page.press("kho-kiem-chay");
+            let h = page.html();
+            assert!(h.contains(VERDICT) && !h.contains(QUESTION), "{key}: {h}");
+        }
+    }
+
+    #[test]
+    fn a_question_about_something_else_goes_with_its_own_boxes_too() {
+        let mut page = screen();
+        for (key, words) in [("khach", "Khách A"), ("vat_lieu", "SPHC"), ("do_day", "2")] {
+            page.write(&format!("kk-{key}"), words);
+        }
+        page.press("kho-kiem-chay");
+        page.write("kk-nhom", "Lỗ");
+        page.press("kho-soan-khac");
+        // What is asked is still missing.
+        assert!(!page.html().contains(QUESTION));
+        page.write("kk-noi_dung", "Khoan mồi");
+        page.press("kho-soan-khac");
+        assert!(page.html().contains(QUESTION));
+        let asked = SENT.with_borrow(|all| all.last().unwrap()["hoi"][0]["args"].clone());
+        assert_eq!(
+            (&asked["nhom"], &asked["noi_dung"]),
+            (&json!("Lỗ"), &json!("Khoan mồi"))
+        );
+        page.write("kk-noi_dung", "Khoan mồi lỗ ren");
+        let h = page.html();
+        // The verdict is about the plate, and that is the same.
+        assert!(h.contains(VERDICT) && !h.contains(QUESTION), "{h}");
+    }
+
+    /// KN 8: approving sends the store's own change with the evidence and who approved, once; undoing
+    /// it names the version the store gave it.
+    #[test]
+    fn kn_8_an_approved_proposal_is_sent_with_its_evidence_and_can_be_undone() {
+        let mut page = screen();
+        page.press("kho-mo-de-nghi");
+        page.press("kho-ghi-de-nghi");
+        assert_eq!(change(), None, "no evidence, no change");
+        for (key, words) in [
+            ("don", "900112"),
+            ("tin", "41"),
+            ("trich", "không khoan mồi"),
+        ] {
+            page.write(&format!("kd-bc-{key}"), words);
+        }
+        page.press("kho-ghi-de-nghi");
+        assert_eq!(change(), None, "nobody has said who approves");
+        page.write("kho-ten-toi", "An");
+        page.press("kho-ai-ghi");
+        let mut args = proposal()["yeu_cau"].clone();
+        args["bang_chung"] =
+            json!({ "loai": "don", "don": "900112", "tin": "41", "trich": "không khoan mồi" });
+        args["dau_vet"] = json!({ "ai": "nguoi", "thay_mat": "An" });
+        assert_eq!(
+            change(),
+            Some(json!({ "cong_cu": "cong-ty", "args": args }))
+        );
+        page.press("kho-hoan-tac");
+        let undo = change().unwrap();
+        assert_eq!(undo["cong_cu"], "tu-vung");
+        assert_eq!(
+            (&undo["args"]["hanh_dong"], &undo["args"]["ban"]),
+            (&json!("hoan-tac"), &json!(13))
+        );
+    }
+
+    /// Enter in a box checks, Escape in the search empties it: no mouse is needed.
+    #[test]
+    fn the_check_and_the_search_work_from_the_keyboard() {
+        let mut page = screen();
+        page.write("kk-do_day", "2");
+        page.key("kk-do_day", Key::Enter);
+        assert!(page.html().contains(VERDICT));
+        page.write("kho-tim-het", "sus");
+        assert!(page.html().contains("data-role=\"kho-kq\""));
+        page.key("kho-tim-het", Key::Escape);
+        let h = page.html();
+        assert!(
+            !h.contains("data-role=\"kho-kq\"") && h.contains(VERDICT),
+            "{h}"
+        );
+        page.key("kho-kiem", Key::Escape);
+        assert!(!page.html().contains("id=\"kk-do_day\""));
+    }
+
     #[test]
     fn three_equal_answers_are_offered_as_a_standard_and_nothing_is_written_yet() {
         let one = json!({ "cong_ty": "Khách A", "nhom": "Lỗ", "noi_dung": "Khoan mồi", "cach_lam": "Không khoan",
@@ -690,29 +877,28 @@ mod tests {
         assert!(!drawn(PLATE, "nhanh", json!({})).contains("kho-de-nghi"));
     }
 
+    /// A failed check inside a component is caught by the screen: what was sent is read outside it.
     #[test]
     fn the_panel_asks_only_when_open_and_each_plate_by_itself() {
-        fn app() -> Element {
-            let mut check = use_check();
-            let facts = Facts::read(&coded());
-            let keys = |c: Check| {
-                (c.queries(&facts).iter())
+        let asked = || {
+            SENT.with_borrow(|all| {
+                (all.iter())
+                    .flat_map(|v| v["hoi"].as_array().cloned().unwrap_or_default())
                     .map(|q| q["khoa"].as_str().unwrap().to_owned())
+                    .filter(|k| k == "de-nghi" || k == "rows:khuon:0" || k.starts_with("kiem:"))
                     .collect::<Vec<_>>()
-            };
-            assert!(keys(check).is_empty());
-            check.open.set(true);
-            assert_eq!(keys(check), ["rows:khuon:0", "de-nghi"]);
-            check.boxes[2].set("1,2".into());
-            check.ran.set(check.args("nhanh").ok());
-            let first = keys(check);
-            check.boxes[2].set("1,6".into());
-            check.ran.set(check.args("nhanh").ok());
-            let next = keys(check);
-            assert_eq!((first.len(), next.len()), (3, 3));
-            assert_ne!(first[2], next[2]);
-            rsx! {}
+            })
+        };
+        let mut page = closed();
+        assert_eq!(asked(), [""; 0]);
+        page.press("kho-kiem-nut");
+        assert_eq!(asked(), ["rows:khuon:0", "de-nghi"]);
+        for thick in ["1,2", "1,6"] {
+            page.write("kk-do_day", thick);
+            page.press("kho-kiem-chay");
         }
-        VirtualDom::new(app).rebuild_in_place();
+        let all = asked();
+        assert_eq!(all.len(), 4, "{all:?}");
+        assert!(all[2].contains("1.2") && all[3].contains("1.6"), "{all:?}");
     }
 }

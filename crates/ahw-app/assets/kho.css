@@ -18,8 +18,10 @@
 .kt-ra { display: block; width: 100%; padding: 6px 8px; border-radius: 6px; text-align: left; overflow-wrap: anywhere; }
 .kt-ra b { font-weight: 600; }
 /* What was asked for comes into view with room for its answer. */
+/* The code moves the focus here so that it is read out. Nothing here can be pressed: no ring. */
+.kt :is(h2, h3, section, div, li)[tabindex="-1"]:focus-visible { outline: none; }
 #kho-kiem-kq, #kho-soan-ten { scroll-margin-bottom: 45vh; }
-[data-role="kho-soan-kq"] { min-height: 45vh; }
+[data-role="kho-soan-kq"] { flex: none; min-height: 45vh; }
 .kt-o2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: end; gap: 14px; }
 button.kt-ra:hover { background: var(--hover-bg); }
 .kt-vuong { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--border-c); border-radius: 8px; background: var(--bg); }

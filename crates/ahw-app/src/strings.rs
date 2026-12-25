@@ -939,7 +939,6 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("kho.k_unknown", "kho chưa có"),
     ("kho.k_unchecked", "Chưa kiểm được"),
     ("kho.k_because", "vì"),
-    ("kho.k_no_die", "Chưa kiểm phần bẻ, vì ô khuôn để trống."),
     ("kho.k_elsewhere", "Chưa kiểm ở đây: {n} luật"),
     ("kho.k_see_law", "Xem luật"),
     ("kho.k_draft", "Soạn câu hỏi"),

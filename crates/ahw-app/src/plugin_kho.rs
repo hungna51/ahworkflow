@@ -1258,9 +1258,6 @@ pub fn KhoScreen(
                         onclick: move |_| {
                             let mut open = check.open;
                             open.toggle();
-                            if open() {
-                                focus("#kho-kiem [data-o]");
-                            }
                         },
                         {t("kho.k_title")}
                     }
