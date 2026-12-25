@@ -175,7 +175,9 @@ pub const WORK: &[(&str, &str, By)] = &[
     (
         "Kho dữ liệu",
         "xem bảng DuckDB, sơ đồ điểm, đường đi của vector",
-        User("hình để người xem; trợ lý đọc cùng dữ liệu bằng công cụ của plugin kho"),
+        User(
+            "hình để người xem; trợ lý đọc đơn, tấm, tin và dữ liệu tri thức bằng công cụ của plugin kho",
+        ),
     ),
 ];
 

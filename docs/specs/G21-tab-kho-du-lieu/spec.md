@@ -37,7 +37,7 @@ Tab này không có đường riêng cho trợ lý. Trợ lý dùng các công c
 | Chốt, mở chốt, đánh dấu tấm đã xem | `sua_kho_don` (AHW hỏi trước) |
 | Tìm đơn giống bằng mã, tệp hoặc mô tả | `tim_tuong_tu` |
 | Xem dữ liệu tri thức (vật liệu, khuôn, công đoạn, quy chuẩn) | `xem_du_lieu` |
-| Xem bảng DuckDB, sơ đồ điểm, đường đi | Chỉ người dùng: đây là hình để người xem. Trợ lý đọc cùng dữ liệu bằng ba công cụ trên |
+| Xem bảng DuckDB, sơ đồ điểm, đường đi | Chỉ người dùng: đây là hình để người xem. Trợ lý đọc đơn, tấm, tin và dữ liệu tri thức bằng các công cụ trên |
 
 Việc chỉ người dùng làm đã ghi vào `crates/ahw-core/src/assistant/app/viec.rs` (G22 điều 38). Công cụ của plugin không ghi ở đó, vì bảng ấy chỉ giữ công cụ của app.
 
