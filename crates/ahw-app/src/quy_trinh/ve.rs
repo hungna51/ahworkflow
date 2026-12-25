@@ -21,11 +21,67 @@ pub struct Lit {
 }
 
 const PAINTS: [Paint; 3] = [Paint::Knowledge, Paint::Data, Paint::Flow];
+const LEVELS: [Paint; 4] = [
+    Paint::Level(1),
+    Paint::Level(2),
+    Paint::Level(3),
+    Paint::Level(4),
+];
 
-fn defs() -> Element {
+/// The words of a [`Joint`]; its middle is at `x`, `y`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Tag {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub words: String,
+    /// A smaller line under the words.
+    pub more: String,
+    /// It stands in a frame of its own, not on a wire.
+    pub framed: bool,
+    pub aria: String,
+}
+
+impl Tag {
+    pub fn tall(&self) -> f64 {
+        if self.more.is_empty() { 25.0 } else { 38.0 }
+    }
+}
+
+/// What can be chosen beside the cards: a wire, or the words on it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Joint {
+    pub key: String,
+    /// The line to press; empty for words alone.
+    pub d: String,
+    /// Without words it is for the mouse only: the page gives the keyboard another way.
+    pub tag: Option<Tag>,
+}
+
+fn joint(j: &Joint) -> Element {
+    rsx! {
+        if !j.d.is_empty() {
+            path { class: "bam", d: "{j.d}" }
+        }
+        if let Some(g) = &j.tag {
+            {
+                let h = g.tall();
+                rsx! {
+                    rect { class: if g.framed { "vk khung" } else { "vk" }, x: "{g.x - g.w / 2.0}", y: "{g.y - h / 2.0}", width: "{g.w}", height: "{h}", rx: "6" }
+                    text { class: "nh", x: "{g.x}", y: if g.more.is_empty() { "{g.y + 4.5}" } else { "{g.y - 3.0}" }, text_anchor: "middle", "{g.words}" }
+                    if !g.more.is_empty() {
+                        text { class: "nh phu", x: "{g.x}", y: "{g.y + 13.0}", text_anchor: "middle", "{g.more}" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn defs(levels: bool) -> Element {
     rsx! {
         defs {
-            for p in PAINTS {
+            for p in PAINTS.into_iter().chain(LEVELS.into_iter().filter(|_| levels)) {
                 marker {
                     id: "qt-m-{p.id()}",
                     view_box: "0 0 10 10",
@@ -168,13 +224,24 @@ pub fn Drawing(
     on_pick: EventHandler<Option<String>>,
     /// A card was moved by that much; with it the cards can be moved.
     on_move: Option<EventHandler<(String, f64, f64)>>,
+    #[props(default)] joints: Vec<Joint>,
+    /// The cards, wires and joints that stay bright; without it, what touches the chosen card.
+    #[props(default)]
+    glow: Option<BTreeSet<String>>,
+    /// Drawn at this many screen pixels for a unit, in a frame that scrolls.
+    #[props(default)]
+    zoom: Option<f64>,
 ) -> Element {
     let mut drag = use_signal(|| None::<Drag>);
     // Picture units for a screen pixel.
     let mut scale = use_signal(|| 1.0f64);
     let mut frame = use_signal(|| None::<std::rc::Rc<MountedData>>);
     let mut moved = use_signal(|| false);
-    let near = |key: &str| picture.near(chosen.as_deref(), key);
+    let near = |key: &str| match &glow {
+        Some(all) => all.contains(key),
+        None => picture.near(chosen.as_deref(), key),
+    };
+    let levels = (picture.cards.iter()).any(|c| matches!(c.paint, Paint::Level(_)));
     let pick = {
         let chosen = chosen.clone();
         move |key: &str| {
@@ -188,7 +255,10 @@ pub fn Drawing(
         svg {
             class: "qt-sd",
             view_box: "0 0 {picture.w} {picture.h}",
-            style: "min-width:{least}px;max-width:{picture.w * 1.15}px",
+            style: match zoom {
+                Some(z) => format!("width:{}px;max-width:none", picture.w * z),
+                None => format!("min-width:{least}px;max-width:{}px", picture.w * 1.15),
+            },
             role: "group",
             "aria-label": "{label}",
             onmounted: move |e| frame.set(Some(e.data())),
@@ -211,7 +281,7 @@ pub fn Drawing(
                 drag.set(None);
                 moved.set(false);
             },
-            {defs()}
+            {defs(levels)}
             for b in picture.bands.iter() {
                 rect {
                     x: "{b.x}",
@@ -227,8 +297,37 @@ pub fn Drawing(
             }
             for w in picture.wires.iter() {
                 {
-                    let on = chosen.as_deref().is_some_and(|c| w.touches(c));
+                    let on = match &glow {
+                        Some(all) => all.contains(&w.id),
+                        None => chosen.as_deref().is_some_and(|c| w.touches(c)),
+                    };
                     wire(w, chosen.is_some() && !on, on)
+                }
+            }
+            for j in joints.iter() {
+                g {
+                    key: "{j.key}",
+                    class: "mu",
+                    "data-k": "{j.key}",
+                    role: j.tag.as_ref().map(|_| "button"),
+                    tabindex: j.tag.as_ref().map(|_| "0"),
+                    "aria-label": j.tag.as_ref().map(|g| g.aria.clone()),
+                    "aria-pressed": j.tag.as_ref().map(|_| (chosen.as_deref() == Some(j.key.as_str())).to_string()),
+                    opacity: if near(&j.key) { "1" } else { ".3" },
+                    onclick: {
+                        let (key, pick) = (j.key.clone(), pick.clone());
+                        move |_| pick(&key)
+                    },
+                    onkeydown: {
+                        let (key, pick) = (j.key.clone(), pick.clone());
+                        move |e: KeyboardEvent| {
+                            if e.key() == Key::Enter || e.key() == Key::Character(" ".into()) {
+                                e.prevent_default();
+                                pick(&key);
+                            }
+                        }
+                    },
+                    {joint(j)}
                 }
             }
             for c in picture.cards.iter() {

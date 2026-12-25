@@ -43,7 +43,7 @@ use crate::strings::t;
 mod claude;
 mod claude_ui;
 mod composer;
-mod markdown;
+pub(crate) mod markdown;
 mod panel;
 mod picker;
 mod picture;

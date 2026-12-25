@@ -72,9 +72,206 @@ pub struct Table {
     pub so_dong: u64,
     pub so_can_xac_nhan: u64,
     pub cot: Vec<Column>,
+    /// A changed number is sent with the old one (GIA-17); an older store refuses to be told.
+    #[serde(skip)]
+    pub so_cu: bool,
 }
 
+/// The `muc` of what the store reads like a table and nobody changes through it.
+pub const SEEN: &str = "chi_xem";
+/// The kinds of price. A store that has them also reads the views below.
+pub const PRICE_KINDS: &str = "phan_loai_gia";
+/// How each finished plate was priced.
+pub const PLATE_PRICES: &str = "gia_tam";
+/// The numbers a person sets.
+pub const PRICE_NUMBERS: &str = "du_kien_gia";
+
+/// A view: its name, its title, a line about it, its columns (`so` and `co` after a colon).
+type View = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
+/// The views `du-lieu xem` answers and `ds` does not name.
+const VIEWS: [View; 7] = [
+    (
+        PLATE_PRICES,
+        "Giá của tấm",
+        "Mỗi tấm đã làm một dòng, kho tự lấy từ đơn đã chép. Số tiền là số của tệp đơn.",
+        &[
+            ("don", "Đơn"),
+            ("tam", "Tấm"),
+            ("nguon_gia", "Nguồn giá"),
+            ("ai_cap", "Ai cấp vật liệu"),
+            ("khoan_tien", "Khoản tiền"),
+            ("gia_tam:so", "Giá tấm"),
+            ("ly_do", "Vì sao để trống"),
+            ("ghi_chu", "Ghi chú"),
+        ],
+    ),
+    (
+        "tam",
+        "Tấm",
+        "",
+        &[
+            ("don", "Đơn"),
+            ("ten", "Tấm"),
+            ("vat_lieu", "Vật liệu"),
+            ("do_day:so", "Độ dày"),
+            ("x:so", "X"),
+            ("y:so", "Y"),
+            ("so_luong:so", "Số lượng"),
+            ("co_uon:co", "Có uốn"),
+        ],
+    ),
+    (
+        "tam_cong_doan",
+        "Công đoạn của tấm",
+        "",
+        &[
+            ("don", "Đơn"),
+            ("tam", "Tấm"),
+            ("ten", "Công đoạn"),
+            ("so_luong:so", "Số lượng"),
+            ("chieu_dai:so", "Chiều dài"),
+            ("thong_so", "Thông số"),
+            ("nguon", "Lấy từ"),
+        ],
+    ),
+    (
+        "tam_hinh",
+        "Hình của tấm",
+        "",
+        &[
+            ("don", "Đơn"),
+            ("tam", "Tấm"),
+            ("trang_thai_hinh", "Trạng thái hình"),
+            ("tep", "Tệp"),
+            ("ly_do", "Lý do"),
+            ("don_goc", "Đơn gốc"),
+        ],
+    ),
+    (
+        "tep",
+        "Tệp của đơn",
+        "",
+        &[
+            ("don", "Đơn"),
+            ("phan", "Phần"),
+            ("ten", "Tệp"),
+            ("loai", "Loại"),
+            ("dung_luong:so", "Dung lượng"),
+        ],
+    ),
+    (
+        "don_kho",
+        "Thư mục đơn",
+        "",
+        &[
+            ("don", "Đơn"),
+            ("cong_ty", "Công ty"),
+            ("luc", "Nạp lúc"),
+            ("ghi_chu", "Ghi chú"),
+            ("chat_thieu", "Chat thiếu"),
+            ("da_chot:co", "Đã chốt"),
+        ],
+    ),
+    (
+        "quy_chuan",
+        "Quy chuẩn riêng",
+        "",
+        &[
+            ("cong_ty", "Công ty"),
+            ("nhom", "Nhóm"),
+            ("noi_dung", "Nội dung"),
+            ("can_cu", "Căn cứ"),
+            ("ngay", "Ngày"),
+            ("cong_doan", "Công đoạn"),
+        ],
+    ),
+];
+
+fn view(&(ten, nhan, ghi_chu, cot): &View) -> Table {
+    let column = |&(key, nhan): &(&str, &str)| {
+        let (ten, kieu) = key.split_once(':').unwrap_or((key, "chu"));
+        Column {
+            ten: ten.into(),
+            nhan: nhan.into(),
+            kieu: kieu.into(),
+        }
+    };
+    Table {
+        ten: ten.into(),
+        nhan: nhan.into(),
+        muc: SEEN.into(),
+        ghi_chu: ghi_chu.into(),
+        cot: cot.iter().map(column).collect(),
+        ..Table::default()
+    }
+}
+
+/// Columns that stand only in the panel of a row: the wide table keeps those of the spec (G18i 6.3).
+const ASIDE: [(&str, &str); 4] = [
+    (PRICE_KINDS, "dung_gia"),
+    (PRICE_KINDS, "nhan_voi"),
+    (PLATE_PRICES, "ly_do"),
+    (PLATE_PRICES, "ghi_chu"),
+];
+
+/// Columns copied with the prices that no price is made of (G18i 5.3, GIA-10).
+const NOT_COUNTED: [(&str, &str); 7] = [
+    ("gia_vat_lieu", "uu_dai"),
+    ("gia_vat_lieu", "khong_uu_dai_sus"),
+    ("gia_vat_lieu", "khong_uu_dai_ss"),
+    ("gia_vat_lieu", "dat_ngoai_sus"),
+    ("gia_vat_lieu", "dat_ngoai_ss"),
+    ("gia_cong_ty", "he_so_tu_4_5"),
+    ("gia_cong_ty", "he_so_duoi_4_5"),
+];
+
 impl Table {
+    pub fn read_only(&self) -> bool {
+        self.muc == SEEN
+    }
+
+    /// The columns of the wide table.
+    pub fn wide(&self) -> Vec<Column> {
+        let aside = |c: &&Column| !ASIDE.contains(&(&*self.ten, &*c.ten));
+        self.cot.iter().filter(aside).cloned().collect()
+    }
+
+    pub fn is_counted(&self, column: &str) -> bool {
+        !NOT_COUNTED.contains(&(&*self.ten, column))
+    }
+
+    /// What `sua` sends of a row: the changed cells, and the old numbers they replace. A number a person
+    /// sets always goes with its source and its day.
+    pub fn change(&self, id: &Value, old: &Row, mut after: Row) -> Value {
+        let before: Row = (self.cot.iter())
+            .filter(|c| self.so_cu && c.kieu == "so" && after.contains_key(&c.ten))
+            .filter_map(|c| {
+                Some((
+                    c.ten.clone(),
+                    old.get(&c.ten).filter(|v| !v.is_null())?.clone(),
+                ))
+            })
+            .collect();
+        if self.ten == PRICE_NUMBERS && after.contains_key("gia_tri") {
+            for key in ["nguon", "ngay_chot"] {
+                if let Some(v) = old.get(key).filter(|_| !after.contains_key(key)) {
+                    after.insert(key.into(), v.clone());
+                }
+            }
+        }
+        let mut a = json!({ "hanh_dong": "sua", "bang": self.ten, "id": id, "dong": after });
+        if !before.is_empty() {
+            a["so_cu"] = before.into();
+        }
+        a
+    }
+
     /// A price or a bend number is written only after its old and new value were seen.
     pub fn asks_first(&self) -> bool {
         // `be_mat` is the list of surfaces, not a bend table: its `muc` is `vat_lieu`.
@@ -83,9 +280,31 @@ impl Table {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
-#[serde(default)]
+#[serde(from = "Named")]
 pub struct Tables {
     pub bang: Vec<Table>,
+}
+
+/// The tables as `ds` names them.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Named {
+    bang: Vec<Table>,
+}
+
+impl From<Named> for Tables {
+    fn from(Named { mut bang }: Named) -> Tables {
+        if bang.iter().any(|b| b.ten == PRICE_KINDS) {
+            for b in bang.iter_mut().filter(|b| b.muc == "gia") {
+                b.so_cu = true;
+                if let Some(c) = b.cot.first_mut().filter(|_| b.ten == PRICE_KINDS) {
+                    c.nhan = "Tên chuẩn".into();
+                }
+            }
+            bang.extend(VIEWS.iter().map(view));
+        }
+        Tables { bang }
+    }
 }
 
 pub type Row = Map<String, Value>;
@@ -96,6 +315,121 @@ pub struct Rows {
     pub bang: String,
     pub tong: u64,
     pub dong: Vec<Row>,
+    /// Why a table copied from elsewhere is still empty.
+    #[serde(deserialize_with = "or_empty")]
+    pub chua_co: String,
+}
+
+/// The evidence of one entry.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Proof {
+    pub co: bool,
+    /// The source the store itself wrote down.
+    pub tu_dong: Option<String>,
+    pub bang_chung: Vec<ProofLine>,
+    pub khac_nhau: Vec<Clash>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct ProofLine {
+    pub loai: String,
+    pub loai_chu: Option<String>,
+    pub goi: Option<String>,
+    /// `du`: in use.
+    pub trang_thai: String,
+    /// The file or message is no longer what it was.
+    pub doi_nguon: bool,
+    /// Its order is not in the store yet, so nobody could look.
+    pub chua_doi_chieu: bool,
+    pub mo: Option<Source>,
+    /// What was typed for it, box by box.
+    #[serde(flatten)]
+    pub o: Row,
+}
+
+/// What to open to see a piece of evidence: a message or a file of an order.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Source {
+    pub id_don: Value,
+    /// Its place in the chat, from 0.
+    pub tin: Option<i64>,
+    pub ten: Option<String>,
+    pub duong_dan: Option<String>,
+}
+
+/// What pressing a piece of evidence opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opens {
+    /// An order and the place of the message in its chat; without one the message is gone.
+    Message(String, Option<i64>),
+    /// Where the file of an order is; `None`: it is gone.
+    File(Option<String>),
+    Web(String),
+}
+
+impl ProofLine {
+    /// `None`: a name, a company file or a plate is only words.
+    pub fn opens(&self) -> Option<Opens> {
+        if let Some(m) = &self.mo {
+            return Some(match m.ten {
+                Some(_) => Opens::File(m.duong_dan.clone()),
+                None => Opens::Message(m.id_don.to_string(), m.tin),
+            });
+        }
+        let page = self.o.get("dia_chi").and_then(Value::as_str);
+        page.filter(|p| p.starts_with("https://"))
+            .map(|p| Opens::Web(p.to_owned()))
+    }
+}
+
+/// A cell for which a piece of evidence says another value than the row has.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Clash {
+    /// Of the evidence.
+    pub id: i64,
+    pub cot: String,
+    pub dang_dung: Value,
+    pub bang_chung_ghi: Value,
+    pub goi: Option<String>,
+}
+
+/// A row a person has to look at. One row comes once for each reason.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Wait {
+    pub ma: String,
+    pub bang: String,
+    pub nhan: String,
+    pub dong: String,
+    pub vi: String,
+    pub de_nghi: Vec<ProofLine>,
+    pub khac_nhau: Vec<Clash>,
+    /// What the store found for a word: `bang_chung` to confirm, or only the case it is in.
+    pub goi_y: Value,
+    /// What its own column of the source says.
+    pub nguon: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Waits {
+    pub tong: u64,
+    pub dong: Vec<Wait>,
+}
+
+/// Who did a change, for whom, in which run, by which rule and from what (article 3.9).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Trace {
+    pub ai_lam: Option<String>,
+    pub thay_mat: Option<String>,
+    pub luot: Option<String>,
+    pub luat: Option<String>,
+    pub dua_vao: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -114,6 +448,10 @@ pub struct Entry {
     pub sau: Row,
     /// The change can be undone.
     pub hoan_tac: bool,
+    /// An old line found by its name: it may be about another entry with that name.
+    pub theo_ten: bool,
+    #[serde(flatten)]
+    pub vet: Trace,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -203,6 +541,9 @@ pub fn page_words(from: u64, shown: usize, total: u64) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct Price {
+    /// The table.
+    #[serde(deserialize_with = "or_empty")]
+    pub bang: String,
     pub nhan: String,
     pub cot: Vec<Column>,
     /// One row, or a list of them.
@@ -270,6 +611,8 @@ pub struct Related {
 #[serde(default)]
 pub struct Order {
     pub id: Value,
+    /// Its ID in the store, such as `D-DON-0007`.
+    pub ma_id: Option<String>,
     #[serde(deserialize_with = "or_empty")]
     pub ma: String,
     #[serde(deserialize_with = "or_empty")]
@@ -435,6 +778,8 @@ pub fn by_part(files: &[OrderFile]) -> Vec<(String, Vec<&OrderFile>)> {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct Message {
+    /// Its place in the chat, from 0, that evidence names; an older store does not say it.
+    pub stt: Option<i64>,
     #[serde(deserialize_with = "or_empty")]
     pub luc: String,
     #[serde(deserialize_with = "or_empty")]

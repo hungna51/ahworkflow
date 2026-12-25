@@ -13,11 +13,13 @@ use serde_json::{Value, json};
 
 use crate::plugin_kho::{BOX, BTN, CARD, LABEL, MINOR, NOTE, SMALL, focus, focus_row};
 use crate::plugin_kho_bang::{Note, Pager, toast, use_settled_text, use_talk, when};
+use crate::plugin_kho_bc::{Desk, trace};
+use crate::plugin_kho_cap::IdButton;
 use crate::plugin_tab::Run;
 use crate::strings::t;
 
 /// Opens a file of an order with the default program; says why when it does not.
-fn open_file(path: Option<String>, mut said: Signal<Option<String>>) {
+pub(crate) fn open_file(path: Option<String>, mut said: Signal<Option<String>>) {
     let why = match path {
         None => Some(t("kho.file_gone").to_owned()),
         Some(p) if !safe_to_open(&p) => Some(format!("{} {p}", t("kho.file_unsafe"))),
@@ -39,11 +41,18 @@ pub fn KhoOrders(
     disabled: bool,
     display: Display,
     run: EventHandler<Run>,
+    on_made: Option<Callback<()>>,
+    /// What the searches start with: that of the orders, and that of the chats.
+    #[props(default)]
+    start: [String; 2],
+    /// Its heading.
+    children: Element,
 ) -> Element {
-    let mut box_text = use_signal(String::new);
-    let mut find = use_signal(String::new);
-    let mut chat_text = use_signal(String::new);
-    let mut chat = use_signal(String::new);
+    let [first, said] = start;
+    let mut box_text = use_signal(|| first.clone());
+    let mut find = use_signal(|| first);
+    let mut chat_text = use_signal(|| said.clone());
+    let mut chat = use_signal(|| said);
     let mut look = use_signal(|| false);
     let mut from = use_signal(|| 0u64);
     let mut open: Signal<Option<Value>> = use_signal(|| None);
@@ -72,7 +81,11 @@ pub fn KhoOrders(
     if let Some(code) = origin() {
         wanted.push(query("goc", ORDERS, order_args(&code, false, 0)));
     }
-    let made = use_callback(|()| {});
+    let made = use_callback(move |()| {
+        if let Some(f) = on_made {
+            f.call(());
+        }
+    });
     let mut talk = use_talk(wanted, kho.as_ref(), rev, disabled, run, made);
     use_settled_text(
         box_text,
@@ -123,6 +136,7 @@ pub fn KhoOrders(
                     button { class: BTN, r#type: "button", "data-role": "kho-ve", onclick: move |_| back.call(()), {t("kho.order_back")} }
                 }
             } else {
+                {children}
                 p { class: NOTE, {t("kho.orders_about")} }
                 div { class: "flex flex-wrap items-center gap-2",
                     input {
@@ -212,8 +226,8 @@ pub fn KhoOrders(
 
 /// The store's sentence for a sheet nobody gave a size yet: not a warning.
 const NO_SIZE: &str = "Chưa có số khổ";
-const HEAD: &str = "sticky top-0 whitespace-nowrap bg-[var(--surface)] px-3 py-2 text-left text-xs font-semibold text-[var(--text-muted)] shadow-[inset_0_-1px_0_var(--border-c)]";
-const TD: &str = "border-t border-[var(--border-c)] px-3 py-1.5 align-top";
+pub(crate) const HEAD: &str = "sticky top-0 whitespace-nowrap bg-[var(--surface)] px-3 py-2 text-left text-xs font-semibold text-[var(--text-muted)] shadow-[inset_0_-1px_0_var(--border-c)]";
+pub(crate) const TD: &str = "border-t border-[var(--border-c)] px-3 py-1.5 align-top";
 const WARN_TAG: &str = "inline-block whitespace-nowrap rounded-md border border-[var(--warn)] px-2 text-xs text-[var(--warn)]";
 const OK_TAG: &str = "inline-block whitespace-nowrap rounded-md border border-[var(--ok)] px-2 text-xs text-[var(--ok)]";
 
@@ -301,17 +315,27 @@ fn ChatHits(hits: Hits, display: Display, on_open: Callback<Value>) -> Element {
 }
 
 #[component]
-fn OrderView(
+pub(crate) fn OrderView(
     detail: Detail,
     disabled: bool,
     display: Display,
     act: Callback<(&'static str, Value)>,
     on_origin: Callback<String>,
     said: Signal<Option<String>>,
+    /// The focus stays in the list while a person goes through it.
+    #[props(default)]
+    quiet: bool,
 ) -> Element {
     let don = detail.don.clone();
     let locked = don.da_chot;
     let id = don.id.clone();
+    // A link to a message of this order leads there; the next order opens at its top.
+    let desk = try_use_context::<Desk>();
+    let order = text(&id);
+    let marked = use_hook(|| {
+        let mut message = desk?.message;
+        message.take().filter(|m| m.0 == order).map(|m| m.1)
+    });
     let size = |x: &Value, y: &Value| {
         let (x, y) = (text(x), text(y));
         if x.is_empty() || y.is_empty() {
@@ -325,7 +349,7 @@ fn OrderView(
             div { class: format!("flex flex-wrap items-center gap-2 {CARD}"),
                 div { class: "min-w-0 flex-[1_1_220px]",
                     // The order arrives after the click: focus moves when it is on the page.
-                    h3 { class: "break-words text-sm font-semibold", tabindex: "-1", onmounted: move |e| async move { let _ = e.set_focus(true).await; }, {don.ma.clone()} " " {don.khach.clone()} }
+                    h3 { id: quiet.then_some("kho-ho-so-ten"), class: "break-words text-sm font-semibold", tabindex: "-1", onmounted: move |e| async move { if !quiet { let _ = e.set_focus(true).await; } }, {don.ma.clone()} " " {don.khach.clone()} }
                     p { class: NOTE, {t("kho.c_done")} " {don.ngay_hoan_thanh} · {don.so_tam} " {t("kho.plate_count")} " · {don.so_can_xem} " {t("kho.look_count")} }
                     if !don.ghi_chu.is_empty() {
                         p { class: "whitespace-pre-wrap break-words", "data-role": "kho-ghi-chu", {don.ghi_chu.clone()} }
@@ -334,6 +358,7 @@ fn OrderView(
                         p { class: "break-words text-xs text-[var(--warn)]", {t("kho.chat_lost")} " {don.chat_thieu.join(\", \")}" }
                     }
                 }
+                IdButton { ma: don.ma_id.clone().unwrap_or_default() }
                 if locked {
                     span { class: OK_TAG, {t("kho.locked")} }
                 }
@@ -382,6 +407,9 @@ fn OrderView(
                                             span { class: "font-semibold", {p.ten.clone()} }
                                             if !text(&p.so_luong).is_empty() {
                                                 span { class: NOTE, " × {text(&p.so_luong)}" }
+                                            }
+                                            if detail.don.ma_id.is_some() {
+                                                div { class: "mt-1", IdButton { ma: format!("D-TAM-{}-{}", text(&detail.don.id), p.ten), short: true } }
                                             }
                                         }
                                         td { class: TD,
@@ -504,9 +532,19 @@ fn OrderView(
                     p { class: NOTE, {t("kho.order_chat_none")} }
                 }
                 ul {
-                    for (i, m) in detail.chat.iter().enumerate() {
-                        li { key: "{i}", class: "border-t border-[var(--border-c)] py-1.5 first:border-t-0",
-                            p { class: NOTE, "{when(&m.luc, &display)} · {m.nguoi}" }
+                    for (i, m) in detail.chat.iter().enumerate().map(|(i, m)| (m.stt.unwrap_or(i as i64), m)) {
+                        li {
+                            key: "{i}",
+                            id: "kho-tin-{i}",
+                            class: if marked == Some(i) { "rounded-md border border-[var(--accent-c)] bg-[var(--hover-bg)] px-2 py-1.5" } else { "border-t border-[var(--border-c)] py-1.5 first:border-t-0" },
+                            tabindex: (marked == Some(i)).then_some("-1"),
+                            onmounted: move |e| async move {
+                                if marked == Some(i) {
+                                    let _ = e.set_focus(true).await;
+                                }
+                            },
+                            // Evidence names a message by this number.
+                            p { class: NOTE, {t("kho.message_no")} " {i} · {when(&m.luc, &display)} · {m.nguoi}" }
                             p { class: "whitespace-pre-wrap break-words", {m.chu.clone()} }
                             if !summary(&m.tep).is_empty() {
                                 p { class: NOTE, {summary(&m.tep)} }
@@ -521,7 +559,10 @@ fn OrderView(
                     summary { class: format!("cursor-pointer {LABEL}"), {t("kho.order_history")} " ({detail.lich_su.len()})" }
                     ul { class: "pt-1",
                         for (i, e) in detail.lich_su.iter().enumerate() {
-                            li { key: "{i}", class: NOTE, "{when(&e.luc, &display)} · {e.may} · {e.viec}" }
+                            li { key: "{i}", class: format!("flex flex-col gap-1 border-t border-[var(--border-c)] py-1.5 first:border-t-0 {NOTE}"),
+                                "{when(&e.luc, &display)} · {e.may} · {e.viec}"
+                                {trace(&e.vet)}
+                            }
                         }
                     }
                 }
@@ -582,6 +623,27 @@ mod tests {
         let h = dioxus_ssr::render(&dom);
         assert_eq!(h.matches("kho-tung-loi").count(), 1, "{h}");
         assert_controls_named(&h);
+    }
+
+    /// Evidence names a message by its number in the store, not by its place among those shown.
+    #[test]
+    fn a_message_has_the_number_the_store_gives_it() {
+        fn app() -> Element {
+            let act = use_callback(|_: (&'static str, Value)| {});
+            let on_origin = use_callback(|_: String| {});
+            let said = use_signal(|| None);
+            let mut d = detail();
+            let mut later = d.chat[0].clone();
+            later.stt = Some(41);
+            d.chat.push(later);
+            rsx! { OrderView { detail: d, disabled: false, display: UTC, act, on_origin, said } }
+        }
+        let mut dom = VirtualDom::new(app);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        for words in ["id=\"kho-tin-0\"", "id=\"kho-tin-41\"", "Tin 41 · "] {
+            assert!(h.contains(words), "{words}: {h}");
+        }
     }
 
     #[test]

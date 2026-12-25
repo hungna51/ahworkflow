@@ -29,6 +29,8 @@ pub struct Hint {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct Material {
+    /// Its ID in the store with four levels, such as `T-VL-0001`.
+    pub ma_id: Option<String>,
     pub ten: String,
     pub mac: Option<String>,
     pub loai: Option<String>,
@@ -79,12 +81,17 @@ pub struct Rule {
     pub can_cu: String,
     pub ngay: String,
     pub may: String,
+    /// The step it is about, by name.
+    pub cong_doan: Option<String>,
 }
 
 /// A customer; level 2 when `cap_1` names the one it is under.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct Company {
+    /// Its ID in the store, such as `T-KH-0001`, and those of every row it stands for.
+    pub ma_id: Option<String>,
+    pub cac_ma: Vec<String>,
     /// The name the orders and the plugin's commands use.
     pub ten: String,
     pub cap_1: Option<String>,
@@ -108,6 +115,8 @@ pub struct Company {
 #[serde(default)]
 pub struct Group {
     pub id: i64,
+    /// Its ID in the store, such as `T-NCT-0001`.
+    pub ma_id: Option<String>,
     pub ten: String,
     pub am: Option<String>,
     /// What every branch name starts with.
@@ -266,6 +275,8 @@ pub struct Change {
     pub luc: String,
     pub may: String,
     pub viec: String,
+    #[serde(flatten)]
+    pub vet: crate::plugin_kho_du::Trace,
 }
 
 impl Change {
@@ -326,6 +337,8 @@ pub struct Kho {
     pub cat_bot: Option<bool>,
     /// Why the store refused the change that was sent; the data is as it was.
     pub loi: Option<String>,
+    /// The boxes that refusal is about; those of the evidence as `bang_chung.ngay`.
+    pub loi_o: Vec<String>,
     pub xong: Option<Done>,
     /// The sheet was copied once: the daily update is off and its materials are edited here (G18h).
     pub bang_tat: bool,
@@ -335,6 +348,11 @@ pub struct Kho {
 }
 
 impl Kho {
+    /// The store gives companies an ID; from then on it keeps the history by ID and finds blank cells.
+    pub fn by_id(&self) -> bool {
+        self.cong_ty.iter().any(|c| c.ma_id.is_some())
+    }
+
     /// A light answer over the screen before it: the lists stay, the answers are the new ones.
     pub fn over(self, old: Kho) -> Kho {
         if self.hoi.is_none() {
@@ -343,6 +361,7 @@ impl Kho {
         Kho {
             hoi: self.hoi,
             loi: self.loi,
+            loi_o: self.loi_o,
             xong: self.xong,
             ..old
         }
@@ -407,6 +426,21 @@ pub fn fold(s: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
+}
+
+/// The same without marks on Latin letters, spaces and hyphens: how the search across the store reads.
+pub fn loose(s: &str) -> String {
+    icu_normalizer::DecomposingNormalizerBorrowed::new_nfd()
+        .normalize(&fold(s))
+        .chars()
+        // A dakuten stays: it makes another letter.
+        .filter(|c| {
+            !(('\u{300}'..='\u{36f}').contains(c)
+                || c.is_whitespace()
+                || matches!(c, '-' | '−' | '‐' | '‑' | '–' | '—' | '―'))
+        })
+        .map(|c| if c == 'đ' { 'd' } else { c })
+        .collect()
 }
 
 /// A company name without its legal form, polite words, spaces and marks: the rule of the CSV tab of

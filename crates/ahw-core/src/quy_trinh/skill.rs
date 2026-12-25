@@ -11,7 +11,7 @@ use crate::store::write_atomic;
 pub const SKILL_FILE: &str = "SKILL.md";
 const OLD_DIR: &str = "ban-cu";
 /// An installed copy says where its original is: "OHTA_TOOL trên máy này: `<folder>`".
-const ORIGIN: &str = "OHTA_TOOL trên máy này: `";
+pub(crate) const ORIGIN: &str = "OHTA_TOOL trên máy này: `";
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum SkillError {
@@ -263,11 +263,11 @@ impl Skill {
 }
 
 /// The text after the front matter.
-fn body(text: &str) -> &str {
+pub fn body(text: &str) -> &str {
     text.strip_prefix(front(text)).unwrap_or(text).trim()
 }
 
-fn front(text: &str) -> &str {
+pub fn front(text: &str) -> &str {
     let Some(rest) = text.strip_prefix("---") else {
         return "";
     };

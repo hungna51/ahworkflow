@@ -196,6 +196,9 @@ pub struct Settings {
     pub file_open_rules: Vec<FileOpenRule>,
     /// Level 1 companies of the knowledge store whose level 2 companies are shown (G18e).
     pub open_companies: Vec<String>,
+    /// Name of the person at this machine, as they gave it: the knowledge store writes it down with
+    /// each change (G18j). Empty until it was asked.
+    pub person: String,
 }
 
 pub const DEFAULT_ACCENT: &str = "blue";
@@ -220,6 +223,7 @@ impl Default for Settings {
             keepwarm_max: 5,
             file_open_rules: Vec::new(),
             open_companies: Vec::new(),
+            person: String::new(),
         }
     }
 }

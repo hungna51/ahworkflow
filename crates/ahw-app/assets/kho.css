@@ -1,0 +1,165 @@
+/* The knowledge store tab (G18i): tree, list and record. Its look follows the approved draft g18-spec/mau-kho-moi.html. */
+.kt { --kt-c1: #257de0; --kt-c2: #c2410c; --kt-c3: #0a9478; --kt-c4: #7a2fb8; }
+.theme-dark .kt { --kt-c1: #338ced; --kt-c2: #e76624; --kt-c3: #00a888; --kt-c4: #a02f8f; }
+.kt-c1 { --c: var(--kt-c1); }
+.kt-c2 { --c: var(--kt-c2); }
+.kt-c3 { --c: var(--kt-c3); }
+.kt-c4 { --c: var(--kt-c4); }
+.kt-o { display: inline-block; flex: none; width: 8px; height: 8px; margin: 0 9px 0 4px; border-radius: 50%; vertical-align: 1px; background: var(--c); box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--c) 22%, transparent), 0 0 8px 3px color-mix(in srgb, var(--c) 42%, transparent); }
+[aria-current="true"] > span > .kt-o { box-shadow: 0 0 0 2px #fff, 0 0 8px 4px rgb(255 255 255 / .45); }
+.kt-dau { display: flex; flex: none; align-items: center; gap: 12px; }
+.kt-tim { position: relative; flex: 1; max-width: 520px; margin: 0 auto; }
+/* Over whatever stands below it, and gone when the focus leaves. */
+.kt-kq { display: none; position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0; max-height: min(60vh, 520px); overflow: auto; padding: 10px 12px; border: 1px solid var(--border-c); border-radius: 8px; background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / .28); }
+.kt-tim:focus-within .kt-kq { display: block; }
+.kt-kq section { margin-top: 10px; }
+.kt-kq h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.kt-kq h2 button { margin-left: auto; }
+.kt-ra { display: block; width: 100%; padding: 6px 8px; border-radius: 6px; text-align: left; overflow-wrap: anywhere; }
+.kt-ra b { font-weight: 600; }
+/* What was asked for comes into view with room for its answer. */
+/* The code moves the focus here so that it is read out. Nothing here can be pressed: no ring. */
+.kt :is(h2, h3, section, div, li)[tabindex="-1"]:focus-visible { outline: none; }
+#kho-kiem-kq, #kho-soan-ten { scroll-margin-bottom: 45vh; }
+[data-role="kho-soan-kq"] { flex: none; min-height: 45vh; }
+.kt-o2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: end; gap: 14px; }
+button.kt-ra:hover { background: var(--hover-bg); }
+.kt-vuong { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--border-c); border-radius: 8px; background: var(--bg); }
+.kt-b3 { flex: 1; min-height: 0; display: flex; gap: 12px; }
+/* The quick check takes the place of the record or the panel; what is typed there is kept. */
+.kt-b3:has(> #kho-kiem) > :is(.kt-hs, #kho-ben) { display: none; }
+.kt-nav { flex: none; width: 226px; overflow: auto; display: flex; flex-direction: column; gap: 1px; }
+.kt-dong { width: 100%; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 6px; text-align: left; }
+.kt-dong > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.kt-dong:hover, .kt-mocon { background: var(--hover-bg); }
+.kt-dong[aria-current="true"] { background: var(--accent-c); color: var(--accent-fg); }
+.kt-dong:focus-visible { outline-offset: -2px; }
+.kt-thut { padding-left: 26px; }
+.kt-so { flex: none; max-width: 50%; font-size: 12px; font-weight: 400; color: var(--text-muted); overflow-wrap: anywhere; }
+[aria-current="true"] > .kt-so { color: inherit; }
+.kt-viec { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 6px; background: var(--warn); color: var(--surface); font-size: 11.5px; font-weight: 600; text-align: center; }
+.kt-nav .kt-dong { font-weight: 600; }
+.kt-nav .kt-con { font-weight: 400; padding-left: 6px; }
+.kt-nav .kt-con > span:first-child:has(.kt-o) { padding-left: 21px; text-indent: -21px; }
+.kt-cay { margin-left: 14px; display: flex; flex-direction: column; }
+.kt-nhanh { position: relative; padding-left: 15px; }
+.kt-nhanh::before { content: ""; position: absolute; left: 0; top: 0; width: 12px; height: 16px; border: solid var(--text-muted); border-width: 0 0 1.4px 1.4px; border-bottom-left-radius: 6px; opacity: .7; }
+.kt-nhanh:not(:last-child)::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; border-left: 1.4px solid var(--text-muted); opacity: .7; }
+.kt-nhanh > .kt-cay { margin-left: 9px; }
+.kt-ds { flex: none; width: 250px; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 0 12px; border: solid var(--border-c); border-width: 0 1px; }
+.kt-b3 > .kt-ds ~ :is(#kho-ben, #kho-kiem) { flex: 1; width: auto; max-width: 640px; }
+.kt-hs { flex: 1; min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 20px; padding: 0 4px 20px; background: var(--bg); }
+.kt-hs > header { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 2px 0 8px; background: var(--bg); }
+.kt-hs > header h2 { flex: 1 1 180px; font-size: 18px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.kt-hs > section { display: flex; flex-direction: column; gap: 8px; }
+.kt-hs > section > h3 { font-weight: 600; }
+:is(.kt-hs > section, .kt-bon > section, .kt-md, .kt-sk) table { width: 100%; border-collapse: collapse; }
+:is(.kt-hs > section, .kt-bon > section, .kt-md, .kt-sk) th { padding: 6px 14px 6px 0; font-size: 12px; font-weight: 600; color: var(--text-muted); text-align: left; white-space: nowrap; }
+:is(.kt-hs > section, .kt-bon > section, .kt-md, .kt-sk) td { padding: 6px 14px 6px 0; border-top: 1px solid var(--border-c); font-variant-numeric: tabular-nums; }
+.kt-phai :is(th, td):not(:first-child) { text-align: right; }
+.kt-ma { display: inline-flex; align-items: center; height: 28px; padding: 0 8px; border: 1px solid var(--border-c); border-radius: 8px; background: var(--surface); font-size: 12px; color: var(--accent-c); white-space: nowrap; }
+button.kt-ma:hover { background: var(--hover-bg); }
+/* The page of the four levels. */
+.kt-bon { flex: 1; min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 2px 4px 16px; }
+.kt-cap { border: 1px solid var(--border-c); border-radius: 8px; background: var(--surface); }
+.kt-bac { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 8px 24px; padding: 14px 16px; }
+.kt-bac + .kt-bac { border-top: 1px solid var(--border-c); }
+.kt-bac h3 { font-size: 15px; font-weight: 600; }
+.kt-bac.kt-co h3 { color: var(--accent-c); }
+.kt-sang { background: var(--accent-c); border-color: var(--accent-c); color: var(--accent-fg); }
+.kt-hang { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.kt-hang > div, .kt-bac .kt-lien { overflow-wrap: anywhere; }
+.kt-bac button { white-space: normal; max-width: 100%; text-align: left; }
+.kt-ke { list-style: disc; padding-left: 18px; }
+/* Worked out by the store, written by nobody. */
+.kt-suy { border-left: 1.6px dashed var(--kt-c2); padding-left: 10px; }
+#kho-ben .kt-bac { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+/* The diagrams: the drawing code of the Workflow tab, in a frame that scrolls. */
+.kt-do { flex: none; --qt-at: var(--accent-c); --qt-nsd: var(--surface); --qt-the: #fff; --qt-the2: #f1f5fb; --qt-vt: #102a4326; --qt-vt2: #102a4340; --qt-loi: #fff; --qt-q1: .06; --qt-q2: .13; --qt-q3: 0; --qt-qc: .75; }
+.theme-dark .kt-do { --qt-the: #13161b; --qt-the2: #1a1e25; --qt-vt: #ffffff14; --qt-vt2: #ffffff2e; --qt-loi: #f4f7ff; --qt-q1: .07; --qt-q2: .17; --qt-q3: .85; --qt-qc: .9; }
+.kt-ban { overflow: auto; scrollbar-gutter: stable; border: 1px solid var(--border-c); border-radius: 8px; background: var(--surface); cursor: grab; user-select: none; }
+.kt-ban:active { cursor: grabbing; }
+/* Hundreds of lines side by side: only those chosen glow. */
+.kt-cot .day:not(.manh) :is(.h1, .h2) { opacity: 0; }
+.kt-cot .day:not(.manh) .m1 { stroke-width: 1.3; opacity: .7; }
+.kt-phong { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+.kt-phong button { min-width: 34px; }
+/* A thing and what it carries. */
+.kt-tt-hang { display: flex; flex-wrap: wrap; gap: 20px 32px; }
+.kt-tt-hang > div { flex: 1 1 420px; min-width: 0; }
+.kt-tt { display: grid; grid-template-columns: minmax(120px, 190px) minmax(0, 1fr); align-items: start; max-width: 680px; }
+.kt-tt-o { border: 1.6px solid var(--kt-c2); border-radius: 8px; padding: 10px 12px; font-weight: 600; overflow-wrap: anywhere; }
+.kt-tt > ul { margin-left: 22px; padding: 4px 0; border-left: 1.6px solid var(--kt-c2); position: relative; }
+.kt-tt > ul::before { content: ""; position: absolute; left: -22px; top: 21px; width: 22px; border-top: 1.6px solid var(--kt-c2); }
+.kt-tt > ul > li > p { padding: 10px 0 2px 12px; }
+.kt-tt > ul > li:first-child > p { padding-top: 0; }
+.kt-tt li li { position: relative; display: grid; grid-template-columns: minmax(84px, 130px) minmax(0, 1fr); gap: 10px; padding: 4px 0 4px 26px; overflow-wrap: anywhere; }
+.kt-tt li li::before { content: ""; position: absolute; left: 0; top: 14px; width: 18px; border-top: 1.4px solid var(--kt-c2); }
+.kt-tt-t { color: var(--text-muted); }
+/* The tree of types. */
+.kt-goc { padding: 8px 12px; }
+.kt-goc ul { margin-left: 11px; padding-left: 14px; border-left: 1px solid var(--border-c); }
+.kt-la { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 30px; border-radius: 6px; }
+.kt-la:hover, .kt-la:has([aria-current="true"]) { background: var(--hover-bg); }
+.kt-nep { flex: none; width: 24px; min-height: 24px; display: inline-flex; align-items: center; justify-content: center; color: var(--text-muted); }
+.kt-ten { padding: 4px 6px; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+.kt-ten:hover { text-decoration: underline; }
+.kt-dl { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 6px 16px; }
+.kt-dl dt { color: var(--text-muted); }
+.kt-dl dd { overflow-wrap: anywhere; }
+.kt-vet { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 1px 10px; font-size: 12px; color: var(--text-muted); }
+.kt-vet dd { overflow-wrap: anywhere; color: var(--text); }
+/* In a cell there is no room for two columns: one line of each. */
+td .kt-vet, td .kt-vet :is(dt, dd) { display: inline; }
+td .kt-vet dt::after { content: ": "; }
+td .kt-vet dd::after { content: "\A"; white-space: pre; }
+.kt-luoi :is(th, td) { padding: 5px 6px; border-right: 1px solid var(--border-c); border-top: 1px solid var(--border-c); text-align: center; font-variant-numeric: tabular-nums; }
+.kt-luoi th { background: var(--surface); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.kt-luoi thead th { position: sticky; top: 0; z-index: 1; border-top: 0; box-shadow: inset 0 -1px 0 var(--border-c); }
+.kt-luoi tbody th, .kt-luoi thead th:first-child { position: sticky; left: 0; }
+.kt-luoi thead th:first-child { z-index: 2; }
+.kt-luoi td button { width: 100%; padding: 3px 6px; border-radius: 6px; font-weight: 600; white-space: nowrap; }
+.kt-luoi td button:hover, .kt-luoi td button[aria-current] { background: var(--accent-c); color: var(--accent-fg); }
+.kt-luoi small { display: block; font-size: 11.5px; font-weight: 400; }
+.kt-lien { color: var(--accent-c); font-weight: 600; text-align: left; }
+.kt-lien:hover { text-decoration: underline; }
+.kt-sk td { min-width: 110px; vertical-align: top; }
+.kt-md { max-width: 86ch; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.kt-md :is(h3, h4) { margin-top: 10px; font-size: 17px; font-weight: 600; }
+.kt-md h5 { margin-top: 6px; font-size: 15px; font-weight: 600; }
+.kt-md p { white-space: normal; }
+.kt-md code { padding: 1px 5px; border-radius: 4px; background: var(--hover-bg); font-size: 12.5px; }
+.kt-md pre { padding: 10px 12px; background: var(--surface); }
+.kt-md pre code { padding: 0; background: none; overflow-wrap: normal; word-break: normal; }
+.kt-md :is(td, th) { min-width: 90px; white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
+.kt-muc-luc { padding: 8px 12px; border: 1px solid var(--border-c); border-radius: 8px; }
+.kt-muc-luc summary { cursor: pointer; font-weight: 600; }
+.kt-muc-luc div { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; }
+.kt-ve { display: none; }
+@container (min-width: 860px) {
+  .kt-cho > #kho-ben > header button { display: none; }
+}
+@container (max-width: 859px) {
+  .kt-bac { grid-template-columns: minmax(0, 1fr); }
+  .kt-tt { grid-template-columns: minmax(0, 1fr); }
+  .kt-tt > ul { margin-left: 12px; padding-top: 10px; }
+  .kt-tt > ul::before { display: none; }
+  .kt-tt li li { grid-template-columns: minmax(70px, 84px) minmax(0, 1fr); gap: 8px; }
+  .kt-tt button { height: auto; min-width: 0; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+  .kt-dau { flex-wrap: wrap; gap: 8px; }
+  .kt-tim { order: 3; flex: 1 0 100%; max-width: none; }
+  .kt-b3 { flex-direction: column; gap: 10px; }
+  .kt-b3 > section { min-height: 0; }
+  .kt-nav { width: auto; flex-direction: row; overflow-x: auto; padding-bottom: 4px; }
+  .kt-nav .kt-dong { width: auto; flex: none; align-items: center; min-height: 40px; white-space: nowrap; }
+  .kt-nav .kt-con { padding-left: 10px; }
+  .kt-cay, .kt-nhanh { display: contents; }
+  .kt-nhanh::before, .kt-nhanh::after { display: none; }
+  .kt-ds { flex: 1; width: auto; padding: 0; border: 0; }
+  .kt-ds .kt-dong { min-height: 40px; align-items: center; }
+  .kt-hs { display: none; }
+  .kt-hs.kt-mo { display: flex; position: absolute; inset: 0; z-index: 3; padding: 12px; }
+  .kt-cho:not(.kt-mo) > #kho-ben { display: none; }
+  .kt-ve { display: block; align-self: flex-start; flex: none; }
+  .kt-dl { grid-template-columns: 108px minmax(0, 1fr); }
+}

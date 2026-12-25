@@ -349,6 +349,11 @@ pub(crate) fn must_ask(dirty: bool, saving: bool, uploading: bool) -> bool {
     dirty || saving || uploading
 }
 
+/// With the separators of the system: Explorer opens Documents for a path with both kinds.
+fn system_path(path: &str) -> std::path::PathBuf {
+    std::path::Path::new(path).components().collect()
+}
+
 pub(crate) fn open_path(path: &str) {
     let program = if cfg!(windows) {
         "explorer"
@@ -366,7 +371,10 @@ pub(crate) fn open_path(path: &str) {
     if !plain || !safe_to_open(path) {
         return;
     }
-    if let Err(e) = std::process::Command::new(program).arg(path).spawn() {
+    if let Err(e) = std::process::Command::new(program)
+        .arg(system_path(path))
+        .spawn()
+    {
         // shortcut: printed only, until the notification bell (V33) can show it.
         eprintln!("{program} {path}: {e}");
     }
@@ -1175,6 +1183,15 @@ pub fn QuitUnsaved(titles: Vec<String>, on_answer: EventHandler<bool>) -> Elemen
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(windows)]
+    fn explorer_gets_one_kind_of_separator() {
+        assert_eq!(
+            system_path("C:/kho/Z-008\\1-Bản vẽ khách\\ban-ve.txt").to_str(),
+            Some("C:\\kho\\Z-008\\1-Bản vẽ khách\\ban-ve.txt")
+        );
+    }
 
     #[test]
     fn a_new_window_waits_hidden_in_the_color_of_its_page() {
