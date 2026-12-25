@@ -142,8 +142,9 @@ pub fn Rules(page: Page, skill: String) -> Element {
     });
     let edited = *rules.read() != *saved.read();
     let mut draft = page.rules_draft;
-    use_effect(use_reactive!(|(edited, skill)| {
-        draft.set(edited.then_some(skill));
+    let owner = skill.clone();
+    use_effect(use_reactive!(|(edited, owner)| {
+        draft.set(edited.then_some(owner));
     }));
     use_drop(move || draft.set(None));
     let problem = rules.read().iter().find_map(Rule::problem);
