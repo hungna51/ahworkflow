@@ -563,7 +563,7 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
                 }
             }
             select {
-                class: "{BOX} kd-chon",
+                class: format!("{BOX} kd-chon"),
                 "aria-label": t("dl.filter_material"),
                 onchange: move |e| {
                     state.material.set(e.value());
@@ -579,7 +579,7 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
             {views}
             if state.has_pages() && seen != Kind::Points {
                 select {
-                    class: "{BOX} kd-chon",
+                    class: format!("{BOX} kd-chon"),
                     "aria-label": t("dl.filter_page"),
                     onchange: move |e| {
                         state.pages.set(e.value());
@@ -592,7 +592,7 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
             }
             if seen == Kind::Points {
                 select {
-                    class: "{BOX} kd-chon",
+                    class: format!("{BOX} kd-chon"),
                     "aria-label": t("dl.hang_on"),
                     onchange: move |e| {
                         state.hang.set(e.value());
@@ -629,7 +629,7 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
             div { class: "kd-chu flex flex-wrap items-center gap-2", "data-role": "dl-dang-tim-anh",
                 span { {t("dl.by_picture_now")} " {name}. " {t("dl.by_picture_kept")} }
                 button {
-                    class: "{SMALL} ml-auto",
+                    class: format!("{SMALL} ml-auto"),
                     r#type: "button",
                     onclick: move |_| {
                         state.file.set(None);
@@ -922,9 +922,9 @@ fn record_rows(l: &Records, id: Option<&String>, pick: Callback<String>) -> Elem
                                 let id = r.id.clone();
                                 move |_| pick.call(id.clone())
                             },
-                            td { class: "{TD} whitespace-nowrap", button { class: "kt-lien", r#type: "button", {r.id.clone()} } }
-                            td { class: "{TD} kd-dai", title: r.document.clone(), {r.document.clone()} }
-                            td { class: "{TD} kd-dai", {[&r.khach, if r.loai.is_empty() { &r.vat_lieu } else { &r.loai }].into_iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" · ")} }
+                            td { class: format!("{TD} whitespace-nowrap"), button { class: "kt-lien", r#type: "button", {r.id.clone()} } }
+                            td { class: format!("{TD} kd-dai"), title: r.document.clone(), {r.document.clone()} }
+                            td { class: format!("{TD} kd-dai"), {[&r.khach, if r.loai.is_empty() { &r.vat_lieu } else { &r.loai }].into_iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" · ")} }
                             td { class: TD, code { {t(if r.co_vector { "dl.numbers_768" } else { "dl.not_yet" })} } }
                         }
                     }
@@ -980,7 +980,7 @@ fn record(
         div { class: "mt-3.5 flex items-center justify-between gap-2",
             h4 { class: "font-semibold", {t(if searched { "dl.most_alike_search" } else { "dl.most_alike" })} }
             select {
-                class: "{BOX} kd-chon",
+                class: format!("{BOX} kd-chon"),
                 "aria-label": t("dl.how_many"),
                 onchange: move |e| state.count.set(e.value().parse().unwrap_or(5)),
                 for n in [5u64, 10, 20] {
@@ -992,7 +992,7 @@ fn record(
             table { class: "w-full border-collapse", "data-role": "dl-giong",
                 tbody {
                     match results {
-                        Some(all) if all.is_empty() => rsx! { tr { td { class: "{TD} text-[var(--text-muted)]", {t("dl.no_record")} } } },
+                        Some(all) if all.is_empty() => rsx! { tr { td { class: format!("{TD} text-[var(--text-muted)]"), {t("dl.no_record")} } } },
                         Some(all) => rsx! {
                             for s in all {
                                 tr {
@@ -1003,18 +1003,18 @@ fn record(
                                         move |_| state.choose(id.clone())
                                     },
                                     if s.ban_ghi.anh {
-                                        td { class: "{TD} w-[76px]", {thumb(data, &s.ban_ghi)} }
+                                        td { class: format!("{TD} w-[76px]"), {thumb(data, &s.ban_ghi)} }
                                     }
                                     td { class: TD, colspan: if s.ban_ghi.anh { "1" } else { "2" },
                                         button { class: "kt-lien break-all", r#type: "button", {name_of(&s.ban_ghi)} }
                                         div { class: "text-[var(--text-muted)]", {s.ban_ghi.khach.clone()} }
                                         div { class: NOTE, {s.why(&r.do_day)} }
                                     }
-                                    td { class: "{TD} kd-phai", b { "{s.percent()}%" } }
+                                    td { class: format!("{TD} kd-phai"), b { "{s.percent()}%" } }
                                 }
                             }
                         },
-                        None => rsx! { tr { td { class: "{TD} text-[var(--text-muted)]", {t(if settled { "kho.ask_failed" } else { "plugintab.loading" })} } } },
+                        None => rsx! { tr { td { class: format!("{TD} text-[var(--text-muted)]"), {t(if settled { "kho.ask_failed" } else { "plugintab.loading" })} } } },
                     }
                 }
             }

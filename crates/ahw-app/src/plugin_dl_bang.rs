@@ -334,7 +334,7 @@ fn one_cell(column: &str, v: &Value, right: bool, go: Callback<To>) -> Element {
     let class = if right { "kd-phai kd-dai" } else { "kd-dai" };
     let id = (column == "id_don" && !v.is_null()).then(|| v.clone());
     rsx! {
-        td { class: "{TD} {class}", title: text(v),
+        td { class: format!("{TD} {class}"), title: text(v),
             if words.is_empty() {
                 span { class: "text-[var(--text-muted)]", {t("dl.blank")} }
             } else if let Some(id) = id {

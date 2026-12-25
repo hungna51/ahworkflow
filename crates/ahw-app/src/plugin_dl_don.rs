@@ -290,7 +290,7 @@ pub(crate) fn OrdersView(state: Orders, part: Part) -> Element {
             }
             article { class: if (state.cover)() { "kt-hs kt-mo" } else { "kt-hs" }, "aria-label": t("dl.record"),
                 button {
-                    class: "kt-ve {SMALL}",
+                    class: format!("kt-ve {SMALL}"),
                     r#type: "button",
                     "data-role": "dl-ve",
                     onclick: move |_| {

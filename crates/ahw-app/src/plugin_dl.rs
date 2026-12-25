@@ -708,11 +708,11 @@ mod tests {
             });
             let mut kho = use_signal(|| None::<Kho>);
             rsx! {
-                button { id: "loaded", onclick: move |_| kho.set(Some(Kho::default())), "x" }
                 crate::plugin_kho::KhoScreen {
                     key: "{kho().is_some()}",
                     title: "Kho tri thức", kho: kho(), lost: None, run: |_: Run| {}, on_retry: |()| {}, disabled: false,
                 }
+                button { id: "loaded", onclick: move |_| kho.set(Some(Kho::default())), "x" }
             }
         }
         let mut p = Page::new(app);

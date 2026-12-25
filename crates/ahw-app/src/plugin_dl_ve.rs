@@ -387,7 +387,7 @@ pub(crate) fn layers(layer: Signal<Option<usize>>) -> Element {
                             class: "cursor-pointer hover:bg-[var(--hover-bg)]",
                             "aria-current": (layer() == Some(i)).then_some("true"),
                             onclick: move |_| toggle(layer, i),
-                            td { class: "{TD} whitespace-nowrap", button { class: "kt-lien", r#type: "button", {one.0} } }
+                            td { class: format!("{TD} whitespace-nowrap"), button { class: "kt-lien", r#type: "button", {one.0} } }
                             for k in ['a', 'c', 'h', 's'] {
                                 td { class: TD,
                                     if one.2.contains(k) {
@@ -479,7 +479,7 @@ pub(crate) fn Overview(part: Part) -> Element {
                             th { class: HEAD, scope: "col", {t("dl.c_part")} }
                             th { class: HEAD, scope: "col", {t("dl.c_holds")} }
                             th { class: HEAD, scope: "col", {t("dl.d_kept")} }
-                            th { class: "{HEAD} kd-phai", scope: "col", {t("dl.c_now")} }
+                            th { class: format!("{HEAD} kd-phai"), scope: "col", {t("dl.c_now")} }
                         }
                     }
                     tbody {
@@ -506,7 +506,7 @@ pub(crate) fn Overview(part: Part) -> Element {
                                         button { class: "kt-lien", r#type: "button", onclick: move |_| go.call(To::Table("vector".into())), "vector" }
                                     }
                                 }
-                                td { class: "{TD} kd-phai", {all.as_ref().and_then(|a| a.rows(table)).map(thousands).unwrap_or_default()} }
+                                td { class: format!("{TD} kd-phai"), {all.as_ref().and_then(|a| a.rows(table)).map(thousands).unwrap_or_default()} }
                             }
                         }
                     }
