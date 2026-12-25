@@ -330,6 +330,9 @@ fn g22_rules_that_open_sessions_ask_and_the_others_do_not() {
     assert_eq!(tried["rules"], json!(1));
     let bad = json!({ "skill": "thu", "rules": [{ "when": "clock", "time": "25:00" }] });
     assert!(t.call("process_rules", &bad).is_err());
+    let misspelt = json!({ "skill": "thu", "rules": [{ "when": "new_order", "filter": [] }] });
+    let e = t.call("process_rules", &misspelt).unwrap_err();
+    assert!(e.contains("`filter`"), "{e}");
 }
 
 #[test]

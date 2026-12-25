@@ -173,6 +173,14 @@ fn rules_of(args: &Value, book: &Book, skill: &str) -> Result<Vec<Rule>, String>
         }
     }
     let mut rules: Vec<Rule> = read(&json!({ "rules": said }), "rules")?;
+    // A misspelt `filters` would leave a rule that matches every order.
+    for (r, said) in rules.iter().zip(said.as_array().into_iter().flatten()) {
+        let known = json!(r);
+        let mut keys = said.as_object().into_iter().flat_map(|o| o.keys());
+        if let Some(key) = keys.find(|k| known.get(k.as_str()).is_none()) {
+            return Err(format!("điều kiện không có trường `{key}`"));
+        }
+    }
     for r in &mut rules {
         r.since_ms = all().find(|o| o.id == r.id).map_or(0, |o| o.since_ms);
     }
