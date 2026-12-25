@@ -10,6 +10,7 @@ use std::time::Duration;
 use ahw_core::assistant::AssistantSettings;
 use ahw_core::assistant::confirm::Confirmer;
 use ahw_core::assistant::session::{SessionEvent as E, Sessions};
+use ahw_core::claude::guard::Folder;
 use ahw_core::claude::{Cli, Engine, Mode, OrderSession, Pipe};
 use ahw_core::donai::board::Board;
 use ahw_core::donai::order::{OrderRef, chat_of, ensure_chat};
@@ -765,6 +766,70 @@ fn g19_228_a_question_goes_to_the_person_in_charge_and_adds_a_status() {
         rig.fake.ran("sua-don")[0]["sua"],
         json!({"trang_thai": ["Chưa triển khai", "Liên lạc", "Câu hỏi - xác nhận"]})
     );
+}
+
+/// The pictures of a question lie where the skills work: `<granted folder>/<order code>`.
+#[test]
+fn g19_235_files_of_the_order_in_a_granted_folder_can_be_sent_and_no_others() {
+    let rig = Rig::new("2", false);
+    rig.fake.set("doc-don", row("チャック", "Chưa triển khai"));
+    let work = rig.dir.path().join("DTK");
+    for order in ["AB-7", "AB-8", "7"] {
+        std::fs::create_dir_all(work.join(order).join("ai")).unwrap();
+        std::fs::write(work.join(order).join("ai").join("hoi.png"), order).unwrap();
+    }
+    let full = |order: &str| {
+        let f = work.join(order).join("ai").join("hoi.png");
+        f.to_string_lossy().into_owned()
+    };
+    let ask = |file: String| {
+        let args = json!({"noi_dung": "Lỗ nào?", "tep": [file]});
+        call(&rig.turn(), "gui_cau_hoi", args)
+    };
+    assert!(ask(full("AB-7")).is_err(), "the folder is not granted yet");
+    let mut s = Settings::load(rig.dir.path());
+    s.folders = vec![Folder {
+        path: work.clone(),
+        write: false,
+    }];
+    s.save(rig.dir.path()).unwrap();
+
+    let up = work.join("AB-7").join("..").join("AB-8").join("ai/hoi.png");
+    for bad in [full("AB-8"), up.to_string_lossy().into_owned()] {
+        assert!(ask(bad.clone()).is_err(), "{bad}");
+    }
+    assert!(rig.records().is_empty());
+    let got = ask(full("AB-7")).unwrap();
+    assert!(got.contains("chờ PO duyệt"), "{got}");
+    // The gate keeps a copy: told apart by what is in it.
+    let kept = std::fs::read_to_string(&rig.records()[0].files[0]).unwrap();
+    assert_eq!(kept, "AB-7");
+
+    // A link named like the order leads to the files of another place.
+    #[cfg(windows)]
+    {
+        std::fs::remove_dir_all(work.join("AB-7")).unwrap();
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([work.join("AB-7"), work.join("AB-8")])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        assert!(std::fs::read(full("AB-7")).is_ok(), "the link works");
+        assert!(ask(full("AB-7")).is_err());
+    }
+
+    // A row without a usable code opens no folder: its id may be the code of another order.
+    for code in ["", ".", "..", "AB-8/..", "AB-7/ai"] {
+        rig.fake.set(
+            "doc-don",
+            Reply::Ok(json!({"result": {"id": "7", "ma": code, "do_kho": "2",
+                "trang_thai": "", "cot": {"担当者 (Phụ Trách)": "チャック"}}})),
+        );
+        for file in [full("7"), full("AB-8"), full("AB-7")] {
+            assert!(ask(file.clone()).is_err(), "{code}: {file}");
+        }
+    }
 }
 
 #[test]
