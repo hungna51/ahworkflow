@@ -802,6 +802,20 @@ fn g19_235_files_of_the_order_in_a_granted_folder_can_be_sent_and_no_others() {
     assert!(got.contains("chờ PO duyệt"), "{got}");
     assert!(rig.records()[0].files[0].ends_with("AB-7/ai/hoi.png"));
 
+    // A link named like the order leads to the files of another place.
+    #[cfg(windows)]
+    {
+        std::fs::remove_dir_all(work.join("AB-7")).unwrap();
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([work.join("AB-7"), work.join("AB-8")])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        assert!(std::fs::read(full("AB-7")).is_ok(), "the link works");
+        assert!(ask(full("AB-7")).is_err());
+    }
+
     // A row without a usable code opens no folder: its id may be the code of another order.
     for code in ["", ".", "..", "AB-8/..", "AB-7/ai"] {
         rig.fake.set(

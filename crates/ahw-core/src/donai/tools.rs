@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -72,18 +72,36 @@ impl Desk {
         outbox.submit(draft, &*self.teams, auto, &settings.rules, now_ms())
     }
 
-    /// The path of a file the model names, if it is a file of the order folder.
-    fn own_file(&self, name: &str) -> Result<PathBuf, String> {
-        let folder = self.order.folder(&self.data_dir);
-        let outside = || format!("`{name}` không phải tệp trong thư mục đơn");
-        let root = folder.canonicalize().map_err(|_| outside())?;
-        let full = folder.join(name).canonicalize().map_err(|_| outside())?;
-        if !full.starts_with(&root) || !full.is_file() {
-            return Err(outside());
+    /// The folders of this order: the one of its session, and the one named by its code in
+    /// each folder the PO granted, where the skills keep the drawings and the pictures.
+    fn own_folders(&self, code: &str, settings: &Settings) -> Vec<PathBuf> {
+        let mut own = vec![self.order.folder(&self.data_dir)];
+        let mut parts = Path::new(code).components();
+        let plain = matches!(parts.next(), Some(Component::Normal(n)) if n == code);
+        // A row without a code gives its id, which may be the code of another order.
+        if plain && parts.next().is_none() && code != self.order.id {
+            own.extend(settings.folders.iter().map(|f| f.path.join(code)));
         }
-        // The plain path, not the `\\?\` one `canonicalize` gives on Windows.
-        let rest = full.strip_prefix(&root).map_err(|_| outside())?;
-        Ok(folder.join(rest))
+        own
+    }
+
+    /// The path of a file the model names, if it is a file of one of the order's folders.
+    fn own_file(name: &str, folders: &[PathBuf]) -> Result<PathBuf, String> {
+        (folders.iter())
+            .find_map(|folder| {
+                // Not where a link of that name leads: a session can make one.
+                let root = folder.parent()?.canonicalize().ok()?;
+                let root = root.join(folder.file_name()?);
+                let full = folder.join(name).canonicalize().ok()?;
+                // The plain path, not the `\\?\` one `canonicalize` gives on Windows.
+                let rest = full.strip_prefix(&root).ok()?;
+                full.is_file().then(|| folder.join(rest))
+            })
+            .ok_or_else(|| {
+                let own: Vec<_> = folders.iter().map(|f| f.display().to_string()).collect();
+                let own = own.join("`, `");
+                format!("`{name}` không phải tệp trong thư mục đơn (`{own}`)")
+            })
     }
 
     /// Who a question is for, by the names Teams has: everyone in the column of the person in
@@ -132,11 +150,12 @@ impl Desk {
         if text.is_empty() {
             return Err("thiếu `noi_dung`".into());
         }
-        let files = (args["tep"].as_array().into_iter().flatten())
-            .map(|f| self.own_file(f.as_str().unwrap_or_default()))
-            .collect::<Result<Vec<_>, _>>()?;
         let settings = Settings::load(&self.data_dir);
         let info = self.teams.order_info()?;
+        let own = self.own_folders(&info.code, &settings);
+        let files = (args["tep"].as_array().into_iter().flatten())
+            .map(|f| Self::own_file(f.as_str().unwrap_or_default(), &own))
+            .collect::<Result<Vec<_>, _>>()?;
         let (status, tags) = match kind {
             SendKind::Submit if !settings.owner.trim().is_empty() => (
                 settings.done_status.as_str(),
@@ -357,12 +376,12 @@ pub fn order_session(desk: Arc<Desk>) -> OrderSession {
     let message = json!({"type": "object", "properties": {
         "noi_dung": {"type": "string", "description": "Nội dung tin, tiếng Việt. Ghi rõ chỗ đã tự quyết."},
         "tep": {"type": "array", "items": {"type": "string"},
-                "description": "Tệp gửi kèm, đường dẫn trong thư mục đơn"}
+                "description": "Tệp gửi kèm, đường dẫn trong thư mục đơn (thư mục đang làm, hoặc thư mục con mang mã đơn trong thư mục được dùng)"}
     }, "required": ["noi_dung"]});
     let question = json!({"type": "object", "properties": {
         "noi_dung": {"type": "string", "description": "Nguyên văn tin hỏi, đủ để trả lời mà không cần mở app. Không ghi tên người được tag."},
         "tep": {"type": "array", "items": {"type": "string"},
-                "description": "Ảnh minh hoạ hoặc tệp gửi kèm, đường dẫn trong thư mục đơn"}
+                "description": "Ảnh minh hoạ hoặc tệp gửi kèm, đường dẫn trong thư mục đơn (thư mục đang làm, hoặc thư mục con mang mã đơn trong thư mục được dùng)"}
     }, "required": ["noi_dung"]});
     let tools = vec![
         tool(
