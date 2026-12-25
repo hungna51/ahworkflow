@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use ahw_core::ai::models::{ModelDef, ModelKind, Models};
 use ahw_core::ai::{limits, models, skill};
+use ahw_core::assistant::app::{AppEnv, UiAsk};
 use ahw_core::assistant::tools::{Host, Tools};
 use ahw_core::command::add_model;
 use ahw_core::context::{Context, Registration};
@@ -39,6 +40,9 @@ pub struct FakeHost {
     root: PathBuf,
     hosts: Mutex<HashMap<String, Arc<host::Host>>>,
     pub opened: Mutex<Vec<String>>,
+    /// What the window was asked, and whether it says the user is changing things.
+    pub asks: Mutex<Vec<UiAsk>>,
+    pub editing: Mutex<bool>,
 }
 
 impl Host for FakeHost {
@@ -51,6 +55,16 @@ impl Host for FakeHost {
     fn open_workflow(&self, workflow: &str) -> Result<(), String> {
         self.opened.lock().unwrap().push(workflow.to_owned());
         Ok(())
+    }
+    fn ui(&self, ask: UiAsk) -> Result<serde_json::Value, String> {
+        let answer = match &ask {
+            UiAsk::Editing(_) => json!(*self.editing.lock().unwrap()),
+            UiAsk::Png(_) => json!([137, 80, 78, 71]),
+            UiAsk::Try(rules) => json!({ "seen": 3, "codes": [], "rules": rules.len() }),
+            _ => json!(null),
+        };
+        self.asks.lock().unwrap().push(ask);
+        Ok(answer)
     }
 }
 
@@ -135,6 +149,8 @@ pub fn rig() -> ToolRig {
         root: data.join("workflows"),
         hosts: Mutex::default(),
         opened: Mutex::default(),
+        asks: Mutex::default(),
+        editing: Mutex::default(),
     });
     let removed = Arc::new(RecRemover::default());
     let tools = Tools::new(ctx.clone(), data, host.clone())
@@ -156,6 +172,14 @@ pub fn rig() -> ToolRig {
 }
 
 impl ToolRig {
+    /// The tools as the assistant panel has them; skills are in `skills` of the folder.
+    pub fn app_tools(&self) -> Tools {
+        Tools::clone(&self.tools).with_app(AppEnv {
+            skills_dir: self.dir.path().join("claude-skills"),
+            downloads: self.dir.path().to_owned(),
+        })
+    }
+
     /// A finished job of `wf` whose last event is from the year 1970.
     pub fn old_job(&self, job: &str) {
         use ahw_core::events::{self, Event, EventKind};

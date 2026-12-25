@@ -127,6 +127,7 @@ mod g19_the_hoi;
 mod g19_the_hoi_2;
 mod g19_thu_muc;
 mod g19_thu_muc_soat;
+mod g22_workflow;
 mod g6b_state;
 mod i155_unconfigured_block;
 mod kh01_keep_off;

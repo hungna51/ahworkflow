@@ -6,6 +6,7 @@ pub mod hinh;
 mod khung;
 pub mod mo_hinh;
 mod mo_ta;
+pub mod nho;
 mod trang;
 pub(crate) mod ve;
 
@@ -38,6 +39,11 @@ pub fn skills_dir() -> PathBuf {
     PathBuf::from(home.unwrap_or_default())
         .join(".claude")
         .join("skills")
+}
+
+/// Where a file goes that the assistant exports and nobody named a place for.
+pub fn downloads_dir() -> PathBuf {
+    PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("Downloads")
 }
 
 /// Asks the installed Claude Code, looked up when it is needed; it runs in this folder.
@@ -159,10 +165,7 @@ impl Work {
     }
 }
 
-/// "20261224-170501", local: the name of a kept text.
-pub fn stamp() -> String {
-    chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
-}
+pub use ahw_core::quy_trinh::stamp;
 
 /// "24/12/2026 17:05" of a [`stamp`].
 pub fn stamp_words(stamp: &str) -> String {
@@ -185,6 +188,7 @@ pub fn use_workflow(env: impl FnOnce() -> Env) -> trang::Page {
         model: use_signal(|| mo_hinh::Model::load(&env)),
         panel: use_signal(|| trang::Panel::Links),
         notice: use_signal(|| None),
+        rules_draft: use_signal(|| None),
         work,
         show: ve::use_show(),
     };

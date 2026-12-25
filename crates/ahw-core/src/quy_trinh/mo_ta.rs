@@ -113,6 +113,18 @@ pub fn list(data_dir: &Path) -> (Vec<Doc>, Vec<String>) {
     (docs, bad)
 }
 
+/// The ids of the diagrams that were taken away and still have a kept state.
+pub fn removed(data_dir: &Path) -> Vec<String> {
+    let ids: BTreeSet<String> = (fs::read_dir(dir(data_dir).join(OLD_DIR)).into_iter())
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter_map(|n| Some(n.split_once('.')?.0.to_owned()))
+        .filter(|id| plain_name(id) && !dir(data_dir).join(format!("{id}.json")).exists())
+        .collect();
+    ids.into_iter().collect()
+}
+
 fn read(path: &Path) -> Result<Doc, String> {
     let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let doc: Doc =

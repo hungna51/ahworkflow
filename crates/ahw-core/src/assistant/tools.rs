@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
+use super::app::{self, AppEnv, UiAsk};
 use super::hub::FlowAccess;
 use super::merge::Merged;
 use super::{ALWAYS_ASK, AssistantSettings, Level};
@@ -37,6 +38,10 @@ pub trait Host: Send + Sync {
     /// uses, so what a tool edits through it can be undone there (H3).
     fn editor(&self, workflow: &str) -> Result<Arc<Mutex<Editor>>, String> {
         Err(format!("không sửa được workflow `{workflow}` ở đây"))
+    }
+    /// Asks the window to do or say something, and waits for its answer (G22).
+    fn ui(&self, _ask: UiAsk) -> Result<Value, String> {
+        Err("màn hình của app không mở".into())
     }
 }
 
@@ -282,16 +287,32 @@ type Env = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 /// The tools over one data folder.
 #[derive(Clone)]
 pub struct Tools {
-    ctx: Context,
-    data_dir: PathBuf,
-    host: Arc<dyn Host>,
+    pub(super) ctx: Context,
+    pub(super) data_dir: PathBuf,
+    pub(super) host: Arc<dyn Host>,
     env: Env,
     plugins: Option<Arc<PluginManager>>,
     remover: Option<Arc<dyn Remover + Send + Sync>>,
     flow: Option<Arc<dyn FlowAccess>>,
+    /// The tools of the app's screens, instead of those of the old block canvas (G22).
+    pub(super) app: Option<Arc<AppEnv>>,
 }
 
-/// `(name, description, default level)` of every built-in tool, for the settings page.
+/// `(name, description, default level)` of every tool the assistant panel has.
+pub fn panel_levels() -> Vec<(&'static str, &'static str, Level)> {
+    (builtin_levels().into_iter())
+        .filter(|(name, ..)| !app::RETIRED.contains(name))
+        .chain(app::rows().iter().map(|r| (r.name, r.description, r.level)))
+        .collect()
+}
+
+/// Whether the user cannot let `name` run unasked.
+pub fn always_asks(name: &str) -> bool {
+    ALWAYS_ASK.contains(&name)
+        || (app::rows().iter()).any(|r| r.name == name && r.level == Level::Ask)
+}
+
+/// `(name, description, default level)` of every built-in tool.
 pub fn builtin_levels() -> Vec<(&'static str, &'static str, Level)> {
     TABLE
         .iter()
@@ -309,7 +330,24 @@ impl Tools {
             plugins: None,
             remover: None,
             flow: None,
+            app: None,
         }
+    }
+
+    /// Gives the tools of the app's screens and takes away those of the old block canvas.
+    pub fn with_app(mut self, app: AppEnv) -> Self {
+        self.app = Some(Arc::new(app));
+        self
+    }
+
+    /// The row of `name` when these tools have the app's screens.
+    fn app_row(&self, name: &str) -> Option<&'static app::Row> {
+        self.app.as_ref()?;
+        app::rows().iter().find(|r| r.name == name)
+    }
+
+    fn retired(&self, name: &str) -> bool {
+        self.app.is_some() && app::RETIRED.contains(&name)
     }
 
     /// One chat's way into the workflows (G5d2 J8): the flow tools edit and read the draft of
@@ -348,6 +386,11 @@ impl Tools {
                 .unwrap_or("?")
                 .to_owned()
         };
+        if self.app_row(name).is_some()
+            && let Some(words) = self.app_describe(name, args)
+        {
+            return words;
+        }
         match name {
             "purge" => match args
                 .get("days")
@@ -475,6 +518,7 @@ impl Tools {
     pub fn specs(&self) -> Vec<ToolInfo> {
         let mut out: Vec<ToolInfo> = TABLE
             .iter()
+            .filter(|r| !self.retired(r.0))
             .map(|&(name, description, _, args)| ToolInfo {
                 spec: ToolSpec {
                     name: name.into(),
@@ -484,6 +528,16 @@ impl Tools {
                 level: self.level(name, &Value::Null).unwrap_or(Level::Ask),
             })
             .collect();
+        if self.app.is_some() {
+            out.extend(app::rows().iter().map(|r| ToolInfo {
+                spec: ToolSpec {
+                    name: r.name.into(),
+                    description: r.description.into(),
+                    input_schema: r.schema.clone(),
+                },
+                level: self.level(r.name, &Value::Null).unwrap_or(Level::Ask),
+            }));
+        }
         for name in tool::names(&self.ctx) {
             if let Some(def) = tool::get(&self.ctx, &name) {
                 out.push(ToolInfo {
@@ -507,6 +561,16 @@ impl Tools {
             .levels
             .get(name)
             .copied();
+        if self.retired(name) {
+            return Err(format!("không có công cụ `{name}`"));
+        }
+        if let Some(row) = self.app_row(name) {
+            // The user may make it ask more, never less.
+            return Ok(match self.app_level(row, args) {
+                Level::Ask => Level::Ask,
+                base => overridden.unwrap_or(base),
+            });
+        }
         if let Some(&(_, _, base, _)) = TABLE.iter().find(|r| r.0 == name) {
             if ALWAYS_ASK.contains(&name) {
                 return Ok(Level::Ask);
@@ -559,6 +623,12 @@ impl Tools {
                 .and_then(Value::as_str)
                 .ok_or_else(|| format!("công cụ `{name}`: thiếu đối số `{key}` (chuỗi)"))
         };
+        if self.retired(name) {
+            return Err(format!("không có công cụ `{name}`"));
+        }
+        if self.app_row(name).is_some() {
+            return self.app_call(name, args);
+        }
         match name {
             "list_workflows" => self.list_workflows(),
             "get_workflow" => self.get_workflow(text("workflow")?),

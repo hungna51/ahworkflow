@@ -133,6 +133,12 @@ impl Desk {
         self.place.write().chosen = key;
     }
 
+    /// Goes to a diagram from anywhere.
+    pub fn show_document(mut self, id: String) {
+        self.place.write().documents = true;
+        self.open(Some(id));
+    }
+
     /// Changes the draft of a diagram.
     fn edit<T: Default>(mut self, id: &str, change: impl FnOnce(&mut Doc) -> T) -> T {
         (self.shelf.write().docs.get_mut(id)).map_or_else(T::default, |o| change(&mut o.draft))
@@ -985,6 +991,16 @@ try {
 URL.revokeObjectURL(url);
 ";
 
+/// `svg` as PNG bytes.
+pub async fn png(svg: &str) -> Result<Vec<u8>, String> {
+    let mut js = document::eval(PNG_JS);
+    let sent = js.send(svg);
+    match (sent, js.recv::<Vec<u8>>().await) {
+        (Ok(()), Ok(b)) if !b.is_empty() => Ok(b),
+        _ => Err(t("qt.export_failed").into()),
+    }
+}
+
 /// Writes the diagram where the user says.
 fn export(desk: Desk, doc: Doc, html: bool) {
     spawn(async move {
@@ -996,11 +1012,9 @@ fn export(desk: Desk, doc: Doc, html: bool) {
         let bytes = if html {
             doc.html().into_bytes()
         } else {
-            let mut js = document::eval(PNG_JS);
-            let sent = js.send(doc.svg());
-            match (sent, js.recv::<Vec<u8>>().await) {
-                (Ok(()), Ok(b)) if !b.is_empty() => b,
-                _ => return desk.work.fail(&doc.id, t("qt.export_failed").into()),
+            match png(&doc.svg()).await {
+                Ok(b) => b,
+                Err(e) => return desk.work.fail(&doc.id, e),
             }
         };
         // Windows refuses these in a file name.
