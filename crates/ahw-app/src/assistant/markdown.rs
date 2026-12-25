@@ -1,7 +1,8 @@
 //! Markdown of the assistant's replies (G19 batch 2b), drawn as elements: no HTML of the model
 //! reaches the page, what looks like a tag stays text. Headings, bold, italic, lists, quotes,
 //! links, inline code and code blocks; anything else is shown as it was written.
-// shortcut: no tables or nested emphasis of one mark inside itself; a table keeps its pipes.
+//! `Doc` draws a file with them, tables too, and opens nothing outside the place it is shown in.
+// shortcut: no nested emphasis of one mark inside itself; a table of a reply keeps its pipes.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,6 +11,7 @@ use ahw_core::settings::SettingsStore;
 use dioxus::prelude::*;
 
 use crate::files_dock::{DockCtx, RealFs};
+use crate::strings::t;
 
 /// How deep lists, quotes and emphasis may nest; more is shown as written.
 const DEPTH: usize = 8;
@@ -21,6 +23,7 @@ enum Block {
     Code(String),
     List(Option<u64>, Vec<Vec<Block>>),
     Quote(Vec<Block>),
+    Table(Vec<Vec<Inline>>, Vec<Vec<Vec<Inline>>>),
     Rule,
 }
 
@@ -113,7 +116,43 @@ fn starts_block(line: &str) -> bool {
         || marker(line).is_some()
 }
 
+/// The cells of a line of a table; `\|` is a pipe inside one.
+fn cells(line: &str) -> Vec<Vec<Inline>> {
+    let line = line.trim();
+    let line = line.strip_prefix('|').unwrap_or(line);
+    let mut out = vec![String::new()];
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.next_if_eq(&'|').is_some() => out.last_mut().unwrap().push('|'),
+            '|' => out.push(String::new()),
+            c => out.last_mut().unwrap().push(c),
+        }
+    }
+    // The pipe that closes the line starts no cell.
+    if out.len() > 1 && out.last().is_some_and(|c| c.trim().is_empty()) {
+        out.pop();
+    }
+    out.iter().map(|c| inlines(c.trim(), 0)).collect()
+}
+
+/// A line with pipes and, under it, the line that makes it the head of a table.
+fn starts_table(lines: &[&str]) -> bool {
+    let [head, under, ..] = lines else {
+        return false;
+    };
+    let under = under.trim();
+    head.contains('|')
+        && under.contains('|')
+        && under.contains('-')
+        && under.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
+}
+
 fn blocks(lines: &[&str], depth: usize) -> Vec<Block> {
+    parse(lines, depth, false)
+}
+
+fn parse(lines: &[&str], depth: usize, tables: bool) -> Vec<Block> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < lines.len() {
@@ -131,6 +170,15 @@ fn blocks(lines: &[&str], depth: usize) -> Vec<Block> {
             }
             i += 1;
             out.push(Block::Code(code.join("\n")));
+        } else if tables && starts_table(&lines[i..]) {
+            let head = cells(line);
+            let mut rows = Vec::new();
+            i += 2;
+            while i < lines.len() && lines[i].contains('|') && !starts_block(lines[i]) {
+                rows.push(cells(lines[i]));
+                i += 1;
+            }
+            out.push(Block::Table(head, rows));
         } else if let Some((level, text)) = heading(line) {
             out.push(Block::Heading(level, inlines(text, 0)));
             i += 1;
@@ -144,7 +192,7 @@ fn blocks(lines: &[&str], depth: usize) -> Vec<Block> {
                 inner.push(rest.strip_prefix(' ').unwrap_or(rest));
                 i += 1;
             }
-            out.push(Block::Quote(blocks(&inner, depth + 1)));
+            out.push(Block::Quote(parse(&inner, depth + 1, tables)));
         } else if let Some((indent, first, _)) = marker(line)
             && depth < DEPTH
         {
@@ -169,7 +217,7 @@ fn blocks(lines: &[&str], depth: usize) -> Vec<Block> {
                     inner.push(&lines[i][cut.min(text)..]);
                     i += 1;
                 }
-                items.push(blocks(&inner, depth + 1));
+                items.push(parse(&inner, depth + 1, tables));
                 // A blank line between two items keeps them in one list.
                 if lines.get(i).is_some_and(|l| l.trim().is_empty())
                     && lines.get(i + 1).is_some_and(|l| marker(l).is_some())
@@ -181,7 +229,11 @@ fn blocks(lines: &[&str], depth: usize) -> Vec<Block> {
         } else {
             let mut para = vec![line];
             i += 1;
-            while i < lines.len() && !lines[i].trim().is_empty() && !starts_block(lines[i]) {
+            while i < lines.len()
+                && !lines[i].trim().is_empty()
+                && !starts_block(lines[i])
+                && !(tables && starts_table(&lines[i..]))
+            {
                 para.push(lines[i]);
                 i += 1;
             }
@@ -342,7 +394,35 @@ fn inlines(text: &str, depth: usize) -> Vec<Inline> {
     out
 }
 
-fn spans(list: &[Inline], open: EventHandler<Target>) -> Element {
+/// What the words lead to.
+#[derive(Clone, Copy)]
+enum Opens {
+    /// Pages of the web and files, by a press.
+    Reply(EventHandler<Target>),
+    /// Only what `knows` knows; every other address is text.
+    Page {
+        knows: Callback<String, bool>,
+        go: Callback<String>,
+    },
+    /// Nothing: these words are on a button already.
+    Nothing,
+}
+
+impl Opens {
+    /// The button on words that lead to `to` in the place the file is shown in.
+    fn known(self, to: &str, words: impl FnOnce() -> Element) -> Option<Element> {
+        let Opens::Page { knows, go } = self else {
+            return None;
+        };
+        let to = Some(to.to_owned()).filter(|t| knows.call(t.clone()))?;
+        let words = words();
+        Some(rsx! {
+            button { class: "kt-lien", r#type: "button", "data-role": "md-tep", onclick: move |_| go.call(to.clone()), {words} }
+        })
+    }
+}
+
+fn spans(list: &[Inline], open: Opens) -> Element {
     rsx! {
         for (i, node) in list.iter().enumerate() {
             span { key: "{i}", {span_of(node, open)} }
@@ -350,32 +430,38 @@ fn spans(list: &[Inline], open: EventHandler<Target>) -> Element {
     }
 }
 
-fn span_of(node: &Inline, open: EventHandler<Target>) -> Element {
+fn span_of(node: &Inline, open: Opens) -> Element {
     match node {
         Inline::Text(t) => rsx! { {t.clone()} },
         Inline::Bold(inner) => rsx! { strong { class: "font-semibold", {spans(inner, open)} } },
         Inline::Italic(inner) => rsx! { em { class: "italic", {spans(inner, open)} } },
-        Inline::Code(t) => rsx! {
-            code { class: "break-all rounded bg-[var(--surface-2)] px-1 font-mono text-xs", {t.clone()} }
-        },
-        Inline::Link(words, url) => match target_of(url) {
-            Some(target) => rsx! {
+        Inline::Code(t) => {
+            let code = || {
+                rsx! {
+                    code { class: "break-all rounded bg-[var(--surface-2)] px-1 font-mono text-xs", {t.clone()} }
+                }
+            };
+            open.known(t, code).unwrap_or_else(code)
+        }
+        Inline::Link(words, url) => match (open, target_of(url)) {
+            (Opens::Reply(open), Some(target)) => rsx! {
                 button {
                     class: "inline break-all text-left text-[var(--accent-c)] underline",
                     r#type: "button",
                     "data-role": "md-link",
                     title: url.clone(),
                     onclick: move |_| open.call(target.clone()),
-                    {spans(words, open)}
+                    {spans(words, Opens::Nothing)}
                 }
             },
             // Not opened from here; where it points is still shown.
-            None => rsx! { {spans(words, open)} " ({url})" },
+            _ => (open.known(url, || spans(words, Opens::Nothing)))
+                .unwrap_or_else(|| rsx! { {spans(words, open)} " ({url})" }),
         },
     }
 }
 
-fn block_of(block: &Block, open: EventHandler<Target>) -> Element {
+fn block_of(block: &Block, open: Opens) -> Element {
     match block {
         Block::Heading(1, words) => {
             rsx! { h3 { class: "text-base font-semibold", {spans(words, open)} } }
@@ -407,11 +493,33 @@ fn block_of(block: &Block, open: EventHandler<Target>) -> Element {
         Block::Quote(inner) => rsx! {
             blockquote { class: "space-y-2 border-l-2 border-[var(--border-c)] pl-3 text-[var(--text-muted)]", {all(inner, open)} }
         },
+        Block::Table(head, rows) => rsx! {
+            div { class: "overflow-x-auto",
+                table {
+                    thead {
+                        tr {
+                            for (i, cell) in head.iter().enumerate() {
+                                th { key: "{i}", scope: "col", {spans(cell, open)} }
+                            }
+                        }
+                    }
+                    tbody {
+                        for (i, row) in rows.iter().enumerate() {
+                            tr { key: "{i}",
+                                for (j, cell) in row.iter().enumerate() {
+                                    td { key: "{j}", {spans(cell, open)} }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         Block::Rule => rsx! { hr { class: "border-[var(--border-c)]" } },
     }
 }
 
-fn all(list: &[Block], open: EventHandler<Target>) -> Element {
+fn all(list: &[Block], open: Opens) -> Element {
     rsx! {
         for (i, block) in list.iter().enumerate() {
             div { key: "{i}", {block_of(block, open)} }
@@ -447,7 +555,62 @@ pub fn Markdown(text: String) -> Element {
     let lines: Vec<&str> = text.lines().collect();
     let parsed = blocks(&lines, 0);
     rsx! {
-        div { class: "min-w-0 space-y-2 break-words", {all(&parsed, open)} }
+        div { class: "min-w-0 space-y-2 break-words", {all(&parsed, Opens::Reply(open))} }
+    }
+}
+
+/// The words without their marks.
+fn plain(list: &[Inline]) -> String {
+    let words = |node: &Inline| match node {
+        Inline::Text(t) | Inline::Code(t) => t.clone(),
+        Inline::Bold(inner) | Inline::Italic(inner) | Inline::Link(inner, _) => plain(inner),
+    };
+    list.iter().map(words).collect()
+}
+
+/// A file that is only read. Of what it names, only what `knows` knows can be pressed, and `go` gets
+/// it; an address, a picture and a tag stay text.
+#[component]
+pub(crate) fn Doc(
+    text: ReadSignal<String>,
+    knows: Callback<String, bool>,
+    go: Callback<String>,
+) -> Element {
+    let list = use_memo(move || parse(&text.read().lines().collect::<Vec<_>>(), 0, true));
+    let list = list.read();
+    let open = Opens::Page { knows, go };
+    let heads: Vec<(usize, String)> = (list.iter().enumerate())
+        .filter_map(|(i, b)| match b {
+            Block::Heading(2, words) => Some((i, plain(words))),
+            _ => None,
+        })
+        .collect();
+    rsx! {
+        div { class: "kt-md",
+            if heads.len() > 2 {
+                details { class: "kt-muc-luc",
+                    summary { {t("kho.sk_contents")} " ({heads.len()})" }
+                    div {
+                        for (i, words) in heads {
+                            button {
+                                key: "{i}",
+                                class: "kt-lien",
+                                r#type: "button",
+                                onclick: move |_| crate::plugin_kho::focus(&format!("#kho-md-{i}")),
+                                {words}
+                            }
+                        }
+                    }
+                }
+            }
+            for (i, block) in list.iter().enumerate() {
+                if let Block::Heading(2, words) = block {
+                    h4 { key: "{i}", id: "kho-md-{i}", tabindex: "-1", {spans(words, open)} }
+                } else {
+                    div { key: "{i}", {block_of(block, open)} }
+                }
+            }
+        }
     }
 }
 
@@ -457,6 +620,30 @@ mod tests {
 
     fn read(text: &str) -> Vec<Block> {
         blocks(&text.lines().collect::<Vec<_>>(), 0)
+    }
+
+    /// A table of a file is drawn as one; what only starts like a table stays text.
+    #[test]
+    fn a_file_has_tables_and_a_reply_keeps_its_pipes() {
+        const TEXT: &str = "Đầu\n| A | B |\n|:--|---|\n| x \\| y | **z** |\n| một ô |\n\n- mục\n  | C |\n  |---|\n  | 1 |\n\n| không phải bảng |";
+        fn doc() -> Element {
+            let (knows, go) = (use_callback(|_| false), use_callback(|_| {}));
+            rsx! { Doc { text: TEXT, knows, go } }
+        }
+        let draw = |app: fn() -> Element| {
+            let mut dom = VirtualDom::new(app);
+            dom.rebuild_in_place();
+            dioxus_ssr::render(&dom)
+        };
+        let h = draw(doc);
+        assert_eq!(h.matches("<table").count(), 2, "{h}");
+        assert_eq!(h.matches("<th ").count(), 3, "{h}");
+        for words in ["x | y", ">z</", "một ô", "| không phải bảng |"] {
+            assert!(h.contains(words), "{words}: {h}");
+        }
+        assert!(!h.contains(":--"), "{h}");
+        let h = draw(|| rsx! { Markdown { text: TEXT } });
+        assert!(!h.contains("<table") && h.contains("| A | B |"), "{h}");
     }
 
     #[test]

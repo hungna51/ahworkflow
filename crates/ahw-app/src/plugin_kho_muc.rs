@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 use crate::plugin_kho::{SMALL, Tab, found, full_name};
+use crate::plugin_kho_skill::Skills;
 use crate::strings::t;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -274,6 +275,8 @@ pub(crate) struct Facts {
     /// An AI is told not to use a row without evidence.
     pub strict: bool,
     pub orders: Option<u64>,
+    /// The skills of this machine; `None` until they were read. The store has nothing of them.
+    pub skills: Option<Skills>,
 }
 
 /// Rows one query of the store gives at most.
@@ -343,6 +346,7 @@ impl Facts {
                 .get("dem")
                 .is_some_and(|v| v["ai_can_bang_chung"] == true),
             orders: data.get("don").and_then(|v| v["tong"].as_u64()),
+            skills: None,
         }
     }
 
@@ -385,7 +389,7 @@ impl Facts {
     }
 
     pub fn has_records(&self, sec: Sec) -> bool {
-        sec.has_records() || self.records(sec).is_some()
+        sec.has_records() || sec == Sec::Skills || self.records(sec).is_some()
     }
 
     /// The table of the store that gives the level of a section.
@@ -554,6 +558,7 @@ pub(crate) fn total(sec: Sec, kho: &Kho, facts: &Facts) -> Option<u64> {
         Sec::Firms => list(Tab::Companies).map(|n| n + kho.nhom_ct.len() as u64),
         Sec::Waiting => list(Tab::Words),
         Sec::Orders => facts.orders,
+        Sec::Skills => (facts.skills.as_ref()).map(|s| (s.all.len() + s.tools.len()) as u64),
         _ => facts.table(facts.records(sec)?).map(|b| b.so_dong),
     }
 }
@@ -610,6 +615,9 @@ pub(crate) fn items(sec: Sec, kho: &Kho, facts: &Facts, find: &str) -> Vec<Item>
                 ..Item::default()
             })
             .collect();
+    }
+    if sec == Sec::Skills {
+        return (facts.skills.as_ref()).map_or(vec![], |s| s.items(find));
     }
     let ids = |tab| found(kho, tab, find).into_iter();
     match sec {

@@ -23,6 +23,7 @@ use crate::plugin_kho_bc::{Desk, Evidence, use_open};
 use crate::plugin_kho_cap::IdButton;
 use crate::plugin_kho_don::OrderView;
 use crate::plugin_kho_muc::{Facts, Item, Place, Sec, Sheet, Spot, dot, items, thousands};
+use crate::plugin_kho_skill::{SkillRecord, looked_up_by};
 use crate::plugin_tab::Run;
 use crate::strings::t;
 
@@ -258,7 +259,8 @@ pub(crate) fn Records(
     }));
     let there = match &this {
         Some(Entry::Order(id)) => (talk.data.read()).contains_key(&format!("don:{}", text(id))),
-        other => other.is_some(),
+        None => sec == Sec::Skills && picked.is_some(),
+        _ => true,
     };
     use_aim(there);
     let choose = use_callback(move |id: String| {
@@ -289,7 +291,9 @@ pub(crate) fn Records(
     let empty = all.is_empty();
     let loading = kho.is_none()
         || (sec == Sec::Orders && listed.read().is_none() && !talk.settled)
-        || (sec.table().is_some() && facts.tables.is_empty() && !talk.settled);
+        || (sec.table().is_some() && facts.tables.is_empty() && !talk.settled)
+        || (sec == Sec::Skills && facts.skills.is_none());
+    let no_skills = sec == Sec::Skills && (facts.skills.as_ref()).is_some_and(|s| s.all.is_empty());
     let hidden = (listed.read().as_ref())
         .filter(|l| sec == Sec::Orders && l.tong > l.don.len() as u64)
         .map(|l| (l.don.len() as u64, l.tong));
@@ -302,7 +306,7 @@ pub(crate) fn Records(
             .table(facts.records(sec).unwrap_or_default())
             .map(|_| t("kho.add")),
     };
-    let has_table = facts.records(sec).is_some();
+    let has_table = facts.records(sec).is_some() || sec == Sec::Skills;
     let panel = side.read().is_some();
     rsx! {
         section { class: "kt-ds", "aria-label": sec.title(),
@@ -342,6 +346,9 @@ pub(crate) fn Records(
             if sec == Sec::Prices {
                 p { class: "text-xs font-semibold text-[var(--warn)]", {t("kho.not_read")} }
             }
+            if no_skills && !empty {
+                p { class: "text-xs font-semibold text-[var(--warn)]", {t("kho.sk_none")} }
+            }
             {children}
             div { id: "kho-khung", class: "min-h-0 flex-1 overflow-auto", tabindex: "-1", "aria-label": t("kho.list"), "aria-busy": loading.to_string(),
                 if loading {
@@ -351,7 +358,7 @@ pub(crate) fn Records(
                     button { class: format!("mx-auto block {BTN}"), r#type: "button", onclick: move |_| talk.again.call(()), {t("plugintab.retry")} }
                 } else if empty {
                     p { class: "px-2 py-10 text-center text-[var(--text-muted)]", "data-role": "kho-trong",
-                        {t(if !find.read().is_empty() { "kho.list_no_match" } else if sec == Sec::Waiting { "kho.words_done" } else { "kho.list_none" })}
+                        {t(if !find.read().is_empty() { "kho.list_no_match" } else if no_skills { "kho.sk_none" } else if sec == Sec::Waiting { "kho.words_done" } else { "kho.list_none" })}
                         // The two lists that orders and people fill say how.
                         match sec {
                             Sec::Materials if find.read().is_empty() => rsx! { br {} {t("kho.materials_none_why")} },
@@ -399,8 +406,11 @@ pub(crate) fn Records(
                     cover.set(false);
                     focus("#kho-khung [aria-current=\"true\"]");
                 }, {t("kho.to_list")} }
-                if let (Some(k), Some(this)) = (kho.clone(), this) {
-                    Record { key: "{sec:?}-{picked:?}", sec, this, kho: k, facts, talk, disabled, display, thick, side, said, to_origin, on_go, on_open }
+                if let Some(name) = picked.clone().filter(|_| sec == Sec::Skills) {
+                    SkillRecord { key: "{name}", name, facts: facts.clone(), on_go }
+                } else if let (Some(k), Some(this)) = (kho.clone(), this) {
+                    Record { key: "{sec:?}-{picked:?}", sec, this, kho: k, facts: facts.clone(), talk, disabled, display, thick, side, said, to_origin, on_go, on_open }
+                    {looked_up_by(sec, &facts, on_go)}
                 } else if !loading {
                     p { class: NOTE, {t("kho.pick_one")} }
                 }
@@ -503,7 +513,7 @@ fn changes_of(kho: &Kho, name: &str) -> Vec<Change> {
 }
 
 /// A part of the record: its level, title and what is in it.
-fn part(title: &str, level: Option<u8>, body: Element) -> Element {
+pub(crate) fn part(title: &str, level: Option<u8>, body: Element) -> Element {
     rsx! {
         section {
             h3 { {dot(level)} {title} }
@@ -512,7 +522,7 @@ fn part(title: &str, level: Option<u8>, body: Element) -> Element {
     }
 }
 
-fn nothing(words: &str) -> Element {
+pub(crate) fn nothing(words: &str) -> Element {
     rsx! { p { class: NOTE, {words} } }
 }
 
@@ -563,7 +573,7 @@ fn picked_columns(cols: &[Column], keys: &[&str], rows: &[&Row]) -> Element {
 }
 
 /// Words that lead to another entry.
-fn link(words: String, to: Go, on_go: Callback<Go>) -> Element {
+pub(crate) fn link(words: String, to: Go, on_go: Callback<Go>) -> Element {
     rsx! {
         button { class: "kt-lien", r#type: "button", onclick: move |_| on_go.call(to.clone()), {words} }
     }

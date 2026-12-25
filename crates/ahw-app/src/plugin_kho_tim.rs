@@ -12,6 +12,7 @@ use crate::plugin_kho_bc::Desk;
 use crate::plugin_kho_cap::{place_of, place_of_table};
 use crate::plugin_kho_ho_so::Go;
 use crate::plugin_kho_muc::{Facts, Place, Sec, Sheet, Spot, dot, thousands};
+use crate::plugin_kho_skill::{SKILLS, with_skills};
 use crate::strings::t;
 
 /// Rows of one table among the results; the store sends no more.
@@ -71,6 +72,7 @@ fn list_of(table: &str, words: &str, kho: &Kho, facts: &Facts) -> Option<To> {
             Place::new(sec, Spot::Sheet(Sheet::Data(table.to_owned())))
         }
         "tam_cong_doan" | "tam_hinh" | "tep" | "don_kho" => return None,
+        SKILLS => Place::new(Sec::Skills, Spot::Main),
         // The plates are looked up by a material of the store.
         "tam" => {
             words = kho.material(&words)?.ten.clone();
@@ -114,6 +116,7 @@ fn row_of(table: &str, row: &FoundRow, kho: &Kho, facts: &Facts) -> Option<To> {
     let own = place_of(&row.ma_id, kho, facts).filter(|go| go.1.is_some());
     let main = |sec, id| Some((Place::new(sec, Spot::Main), Some(id)));
     let named = || match table {
+        SKILLS => main(Sec::Skills, row.ten.clone()),
         "vat_lieu" | "bi_danh" => main(Sec::Materials, kho.material(&row.ten)?.ten.clone()),
         "khach" | "khach_2" | "khach_ten" | "khach_nguon" => {
             let mut all = kho.cong_ty.iter();
@@ -148,7 +151,8 @@ pub(crate) fn Finder(
     let found = query.as_ref().filter(|_| typed.read().trim() == asked);
     let found = found.and_then(|q| {
         let v = talk.data.read().get(q["khoa"].as_str()?)?.clone();
-        serde_json::from_value::<Found>(v).ok()
+        let found = serde_json::from_value::<Found>(v).ok()?;
+        Some(with_skills(found, facts.skills.as_ref(), &asked))
     });
     let desk = try_use_context::<Desk>();
     let go = use_callback(move |(to, message): (To, Option<(String, i64)>)| {

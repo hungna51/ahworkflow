@@ -34,6 +34,7 @@ use crate::plugin_kho_muc::{
     Facts, Focus, Nav, Part, Place, Sec, Sheet as Extra, Spot, TABS, items, scope, sheet_title,
     thousands,
 };
+use crate::plugin_kho_skill::{SkillTable, use_skills};
 use crate::plugin_kho_so_do::{Chart, Links};
 use crate::plugin_kho_tim::{Finder, To, use_words};
 use crate::plugin_tab::{Run, Target};
@@ -801,8 +802,10 @@ pub fn KhoScreen(
         run,
         use_callback(|()| {}),
     );
+    let skills = use_skills(sec == Sec::Skills);
     use_effect(move || {
-        let next = Facts::read(&base.data.read());
+        let mut next = Facts::read(&base.data.read());
+        next.skills = skills();
         if *facts.peek() != next {
             facts.set(next);
         }
@@ -1014,7 +1017,8 @@ pub fn KhoScreen(
             (Spot::Sheet(_), id) => start.set(id.unwrap_or_default()),
             (_, id)
                 if to.as_table
-                    && (facts.peek().records(to.sec).is_some() || to.sec == Sec::Orders) =>
+                    && (facts.peek().records(to.sec).is_some()
+                        || matches!(to.sec, Sec::Orders | Sec::Skills)) =>
             {
                 start.set(id.unwrap_or_default());
             }
@@ -1364,7 +1368,7 @@ pub fn KhoScreen(
                         }
                     }
                 } else {
-                    if !matches!(sec.part(), Part::Levels | Part::Skills) {
+                    if sec.part() != Part::Levels {
                         Nav { place: place.clone(), kho: kho.clone(), facts: facts(), on_go: go }
                     }
                     if let Spot::Four(what) = place.spot.clone() {
@@ -1389,8 +1393,8 @@ pub fn KhoScreen(
                             chart,
                             on_go: jump,
                         }
-                    } else if sec == Sec::Skills {
-                        p { class: "w-full px-5 py-12 text-center text-[var(--text-muted)]", {t("kho.skills_later")} }
+                    } else if sec == Sec::Skills && place.as_table {
+                        SkillTable { key: "{place:?}-{start}", place: place.clone(), facts: facts(), start: start(), on_go: jump, {head} }
                     } else if records {
                         Records {
                             // Another branch is another list: its search starts empty.

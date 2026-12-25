@@ -31,6 +31,8 @@ pub(crate) struct Desk {
     pub message: Signal<Option<(String, i64)>>,
     /// A person was led to a record that may still be on its way: its heading takes the focus.
     pub aim: Signal<bool>,
+    /// The file of a skill a link leads to, for the record that opens next.
+    pub page: Signal<Option<String>>,
     /// The last refusal and the boxes the store says it is about.
     pub refusal: Signal<(String, Vec<String>)>,
 }
@@ -50,6 +52,7 @@ impl Desk {
             asking: Signal::new(false),
             message: Signal::new(None),
             aim: Signal::new(false),
+            page: Signal::new(None),
             refusal: Signal::new(Default::default()),
         }
     }

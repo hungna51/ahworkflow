@@ -493,9 +493,9 @@ button.kt-ra:hover { background: var(--hover-bg); }
 .kt-hs > header h2 { flex: 1 1 180px; font-size: 18px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .kt-hs > section { display: flex; flex-direction: column; gap: 8px; }
 .kt-hs > section > h3 { font-weight: 600; }
-:is(.kt-hs, .kt-bon) > section table { width: 100%; border-collapse: collapse; }
-:is(.kt-hs, .kt-bon) > section th { padding: 6px 14px 6px 0; font-size: 12px; font-weight: 600; color: var(--text-muted); text-align: left; white-space: nowrap; }
-:is(.kt-hs, .kt-bon) > section td { padding: 6px 14px 6px 0; border-top: 1px solid var(--border-c); font-variant-numeric: tabular-nums; }
+:is(.kt-hs > section, .kt-bon > section, .kt-md, .kt-sk) table { width: 100%; border-collapse: collapse; }
+:is(.kt-hs > section, .kt-bon > section, .kt-md, .kt-sk) th { padding: 6px 14px 6px 0; font-size: 12px; font-weight: 600; color: var(--text-muted); text-align: left; white-space: nowrap; }
+:is(.kt-hs > section, .kt-bon > section, .kt-md, .kt-sk) td { padding: 6px 14px 6px 0; border-top: 1px solid var(--border-c); font-variant-numeric: tabular-nums; }
 .kt-phai :is(th, td):not(:first-child) { text-align: right; }
 .kt-ma { display: inline-flex; align-items: center; height: 28px; padding: 0 8px; border: 1px solid var(--border-c); border-radius: 8px; background: var(--surface); font-size: 12px; color: var(--accent-c); white-space: nowrap; }
 button.kt-ma:hover { background: var(--hover-bg); }
@@ -563,6 +563,18 @@ td .kt-vet dd::after { content: "\A"; white-space: pre; }
 .kt-luoi small { display: block; font-size: 11.5px; font-weight: 400; }
 .kt-lien { color: var(--accent-c); font-weight: 600; text-align: left; }
 .kt-lien:hover { text-decoration: underline; }
+.kt-sk td { min-width: 110px; vertical-align: top; }
+.kt-md { max-width: 86ch; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.kt-md :is(h3, h4) { margin-top: 10px; font-size: 17px; font-weight: 600; }
+.kt-md h5 { margin-top: 6px; font-size: 15px; font-weight: 600; }
+.kt-md p { white-space: normal; }
+.kt-md code { padding: 1px 5px; border-radius: 4px; background: var(--hover-bg); font-size: 12.5px; }
+.kt-md pre { padding: 10px 12px; background: var(--surface); }
+.kt-md pre code { padding: 0; background: none; overflow-wrap: normal; word-break: normal; }
+.kt-md :is(td, th) { min-width: 90px; white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
+.kt-muc-luc { padding: 8px 12px; border: 1px solid var(--border-c); border-radius: 8px; }
+.kt-muc-luc summary { cursor: pointer; font-weight: 600; }
+.kt-muc-luc div { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; }
 .kt-ve { display: none; }
 @container (min-width: 860px) {
   .kt-cho > #kho-ben > header button { display: none; }

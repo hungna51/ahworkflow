@@ -55,6 +55,7 @@ mod plugin_kho_kiem;
 mod plugin_kho_lo;
 mod plugin_kho_luoi;
 mod plugin_kho_muc;
+mod plugin_kho_skill;
 mod plugin_kho_so_do;
 mod plugin_kho_tim;
 mod plugin_mau;
