@@ -8,7 +8,7 @@ mod khung;
 pub mod mo_hinh;
 mod mo_ta;
 pub mod nho;
-mod trang;
+pub(crate) mod trang;
 pub(crate) mod ve;
 
 use std::path::PathBuf;

@@ -127,6 +127,7 @@ mod g19_the_hoi;
 mod g19_the_hoi_2;
 mod g19_thu_muc;
 mod g19_thu_muc_soat;
+mod g21_kho_du_lieu;
 mod g22_cai_dat;
 mod g22_don;
 mod g22_workflow;

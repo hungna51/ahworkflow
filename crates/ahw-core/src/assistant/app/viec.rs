@@ -171,6 +171,14 @@ pub const WORK: &[(&str, &str, By)] = &[
         "xác nhận bằng chứng, xác nhận dòng dữ liệu, chọn một trong hai",
         User("kho cần dấu của người"),
     ),
+    // Kho dữ liệu: orders, plates, talk and the search for alike ones are the plugin's own tools.
+    (
+        "Kho dữ liệu",
+        "xem bảng DuckDB, sơ đồ điểm, đường đi của vector",
+        User(
+            "hình để người xem; trợ lý đọc đơn, tấm, tin và dữ liệu tri thức bằng công cụ của plugin kho",
+        ),
+    ),
 ];
 
 /// The command layer, by its functions that write the log.

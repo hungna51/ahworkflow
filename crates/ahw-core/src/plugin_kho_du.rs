@@ -632,6 +632,27 @@ pub struct Order {
     /// Errors reported on the order, one ready line each.
     #[serde(deserialize_with = "or_empty")]
     pub loi: Vec<String>,
+    /// What the customer wrote under 注意.
+    #[serde(deserialize_with = "or_empty")]
+    pub chu_y: String,
+    /// The DWG and JWW files that have no DXF yet, and why.
+    #[serde(deserialize_with = "or_empty")]
+    pub chua_doi: Vec<NotDone>,
+    /// Where its files are; not every machine has that folder.
+    #[serde(deserialize_with = "or_empty")]
+    pub thu_muc: String,
+}
+
+/// A CAD file of the customer that could not be turned into DXF.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct NotDone {
+    #[serde(deserialize_with = "or_empty")]
+    pub phan: String,
+    #[serde(deserialize_with = "or_empty")]
+    pub ten: String,
+    #[serde(deserialize_with = "or_empty")]
+    pub ly_do: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -731,6 +752,7 @@ pub struct Piece {
     pub cong_doan: Vec<Step>,
     /// How the flat size fits the sheets in stock.
     pub kho: Value,
+    pub canh_bao: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -745,6 +767,8 @@ pub struct OrderFile {
     pub duong_dan: String,
     #[serde(deserialize_with = "or_empty")]
     pub loai: String,
+    /// The file of the same folder this DXF was made from.
+    pub doi_tu: Option<String>,
 }
 
 /// The five folder parts of an order, as the store lays them out.
@@ -798,9 +822,43 @@ pub struct Detail {
     pub chat: Vec<Message>,
     /// Who locked and unlocked the order.
     pub lich_su: Vec<Entry>,
+    pub lien_quan: Kin,
+}
+
+/// The orders this one was made after, and those made after it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Kin {
+    #[serde(deserialize_with = "or_empty")]
+    pub goc: Vec<OtherOrder>,
+    #[serde(deserialize_with = "or_empty")]
+    pub sau: Vec<OtherOrder>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct OtherOrder {
+    /// `null`: that order is not in the store.
+    pub id: Value,
+    #[serde(deserialize_with = "or_empty")]
+    pub ma: String,
+    pub so_tam: u64,
 }
 
 impl Detail {
+    /// The DXF made from this file.
+    pub fn dxf_of(&self, f: &OrderFile) -> Option<&OrderFile> {
+        (self.tep.iter()).find(|d| d.phan == f.phan && d.doi_tu.as_ref() == Some(&f.ten))
+    }
+
+    /// Why this file has no DXF yet.
+    pub fn not_done(&self, f: &OrderFile) -> Option<&str> {
+        let phan = text(&f.phan);
+        (self.don.chua_doi.iter())
+            .find(|c| c.phan == phan && c.ten == f.ten)
+            .map(|c| c.ly_do.as_str())
+    }
+
     /// The path of a plate's picture: the file of that name among the plates' own files.
     pub fn picture_path(&self, p: &Picture) -> Option<String> {
         let file = (self.tep.iter()).find(|f| f.ten == p.tep && text(&f.phan).starts_with('2'))?;
@@ -825,6 +883,10 @@ pub struct Hit {
     #[serde(deserialize_with = "or_empty")]
     pub ma: String,
     pub id_don: Value,
+    /// Its place in the chat of the order; an older store does not say it.
+    pub stt: Option<i64>,
+    #[serde(deserialize_with = "or_empty")]
+    pub khach: String,
     #[serde(deserialize_with = "or_empty")]
     pub luc: String,
     #[serde(deserialize_with = "or_empty")]

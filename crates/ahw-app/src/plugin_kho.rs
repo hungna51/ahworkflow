@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::plugin_bang_filters::chevron;
+use crate::plugin_dl::{DATA, KnowLink, Known, Ways};
 use crate::plugin_kho_bang::{BendNumbers, Group as Data, KhoData, toast, use_kept_talk};
 use crate::plugin_kho_bc::{
     AskBox, Desk, PEOPLE, ProofBox, ProofForm, WhoBox, trace, trace_lines, use_ask, use_proof,
@@ -634,6 +635,35 @@ pub(crate) fn other_names(c: &Company) -> Vec<String> {
 }
 
 /// Both names on one line, for a choice or a heading.
+/// The entry of the store that an order names. A company of level 2 is written `A › B` there.
+fn entry_of(what: &Known, kho: &Kho, facts: &Facts) -> Option<String> {
+    match what {
+        Known::Firm(name) => {
+            let (up, last) = match name.rsplit_once(" › ") {
+                Some((up, last)) => (Some(up), last),
+                None => (None, name.as_str()),
+            };
+            let named = |c: &&Company| {
+                c.ten == *name
+                    || c.ten == last
+                    || c.shown() == last
+                    || c.gop.iter().any(|g| g == last)
+            };
+            let mut all: Vec<&Company> = kho.cong_ty.iter().filter(named).collect();
+            // The same name may stand under two firms.
+            all.sort_by_key(|c| c.cap_1.as_deref() != up);
+            all.first().map(|c| c.id())
+        }
+        Known::Material(name) => {
+            (kho.vat_lieu.iter().find(|m| m.ten == *name)).map(|m| m.ten.clone())
+        }
+        Known::Work(name) => (items(Sec::Works, kho, facts, "").into_iter())
+            .find(|i| i.name == *name)
+            .map(|i| i.id),
+        Known::Cases => None,
+    }
+}
+
 pub(crate) fn full_name(c: &Company) -> String {
     match &c.am {
         Some(am) if am != c.shown() => format!("{} · {am}", c.shown()),
@@ -1101,6 +1131,55 @@ pub fn KhoScreen(
         focus(if lit { ".kt-sang" } else { "#kho-cap-ten" });
     });
     use_context_provider(|| See(see));
+    // A name in the record of an order leads to its entry, here or from the data store (G21).
+    let ways = try_use_context::<Ways>();
+    let mut from_order = use_signal(|| None::<(Value, String)>);
+    let mut seek = use_signal(|| None::<Known>);
+    // Taken once the store has answered: the screen of a tab still loading may be drawn anew.
+    let ready = kho.is_some();
+    use_effect(use_reactive!(|ready| {
+        if let Some(mut w) = ways
+            && w.know.read().is_some()
+            && ready
+        {
+            seek.set(w.know.take());
+            from_order.set(w.back.take());
+        }
+    }));
+    let know = use_callback(move |to: Known| seek.set(Some(to)));
+    use_context_provider(|| KnowLink(know));
+    let sought =
+        (kho.as_ref().zip(seek())).map(|(k, what)| (entry_of(&what, k, &facts.read()), what));
+    use_effect(use_reactive!(|(sought, sec)| {
+        let Some((id, what)) = sought else { return };
+        let (at, table, words) = match what {
+            Known::Firm(name) => (Sec::Firms, "khach", name),
+            Known::Material(name) => (Sec::Materials, "vat_lieu", name),
+            Known::Work(name) => (Sec::Works, "cong_doan", name),
+            Known::Cases => (Sec::Cases, "truong_hop", String::new()),
+        };
+        let place = Place::new(at, Spot::Main);
+        if sec != at {
+            // The rows of a section are asked for once it is open.
+            return go.call(place);
+        }
+        if at == Sec::Works && facts.peek().rows("cong_doan").is_empty() {
+            return;
+        }
+        seek.set(None);
+        match id {
+            _ if at == Sec::Cases => {}
+            Some(id) => jump.call((place, Some(id))),
+            None => follow.call(To::Table {
+                table: table.to_owned(),
+                place: Place {
+                    as_table: true,
+                    ..place
+                },
+                words,
+            }),
+        }
+    }));
     // Another tab opens where it was left.
     let turn = use_callback(move |to: usize| {
         let was = places.peek()[to].clone();
@@ -1270,6 +1349,18 @@ pub fn KhoScreen(
             "data-role": "kho",
             div { class: "kt-dau",
                 h2 { class: "truncate text-base font-semibold", {title} }
+                if let (Some((id, code)), Some(mut w)) = (from_order(), ways) {
+                    button {
+                        class: SMALL,
+                        r#type: "button",
+                        "data-role": "kho-ve-don",
+                        onclick: move |_| {
+                            w.order.set(Some(id.clone()));
+                            w.tab.call(DATA);
+                        },
+                        {t("kho.back_to_order")} " {code}"
+                    }
+                }
                 if finds {
                     Finder { words, kho: kho.clone(), facts: facts(), talk: top, on_go: follow }
                     button {
@@ -4566,5 +4657,26 @@ mod tests {
         };
         assert!(head(false).contains("table-cell"));
         assert!(head(true).contains("hidden") && !head(true).contains("table-cell"));
+    }
+
+    /// G21: an order writes a company as `A › B`, or as a name that was merged since.
+    #[test]
+    fn a_name_in_an_order_finds_its_entry() {
+        let kho: Kho = serde_json::from_value(json!({
+            "cong_ty": [{ "ten": "Chi nhánh", "cap_1": "Hãng B" }, { "ten": "Chi nhánh", "cap_1": "Hãng A" },
+                { "ten": "Hãng A", "gop": ["Hãng cũ"] }],
+            "vat_lieu": [{ "ten": "SPCC" }]
+        }))
+        .unwrap();
+        let of = |k: Known| entry_of(&k, &kho, &Facts::default());
+        let firm = |s: &str| of(Known::Firm(s.into()));
+        assert_eq!(
+            firm("Hãng A › Chi nhánh").as_deref(),
+            Some("Hãng A › Chi nhánh")
+        );
+        assert_eq!(firm("Hãng cũ").as_deref(), Some("Hãng A"));
+        assert_eq!(firm("Không có"), None);
+        assert_eq!(of(Known::Material("SPCC".into())).as_deref(), Some("SPCC"));
+        assert_eq!(of(Known::Work("Bẻ".into())), None);
     }
 }

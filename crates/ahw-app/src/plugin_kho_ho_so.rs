@@ -708,7 +708,7 @@ fn Record(
             })
             .collect();
         return rsx! {
-            OrderView { detail: detail.clone(), disabled, display, act: talk.act, on_origin: to_origin, said, quiet: true }
+            OrderView { key: "{text(&detail.don.id)}", detail: detail.clone(), disabled, display, act: talk.act, on_origin: to_origin, said, quiet: true }
             if let Some(why) = (talk.refused)().or(said()) {
                 p { class: "break-words text-[var(--err)]", role: "alert", {why} }
             }

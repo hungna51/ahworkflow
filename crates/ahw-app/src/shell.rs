@@ -140,7 +140,7 @@ impl TabIcon {
             None => match tab {
                 "kho-tri-thuc" => Self::Book,
                 "don" => Self::List,
-                "kho" => Self::FolderCheck,
+                "kho-du-lieu" => Self::FolderCheck,
                 _ => Self::Plugin,
             },
         }
@@ -1147,9 +1147,9 @@ mod tests {
                 icon: None,
             },
             PluginNav {
-                plugin: "teams".into(),
-                tab: "kho".into(),
-                title: "Kho hoàn thành".into(),
+                plugin: "ohta-kho".into(),
+                tab: "kho-du-lieu".into(),
+                title: "Kho dữ liệu".into(),
                 icon: None,
             },
             PluginNav {
