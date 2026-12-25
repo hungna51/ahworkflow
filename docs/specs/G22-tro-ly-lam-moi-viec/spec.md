@@ -128,7 +128,7 @@ Kho tri thức: công cụ của plugin `ohta-kho` đã làm được gần hế
 6. Trợ lý không còn nhắc tới "workflow trống" hay khối nối dây.
 7. Trợ lý thử ghi thẳng vào `mo-ta\*.json`: bị chặn.
 
-**Đợt 2**, ghi thật chỉ ở đơn thử `132307`
+**Đợt 2**, ghi thật chỉ ở đơn thử của PO
 
 8. Sửa một cột ngoài năm cột cũ: thẻ hiện giá trị cũ và mới. Từ chối thì không có gì đổi.
 9. Sửa nhiều đơn: kiểm tới thẻ hỏi, có đủ danh sách đơn, rồi từ chối. Ghi thật chỉ với đơn thử.

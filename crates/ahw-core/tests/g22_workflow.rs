@@ -424,11 +424,11 @@ fn g22_a_skill_is_made_a_process_taken_away_and_a_run_asked() {
     call(
         &t,
         "process_run",
-        json!({ "skill": "moi", "order": "132307" }),
+        json!({ "skill": "moi", "order": "100001" }),
     );
     let run = UiAsk::Run {
         skill: "moi".into(),
-        order: Some("132307".into()),
+        order: Some("100001".into()),
     };
     assert!(r.host.asks.lock().unwrap().contains(&run));
     for n in [
