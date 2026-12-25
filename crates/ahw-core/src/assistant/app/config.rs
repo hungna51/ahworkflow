@@ -703,9 +703,7 @@ fn planned(t: &Tools, args: &Value) -> Result<(Value, Value), String> {
     let before = model_now(t, id)?;
     let mut after = before.clone();
     if before.is_null() {
-        let mut blank = models::blank();
-        id.clone_into(&mut blank.id);
-        after = json!({ "model": models::to_value(&blank), "options": json(&ModelOptions::default())? });
+        after = blank(id)?;
     }
     let given = args.as_object().ok_or("thiếu đối số")?;
     let mut model = after["model"].as_object().cloned().unwrap_or_default();
@@ -751,20 +749,23 @@ fn put<'a>(
     Ok(())
 }
 
-/// The fields that differ, as "ô: cũ → mới".
-fn differs(before: &Value, after: &Value) -> Vec<String> {
+/// The fields that differ, as "ô: cũ → mới"; of a new model, those that are not as in a blank one.
+fn differs(before: &Value, after: &Value) -> Result<Vec<String>, String> {
+    let blank = blank("")?;
+    let new = before.is_null();
+    let before = if new { &blank } else { before };
     let mut out = Vec::new();
     for part in ["model", "options"] {
         let empty = Map::new();
-        let new = after[part].as_object().unwrap_or(&empty);
+        let now = after[part].as_object().unwrap_or(&empty);
         let old = before[part].as_object().unwrap_or(&empty);
-        for k in new
+        for k in now
             .keys()
-            .chain(old.keys().filter(|k| !new.contains_key(*k)))
+            .chain(old.keys().filter(|k| !now.contains_key(*k)))
         {
             let (a, b) = (&before[part][k], &after[part][k]);
-            if a != b && !(before.is_null() && (b.is_null() || *b == json!(""))) {
-                let from = if before.is_null() {
+            if a != b {
+                let from = if new {
                     String::new()
                 } else {
                     format!("{} → ", said(a))
@@ -773,7 +774,13 @@ fn differs(before: &Value, after: &Value) -> Vec<String> {
             }
         }
     }
-    out
+    Ok(out)
+}
+
+fn blank(id: &str) -> Result<Value, String> {
+    let mut blank = models::blank();
+    id.clone_into(&mut blank.id);
+    Ok(json!({ "model": models::to_value(&blank), "options": json(&ModelOptions::default())? }))
 }
 
 fn save_words(t: &Tools, args: &Value) -> Result<String, String> {
@@ -784,14 +791,17 @@ fn save_words(t: &Tools, args: &Value) -> Result<String, String> {
     } else {
         format!("Sửa model `{id}`. Khóa đã lưu của model sẽ được gửi tới địa chỉ ghi dưới đây")
     };
-    Ok(format!("{head}\n{}", differs(&before, &after).join("\n")))
+    Ok(format!("{head}\n{}", differs(&before, &after)?.join("\n")))
 }
 
 fn save_model(t: &Tools, args: &Value) -> Result<Value, String> {
     let id = text(args, "id")?;
     let (before, after) = planned(t, args)?;
     let what = if before.is_null() { "Thêm" } else { "Sửa" };
-    let words = format!("{what} model {id}: {}", differs(&before, &after).join("; "));
+    let words = format!(
+        "{what} model {id}: {}",
+        differs(&before, &after)?.join("; ")
+    );
     let asked = level(t, "model_save", args) == Some(Level::Ask);
     let undo_id = change(
         t,
@@ -801,7 +811,7 @@ fn save_model(t: &Tools, args: &Value) -> Result<Value, String> {
         asked,
         &after,
     )?;
-    Ok(json!({ "id": id, "changed": differs(&before, &after), "undo_id": undo_id }))
+    Ok(json!({ "id": id, "changed": differs(&before, &after)?, "undo_id": undo_id }))
 }
 
 fn remove_words(t: &Tools, args: &Value) -> Result<String, String> {

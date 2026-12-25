@@ -325,7 +325,11 @@ pub fn SettingsView(
     });
     let draft = try_use_context::<ModelsDraft>();
     use_effect(move || {
-        let dirty = models.read().view.dirty();
+        // The form that adds one is written in too.
+        let dirty = {
+            let page = models.read();
+            page.view.dirty() || page.view.add_open
+        };
         if let Some(ModelsDraft(mut draft)) = draft
             && *draft.peek() != dirty
         {

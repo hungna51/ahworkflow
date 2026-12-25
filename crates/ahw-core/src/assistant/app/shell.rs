@@ -55,7 +55,8 @@ pub(super) fn rows() -> Vec<Row> {
             "Mở một trang của app cho người dùng xem: `workflow`, `settings/<trang>` \
              (appearance, language, storage, models, actions, assistant, update, plugins, files), \
              `plugin/<id>` (cài đặt của plugin), `tab/<plugin>` hoặc `tab/<plugin>/<tab>` (tab của plugin). Sai tên thì trả \
-             danh sách trang đang có.",
+             danh sách trang đang có. Trang Cài đặt che bảng trợ lý và thẻ hỏi: mở sau khi các việc phải \
+             hỏi đã xong.",
             Level::Read,
             &["page"],
             json!({ "page": { "type": "string" } }),
