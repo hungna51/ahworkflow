@@ -19,6 +19,8 @@
 //!   settings [fail]  outputs = { "settings", "reversed" }: the `AHW_SETTING_*` variables and
 //!             each value reversed; `fail` prints them on stderr and exits 1
 //!   argv ...  outputs = { "argv": <the arguments after `argv`>, "env": <$AHW_T or null> }
+//!   tab don|...     with a `teams.json` in the working directory: the Teams plugin with its orders,
+//!             views, tags and Auto rules in that file (see `teams`)
 //!   tab <json>      print <json> as it is (a plugin tab's reply)
 //!   tab-file <f>    print the file <f> of the working directory (a view too long for a command line)
 //!   tab-argv ...    a text view that shows the arguments after `tab-argv`
@@ -33,6 +35,316 @@ use std::process::ExitCode;
 
 const ATTEMPTS_FILE: &str = ".ahw-test-plugin-attempts";
 const HUNG_FILE: &str = ".ahw-test-plugin-hung";
+
+/// `{orders: [{id, cells: {TT, ...}, files: [], messages: []}], views, default, tags, auto, fail}`;
+/// `calls.jsonl` gets every call that writes.
+const TEAMS_FILE: &str = "teams.json";
+
+/// A Teams plugin that keeps everything in one file, for the tools of the assistant (G22 part 2).
+fn teams(args: &[String], stdin: &serde_json::Value) -> ExitCode {
+    use serde_json::{Value, json};
+    let file = std::path::Path::new(TEAMS_FILE);
+    let read = std::fs::read_to_string(file).unwrap_or_default();
+    let mut all: Value = serde_json::from_str(&read).expect("teams.json");
+    let before = all.clone();
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let answer = teams_answer(&words, stdin, &mut all);
+    if all != before {
+        std::fs::write(file, serde_json::to_string_pretty(&all).expect("json")).expect("write");
+        let line = json!({ "args": args, "stdin": stdin }).to_string() + "\n";
+        let log = (std::fs::OpenOptions::new().create(true).append(true)).open("calls.jsonl");
+        std::io::Write::write_all(&mut log.expect("log"), line.as_bytes()).expect("log");
+    }
+    match answer {
+        Ok(v) => {
+            println!("{v}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+const TEAMS_COLS: [(&str, &str, &str); 5] = [
+    ("Title", "Mã đơn", "text"),
+    ("TT", "Trạng thái", "choice"),
+    ("HAN", "Hạn", "date"),
+    ("GC", "Ghi chú", "text"),
+    ("PT", "Phụ trách", "person"),
+];
+
+fn teams_answer(
+    words: &[&str],
+    stdin: &serde_json::Value,
+    all: &mut serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    use serde_json::{Value, json};
+    const SOURCE: &str = "Đơn thử";
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let named = |l: &Value, name: &Value| {
+        (l.as_array().into_iter().flatten()).position(|v| &v["ten"] == name && !name.is_null())
+    };
+    let default = all["default"].as_str().unwrap_or("ALL").to_owned();
+    let views = |all: &Value| {
+        let default = all["default"].as_str().unwrap_or("ALL");
+        let first = json!({ "ten": "ALL", "co_san": true, "ba": {"nhom": [], "sap_xep": null, "loc": {}}, "mau": all["colors"].as_array().cloned().unwrap_or_default() });
+        let mut out = vec![first];
+        out.extend(list(&all["views"]));
+        for v in &mut out {
+            v["mac_dinh"] = json!(v["ten"] == default);
+        }
+        out
+    };
+    let mut cols = TEAMS_COLS;
+    if all["reversed"] == json!(true) {
+        cols.reverse();
+    }
+    match words {
+        ["don"] => {
+            let q = &stdin["truy_van"];
+            let wanted = |o: &Value| {
+                let by_id = (q["ids"].as_array()).is_none_or(|ids| ids.contains(&o["id"]));
+                let by_col = (q["loc"].as_object().into_iter().flatten())
+                    .all(|(c, w)| w.as_array().is_none_or(|w| w.contains(&o["cells"][c])));
+                let text = q["tim"]["chuoi"].as_str().unwrap_or_default();
+                by_id && by_col && o["cells"].to_string().contains(text)
+            };
+            let rows: Vec<Value> = (list(&all["orders"]).iter())
+                .filter(|o| wanted(o))
+                .map(|o| {
+                    let cells = cols.map(|(c, ..)| o["cells"][c].as_str().unwrap_or("").to_owned());
+                    json!({ "id": o["id"], "cells": cells })
+                })
+                .collect();
+            let col = |(n, l, k): (&str, &str, &str)| {
+                let choices = if k == "choice" {
+                    json!([{ "gia_tri": "Mới" }, { "gia_tri": "Đang làm" }, { "gia_tri": "Xong" }])
+                } else {
+                    json!([])
+                };
+                json!({ "ten": n, "ten_hien": l, "kieu": k, "nhieu": false, "lua_chon": choices })
+            };
+            Ok(
+                json!({ "view": "bang_don", "nguon": SOURCE, "nguon_ds": [{ "ten": SOURCE }],
+                "che_do_xem": q["che_do_xem"].as_str().unwrap_or(&default), "ds_che_do_xem": views(all),
+                "ap_dung": { "nhom": q["nhom"].as_array().cloned().unwrap_or_default(),
+                    "sap_xep": q["sap_xep"], "loc": q["loc"].as_object().cloned().unwrap_or_default() },
+                "cot": cols.map(col), "columns": cols.map(|c| c.1), "tong": rows.len(), "dong": rows }),
+            )
+        }
+        ["cua-so-don", "dang-dung"] => Ok(json!({ "tai_khoan": "AI (giả)", "tai_khoan_id": "ai" })),
+        ["cua-so-don", what] => {
+            let at = (list(&all["orders"]).iter()).position(|o| o["id"] == stdin["don"]);
+            let o = &mut all["orders"][at.ok_or("Không có đơn này.")?];
+            match *what {
+                "doc" => {
+                    let field = |(n, l, k): (&str, &str, &str)| {
+                        let mut f = json!({ "name": n, "label": l, "kind": k, "editable": n != "Title", "required": n == "TT" });
+                        if !o["cells"][n].is_null() {
+                            f["value"] = o["cells"][n].clone();
+                        }
+                        f
+                    };
+                    Ok(
+                        json!({ "lenh": "doc", "nguon": SOURCE, "tai_khoan": "AI (giả)",
+                        "don": { "id": o["id"], "ma": o["cells"]["Title"] },
+                        "form": { "groups": [{ "title": "", "fields": TEAMS_COLS.map(field) }] },
+                        "tab": [{ "ten": "ai", "nhan": "AI", "khung": "job", "sau": "chat", "ma_don": o["cells"]["Title"] }],
+                        "cot": [], "quyen": { "sua": true, "loi": null } }),
+                    )
+                }
+                "luu" => {
+                    let cells = stdin["cot"].as_object().cloned().unwrap_or_default();
+                    for (c, v) in &cells {
+                        o["cells"][c] = v.clone();
+                    }
+                    let done: Vec<&String> = cells.keys().collect();
+                    Ok(json!({ "lenh": "luu", "da_sua": done, "tai_khoan": "AI (giả)" }))
+                }
+                "tep-ds" => {
+                    let files: Vec<Value> = (list(&o["files"]).iter())
+                        .map(|f| json!({ "ten": f, "duong_dan": format!("/s/{}", f.as_str().unwrap_or("")), "co": 5 }))
+                        .collect();
+                    Ok(json!({ "lenh": "tep-ds", "tep": files }))
+                }
+                "tep-xoa" => {
+                    let mut files = list(&o["files"]);
+                    files.retain(|f| *f != stdin["ten"]);
+                    o["files"] = json!(files);
+                    Ok(json!({ "lenh": "tep-xoa" }))
+                }
+                "tep-mo" => {
+                    let name = stdin["duong_dan"].as_str().unwrap_or("").replace("/s/", "");
+                    let path = std::env::current_dir().unwrap_or_default().join(name);
+                    std::fs::write(&path, "tệp giả").map_err(|e| e.to_string())?;
+                    Ok(json!({ "lenh": "tep-mo", "duong_dan_may": path }))
+                }
+                "chat-doc" => Ok(
+                    json!({ "lenh": "chat-doc", "toi": { "id": "ai", "ten": "AI (giả)" }, "bo_cam_xuc": [],
+                    "chuoi": [{ "id": "c1", "kenh": "k", "cot": "x", "tin": list(&o["messages"]) }] }),
+                ),
+                "chat-gui" => {
+                    let mut all = list(&o["messages"]);
+                    all.push(json!({ "id": format!("m{}", all.len() + 1), "noi_dung": stdin["noi_dung"],
+                        "nguoi": "AI (giả)", "la_toi": true, "goc_id": "c1", "tep": [], "anh": [], "the": [],
+                        "nhac": stdin["tag"], "cam_xuc": [], "luc": "2026-12-25T05:00:00Z" }));
+                    o["messages"] = json!(all);
+                    Ok(
+                        json!({ "lenh": "chat-gui", "chuoi": "c1", "tao_chuoi_moi": false, "tai_khoan": "AI (giả)" }),
+                    )
+                }
+                "chat-cam-xuc" => {
+                    o["hearts"] = json!([stdin["tin"], stdin["bat"]]);
+                    Ok(json!({ "lenh": "chat-cam-xuc" }))
+                }
+                _ => Err("Plugin giả không có lệnh này.".into()),
+            }
+        }
+        ["sua-nhieu"] => {
+            let (mut done, mut failed) = (vec![], vec![]);
+            for o in all["orders"].as_array_mut().into_iter().flatten() {
+                if !list(&stdin["ids"]).contains(&o["id"]) {
+                    continue;
+                }
+                if o["locked"] == json!(true) {
+                    failed.push(json!({ "id": o["id"], "ly_do": "Không có quyền sửa đơn này" }));
+                    continue;
+                }
+                for (c, v) in stdin["o"].as_object().into_iter().flatten() {
+                    o["cells"][c] = v.clone();
+                }
+                done.push(o["id"].clone());
+            }
+            Ok(
+                json!({ "view": "sua_nhieu", "nguon": SOURCE, "tai_khoan": "AI (giả)", "da_sua": done, "loi": failed }),
+            )
+        }
+        ["che-do-xem-luu"] => {
+            let (op, name) = (stdin["thao_tac"].as_str().unwrap_or(""), &stdin["ten"]);
+            let at = named(&all["views"], name);
+            let known = || at.ok_or_else(|| format!("Không có chế độ xem {name}."));
+            let mut list = list(&all["views"]);
+            match op {
+                "ds" => {}
+                "luu" if at.is_some() => return Err(format!("Đã có chế độ xem {name}.")),
+                "luu" => list.push(json!({ "ten": name, "co_san": false, "ba": stdin["truy_van"], "mau": stdin["mau"].as_array().cloned().unwrap_or_default() })),
+                "ghi_de" => list[known()?]["ba"] = stdin["truy_van"].clone(),
+                "doi_ten" => list[known()?]["ten"] = stdin["ten_moi"].clone(),
+                "xoa" => {
+                    list.remove(known()?);
+                    if *name == default {
+                        all["default"] = json!("ALL");
+                    }
+                }
+                "mac_dinh" => {
+                    known()?;
+                    all["default"] = name.clone();
+                }
+                "bo_mac_dinh" => all["default"] = json!("ALL"),
+                "mau_ghi" if name == "ALL" => all["colors"] = stdin["mau"].clone(),
+                "mau_ghi" => list[known()?]["mau"] = stdin["mau"].clone(),
+                _ => return Err(format!("Thao tác `{op}` không có")),
+            }
+            all["views"] = json!(list);
+            Ok(
+                json!({ "view": "che_do_xem", "nguon": SOURCE, "ds_che_do_xem": views(all), "thong_bao": "Xong." }),
+            )
+        }
+        ["tag"] => {
+            let (op, name) = (stdin["thao_tac"].as_str().unwrap_or(""), &stdin["ten"]);
+            let at = named(&all["tags"], name);
+            let known = || at.ok_or_else(|| format!("Không có tag {name}."));
+            let mut list = list(&all["tags"]);
+            let mut counts = json!({});
+            match op {
+                "ds" => {}
+                "dem" => counts = json!({ "Tất cả": 3 }),
+                "tao" => {
+                    let loc = stdin["loc"].as_object().cloned().unwrap_or_default();
+                    let (col, want) = loc.iter().next().ok_or("Tag cần một cột.")?;
+                    let mut t =
+                        json!({ "ten": name, "cot": col, "mau": stdin["mau"], "mac_dinh": false });
+                    match &want["tuong_doi"] {
+                        Value::Null => t["gia_tri"] = want.clone(),
+                        rel => t["tuong_doi"] = rel.clone(),
+                    }
+                    list.push(t);
+                }
+                "sua" => {
+                    let t = &mut list[known()?];
+                    for (from, to) in [("ten_moi", "ten"), ("mau", "mau")] {
+                        if !stdin[from].is_null() {
+                            t[to] = stdin[from].clone();
+                        }
+                    }
+                }
+                "an" => {
+                    list.remove(known()?);
+                }
+                "thu-tu" => list.sort_by_key(|t| {
+                    let at =
+                        |n: &Value| (name.as_array().into_iter().flatten()).position(|x| x == n);
+                    at(&t["ten"]).unwrap_or(usize::MAX)
+                }),
+                _ => return Err(format!("Thao tác `{op}` không có")),
+            }
+            all["tags"] = json!(list);
+            Ok(
+                json!({ "view": "tag_ds", "nguon": SOURCE, "tag": list, "an": 0, "bang_mau": ["#F2C94C", "#6FCF97"],
+                "dem": counts, "thong_bao": "Xong.", "ghi_chu": [] }),
+            )
+        }
+        ["auto"] => {
+            let (op, name) = (stdin["thao_tac"].as_str().unwrap_or(""), &stdin["ten"]);
+            let at = named(&all["auto"], name);
+            let known = || at.ok_or_else(|| format!("Không có quy tắc Auto {name}."));
+            let rule = || {
+                let said = stdin["quy_tac"].as_str().unwrap_or_default();
+                let rule: Value = serde_json::from_str(said).map_err(|e| e.to_string())?;
+                if rule["khi"].is_null() {
+                    return Err("Quy tắc thiếu `khi`.".to_owned());
+                }
+                Ok(rule)
+            };
+            let mut list = list(&all["auto"]);
+            match op {
+                "ds" | "chay_den_han" => {}
+                "kiem" => {
+                    rule()?;
+                }
+                "them" => {
+                    let rule = rule()?;
+                    list.push(
+                        json!({ "ten": rule["ten"], "bat": false, "quy_tac": rule, "lich_su": [] }),
+                    );
+                }
+                "sua" => {
+                    let (rule, t) = (rule()?, &mut list[known()?]);
+                    t["ten"] = rule["ten"].clone();
+                    t["quy_tac"] = rule;
+                }
+                "bat" => list[known()?]["bat"] = stdin["bat"].clone(),
+                "xoa" => {
+                    list.remove(known()?);
+                }
+                "chay_thu" => {
+                    known()?;
+                }
+                "chay" => list[known()?]["lich_su"] = json!([{ "luc": "2026-12-25T05:00:00Z" }]),
+                _ => return Err(format!("Thao tác `{op}` không có")),
+            }
+            all["auto"] = json!(list);
+            Ok(
+                json!({ "view": "auto_ds", "nguon": SOURCE, "auto": list, "ghi_chu": [], "thong_bao": "Xong.",
+                "du_kien": [], "thong_bao_app": [], "workflow_goi": [] }),
+            )
+        }
+        ["tai-khoan"] => Ok(json!({ "tai_khoan": "AI", "mot_lan": true })),
+        _ => Err("Plugin giả không có lệnh này.".into()),
+    }
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -64,6 +376,11 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+
+    if args.first().map(String::as_str) == Some("tab") && std::path::Path::new(TEAMS_FILE).exists()
+    {
+        return teams(&args[1..], &request);
+    }
 
     let hung_before = std::path::Path::new(HUNG_FILE).exists();
     match args.first().map(String::as_str).unwrap_or("echo") {

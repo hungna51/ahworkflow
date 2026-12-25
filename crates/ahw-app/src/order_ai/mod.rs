@@ -6,17 +6,19 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ahw_core::assistant::app::AiAct;
 use ahw_core::assistant::ask::{self, ASK_USER, Picture};
 use ahw_core::assistant::confirm::{Card, Decision};
-use ahw_core::assistant::session::Line;
+use ahw_core::assistant::session::{Line, SessionEvent};
 use ahw_core::context::Context;
 use ahw_core::donai::SendKind;
 use ahw_core::donai::order::OrderRef;
 use ahw_core::donai::outbox::Status as Sent;
 use ahw_core::donai::teams::{PluginRun, SystemPlugin};
 use ahw_core::plugin_settings::ProcessEnv;
-use ahw_core::plugins::{PluginManager, Status as PluginStatus};
+use ahw_core::plugins::PluginManager;
 use dioxus::prelude::*;
+use serde_json::{Value, json};
 
 use crate::assistant::picture::Shown;
 use crate::assistant::{
@@ -43,19 +45,8 @@ mod tests;
 #[cfg(test)]
 mod wait_tests;
 
+pub use ahw_core::donai::teams::teams_tab;
 use hub::{OrderAi, Session};
-
-/// The installed plugin with the Orders tab: its id, folder and the tab's command.
-pub fn teams_tab(manager: &PluginManager) -> Option<(String, PathBuf, Vec<String>)> {
-    (manager.list().into_iter())
-        .filter(|r| r.status == PluginStatus::Enabled)
-        .find_map(|r| {
-            let info = manager.info(&r.id)?;
-            let tab = (info.tabs.into_iter())
-                .find(|tab| ahw_core::plugin_bang::is_orders_command(&tab.command))?;
-            Some((r.id.clone(), manager.plugin_dir(&r.id), tab.command))
-        })
-}
 
 /// The Teams plugin, ready to run.
 pub fn teams_plugin(manager: &PluginManager) -> Option<(String, Arc<dyn PluginRun>)> {
@@ -463,6 +454,60 @@ fn open(env: &AiEnv, o: &OrderOpen) -> Result<(Arc<OrderAi>, Arc<Session>), Stri
     };
     let session = hub.session(order, &o.code, Arc::new(plugin));
     Ok((hub, session))
+}
+
+/// What the assistant does to the session of an order (G22 item 28).
+pub fn asked(
+    manager: &PluginManager,
+    env: &AiEnv,
+    source: String,
+    id: String,
+    code: &str,
+    act: AiAct,
+) -> Result<Value, String> {
+    let none = || t("assistant.no_orders").to_owned();
+    let (plugin, run) = teams_plugin(manager).ok_or_else(none)?;
+    let hub = OrderAi::shared(&env.data_dir, env.ctx.clone())?;
+    let s = hub.session(OrderRef { plugin, source, id }, code, run);
+    do_asked(&hub, &s, act)
+}
+
+fn do_asked(hub: &OrderAi, s: &Session, act: AiAct) -> Result<Value, String> {
+    let started = hub.view(s).started;
+    let act = match act {
+        AiAct::Look => None,
+        AiAct::Start if started => return Err(t("order.ai.has_session").into()),
+        AiAct::Start => Some(PaneAct::Start),
+        _ if !started => return Err(t("order.ai.no_session").into()),
+        AiAct::Send(text) => Some(PaneAct::Send(text)),
+        AiAct::Stop => Some(PaneAct::Stop),
+        AiAct::Keep(on) => Some(PaneAct::Keep(on)),
+    };
+    if let Some(act) = act {
+        hub.act(s, act)?;
+    }
+    let now = hub.view(s);
+    let said = (now.lines.iter().rev()).find_map(|l| match &l.event {
+        SessionEvent::Assistant { text, .. } if !text.trim().is_empty() => Some(text.as_str()),
+        _ => None,
+    });
+    let status = match now.status {
+        Status::None => "none",
+        Status::ForYou => "waits_for_the_user",
+        Status::Queued => "queued",
+        Status::Running => "running",
+        Status::Idle => "idle",
+    };
+    Ok(json!({
+        "started": now.started,
+        "status": status,
+        "queued": now.queued,
+        "waiting_cards": now.cards.iter().map(|c| &c.summary).collect::<Vec<_>>(),
+        "sends": now.sends.len(),
+        "keep_warm": now.mark.as_ref().map(|m| m.keep),
+        "last_words": said,
+        "notice": now.notice,
+    }))
 }
 
 /// The AI tab of the window of order `o`. Draws nothing without [`AiCtx`].

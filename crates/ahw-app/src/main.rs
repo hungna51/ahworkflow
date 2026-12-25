@@ -615,7 +615,7 @@ fn app() -> Element {
             consume_context::<run::Hosts>(),
             tx,
         );
-        let host = Arc::new(host.with_ui(asker));
+        let host = Arc::new(host.with_ui(asker, consume_context::<Arc<PluginManager>>()));
         let tools = Arc::new(
             ahw_core::assistant::tools::Tools::new(ctx.clone(), &data_dir(), host.clone())
                 .with_plugins(consume_context::<Arc<PluginManager>>())
@@ -875,27 +875,18 @@ fn app() -> Element {
             }
         }
     });
-    let open_order = use_callback({
+    let show_order = use_callback({
         let settings = settings.clone();
-        move |key: String| {
-            let Some(order) = ahw_core::donai::order::OrderRef::from_key(&key) else {
-                return;
-            };
+        move |(source, id, code, ai_first): (String, String, String, bool)| {
             let manager = consume_context::<Arc<PluginManager>>();
-            let Some((plugin, dir, tab)) = order_ai::teams_tab(&manager) else {
-                return;
-            };
-            let code = ahw_core::donai::inbox::Inbox::new(&data_dir())
-                .book()
-                .get(&key)
-                .map(|k| k.code.clone())
-                .unwrap_or_default();
-            let opened = order_window::open(order_window::OrderOpen {
+            let (plugin, dir, tab) =
+                order_ai::teams_tab(&manager).ok_or_else(|| t("assistant.no_orders").to_owned())?;
+            order_window::open(order_window::OrderOpen {
                 plugin,
                 dir,
                 tab,
-                source: order.source,
-                id: order.id,
+                source,
+                id,
                 code,
                 labels: Vec::new(),
                 manager: Some(manager),
@@ -904,11 +895,21 @@ fn app() -> Element {
                     data_dir: data_dir(),
                 }),
                 settings: settings.clone(),
-                ai_first: true,
-            });
-            if let Err(e) = opened {
-                bell.write().push(Row::info(e, 0));
-            }
+                ai_first,
+            })
+        }
+    });
+    let open_order = use_callback(move |key: String| {
+        let Some(order) = ahw_core::donai::order::OrderRef::from_key(&key) else {
+            return;
+        };
+        let code = ahw_core::donai::inbox::Inbox::new(&data_dir())
+            .book()
+            .get(&key)
+            .map(|k| k.code.clone())
+            .unwrap_or_default();
+        if let Err(e) = show_order.call((order.source, order.id, code, true)) {
+            bell.write().push(Row::info(e, 0));
         }
     });
     use_context_provider(|| order_ai::service::OpenOrder(open_order));
@@ -1020,12 +1021,26 @@ fn app() -> Element {
         }
     });
     use_context_provider(|| quy_trinh::dieu_kien::TryRules(try_rules));
+    use_context_provider(|| quy_trinh::nho::AskedTable(Signal::new(None)));
     quy_trinh::nho::use_answers(
         use_context(),
-        use_callback(move |()| {
-            settings_open.set(false);
-            view.set(View::Workflow);
-        }),
+        quy_trinh::nho::Shows {
+            workflow: use_callback(move |()| {
+                settings_open.set(false);
+                view.set(View::Workflow);
+            }),
+            orders: use_callback(move |()| {
+                let manager = consume_context::<Arc<PluginManager>>();
+                let Some(at) = plugin_tab::orders_tab(&manager) else {
+                    return false;
+                };
+                settings_open.set(false);
+                plugin_tab.set(Some(at));
+                view.set(View::Plugin);
+                true
+            }),
+            order: show_order,
+        },
     );
     let open_item = use_callback(move |name: String| {
         use ahw_core::quy_trinh::so_do::{Store, item_of};

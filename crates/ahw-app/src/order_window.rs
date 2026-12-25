@@ -184,7 +184,14 @@ impl OrderOpen {
 pub struct Saved {
     pub plugin: String,
     pub source: String,
+    /// Empty: not an order but what the table keeps (views, tags, Auto rules).
     pub id: String,
+}
+
+impl Saved {
+    pub fn is_of(&self, source: &str) -> bool {
+        self.source.trim().eq_ignore_ascii_case(source.trim())
+    }
 }
 
 fn bus() -> &'static broadcast::Sender<Saved> {
@@ -194,6 +201,16 @@ fn bus() -> &'static broadcast::Sender<Saved> {
 
 pub fn subscribe() -> broadcast::Receiver<Saved> {
     bus().subscribe()
+}
+
+/// The tables of `source` read again: `id` was changed, or its views, tags or rules when empty.
+pub fn changed(plugin: String, source: String, id: String) {
+    let _ = bus().send(Saved { plugin, source, id });
+}
+
+/// Whether the window of this order has unsaved changes. On the thread of the windows only.
+pub fn is_dirty(source: &str, id: &str) -> bool {
+    WINDOWS.with(|w| w.borrow().is_dirty(source, id))
 }
 
 struct Handle {

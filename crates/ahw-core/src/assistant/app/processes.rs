@@ -234,7 +234,7 @@ fn rules_words(rules: &[Rule]) -> String {
 }
 
 /// Only the lines that change, as `- old` and `+ new`.
-fn lines_changed(old: &str, new: &str, most: usize) -> String {
+pub(super) fn lines_changed(old: &str, new: &str, most: usize) -> String {
     let all: Vec<String> = (skill::diff(old, new).into_iter())
         .filter_map(|l| match l {
             DiffLine::Same(_) => None,

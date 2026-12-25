@@ -291,7 +291,7 @@ pub struct Tools {
     pub(super) data_dir: PathBuf,
     pub(super) host: Arc<dyn Host>,
     env: Env,
-    plugins: Option<Arc<PluginManager>>,
+    pub(super) plugins: Option<Arc<PluginManager>>,
     remover: Option<Arc<dyn Remover + Send + Sync>>,
     flow: Option<Arc<dyn FlowAccess>>,
     /// The tools of the app's screens, instead of those of the old block canvas (G22).
