@@ -434,7 +434,8 @@
 .qt .qt-play button:hover { background: var(--qt-the2); }
 /* The gutter stays, or the scroll bar and the size of the picture chase each other. */
 .qt-draw > .qt-scroll.qt-fit { display: flex; padding: 10px; scrollbar-gutter: stable; }
-.qt-fit > svg { flex: none; margin: auto; }
+.qt-fit > * { margin: auto; }
+.qt-fit > svg { flex: none; }
 .qt-draw .qt-legend { align-items: center; position: relative; }
 .qt-legend [data-role=qt-play] { border-radius: 99px; padding: 3px 16px; color: var(--text); }
 /* The words of the show lie over the marks, so the picture above keeps its size. */
