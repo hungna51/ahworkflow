@@ -13,6 +13,7 @@ use dioxus::prelude::*;
 use serde_json::{Map, Value, json};
 
 use crate::plugin_dl::{GREEN, KnowLink, Known, Part, To, branch, pill, use_last};
+use crate::plugin_dl_bv::{Names, NamesView, firms};
 use crate::plugin_dl_ve::{cad_way, layers, way};
 use crate::plugin_kho::{BOX, BTN, NOTE, SMALL};
 use crate::plugin_kho_bang::{Note, use_settled_text};
@@ -21,13 +22,16 @@ use crate::plugin_kho_muc::thousands;
 use crate::strings::t;
 
 /// The collections: name in the store, title, what one row is, what its numbers are made from.
-const SETS: [(&str, &str, &str, &str); 5] = [
+const SETS: [(&str, &str, &str, &str); 6] = [
     ("trang", "dl.s_page", "dl.s_page_row", "dl.s_page_from"),
     ("anh", "dl.s_photo", "dl.s_photo_row", "dl.s_photo_from"),
     ("chat", "dl.s_chat", "dl.s_chat_row", "dl.s_chat_from"),
+    (NAMES, "dl.s_names", "dl.s_names_row", ""),
     ("hinh", "dl.s_cad", "dl.s_cad_row", "dl.s_cad_from"),
     ("mo_ta", "dl.s_order", "dl.s_order_row", "dl.s_order_from"),
 ];
+/// Not a collection of vectors: the customers' files by the name of their drawing.
+const NAMES: &str = "ban_ve";
 /// Drawings are compared by their shape and their numbers too, which needs nobody outside.
 pub(crate) const CAD: &str = "hinh";
 /// Records in a list at a time, and pictures.
@@ -74,6 +78,7 @@ pub(crate) struct Vectors {
     off: Signal<BTreeSet<usize>>,
     /// The layer of a drawing whose way is lit.
     layer: Signal<Option<usize>>,
+    names: Names,
 }
 
 fn sets() -> Value {
@@ -88,12 +93,12 @@ fn materials() -> Value {
     )
 }
 
-fn picture(id: &str) -> Value {
+pub(crate) fn picture(id: &str) -> Value {
     ask(VECTOR, json!({ "hanh_dong": "anh", "id": id }))
 }
 
 /// The questions for these pictures, a few more each time some have come.
-fn next_pictures(ids: &[String], data: &Map<String, Value>) -> Vec<Value> {
+pub(crate) fn next_pictures(ids: &[String], data: &Map<String, Value>) -> Vec<Value> {
     let mut waiting = 0;
     let mut all = vec![];
     for q in ids.iter().map(|id| picture(id)) {
@@ -136,6 +141,7 @@ impl Vectors {
             color: use_signal(|| false),
             off: use_signal(BTreeSet::new),
             layer: use_signal(|| None),
+            names: Names::hook(),
         };
         use_settled_text(
             s.typed,
@@ -285,6 +291,9 @@ impl Vectors {
     }
 
     pub fn wanted(self, data: &Map<String, Value>) -> Vec<Value> {
+        if (self.set)() == NAMES {
+            return [vec![sets()], self.names.wanted(data)].concat();
+        }
         let mut all = vec![sets(), materials()];
         let Some(on) = got::<Collections>(data, &sets()) else {
             return all;
@@ -418,21 +427,35 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
     let seen = state.seen();
     let open = use_callback(move |set: &'static str| state.open(set));
     let count = |s: &str| {
+        if s == NAMES {
+            return state.names.count(&data);
+        }
         let one = on.bo.iter().find(|b: &&Collection| b.bo == s);
-        one.filter(|_| !is_off(&on, s)).map_or(0, |b| b.so)
+        Some(one.filter(|_| !is_off(&on, s)).map_or(0, |b| b.so))
     };
     let groups = cloud.as_ref().filter(|_| !off && seen == Kind::Points);
     let nav = rsx! {
         nav { class: "kt-nav", "aria-label": t("dl.collections"), "data-role": "dl-bo",
             h4 { class: "kd-nhom", {t("dl.collections")} " " code { "collection" } }
             for (key, title, holds, _) in SETS {
-                {branch(GREEN, t(title), Some(count(key)), set == key, None, Some(t(holds).to_owned()), Callback::new(move |()| open.call(key)))}
+                {branch(GREEN, t(title), count(key), set == key, None, Some(t(holds).to_owned()), Callback::new(move |()| open.call(key)))}
+            }
+            if set == NAMES {
+                {firms(state.names, &data)}
             }
             if let Some(c) = groups {
                 {clusters(state, c)}
             }
         }
     };
+    if set == NAMES {
+        return rsx! {
+            div { class: "kt-b3 kd-vt",
+                {nav}
+                NamesView { state: state.names, part }
+            }
+        };
+    }
     let structure = rsx! {
         dl { class: "kd-dl",
             dt { {t("dl.d_holds")} }
@@ -662,7 +685,13 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
                 let cut = c.tong > c.diem.len() as u64;
                 let (total, shown) = (thousands(c.tong), c.diem.len());
                 rsx! {
-                    Points { cloud: c, state, chosen: id.clone().unwrap_or_default() }
+                    Points {
+                        cloud: c,
+                        flat: state.flat,
+                        look: json!({ "id": id.clone().unwrap_or_default(), "hub": (state.hub)(), "color": (state.color)(), "off": (state.off)() }),
+                        pick,
+                        hub: Callback::new(move |h| state.hub.set(Some(h))),
+                    }
                     p { class: "shrink-0 tabular-nums text-[var(--text-muted)]", "data-role": "dl-so-diem",
                         {count}
                         if cut {
@@ -796,10 +825,17 @@ const DRAW: &str = include_str!("../assets/kho_du_lieu.js");
 
 /// The map: the script draws it and says what was clicked.
 #[component]
-fn Points(cloud: Cloud, state: Vectors, chosen: String) -> Element {
-    let mut state = state;
+pub(crate) fn Points(
+    cloud: Cloud,
+    flat: Signal<bool>,
+    /// What is chosen and how it is coloured, as the script takes it.
+    look: Value,
+    pick: Callback<String>,
+    hub: Callback<String>,
+) -> Element {
+    let mut is_flat = flat;
     let mut tool: Signal<Option<Eval>> = use_signal(|| None);
-    let flat = (state.flat)();
+    let flat = is_flat();
     let label = format!(
         "{} {} {}, {} {}. {}",
         t("dl.map_of"),
@@ -820,7 +856,6 @@ fn Points(cloud: Cloud, state: Vectors, chosen: String) -> Element {
             send(json!({ "map": drawn(&cloud), "flat": flat }));
         }
     }));
-    let look = json!({ "id": chosen, "hub": (state.hub)(), "color": (state.color)(), "off": (state.off)() });
     use_effect(use_reactive!(|(look, ready)| {
         if ready {
             send(json!({ "state": look }));
@@ -832,9 +867,9 @@ fn Points(cloud: Cloud, state: Vectors, chosen: String) -> Element {
         spawn(async move {
             while let Ok(v) = ev.recv::<Value>().await {
                 if let Some(h) = v["hub"].as_str() {
-                    state.hub.set(Some(h.to_owned()));
+                    hub.call(h.to_owned());
                 } else if let Some(id) = v["id"].as_str() {
-                    state.choose(id.to_owned());
+                    pick.call(id.to_owned());
                 }
             }
         });
@@ -844,7 +879,7 @@ fn Points(cloud: Cloud, state: Vectors, chosen: String) -> Element {
             canvas { id: "kd-ve", tabindex: "0", role: "img", "aria-label": label, "data-role": "dl-so-do", onmounted: start }
             div { class: "kd-goi", hidden: true }
             div { class: "kd-mn",
-                button { class: BTN, r#type: "button", "data-role": "dl-3d", "aria-pressed": (!flat).to_string(), onclick: move |_| state.flat.toggle(), "3D" }
+                button { class: BTN, r#type: "button", "data-role": "dl-3d", "aria-pressed": (!flat).to_string(), onclick: move |_| is_flat.toggle(), "3D" }
                 button { class: BTN, r#type: "button", "aria-label": t("dl.zoom_in"), onclick: move |_| send(json!({ "press": "+" })), "+" }
                 button { class: BTN, r#type: "button", "aria-label": t("dl.zoom_out"), onclick: move |_| send(json!({ "press": "-" })), "−" }
                 button { class: BTN, r#type: "button", onclick: move |_| send(json!({ "press": "0" })), {t("dl.zoom_home")} }
@@ -856,7 +891,7 @@ fn Points(cloud: Cloud, state: Vectors, chosen: String) -> Element {
 /// The map as the script takes it: groups by their number, -1 for none.
 fn drawn(c: &Cloud) -> Value {
     let points: Vec<Value> = (c.diem.iter())
-        .map(|p| json!({ "id": p.id, "ten": p.ten, "g": c.group(p).map_or(-1, |g| g as i64), "noi": p.noi }))
+        .map(|p| json!({ "id": p.id, "ten": p.ten, "g": c.group(p).map_or(-1, |g| g as i64), "noi": p.noi, "co": p.co }))
         .collect();
     let lines: Vec<Value> = (c.canh.iter())
         .map(|e| json!({ "a": e.a, "b": e.b, "loai": e.loai }))

@@ -183,6 +183,11 @@ fn talk(
 
 /// The toast of the change just made; a data change is undone by its history id.
 pub(crate) fn toast(talk: Talk, disabled: bool) -> Element {
+    toast_of(DATA, talk, disabled)
+}
+
+/// The same where `tool` is what takes the change back.
+pub(crate) fn toast_of(tool: &'static str, talk: Talk, disabled: bool) -> Element {
     let Some(d) = talk.done.read().clone() else {
         return rsx! {};
     };
@@ -191,7 +196,7 @@ pub(crate) fn toast(talk: Talk, disabled: bool) -> Element {
         Toast {
             what: sentence(&d.viec),
             disabled,
-            undo: (su > 0).then(|| Callback::new(move |()| talk.act.call((DATA, json!({ "hanh_dong": "hoan-tac", "su": su }))))),
+            undo: (su > 0).then(|| Callback::new(move |()| talk.act.call((tool, json!({ "hanh_dong": "hoan-tac", "su": su }))))),
         }
     }
 }

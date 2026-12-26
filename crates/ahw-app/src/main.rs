@@ -43,6 +43,7 @@ mod plugin_bang_filters;
 mod plugin_chon;
 mod plugin_dl;
 mod plugin_dl_bang;
+mod plugin_dl_bv;
 mod plugin_dl_don;
 mod plugin_dl_ve;
 mod plugin_dl_vec;
