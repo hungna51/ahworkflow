@@ -145,6 +145,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("assistant.tool.model_test", "Thử kết nối model"),
     ("assistant.tool.open_page", "Mở trang"),
     ("assistant.tool.files_dock", "Bảng Tệp"),
+    ("assistant.tool.file_trash", "Bỏ vào Thùng rác"),
     ("assistant.tool.bell", "Chuông thông báo"),
     ("assistant.tool.app_update", "Cập nhật AHW"),
     ("assistant.tool.chats", "Chat của trợ lý"),

@@ -218,6 +218,8 @@ fn plugin_tool(name: &str, level: Option<ToolLevel>) -> ToolDef {
         description: "d".into(),
         input_schema: json!({"type": "object", "properties": {}}),
         level: level.unwrap_or_default(),
+        send: None,
+        ask_on: None,
         command: vec!["x".into()],
         timeout_s: None,
     }

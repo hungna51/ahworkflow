@@ -363,20 +363,18 @@ fn command_reason(command: &str, bash: bool) -> Option<&'static str> {
     reason_of(command, bash, PLUGIN, segment_reason)
 }
 
-/// Why `command` may carry data out of this machine or hide what it runs.
-pub(super) fn leaks(command: &str, bash: bool) -> Option<&'static str> {
-    reason_of(command, bash, &[], leak_reason)
-}
-
-/// [`leaks`] for the code of a script, in lower case.
-pub(super) fn code_leaks(code: &str) -> Option<&'static str> {
-    let plain = code.replace(['"', '\''], "");
+/// Why `text` reaches Teams, Lists or the send book of AHW past their tools, or reads the
+/// passwords that Windows keeps.
+pub(super) fn office(text: &str) -> Option<&'static str> {
+    let plain: String = (text.to_lowercase().chars())
+        .filter(|c| !matches!(c, '"' | '\'' | '^' | '`'))
+        .collect();
+    let glued = plain.replace(" + ", "").replace('+', "");
+    let kept = ["Teams", "SharePoint", "Graph", "mật khẩu", "của AHW"];
     (BANNED.iter().chain(BANNED_IN_SHELL))
-        .find(|(banned, _)| plain.contains(banned))
+        .filter(|(_, why)| kept.iter().any(|k| why.contains(k)))
+        .find(|(banned, _)| plain.contains(banned) || glued.contains(banned))
         .map(|(_, why)| *why)
-        .or_else(|| {
-            (NET_CODE.iter().any(|m| plain.contains(m))).then_some("gọi mạng từ mã chạy trong lệnh")
-        })
 }
 
 fn reason_of(
@@ -476,19 +474,34 @@ fn quoted_segments(text: &str) -> Vec<Vec<String>> {
     segments
 }
 
+/// `-e`, `-ec`, `-enc` … are all `-EncodedCommand`. The words are in lower case.
+fn encoded(words: &[String], names: &[String]) -> bool {
+    let powershell = names.iter().any(|n| n == "powershell" || n == "pwsh");
+    words.iter().any(|w| {
+        let f = w.strip_prefix(['-', '/']).unwrap_or_default();
+        let encoded = f == "ec" || (!f.is_empty() && "encodedcommand".starts_with(f));
+        encoded && (powershell || f.len() >= 3)
+    })
+}
+
+/// AHW itself would run a workflow that sends.
+fn runs_ahw(words: &[String], names: &[String]) -> bool {
+    command_at(words, names).is_some_and(|i| matches!(names[i].as_str(), "ahw" | "ahw-app"))
+}
+
+/// Whether a command hides what it runs, or hands it to AHW.
+pub(super) fn hidden(cased: &[String], names: &[String]) -> bool {
+    let words: Vec<String> = cased.iter().map(|w| w.to_lowercase()).collect();
+    encoded(&words, names) || runs_ahw(&words, names)
+}
+
 /// Data that leaves this machine, or a command that is hidden.
 fn leak_reason(cased: &[String]) -> Option<&'static str> {
     let words: &[String] = &cased.iter().map(|w| w.to_lowercase()).collect::<Vec<_>>();
     let names: Vec<String> = words.iter().map(|w| name_of(w)).collect();
     let has = |n: &str| names.iter().any(|w| w == n);
 
-    // `-e`, `-ec`, `-enc` … are all `-EncodedCommand`.
-    let powershell = has("powershell") || has("pwsh");
-    if words.iter().any(|w| {
-        let f = w.strip_prefix(['-', '/']).unwrap_or_default();
-        let encoded = f == "ec" || (!f.is_empty() && "encodedcommand".starts_with(f));
-        encoded && (powershell || f.len() >= 3)
-    }) {
+    if encoded(words, &names) {
         return Some("chạy lệnh bị giấu bằng base64");
     }
     if has("iex") || has("eval") {
@@ -502,8 +515,7 @@ fn leak_reason(cased: &[String]) -> Option<&'static str> {
     {
         return Some("gửi dữ liệu qua mạng");
     }
-    // AHW itself would run a workflow that sends.
-    if command_at(words, &names).is_some_and(|i| matches!(names[i].as_str(), "ahw" | "ahw-app")) {
+    if runs_ahw(words, &names) {
         return Some("chạy AHWorkflow");
     }
     None

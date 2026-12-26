@@ -5,6 +5,7 @@
 pub mod agent;
 pub mod app;
 pub mod ask;
+mod auto;
 pub mod compact;
 pub mod confirm;
 pub mod draft;

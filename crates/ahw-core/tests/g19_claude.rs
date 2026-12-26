@@ -34,16 +34,16 @@ static NO: AtomicBool = AtomicBool::new(false);
 type Script = dyn Fn(&Value) -> Vec<Value> + Send + Sync;
 
 #[derive(Default)]
-struct Seen {
+pub(crate) struct Seen {
     /// The command line of every process opened.
     runs: Vec<(Vec<String>, PathBuf)>,
     /// Every line the app wrote, parsed.
-    lines: Vec<Value>,
+    pub(crate) lines: Vec<Value>,
 }
 
-struct FakeCli {
+pub(crate) struct FakeCli {
     script: Arc<Script>,
-    seen: Arc<Mutex<Seen>>,
+    pub(crate) seen: Arc<Mutex<Seen>>,
 }
 
 struct FakePipe {
@@ -91,24 +91,24 @@ impl Pipe for FakePipe {
     }
 }
 
-fn fake(script: impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static) -> Arc<FakeCli> {
+pub(crate) fn fake(script: impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static) -> Arc<FakeCli> {
     Arc::new(FakeCli {
         script: Arc::new(script),
         seen: Arc::default(),
     })
 }
 
-fn init(session: &str) -> Value {
+pub(crate) fn init(session: &str) -> Value {
     json!({"type": "system", "subtype": "init", "session_id": session, "model": "claude-test",
            "slash_commands": ["compact", "my-skill"], "permissionMode": "auto"})
 }
 
-fn say(text: &str) -> Value {
+pub(crate) fn say(text: &str) -> Value {
     json!({"type": "assistant", "parent_tool_use_id": null,
            "message": {"id": "m1", "role": "assistant", "content": [{"type": "text", "text": text}]}})
 }
 
-fn done(session: &str, total_cost: f64) -> Value {
+pub(crate) fn done(session: &str, total_cost: f64) -> Value {
     json!({"type": "result", "subtype": "success", "is_error": false, "session_id": session,
            "total_cost_usd": total_cost,
            "usage": {"input_tokens": 10, "output_tokens": 20, "cache_read_input_tokens": 1000,
@@ -116,17 +116,17 @@ fn done(session: &str, total_cost: f64) -> Value {
                      "cache_creation": {"ephemeral_1h_input_tokens": 5, "ephemeral_5m_input_tokens": 0}}})
 }
 
-fn is_user(v: &Value) -> bool {
+pub(crate) fn is_user(v: &Value) -> bool {
     v["type"] == "user"
 }
 
 /// The `response.response` the app sent for control request `id`.
-fn answer_of(v: &Value, id: &str) -> Option<Value> {
+pub(crate) fn answer_of(v: &Value, id: &str) -> Option<Value> {
     (v["type"] == "control_response" && v["response"]["request_id"] == id)
         .then(|| v["response"]["response"].clone())
 }
 
-fn request(id: &str, body: Value) -> Value {
+pub(crate) fn request(id: &str, body: Value) -> Value {
     json!({"type": "control_request", "request_id": id, "request": body})
 }
 
@@ -140,13 +140,13 @@ fn engine(cli: &Arc<FakeCli>, dirs: &[&Path], mode: Mode) -> Engine {
     }
 }
 
-struct Run {
-    agent: Arc<Agent>,
-    log: SessionLog,
-    confirmer: Arc<Confirmer>,
+pub(crate) struct Run {
+    pub(crate) agent: Arc<Agent>,
+    pub(crate) log: SessionLog,
+    pub(crate) confirmer: Arc<Confirmer>,
 }
 
-fn run_on(r: &ToolRig, cli: &Arc<FakeCli>, mode: Mode) -> Run {
+pub(crate) fn run_on(r: &ToolRig, cli: &Arc<FakeCli>, mode: Mode) -> Run {
     let model = FakeModel::from_value(json!({"steps": [{"text": "unused"}]}));
     let Chat { agent, log } = chat(r, &model, 100_000, AssistantSettings::default());
     let confirmer = Arc::new(Confirmer::default());
@@ -161,7 +161,7 @@ fn run_on(r: &ToolRig, cli: &Arc<FakeCli>, mode: Mode) -> Run {
     }
 }
 
-fn events(log: &SessionLog) -> Vec<E> {
+pub(crate) fn events(log: &SessionLog) -> Vec<E> {
     log.events().unwrap().into_iter().map(|l| l.event).collect()
 }
 
@@ -169,7 +169,7 @@ fn has_pair(args: &[String], flag: &str, value: &str) -> bool {
     args.windows(2).any(|w| w[0] == flag && w[1] == value)
 }
 
-fn wait_card(c: &Confirmer) -> ahw_core::assistant::confirm::Card {
+pub(crate) fn wait_card(c: &Confirmer) -> ahw_core::assistant::confirm::Card {
     let until = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(card) = c.pending().into_iter().next() {
@@ -483,7 +483,7 @@ fn g19_25_a_question_of_claude_code_is_the_question_card() {
 
 /// Claude Code calls AHW's tool `name` through the control protocol, then ends the turn with
 /// the text of the tool's answer.
-fn calls_ahw(name: &'static str, args: Value) -> Arc<FakeCli> {
+pub(crate) fn calls_ahw(name: &'static str, args: Value) -> Arc<FakeCli> {
     fake(move |v| {
         if is_user(v) {
             return vec![

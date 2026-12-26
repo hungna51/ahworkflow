@@ -11,13 +11,16 @@ mod code;
 mod danger;
 mod folders;
 mod order;
+mod plain;
 mod psread;
 mod pycode;
 mod reads;
+mod sends;
 mod vars;
 mod words;
 pub use folders::{Folder, folder_refusal};
 pub use order::{check_order, check_order_python, check_order_with};
+pub use sends::{KEY as SENDS_KEY, Send, allowed as skill_sends, grants_differ};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Guard {
@@ -179,31 +182,40 @@ pub fn check(tool: &str, input: &Value, cwd: &Path, dirs: &[PathBuf], data_dir: 
     answer
 }
 
-/// [`check`] for the assistant in Auto (the PO's rules of 25/12 and 26/12/2026): no card but for
-/// what [`danger`] names, and none at all for what surely only reads and may be read.
+/// [`check`] for the assistant in Auto (G25 item 5): no card but for what [`danger`] names, and
+/// none at all for what surely only reads and may be read. `may` is what the skills opened in
+/// the chat let it send.
 pub fn check_auto(
     tool: &str,
     input: &Value,
     cwd: &Path,
     dirs: &[PathBuf],
     data_dir: &Path,
+    may: &[Send],
 ) -> Guard {
     let why = match check(tool, input, cwd, dirs, data_dir) {
         Guard::Ask(why) => why,
         // `check` does not see every place a command names (`$LOCALAPPDATA/x` of Git Bash).
         Guard::Pass if matches!(tool, "Bash" | "PowerShell" | "Monitor") => String::new(),
         Guard::Pass if WRITERS.contains(&tool) => {
-            let plugins = parts(&data_dir.join("plugins").to_string_lossy(), &[]);
-            let base = parts(&cwd.to_string_lossy(), &[]);
-            return danger::own_settings(tool, input, &|p| parts(p, &base).starts_with(&plugins))
-                .map_or(Guard::Pass, Guard::Ask);
+            return danger::own_settings(tool, input, cwd).map_or(Guard::Pass, Guard::Ask);
         }
         other => return other,
     };
     if reads::only(tool, input, cwd, dirs, data_dir) {
         return Guard::Pass;
     }
-    danger::reason(why, tool, input, cwd, dirs, data_dir).map_or(Guard::Pass, Guard::Ask)
+    danger::reason(why, tool, input, cwd, dirs, data_dir, may).map_or(Guard::Pass, Guard::Ask)
+}
+
+/// Why moving `path` to the Recycle Bin asks: there is none for it, or it is a place of keys.
+pub fn trash_asks(path: &Path, data_dir: &Path) -> Option<&'static str> {
+    let text = path.to_string_lossy();
+    let full = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    if folders::network(&text) || !folders::has_bin(&full) {
+        return Some("chỗ này không có Thùng rác, xóa là mất hẳn");
+    }
+    danger::keeps_keys(path, data_dir).then_some("chỗ này chứa khóa, mật khẩu hoặc mức quyền")
 }
 
 /// What the app keeps in the data folder and changes only through its own tools: workflows,
@@ -386,15 +398,22 @@ fn shell(command: &str, inside: &dyn Fn(&str) -> bool) -> Guard {
 /// word (`true` in `quotes`), with quotes ignored (`cmd /c "..."`, odd escapes), or both ways;
 /// either reading asks.
 fn writes_teams(command: &str, quotes: &[bool]) -> bool {
+    !teams_writes(command, quotes).is_empty()
+}
+
+/// Each part of a command that [`writes_teams`], and what it stands for in the line of a skill.
+fn teams_writes(command: &str, quotes: &[bool]) -> Vec<Option<Send>> {
     let command = command
         .replace("\r\n", "\n")
         .replace(" \\\n", " ")
         .replace(" `\n", " ");
-    quotes.iter().any(|&quotes| {
-        segments(&command, quotes).iter().any(|words| {
+    (quotes.iter())
+        .flat_map(|&quotes| segments(&command, quotes))
+        .filter(|words| {
             teams_tool_writes(words) || teams_script_sends(words) || script_sends_tool(words)
         })
-    })
+        .map(|words| sends::kind(&words))
+        .collect()
 }
 
 /// The words of each command in a line. With `quotes`, quoted text is one word.
@@ -624,8 +643,12 @@ fn teams_script_sends(words: &[String]) -> bool {
         is_runner(&name) || is_script(&name)
     });
     script
-        && flags(words)
-            .any(|f| matches!(f.split('=').next(), Some("--gui-chuoi-don" | "--nhan-don")))
+        && flags(words).any(|f| {
+            matches!(
+                f.split('=').next(),
+                Some("--gui-chuoi-don" | "--gui-hoan-thanh" | "--nhan-don")
+            )
+        })
         && !tries(words)
 }
 

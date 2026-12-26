@@ -4,7 +4,7 @@
 pub mod config;
 mod diagrams;
 pub mod orders;
-mod processes;
+pub(super) mod processes;
 pub mod shell;
 pub mod undo;
 pub mod viec;
@@ -246,7 +246,7 @@ impl Tools {
             .or_else(|| orders::describe(self, name, args).map(or_why))
             .or_else(|| views::describe(self, name, args).map(or_why))
             .or_else(|| config::describe(self, name, args).map(or_why))
-            .or_else(|| shell::describe(name, args))
+            .or_else(|| shell::describe(self, name, args))
     }
 
     pub(super) fn app_call(&self, name: &str, args: &Value) -> Result<Value, String> {
@@ -258,7 +258,7 @@ impl Tools {
             _ if name.starts_with("settings_") || name.starts_with("model_") => {
                 config::call(self, name, args)
             }
-            "open_page" | "files_dock" | "bell" | "app_update" | "chats" => {
+            "open_page" | "files_dock" | "file_trash" | "bell" | "app_update" | "chats" => {
                 shell::call(self, name, args)
             }
             _ => processes::call(self, name, args),
@@ -313,7 +313,7 @@ impl Tools {
     }
 
     /// The change `undo_change` was told to take back.
-    fn to_undo(&self, args: &Value) -> Result<undo::Entry, String> {
+    pub(super) fn to_undo(&self, args: &Value) -> Result<undo::Entry, String> {
         let id = &args["id"];
         if !id.is_null() && !id.is_u64() {
             return Err("đối số `id` phải là số trong `undo_id`".into());

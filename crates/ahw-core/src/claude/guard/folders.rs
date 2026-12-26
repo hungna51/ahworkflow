@@ -89,6 +89,15 @@ impl Places {
         }
     }
 
+    /// The places of keys only: the data of AHW is open to the assistant in Auto.
+    pub(super) fn of_keys(data_dir: &Path) -> Self {
+        let mut places = Self::of(data_dir);
+        let data = real(&data_dir.to_string_lossy(), Path::new(""));
+        places.closed.retain(|c| Some(c) != data.as_ref());
+        places.whole.retain(|c| Some(c) != data.as_ref());
+        places
+    }
+
     /// Whether the real path `path` is never reached through an entry.
     fn closes(&self, path: &[String]) -> bool {
         self.shuts(path, &["skills"])
@@ -148,6 +157,14 @@ pub(super) fn network(path: &str) -> bool {
     path.starts_with(r"\\")
         || path.starts_with("//")
         || (path.get(..4)).is_some_and(|p| p.eq_ignore_ascii_case(r"UNC\"))
+}
+
+/// Whether what is deleted at `path`, a real one, goes to a Recycle Bin: its disk has one.
+// shortcut: Windows drops a file larger than the bin for good; needs a look at the size it is set to.
+pub(super) fn has_bin(path: &Path) -> bool {
+    !cfg!(windows)
+        || !network(&path.to_string_lossy())
+            && (path.ancestors().last()).is_some_and(|disk| disk.join("$Recycle.Bin").is_dir())
 }
 
 /// The parts of the file `path` names, links followed as far as it exists. `None`: not a path

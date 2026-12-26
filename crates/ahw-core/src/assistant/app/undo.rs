@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 
 use super::config::Was;
 use super::views::Back;
+use crate::claude::guard::grants_differ;
 use crate::store::write_atomic;
 
 /// Changes that can be taken back; older ones are forgotten.
@@ -49,6 +50,17 @@ pub struct Entry {
     /// It is itself the taking back of a change.
     #[serde(default)]
     back: bool,
+}
+
+impl Entry {
+    /// Whether taking it back changes what a skill may send unasked.
+    pub(crate) fn changes_sends(&self) -> bool {
+        let skill = |f: &&FileWas| (f.path.file_name()).is_some_and(|n| n == "SKILL.md");
+        self.files.iter().filter(skill).any(|f| {
+            let now = fs::read_to_string(&f.path).unwrap_or_default();
+            grants_differ(&now, f.before.as_deref().unwrap_or_default())
+        })
+    }
 }
 
 fn path(data_dir: &Path) -> PathBuf {
