@@ -472,6 +472,7 @@
 .qt-ask h2 { font-size: 16px; font-weight: 600; }
 .qt-ask p { margin-top: 6px; color: var(--text-muted); }
 .qt-ask dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin-top: 12px; }
+.qt-ask :is(dt, dd) { margin: 0; }
 .qt-ask dt { color: var(--text-muted); }
 .qt-ask-act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .qt .qt-task { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: baseline; text-align: left; padding: 1px 8px; margin-left: -8px; border-color: transparent; background: none; }
@@ -490,6 +491,8 @@
 @container (max-width: 1100px) { .qt-body.qt-three { grid-template-columns: 180px minmax(0, 1fr) 260px; } .qt-body { grid-template-columns: minmax(0, 1fr) 320px; } }
 @container (max-width: 880px) { .qt-body, .qt-body.qt-three { display: flex; flex-direction: column; flex: none; } .qt-box { flex: none; max-height: 78vh; } .qt-col { display: contents; } .qt-tasks { order: -1; max-height: none; } .qt-tasks li { padding: 5px 0; } .qt-draw:has(.qt-fit) { max-height: none; } .qt-fit { flex: none; height: 60vh; } }
 @container (max-width: 480px) { .qt-tasks li { padding: 4px 0; } .qt-nut { width: 100px; height: 36px; } .qt .qt-nut .more { width: 40px; } .qt .qt-task { flex-direction: column; gap: 0; line-height: 1.35; } .qt-task span { max-width: 100%; } }
+/* On a touch screen every button of the app is 44px high; the frame has room for that. */
+@media (pointer: coarse) { .qt .qt-nut { width: 108px; height: 46px; } .qt .qt-nut .more { width: 44px; } }
 @media (max-width: 860px) { .qt { padding: 12px; } }
 /* The knowledge store tab (G18i): tree, list and record. Its look follows the approved draft g18-spec/mau-kho-moi.html. */
 .kt { --kt-c1: #257de0; --kt-c2: #c2410c; --kt-c3: #0a9478; --kt-c4: #7a2fb8; }
