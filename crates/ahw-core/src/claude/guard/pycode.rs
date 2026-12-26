@@ -229,6 +229,22 @@ fn deletes(bare: &str) -> bool {
     })
 }
 
+/// Whether the code of a Python or Node program deletes something.
+pub(super) fn erases(code: &str) -> bool {
+    let bare = lex(code).map_or_else(|_| code.to_owned(), |lexed| lexed.bare);
+    deletes(&bare)
+        || [
+            "rmSync",
+            "unlinkSync",
+            "rmdirSync",
+            ".rm(",
+            "{rm}",
+            "{ rm }",
+        ]
+        .iter()
+        .any(|d| bare.contains(d))
+}
+
 /// The paths a literal names: absolute ones, wherever in the text they stand, and ones that
 /// climb.
 fn paths(value: &str) -> Vec<&str> {

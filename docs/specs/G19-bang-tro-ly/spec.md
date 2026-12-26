@@ -66,6 +66,13 @@ Giao ba đợt. Đợt sau chỉ bắt đầu khi đợt trước đã chạy đ
 25. **Thư mục**: tự có thư mục của workflow đang mở và của đơn đang làm. Đầu bảng có danh sách thư mục để thêm hoặc bỏ. Sửa ngoài danh sách thì hiện thẻ xin phép. Đọc ngoài danh sách cũng hỏi, trừ chế độ Auto theo điều dưới đây.
     - Quyết định của PO ngày 25/12/2026, cho bảng trợ lý ở chế độ Auto: đọc, tìm, liệt kê ở thư mục nào trên máy cũng không hỏi. Vẫn hỏi khi: đọc chỗ chứa khóa, mật khẩu, đăng nhập (`.ssh`, `.aws`, hồ sơ trình duyệt, dữ liệu của AHW ngoài thư mục đang làm, `.env`, tệp khóa…) hoặc tìm trong cả một thư mục có chứa `.ssh`, hồ sơ trình duyệt và các chỗ như vậy; ghi, sửa ngoài danh sách; xóa, gửi Teams, đẩy mã; lệnh không chắc chỉ đọc mà đụng ra ngoài danh sách. Thư mục mạng vẫn hỏi. Tìm cả một thư mục thường (`grep -r`) thì không dò xem bên trong có tệp `.env` hay tệp khóa lẻ nào không. Ba chế độ còn lại và phiên đơn giữ luật cũ. Đánh đổi đã nói rõ: trợ lý đọc được mọi tệp thường trên máy mà không báo trước, và nội dung đọc được gửi cho Claude.
     - Làm rõ ngày 26/12/2026 (vẫn theo quyết định trên): lệnh có biến, vòng lặp, `if` và khối mà mọi lệnh bên trong đều chỉ đọc thì cũng tính là chỉ đọc, ở cả Git Bash và PowerShell. Tính thêm là chỉ đọc: `search.mjs` của plugin context-mode (tra phần còn lại của kết quả dài, chỉ với thư mục đang làm) và các lệnh `git` chỉ xem (`status`, `log`, `diff`, `show`…) ở kho mã có tệp cấu hình không gọi chương trình nào. Các lệnh `node`, `python` và chương trình khác đụng ra ngoài danh sách vẫn hỏi. Giới hạn: đường dẫn ghép từ nhiều mảnh hoặc đọc ra từ một tệp thì bộ xét không thấy trước được; đây là rào chống nhầm, không phải sandbox.
+    - Quyết định của PO ngày 26/12/2026, cho bảng trợ lý ở chế độ Auto (thay phần hỏi khi ghi, sửa và chạy lệnh ngoài danh sách ở hai điều trên): ghi, sửa tệp và chạy chương trình ở đâu trên máy cũng không hỏi, kể cả mã của các công cụ. Chỉ hỏi khi:
+        1. gửi hoặc sửa trên Teams và Lists;
+        2. xóa tệp ngoài thư mục tạm của máy, hoặc không chắc lệnh xóa ở đâu;
+        3. đẩy mã, bỏ thay đổi trong git, gửi dữ liệu ra ngoài, chạy lệnh bị giấu;
+        4. đụng chỗ chứa khóa, mật khẩu, đăng nhập, plugin của Claude Code, dữ liệu của AHW, thư mục mạng.
+
+      Lý do: sáng 26/12/2026 có 539 thẻ trong hai cuộc chat, không thẻ nào bị từ chối. Đánh đổi đã nói rõ: trợ lý có thể sửa nhầm một tệp mà không báo trước. Giới hạn: bộ xét đọc chữ của lệnh, và của tệp mã mà lệnh chạy; đường dẫn hay lệnh ghép ra lúc chạy, và tệp mã do một tệp mã khác gọi, thì không thấy trước. Dữ liệu của AHW ở đây là các tệp app tự giữ (sơ đồ, quy trình, cài đặt, sổ gửi) và thư mục plugin; ghi ở chỗ khác trong thư mục AHWorkflow không hỏi. Ba chế độ còn lại và phiên đơn giữ luật cũ, trừ một chỗ sửa cho đúng ở mọi chế độ: lệnh đọc đơn (`doc-don`), tra đơn tham khảo (`lamdon ref`) và lệnh đọc có `--kenh` không còn bị coi là gửi, còn lệnh gửi gọi qua biến chỉ thư mục thì bị nhận ra.
     - Quyết định của PO ngày 24/12/2026, cho phiên đơn: mã Python viết trong lệnh (`python -c`) chỉ hỏi khi xóa tệp hoặc đụng ra ngoài các thư mục đã cấp và thư mục đơn. Đánh đổi đã nói rõ: mã đó sửa được tệp ở thư mục chỉ đọc mà không hỏi. Vào một thư mục chỉ đọc rồi chỉ đọc tệp ở đó cũng không hỏi. Lệnh shell, Write và Edit ghi vào thư mục chỉ đọc vẫn hỏi; mọi luật từ chối giữ nguyên.
 26. **Chế độ quyền** như mẫu: Hỏi trước, Tự sửa tệp, Lập kế hoạch, Auto. Lần đầu là **Auto**; sau đó nhớ lựa chọn cuối.
 27. Chọn được model và mức suy nghĩ (effort) của Claude Code, theo điều 66 và 67.
@@ -80,7 +87,7 @@ Tài liệu của Anthropic không ghi đủ cách một app ngoài làm các vi
 
 - nhận và trả lời thẻ câu hỏi, thẻ xin phép;
 - dừng một lượt mà không tắt tiến trình; đổi model và chế độ giữa phiên;
-- bắt buộc hỏi khi ra ngoài danh sách thư mục, kể cả ở Auto;
+- bắt buộc hỏi khi ra ngoài danh sách thư mục, trừ Auto của bảng trợ lý (điều 25);
 - tin giữ ấm trúng đúng bộ nhớ đệm của phiên đang mở (token đọc đệm lớn hơn 0) và không để lại gì trong cuộc chat.
 
 Việc nào không làm được thì chọn cách gần spec nhất và an toàn hơn, sửa spec, ghi vào `quyet-dinh.md` rồi làm tiếp. Không bao giờ bỏ bước hỏi trước khi xóa hoặc gửi. Lần thử này dùng hạn mức Claude của PO.
@@ -202,7 +209,7 @@ Các điểm này PO duyệt ngày 23/12/2026: nút nằm giữa nút Tệp và 
 - Chụp app thật ở hai theme và ở 375px, so với ảnh mẫu của PO.
 
 **Đợt 2**
-- Claude Code sửa một tệp trong thư mục đã chọn, hiện diff; sửa ngoài thư mục thì xin phép. Ở Auto, đọc và tìm ngoài thư mục không xin phép; đọc `.ssh` thì vẫn xin.
+- Claude Code sửa một tệp trong thư mục đã chọn, hiện diff; sửa ngoài thư mục thì xin phép, trừ ở Auto. Ở Auto, xóa ngoài thư mục tạm, gửi Teams và đọc `.ssh` thì vẫn xin.
 - Claude Code thêm một khối vào workflow: hiện bản nháp, Gộp xong mới đổi.
 - Xóa workflow ở chế độ Auto vẫn hỏi.
 - Đổi bộ máy giữa chừng có hộp nhắc. Máy không có Claude Code vẫn dùng được Model AHW.
