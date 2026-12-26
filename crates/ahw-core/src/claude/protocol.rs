@@ -20,6 +20,9 @@ const PING_TIMEOUT: Duration = Duration::from_secs(120);
 const PING_TEXT: &str = "Trả lời đúng một chữ: OK";
 const USAGE_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const STRICT_MCP: &str = "--strict-mcp-config";
+/// A plugin of the user's Claude Code that puts every tool result over 4 KB away and points at
+/// its own MCP tool. The strict configuration leaves that tool out, so the AI would be blind.
+const HIDES_RESULTS: &str = "context-mode@context-mode";
 const MCP_CONFIG: &str = r#"{"mcpServers":{"ahw":{"type":"sdk","name":"ahw"}}}"#;
 
 /// What a session was started with. A ping sends the same, or it would miss the cache.
@@ -55,7 +58,7 @@ fn recall(session: &str) -> Setup {
 
 impl Setup {
     /// What the setup adds to a command line.
-    pub(crate) fn extra_args(&self) -> Vec<String> {
+    fn extra_args(&self) -> Vec<String> {
         let mut out: Vec<String> = (self.add_dirs.iter())
             .flat_map(|d| ["--add-dir".to_owned(), d.clone()])
             .collect();
@@ -67,7 +70,12 @@ impl Setup {
 }
 
 /// The command line. `resume` carries a session on.
-pub(crate) fn args(engine: &Engine, cwd: &Path, resume: Option<&str>, system: &str) -> Vec<String> {
+pub(crate) fn args(
+    engine: &Engine,
+    cwd: &Path,
+    resume: Option<&str>,
+    setup: &Setup,
+) -> Vec<String> {
     let mut out: Vec<String> = [
         "-p",
         "--input-format",
@@ -83,6 +91,8 @@ pub(crate) fn args(engine: &Engine, cwd: &Path, resume: Option<&str>, system: &s
     .map(str::to_owned)
     .into();
     let mut pair = |flag: &str, value: String| out.extend([flag.to_owned(), value]);
+    // One `--settings` for all of them: Claude Code takes one.
+    let mut settings = serde_json::Map::new();
     if let Some(m) = &engine.model {
         pair("--model", m.clone());
     }
@@ -90,8 +100,14 @@ pub(crate) fn args(engine: &Engine, cwd: &Path, resume: Option<&str>, system: &s
         let level = e.strip_suffix(ULTRA);
         pair("--effort", level.unwrap_or(e).to_owned());
         if level.is_some() {
-            pair("--settings", r#"{"ultracode":true}"#.to_owned());
+            settings.insert("ultracode".into(), json!(true));
         }
+    }
+    if setup.strict_mcp {
+        settings.insert("enabledPlugins".into(), json!({HIDES_RESULTS: false}));
+    }
+    if !settings.is_empty() {
+        pair("--settings", Value::Object(settings).to_string());
     }
     for d in engine.dirs.iter().filter(|d| d.as_path() != cwd) {
         pair("--add-dir", d.to_string_lossy().into_owned());
@@ -102,9 +118,10 @@ pub(crate) fn args(engine: &Engine, cwd: &Path, resume: Option<&str>, system: &s
     pair("--mcp-config", MCP_CONFIG.to_owned());
     // AHW's own levels are enforced by the app.
     pair("--allowedTools", "mcp__ahw__*".to_owned());
-    if !system.is_empty() {
-        pair("--append-system-prompt", system.to_owned());
+    if !setup.system.is_empty() {
+        pair("--append-system-prompt", setup.system.clone());
     }
+    out.extend(setup.extra_args());
     out
 }
 
@@ -325,8 +342,7 @@ impl Engine {
     /// gets nothing. Every tool is refused. Returns the tokens read from the cache.
     pub fn ping(&self, session: &str, cwd: &Path) -> Result<u64, String> {
         let setup = recall(session);
-        let mut line = args(self, cwd, Some(session), &setup.system);
-        line.extend(setup.extra_args());
+        let mut line = args(self, cwd, Some(session), &setup);
         line.extend(["--fork-session", "--no-session-persistence"].map(str::to_owned));
         let cancel = AtomicBool::new(false);
         let mut wire = Wire::open(self, &line, &setup.env, cwd, &cancel)?;

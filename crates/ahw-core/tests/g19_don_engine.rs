@@ -139,6 +139,17 @@ fn turn_in(
     takes_env: bool,
     dirs: Vec<PathBuf>,
 ) -> Run {
+    turn_with(r, requests, order, takes_env, dirs, None)
+}
+
+fn turn_with(
+    r: &ToolRig,
+    requests: Vec<Value>,
+    order: bool,
+    takes_env: bool,
+    dirs: Vec<PathBuf>,
+    effort: Option<&str>,
+) -> Run {
     let model = FakeModel::from_value(json!({"steps": [{"text": "unused"}]}));
     let Chat { agent, log } = chat(r, &model, 100_000, AssistantSettings::default());
     let seen: Arc<Mutex<Seen>> = Arc::default();
@@ -153,7 +164,7 @@ fn turn_in(
         .with_claude(Engine {
             cli,
             model: None,
-            effort: None,
+            effort: effort.map(str::to_owned),
             mode: Mode::Auto,
             dirs,
         });
@@ -248,6 +259,39 @@ fn an_order_session_always_has_the_strict_mcp_config() {
         let run = turn(&r, vec![], order, true);
         let args = run.seen.lock().unwrap().args.clone();
         assert_eq!(args.iter().any(|a| a == "--strict-mcp-config"), order);
+    }
+}
+
+/// The plugin `context-mode` puts every result over 4 KB away and points at its own tool, which
+/// a session with the strict configuration does not have: the AI would be blind to it.
+#[test]
+fn g23_14_an_order_session_reads_long_results_itself() {
+    let r = rig();
+    let dirs = vec![r.dir.path().to_path_buf()];
+    for (effort, order, wanted) in [
+        (
+            None,
+            true,
+            json!({"enabledPlugins": {"context-mode@context-mode": false}}),
+        ),
+        (
+            Some("max+ultracode"),
+            true,
+            json!({"ultracode": true, "enabledPlugins": {"context-mode@context-mode": false}}),
+        ),
+        (Some("max+ultracode"), false, json!({"ultracode": true})),
+        (None, false, json!(null)),
+    ] {
+        let run = turn_with(&r, vec![], order, true, dirs.clone(), effort);
+        run.result.unwrap();
+        let args = run.seen.lock().unwrap().args.clone();
+        let given: Vec<Value> = (args.windows(2))
+            .filter(|w| w[0] == "--settings")
+            .map(|w| serde_json::from_str(&w[1]).unwrap())
+            .collect();
+        // One flag only: Claude Code would keep the last of two.
+        assert!(given.len() <= 1, "{given:?}");
+        assert_eq!(given.first().cloned().unwrap_or_default(), wanted);
     }
 }
 

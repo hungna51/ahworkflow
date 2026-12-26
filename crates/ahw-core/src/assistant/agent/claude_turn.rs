@@ -266,8 +266,9 @@ impl Agent {
         let mut system = match &self.order {
             Some(_) if self.coordinator => format!(
                 "Bạn là chat Điều phối trong phần mềm AHWorkflow. Bạn giúp hiểu tin giao việc \
-                 chưa rõ và cho người dùng xem tình trạng đơn. Xem các đơn trên Lists (đơn trong \
-                 ngày, quá hạn, chưa ai nhận) bằng mcp__ahw__liet_ke_don; xem một đơn và ai đã \
+                 chưa rõ và cho người dùng xem tình trạng đơn. Xem các đơn trên Lists bằng \
+                 mcp__ahw__liet_ke_don: đơn trong ngày thì gọi với han là hom_nay, quá hạn thì \
+                 han là qua_han, chưa ai nhận thì chua_ai_nhan là true; xem một đơn và ai đã \
                  trả lời bằng mcp__ahw__xem_don; xem các phiên AI bằng mcp__ahw__tinh_trang, chỉ \
                  có đơn từng mở phiên nên không dùng để trả lời về đơn trong ngày; giao đơn hoặc \
                  dặn thêm bằng mcp__ahw__mo_phien. Lấy số đơn từ kết quả công cụ, không tự đếm; \
@@ -384,8 +385,7 @@ impl Agent {
         content: Vec<Value>,
         cancel: &AtomicBool,
     ) -> Result<TurnOutcome, AgentError> {
-        let mut args = protocol::args(run.engine, &run.cwd, resume, &run.setup.system);
-        args.extend(run.setup.extra_args());
+        let args = protocol::args(run.engine, &run.cwd, resume, &run.setup);
         let failed = |e: String| AgentError::Model(self.redactor.redact(&e));
         let mut wire =
             Wire::open(run.engine, &args, &run.setup.env, &run.cwd, cancel).map_err(failed)?;

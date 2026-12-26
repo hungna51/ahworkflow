@@ -17,3 +17,4 @@
 ## Làm kèm
 
 - Nộp hoàn thành tag người phụ trách ở cột 担当者 (spec G19 mục 46e). Trước đây ô "Người phụ trách" trong Cài đặt để trống thì tag người check. Test: G19-236.
+- Thử thật ngày 26/12/2026 lộ lỗi: plugin `context-mode` trong Claude Code của người dùng cất mọi kết quả trên 4 KB vào kho riêng, đọc lại bằng công cụ `ctx_search`. Phiên đơn và Điều phối mở với `--strict-mcp-config` nên không có công cụ đó: AI không thấy danh sách đơn và trả lời sai. Nay AHW tắt riêng plugin này khi mở các phiên đó; cấu hình của người dùng giữ nguyên. Test: G23-14.
