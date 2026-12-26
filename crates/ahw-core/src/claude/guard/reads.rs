@@ -36,6 +36,8 @@ const KEY_FILES: &[&str] = &[
     "credentials.json",
     "credentials.toml",
     "credentials",
+    // The sign-in of the Teams tool.
+    "token.bin",
 ];
 const KEY_ENDS: &[&str] = &[
     ".pem",

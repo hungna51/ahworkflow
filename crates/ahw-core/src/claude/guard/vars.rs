@@ -33,6 +33,9 @@ pub(super) fn filled(command: &str, bash: bool, temp: &Path) -> Filled {
         let runs = bash && (runs.starts_with("$(") || runs.starts_with('`'));
         spans.push((span, if runs { "echo " } else { " " }.to_owned()));
     }
+    for name in looped(command, bash) {
+        values.entry(name).or_default().push(None);
+    }
     let mut text = words::replace(command, &spans);
     let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     let temp = temp.to_string_lossy().trim_end_matches('\\').to_owned();
@@ -45,6 +48,10 @@ pub(super) fn filled(command: &str, bash: bool, temp: &Path) -> Filled {
         ("localappdata", var("LOCALAPPDATA")),
     ];
     let machine = |name: &str| {
+        // `$tmp` of Bash is not `$TMP`.
+        if bash && name.contains(|c: char| c.is_lowercase()) {
+            return None;
+        }
         let low = name.to_lowercase();
         (known.iter().find(|(n, _)| *n == low)).and_then(|(_, v)| v.clone())
     };
@@ -83,6 +90,32 @@ pub(super) fn filled(command: &str, bash: bool, temp: &Path) -> Filled {
         unknown,
         values: values.into_values().flatten().flatten().collect(),
     }
+}
+
+/// The variables that a loop or `read` sets.
+fn looped(command: &str, bash: bool) -> Vec<String> {
+    let words: Vec<&str> = command
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '{'))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut names = Vec::new();
+    for (i, word) in words.iter().enumerate() {
+        match word.to_lowercase().as_str() {
+            "for" if bash => names.extend(words.get(i + 1).map(|w| w.to_string())),
+            "read" if bash => names.extend(
+                (words[i + 1..].iter())
+                    .take(6)
+                    .take_while(|w| **w != "do" && !w.starts_with('<'))
+                    .filter(|w| !w.starts_with('-'))
+                    .map(|w| w.to_string()),
+            ),
+            "foreach" if !bash => names.extend(
+                (words.get(i + 1).and_then(|w| w.strip_prefix('$'))).map(str::to_lowercase),
+            ),
+            _ => {}
+        }
+    }
+    names
 }
 
 /// `text` with each `$name`, `${name}`, `$env:name` and `%name%` that `value` knows written out.
@@ -124,6 +157,8 @@ fn expanded(text: &str, bash: bool, value: &mut dyn FnMut(&str, bool) -> Option<
             // Outside quotes a value with spaces must stay one word.
             match open {
                 Some(_) => out.push_str(&v),
+                // Bash takes it apart at its spaces: `$G push` with `G="git -C x"`.
+                None if bash && !v.contains(|c| ";|&(){}<>'`\n".contains(c)) => out.push_str(&v),
                 None => out.extend(["\"", &v, "\""]),
             }
             at += end;
@@ -193,8 +228,31 @@ fn binding(text: &str, bash: bool) -> Option<(usize, String, Option<String>)> {
     })
 }
 
+/// A new place in the temporary folder: `$(mktemp -d)`, `Join-Path $env:TEMP 'x'`.
+fn in_temp(text: &str, bash: bool) -> Option<(String, usize)> {
+    if bash {
+        let quoted = text.starts_with('"');
+        let made = text[usize::from(quoted)..].strip_prefix("$(mktemp")?;
+        let end = made.find(')')?;
+        let plain = !made[..end].contains(['/', '\\', '$']) && !made[..end].contains("-p");
+        let len = "$(mktemp".len() + end + 1 + 2 * usize::from(quoted);
+        return plain.then(|| ("/tmp/mktemp".to_owned(), len));
+    }
+    let start = "join-path $env:temp ";
+    let rest = (text.get(..start.len()))
+        .filter(|s| s.eq_ignore_ascii_case(start))
+        .map(|_| &text[start.len()..])?;
+    let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let len = rest[1..].find(quote)?;
+    let name = &rest[1..1 + len];
+    Some((format!("$env:TEMP\\{name}"), start.len() + len + 2))
+}
+
 /// The text that a value is, and how long it is written.
 fn value(text: &str, bash: bool) -> Option<(String, usize)> {
+    if let Some(found) = in_temp(text, bash) {
+        return Some(found);
+    }
     let (mut out, mut at, mut quoted) = (String::new(), 0, false);
     while let Some(c) = text[at..].chars().next() {
         match c {

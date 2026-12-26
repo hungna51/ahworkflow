@@ -233,9 +233,16 @@ fn deletes(bare: &str) -> bool {
 pub(super) fn erases(code: &str) -> bool {
     let bare = lex(code).map_or_else(|_| code.to_owned(), |lexed| lexed.bare);
     deletes(&bare)
-        || ["rmSync", "unlinkSync", ".rm("]
-            .iter()
-            .any(|d| bare.contains(d))
+        || [
+            "rmSync",
+            "unlinkSync",
+            "rmdirSync",
+            ".rm(",
+            "{rm}",
+            "{ rm }",
+        ]
+        .iter()
+        .any(|d| bare.contains(d))
 }
 
 /// The paths a literal names: absolute ones, wherever in the text they stand, and ones that

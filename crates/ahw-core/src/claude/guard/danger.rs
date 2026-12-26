@@ -5,6 +5,7 @@
 // path or a command put together at run time is not seen. A guard against mistakes, not a
 // sandbox; a real limit needs the session to run under an account of its own.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -15,9 +16,9 @@ use super::reads::{
 };
 use super::vars::{Filled, filled};
 use super::{
-    DELETES, DELETES_FIRST, KEYWORDS, LAUNCHERS, WRITERS, app_files, climbs, discards, is_runner,
-    is_teams, name_of, order, parts, pycode, script_run, segments, teams_tool_writes, words,
-    writes_teams,
+    DELETES, DELETES_FIRST, KEYWORDS, LAUNCHERS, SEND_TOOLS, WEB, WRITERS, app_files, calls,
+    climbs, discards, is_runner, is_teams, name_of, order, parts, pycode, script_run, segments,
+    teams_tool_writes, words, writes_teams,
 };
 
 const TEAMS: &str = "Lệnh gửi hoặc sửa trên Teams";
@@ -25,7 +26,9 @@ const DELETE: &str = "Lệnh xóa ngoài thư mục tạm";
 const CLOSED: &str = "Lệnh đụng tới chỗ chứa khóa, mật khẩu, dữ liệu của AHW hoặc thư mục mạng";
 
 /// A script longer than this is not one the assistant wrote for the task.
-const LONGEST_SCRIPT: u64 = 1_000_000;
+const LONGEST_SCRIPT: u64 = 200_000;
+/// A command that goes to more folders than this is asked about: it takes too long to read.
+const MOST_FOLDERS: usize = 24;
 /// Files that hold no command, by their ending.
 const DATA_ENDS: &[&str] = &[
     ".md", ".txt", ".json", ".jsonl", ".csv", ".html", ".css", ".svg", ".xml", ".toml", ".yaml",
@@ -59,6 +62,8 @@ const KEY_PLACES: &[&str] = &[
     "appdata/roaming/claude",
     "chrome/user data",
     "chrome/local state",
+    "ohta_tool/teams/token",
+    "settings.local.json",
     "/environ",
 ];
 
@@ -84,6 +89,7 @@ pub(super) fn reason(
             .collect(),
         temp: std::env::temp_dir(),
         cwd: cwd.to_owned(),
+        plugins: real(&data_dir.join("plugins").to_string_lossy(), cwd),
     };
     match tool {
         "Bash" | "Monitor" | "PowerShell" => {
@@ -102,6 +108,8 @@ struct Danger {
     own: Vec<Vec<String>>,
     temp: PathBuf,
     cwd: PathBuf,
+    /// The plugins of AHW: programs that it runs.
+    plugins: Option<Vec<String>>,
 }
 
 impl Danger {
@@ -118,10 +126,11 @@ impl Danger {
             text = text.replace(quiet, " ");
         }
         let text = text.replace(" \\\n", " ").replace(" `\n", " ");
-        if let Some(why) = app_files(&text) {
+        let text = without_messages(&text);
+        let (shell, mut codes) = split_codes(&text, bash);
+        if let Some(why) = (std::iter::once(&shell).chain(&codes)).find_map(|t| app_files(t)) {
             return Some(why.to_owned());
         }
-        let (shell, mut codes) = split_codes(&text, bash);
         let Filled {
             text: shell,
             unknown,
@@ -155,12 +164,36 @@ impl Danger {
             // Nothing runs in the folder it started in.
             heres.remove(0);
         }
-        let once = all.iter().filter(|s| moves(s).is_some()).count() == 1;
+        if heres.len() >= MOST_FOLDERS {
+            return Some(CLOSED.to_owned());
+        }
+        let goes =
+            |s: &&Vec<String>| (s.first()).is_some_and(|w| MOVERS.contains(&name_of(w).as_str()));
+        let once = all.iter().filter(goes).count() == 1;
         let from = left.filter(|_| once);
         for segment in &all {
             let names: Vec<String> = segment.iter().map(|w| name_of(w)).collect();
             if discards(&names) || drops(&names) {
                 return Some("Lệnh git đẩy mã hoặc bỏ thay đổi".to_owned());
+            }
+            if sends_out(&names, segment) {
+                return Some("Lệnh gửi dữ liệu ra ngoài".to_owned());
+            }
+            if renames_teams(segment, &names, &text) {
+                return Some(TEAMS.to_owned());
+            }
+            // What comes from the net runs unread.
+            if names.len() == 1
+                && matches!(names[0].as_str(), "bash" | "sh" | "iex")
+                && all
+                    .iter()
+                    .flatten()
+                    .any(|w| WEB.contains(&name_of(w).as_str()))
+            {
+                return Some("Lệnh chạy mã tải từ mạng".to_owned());
+            }
+            if tells_all(&names) {
+                return Some(CLOSED.to_owned());
             }
             if self.deletes(segment, &names, from.as_deref(), bash) {
                 return Some(DELETE.to_owned());
@@ -170,7 +203,16 @@ impl Danger {
             }
         }
         let low = shell.to_lowercase();
-        if !bash && (low.contains("::delete(") || low.contains(".delete(")) {
+        let deletes = [
+            "delete(",
+            "deletefile(",
+            "deletefolder(",
+            "deletedirectory(",
+        ];
+        if (!bash || low.contains("powershell") || low.contains("pwsh"))
+            && (deletes.iter())
+                .any(|d| low.contains(&format!(".{d}")) || low.contains(&format!(":{d}")))
+        {
             return Some(DELETE.to_owned());
         }
         all.push(values);
@@ -189,23 +231,54 @@ impl Danger {
     /// What the code of a Python or Node program does.
     fn code(&self, code: &str, heres: &[PathBuf]) -> Option<String> {
         let low = code.to_lowercase();
-        let runs = ["subprocess", "os.system", "popen", "spawn", "exec"]
+        let runs = ["subprocess", "system", "popen", "spawn", "exec"]
             .iter()
             .any(|r| low.contains(r));
-        if runs && (names_teams(code) || low.contains("--gui-chuoi") || low.contains("--nhan-don"))
-        {
+        let sends = ["--gui-chuoi", "--nhan-don"]
+            .iter()
+            .any(|f| low.contains(f))
+            || (SEND_TOOLS.iter())
+                .any(|t| low.contains(&format!("'{t}'")) || low.contains(&format!("\"{t}\"")));
+        let lines = if runs { calls::calls(code) } else { Vec::new() };
+        // Each program it runs must be plainly a read of Teams.
+        let reads = !lines.is_empty() && lines.iter().all(|l| reads_teams(l));
+        if sends && (runs || low.contains("ahw_teams")) || runs && names_teams(code) && !reads {
             return Some(TEAMS.to_owned());
         }
-        if let Some(why) = order::code_leaks(&low) {
+        if let Some(why) = lines.iter().find_map(|l| self.command(l, true, false)) {
+            return Some(why);
+        }
+        // It only writes an address.
+        if let Some(why) = order::code_leaks(&low.replace("urllib.parse", "")) {
             return Some(format!("Lệnh {why}"));
         }
+        if ["paramiko", "ftplib", "smtplib"]
+            .iter()
+            .any(|m| low.contains(m))
+        {
+            return Some("Lệnh gửi dữ liệu ra ngoài".to_owned());
+        }
+
         if pycode::erases(code) {
             return Some(DELETE.to_owned());
+        }
+        let slashes = low.replace("\\\\", "/").replace('\\', "/");
+        if KEY_PLACES
+            .iter()
+            .any(|k| *k != "/environ" && slashes.contains(k))
+            || slashes.contains("user data") && slashes.contains("chrome")
+            || reads_secret(code)
+        {
+            return Some(CLOSED.to_owned());
         }
         // Only what is written as a path: `x.key` is a field.
         let named = (code.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`')))
             .filter(|w| w.contains(['/', '\\']) || w.starts_with('.'))
-            .any(|w| self.closed(w, false, heres));
+            .collect::<BTreeSet<_>>();
+        let named = (named.iter()).any(|w| {
+            self.closed(w, false, heres)
+                || w.starts_with("\\\\\\\\") && self.closed(&w.replace("\\\\", "\\"), false, heres)
+        });
         named.then(|| CLOSED.to_owned())
     }
 
@@ -215,7 +288,8 @@ impl Danger {
         let code = script_run(segment).map(|(script, _)| script);
         let shell = segment.iter().enumerate().find_map(|(i, w)| {
             let name = name_of(w);
-            let run = i == 0 || LAUNCHERS.contains(&name_of(&segment[0]).as_str());
+            let first = name_of(&segment[0]);
+            let run = i == 0 || LAUNCHERS.contains(&first.as_str()) || first == "source";
             (run && SHELL_ENDS.iter().any(|e| name.ends_with(e))).then_some(w.as_str())
         });
         let script = code.or(shell)?;
@@ -229,7 +303,10 @@ impl Danger {
         {
             return None;
         }
-        let text = String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned();
+        let text = decoded(&std::fs::read(&path).ok()?);
+        if let Some(why) = app_files(&text) {
+            return Some(why.to_owned());
+        }
         match code {
             Some(_) => self.code(&text, heres),
             None => self.command(&text, name_of(script).ends_with(".sh"), false),
@@ -242,7 +319,7 @@ impl Danger {
         for to in all.iter().filter_map(|s| moves(s)) {
             for i in 0..heres.len().min(8) {
                 let next = heres[i].join(self.written(to, bash));
-                if !heres.contains(&next) {
+                if heres.len() < MOST_FOLDERS && !heres.contains(&next) {
                     heres.push(next);
                 }
             }
@@ -271,10 +348,26 @@ impl Danger {
     ) -> bool {
         let copies = names.first().map(String::as_str);
         let each = matches!(copies, Some("%" | "foreach-object"));
+        if copies == Some("find") && names.iter().any(|n| n == "-delete") {
+            let from: Vec<_> = (segment[1..].iter())
+                .take_while(|w| !w.starts_with(['-', '!']))
+                .collect();
+            return from.is_empty() || !from.iter().all(|w| self.in_temp(w, here, bash));
+        }
         if names
             .iter()
             .any(|n| n == "-delete" || each && n == "delete")
-            || copies == Some("robocopy") && names.iter().any(|n| n == "mir" || n == "purge")
+            || copies == Some("robocopy")
+                && (names.iter()).any(|n| ["mir", "purge", "mov", "move"].contains(&n.as_str()))
+            || names.iter().any(|n| {
+                ["rimraf", "clear-recyclebin", "-sdel", "--remove-files"].contains(&n.as_str())
+            })
+            || copies == Some("truncate")
+            || copies == Some("zip")
+                && (segment.iter())
+                    .any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('m'))
+            || copies == Some("perl") && segment.iter().any(|w| w.contains("unlink"))
+            || matches!(copies, Some("reg" | "schtasks")) && names.iter().any(|n| n == "delete")
             || copies == Some("rsync") && segment.iter().any(|w| w.starts_with("--delete"))
         {
             return true;
@@ -303,9 +396,18 @@ impl Danger {
 
     /// Whether `word` surely names something under the temporary folder.
     fn in_temp(&self, word: &str, here: Option<&Path>, bash: bool) -> bool {
-        if word.contains(['$', '%', '`', '~']) || climbs(word) {
+        if word.contains(['%', '`', '~']) || climbs(word) {
             return false;
         }
+        // Of `/tmp/x/a$i.png` the folder is enough.
+        let word = match word.find('$') {
+            Some(at) => match word[..at].rfind(['/', '\\']) {
+                // `$x` alone may be empty.
+                Some(slash) if slash + 1 < at || is_file(&word[slash + 1..]) => &word[..slash],
+                _ => return false,
+            },
+            None => word,
+        };
         let path = self.written(word, bash);
         let full = match Path::new(&path).is_absolute() {
             true => PathBuf::from(path),
@@ -343,7 +445,8 @@ impl Danger {
         if deep && heres.iter().any(|h| *h != self.cwd && self.wide(h)) {
             return true;
         }
-        all.iter().flatten().any(|word| {
+        let words: BTreeSet<&String> = all.iter().flatten().collect();
+        words.into_iter().any(|word| {
             let value = word.rsplit('=').next().unwrap_or_default();
             [word.as_str(), value]
                 .into_iter()
@@ -387,9 +490,16 @@ impl Danger {
             return false;
         }
         let share = word.replace('\\', "/");
-        let host = share.strip_prefix("//").unwrap_or_default();
-        if host.starts_with(|c: char| c.is_alphanumeric()) && host.contains('/') {
-            return true;
+        if let Some(at) = share
+            .strip_prefix("//")
+            .filter(|r| !r.starts_with(['?', '.']))
+        {
+            // `\\A\d` of a pattern and `//a/b` of a comment are no machine.
+            let mut names = at.split('/');
+            let host = names.next().unwrap_or_default();
+            return host.len() > 1
+                && (host.chars()).all(|c| c.is_ascii_alphanumeric() || "._-$".contains(c))
+                && (names.next()).is_some_and(|n| n.starts_with(|c: char| c.is_alphanumeric()));
         }
         let low = share.to_lowercase();
         if KEY_PLACES.iter().any(|k| low.contains(k)) {
@@ -415,6 +525,9 @@ impl Danger {
         from.iter().any(|here| {
             let full = here.join(&path).to_string_lossy().into_owned();
             let at = real(&full, &self.cwd).unwrap_or_else(|| parts(&full, &[]));
+            if (self.plugins.as_ref()).is_some_and(|p| at.starts_with(p)) {
+                return true;
+            }
             if self.mine(&at) {
                 return false;
             }
@@ -466,6 +579,11 @@ fn folder_of(path: &str) -> String {
 /// Whether a command names a variable of the machine that holds a key, or lists them all.
 fn tells_secret(shell: &str) -> bool {
     let up = shell.to_uppercase();
+    if up.contains("GETENVIRONMENTVARIABLES(")
+        || up.contains("GETENVIRONMENTVARIABLE(") && reads_secret(shell)
+    {
+        return true;
+    }
     ["$ENV:", "ENV:", "$"].iter().any(|sign| {
         up.match_indices(sign).any(|(at, _)| {
             let name: &str = up[at + sign.len()..]
@@ -498,11 +616,202 @@ fn names_teams(text: &str) -> bool {
         c.is_whitespace() || matches!(c, '"' | '\'' | '(' | ')' | ',' | ';' | '=' | '[' | ']')
     })
     .any(|w| {
+        let w = &w.replace('*', "");
         let name = name_of(w);
-        is_teams(w)
-            && (w.to_lowercase().ends_with(".exe") || !name.contains(['.', '_']))
-            && name.contains(['-', '.'])
+        w.starts_with('$') && w.to_lowercase().contains("teams")
+            || is_teams(w)
+                && (w.to_lowercase().ends_with(".exe") || !name.contains(['.', '_']))
+                && name.contains(['-', '.'])
             || w.to_lowercase().ends_with("teams.exe")
+    })
+}
+
+/// The commands that change the folder a command stands in.
+const MOVERS: &[&str] = &[
+    "cd",
+    "chdir",
+    "pushd",
+    "popd",
+    "sl",
+    "set-location",
+    "push-location",
+    "pop-location",
+];
+
+/// Why a tool that writes asks in a folder of its own: it would change how Claude Code or a
+/// plugin of AHW runs.
+pub(super) fn own_settings(
+    tool: &str,
+    input: &Value,
+    plugin: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    paths_of(tool, input).into_iter().find_map(|path| {
+        if plugin(path) {
+            return Some(format!("{path} là plugin của AHW"));
+        }
+        let low = format!("/{}", path.to_lowercase().replace('\\', "/"));
+        let next = low.split("/.claude/").nth(1)?.split('/').next()?;
+        let open = CLAUDE_OPEN.contains(&next) && next != "plugins";
+        (!open).then(|| format!("{path} là cài đặt của Claude Code"))
+    })
+}
+
+/// The bytes of a script as text: Windows PowerShell writes UTF-16.
+fn decoded(bytes: &[u8]) -> String {
+    match bytes.strip_prefix(&[0xff, 0xfe]) {
+        Some(wide) => {
+            let units = wide.as_chunks().0.iter().map(|b| u16::from_le_bytes(*b));
+            String::from_utf16_lossy(&units.collect::<Vec<_>>())
+        }
+        None => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// `text` without the messages of `git commit`, which run nothing.
+fn without_messages(text: &str) -> String {
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some(at) = rest.find("commit") {
+        let (before, after) = rest.split_at(at + "commit".len());
+        out.push_str(before);
+        rest = after;
+        if !before.contains("git") {
+            continue;
+        }
+        for flag in ["-m ", "-am ", "--message ", "--message="] {
+            let Some(at) = rest.find(flag) else { continue };
+            let from = at + flag.len();
+            let Some(quote) = rest[from..]
+                .chars()
+                .next()
+                .filter(|c| matches!(c, '"' | '\''))
+            else {
+                continue;
+            };
+            // Another command may stand before it, and a message may run one.
+            let Some(len) = rest[from + 1..].find(quote) else {
+                continue;
+            };
+            let message = &rest[from + 1..from + 1 + len];
+            if rest[..at].contains([';', '|', '&', '\n'])
+                || message.contains(['`', '\\'])
+                || message.contains("$(")
+            {
+                continue;
+            }
+            out.push_str(&rest[..from]);
+            out.push('x');
+            rest = &rest[from + len + 2..];
+        }
+    }
+    out + rest
+}
+
+/// Whether a line that code runs is a program of Teams, or one that is not known, told to read.
+fn reads_teams(line: &str) -> bool {
+    let all = segments(line, true);
+    let [words] = all.as_slice() else {
+        return false;
+    };
+    let mut words = words.clone();
+    let program = (words.first()).is_some_and(|w| w.starts_with('$') || is_teams(w));
+    program && words.len() > 1 && {
+        words[0] = "teams.exe".to_owned();
+        !teams_tool_writes(&words)
+    }
+}
+
+/// Whether code reads a variable of the machine that holds a key.
+fn reads_secret(code: &str) -> bool {
+    let low = code.to_lowercase();
+    ["environ", "getenv", "process.env", "getenvironmentvariable"]
+        .iter()
+        .any(|r| low.contains(r))
+        && (code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))).any(|w| {
+            ["_KEY", "_TOKEN", "_SECRET", "_PASSWORD"]
+                .iter()
+                .any(|e| w.ends_with(e))
+        })
+}
+
+/// A command that shows the variables of the machine or a sign-in, or changes how Claude Code
+/// asks.
+fn tells_all(names: &[String]) -> bool {
+    let has = |list: &[&str]| names.iter().any(|n| list.contains(&n.as_str()));
+    match names.first().map(String::as_str) {
+        Some("printenv") => true,
+        Some("env") => names.len() == 1,
+        Some("gh") => has(&["auth"]) && has(&["token"]),
+        Some("git") => has(&["credential"]),
+        Some("claude") => has(&[
+            "config",
+            "mcp",
+            "plugin",
+            "--dangerously-skip-permissions",
+            "--permission-mode",
+        ]),
+        _ => false,
+    }
+}
+
+/// A command, besides those of `order::leaks`, that sends something off this machine.
+fn sends_out(names: &[String], segment: &[String]) -> bool {
+    let has = |list: &[&str]| names.iter().any(|n| list.contains(&n.as_str()));
+    let Some(first) = names.first() else {
+        return false;
+    };
+    match first.as_str() {
+        "gh" if names.get(1).is_some_and(|n| n == "api") => {
+            has(&["-x", "--method", "-f", "--field", "--raw-field", "--input"])
+        }
+        "gh" => {
+            names.len() > 1
+                && !has(&[
+                    "view",
+                    "list",
+                    "status",
+                    "diff",
+                    "checks",
+                    "clone",
+                    "checkout",
+                    "download",
+                    "watch",
+                    "search",
+                    "--help",
+                    "--version",
+                    "help",
+                ])
+        }
+        // `host:folder`, and not the letter of a drive.
+        "rsync" => segment.iter().any(|w| w.find(':').is_some_and(|at| at > 1)),
+        "rclone" | "aws" | "gcloud" | "az" => true,
+        "npm" | "cargo" | "pnpm" | "yarn" => has(&["publish"]),
+        "docker" => has(&["push"]),
+        "start-bitstransfer" => has(&["upload"]),
+        "copy-item" | "cp" => has(&["-tosession"]),
+        "invoke-command" | "icm" => has(&["-computername", "-session"]),
+        // What it sends is in a list.
+        "curl" => segment
+            .iter()
+            .any(|w| w.contains("[@]") || w.contains("$(")),
+        _ => false,
+    }
+}
+
+/// A program of Teams that gets another name, or that `find` runs.
+fn renames_teams(segment: &[String], names: &[String], text: &str) -> bool {
+    let renames = ["alias", "set-alias", "new-alias", "sal", "nal"];
+    (names.first()).is_some_and(|n| renames.contains(&n.as_str())) && names_teams(text)
+        || names.iter().any(|n| n == "-exec" || n == "-execdir")
+            && segment.iter().any(|w| names_teams(w))
+}
+
+/// `a.rs`, and not `v1.2`.
+fn is_file(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(stem, end)| {
+        !stem.is_empty()
+            && !name.starts_with('-')
+            && (1..=5).contains(&end.len())
+            && end.chars().all(|c| c.is_ascii_alphabetic())
     })
 }
 
@@ -510,8 +819,18 @@ fn names_teams(text: &str) -> bool {
 fn drops(names: &[String]) -> bool {
     let has = |n: &str| names.iter().any(|w| w == n);
     has("git")
-        && (has("restore")
-            || has("checkout") && (has("--") || has("."))
+        && (has("restore") && (!has("--staged") || has("--worktree"))
+            || (has("checkout") || has("switch"))
+                && (has("--")
+                    || has(".")
+                    || has("-f")
+                    || has("--force")
+                    || has("--discard-changes"))
+            || has("checkout") && names.iter().any(|n| is_file(n))
+            || has("worktree") && has("remove") && (has("-f") || has("--force"))
+            || has("reset") && (has("--merge") || has("--keep"))
+            || has("tag") && has("-d")
+            || has("--abort")
             || has("stash") && (has("drop") || has("clear"))
             || has("branch") && has("-d"))
 }
@@ -519,6 +838,9 @@ fn drops(names: &[String]) -> bool {
 /// Whether a command whose program is in a variable sends, if that is the program of Teams.
 fn may_send(segment: &[String], shell: &str, bash: bool) -> bool {
     segment.iter().enumerate().any(|(i, w)| {
+        if !w.starts_with('$') || w.len() < 2 {
+            return false;
+        }
         let runs = segment[..i].iter().all(|b| {
             LAUNCHERS.contains(&name_of(b).as_str())
                 || b.starts_with(|c: char| c == '-' || c.is_ascii_digit())
@@ -531,7 +853,7 @@ fn may_send(segment: &[String], shell: &str, bash: bool) -> bool {
                 .iter()
                 .any(|c| shell.contains(&format!("{c}{w}")));
         let list = segment.get(i + 1).is_some_and(|n| n == "in");
-        runs && called && !list && w.starts_with('$') && w.len() > 1 && {
+        runs && called && !list && {
             words[0] = "teams.exe".to_owned();
             words.len() > 1 && teams_tool_writes(&words)
         }
@@ -540,7 +862,9 @@ fn may_send(segment: &[String], shell: &str, bash: bool) -> bool {
 
 /// The code after `-c` or `-e` of Python or Node.
 fn inline_code(segment: &[String], names: &[String]) -> Option<String> {
-    let runner = names.iter().position(|n| is_runner(n))?;
+    let runner = names
+        .iter()
+        .position(|n| is_runner(n) || n.starts_with('$'))?;
     let option =
         (segment[runner..].iter()).position(|w| words::CODE_OPTIONS.contains(&w.as_str()))?;
     segment.get(runner + option + 1).cloned()
@@ -577,13 +901,16 @@ fn split_codes(command: &str, bash: bool) -> (String, Vec<String>) {
                 },
             )
         };
-        if ends(SHELL_ENDS) {
+        let message = around.contains("git ") && around.contains("commit");
+        if message {
+        } else if ends(SHELL_ENDS) {
             shell.push_str(&body);
         } else if ends(CODE_ENDS) {
             codes.push(body);
         } else if !ends(DATA_ENDS) {
             // Only a shell reads what it cannot be told apart from: `bash <<E`, a variable.
             shell.push_str(&body);
+            codes.push(body);
         }
         shell.push_str(after);
     }

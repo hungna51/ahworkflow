@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+mod calls;
 mod code;
 mod danger;
 mod folders;
@@ -191,6 +192,12 @@ pub fn check_auto(
         Guard::Ask(why) => why,
         // `check` does not see every place a command names (`$LOCALAPPDATA/x` of Git Bash).
         Guard::Pass if matches!(tool, "Bash" | "PowerShell" | "Monitor") => String::new(),
+        Guard::Pass if WRITERS.contains(&tool) => {
+            let plugins = parts(&data_dir.join("plugins").to_string_lossy(), &[]);
+            let base = parts(&cwd.to_string_lossy(), &[]);
+            return danger::own_settings(tool, input, &|p| parts(p, &base).starts_with(&plugins))
+                .map_or(Guard::Pass, Guard::Ask);
+        }
         other => return other,
     };
     if reads::only(tool, input, cwd, dirs, data_dir) {
@@ -464,8 +471,18 @@ fn times_a_read(launcher: &str, after: &[String]) -> bool {
 
 /// The script (or `-m` module) that a command runs with Python or Node, and its arguments.
 fn script_run(words: &[String]) -> Option<(&str, &[String])> {
+    let mut skip = false;
     for (at, word) in words.iter().enumerate() {
         let after = words.get(at + 1..).unwrap_or_default();
+        // The options of a runner that a variable names: `"$PY" -I x.py`.
+        if skip {
+            skip = false;
+            continue;
+        }
+        if word.starts_with('-') && at > 0 && words[..at].iter().any(|w| w.starts_with('$')) {
+            skip = RUNNER_VALUE_OPTIONS.contains(&word.as_str());
+            continue;
+        }
         let value = word.split_once('=').map(|(_, v)| v);
         // `$name=python` runs it; `NAME=value` and `$name` come before the command.
         let program = match value {
