@@ -22,6 +22,9 @@ use crate::claude::{Engine, Mode, diff};
 
 /// Silence this long, with no card and no AHW tool waited on, fails the turn.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// Claude Code goes on by itself once the work it left running ends; without a sign of that for
+/// this long, the turn is over.
+const GO_ON_WAIT: Duration = Duration::from_secs(3);
 /// How long an interrupted process may take to report its turn.
 const STOP_WAIT: Duration = Duration::from_secs(2);
 /// A tool result of Claude Code is cut to this many characters in the log.
@@ -365,7 +368,8 @@ impl Agent {
         Ok(())
     }
 
-    /// From the start of the process to its `result`.
+    /// From the start of the process to its `result`, or to the one after the last work it left
+    /// running: that work ends with the process.
     fn drive(
         &self,
         run: &mut Run,
@@ -383,19 +387,40 @@ impl Agent {
         }
         wire.user(content).map_err(failed)?;
         let mut quiet = Instant::now();
+        // The work running behind the turn, and whether there ever was any.
+        let (mut behind, mut left) = (0, false);
+        // The end of the turn, while such work holds it open.
+        let mut ended: Option<TurnOutcome> = None;
+        let mut told = false;
         loop {
             if cancel.load(Ordering::SeqCst) {
                 self.stop(run, &mut wire);
                 return Err(AgentError::Cancelled);
             }
-            let Some(v) = wire.recv(POLL).map_err(failed)? else {
+            let next = wire.recv(POLL);
+            if let Some(outcome) = ended.take_if(|_| match &next {
+                Ok(Some(_)) => false,
+                Ok(None) if behind == 0 => quiet.elapsed() > GO_ON_WAIT,
+                Ok(None) => quiet.elapsed() > IDLE_TIMEOUT,
+                Err(_) => true,
+            }) {
+                return Ok(outcome);
+            }
+            let Some(v) = next.map_err(failed)? else {
                 if quiet.elapsed() > IDLE_TIMEOUT {
                     return Err(failed("Claude Code không trả lời kịp (hết giờ)".into()));
                 }
                 continue;
             };
             match v["type"].as_str() {
-                Some("system") if v["subtype"] == "init" => self.started(run, &v),
+                Some("system") if v["subtype"] == "init" => {
+                    ended = None;
+                    self.started(run, &v);
+                }
+                Some("system") if v["subtype"] == "background_tasks_changed" => {
+                    behind = v["tasks"].as_array().map_or(0, Vec::len);
+                    left |= behind > 0;
+                }
                 Some("assistant") => self.reply(run, &v)?,
                 Some("user") => self.results(run, &v)?,
                 Some("rate_limit_event") => self.limit(run, &v["rate_limit_info"])?,
@@ -407,7 +432,25 @@ impl Agent {
                         return Err(e);
                     }
                 }
-                Some("result") => return self.result(run, &v),
+                Some("result") => {
+                    let outcome = self.result(run, &v)?;
+                    if !left {
+                        return Ok(outcome);
+                    }
+                    // Work that ended while it answered may still get an answer of its own.
+                    ended = Some(outcome);
+                    if behind > 0 {
+                        self.flush(run)?;
+                    }
+                    if behind > 0 && !std::mem::replace(&mut told, true) {
+                        self.log.append(&E::SystemNote {
+                            text: format!(
+                                "Còn {behind} việc chạy nền. Trợ lý đợi xong rồi trả lời tiếp; \
+                                 bấm Dừng thì các việc đó dừng theo."
+                            ),
+                        })?;
+                    }
+                }
                 _ => {}
             }
             // The time a card or a tool took is not silence.
@@ -557,10 +600,11 @@ impl Agent {
     fn result(&self, run: &mut Run, v: &Value) -> Result<TurnOutcome, AgentError> {
         let usage = &v["usage"];
         let n = |v: &Value| v.as_u64().unwrap_or(0);
-        run.tokens_in = n(&usage["input_tokens"])
+        // Each answer after work left running has its own numbers; the cost adds up by itself.
+        run.tokens_in += n(&usage["input_tokens"])
             + n(&usage["cache_read_input_tokens"])
             + n(&usage["cache_creation_input_tokens"]);
-        run.tokens_out = n(&usage["output_tokens"]);
+        run.tokens_out += n(&usage["output_tokens"]);
         run.total_cost = v["total_cost_usd"].as_f64().or(run.total_cost);
         let made = &usage["cache_creation"];
         if n(&made["ephemeral_1h_input_tokens"]) > 0 {
