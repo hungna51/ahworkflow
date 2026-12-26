@@ -19,9 +19,11 @@ const OLD: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// What the sessions of the orders say now; `running` are the keys and codes of those in a turn
 /// and whether a card waits, `line` the keys in line and the messages they wait with.
-pub struct Looked {
+pub struct Looked<'a> {
     pub running: Vec<(String, String, bool)>,
     pub line: Vec<(String, Option<String>)>,
+    /// Whether an order at rest, by its key, is over and leaves the list (G24 item 16).
+    pub over: &'a dyn Fn(&str) -> bool,
 }
 
 pub struct Now {
@@ -74,7 +76,12 @@ impl Now {
             };
             let track = OrderRef::from_key(&key).and_then(|o| self.track(&o, true));
             if let Some(track) = track {
-                all.push(Task::new(code, track, Spot::Order(key.clone()), phase));
+                let turn = if asks { "qt.lose_card" } else { "qt.lose_turn" };
+                let send = row(&key).and_then(lost_send);
+                all.push(Task {
+                    lost: [turn].into_iter().chain(send).collect(),
+                    ..Task::new(code, track, Spot::Order(key.clone()), phase)
+                });
             }
             seen.insert(key);
         }
@@ -121,7 +128,11 @@ impl Now {
             } else {
                 Spot::Order(key)
             };
-            all.push(Task::new(code, track, spot, phase));
+            let send = row(&key_of(&spot)).and_then(lost_send);
+            all.push(Task {
+                lost: ["qt.lose_queued"].into_iter().chain(send).collect(),
+                ..Task::new(code, track, spot, phase)
+            });
         }
         for r in &rows {
             if seen.contains(&r.key) {
@@ -135,13 +146,14 @@ impl Now {
             };
             // A card that waits is among those that run; this one was left by a closed app.
             let any_age = !matches!(phase, Phase::Ended | Phase::Asks("qt.wait_answer"));
+            if !any_age && (looked.over)(&r.key) {
+                continue;
+            }
             if let Some(track) = self.track(&r.order, any_age) {
-                all.push(Task::new(
-                    r.code.clone(),
-                    track,
-                    Spot::Order(r.key.clone()),
-                    phase,
-                ));
+                all.push(Task {
+                    lost: lost_send(r).into_iter().collect(),
+                    ..Task::new(r.code.clone(), track, Spot::Order(r.key.clone()), phase)
+                });
             }
         }
         all
@@ -181,6 +193,22 @@ fn asked(row: &OrderRow) -> Option<&'static str> {
         Waiting::Question => Some("qt.wait_answer"),
         Waiting::Approval => Some("qt.wait_send"),
         Waiting::Check => Some("qt.wait_check"),
+        _ => None,
+    }
+}
+
+fn key_of(spot: &Spot) -> String {
+    match spot {
+        Spot::Order(key) => key.clone(),
+        _ => String::new(),
+    }
+}
+
+/// The send that is lost when the order leaves the list.
+fn lost_send(row: &OrderRow) -> Option<&'static str> {
+    match row.waiting {
+        Waiting::Approval => Some("qt.lose_send"),
+        Waiting::Check => Some("qt.lose_check"),
         _ => None,
     }
 }
@@ -267,6 +295,7 @@ mod tests {
                     .map(|(id, asks)| (order(id).key(), format!("13{id}"), *asks))
                     .collect(),
                 line: (self.board.line().into_iter()).map(|k| (k, None)).collect(),
+                over: &|_| false,
             };
             (self.now.orders(looked, NOW).into_iter())
                 .map(|w| (w.live.name, w.phase))
@@ -345,6 +374,7 @@ mod tests {
             let looked = Looked {
                 running: vec![(order("1").key(), "131".into(), false)],
                 line: Vec::new(),
+                over: &|_| false,
             };
             r.now.orders(looked, NOW)[0].live.at.step
         };
@@ -353,5 +383,51 @@ mod tests {
         std::thread::sleep(Duration::from_millis(30));
         r.says("1", &["▶ Bước 2"]);
         assert_eq!(step(), Some(2));
+    }
+
+    #[test]
+    fn g24_04_only_what_is_left_at_rest_is_looked_up_as_over() {
+        let r = Rig::new();
+        for id in ["1", "2", "3", "4"] {
+            r.says(id, &["▶ Bước 2"]);
+        }
+        for (id, state) in [
+            ("1", State::Done),
+            ("2", State::Waiting),
+            ("3", State::Queued),
+            ("4", State::Waiting),
+        ] {
+            r.board.set(&order(id).key(), state).unwrap();
+        }
+        r.gives(Some("5"), 1, NOW + 1);
+        let looked = |over| Looked {
+            // A card of this one can still be answered.
+            running: vec![(order("4").key(), "134".into(), true)],
+            line: (r.board.line().into_iter()).map(|k| (k, None)).collect(),
+            over,
+        };
+        let asked = std::cell::RefCell::new(Vec::new());
+        let over = |key: &str| {
+            asked.borrow_mut().push(key.to_owned());
+            true
+        };
+        let left = r.now.orders(looked(&over), NOW);
+        assert_eq!(asked.take(), [order("1").key(), order("2").key()]);
+        let spots: Vec<&Spot> = left.iter().map(|w| &w.spot).collect();
+        let spot = |id: &str| Spot::Order(order(id).key());
+        assert_eq!(spots, [&spot("4"), &spot("3"), &spot("5")]);
+        let lost: Vec<_> = left.iter().map(|w| w.lost.clone()).collect();
+        assert_eq!(
+            lost,
+            [
+                vec!["qt.lose_card"],
+                vec!["qt.lose_queued"],
+                vec!["qt.lose_queued"]
+            ]
+        );
+        // Lists not read, or an order still in work: all stay, and nothing hangs on the first two.
+        let all = r.now.orders(looked(&|_| false), NOW);
+        assert_eq!(all.len(), 5);
+        assert!(all[3].lost.is_empty() && all[4].lost.is_empty());
     }
 }

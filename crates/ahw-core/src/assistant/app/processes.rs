@@ -79,6 +79,15 @@ pub(super) fn rows() -> Vec<Row> {
             json!({}),
         ),
         row(
+            "process_orders_drop",
+            "Bỏ khỏi danh sách đơn đang chờ một dòng khớp điều kiện mà chưa mở phiên. Truyền đúng `order` và `skill` của \
+             process_orders. Đơn đã có phiên thì bỏ bằng order_ai với `stop`; đơn đã làm xong thì đổi Trạng thái bằng \
+             order_edit trước.",
+            Level::Direct,
+            &["skill", "order"],
+            json!({ "skill": skill, "order": { "type": "string" } }),
+        ),
+        row(
             "process_get",
             "Đọc một quy trình: các bước của sơ đồ, điều kiện, nội dung SKILL.md, các bản cũ. Truyền `version` để đọc một bản cũ của SKILL.md.",
             Level::Read,
@@ -384,6 +393,12 @@ pub(super) fn call(tools: &Tools, name: &str, args: &Value) -> Result<Value, Str
     let id = text(args, "skill")?;
     if !plain_name(id) {
         return Err("tên skill chỉ gồm chữ không dấu, số, dấu gạch".into());
+    }
+    if name == "process_orders_drop" {
+        return tools.host.ui(UiAsk::DropMatch {
+            skill: id.to_owned(),
+            order: text(args, "order")?.to_owned(),
+        });
     }
     let item = Item::Process(id.to_owned());
     let book_file = dieu_kien::dir(data).join("quy-trinh.json");

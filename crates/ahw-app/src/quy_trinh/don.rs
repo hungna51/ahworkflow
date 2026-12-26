@@ -6,6 +6,7 @@ use ahw_core::quy_trinh::so_do::{self, Kind, Step};
 use dioxus::prelude::*;
 use serde_json::{Value, json};
 
+use super::bo;
 use super::chay::{At, OpenChat, Phase, RunMatch, Spot, Task, TaskNow};
 use super::hinh::OPENS;
 use super::mo_hinh::Model;
@@ -186,7 +187,7 @@ pub fn use_tasks() -> Vec<Task> {
 
 /// The button that opens the session of a line, or runs it.
 #[component]
-fn Go(row: Row, small: bool) -> Element {
+pub fn Go(row: Row, small: bool) -> Element {
     let order = try_use_context::<OpenOrder>();
     let chat = try_use_context::<OpenChat>();
     let run = try_use_context::<RunMatch>();
@@ -194,8 +195,9 @@ fn Go(row: Row, small: bool) -> Element {
     if let Some(id) = row.task.fire().map(str::to_owned) {
         return rsx! {
             button {
-                class: if small { "qt-small" } else { "qt-main qt-small" },
+                class: if small { "go run" } else { "qt-main qt-small" },
                 r#type: "button",
+                title: t("qt.run_title"),
                 "data-role": "qt-task-run",
                 "aria-label": t("qt.run_of").replace("{name}", name),
                 onclick: move |_| {
@@ -208,12 +210,12 @@ fn Go(row: Row, small: bool) -> Element {
         };
     }
     let spot = row.task.spot.clone();
-    if spot == Spot::None || small && row.group == Group::Waits {
+    if spot == Spot::None {
         return rsx! {};
     }
     rsx! {
         button {
-            class: if small { "qt-small" } else { "qt-main qt-small" },
+            class: if small { "go" } else { "qt-main qt-small" },
             r#type: "button",
             "data-role": "qt-task-open",
             "aria-label": t("qt.task_open_of").replace("{name}", name),
@@ -239,9 +241,11 @@ pub fn Tasks(page: Page, skill: Option<String>) -> Element {
         .replace("{m}", &(all.len() - running).to_string());
     let mut panel = page.panel;
     let mut order = page.order;
+    let desk = bo::use_desk();
     let line = move |i: usize, r: Row| {
+        // What it waits for comes first: a narrow line cuts the end.
         let words = if whole {
-            format!("{}. {}", r.process, r.words)
+            format!("{}. {}", r.words, r.process)
         } else {
             r.words.clone()
         };
@@ -267,7 +271,7 @@ pub fn Tasks(page: Page, skill: Option<String>) -> Element {
                     b { "{r.task.live.name}" }
                     span { "{words}" }
                 }
-                Go { row: r, small: true }
+                bo::Buttons { at: format!("{}-{i}", r.group as u8), row: r, desk }
             }
         }
     };
@@ -294,6 +298,7 @@ pub fn Tasks(page: Page, skill: Option<String>) -> Element {
                     }
                 }
             }
+            bo::Said { desk }
         }
     }
 }

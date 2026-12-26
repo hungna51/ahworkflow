@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mẫu G24: bỏ đơn khỏi danh sách chờ</title>
+<style>
+/* Màu, khung, dòng, menu và hộp hỏi chép từ crates/ahw-app (app.css, files_dock.rs, order_window.rs). */
+.theme-dark { color-scheme: dark; --bg: #151517; --surface: #1b1b1c; --border-c: #27272a; --text: #f3f4f6; --text-muted: #9a9da3; --accent-c: #7aaaff; --accent-fg: #0f1115; --hover-bg: #232326; --err: #ef4444; --qt-at: #8aa4ee; }
+.theme-light { color-scheme: light; --bg: #f4f6f9; --surface: #fff; --border-c: #d0d7e2; --text: #102a43; --text-muted: #52606d; --accent-c: #1d4ed8; --accent-fg: #fff; --hover-bg: #e6ecf5; --err: #b91c1c; --qt-at: #1d4ed8; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.5 "Segoe UI", sans-serif; color: var(--text); background: var(--bg); }
+button, select { font: inherit; color: inherit; background: none; border: 1px solid var(--border-c); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+button:hover { background: var(--hover-bg); }
+:focus-visible { outline: 2px solid var(--qt-at); outline-offset: 2px; }
+.main { background: var(--accent-c); border-color: var(--accent-c); color: var(--accent-fg); font-weight: 600; }
+.main:hover { background: var(--accent-c); filter: brightness(1.08); }
+.m { color: var(--text-muted); }
+
+/* Phần của bản mẫu, không có trong app */
+.thu { border-bottom: 1px dashed var(--border-c); padding: 12px 20px; font-size: 13px; }
+.thu p { margin: 0 0 8px; color: var(--text-muted); max-width: 75ch; }
+.thu div { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.thu button { padding: 3px 10px; font-size: 13px; }
+.thu button[aria-pressed=true] { border-color: var(--qt-at); color: var(--qt-at); }
+
+/* Phần của app */
+.trang { padding: 20px; }
+.box { width: 370px; max-width: 100%; border: 1px solid var(--border-c); border-radius: 10px; background: var(--bg); overflow: hidden; }
+.box > header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border-c); }
+.box > header b { margin-right: auto; }
+.list { padding: 2px 14px 10px; }
+.list > p { margin: 10px 0 0; }
+h4 { margin: 7px 0 0; color: var(--text-muted); font-size: 12.5px; font-weight: 600; }
+.list ul { list-style: none; margin: 0; padding: 0; }
+.list li { display: flex; align-items: center; gap: 6px; padding: 3px 0; }
+.task { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: baseline; text-align: left; padding: 1px 8px; margin-left: -8px; border-color: transparent; }
+.task b { flex: none; }
+.task span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: 13px; }
+/* Một cụm cho mọi dòng: bề rộng và chiều cao cố định, chữ dài ngắn hay thiếu nút ⋯ thì hai mép vẫn thẳng. */
+.nut { flex: none; display: flex; width: 84px; height: 28px; border: 1px solid var(--border-c); border-radius: 8px; background: var(--surface); overflow: hidden; }
+.nut button { display: grid; place-items: center; padding: 0; border: 0; border-radius: 0; font-size: 13px; line-height: 1; }
+.nut .go { flex: 1; min-width: 0; }
+/* Chạy khởi động AI, tốn lượt: xanh. Mở chỉ để xem: xám. */
+.nut .run { color: var(--accent-c); font-weight: 600; background: color-mix(in srgb, var(--accent-c) 12%, transparent); }
+.nut .run:hover { background: color-mix(in srgb, var(--accent-c) 22%, transparent); }
+.nut .more { flex: none; width: 28px; color: var(--text-muted); }
+.nut .go + .more { border-left: 1px solid var(--border-c); }
+.nut .more:hover, .nut .more[aria-expanded=true] { background: var(--hover-bg); color: var(--text); }
+.nut :focus-visible { outline-offset: -2px; border-radius: 7px; }
+.more svg { width: 16px; height: 16px; fill: currentColor; }
+.said { margin: 0; padding: 8px 14px; border-top: 1px solid var(--border-c); font-size: 13px; }
+.said:empty { display: none; }
+.said.err { color: var(--err); }
+@media (max-width: 480px) {
+  .trang { padding: 12px; } .box { width: 100%; }
+  .list li { padding: 4px 0; } .nut { width: 100px; height: 36px; } .nut .more { width: 40px; }
+  .task { flex-direction: column; gap: 0; line-height: 1.35; } .task span { max-width: 100%; }
+}
+
+.away { position: fixed; inset: 0; z-index: 40; }
+.menu { position: fixed; z-index: 50; min-width: 200px; list-style: none; margin: 0; padding: 4px; border: 1px solid var(--border-c); border-radius: 6px; background: var(--surface); box-shadow: 0 10px 15px -3px #0003, 0 4px 6px -4px #0003; }
+.menu button { display: flex; width: 100%; align-items: center; gap: 10px; padding: 6px 10px; border: 0; border-radius: 4px; text-align: left; }
+.menu button:hover, .menu button:focus { background: var(--hover-bg); outline: none; }
+.menu svg { width: 16px; height: 16px; flex: none; color: var(--text-muted); fill: none; stroke: currentColor; stroke-width: 1.8; }
+
+.back { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: #00000080; }
+.ask { width: 24rem; max-width: 92vw; padding: 20px; border: 1px solid var(--border-c); border-radius: 12px; background: var(--surface); }
+.ask h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.ask p { margin: 6px 0 0; color: var(--text-muted); }
+.ask dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 12px 0 0; }
+.ask dt { color: var(--text-muted); }
+.ask dd { margin: 0; }
+.ask .act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+</style>
+</head>
+<body class="theme-dark">
+
+<section class="thu" aria-label="Điều khiển bản mẫu">
+  <p>Bản mẫu, không nối với AHW hay Lists. Trừ C129192, các mã đơn là dữ liệu giả để có đủ mọi loại dòng. Phần dưới đường kẻ là giao diện thật sẽ có.</p>
+  <div>
+    <button type="button" id="nen">Đổi nền sáng</button>
+    <button type="button" id="mot" aria-pressed="false">Chỉ C129192</button>
+    <button type="button" id="xong">Lists báo 900001 đã hoàn thành</button>
+    <button type="button" id="loi" aria-pressed="false">Giả lỗi ghi Lists</button>
+    <button type="button" id="lai">Làm lại từ đầu</button>
+  </div>
+</section>
+
+<main class="trang">
+  <section class="box" aria-label="Đơn đang chạy và chờ">
+    <header><b>Đơn đang chạy và chờ</b><span class="m" id="dem"></span></header>
+    <div class="list" id="list"></div>
+    <p class="said" id="said" role="status"></p>
+  </section>
+</main>
+
+<script>
+// mat: thứ sẽ mất khi bỏ, có thì phải hỏi. khop: chưa mở phiên, không có mục Đánh dấu hoàn thành.
+const GOC = [
+  { ma: "C129192", nhom: "Chờ bạn", chu: "Bước 2, chờ bạn trả lời", nut: "Mở", tt: "Đang triển khai" },
+  { ma: "900001", nhom: "Chờ bạn", chu: "Bước 4, chờ bạn trả lời", nut: "Mở", tt: "Đang triển khai" },
+  { ma: "900002", nhom: "Chờ bạn", chu: "Bước 2, chờ bạn trả lời", nut: "Mở", tt: "Đang triển khai", mat: "Phiên sẽ dừng và câu hỏi đang chờ bạn bị hủy." },
+  { ma: "900003", nhom: "Chờ bạn", chu: "Bước 7, chờ bạn duyệt tin gửi", nut: "Mở", tt: "Đang triển khai", mat: "Tin đang chờ duyệt sẽ không được gửi." },
+  { ma: "900004", nhom: "Chờ bạn", chu: "Bước 7, chờ bạn xem lại", nut: "Mở", tt: "Đang check", mat: "Chưa rõ tin đã tới Teams chưa. AHW sẽ không gửi lại và thôi nhắc." },
+  { ma: "900005", nhom: "Chờ bạn", chu: "Khớp điều kiện, chưa mở phiên", nut: "Chạy", khop: true },
+  { ma: "900006", nhom: "Đang chạy", chu: "Bước 3, Vẽ và tự kiểm", nut: "Mở" },
+  { ma: "900007", nhom: "Chờ tới lượt", chu: "Thứ 1 trong hàng", nut: "Mở", tt: "Chưa triển khai", mat: "Việc đang chờ của đơn sẽ không chạy." },
+];
+const $ = id => document.getElementById(id);
+const el = (tag, thuoc = {}, ...con) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(thuoc)) k.startsWith("on") ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v);
+  e.append(...con);
+  return e;
+};
+let don = [...GOC];
+
+function noi(chu, loi = false) {
+  $("said").textContent = chu;
+  $("said").classList.toggle("err", loi);
+}
+
+function ve() {
+  const chay = don.filter(d => d.nhom === "Đang chạy").length;
+  $("dem").textContent = don.length ? `${chay} chạy, ${don.length - chay} chờ` : "";
+  $("list").replaceChildren();
+  if (!don.length) $("list").append(el("p", { class: "m" }, "Không có đơn nào đang chạy hay chờ."));
+  for (const nhom of ["Chờ bạn", "Đang chạy", "Chờ tới lượt"]) {
+    const cua = don.filter(d => d.nhom === nhom);
+    if (!cua.length) continue;
+    $("list").append(el("h4", {}, nhom), el("ul", {}, ...cua.map(dong)));
+  }
+}
+
+function dong(d) {
+  const li = el("li", {}, el("button", { type: "button", class: "task", title: d.chu }, el("b", {}, d.ma), el("span", {}, d.chu)));
+  const cum = el("div", { class: "nut" });
+  li.append(cum);
+  cum.append(el("button", { type: "button", class: "go", "aria-label": `${d.nut} ${d.ma}`, onclick: () => noi(`Trong app, nút này ${d.nut === "Mở" ? "mở phiên của" : "chạy"} đơn ${d.ma}.`) }, d.nut));
+  if (d.khop) {
+    const chay = cum.firstChild;
+    chay.classList.add("run");
+    chay.title = "Cho AI làm đơn này";
+  }
+  if (d.nhom !== "Đang chạy") {
+    const nut = el("button", { type: "button", class: "more", title: "Việc khác", "aria-label": `Việc khác với đơn ${d.ma}`, "aria-haspopup": "menu", "aria-expanded": "false" });
+    nut.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg>';
+    nut.onclick = () => menu(d, nut);
+    cum.append(nut);
+  }
+  return li;
+}
+
+function menu(d, nut) {
+  const dong = () => { nen.remove(); ul.remove(); nut.setAttribute("aria-expanded", "false"); };
+  const muc = (chu, hinh, lam) => {
+    const b = el("button", { type: "button", role: "menuitem", tabindex: "-1" });
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${hinh}</svg>`;
+    b.append(chu);
+    b.onclick = () => { dong(); lam(); };
+    return el("li", { role: "none" }, b);
+  };
+  const nen = el("div", { class: "away", onclick: dong, onwheel: dong });
+  const ul = el("ul", { class: "menu", role: "menu", "aria-label": `Việc với đơn ${d.ma}` });
+  if (!d.khop) ul.append(muc("Đánh dấu hoàn thành", '<path d="M5 12.5l4.5 4.5L19 7.5"/>', () => hoanThanh(d, nut)));
+  ul.append(muc("Bỏ khỏi danh sách", '<path d="M6 6l12 12M18 6L6 18"/>', () => bo(d, nut)));
+  ul.addEventListener("keydown", e => {
+    const all = [...ul.querySelectorAll("button")], i = all.indexOf(document.activeElement);
+    if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); dong(); nut.focus(); }
+    if (e.key === "ArrowDown") { e.preventDefault(); all[(i + 1) % all.length].focus(); }
+    if (e.key === "ArrowUp") { e.preventDefault(); all[(i - 1 + all.length) % all.length].focus(); }
+  });
+  document.body.append(nen, ul);
+  nut.setAttribute("aria-expanded", "true");
+  const r = nut.getBoundingClientRect();
+  ul.style.left = Math.max(8, r.right - ul.offsetWidth) + "px";
+  ul.style.top = Math.min(r.bottom + 4, innerHeight - ul.offsetHeight - 8) + "px";
+  ul.querySelector("button").focus();
+}
+
+function hoi(tieuDe, than, dongY, nut, lam) {
+  const thoi = () => { nen.remove(); nut.focus(); };
+  const khong = el("button", { type: "button", onclick: thoi }, "Để lại");
+  const co = el("button", { type: "button", class: "main", onclick: () => { nen.remove(); lam(); } }, dongY);
+  const nen = el("div", { class: "back" },
+    el("div", { class: "ask", role: "alertdialog", "aria-modal": "true", "aria-labelledby": "hoi" },
+      el("h2", { id: "hoi" }, tieuDe), ...than, el("div", { class: "act" }, khong, co)));
+  nen.addEventListener("keydown", e => {
+    if (e.key === "Escape") thoi();
+    if (e.key === "Tab") { e.preventDefault(); (document.activeElement === co ? khong : co).focus(); }
+  });
+  document.body.append(nen);
+  khong.focus();
+}
+
+function mat(d, chu) {
+  don = don.filter(x => x !== d);
+  ve();
+  noi(chu);
+}
+
+function bo(d, nut) {
+  const lam = () => mat(d, `Đã bỏ ${d.ma} khỏi danh sách.`);
+  if (!d.mat) return lam();
+  hoi(`Bỏ đơn ${d.ma} khỏi danh sách?`, [el("p", {}, d.mat)], "Bỏ khỏi danh sách", nut, lam);
+}
+
+function hoanThanh(d, nut) {
+  const than = [
+    el("dl", {}, el("dt", {}, "Đang là"), el("dd", {}, d.tt), el("dt", {}, "Đổi thành"), el("dd", {}, el("b", {}, "Đã hoàn thành"))),
+    el("p", {}, "Ghi lên Lists, đồng nghiệp sẽ thấy. Không gửi tệp, không nhắn ai."),
+  ];
+  if (d.mat) than.push(el("p", {}, d.mat));
+  hoi(`Đánh dấu đơn ${d.ma} đã hoàn thành?`, than, "Đánh dấu hoàn thành", nut, () => {
+    if ($("loi").getAttribute("aria-pressed") === "true") {
+      noi(`Chưa ghi được ${d.ma} lên Lists: không nối được Teams. Đơn vẫn ở trong danh sách.`, true);
+      nut.focus();
+    } else mat(d, `Đã ghi ${d.ma} là Đã hoàn thành trên Lists.`);
+  });
+}
+
+const bat = b => { const on = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", on); return on; };
+$("nen").onclick = () => {
+  const sang = document.body.classList.toggle("theme-light");
+  document.body.classList.toggle("theme-dark", !sang);
+  $("nen").textContent = sang ? "Đổi nền tối" : "Đổi nền sáng";
+};
+$("mot").onclick = () => { don = bat($("mot")) ? GOC.slice(0, 1) : [...GOC]; noi(""); ve(); };
+$("loi").onclick = () => bat($("loi"));
+$("xong").onclick = () => { don = don.filter(d => d.ma !== "900001"); noi(""); ve(); };
+$("lai").onclick = () => { don = [...GOC]; $("mot").setAttribute("aria-pressed", "false"); noi(""); ve(); };
+ve();
+</script>
+</body>
+</html>

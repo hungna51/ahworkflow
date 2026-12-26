@@ -943,10 +943,11 @@ fn app() -> Element {
                     let look = intake.clone();
                     let rows = bell.peek().rows.clone();
                     let now = tokio::task::spawn_blocking(move || {
-                        let watched = (order_beat::sync().and_then(|s| s.orders()))
-                            .map(|all| all.iter().map(|l| l.order.key()).collect());
+                        let lists = (order_beat::sync().and_then(|s| s.orders())).map(|all| {
+                            all.into_iter().map(|l| (l.order.key(), l.status)).collect()
+                        });
                         let fires: Vec<_> = rows.into_iter().filter_map(|r| r.fire).collect();
-                        look.tasks(&fires, watched.as_ref())
+                        look.tasks(&fires, lists.as_ref())
                     })
                     .await;
                     if let Ok(now) = now
@@ -1005,6 +1006,14 @@ fn app() -> Element {
         }
     });
     use_context_provider(|| quy_trinh::chay::RunMatch(run_match));
+    let drop_match = use_callback(move |id: String| {
+        bell.write().drop_fire(&id);
+        tasks.write().retain(|w| w.fire() != Some(&id));
+    });
+    use_context_provider(|| quy_trinh::bo::Drops {
+        intake: intake.clone(),
+        drop_match,
+    });
     let open_chat = use_callback({
         let ctx = ai_ctx.clone();
         move |id: String| {

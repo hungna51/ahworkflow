@@ -35,6 +35,26 @@ pub const IN_WORK: [&str; 7] = [
     "Liên lạc",
 ];
 const STOPPED: &str = "STOP";
+const COMPLETED: &str = "Đã hoàn thành";
+/// With one of these and none of [`IN_WORK`] an order is over (G24 item 16).
+const OVER: [&str; 3] = [COMPLETED, "Đã nhập giá", STOPPED];
+
+fn in_work(status: &str) -> bool {
+    IN_WORK.contains(&status)
+}
+
+pub fn is_done(status: &[String]) -> bool {
+    status.iter().any(|s| OVER.contains(&s.as_str())) && !status.iter().any(|s| in_work(s))
+}
+
+/// The statuses of an order once the user marks it complete (G24 item 12).
+pub fn completed(status: &[String]) -> Vec<String> {
+    let mut all: Vec<String> = status.iter().filter(|s| !in_work(s)).cloned().collect();
+    if !all.iter().any(|s| s == COMPLETED) {
+        all.push(COMPLETED.to_owned());
+    }
+    all
+}
 
 const DAY: u64 = 86_400_000;
 /// How long a folder stays after its order is over (A9).
@@ -148,7 +168,7 @@ struct Entry {
 
 impl Entry {
     fn in_work(&self) -> bool {
-        self.status.iter().any(|s| IN_WORK.contains(&s.as_str()))
+        self.status.iter().any(|s| in_work(s))
     }
 
     /// Until it is in the store (A1.4), again when it was taken back into work.

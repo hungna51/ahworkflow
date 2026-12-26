@@ -207,6 +207,17 @@ fn answer(
             let rows = don::rows(&now.unwrap_or_default(), &model, None);
             Ok(don::told(&rows, &model))
         }
+        UiAsk::DropMatch { skill, order } => {
+            let now = try_consume_context::<TaskNow>().map(|l| l.0.peek().clone());
+            let rows = don::rows(&now.unwrap_or_default(), &page.model.peek(), Some(&skill));
+            let id = (rows.iter().filter(|r| r.task.live.name == order))
+                .find_map(|r| r.task.fire())
+                .ok_or_else(|| t("qt.drop_no_match").to_owned())?;
+            let drops = try_consume_context::<super::bo::Drops>();
+            let drops = drops.ok_or_else(|| t("assistant.ui_silent").to_owned())?;
+            drops.drop_match.call(id.to_owned());
+            Ok(json!({ "dropped": order }))
+        }
         // Answered before they get here.
         UiAsk::Png(_)
         | UiAsk::Shell(_)

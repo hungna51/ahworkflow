@@ -67,6 +67,11 @@ pub enum UiAsk {
     Try(Vec<Rule>),
     /// The orders that run and wait, and the step each is at; answers a list.
     Tasks,
+    /// Takes a match of a rule off that list, as [`UiAsk::Tasks`] names it.
+    DropMatch {
+        skill: String,
+        order: String,
+    },
     /// Shows the Orders tab with this query, the stdin of `tab don`.
     Table(Value),
     /// Opens the window of an order, at its AI tab when `ai`.
