@@ -460,3 +460,20 @@ fn g22_what_runs_and_waits_is_read_without_asking() {
     call(&t, "process_orders", json!({}));
     assert!(r.host.asks.lock().unwrap().contains(&UiAsk::Tasks));
 }
+
+#[test]
+fn g24_a_match_is_taken_off_the_list_by_what_the_list_calls_it() {
+    let (r, t) = setup();
+    let args = json!({ "skill": "ohta-lamdon", "order": "C129192" });
+    assert_eq!(
+        t.level("process_orders_drop", &args).unwrap(),
+        Level::Direct
+    );
+    call(&t, "process_orders_drop", args);
+    let drop = UiAsk::DropMatch {
+        skill: "ohta-lamdon".into(),
+        order: "C129192".into(),
+    };
+    assert!(r.host.asks.lock().unwrap().contains(&drop));
+    assert!((t.call("process_orders_drop", &json!({ "skill": "ohta-lamdon" }))).is_err());
+}

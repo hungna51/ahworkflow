@@ -12,6 +12,7 @@ use super::order::OrderRef;
 use super::outbox::{Draft, SendError, Sender};
 use super::{Permit, SendKind};
 use crate::order_copy;
+use crate::order_sync;
 use crate::plugin_settings::ProcessEnv;
 use crate::plugins::{self, PluginManager};
 use crate::store::write_atomic;
@@ -387,21 +388,53 @@ impl Teams {
         }
     }
 
+    /// The statuses of the order on Lists now.
+    pub fn statuses(&self) -> Result<Vec<String>, String> {
+        let row = self.order_row()?;
+        let now = (row["trang_thai"].as_str()).ok_or("không đọc được trạng thái đang có")?;
+        Ok(now
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// Marks the order complete on Lists, signed by the account the user reads orders with.
+    /// `shown` is what the user agreed to replace: another status now writes nothing.
+    pub fn complete(&self, shown: &[String]) -> Result<(), String> {
+        let now = self.statuses()?;
+        let new = order_sync::completed(&now);
+        if new == now {
+            return Ok(());
+        }
+        if now != shown {
+            return Err(format!(
+                "trạng thái vừa đổi thành \"{}\", chưa ghi gì. Xem lại rồi làm lại",
+                now.join(", ")
+            ));
+        }
+        let ask = json!({ "nguon": self.order.source });
+        let ran = (self.run)
+            .run(&["tab", "cua-so-don", "dang-dung"], &ask, READ)
+            .map_err(|_| "không chạy được plugin Teams".to_owned())?;
+        let who: Value = serde_json::from_str(&ran.stdout).unwrap_or_default();
+        let account = (who["tai_khoan"].as_str().filter(|a| !a.is_empty()))
+            .ok_or("chưa đăng nhập tài khoản Teams nào")?;
+        let change = json!({ "tai_khoan": account, "sua": { STATUS: new } });
+        (self.tool("sua-don", change, READ).map(|_| ())).map_err(Failure::why)
+    }
+
     /// The statuses of the order with `new` added; `None` when it is there. The column takes
     /// several, and a write replaces them all, so they are read just before it.
     /// shortcut: a status someone adds between this read and the write is lost; an "add" of
     /// the plugin closes that, when it happens.
     fn with_status(&self, new: &str) -> Result<Option<Value>, String> {
-        let row = self.order_row()?;
-        let now = (row["trang_thai"].as_str()).ok_or("không đọc được trạng thái đang có")?;
-        let mut all: Vec<&str> = (now.split(','))
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .collect();
-        if all.contains(&new) {
+        let mut all = self.statuses()?;
+        if all.iter().any(|s| s == new) {
             return Ok(None);
         }
-        all.push(new);
+        all.push(new.to_owned());
         Ok(Some(json!(all)))
     }
 

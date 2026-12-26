@@ -214,6 +214,18 @@ impl Board {
             .collect()
     }
 
+    /// Stops an order whose session is at rest; `false` when it runs or is in line again.
+    pub fn stop_at_rest(&self, order: &str) -> Result<bool, String> {
+        self.update(|data| {
+            let now = data.orders.get(order).map(|e| e.state);
+            let rests = matches!(now, Some(State::Waiting | State::Done));
+            if rests {
+                data.entry(order).state = State::Stopped;
+            }
+            Ok(rests)
+        })
+    }
+
     /// Sets the state; `Running` is refused when every place is taken.
     pub fn set(&self, order: &str, state: State) -> Result<(), String> {
         self.update(|data| {

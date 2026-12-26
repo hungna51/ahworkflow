@@ -29,6 +29,8 @@ use crate::order_window::OrderOpen;
 use crate::strings::t;
 
 #[cfg(test)]
+mod drop_tests;
+#[cfg(test)]
 mod fix_tests;
 #[cfg(test)]
 mod folder_tests;
@@ -479,10 +481,15 @@ fn do_asked(hub: &OrderAi, s: &Session, act: AiAct) -> Result<Value, String> {
         AiAct::Look => None,
         AiAct::Start if started => return Err(t("order.ai.has_session").into()),
         AiAct::Start => Some(PaneAct::Start),
+        // Also one whose session did not open yet, but waits its turn.
+        AiAct::Stop if started || !hub.work_of(&s.order().key()).is_empty() => {
+            hub.clear_order(&s.order().key())?;
+            None
+        }
         _ if !started => return Err(t("order.ai.no_session").into()),
         AiAct::Send(text) => Some(PaneAct::Send(text)),
-        AiAct::Stop => Some(PaneAct::Stop),
         AiAct::Keep(on) => Some(PaneAct::Keep(on)),
+        AiAct::Stop => None,
     };
     if let Some(act) = act {
         hub.act(s, act)?;

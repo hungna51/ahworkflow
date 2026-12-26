@@ -378,6 +378,20 @@ impl Bell {
         Some(fire)
     }
 
+    /// The match with this id is not to be run: its rows are read and open nothing. Unlike
+    /// [`Self::take_fire`], the other processes that ask for the order keep theirs.
+    pub fn drop_fire(&mut self, id: &str) -> bool {
+        let mut found = false;
+        for row in &mut self.rows {
+            if row.fire.as_ref().is_some_and(|f| f.id == id) {
+                row.fire = None;
+                row.read = true;
+                found = true;
+            }
+        }
+        found
+    }
+
     /// Marks row `i` read and returns the workflow folder and block it points at.
     pub fn open(&mut self, i: usize) -> Option<(PathBuf, String)> {
         let row = self.rows.get_mut(i)?;
@@ -840,6 +854,11 @@ mod tests {
         let file = dir.path().join("n.json");
         bell.save_file(&file, 3);
         let mut bell = Bell::load_file(&file, 3);
+        let mut one = bell.clone();
+        assert!(one.drop_fire("Làm đơn") && !one.drop_fire("Làm đơn"));
+        // What the user took off the list is that match, not the other one of the order.
+        assert_eq!((one.unread(), one.take_fire(1)), (1, None));
+        assert_eq!(one.take_fire(0).unwrap().process, "Báo giá");
         assert_eq!(bell.take_fire(1).unwrap().process, "Làm đơn");
         // The order has its session: the other process does not open a second one.
         assert_eq!((bell.take_fire(0), bell.take_fire(1)), (None, None));

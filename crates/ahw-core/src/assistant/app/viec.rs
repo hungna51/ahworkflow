@@ -49,6 +49,21 @@ pub const WORK: &[(&str, &str, By)] = &[
     ),
     (
         "Workflow",
+        "bỏ đơn khỏi danh sách chờ",
+        Tools(&["process_orders_drop", "order_ai"]),
+    ),
+    (
+        "Workflow",
+        "đánh dấu đơn hoàn thành rồi bỏ khỏi danh sách",
+        Tools(&["order_edit", "order_ai"]),
+    ),
+    (
+        "Workflow",
+        "bỏ đơn đang có tin chờ duyệt gửi",
+        User("bỏ thì tin đó bị từ chối, mà tin gửi khách và người check do người duyệt"),
+    ),
+    (
+        "Workflow",
         "thêm, bỏ quy trình",
         Tools(&["process_add", "process_remove"]),
     ),

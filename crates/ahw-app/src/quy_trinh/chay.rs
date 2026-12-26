@@ -576,6 +576,10 @@ pub struct Task {
     pub phase: Phase,
     /// The keys of the orders "Chạy" runs, for a match of orders.
     pub orders: BTreeSet<String>,
+    /// What is lost when it is taken off the list; keys of the strings.
+    pub lost: Vec<&'static str>,
+    /// The statuses of the order on Lists, when they are known.
+    pub status: Option<Vec<String>>,
 }
 
 impl Task {
@@ -595,6 +599,8 @@ impl Task {
             spot,
             phase,
             orders: BTreeSet::new(),
+            lost: Vec::new(),
+            status: None,
         }
     }
 

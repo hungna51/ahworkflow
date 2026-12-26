@@ -283,6 +283,11 @@ impl OrderAi {
     }
 
     #[cfg(test)]
+    pub fn set_state(&self, key: &str, state: State) {
+        self.shared.board.set(key, state).unwrap();
+    }
+
+    #[cfg(test)]
     pub fn set_python(&self, find: FindPython) {
         *lock(&self.shared.python) = find;
     }
@@ -408,6 +413,41 @@ impl OrderAi {
             }
         }
         self.shared.board.set(key, State::Stopped)
+    }
+
+    /// Stops an order and drops its work that no session took yet, so nothing of it waits its turn.
+    pub fn clear_order(&self, key: &str) -> Result<(), String> {
+        for d in self.work_of(key) {
+            self.inbox().done(&d.id)?;
+        }
+        self.stop_order(key)
+    }
+
+    /// The work of an order that is not done yet.
+    pub fn work_of(&self, key: &str) -> Vec<Delivery> {
+        let mut all = self.inbox().pending();
+        all.retain(|d| {
+            let of_it = d.order.as_ref().is_some_and(|o| o.key() == key);
+            of_it && matches!(d.job, Job::Start | Job::Message)
+        });
+        all
+    }
+
+    /// The user takes an order off the list (G24 items 7 to 11): also its sends that wait for a
+    /// yes or a look. It is listed again once it has new work.
+    pub fn drop_order(&self, key: &str) -> Result<(), String> {
+        let outbox = Outbox::open(&outbox_dir(&self.shared.data_dir))?;
+        for r in outbox.records() {
+            if r.order == key && matches!(r.status, Sent::Waiting | Sent::Unknown) {
+                outbox.reject(&r.id)?;
+            }
+        }
+        self.clear_order(key)
+    }
+
+    /// An order that is over on Lists leaves the list; `false` when its session has work.
+    pub fn settle(&self, key: &str) -> bool {
+        self.shared.board.stop_at_rest(key).unwrap_or_default()
     }
 
     /// The orders whose session runs a turn now: its key, code and whether a card waits.

@@ -1,7 +1,7 @@
 //! Wires the intake to the running app: the background thread, what the window shows of it,
 //! and the status table of the coordinator chat.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -12,6 +12,8 @@ use ahw_core::donai::board::State;
 use ahw_core::donai::inbox::{Delivery, Inbox, Notice};
 use ahw_core::donai::order::OrderRef;
 use ahw_core::donai::status::{self, Waiting};
+use ahw_core::donai::teams::Teams;
+use ahw_core::order_sync::is_done;
 use ahw_core::plugins::PluginManager;
 use ahw_core::quy_trinh::dieu_kien::Fire;
 use dioxus::prelude::*;
@@ -46,6 +48,7 @@ pub struct Intake {
     service: Arc<Service>,
     assistant: Arc<Assistant>,
     now: Arc<Now>,
+    manager: Arc<PluginManager>,
     /// The rules of the processes (G20).
     pub rules: Arc<Rules>,
 }
@@ -83,6 +86,7 @@ pub fn start(
     chay::start(Arc::clone(&rules), move || teams_plugin(&rules_plugin));
     let kept = Arc::clone(&assistant);
     let looked = Arc::clone(&service);
+    let kept_plugins = Arc::clone(&manager);
     std::thread::spawn(move || {
         let mut beat = 0u32;
         loop {
@@ -114,6 +118,7 @@ pub fn start(
         service,
         assistant: kept,
         now: Arc::new(Now::new(data_dir)),
+        manager: kept_plugins,
         rules,
     })
 }
@@ -127,13 +132,25 @@ impl Intake {
         )
     }
 
-    /// The sessions of a skill that run or wait now, and how far each is.
-    pub fn tasks(&self, fires: &[Fire], watched: Option<&BTreeSet<String>>) -> Vec<Task> {
+    /// The sessions of a skill that run or wait now, and how far each is. `lists` are the
+    /// statuses of the orders by their keys, `None` when Lists could not be read.
+    pub fn tasks(
+        &self,
+        fires: &[Fire],
+        lists: Option<&BTreeMap<String, Vec<String>>>,
+    ) -> Vec<Task> {
+        let status = |key: &str| lists.and_then(|l| l.get(key));
         let looked = Looked {
             running: self.hub.running(),
             line: self.hub.line(),
+            over: &|key| status(key).is_some_and(|s| is_done(s)) && self.hub.settle(key),
         };
         let mut all = self.now.orders(looked, now_ms());
+        for task in &mut all {
+            if let Spot::Order(key) = &task.spot {
+                task.status = status(key).cloned();
+            }
+        }
         let active = self.assistant.active();
         if !active.is_empty() {
             let names = self.assistant.chats();
@@ -153,9 +170,37 @@ impl Intake {
         }
         if !fires.is_empty() {
             let begun = self.now.begun(&all, now_ms());
-            add_matches(&mut all, fires, begun, watched);
+            let watched = lists.map(|l| l.keys().cloned().collect());
+            add_matches(&mut all, fires, begun, watched.as_ref());
         }
         all
+    }
+
+    /// Takes an order off the list; nothing is written to Teams.
+    pub fn drop_order(&self, key: &str) -> Result<(), String> {
+        self.hub.drop_order(key)
+    }
+
+    fn teams(&self, key: &str) -> Result<Teams, String> {
+        let order = OrderRef::from_key(key).ok_or("mã đơn không đọc được")?;
+        let (_, run) = (teams_plugin(&self.manager).filter(|(id, _)| *id == order.plugin))
+            .ok_or_else(|| t("assistant.no_orders").to_owned())?;
+        Ok(Teams::new(run, order))
+    }
+
+    /// The statuses of an order on Lists, read now.
+    pub fn statuses(&self, key: &str) -> Result<Vec<String>, String> {
+        self.teams(key)?.statuses()
+    }
+
+    /// Marks an order complete on Lists; `shown` is the status the user agreed to replace.
+    pub fn complete(&self, key: &str, shown: &[String]) -> Result<(), String> {
+        self.teams(key)?.complete(shown)?;
+        if let Some(o) = OrderRef::from_key(key) {
+            crate::order_beat::changed(&o.source, std::slice::from_ref(&o.id));
+            crate::order_window::changed(o.plugin, o.source, o.id);
+        }
+        Ok(())
     }
 
     /// The lines for the bell, taken once.
