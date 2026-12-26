@@ -267,6 +267,7 @@ fn an_order_session_always_has_the_strict_mcp_config() {
 #[test]
 fn g23_14_an_order_session_reads_long_results_itself() {
     let r = rig();
+    let dirs = vec![r.dir.path().to_path_buf()];
     for (effort, order, wanted) in [
         (
             None,
@@ -281,7 +282,8 @@ fn g23_14_an_order_session_reads_long_results_itself() {
         (Some("max+ultracode"), false, json!({"ultracode": true})),
         (None, false, json!(null)),
     ] {
-        let run = turn_with(&r, vec![], order, true, vec![], effort);
+        let run = turn_with(&r, vec![], order, true, dirs.clone(), effort);
+        run.result.unwrap();
         let args = run.seen.lock().unwrap().args.clone();
         let given: Vec<Value> = (args.windows(2))
             .filter(|w| w[0] == "--settings")
