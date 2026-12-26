@@ -384,8 +384,7 @@ impl Agent {
         content: Vec<Value>,
         cancel: &AtomicBool,
     ) -> Result<TurnOutcome, AgentError> {
-        let mut args = protocol::args(run.engine, &run.cwd, resume, &run.setup.system);
-        args.extend(run.setup.extra_args());
+        let args = protocol::args(run.engine, &run.cwd, resume, &run.setup);
         let failed = |e: String| AgentError::Model(self.redactor.redact(&e));
         let mut wire =
             Wire::open(run.engine, &args, &run.setup.env, &run.cwd, cancel).map_err(failed)?;
