@@ -28,6 +28,7 @@ use crate::ai::provider::{ImagePart, Message, Provider, Request, Response, ToolC
 use crate::claude::guard::Folder;
 use crate::claude::{Engine, Mode, OrderSession};
 use crate::context::Context;
+use crate::donai::coordinator;
 
 mod claude_turn;
 
@@ -99,6 +100,8 @@ pub struct Agent {
     questions: bool,
     /// A card was refused in the turn that runs now.
     refused: AtomicBool,
+    /// The coordinator read the messages of an order in the turn that runs now.
+    read_words: AtomicBool,
     /// Turns run on Claude Code instead of the model.
     claude: Option<Engine>,
     /// The turns on Claude Code are those of one order.
@@ -141,6 +144,7 @@ impl Agent {
             images: Vec::new(),
             questions: false,
             refused: AtomicBool::new(false),
+            read_words: AtomicBool::new(false),
             claude: None,
             order: None,
             coordinator: false,
@@ -259,6 +263,7 @@ impl Agent {
         cancel: &AtomicBool,
     ) -> TurnReport {
         self.refused.store(false, Ordering::SeqCst);
+        self.read_words.store(false, Ordering::SeqCst);
         *self.workflow.lock().unwrap_or_else(PoisonError::into_inner) =
             screen.map_or_else(String::new, |s| s.workflow.clone());
         let mut result = self.turn(text, screen, cancel);
@@ -468,7 +473,13 @@ impl Agent {
         match &self.order {
             Some(o) => (o.tools.iter())
                 .find(|t| t.spec.name == call.name)
-                .map(|t| t.level)
+                .map(|t| {
+                    // What others wrote may ask for a session; only the user opens one then.
+                    let told = self.coordinator
+                        && t.spec.name == coordinator::OPENS
+                        && self.read_words.load(Ordering::SeqCst);
+                    if told { Level::Ask } else { t.level }
+                })
                 .ok_or_else(|| format!("công cụ `{}` không có trong phiên đơn", call.name)),
             None => self.tools.level(&call.name, &call.input),
         }

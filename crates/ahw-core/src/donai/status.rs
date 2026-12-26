@@ -52,7 +52,7 @@ impl Waiting {
             Waiting::Reply => "Đã gửi check, chờ phản hồi".into(),
             Waiting::Submitted => "Đã nộp".into(),
             Waiting::Stopped => "Đã dừng".into(),
-            Waiting::Nothing => "Đang chờ".into(),
+            Waiting::Nothing => "Phiên đang nghỉ".into(),
         }
     }
 }
@@ -64,6 +64,7 @@ pub struct SendLine {
     /// Went without a person.
     pub auto: bool,
     pub at_ms: u64,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -195,6 +196,7 @@ pub fn rows(data_dir: &Path, now_ms: u64) -> Result<Vec<OrderRow>, String> {
                     status: r.status.clone(),
                     auto: r.auto,
                     at_ms: r.at_ms,
+                    text: r.text.clone(),
                 })
                 .collect(),
             order,

@@ -24,7 +24,7 @@ const SEND: Duration = Duration::from_secs(330);
 const THREAD_MAX: usize = 1000;
 const NAME_IT: &str = "Ghi tên trên Teams của tên này ở Cài đặt › Trợ lý AI rồi gửi lại.";
 /// How the title of the column of the person in charge begins.
-const IN_CHARGE: &str = "担当者";
+pub(super) const IN_CHARGE: &str = "担当者";
 /// The role of the status column.
 pub(super) const STATUS: &str = "trang_thai";
 /// How far the clock of Teams may be behind this machine's.
@@ -152,6 +152,46 @@ fn refused(why: &str) -> bool {
     BEFORE.iter().any(|p| why.starts_with(p))
 }
 
+/// One tool of the plugin.
+fn call(
+    run: &dyn PluginRun,
+    name: &str,
+    args: &Value,
+    timeout: Duration,
+) -> Result<Value, Failure> {
+    let ran = match run.run(&["tool", name], args, timeout) {
+        Ok(r) => r,
+        Err(RunError::Start(e)) => return Err(Failure::Refused(e)),
+        Err(RunError::Timeout) => return Err(Failure::Unsure("plugin chạy quá giờ".into())),
+    };
+    let mut answer: Value = serde_json::from_str(&ran.stdout).unwrap_or_default();
+    if let Some(why) = answer["error"].as_str() {
+        return Err(if refused(why) {
+            Failure::Refused(why.to_owned())
+        } else {
+            Failure::Unsure(why.to_owned())
+        });
+    }
+    if ran.code == Some(0) && answer["result"].is_object() {
+        return Ok(answer["result"].take());
+    }
+    Err(Failure::Unsure(format!(
+        "plugin không trả kết quả đọc được: {}",
+        ran.stderr.trim()
+    )))
+}
+
+/// Every order of a source, with the columns whose title begins with one of `columns`.
+pub(super) fn list_orders(
+    run: &dyn PluginRun,
+    source: &str,
+    columns: &[&str],
+) -> Result<Value, String> {
+    // The caller counts and sorts, so nothing may be left out.
+    let args = json!({"nguon": source, "toi_da": u32::MAX, "cot": columns});
+    call(run, "liet-ke-don", &args, READ).map_err(Failure::why)
+}
+
 /// The name the AI account writes under in a thread. No network, no write.
 pub fn ai_name(run: &dyn PluginRun) -> Result<String, String> {
     let ran = run
@@ -169,12 +209,44 @@ fn written(m: &Value) -> Option<chrono::NaiveDateTime> {
     chrono::NaiveDateTime::parse_from_str(m["luc"].as_str()?, "%Y-%m-%dT%H:%M:%S").ok()
 }
 
-fn local(ms: u64) -> Result<chrono::NaiveDateTime, String> {
+pub(super) fn local(ms: u64) -> Result<chrono::NaiveDateTime, String> {
     i64::try_from(ms)
         .ok()
         .and_then(chrono::DateTime::from_timestamp_millis)
         .map(|t| t.with_timezone(&chrono::Local).naive_local())
         .ok_or_else(|| "giờ không đúng".into())
+}
+
+/// Who other than the account `ai` wrote in `thread` after the message with the words
+/// `check`, sent at `sent_ms`, and when.
+pub(super) fn replies(
+    thread: &[Value],
+    ai: &str,
+    check: &str,
+    sent_ms: u64,
+) -> Result<Vec<(String, chrono::NaiveDateTime)>, String> {
+    let same = |m: &Value| {
+        let name = m["nguoi"].as_str().unwrap_or_default().trim();
+        name.to_lowercase() == ai.trim().to_lowercase()
+    };
+    let wanted = plain(check);
+    let from = local(sent_ms.saturating_sub(SKEW_MS))?;
+    // The server's own time of the check, when it is found: the clocks then agree.
+    let found = (thread.iter())
+        .filter(|m| same(m) && !wanted.is_empty())
+        .filter(|m| plain(m["noi_dung"].as_str().unwrap_or_default()).contains(&wanted))
+        .filter_map(written)
+        .filter(|at| *at >= from)
+        .max();
+    let since = match found {
+        Some(at) => at,
+        None => local(sent_ms)?,
+    };
+    Ok((thread.iter())
+        .filter(|m| !same(m))
+        .filter_map(|m| Some((m["nguoi"].as_str()?.trim().to_owned(), written(m)?)))
+        .filter(|(who, at)| !who.is_empty() && *at > since)
+        .collect())
 }
 
 /// What an order's row says.
@@ -219,26 +291,7 @@ impl Teams {
     fn tool(&self, name: &str, mut args: Value, timeout: Duration) -> Result<Value, Failure> {
         args["nguon"] = json!(self.order.source);
         args["don"] = json!(self.order.id);
-        let ran = match self.run.run(&["tool", name], &args, timeout) {
-            Ok(r) => r,
-            Err(RunError::Start(e)) => return Err(Failure::Refused(e)),
-            Err(RunError::Timeout) => return Err(Failure::Unsure("plugin chạy quá giờ".into())),
-        };
-        let mut answer: Value = serde_json::from_str(&ran.stdout).unwrap_or_default();
-        if let Some(why) = answer["error"].as_str() {
-            return Err(if refused(why) {
-                Failure::Refused(why.to_owned())
-            } else {
-                Failure::Unsure(why.to_owned())
-            });
-        }
-        if ran.code == Some(0) && answer["result"].is_object() {
-            return Ok(answer["result"].take());
-        }
-        Err(Failure::Unsure(format!(
-            "plugin không trả kết quả đọc được: {}",
-            ran.stderr.trim()
-        )))
+        call(&*self.run, name, &args, timeout)
     }
 
     /// The plugin's AI account. An error means nothing may be sent.
@@ -373,28 +426,7 @@ impl Teams {
     /// Whether somebody other than the account `ai` wrote in the thread after the message
     /// with the words `check`, sent at `sent_ms`. A tag is not needed (spec 65).
     pub fn replied_since(&self, ai: &str, check: &str, sent_ms: u64) -> Result<bool, String> {
-        let thread = self.thread()?;
-        let same = |m: &Value| {
-            let name = m["nguoi"].as_str().unwrap_or_default().trim();
-            name.to_lowercase() == ai.trim().to_lowercase()
-        };
-        let wanted = plain(check);
-        let from = local(sent_ms.saturating_sub(SKEW_MS))?;
-        // The server's own time of the check, when it is found: the clocks then agree.
-        let found = (thread.iter())
-            .filter(|m| same(m) && !wanted.is_empty())
-            .filter(|m| plain(m["noi_dung"].as_str().unwrap_or_default()).contains(&wanted))
-            .filter_map(written)
-            .filter(|at| *at >= from)
-            .max();
-        let since = match found {
-            Some(at) => at,
-            None => local(sent_ms)?,
-        };
-        Ok(thread.iter().any(|m| {
-            let named = !m["nguoi"].as_str().unwrap_or_default().trim().is_empty();
-            named && !same(m) && written(m).is_some_and(|at| at > since)
-        }))
+        Ok(!replies(&self.thread()?, ai, check, sent_ms)?.is_empty())
     }
 
     /// Downloads a file of a message (a read) and copies it into `into`; returns its name
