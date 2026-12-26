@@ -523,7 +523,7 @@ mod tests {
         ] {
             assert!(asked.contains(words), "{words}: {asked}");
         }
-        p.key("qt-ask", Key::Escape);
+        p.key("qt-ask-no", Key::Escape);
         assert!(!p.html().contains("qt-ask-yes"));
     }
 }
