@@ -9,9 +9,10 @@ use ahw_core::assistant::app::{Item, ShellAct, UiAsk};
 use dioxus::prelude::*;
 use serde_json::{Value, json};
 
+use super::chay::TaskNow;
 use super::dieu_kien::TryRules;
 use super::trang::{Page, Panel};
-use super::{Env, Runner, mo_ta};
+use super::{Env, Runner, don, mo_ta};
 use crate::strings::t;
 
 /// A window that is asleep must not keep a turn waiting.
@@ -199,6 +200,12 @@ fn answer(
         UiAsk::Try(rules) => {
             let found = trial.0.call(rules)?;
             Ok(json!({ "orders_seen": found.seen, "matching": found.codes }))
+        }
+        UiAsk::Tasks => {
+            let now = try_consume_context::<TaskNow>().map(|l| l.0.peek().clone());
+            let model = page.model.peek();
+            let rows = don::rows(&now.unwrap_or_default(), &model, None);
+            Ok(don::told(&rows, &model))
         }
         // Answered before they get here.
         UiAsk::Png(_)

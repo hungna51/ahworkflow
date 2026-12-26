@@ -432,11 +432,37 @@
 .qt-play span { font-size: 13px; background: var(--qt-nsd); padding: 0 10px; border-radius: 6px; text-align: center; }
 .qt .qt-play button { pointer-events: auto; border-radius: 99px; background: var(--qt-the); border-color: var(--qt-vt2); padding: 6px 20px; box-shadow: 0 4px 14px #0004; }
 .qt .qt-play button:hover { background: var(--qt-the2); }
+/* The gutter stays, or the scroll bar and the size of the picture chase each other. */
+.qt-draw > .qt-scroll.qt-fit { display: flex; padding: 10px; scrollbar-gutter: stable; }
+.qt-fit > svg { flex: none; margin: auto; }
+.qt-draw .qt-legend { align-items: center; position: relative; }
+.qt-legend [data-role=qt-play] { border-radius: 99px; padding: 3px 16px; color: var(--text); }
+/* The words of the show lie over the marks, so the picture above keeps its size. */
+.qt-legend [role=status] { position: absolute; left: 132px; right: 14px; top: 15px; }
+.qt-legend.says > span:not([role=status]) { visibility: hidden; }
+.qt-sd .kh { font-style: italic; }
+.qt-col { display: flex; flex-direction: column; gap: 14px; min-height: 0; min-width: 0; }
+.qt-col > .qt-box:last-child { flex: 1; }
+.qt-tasks { flex: none; max-height: 48%; }
+.qt-task-list { overflow: auto; padding: 2px 14px 10px; }
+.qt-tasks h4 { margin: 7px 0 0; color: var(--text-muted); font-size: 12.5px; font-weight: 600; }
+.qt-tasks ul, .qt-steps { list-style: none; margin: 0; padding: 0; }
+.qt-tasks li { display: flex; align-items: center; gap: 8px; padding: 1px 0; }
+.qt .qt-task { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: baseline; text-align: left; padding: 1px 8px; margin-left: -8px; border-color: transparent; background: none; }
+.qt .qt-task:hover, .qt .qt-task[aria-pressed=true] { background: var(--hover-bg); }
+.qt-task b { flex: none; }
+.qt-task span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: 13px; }
+.qt-steps { margin-top: 8px; }
+.qt .qt-steps button { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 4px; width: 100%; text-align: left; padding: 0 8px; border-color: transparent; background: none; font-size: 13.5px; line-height: 23px; }
+.qt .qt-steps button.qt-m { color: var(--text-muted); }
+.qt .qt-steps button:hover, .qt .qt-steps button.now { background: var(--hover-bg); }
+.qt-steps button.now { font-weight: 600; }
+.qt-steps .qt-m { font-weight: 400; font-size: 13px; }
 @media (prefers-reduced-motion: reduce) { .qt-sd .vs { transition: none; } .qt-sd .goi { display: none; } }
 /* By the room the page has, not the window: the assistant beside it takes a part. */
 @container (max-width: 1100px) { .qt-filter { grid-template-columns: 1fr 1fr auto; } .qt-filter > :first-child { grid-column: 1 / -1; } }
 @container (max-width: 1100px) { .qt-body.qt-three { grid-template-columns: 180px minmax(0, 1fr) 260px; } .qt-body { grid-template-columns: minmax(0, 1fr) 320px; } }
-@container (max-width: 880px) { .qt-body, .qt-body.qt-three { display: flex; flex-direction: column; flex: none; } .qt-box { flex: none; max-height: 78vh; } }
+@container (max-width: 880px) { .qt-body, .qt-body.qt-three { display: flex; flex-direction: column; flex: none; } .qt-box { flex: none; max-height: 78vh; } .qt-col { display: contents; } .qt-tasks { order: -1; max-height: none; } .qt-tasks li { padding: 5px 0; } .qt-draw:has(.qt-fit) { max-height: none; } .qt-fit { flex: none; height: 60vh; } }
 @media (max-width: 860px) { .qt { padding: 12px; } }
 /* The knowledge store tab (G18i): tree, list and record. Its look follows the approved draft g18-spec/mau-kho-moi.html. */
 .kt { --kt-c1: #257de0; --kt-c2: #c2410c; --kt-c3: #0a9478; --kt-c4: #7a2fb8; }

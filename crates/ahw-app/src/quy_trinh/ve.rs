@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use dioxus::prelude::*;
 
-use super::hinh::{Beat, Card, Paint, Picture, Wire, cut};
+use super::hinh::{Beat, Card, Paint, Picture, Wire, Words, cut};
 use crate::strings::t;
 
 /// What is lit, by a real session or by "Xem chạy".
@@ -148,7 +148,8 @@ fn wire(w: &Wire, dim: bool, strong: bool) -> Element {
     }
 }
 
-fn card(c: &Card) -> Element {
+/// A card; `last` is its last line, `done` whether its number has a tick.
+fn card(c: &Card, last: Option<&Words>, done: bool) -> Element {
     let color = c.paint.var();
     let (x, y, w, h, rx) = (c.x, c.y, c.w, c.h, c.rx);
     let ruled = c.more.is_some();
@@ -157,10 +158,15 @@ fn card(c: &Card) -> Element {
     } else {
         (x + 29.0, y + 39.0)
     };
-    let room = if ruled && c.tag.is_some() { 26 } else { 38 };
-    // A card of a store is narrower than a step.
-    let title = cut(&c.title, ((w - 40.0) / 7.6) as usize);
-    let line = cut(&c.line, room.min(((w - 34.0) / 5.9) as usize));
+    // As much as stands beside the tag, or the number, on a card this wide.
+    let wide = ((w - 34.0) / 5.9) as usize;
+    let room = match c.tag {
+        Some(tag) if ruled => 26.min(wide.saturating_sub(tag.chars().count() + 1)),
+        _ => 38.min(wide),
+    };
+    let side = if c.no.is_some() { 54.0 } else { 40.0 };
+    let title = cut(&c.title, ((w - side) / 7.2) as usize);
+    let line = cut(&c.line, room);
     rsx! {
         rect { class: "vs v3", x: "{x}", y: "{y}", width: "{w}", height: "{h}", rx: "{rx}", stroke: color }
         rect { class: "vs v2", x: "{x}", y: "{y}", width: "{w}", height: "{h}", rx: "{rx}", stroke: color }
@@ -183,6 +189,11 @@ fn card(c: &Card) -> Element {
         circle { class: "qd", cx: "{x + 16.0}", cy: "{y + 17.0}", r: "8", fill: color }
         circle { cx: "{x + 16.0}", cy: "{y + 17.0}", r: "3.4", fill: color }
         text { class: "tt", x: "{x + 29.0}", y: "{y + 22.0}", "{title}" }
+        if let Some(no) = c.no {
+            text { class: "tp", x: "{x + w - 12.0}", y: "{y + 22.0}", text_anchor: "end",
+                if done { "✓ {no}" } else { "{no}" }
+            }
+        }
         if ruled {
             line { class: "ke", x1: "{x + 1.0}", x2: "{x + w - 1.0}", y1: "{y + 33.5}", y2: "{y + 33.5}" }
         }
@@ -190,7 +201,10 @@ fn card(c: &Card) -> Element {
             text { class: "tp", x: "{line_x}", y: "{line_y}", "{line}" }
         }
         if let Some(more) = c.more.as_ref().filter(|m| !m.is_empty()) {
-            text { class: "tp", x: "{x + 16.0}", y: "{y + 67.0}", {cut(more, 40)} }
+            text { class: "tp", x: "{x + 16.0}", y: "{y + 67.0}", {cut(more, 40.min(wide))} }
+        }
+        if let Some(w) = last {
+            text { class: "tp kh", x: "{w.x}", y: "{w.y}", {t("qt.card_when")} " {w.text}" }
         }
         if let Some(tag) = c.tag {
             text { class: "tp ph", x: "{x + w - 14.0}", y: "{y + 51.0}", text_anchor: "end", "{tag}" }
@@ -285,7 +299,7 @@ pub fn Drawing(
             for b in picture.bands.iter() {
                 rect {
                     x: "{b.x}",
-                    y: "4",
+                    y: "{b.y}",
                     width: "{b.w}",
                     height: "{b.h}",
                     rx: "15",
@@ -293,7 +307,7 @@ pub fn Drawing(
                 }
             }
             for w in picture.heads.iter() {
-                text { class: "tt", x: "{w.x}", y: "{w.y}", text_anchor: "middle", "{w.text}" }
+                text { class: "tt", x: "{w.x}", y: "{w.y}", text_anchor: if w.middle { "middle" } else { "start" }, "{w.text}" }
             }
             for w in picture.wires.iter() {
                 {
@@ -301,7 +315,7 @@ pub fn Drawing(
                         Some(all) => all.contains(&w.id),
                         None => chosen.as_deref().is_some_and(|c| w.touches(c)),
                     };
-                    wire(w, chosen.is_some() && !on, on)
+                    wire(w, (chosen.is_some() || glow.is_some()) && !on, on)
                 }
             }
             for j in joints.iter() {
@@ -389,10 +403,13 @@ pub fn Drawing(
                             }
                         }
                     },
-                    {card(c)}
+                    {
+                        let last = picture.words.iter().find(|w| w.card.as_ref() == Some(&c.key));
+                        card(c, last, lit.done.contains(&c.key))
+                    }
                 }
             }
-            for w in picture.words.iter() {
+            for w in picture.words.iter().filter(|w| w.card.is_none()) {
                 text {
                     class: "nh",
                     x: "{w.x}",
@@ -477,30 +494,45 @@ impl Show {
                 words: t("qt.play_end").to_owned(),
                 ..Lit::default()
             });
+            // Long enough to read; then what stood there comes back.
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            if *self.run.peek() == run {
+                self.lit.set(Lit::default());
+            }
         });
+    }
+}
+
+/// The button that starts and stops the show.
+#[component]
+pub fn PlayButton(show: Show, beats: Vec<Beat>, on_start: Option<EventHandler<()>>) -> Element {
+    let playing = show.lit.read().playing;
+    rsx! {
+        button {
+            r#type: "button",
+            "data-role": "qt-play",
+            onclick: move |_| {
+                if playing {
+                    show.stop();
+                } else {
+                    if let Some(h) = on_start {
+                        h.call(());
+                    }
+                    show.play(beats.clone());
+                }
+            },
+            if playing { {t("qt.play_stop")} } else { {t("qt.play")} }
+        }
     }
 }
 
 /// The words and the button over the bottom of a picture.
 #[component]
 pub fn PlayBar(show: Show, beats: Vec<Beat>) -> Element {
-    let lit = show.lit.read();
-    let playing = lit.playing;
     rsx! {
         div { class: "qt-play",
-            span { role: "status", "{lit.words}" }
-            button {
-                r#type: "button",
-                "data-role": "qt-play",
-                onclick: move |_| {
-                    if playing {
-                        show.stop();
-                    } else {
-                        show.play(beats.clone());
-                    }
-                },
-                if playing { {t("qt.play_stop")} } else { {t("qt.play")} }
-            }
+            span { role: "status", "{show.lit.read().words}" }
+            PlayButton { show, beats }
         }
     }
 }

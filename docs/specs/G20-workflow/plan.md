@@ -69,3 +69,32 @@ Mỗi phần một commit, có test trước. Mở PR xếp chồng: lõi (W1 đ
 - Tên skill có `..` hoặc ký tự lạ, ghi ra ngoài thư mục skill.
 - Trợ lý trả đoạn skill không có trong tệp; phải soát từng đoạn có thật.
 - `SKILL.md` dùng CRLF; thay một đoạn không được đổi kiểu xuống dòng của phần còn lại.
+
+## Đợt 5: sơ đồ ngang, đơn đang chạy và chờ (PO duyệt 26/12/2026)
+
+Mẫu: [mau-5-ngang.html](mau-5-ngang.html). Spec: mục 11, 11a, 11j–11l, 23a, 24a–24h, 12i–12k.
+
+**Cách làm**
+
+- `quy_trinh/ngang.rs` xếp sơ đồ một quy trình theo khung đang có: kho tri thức ở trên, kho dữ liệu ở dưới, các bước đi qua lại ở giữa. Chọn số cột để ít hàng nhất mà chữ còn đọc được. Khung quá nhỏ thì vừa chiều ngang, cuộn dọc. Dây kho chỉ đi qua khe giữa các khối.
+- `order_ai/now.rs` gộp bốn nguồn: phiên đang chạy, hàng chờ của bảng phiên, việc trong hộp chưa giao, đơn chờ bạn. Nhật ký phiên chỉ đọc lại khi tệp đổi.
+- `quy_trinh/chay.rs`: `Track` đọc bước và giờ của phiên, `add_matches` thêm dòng chuông khớp điều kiện mà chưa chạy.
+- `quy_trinh/don.rs`: danh sách, khung tiến độ, và phần trả lời cho trợ lý.
+- Trợ lý có công cụ đọc `process_orders`.
+
+**Việc**
+
+| # | Việc | Test |
+|---|---|---|
+| 1 | Xếp sơ đồ ngang, số bước, dòng "Khi:" trong khối | wf_100–103; wf_40–43 giữ nguyên |
+| 2 | Giờ từng bước, lời nhắc bước khi skill đổi chỗ khác | wf_95, wf_108, wf_110 |
+| 3 | Gộp đơn chạy, chờ, khớp điều kiện | wf_104, 105, 109 |
+| 4 | Danh sách, tiến độ, sơ đồ sáng theo đơn | wf_106, 107, 111 |
+| 5 | Công cụ của trợ lý | g22_what_runs_and_waits_is_read_without_asking, g22 về bảng công việc |
+
+**Checklist soát spec**
+
+- Mỗi nhóm của danh sách nói rõ gồm gì, ghi gì, có nút nào: đủ.
+- Phiên không báo bước: ghi "Không rõ", không đoán. Bước bị bỏ qua: "Không báo".
+- Đơn vừa xếp hàng vừa còn việc trong hộp, vừa khớp điều kiện vừa có phiên: chỉ hiện một dòng.
+- Tắt mở lại app, chưa đọc được danh sách đơn từ Teams, không có đơn nào: có nói.

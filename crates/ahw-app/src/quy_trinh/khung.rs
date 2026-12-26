@@ -48,6 +48,8 @@ pub fn Side(page: Page, skill: Option<String>) -> Element {
     };
     let chosen = page.place.read().chosen.clone();
     let now = panel.read().clone();
+    let tasks = super::don::use_tasks();
+    let followed = (skill.as_deref()).and_then(|s| page.followed(&tasks, s));
     let body = match (skill.clone(), now) {
         (_, Panel::Add) => rsx! { Add { page } },
         (None, _) => rsx! { WholeSide { page, chosen } },
@@ -56,6 +58,11 @@ pub fn Side(page: Page, skill: Option<String>) -> Element {
             Some(k) if item_name(k).is_some() => {
                 rsx! { ItemSide { page, item: item_name(k).unwrap_or_default().to_owned() } }
             }
+            None if followed.is_some() => rsx! {
+                for row in followed {
+                    super::don::Progress { key: "{row.task.id}", page, row }
+                }
+            },
             _ => rsx! { StepSide { page, skill, chosen } },
         },
         (Some(skill), Panel::Rules) => rsx! { dieu_kien::Rules { page, skill } },

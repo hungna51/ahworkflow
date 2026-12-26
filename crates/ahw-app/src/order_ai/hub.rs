@@ -116,6 +116,23 @@ fn with_note(text: &str, note: &str) -> String {
     }
 }
 
+/// What the session is told when `d` is given to it.
+pub fn words_of(d: &Delivery) -> String {
+    let mut text = d.text.clone();
+    if d.started {
+        text = with_note(&text, AGAIN);
+    }
+    if d.not_before_ms > 0 {
+        text = with_note(&text, AFTER_LIMIT);
+    }
+    text
+}
+
+/// The same work once more: it goes on where it stopped.
+pub fn goes_on(text: &str) -> bool {
+    text.contains(AGAIN) || text.contains(AFTER_LIMIT)
+}
+
 impl Shared {
     /// The Python of the order sessions, never one of a folder they can write. The first
     /// search takes a while: not for the interface thread.
@@ -366,13 +383,7 @@ impl OrderAi {
         if !waits || self.holds(&s.order.key(), &delivery.id) {
             return;
         }
-        let mut text = delivery.text.clone();
-        if delivery.started {
-            text = with_note(&text, AGAIN);
-        }
-        if delivery.not_before_ms > 0 {
-            text = with_note(&text, AFTER_LIMIT);
-        }
+        let text = words_of(&delivery);
         s.limited.store(false, Ordering::SeqCst);
         lock(&s.queue).push_back(Msg {
             text,
@@ -399,12 +410,26 @@ impl OrderAi {
         self.shared.board.set(key, State::Stopped)
     }
 
-    /// The orders whose session runs a turn now: the code and the lines of the chat.
-    pub fn running(&self) -> Vec<(String, Vec<E>)> {
+    /// The orders whose session runs a turn now: its key, code and whether a card waits.
+    pub fn running(&self) -> Vec<(String, String, bool)> {
         let all: Vec<Arc<Session>> = lock(&self.sessions).values().cloned().collect();
         (all.iter())
-            .filter(|s| self.state_of(s).is_some())
-            .map(|s| (lock(&s.code).clone(), self.events(s)))
+            .filter_map(|s| {
+                let asks = self.state_of(s)? == ChatState::WaitingConfirm;
+                Some((s.order.key(), lock(&s.code).clone(), asks))
+            })
+            .collect()
+    }
+
+    /// The orders in line, first first, and the message each waits with when it is known.
+    pub fn line(&self) -> Vec<(String, Option<String>)> {
+        let sessions = lock(&self.sessions).clone();
+        (self.shared.board.line().into_iter())
+            .map(|key| {
+                let first = |s: &Arc<Session>| lock(&s.queue).front().map(|m| m.text.clone());
+                let text = sessions.get(&key).and_then(first);
+                (key, text)
+            })
             .collect()
     }
 

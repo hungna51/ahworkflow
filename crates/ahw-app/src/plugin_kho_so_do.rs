@@ -701,6 +701,7 @@ fn sketch_columns(map: Map, all: &Columns, chosen: Option<&str>) -> Sketch {
             y: 28.0,
             text: format!("{} ({count})", t(title)),
             middle: true,
+            card: None,
         });
         for (n, (key, c)) in own.into_iter().enumerate() {
             let y = TOP + n as f64 * ROW;
@@ -724,6 +725,7 @@ fn sketch_columns(map: Map, all: &Columns, chosen: Option<&str>) -> Sketch {
                 tag: None,
                 dashed: unknown,
                 below: None,
+                no: None,
                 aria,
             });
         }
@@ -1060,6 +1062,7 @@ fn sketch_whole(all: &Whole, facts: &Facts, chosen: Option<&str>) -> Sketch {
             tag: None,
             dashed: false,
             below: None,
+            no: None,
         });
     }
     Sketch {

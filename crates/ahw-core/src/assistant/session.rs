@@ -209,6 +209,11 @@ impl SessionLog {
             .map_err(|source| SessionError::Io { path, source })
     }
 
+    /// When it was last written to; `None` for an empty chat.
+    pub fn changed(&self) -> Option<SystemTime> {
+        fs::metadata(self.file()).ok()?.modified().ok()
+    }
+
     /// Every line; a missing file is an empty chat.
     pub fn events(&self) -> Result<Vec<Line>, SessionError> {
         let path = self.file();

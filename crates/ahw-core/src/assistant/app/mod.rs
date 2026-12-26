@@ -65,6 +65,8 @@ pub enum UiAsk {
     },
     /// Which orders the rules match now; answers `{seen, codes}`.
     Try(Vec<Rule>),
+    /// The orders that run and wait, and the step each is at; answers a list.
+    Tasks,
     /// Shows the Orders tab with this query, the stdin of `tab don`.
     Table(Value),
     /// Opens the window of an order, at its AI tab when `ai`.
