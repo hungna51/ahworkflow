@@ -95,6 +95,16 @@ impl Names {
         self.forget();
     }
 
+    /// The drawing on the right stays, but a file without a name is not on the map.
+    fn see(&mut self, map: bool, on: Option<String>) {
+        if (self.unclear)() && map {
+            self.branch(None, false);
+        } else {
+            self.pick.set(on);
+        }
+        self.map.set(map);
+    }
+
     fn args(self, action: &str) -> Value {
         let mut a = json!({ "hanh_dong": action, "tim": self.find.read().trim() });
         if let Some(firm) = &*self.firm.read() {
@@ -209,6 +219,8 @@ pub(crate) fn NamesView(state: Names, part: Part) -> Element {
         false => rsx! { Note { words: t("plugintab.loading"), loading: true } },
     };
     let nothing = || rsx! { p { class: "kd-trong", {t("dl.n_none")} } };
+    let shown = on.clone();
+    let see = use_callback(move |map: bool| state.see(map, shown.clone()));
     rsx! {
         div { class: "kd-giua",
             div { class: "flex shrink-0 flex-wrap items-center gap-2",
@@ -224,8 +236,8 @@ pub(crate) fn NamesView(state: Names, part: Part) -> Element {
                     }
                 }
                 div { class: "kd-phan", role: "group", "aria-label": t("dl.how_to_see"),
-                    {pill("dl.n_list", !map, Callback::new(move |()| { state.map.set(false); state.choose(None); }))}
-                    {pill("dl.v_points", map, Callback::new(move |()| { state.unclear.set(false); state.map.set(true); state.choose(None); }))}
+                    {pill("dl.n_list", !map, Callback::new(move |()| see.call(false)))}
+                    {pill("dl.v_points", map, Callback::new(move |()| see.call(true)))}
                 }
             }
             if map {
