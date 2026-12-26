@@ -1,5 +1,7 @@
 //! The SKILL page: the processes, the diagram of one, and what stands beside it.
 
+use std::rc::Rc;
+
 use ahw_core::quy_trinh::skill::{Edit, Skill};
 use ahw_core::quy_trinh::so_do::{Kind, Step};
 use dioxus::prelude::*;
@@ -10,7 +12,12 @@ use super::hinh::{self, Beat, OPENS, Paint, Picture};
 use super::mo_hinh::{self, Model, Opened};
 use super::ve::{Drawing, Lit, PlayButton, Show};
 use super::{Env, Place, Work, dieu_kien, khung, ngang};
+use crate::dialogs::ConfirmCard;
+use crate::listbox::{Listbox, Opt};
 use crate::strings::t;
+
+/// The row of the list that adds a process; no skill can have a slash in its name.
+const ADD: &str = "/add";
 
 /// What the box on the right shows.
 #[derive(Debug, Clone, PartialEq)]
@@ -190,30 +197,42 @@ pub fn Processes(parts: Element) -> Element {
     let book = model.read().book.clone();
     // A process that is no longer there: back to the whole picture.
     let skill = (page.place.read().skill.clone()).filter(|s| model.read().process(s).is_some());
-    let names: Vec<(String, String)> = (model.read().processes().iter())
-        .map(|p| (p.name.clone(), p.skill.clone()))
-        .collect();
+    let mut options = vec![Opt {
+        label: t("qt.whole").to_owned(),
+        ..Opt::default()
+    }];
+    options.extend(model.read().processes().iter().map(|p| Opt {
+        value: p.skill.clone(),
+        label: p.name.clone(),
+        remove: format!("{} {}", t("qt.drop_process"), p.name),
+        ..Opt::default()
+    }));
+    options.push(Opt {
+        value: ADD.to_owned(),
+        label: t("qt.add").to_owned(),
+        icon: "M12 5v14M5 12h14",
+        icon_only: true,
+        ..Opt::default()
+    });
+    let pick = use_signal(|| None);
+    let mut dropping = use_signal(|| None::<String>);
     rsx! {
         div { class: "qt-top",
             {parts}
-            button {
-                r#type: "button",
-                "aria-pressed": if skill.is_none() { "true" } else { "false" },
-                onclick: move |_| page.go(None, None),
-                {t("qt.whole")}
+            Listbox {
+                id: "qt-pick",
+                label: t("qt.pick"),
+                options,
+                selected: Some(skill.clone().unwrap_or_default()),
+                btn: Some(pick),
+                on_select: move |v: String| match v.as_str() {
+                    ADD => panel.set(Panel::Add),
+                    "" => page.go(None, None),
+                    _ => page.go(Some(v), None),
+                },
+                on_remove: move |v: String| dropping.set(Some(v)),
             }
-            for (name, of) in names {
-                button {
-                    key: "{of}",
-                    r#type: "button",
-                    "aria-pressed": if skill.as_deref() == Some(of.as_str()) { "true" } else { "false" },
-                    onclick: move |_| page.go(Some(of.clone()), None),
-                    "{name}"
-                }
-            }
-            button { r#type: "button", onclick: move |_| panel.set(Panel::Add), {t("qt.add")} }
-            if let Some(s) = skill.clone() {
-                DropProcess { key: "{s}", page, skill: s }
+            if skill.is_some() {
                 button {
                     class: "qt-main qt-end",
                     r#type: "button",
@@ -221,6 +240,21 @@ pub fn Processes(parts: Element) -> Element {
                     onclick: move |_| panel.set(Panel::Run),
                     {t("qt.run")}
                 }
+            }
+        }
+        if let Some(of) = dropping() {
+            DropBox {
+                page,
+                skill: of,
+                on_done: move |()| {
+                    dropping.set(None);
+                    spawn(async move {
+                        let el: Option<Rc<MountedData>> = pick();
+                        if let Some(el) = el {
+                            let _ = el.set_focus(true).await;
+                        }
+                    });
+                },
             }
         }
         if let Err(e) = book {
@@ -236,36 +270,38 @@ pub fn Processes(parts: Element) -> Element {
     }
 }
 
-/// Takes the process on screen off the page, after a yes; its skill stays.
+/// Asks, then takes a process off the page; its skill stays.
 #[component]
-fn DropProcess(page: Page, skill: String) -> Element {
+fn DropBox(page: Page, skill: String, on_done: EventHandler<()>) -> Element {
     let env = use_context::<Env>();
-    let mut ask = use_signal(|| false);
-    if !ask() {
-        return rsx! {
-            button {
-                r#type: "button",
-                "data-role": "qt-drop",
-                onclick: move |_| ask.set(true),
-                {t("qt.drop_process")}
-            }
-        };
-    }
-    rsx! {
-        span { role: "status", {t("qt.drop_process_ask")} }
-        button {
-            r#type: "button",
-            "data-role": "qt-drop-yes",
-            onclick: move |_| match mo_hinh::drop_process(&env, &skill) {
+    let name =
+        (page.model.read().process(&skill)).map_or_else(|| skill.clone(), |p| p.name.clone());
+    let answer = move |yes: bool| {
+        if yes {
+            let on_screen = page.place.peek().skill.clone();
+            match mo_hinh::drop_process(&env, &skill) {
                 Ok(()) => {
                     page.edit(|m| m.refresh(&env));
-                    page.go(None, None);
+                    // Another process stays on screen; the whole picture may have had this one chosen.
+                    if on_screen.is_none() || on_screen.as_ref() == Some(&skill) {
+                        page.go(None, None);
+                    }
                 }
-                Err(e) => page.work.fail(&skill, e),
-            },
-            {t("qt.drop_process_yes")}
+                Err(e) => page.work.fail(&on_screen.unwrap_or_default(), e),
+            }
         }
-        button { r#type: "button", onclick: move |_| ask.set(false), {t("qt.no")} }
+        on_done.call(());
+    };
+    rsx! {
+        div { class: "fixed inset-0 z-50 flex items-center justify-center bg-black/40",
+            ConfirmCard {
+                prefix: "qt-drop",
+                title: format!("{} \"{name}\"?", t("qt.drop_process")),
+                ok: t("qt.drop_process"),
+                on_answer: answer,
+                p { {t("qt.drop_process_ask")} }
+            }
+        }
     }
 }
 

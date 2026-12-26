@@ -336,13 +336,12 @@ mod tests {
         std::fs::write(s.folder().join("SKILL.md"), "---\n---\n1. Đọc. Xong.\n").unwrap();
         assert!(html(&env, at("ohta-lamdon")).contains(t("qt.stale")));
 
-        // It can be taken off the page whatever is chosen; the whole picture is no process.
-        let chosen = Place {
-            chosen: Some("b1".into()),
-            ..at("ohta-lamdon")
-        };
-        assert!(page.contains("qt-drop") && html(&env, chosen).contains("qt-drop"));
-        assert!(!first.contains("qt-drop"));
+        // Each process has its ×, whatever is on screen; the whole picture and the plus have none.
+        for h in [&first, &page] {
+            assert_eq!(h.matches("qt-pick-remove-").count(), 3);
+            assert!(h.contains("qt-pick-remove-ohta-lamdon"));
+            assert!(h.contains("aria-label=\"Thêm quy trình\"") && !h.contains(">Thêm quy trình<"));
+        }
 
         let docs = Place {
             documents: true,
@@ -352,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn wf_115_a_process_goes_from_the_bar_after_a_yes_and_its_skill_stays() {
+    fn wf_115_a_process_goes_from_the_list_after_a_yes_and_its_skill_stays() {
         static HOME: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
         fn env() -> Env {
             let d = HOME.get_or_init(|| tempfile::tempdir().unwrap()).path();
@@ -375,12 +374,28 @@ mod tests {
         };
         let s = Skill::create(&env().skills_dir, "ohta-lamdon", "---\n---\n1. Đọc.\n").unwrap();
         let mut page = crate::hands::Page::new(app);
-        page.press("qt-drop");
-        assert!(page.html().contains(t("qt.drop_process_ask")) && has("ohta-lamdon"));
-        page.press("qt-drop-yes");
-        assert!(!has("ohta-lamdon") && has("ohta-check"));
-        let after = page.html();
-        assert!(!after.contains("qt-drop") && !after.contains(">Làm đơn<"));
+        let shows = |page: &crate::hands::Page, name: &str| {
+            (page.html()).contains(&format!("<span>{name}</span><svg"))
+        };
+        // The × of a process that is not on screen: a window asks; no leaves everything.
+        page.press("qt-pick-remove-ohta-check");
+        let asked = page.html();
+        assert!(
+            asked.contains("Bỏ quy trình &#34;Check hằng ngày&#34;?"),
+            "{asked}"
+        );
+        assert!(asked.contains(t("qt.drop_process_ask")));
+        page.press("qt-drop-cancel");
+        assert!(!page.html().contains("qt-drop-confirm") && has("ohta-check"));
+        // Yes takes that one only, and the process on screen stays there.
+        page.press("qt-pick-remove-ohta-check");
+        page.press("qt-drop-ok");
+        assert!(!has("ohta-check") && has("ohta-lamdon") && shows(&page, "Làm đơn"));
+        // The one on screen goes: back to the whole picture.
+        page.press("qt-pick-remove-ohta-lamdon");
+        page.press("qt-drop-ok");
+        assert!(!has("ohta-lamdon") && shows(&page, t("qt.whole")));
+        assert!(!page.html().contains("qt-pick-remove-ohta-lamdon"));
         assert!(s.folder().join("SKILL.md").is_file());
     }
 }
