@@ -2,19 +2,21 @@
 //! that is filtered, propose, and choose between two that disagree.
 
 use ahw_core::plugin_kho::{Kho, fold};
-use ahw_core::plugin_kho_bc::{DIFFERS, LACKS, PROOF};
+use ahw_core::plugin_kho_bc::{DIFFERS, Fault, LACKS, NO_DATA, PROOF, evidence};
 use ahw_core::plugin_kho_du::{
     Clash, DATA, Opens, PAGE, Proof, ProofLine, Row, Source, Wait, Waits, answer, query, text,
 };
 use dioxus::prelude::*;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::plugin_kho::{BOX, BTN, LABEL, MAIN, MINOR, NOTE, Panel, SMALL, focus, focus_row};
+use crate::plugin_kho::{
+    BOX, BTN, Field, LABEL, MAIN, MINOR, NOTE, Panel, SMALL, Wrong, focus, focus_row, say,
+};
 use crate::plugin_kho_bang::{
     Note, Pager, columns_of, facts_of, row_title, toast, use_kept_talk, use_talk,
 };
-use crate::plugin_kho_bc::{Evidence, ProofBox, use_open, use_proof};
+use crate::plugin_kho_bc::{Desk, Evidence, PEOPLE, ProofBox, use_open, use_proof};
 use crate::plugin_kho_cap::IdButton;
 use crate::plugin_kho_don::{HEAD, TD};
 use crate::plugin_kho_ho_so::Go;
@@ -57,8 +59,36 @@ fn filtered<'a>(all: &'a [Wait], table: &str, why: &str, find: &str) -> Vec<&'a 
         .collect()
 }
 
+/// Sheet sizes: the table whose value can be several, or «Không có».
+const SHEETS: &str = "kho_vat_lieu";
+
+/// The cell a row that lacks its value waits for.
+fn cell(table: &str) -> &'static str {
+    if table == SHEETS { "kho" } else { "gia_tri" }
+}
+
+/// The value a piece of evidence says this row has; empty when it says none.
+fn says(w: &Wait, b: &ProofLine) -> String {
+    let v = b.o.get("gia_tri").and_then(|v| v.get(cell(&w.bang)));
+    v.map(text).unwrap_or_default()
+}
+
+/// The answers for a row without its value that a person can take, each with its value.
+fn answers(w: &Wait) -> Vec<(ProofLine, String)> {
+    (w.de_nghi.iter())
+        .filter(|b| !b.doi_nguon)
+        .map(|b| (b.clone(), says(w, b)))
+        .filter(|a| !a.1.is_empty())
+        .collect()
+}
+
 /// What the store or a person offers for a line, in words.
 fn offered(w: &Wait) -> String {
+    if w.vi == NO_DATA {
+        let all = answers(w).into_iter();
+        let all = all.map(|(b, v)| format!("{v}: {}", b.goi.unwrap_or_default()));
+        return all.collect::<Vec<_>>().join("; ");
+    }
     if !w.de_nghi.is_empty() {
         let all: Vec<&str> = w.de_nghi.iter().filter_map(|b| b.goi.as_deref()).collect();
         return all.join("; ");
@@ -74,6 +104,12 @@ fn offered(w: &Wait) -> String {
 
 /// The boxes of the evidence on offer; one whose source moved is not offered.
 fn offer(w: &Wait) -> Option<Row> {
+    if w.vi == NO_DATA {
+        // Only an answer nobody disagrees with.
+        let all = answers(w);
+        let one = all.first().filter(|a| all.iter().all(|b| b.1 == a.1))?;
+        return Some(one.0.o.clone());
+    }
     let proposed = w.de_nghi.iter().find(|b| !b.doi_nguon).map(|b| {
         let mut o = b.o.clone();
         o.insert("loai".into(), b.loai.as_str().into());
@@ -104,7 +140,8 @@ fn found(w: &Wait) -> Option<ProofLine> {
     })
 }
 
-/// Every row of these lines once, and how many of each table. Two that disagree are chosen one by one.
+/// Every row of these lines once, and how many of each table. Two that disagree are chosen one by one,
+/// and one evidence for all is no answer for a row without its value.
 #[derive(Debug, Clone, PartialEq, Default)]
 struct Whole {
     ids: Vec<String>,
@@ -117,7 +154,7 @@ fn whole(lines: &[Wait], only_offered: bool) -> Whole {
     for w in lines {
         let r = rows.entry(&w.ma).or_default();
         r.0 |= offer(w).is_some();
-        r.1 |= w.vi == DIFFERS;
+        r.1 |= w.vi == DIFFERS || (w.vi == NO_DATA && !only_offered);
     }
     let mut g = Whole::default();
     for w in lines {
@@ -317,7 +354,11 @@ pub(crate) fn Waiting(
     let all: &[Wait] = all.as_deref().unwrap_or_default();
     let list = filtered(all, &table.read(), &why.read(), &typed.read());
     let kept: Vec<Wait> = list.iter().map(|w| (*w).clone()).collect();
-    let group = whole(&kept, false).ids.len();
+    let group: BTreeSet<String> = [true, false]
+        .into_iter()
+        .flat_map(|offered| whole(&kept, offered).ids)
+        .collect();
+    let group = group.len();
     let count = |of: fn(&Wait) -> (&str, &str)| {
         let mut n: Vec<(String, String, usize)> = vec![];
         for w in all {
@@ -457,7 +498,21 @@ pub(crate) fn Waiting(
                 p { class: "shrink-0 text-[var(--err)]", role: "alert", {why} }
             }
         }
-        if let Some((mine, row, proof, to)) = panel {
+        if let Some((mine, row, _, to)) = panel.clone().filter(|p| p.0[0].vi == NO_DATA) {
+            FillPanel {
+                key: "{mine[0].ma}",
+                line: mine[0].clone(),
+                facts,
+                row,
+                refused: (talk.refused)(),
+                said: said(),
+                disabled,
+                act: talk.act,
+                close,
+                to: to.map(|to| Callback::new(move |()| on_go.call(to.clone()))),
+                on_open,
+            }
+        } else if let Some((mine, row, proof, to)) = panel {
             WaitPanel {
                 key: "{mine[0].ma}",
                 lines: mine,
@@ -721,6 +776,198 @@ fn WaitPanel(
     }
 }
 
+/// A row without its value: a person types what someone answered, or takes an answer that waits.
+#[component]
+fn FillPanel(
+    line: Wait,
+    facts: Facts,
+    /// Its cells; `None` while they are asked for.
+    row: Option<Row>,
+    refused: Option<String>,
+    said: Option<String>,
+    disabled: bool,
+    act: Callback<(&'static str, Value)>,
+    close: Callback<()>,
+    /// To its record.
+    to: Option<Callback<()>>,
+    on_open: Callback<Opens>,
+) -> Element {
+    let ma = line.ma.clone();
+    let cot = cell(&line.bang);
+    let sheets = line.bang == SHEETS;
+    let table = facts.table(&line.bang).cloned();
+    let label = (table.iter().flat_map(|b| &b.cot))
+        .find(|c| c.ten == cot)
+        .map_or_else(|| cot.to_owned(), |c| c.nhan.clone());
+    let waiting = answers(&line);
+    // One person's answer goes in the boxes; any other is taken as it stands, with its own evidence.
+    let one = match &waiting[..] {
+        [a] if a.0.loai == "nguoi" => Some(a.clone()),
+        _ => None,
+    };
+    let in_boxes = one.is_some();
+    let of = |k: &str| {
+        let o = one.as_ref().and_then(|a| a.0.o.get(k));
+        o.map(text).unwrap_or_default()
+    };
+    let value = use_signal(|| one.as_ref().map(|a| a.1.clone()).unwrap_or_default());
+    let who = use_signal(|| of("nguoi"));
+    let day = use_signal(|| of("ngay"));
+    let wrong: Signal<Wrong> = use_signal(|| None);
+    let take = use_callback(move |id: Value| {
+        act.call((
+            PROOF,
+            json!({ "hanh_dong": "chon", "id": id, "giu": false }),
+        ))
+    });
+    // What an answer in the boxes was: sent as it is, the store keeps the evidence it came with.
+    let same = one.as_ref().map(|(b, v)| {
+        let boxes = [v.clone(), of("nguoi"), of("ngay")];
+        (b.o.get("id").cloned(), boxes)
+    });
+    let send = {
+        let label = label.to_lowercase();
+        use_callback(move |(action, none): (&'static str, bool)| {
+            let typed = match none {
+                true => t("kho.fill_none").to_owned(),
+                false => value.peek().trim().to_owned(),
+            };
+            let need = |what: &str| format!("{} {}.", t("kho.fill_need"), what.to_lowercase());
+            if typed.is_empty() {
+                return say(wrong, "kho-dien-gia-tri", need(&label));
+            }
+            let boxes = [
+                typed.clone(),
+                who.peek().trim().to_owned(),
+                day.peek().clone(),
+            ];
+            if let Some((Some(id), was)) = &same
+                && action == "dien"
+                && *was == boxes
+            {
+                return take.call(id.clone());
+            }
+            let [_, name, date] = boxes;
+            let of = |k: &str| match k {
+                "nguoi" => name.clone(),
+                "ngay" => date.clone(),
+                "tra_loi" => typed.clone(),
+                _ => String::new(),
+            };
+            let proof = match evidence("nguoi", of, false, None) {
+                Ok(v) => v,
+                Err((key, fault)) => {
+                    let why = match (key, fault) {
+                        (_, Fault::Day) => t("kho.bc_bad_day").to_owned(),
+                        ("nguoi", _) => need(t("kho.fill_who")),
+                        _ => need(t("kho.bc_ngay")),
+                    };
+                    return say(wrong, format!("kho-dien-{key}"), why);
+                }
+            };
+            // What is no number goes as it is: the store says what is wrong with it.
+            let number = typed.replace(',', ".").parse::<f64>();
+            let v = match number {
+                Ok(n) if !sheets => json!(n),
+                _ => json!(typed),
+            };
+            let mut args = json!({ "hanh_dong": action, "ma": ma, "bang_chung": proof });
+            args["gia_tri"] = json!({ cot: v });
+            act.call((PROOF, args));
+        })
+    };
+    let save = use_callback(move |()| send.call(("dien", false)));
+    // The box a refusal is about shows it; any other stays at the foot.
+    let desk = try_use_context::<Desk>();
+    let at = refused.as_ref().and_then(|why| {
+        let named = desk?.boxes(why);
+        [cot, "bang_chung.nguoi", "bang_chung.ngay"]
+            .into_iter()
+            .find(|k| {
+                named
+                    .iter()
+                    .any(|b| b == k || b.strip_prefix("gia_tri.") == Some(k))
+            })
+    });
+    let refused_at = |k: &str| refused.clone().filter(|_| at == Some(k));
+    let choose = !in_boxes;
+    let differ = waiting.iter().any(|a| a.1 != waiting[0].1);
+    rsx! {
+        Panel {
+            title: if line.dong.is_empty() { line.ma.clone() } else { line.dong.clone() },
+            wide: true,
+            refused: refused.clone().filter(|_| at.is_none()),
+            close,
+            foot: rsx! {
+                if let Some(to) = to {
+                    button { class: format!("mr-auto {BTN}"), r#type: "button", "data-role": "kho-mo-ho-so", onclick: move |_| to.call(()), {t("kho.to_record")} }
+                }
+                button { class: BTN, r#type: "button", "data-role": "kho-de-nghi", disabled, onclick: move |_| send.call(("them", false)), {t("kho.propose")} }
+                if sheets {
+                    button { class: BTN, r#type: "button", "data-role": "kho-khong-co", disabled, onclick: move |_| send.call(("dien", true)), {t("kho.fill_none")} }
+                }
+                button { class: MAIN, r#type: "button", "data-role": "kho-luu", disabled, onclick: move |_| save.call(()), {t("kho.fill_yes")} }
+            },
+            div { class: "flex flex-wrap items-center gap-2",
+                p { class: NOTE, "{line.nhan}, {line.ma}" }
+                IdButton { ma: line.ma.clone() }
+            }
+            div { class: "flex flex-wrap gap-1.5",
+                span { class: "whitespace-nowrap rounded-md border border-[var(--warn)] px-2 text-xs text-[var(--warn)]", {line.vi.clone()} }
+            }
+            if let Some((b, r)) = table.as_ref().zip(row.as_ref()) {
+                {facts_of(columns_of(b, r))}
+            }
+            if waiting.is_empty() {
+                p { {t("kho.fill_why")} }
+            } else {
+                section { class: "flex flex-col gap-2", "data-role": "kho-tra-loi",
+                    h3 { class: LABEL, {t("kho.fill_waiting")} }
+                    if differ {
+                        p { class: "text-[var(--warn)]", {t("kho.fill_two")} }
+                    }
+                    for (i, (b, v)) in waiting.into_iter().enumerate() {
+                        div { key: "{i}", class: "flex min-w-0 flex-col gap-1.5",
+                            p { "{label}: " b { {v.clone()} } }
+                            Evidence { line: b.clone(), on_open }
+                            if choose {
+                                button {
+                                    class: format!("self-end {BTN}"),
+                                    r#type: "button",
+                                    "data-role": "kho-lay",
+                                    disabled,
+                                    onclick: {
+                                        let id = b.o.get("id").cloned().unwrap_or_default();
+                                        move |_| take.call(id.clone())
+                                    },
+                                    {t("kho.fill_yes")} " {v}"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            section { class: "flex min-w-0 flex-col gap-2.5 border-t border-[var(--border-c)] pt-3",
+                Field {
+                    id: "kho-dien-gia-tri",
+                    label: label.clone(),
+                    value,
+                    wrong,
+                    hint: if sheets { t("kho.fill_sizes") } else { "" },
+                    decimal: !sheets,
+                    refused: refused_at(cot),
+                    on_enter: save,
+                }
+                Field { id: "kho-dien-nguoi", label: t("kho.fill_who"), value: who, wrong, list: PEOPLE, refused: refused_at("bang_chung.nguoi"), on_enter: save }
+                Field { id: "kho-dien-ngay", label: t("kho.bc_ngay"), value: day, wrong, date: true, refused: refused_at("bang_chung.ngay"), on_enter: save }
+            }
+            if let Some(why) = said {
+                p { class: "break-words text-[var(--err)]", role: "alert", {why} }
+            }
+        }
+    }
+}
+
 /// Every filtered row at once: it says how many before anything is written.
 #[component]
 fn GroupPanel(
@@ -740,7 +987,13 @@ fn GroupPanel(
     let by_hand = own() && one_table;
     let g = if by_hand { every.clone() } else { have.clone() };
     let n = g.ids.len();
-    let rest = every.ids.len() - n;
+    let taken: BTreeSet<&String> = g.ids.iter().collect();
+    let rest = every.ids.iter().filter(|ma| !taken.contains(ma)).count();
+    let skipped: BTreeSet<&String> = (lines.iter())
+        .filter(|w| w.vi == NO_DATA && !taken.contains(&w.ma))
+        .map(|w| &w.ma)
+        .collect();
+    let skipped = skipped.len();
     let of = |ma: &String| {
         (lines.iter().find(|w| w.ma == *ma))
             .cloned()
@@ -808,6 +1061,9 @@ fn GroupPanel(
                         li { class: format!("pt-1.5 {NOTE}"), {t("kho.whole_more")} " {thousands((n - FIRST) as u64)} " {t("kho.whole_more_rows")} }
                     }
                 }
+            }
+            if skipped > 0 {
+                p { class: "text-[var(--warn)]", "data-role": "kho-bo-qua", "{thousands(skipped as u64)} " {t("kho.whole_rows")} " " {t("kho.fill_skipped")} }
             }
             if by_hand {
                 ProofBox { proof: form, refused, on_enter: save }
@@ -1137,6 +1393,98 @@ mod tests {
         assert_eq!(h.matches("\"kho-lay\"").count(), 1, "{h}");
         assert_eq!(h.matches("\"kho-giu\"").count(), 1, "{h}");
         holds(&h, &["9.0, 3.6", t("kho.not_yet")]);
+    }
+
+    /// Invented sheets without a size: nobody answered, one answered, two do not agree, two agree.
+    fn blanks() -> Vec<Wait> {
+        let says = |id: u64, name: &str, kho: &str| {
+            json!({ "id": id, "loai": "nguoi", "nguoi": name, "ngay": "2026-01-05", "tra_loi": kho,
+                "goi": format!("{name} xác nhận"), "trang_thai": "de_nghi", "gia_tri": { "kho": kho } })
+        };
+        let one = |n: u64, all: Vec<Value>| {
+            serde_json::from_value::<Wait>(
+                json!({ "ma": format!("D-KT-{n:04}"), "bang": SHEETS, "nhan": "Khổ tấm",
+                "dong": format!("THÉP-A · {n} · có sẵn"), "vi": NO_DATA, "de_nghi": all }),
+            )
+            .unwrap()
+        };
+        vec![
+            one(1, vec![]),
+            one(2, vec![says(41, "Bình", "5x10")]),
+            one(3, vec![says(42, "Bình", "5x10"), says(43, "Chi", "4x8")]),
+            one(4, vec![says(44, "Bình", "5x10"), says(45, "Chi", "5x10")]),
+        ]
+    }
+
+    /// TD-8 on the screen: a group holds only the rows with one answer, and one evidence for all fills
+    /// none of them.
+    #[test]
+    fn td_8_a_group_takes_only_the_blanks_with_one_answer_and_says_how_many_it_skips() {
+        fn app() -> Element {
+            desk("An");
+            let act = use_callback(|_: (&'static str, Value)| {});
+            let close = use_callback(|()| {});
+            rsx! { GroupPanel { lines: blanks(), refused: None, disabled: false, act, close } }
+        }
+        assert_eq!(whole(&blanks(), true).ids, ["D-KT-0002", "D-KT-0004"]);
+        assert_eq!(whole(&blanks(), false).ids, Vec::<String>::new());
+        let h = panel(app);
+        holds(
+            &h,
+            &[
+                "Xác nhận 2 dòng",
+                "2 dòng Thiếu dữ liệu bỏ qua",
+                "5x10: Bình",
+            ],
+        );
+        // The other reasons keep both ways, with no word of blanks.
+        let mixed: Vec<Wait> = waits().into_iter().chain(blanks()).collect();
+        assert_eq!(whole(&mixed, true).ids.len(), 4);
+        assert_eq!(whole(&mixed, false).ids.len(), 4);
+    }
+
+    fn fill(n: usize) -> String {
+        fn app(n: usize) -> Element {
+            desk("An");
+            let act = use_callback(|_: (&'static str, Value)| {});
+            let close = use_callback(|()| {});
+            let on_open = use_callback(|_: Opens| {});
+            rsx! { FillPanel { line: blanks()[n].clone(), facts: Facts::read(&data()), row: None, refused: None, said: None, disabled: false, act, close, to: None, on_open } }
+        }
+        let mut dom = VirtualDom::new_with_props(app, n);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert_controls_named(&h);
+        h
+    }
+
+    #[test]
+    fn a_blank_asks_for_the_value_who_answered_and_the_day() {
+        let h = fill(0);
+        holds(
+            &h,
+            &[
+                "kho-dien-gia-tri",
+                "Người trả lời",
+                "kho-dien-ngay",
+                "Không có",
+                "Duyệt",
+                "Kho không đoán",
+            ],
+        );
+        assert!(!h.contains("kho-lay"), "{h}");
+        // The one answer is in the boxes already.
+        let h = fill(1);
+        holds(
+            &h,
+            &["value=\"5x10\"", "value=\"Bình\"", "value=\"2026-01-05\""],
+        );
+        assert!(!h.contains("kho-lay"), "{h}");
+        // Two that differ: a person takes one.
+        let h = fill(2);
+        assert_eq!(h.matches("\"kho-lay\"").count(), 2, "{h}");
+        holds(&h, &["Duyệt 5x10", "Duyệt 4x8", t("kho.fill_two")]);
+        assert!(!fill(3).contains(t("kho.fill_two")));
     }
 
     #[test]

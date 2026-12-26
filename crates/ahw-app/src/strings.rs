@@ -1280,12 +1280,15 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ),
     ("kho.standards_find", "Tìm công ty, nội dung, căn cứ"),
     ("kho.standards_none", "Không có, làm như thường."),
-    ("kho.missing", "Thiếu bằng chứng"),
+    ("kho.missing", "Thiếu bằng chứng, dữ liệu"),
     (
         "kho.missing_about",
-        "Dòng chưa có bằng chứng, hoặc bằng chứng cần người xem lại.",
+        "Dòng chưa có số, chưa có bằng chứng, hoặc bằng chứng cần người xem lại.",
     ),
-    ("kho.missing_none", "Không còn dòng nào thiếu bằng chứng."),
+    (
+        "kho.missing_none",
+        "Không còn dòng nào thiếu bằng chứng hoặc dữ liệu.",
+    ),
     ("kho.who_title", "Bạn là ai?"),
     (
         "kho.who_why",
@@ -1377,6 +1380,27 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("kho.find_failed", "Chưa tìm được trong tin nhắn các đơn."),
     ("kho.source_said", "Nguồn đang ghi"),
     ("kho.propose", "Đề nghị"),
+    (
+        "kho.fill_why",
+        "Chưa ai cho biết giá trị này. Kho không đoán.",
+    ),
+    (
+        "kho.fill_sizes",
+        "Ví dụ 5x10 hoặc 1524x3048. Nhiều khổ thì cách nhau bằng dấu ;",
+    ),
+    ("kho.fill_who", "Người trả lời"),
+    ("kho.fill_need", "Cần"),
+    ("kho.fill_yes", "Duyệt"),
+    ("kho.fill_none", "Không có"),
+    ("kho.fill_waiting", "Câu trả lời đang chờ duyệt"),
+    (
+        "kho.fill_two",
+        "Có các câu trả lời khác nhau. Chọn một, hoặc điền lại bên dưới.",
+    ),
+    (
+        "kho.fill_skipped",
+        "Thiếu dữ liệu bỏ qua: chưa có câu trả lời, hoặc có hai câu trả lời khác nhau.",
+    ),
     ("kho.to_record", "Mở hồ sơ"),
     ("kho.whole", "Xác nhận cả nhóm"),
     ("kho.whole_found", "Dùng bằng chứng đã tìm được"),

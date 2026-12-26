@@ -11,6 +11,8 @@ pub const PROOF: &str = "bang-chung";
 pub const LACKS: &str = "Thiếu bằng chứng";
 pub const MOVED: &str = "Nguồn đã đổi";
 pub const DIFFERS: &str = "Hai bằng chứng khác nhau";
+/// The one value the row is there for is not known yet.
+pub const NO_DATA: &str = "Thiếu dữ liệu";
 
 /// A kind of evidence and the boxes it needs, in the order they are asked. An order also needs one
 /// message (`tin`) or one file (`tep`).
@@ -84,7 +86,12 @@ pub fn evidence(
 /// Adds the person who makes the change: for the trace in the history, and as the one who confirms
 /// or chooses.
 pub fn signed(tool: &str, mut args: Value, name: &str) -> Value {
-    if tool == PROOF && matches!(args["hanh_dong"].as_str(), Some("xac-nhan" | "chon")) {
+    if tool == PROOF
+        && matches!(
+            args["hanh_dong"].as_str(),
+            Some("xac-nhan" | "chon" | "dien")
+        )
+    {
         args["nguoi"] = name.into();
     }
     args["dau_vet"] = json!({ "ai": "nguoi", "thay_mat": name });
@@ -227,5 +234,11 @@ mod tests {
             let v = signed(PROOF, json!({ "hanh_dong": what }), "An");
             assert_eq!(v["nguoi"] == "An", named, "{what}");
         }
+    }
+
+    #[test]
+    fn a_value_is_approved_in_the_name_of_the_person_at_the_screen() {
+        let v = signed(PROOF, json!({ "hanh_dong": "dien" }), "An");
+        assert_eq!(v["nguoi"], "An");
     }
 }
