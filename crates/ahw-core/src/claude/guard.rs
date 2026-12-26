@@ -10,12 +10,14 @@ mod calls;
 mod code;
 mod danger;
 mod folders;
+mod gate;
 mod order;
 mod plain;
 mod psread;
 mod pycode;
 mod reads;
 mod sends;
+mod server;
 mod vars;
 mod words;
 pub use folders::{Folder, folder_refusal};
@@ -193,6 +195,13 @@ pub fn check_auto(
     data_dir: &Path,
     may: &[Send],
 ) -> Guard {
+    if tool.starts_with("mcp__") && !tool.starts_with("mcp__ahw__") {
+        return server::check(tool, input, cwd, dirs, data_dir, may);
+    }
+    if (folders::paths_of(tool, input).iter()).any(|p| gate::plugin_key(&cwd.join(p), data_dir)) {
+        return Guard::Ask("Tệp này chứa khóa của plugin".to_owned());
+    }
+    let command = input["command"].as_str().unwrap_or_default().to_lowercase();
     let why = match check(tool, input, cwd, dirs, data_dir) {
         Guard::Ask(why) => why,
         // `check` does not see every place a command names (`$LOCALAPPDATA/x` of Git Bash).
@@ -202,7 +211,9 @@ pub fn check_auto(
         }
         other => return other,
     };
-    if reads::only(tool, input, cwd, dirs, data_dir) {
+    // The settings of a plugin hold its key, in a folder that is open otherwise.
+    let keys = command.contains("settings.json") || command.contains("plugins");
+    if !keys && reads::only(tool, input, cwd, dirs, data_dir) {
         return Guard::Pass;
     }
     danger::reason(why, tool, input, cwd, dirs, data_dir, may).map_or(Guard::Pass, Guard::Ask)

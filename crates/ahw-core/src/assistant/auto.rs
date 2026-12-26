@@ -2,6 +2,8 @@
 //! key, or a send on Teams or Lists that no skill opened in the chat lets through. The other
 //! modes keep the level of the table ([`Tools::level`]).
 
+use std::collections::HashMap;
+
 use serde_json::Value;
 
 use super::app::processes::edits_of;
@@ -32,12 +34,18 @@ fn closed_setting(name: &str) -> bool {
     name.starts_with("plugin/") && CLOSED_SETTINGS.iter().any(|w| last.contains(w))
 }
 
-/// The skills the chat has opened, by its log: the tool `Skill`, or `/name` of the user.
+/// The skills the chat has opened, by its log: the tool `Skill` that did not fail, or `/name` of
+/// the user.
 pub(crate) fn opened(events: &[SessionEvent]) -> Vec<String> {
     let mut all: Vec<String> = Vec::new();
+    let mut asked = HashMap::new();
     for e in events {
         let name = match e {
-            SessionEvent::ToolCall { tool, args, .. } if tool == "Skill" => args["skill"].as_str(),
+            SessionEvent::ToolCall { id, tool, args, .. } if tool == "Skill" => {
+                asked.insert(id, args["skill"].as_str().unwrap_or_default());
+                None
+            }
+            SessionEvent::ToolResult { id, ok: true, .. } => asked.remove(id),
             SessionEvent::User { text } => (text.trim_start().strip_prefix('/'))
                 .and_then(|rest| rest.split_whitespace().next()),
             _ => None,

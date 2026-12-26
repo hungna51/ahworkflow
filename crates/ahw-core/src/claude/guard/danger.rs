@@ -18,7 +18,7 @@ use super::reads::{
 use super::vars::{Filled, filled};
 use super::{
     DELETES, DELETES_FIRST, KEYWORDS, LAUNCHERS, SEND_TOOLS, Send, WEB, WRITERS, calls, climbs,
-    is_runner, is_teams, name_of, order, parts, pycode, script_run, segments, sends,
+    gate, is_runner, is_teams, name_of, order, parts, pycode, script_run, segments, sends,
     teams_tool_writes, teams_writes, words,
 };
 
@@ -38,6 +38,25 @@ const DATA_ENDS: &[&str] = &[
 ];
 const CODE_ENDS: &[&str] = &[".py", ".pyw", ".js", ".mjs", ".cjs", ".ts"];
 const SHELL_ENDS: &[&str] = &[".sh", ".ps1", ".bat", ".cmd"];
+/// Words of the program of Teams that change something there.
+const CHANGES: &[&str] = &[
+    "send",
+    "reply",
+    "edit",
+    "assign",
+    "pin",
+    "upload",
+    "delete",
+    "remove",
+    "react",
+    "post",
+    "create",
+    "update",
+    "mark",
+    "start",
+    "send-check",
+    "send-done",
+];
 /// Programs that go through all of a folder, or run another one on what they find.
 const DEEP: &[&str] = &[
     "rg",
@@ -80,30 +99,11 @@ pub(super) fn reason(
     data_dir: &Path,
     may: &[Send],
 ) -> Option<String> {
-    let own: Vec<&Path> = if dirs.is_empty() {
-        vec![cwd]
-    } else {
-        dirs.iter().map(PathBuf::as_path).collect()
-    };
-    let danger = Danger {
-        places: Places::of_keys(data_dir),
-        own: (own.iter())
-            .filter_map(|d| real(&d.to_string_lossy(), cwd))
-            .collect(),
-        temp: std::env::temp_dir(),
-        cwd: cwd.to_owned(),
-        may,
-    };
+    let danger = Danger::new(cwd, dirs, data_dir, may);
     match tool {
         "Bash" | "Monitor" | "PowerShell" => {
             let command = input["command"].as_str().unwrap_or_default();
             danger.command(command, tool != "PowerShell", true)
-        }
-        _ if tool.starts_with("mcp__") => {
-            let low = tool.to_lowercase();
-            let office = ["teams", "sharepoint", "microsoft"];
-            (MCP_DELETES.iter().any(|w| low.contains(w)) || office.iter().any(|w| low.contains(w)))
-                .then_some(why)
         }
         "Read" | "Grep" | "Glob" | "LS" => {
             let here = std::slice::from_ref(&danger.cwd);
@@ -131,34 +131,73 @@ pub(super) fn reason(
     }
 }
 
-/// Whether `path` is, holds or lies in a place of keys, or a file that says what may be sent.
+/// [`reason`] of Python or Node code that a tool runs.
+pub(super) fn code(
+    code: &str,
+    cwd: &Path,
+    dirs: &[PathBuf],
+    data_dir: &Path,
+    may: &[Send],
+) -> Option<String> {
+    if let Some(why) = gate::named(code) {
+        return Some(why.to_owned());
+    }
+    Danger::new(cwd, dirs, data_dir, may).code(code, &[cwd.to_owned()])
+}
+
+/// Whether `path` is, holds or lies in a place of keys, or what says how the assistant works.
 pub(super) fn keeps_keys(path: &Path, data_dir: &Path) -> bool {
     let danger = Danger {
         places: Places::of_keys(data_dir),
         own: Vec::new(),
         temp: std::env::temp_dir(),
         cwd: PathBuf::new(),
+        data: data_dir.to_owned(),
         may: &[],
     };
     let text = path.to_string_lossy();
+    let data = real(&data_dir.to_string_lossy(), Path::new("")).unwrap_or_default();
+    let within = real(&text, Path::new(""));
+    let within = within.as_deref().and_then(|p| p.strip_prefix(&*data));
+    if within.and_then(|p| p.first()).is_some_and(|first| {
+        ["assistant", "plugins", "donai"].contains(&first.to_lowercase().as_str())
+    }) {
+        return true;
+    }
     danger.closed(&text, false, &[PathBuf::new()])
-        || gate_files(&text).is_some()
+        || gate::named(&text).is_some()
         || real(&text, Path::new("")).is_none_or(|at| danger.places.holds(&at))
 }
-
-/// Tools of other MCP servers that delete.
-const MCP_DELETES: &[&str] = &["delete", "remove"];
 
 struct Danger<'a> {
     places: Places,
     own: Vec<Vec<String>>,
     temp: PathBuf,
     cwd: PathBuf,
+    data: PathBuf,
     /// What the skills opened in the chat let it send.
     may: &'a [Send],
 }
 
-impl Danger<'_> {
+impl<'a> Danger<'a> {
+    fn new(cwd: &Path, dirs: &[PathBuf], data_dir: &Path, may: &'a [Send]) -> Self {
+        let own: Vec<&Path> = if dirs.is_empty() {
+            vec![cwd]
+        } else {
+            dirs.iter().map(PathBuf::as_path).collect()
+        };
+        Self {
+            places: Places::of_keys(data_dir),
+            own: (own.iter())
+                .filter_map(|d| real(&d.to_string_lossy(), cwd))
+                .collect(),
+            temp: std::env::temp_dir(),
+            cwd: cwd.to_owned(),
+            data: data_dir.to_owned(),
+            may,
+        }
+    }
+
     /// `scripts`: also read the scripts the command runs.
     fn command(&self, command: &str, bash: bool, scripts: bool) -> Option<String> {
         let mut text = command.replace("\r\n", "\n");
@@ -173,10 +212,10 @@ impl Danger<'_> {
         }
         let text = text.replace(" \\\n", " ").replace(" `\n", " ");
         let text = without_messages(&text);
-        let (shell, mut codes) = split_codes(&text, bash);
-        if let Some(why) = (std::iter::once(&shell).chain(&codes)).find_map(|t| gate_files(t)) {
+        if let Some(why) = gate::named(&text) {
             return Some(why.to_owned());
         }
+        let (shell, mut codes) = split_codes(&text, bash);
         let Filled {
             text: shell,
             unknown,
@@ -198,10 +237,13 @@ impl Danger<'_> {
             all.extend(segments(&shell, false));
         }
         let readings: &[bool] = if again { &[true, false] } else { &[true] };
-        let behind =
-            names_teams(&text) && (unknown || all.iter().any(|s| may_send(s, &shell, bash)));
+        let behind = may_change(&text)
+            && names_teams(&text)
+            && (unknown || all.iter().any(|s| may_send(s, &shell, bash)));
         let told = |s: &Option<Send>| s.is_some_and(|s| self.may.contains(&s));
-        if behind || !teams_writes(&shell, readings).iter().all(told) {
+        // What is written out goes by its own words, a variable by those of the whole text.
+        let writes = may_change(&text) || !shell.contains('$');
+        if behind || writes && !teams_writes(&shell, readings).iter().all(told) {
             return Some(TEAMS.to_owned());
         }
         if let Some(why) = order::office(&shell) {
@@ -237,8 +279,18 @@ impl Danger<'_> {
             if tells_all(&names) {
                 return Some(CLOSED.to_owned());
             }
-            if self.deletes(segment, &names, from.as_deref(), bash) {
+            if self.deletes(segment, &names, from.as_deref(), bash)
+                || self.moves_to_temp(segment, &names, from.as_deref(), bash)
+                || script_run(segment).is_some() && self.drops_rows(segment, &text, &heres, bash)
+            {
                 return Some(DELETE.to_owned());
+            }
+            let at = |w: &str| {
+                let to = self.written(w, bash);
+                heres.iter().map(|h| h.join(&to)).collect()
+            };
+            if gate::copies(segment, at) {
+                return Some("Lệnh đụng tới việc skill được gửi không hỏi".to_owned());
             }
             if let Some(code) = inline_code(segment, &names) {
                 codes.push(code);
@@ -292,7 +344,9 @@ impl Danger<'_> {
         let lines = if runs { calls::calls(code) } else { Vec::new() };
         // Each program it runs must be plainly a read of Teams.
         let reads = !lines.is_empty() && lines.iter().all(|l| reads_teams(l));
-        if sends && (runs || low.contains("ahw_teams")) || runs && names_teams(code) && !reads {
+        if sends && (runs || low.contains("ahw_teams"))
+            || runs && names_teams(code) && may_change(code) && !reads
+        {
             return Some(TEAMS.to_owned());
         }
         if let Some(why) = lines.iter().find_map(|l| self.command(l, true, false)) {
@@ -310,12 +364,15 @@ impl Danger<'_> {
             .any(|k| *k != "/environ" && slashes.contains(k))
             || slashes.contains("user data") && slashes.contains("chrome")
             || reads_secret(code)
+            || prints_all(code)
         {
             return Some(CLOSED.to_owned());
         }
         // Only what is written as a path: `x.key` is a field.
         let named = (code.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`')))
             .filter(|w| w.contains(['/', '\\']) || w.starts_with('.'))
+            // The `\**\*` that is put behind a folder names nothing by itself.
+            .filter(|w| !w.starts_with('\\') || !w.trim_matches(['\\', '*']).is_empty())
             .collect::<BTreeSet<_>>();
         let named = (named.iter()).any(|w| {
             self.closed(w, false, heres)
@@ -346,7 +403,7 @@ impl Danger<'_> {
             return None;
         }
         let text = decoded(&std::fs::read(&path).ok()?);
-        if let Some(why) = gate_files(&text) {
+        if let Some(why) = gate::named(&text) {
             return Some(why.to_owned());
         }
         match code {
@@ -434,6 +491,48 @@ impl Danger<'_> {
         }
         // `xargs rm`, `… | Remove-Item`: what is deleted is not said.
         !found
+    }
+
+    /// A move to the temporary folder: from there it would go without a card.
+    fn moves_to_temp(
+        &self,
+        segment: &[String],
+        names: &[String],
+        here: Option<&Path>,
+        bash: bool,
+    ) -> bool {
+        let moves = ["mv", "move", "move-item", "mi"];
+        let words: Vec<_> = (segment.iter().skip(1))
+            .filter(|w| !w.starts_with('-'))
+            .collect();
+        let (true, Some((to, from))) = (
+            names.first().is_some_and(|n| moves.contains(&n.as_str())),
+            words.split_last(),
+        ) else {
+            return false;
+        };
+        let inside = |w: &str| self.in_temp(&format!("{}/x", w.trim_end_matches('/')), here, bash);
+        inside(to) && !from.iter().all(|w| self.in_temp(w, here, bash))
+    }
+
+    /// Whether a script is told to drop or merge rows of the store of knowledge: in the command,
+    /// or in a file of JSON that it is given.
+    fn drops_rows(&self, segment: &[String], text: &str, heres: &[PathBuf], bash: bool) -> bool {
+        let told = |text: &str| {
+            let text: String = (text.chars())
+                .filter(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | '\\'))
+                .collect();
+            (text.match_indices("hanh_dong:")).any(|(at, k)| {
+                let value = text[at + k.len()..].split([',', '}']).next();
+                value.is_some_and(|v| ["bo", "gop", "xoa"].contains(&v))
+            })
+        };
+        told(text)
+            || (segment.iter().filter(|w| w.ends_with(".json"))).any(|w| {
+                let file = self.written(w, bash);
+                (heres.iter())
+                    .any(|h| std::fs::read_to_string(h.join(&file)).is_ok_and(|t| told(&t)))
+            })
     }
 
     /// Whether `word` surely names something under the temporary folder.
@@ -534,6 +633,13 @@ impl Danger<'_> {
         if matches!(word, "" | "[" | "[[") || word.contains("://") {
             return false;
         }
+        let last = word.rsplit(['/', '\\']).next().unwrap_or_default();
+        if last.to_lowercase().ends_with("json") || wild(last) {
+            let file = self.written(word, bash);
+            if (heres.iter()).any(|h| gate::plugin_key(&h.join(&file), &self.data)) {
+                return true;
+            }
+        }
         let share = word.replace('\\', "/");
         if share.starts_with("//") && !share[2..].starts_with(['?', '.']) {
             // Of a folder on the net only the names are looked at; `//localhost/c$` is this disk.
@@ -615,6 +721,7 @@ fn tells_secret(shell: &str) -> bool {
     let up = shell.to_uppercase();
     if up.contains("GETENVIRONMENTVARIABLES(")
         || up.contains("GETENVIRONMENTVARIABLE(") && reads_secret(shell)
+        || up.contains("SETENVIRONMENTVARIABLE(") && names_secret(&up)
     {
         return true;
     }
@@ -684,20 +791,6 @@ pub(super) fn own_settings(tool: &str, input: &Value, cwd: &Path) -> Option<Stri
     })
 }
 
-/// Why a command asks that names how AHW is allowed to send, or how the assistant is allowed to
-/// work: only the user changes those.
-fn gate_files(text: &str) -> Option<&'static str> {
-    let low = text.to_lowercase();
-    if low.contains("donai") {
-        return Some("Lệnh đụng tới sổ và cài đặt gửi của AHW");
-    }
-    if low.contains("settings.json") && low.contains("assistant") {
-        return Some("Lệnh đụng tới mức quyền của trợ lý");
-    }
-    low.contains(sends::KEY)
-        .then_some("Lệnh đụng tới việc skill được gửi không hỏi")
-}
-
 /// The bytes of a script as text: Windows PowerShell writes UTF-16.
 fn decoded(bytes: &[u8]) -> String {
     match bytes.strip_prefix(&[0xff, 0xfe]) {
@@ -748,6 +841,16 @@ fn without_messages(text: &str) -> String {
     out + rest
 }
 
+/// Whether a text that calls Teams in a way that cannot be followed has a word that changes
+/// something there. Without one it only reads.
+fn may_change(text: &str) -> bool {
+    let low = text.to_lowercase();
+    low.contains("--gui")
+        || low.contains("--nhan-don")
+        || (low.split(|c: char| !(c.is_alphanumeric() || c == '-')))
+            .any(|w| SEND_TOOLS.contains(&w) || CHANGES.contains(&w))
+}
+
 /// Whether a line that code runs is a program of Teams, or one that is not known, told to read.
 fn reads_teams(line: &str) -> bool {
     let all = segments(line, true);
@@ -768,11 +871,28 @@ fn reads_secret(code: &str) -> bool {
     ["environ", "getenv", "process.env", "getenvironmentvariable"]
         .iter()
         .any(|r| low.contains(r))
-        && (code.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))).any(|w| {
-            ["_KEY", "_TOKEN", "_SECRET", "_PASSWORD"]
-                .iter()
-                .any(|e| w.ends_with(e))
-        })
+        && names_secret(code)
+}
+
+/// Whether a word is the name of a variable with a key.
+fn names_secret(text: &str) -> bool {
+    (text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))).any(|w| {
+        ["_KEY", "_TOKEN", "_SECRET", "_PASSWORD"]
+            .iter()
+            .any(|e| w.ends_with(e))
+    })
+}
+
+/// Whether a line of code writes out every variable of the machine, not one of them.
+fn prints_all(code: &str) -> bool {
+    code.to_lowercase().split(['\n', ';']).any(|line| {
+        ["print", "dump", "write", "console.log"]
+            .iter()
+            .any(|p| line.contains(p))
+            && ["os.environ", "process.env"].iter().any(|e| {
+                (line.match_indices(e)).any(|(at, _)| !line[at + e.len()..].starts_with(['.', '[']))
+            })
+    })
 }
 
 /// A command that shows the variables of the machine or a sign-in, or changes how Claude Code
@@ -781,8 +901,17 @@ fn tells_all(names: &[String]) -> bool {
     let has = |list: &[&str]| names.iter().any(|n| list.contains(&n.as_str()));
     match names.first().map(String::as_str) {
         Some("printenv") => true,
-        Some("env") => names.len() == 1,
-        Some("gh") => has(&["auth"]) && has(&["token"]),
+        Some("env" | "set") => names.len() == 1,
+        Some("cmd") => names.last().is_some_and(|n| n == "set"),
+        Some("setx") => names
+            .get(1)
+            .is_some_and(|n| names_secret(&n.to_uppercase())),
+        Some("gh") => has(&["auth"]) && has(&["token", "--show-token", "-t"]),
+        Some("az" | "gcloud") => has(&[
+            "get-access-token",
+            "print-access-token",
+            "print-identity-token",
+        ]),
         Some("git") => has(&["credential"]),
         Some("claude") => has(&[
             "config",
@@ -819,7 +948,7 @@ fn loses(segment: &[String], names: &[String]) -> bool {
     over || has("clean") && !has("--dry-run") && !short('n')
         || has("reset") && has("--hard")
         || has("branch") && (short('D') || has("--delete") && has("--force"))
-        || drops(names)
+        || drops(segment, names)
 }
 
 /// A call over the net that asks the other end to delete.
@@ -850,8 +979,18 @@ fn is_file(name: &str) -> bool {
     })
 }
 
+/// `git checkout src/`, `git checkout HEAD src`: files, and not another branch.
+fn takes_paths(segment: &[String]) -> bool {
+    let after = segment.iter().skip_while(|w| *w != "checkout").skip(1);
+    let words: Vec<_> = after.filter(|w| !w.starts_with('-')).collect();
+    let new = segment
+        .iter()
+        .any(|w| matches!(w.as_str(), "-b" | "-B" | "--orphan"));
+    !new && (words.len() > 1 || words.iter().any(|w| w.ends_with('/')))
+}
+
 /// The other commands of git that drop what was changed.
-fn drops(names: &[String]) -> bool {
+fn drops(segment: &[String], names: &[String]) -> bool {
     let has = |n: &str| names.iter().any(|w| w == n);
     has("git")
         && (has("restore") && (!has("--staged") || has("--worktree"))
@@ -861,7 +1000,7 @@ fn drops(names: &[String]) -> bool {
                     || has("-f")
                     || has("--force")
                     || has("--discard-changes"))
-            || has("checkout") && names.iter().any(|n| is_file(n))
+            || has("checkout") && (names.iter().any(|n| is_file(n)) || takes_paths(segment))
             || has("worktree") && has("remove") && (has("-f") || has("--force"))
             || has("reset") && (has("--merge") || has("--keep"))
             || has("tag") && has("-d")
@@ -936,8 +1075,13 @@ fn split_codes(command: &str, bash: bool) -> (String, Vec<String>) {
             )
         };
         let message = around.contains("git ") && around.contains("commit");
+        // `ssh x 'cat > a.md' <<E` only writes a file there.
+        let shells = (around
+            .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ';' | '|')))
+        .map(name_of)
+        .any(|n| words::SHELLS.contains(&n.as_str()) || n == "ssh" && !around.contains("cat >"));
         if message {
-        } else if ends(SHELL_ENDS) {
+        } else if shells || ends(SHELL_ENDS) {
             shell.push_str(&body);
         } else if ends(CODE_ENDS) {
             codes.push(body);
@@ -971,7 +1115,8 @@ fn marker(line: &str) -> Option<String> {
     let word: String = (rest.chars())
         .take_while(|c| c.is_alphanumeric() || *c == '_')
         .collect();
-    (!word.is_empty()).then_some(word)
+    // `$((1<<20))` is a number.
+    (!word.is_empty() && !word.starts_with(|c: char| c.is_ascii_digit())).then_some(word)
 }
 
 /// What ends the here-string a line of PowerShell opens.

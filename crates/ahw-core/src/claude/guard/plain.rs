@@ -75,9 +75,12 @@ fn end(out: &mut String, word: Word, before: &mut [String; 2], pattern: &mut boo
     } else if is_pattern {
         out.push_str(&word.raw.replace(['*', '?', '['], "_"));
     } else if word.quoted && word.open && !word.bare.contains(['"', '\'']) {
-        out.push_str(&format!("\"{}\"", word.bare));
+        let all: Vec<_> = (spread(&word.bare).iter())
+            .map(|w| format!("\"{w}\""))
+            .collect();
+        out.push_str(&all.join(" "));
     } else if !word.quoted {
-        out.push_str(&spread(&word.raw));
+        out.push_str(&spread(&word.raw).join(" "));
     } else {
         out.push_str(&word.raw);
     }
@@ -91,20 +94,19 @@ fn end(out: &mut String, word: Word, before: &mut [String; 2], pattern: &mut boo
     before[1] = word.raw;
 }
 
-/// `a{b,c}d` as `abd acd`; one pair of braces is enough for what people write.
-fn spread(word: &str) -> String {
+/// `a{b,c}d` as `abd` and `acd`; one pair of braces is enough for what people write.
+fn spread(word: &str) -> Vec<String> {
     let parts = word.split_once('{').and_then(|(head, rest)| {
         let (list, tail) = rest.split_once('}')?;
         let plain = !head.ends_with('$') && list.contains(',') && !list.contains('{');
         plain.then_some((head, list, tail))
     });
     let Some((head, list, tail)) = parts else {
-        return word.to_owned();
+        return vec![word.to_owned()];
     };
-    let all: Vec<_> = (list.split(','))
+    (list.split(','))
         .map(|one| format!("{head}{one}{tail}"))
-        .collect();
-    all.join(" ")
+        .collect()
 }
 
 #[cfg(test)]
@@ -121,6 +123,10 @@ mod tests {
             (
                 "find . -not -path \"*/w/*\" -name a*",
                 "find . -not -path _ -name a*",
+            ),
+            (
+                "cat \"/d/a b\"/{.ssh,x}/c",
+                "cat \"/d/a b/.ssh/c\" \"/d/a b/x/c\"",
             ),
             // These stay as they are.
             ("cat ${A,b} '/x*'", "cat ${A,b} '/x*'"),

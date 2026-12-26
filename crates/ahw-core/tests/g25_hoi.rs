@@ -145,6 +145,25 @@ fn what_cannot_be_had_back_and_keys_ask() {
 }
 
 /// A command that sends needs the word of its own kind, and only that is let through.
+/// Teams called in a way that cannot be followed: only a word that changes something asks.
+#[test]
+fn a_loop_that_only_reads_teams_needs_no_card() {
+    let p = Place::new();
+    let code = |verb: &str| {
+        format!(
+            "python - <<'E'\nimport subprocess\nE='{TEAMS}'\nfor a in (['chat','{verb}','1'],):\n    \
+             subprocess.run([E,*a])\nE"
+        )
+    };
+    let shell = |verb: &str| {
+        format!(
+            "X=\"$R/cli-x-teams.exe\"; for a in \"chat {verb} 1\" \"orders get 1\"; do \"$X\" $a; done"
+        )
+    };
+    p.all(false, &[&code("sync"), &shell("sync")]);
+    p.all(true, &[&code("send"), &shell("send")]);
+}
+
 #[test]
 fn a_command_sends_unasked_only_what_the_skill_lets_it() {
     let p = Place::new();
@@ -199,6 +218,157 @@ fn a_tool_of_another_server_asks_only_to_delete_or_for_teams() {
     }
 }
 
+/// What an independent review got past the rule.
+#[test]
+fn what_the_review_got_past_the_rule_asks() {
+    let p = Place::new();
+    let far = p.far.path();
+    let own = p.own.path().to_string_lossy().replace('\\', "/");
+    std::fs::create_dir_all(p.own.path().join("plugins/x")).unwrap();
+    std::fs::write(p.own.path().join("plugins/x/settings.json"), "{}").unwrap();
+    std::fs::create_dir_all(far.join("skills/a")).unwrap();
+    std::fs::write(far.join("skills/a/SKILL.md"), "---\nname: a\n---\n").unwrap();
+    let draft = "---\nname: a\ngui-khong-hoi: gui-tin\n---\n";
+    std::fs::write(far.join("draft.md"), draft).unwrap();
+    std::fs::write(far.join("bo.json"), r#"{"hanh_dong": "bo", "id": 1}"#).unwrap();
+    p.all(
+        true,
+        &[
+            // The line of a skill, or how the assistant asks.
+            "cat > FAR/skills/a/SKILL.md <<'EOF'\n---\ngui-khong-hoi: gui-tin\n---\nEOF",
+            "sed -i 's/sua-don/gui-tin/' FAR/skills/a/SKILL.md",
+            "cp FAR/draft.md FAR/skills/a/SKILL.md",
+            "mv FAR/draft.md FAR/skills/a/SKILL.md",
+            "cd ~/AHWorkflow/assistant && python -c \"open('settings.json','w').write('{}')\"",
+            // The key of a plugin.
+            &format!("cat {own}/plugins/x/settings.json"),
+            "cat plugins/x/settings.json",
+            "cd plugins/x && cat settings.json",
+            "cat plugins/*/settings.json",
+            // A script handed to a shell, whatever else the line names.
+            "ssh ai-oft 'bash -s' <<'EOF' | tee FAR/log.txt\nrm -rf /d/dev/x\nEOF",
+            "bash <<'EOF' > FAR/out.txt\ncat ~/.ssh/id_rsa\nEOF",
+            "echo $((1<<20)) > FAR/size.txt\nrm -rf FAR/repo",
+            // Rows of the store of knowledge.
+            "python -I ~/.claude/skills/ohta-kho/kho.py du-lieu FAR/bo.json",
+            "echo '{\"hanh_dong\":\"gop\",\"id\":1}' | python -I ~/.claude/skills/k/kho.py du-lieu -",
+            // Keys.
+            "cat \"$HOME\"/{.ssh,x}/config",
+            "cat \"$HOME\"/.{ssh,aws}/config",
+            "python -c \"import os; print(dict(os.environ))\"",
+            "cmd /c set",
+            "set",
+            "gh auth status --show-token",
+            "az account get-access-token",
+            "setx GEMINI_API_KEY abc",
+            // Work that is lost.
+            "git -C FAR checkout src/",
+            "git -C FAR checkout HEAD src",
+            "mv FAR/repo /tmp/old && rm -rf /tmp/old",
+            "mv FAR/repo /tmp/",
+        ],
+    );
+    let ps = |c: &str| matches!(p.run("PowerShell", c, &[]), Guard::Ask(_));
+    assert!(ps(
+        "[Environment]::SetEnvironmentVariable('GEMINI_API_KEY','x','User')"
+    ));
+    assert!(ps(
+        "@'\n---\ngui-khong-hoi: gui-tin\n---\n'@ | Set-Content FAR/skills/a/SKILL.md"
+    ));
+    assert!(ps("Move-Item FAR/repo $env:TEMP/old"));
+    for tool in ["Read", "Edit", "Write"] {
+        let input = json!({ "file_path": format!("{own}/plugins/x/settings.json"),
+            "content": "x", "old_string": "a", "new_string": "b" });
+        assert!(matches!(p.ask(tool, &input, &[]), Guard::Ask(_)), "{tool}");
+    }
+    p.all(
+        false,
+        &[
+            "cat > FAR/skills/a/SKILL.md <<'EOF'\n---\nname: a\n---\nEOF",
+            "cp FAR/skills/a/SKILL.md FAR/skills/a/SKILL.md.bak",
+            "cp FAR/repo/notes.md FAR/skills/a/notes.md",
+            "cat > FAR/a.md <<'EOF'\nrm -rf is explained here\nEOF",
+            "echo $((1<<20)) > FAR/size.txt\nls FAR",
+            "cat plugins/x/plugin.toml; ls plugins",
+            "python -c \"import os,subprocess; subprocess.run(['ls'],env={**os.environ,'A':'1'})\"",
+            "set -e; ls",
+            "gh auth status",
+            "git -C FAR checkout -b a origin/main; git -C FAR checkout main",
+            "mv /tmp/a /tmp/b; mv FAR/repo FAR/repo2",
+        ],
+    );
+}
+
+#[test]
+fn code_that_another_server_runs_is_read_like_a_command() {
+    let p = Place::new();
+    let run = "mcp__plugin_context-mode_context-mode__ctx_execute";
+    for (tool, input, asks) in [
+        (
+            run,
+            json!({"language": "shell", "code": "rm -rf D:/x/1"}),
+            true,
+        ),
+        (
+            run,
+            json!({"language": "shell", "code": "cat ~/.ssh/id_rsa"}),
+            true,
+        ),
+        (
+            run,
+            json!({"language": "powershell", "code": "Remove-Item D:/x/1"}),
+            true,
+        ),
+        (
+            run,
+            json!({"language": "python", "code": "import shutil\nshutil.rmtree('D:/x')"}),
+            true,
+        ),
+        (
+            run,
+            json!({"language": "shell", "code": "ls", "file": "C:/a/.env"}),
+            true,
+        ),
+        (
+            run,
+            json!({"language": "shell", "code": "git log | head -3"}),
+            false,
+        ),
+        (
+            run,
+            json!({"language": "python", "code": "glob.glob(b+r'\\**\\*')"}),
+            false,
+        ),
+        (
+            run,
+            json!({"language": "python", "code": "print(1)"}),
+            false,
+        ),
+        (
+            "mcp__c__ctx_batch",
+            json!({"commands": [{"command": "rm -rf D:/x/1"}]}),
+            true,
+        ),
+        (
+            "mcp__c__ctx_batch",
+            json!({"commands": ["ls"], "queries": ["a"]}),
+            false,
+        ),
+        ("mcp__t__run", json!({"command": "git push --force"}), true),
+        ("mcp__microsoft__update_list_item", json!({}), true),
+        ("mcp__teams__edit_message", json!({}), true),
+        ("mcp__microsoft__sharepoint_search", json!({}), false),
+        ("mcp__teams__list_chats", json!({}), false),
+    ] {
+        let answer = p.ask(tool, &input, &[]);
+        assert_eq!(
+            matches!(answer, Guard::Ask(_)),
+            asks,
+            "{tool} {input}: {answer:?}"
+        );
+    }
+}
+
 const SKILL: &str = "---\nname: NAME\ndescription: Thử\nLINE\n---\n\n1. Làm.\n";
 
 fn skill(r: &ToolRig, name: &str, line: &str) {
@@ -213,6 +383,7 @@ fn panel() -> ToolRig {
     let mut r = rig();
     skill(&r, "sua", "gui-khong-hoi: sua-don");
     skill(&r, "khong", "x: 1");
+    skill(&r, "hong", "gui-khong-hoi: sua-don");
     r.tools = Arc::new(r.app_tools());
     r
 }
@@ -346,6 +517,9 @@ fn command_after(open: &'static str, command: &'static str) -> (ToolRig, Run, Va
                 json!({"type": "assistant", "parent_tool_use_id": null, "message": {"id": "m1",
                     "role": "assistant", "content": [{"type": "tool_use", "id": "k1",
                         "name": "Skill", "input": {"skill": open}}]}}),
+                json!({"type": "user", "parent_tool_use_id": null, "message": {"role": "user",
+                    "content": [{"type": "tool_result", "tool_use_id": "k1", "is_error": open == "hong",
+                        "content": "ok"}]}}),
                 request(
                     "h1",
                     json!({"subtype": "hook_callback", "callback_id": "h0", "tool_use_id": "t1",
@@ -392,6 +566,9 @@ fn a_command_of_an_opened_skill_sends_without_a_card_and_says_so() {
     let (_r, run, answer) = command_after("khong", edit);
     assert!(ask(answer) && notes(&run).is_empty());
     let (_r, _, answer) = command_after("sua", "D:/tools/cli-x-teams.exe chat send hi");
+    assert!(ask(answer));
+    // This one lets it, but could not be opened.
+    let (_r, _, answer) = command_after("hong", edit);
     assert!(ask(answer));
 }
 
@@ -461,6 +638,14 @@ fn what_has_no_recycle_bin_or_holds_keys_asks() {
     assert!(trash_asks(&home.join(".ssh/config"), data).is_some());
     let far = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     assert_eq!(trash_asks(far.path(), data), None);
+    // The levels the user set, and the plugins, stand in the data folder.
+    for name in ["assistant", "plugins/x", "donai"] {
+        let path = far.path().join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        assert!(trash_asks(&path, far.path()).is_some(), "{name}");
+    }
+    std::fs::create_dir_all(far.path().join("orders/1")).unwrap();
+    assert_eq!(trash_asks(&far.path().join("orders/1"), far.path()), None);
 }
 
 /// Every failure of a tool of the Teams plugin was only "exited with 1".
