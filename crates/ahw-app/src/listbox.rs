@@ -27,6 +27,10 @@ pub struct Opt {
     pub badge: String,
     pub accent: bool,
     pub divider: bool,
+    /// The words of a × at the right end (empty: none); a click on it, or Delete, reports `on_remove`.
+    pub remove: String,
+    /// Only the icon shows, in the middle of the row; `label` is still its name.
+    pub icon_only: bool,
 }
 
 /// Row height in px; the selection bar moves by this step.
@@ -187,6 +191,8 @@ pub fn ListPanel(
     heading: String,
     /// A right click (or the Menu key, with no point) on row `.0`; `.1` is the pointer in window px.
     on_context: Option<EventHandler<(usize, Option<Point>)>>,
+    /// A click on the × of a row (see [`Opt::remove`]).
+    on_remove: Option<EventHandler<usize>>,
     /// A ↵ at the end of the active row: Enter chooses it (search suggestions).
     #[props(default)]
     enter: bool,
@@ -263,11 +269,15 @@ pub fn ListPanel(
                     id: opt_id(i),
                     role: "option",
                     "aria-selected": (selected.as_deref() == Some(o.value.as_str())).to_string(),
+                    "aria-label": o.icon_only.then(|| o.label.clone()),
+                    "aria-keyshortcuts": (!o.remove.is_empty()).then_some("Delete"),
+                    title: o.icon_only.then(|| o.label.clone()),
                     class: format!(
                         "relative flex {hcls} shrink-0 cursor-pointer items-center whitespace-nowrap rounded-lg px-2.5 text-sm transition-[opacity,transform] duration-[400ms] {SPRING} motion-reduce:transition-none {} {}",
                         if selected.as_deref() == Some(o.value.as_str()) || o.accent { "font-semibold text-[var(--accent-c)]" } else { "font-medium" },
                         if open { "translate-y-0 opacity-100" } else { "-translate-y-1.5 opacity-0" }
-                    ) + if o.divider { " shadow-[inset_0_1px_0_var(--border-c)]" } else { "" },
+                    ) + if o.divider { " shadow-[inset_0_1px_0_var(--border-c)]" } else { "" }
+                        + if o.icon_only { " justify-center" } else { "" },
                     style: format!("transition-delay: {}ms", if open { i * STAGGER } else { 0 }),
                     onmousemove: move |_| {
                         if active() != i {
@@ -282,7 +292,7 @@ pub fn ListPanel(
                             h.call((i, Some((p.x, p.y))));
                         }
                     },
-                    if o.icon.is_empty() && o.hint.is_empty() && o.badge.is_empty() && !enter {
+                    if o.icon.is_empty() && o.hint.is_empty() && o.badge.is_empty() && o.remove.is_empty() && !enter {
                         Label { text: o.label.clone(), mark: mark.clone() }
                     } else {
                         if !o.badge.is_empty() {
@@ -294,7 +304,7 @@ pub fn ListPanel(
                         }
                         if !o.icon.is_empty() {
                             svg {
-                                class: "mr-2 h-4 w-4 shrink-0 text-[var(--text-muted)]",
+                                class: if o.icon_only { "h-4 w-4 shrink-0 text-[var(--text-muted)]" } else { "mr-2 h-4 w-4 shrink-0 text-[var(--text-muted)]" },
                                 view_box: "0 0 24 24",
                                 fill: "none",
                                 stroke: "currentColor",
@@ -305,11 +315,37 @@ pub fn ListPanel(
                                 path { d: o.icon }
                             }
                         }
-                        span { class: "min-w-0 flex-1 truncate", Label { text: o.label.clone(), mark: mark.clone() } }
+                        if !o.icon_only {
+                            span { class: "min-w-0 flex-1 truncate", Label { text: o.label.clone(), mark: mark.clone() } }
+                        }
                         if !o.hint.is_empty() {
                             span {
                                 class: if enter { "ml-4 shrink-0 rounded-lg bg-[var(--hover-bg)] px-2 py-0.5 text-xs font-normal text-[var(--text-muted)]" } else { "ml-4 shrink-0 text-xs font-normal text-[var(--text-muted)]" },
                                 "{o.hint}"
+                            }
+                        }
+                        if !o.remove.is_empty() {
+                            // Not a button: a row of a listbox holds no control, the keys have Delete.
+                            span {
+                                class: "-mr-1.5 ml-4 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--err)]",
+                                title: o.remove.clone(),
+                                "aria-hidden": "true",
+                                "data-role": "{id}-remove-{o.value}",
+                                onclick: move |e| {
+                                    e.stop_propagation();
+                                    if let Some(h) = on_remove {
+                                        h.call(i);
+                                    }
+                                },
+                                svg {
+                                    class: "h-3.5 w-3.5",
+                                    view_box: "0 0 24 24",
+                                    fill: "none",
+                                    stroke: "currentColor",
+                                    stroke_width: "2.2",
+                                    stroke_linecap: "round",
+                                    path { d: "M18 6 6 18M6 6l12 12" }
+                                }
                             }
                         }
                         if enter && i == at {
@@ -340,6 +376,9 @@ pub fn Listbox(
     btn: Option<Signal<Option<Rc<MountedData>>>>,
     /// A right click on a row, or the Menu key or Shift+F10 on the active row (no point): the row's value.
     on_context: Option<EventHandler<(String, Option<Point>)>>,
+    /// The × of a row, or Delete on it (see [`Opt::remove`]): the row's value. The list closes and leaves
+    /// the focus to the caller.
+    on_remove: Option<EventHandler<String>>,
 ) -> Element {
     let n = options.len();
     let sel = selected
@@ -376,6 +415,13 @@ pub fn Listbox(
     };
     let values: Vec<String> = options.iter().map(|o| o.value.clone()).collect();
     let labels: Vec<String> = options.iter().map(|o| o.label.clone()).collect();
+    let removable: Vec<bool> = options.iter().map(|o| !o.remove.is_empty()).collect();
+    let mut remove = move |v: String| {
+        if let Some(h) = on_remove {
+            open.set(false);
+            h.call(v);
+        }
+    };
     let on_key = move |e: KeyboardEvent| {
         if e.modifiers()
             .intersects(Modifiers::CONTROL | Modifiers::META)
@@ -383,6 +429,11 @@ pub fn Listbox(
             return;
         }
         let at = active().min(n.saturating_sub(1));
+        if e.key() == Key::Delete && removable.get(at) == Some(&true) {
+            e.prevent_default();
+            remove(values[at].clone());
+            return;
+        }
         let menu_key = e.key() == Key::ContextMenu
             || (e.key() == Key::F10 && e.modifiers().contains(Modifiers::SHIFT));
         if let (true, Some(h), Some(v)) = (menu_key, on_context, values.get(at)) {
@@ -426,6 +477,7 @@ pub fn Listbox(
     };
     let pick_values: Vec<String> = options.iter().map(|o| o.value.clone()).collect();
     let ctx_values = pick_values.clone();
+    let remove_values = pick_values.clone();
     let selected_ctx = selected.clone();
 
     rsx! {
@@ -490,6 +542,11 @@ pub fn Listbox(
                 },
                 on_key,
                 on_mounted: move |h| list_el.set(Some(h)),
+                on_remove: move |i: usize| {
+                    if let Some(v) = remove_values.get(i) {
+                        remove(v.clone());
+                    }
+                },
                 on_context: on_context.map(|h| {
                     let vs = ctx_values.clone();
                     EventHandler::new(move |(i, at): (usize, Option<Point>)| {
@@ -895,6 +952,61 @@ mod tests {
         // Without icon or hint the row is the plain label, as before.
         assert!(s.contains(">+ Thêm</li>") || s.contains("+ Thêm"));
         assert_eq!(s.matches("role=\"option\"").count(), 3);
+    }
+
+    /// A row with a × reports its value and closes the list, by a click or by Delete, without choosing the
+    /// row; a row without one ignores Delete; an icon-only row keeps its name for the screen reader.
+    #[test]
+    fn a_row_can_be_removed_and_an_icon_row_has_a_name() {
+        fn app() -> Element {
+            let mut said = use_signal(String::new);
+            let options = vec![
+                Opt {
+                    label: "Tất cả".into(),
+                    ..Opt::default()
+                },
+                Opt {
+                    value: "a".into(),
+                    label: "Báo giá".into(),
+                    remove: "Bỏ Báo giá".into(),
+                    ..Opt::default()
+                },
+                Opt {
+                    value: "add".into(),
+                    label: "Thêm".into(),
+                    icon: "M0 0",
+                    icon_only: true,
+                    ..Opt::default()
+                },
+            ];
+            rsx! {
+                p { "said:{said}" }
+                Listbox {
+                    id: "r", label: "Chọn", options, selected: Some(String::new()), start_open: true,
+                    on_select: move |v| said.set(format!("select {v}")),
+                    on_remove: move |v| said.set(format!("remove {v}")),
+                }
+            }
+        }
+        let mut page = crate::hands::Page::new(app);
+        let h = page.html();
+        assert_eq!(h.matches("r-remove-").count(), 1, "{h}");
+        assert!(
+            h.contains("aria-label=\"Thêm\"") && !h.contains(">Thêm<"),
+            "{h}"
+        );
+        crate::a11y::assert_controls_named(&h);
+        page.key("r", Key::Delete);
+        assert!(page.html().contains("said:<") && page.html().contains("aria-expanded=\"true\""));
+        page.key("r", Key::ArrowDown);
+        page.key("r", Key::Delete);
+        assert!(page.html().contains("said:remove a<"), "{}", page.html());
+        assert!(page.html().contains("aria-expanded=\"false\""));
+
+        let mut page = crate::hands::Page::new(app);
+        page.press("r-remove-a");
+        assert!(page.html().contains("said:remove a<"), "{}", page.html());
+        assert!(page.html().contains("aria-expanded=\"false\""));
     }
 
     /// BG-120: a list a button opens: closed it is a hidden `listbox` with no cover over the page.
