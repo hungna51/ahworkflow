@@ -507,13 +507,17 @@ mod tests {
                         "nhac": if kind == "CAD" { json!("CAD có thể khác PDF, làm theo PDF") } else { Value::Null },
                         "trang": if kind == "PDF" { json!(["trang|1|1-Bản vẽ khách/V-1.pdf#1"]) } else { Value::Null } })
                 };
-                json!({ "id": "B-1", "ten": "Dầm №6", "khach": "Khách A", "tep": "V-1.pdf", "cong_trinh": false, "so_don": 2,
+                let (id, ten) = match a["id"].as_str() {
+                    Some("B-2") => ("B-2", "47121-51"),
+                    _ => ("B-1", "Dầm №6"),
+                };
+                json!({ "id": id, "ten": ten, "khach": "Khách A", "tep": "V-1.pdf", "cong_trinh": false, "so_don": 2,
                     "don": [{ "id": 2, "ma": "900002", "ngay": "2026-12-25" }], "ngay": null, "so_tep": 2, "pdf": true, "cad": true,
                     "ban": [file(1, "PDF", Value::Null), file(2, "CAD", json!("差し替え"))],
                     "gan_giong": [{ "id": "B-5", "ten": "Dầm №5", "so_don": 1 }] })
             }
             ("ban-ve", "so-do") => {
-                json!({ "tong": 2, "diem": [{ "id": "B-1", "ten": "Dầm №6", "id_don": 1, "nhom": null, "co": 2, "noi": "Khách A" }, { "id": "B-2", "ten": "47121-51", "id_don": 1, "nhom": null, "co": 1, "noi": null }],
+                json!({ "tong": 2, "diem": [{ "id": "B-2", "ten": "47121-51", "id_don": 1, "nhom": null, "co": 1, "noi": null }, { "id": "B-1", "ten": "Dầm №6", "id_don": 1, "nhom": null, "co": 2, "noi": "Khách A" }],
                     "canh": [{ "a": 0, "b": 1, "loai": "don" }], "nhom": [] })
             }
             ("vector", "anh") => json!({ "mime": "image/jpeg", "b64": "AAAA" }),
@@ -756,6 +760,20 @@ mod tests {
         assert_controls_named(&h);
         holds(&h, &["dl-so-do", "2 bản vẽ", "Cùng một đơn", "Dầm №6"]);
         assert!(!h.contains('%'), "{h}");
+    }
+
+    /// The map begins with another drawing than the list does.
+    #[test]
+    fn the_drawing_shown_stays_between_the_list_and_the_map() {
+        let mut p = names();
+        for how in ["dl.v_points", "dl.n_list"] {
+            p.press(how);
+            holds(&p.html(), &["Dầm №6</h3>"]);
+        }
+        // A file without a name is not on the map, so the map shows its own first.
+        p.press("nhanh-Chưa rõ tên");
+        p.press("dl.v_points");
+        holds(&p.html(), &["47121-51</h3>"]);
     }
 
     #[test]
