@@ -43,7 +43,7 @@ So `spec.md` với code và test trên `main` sau khi gộp ba đợt, kèm ph�
 | 22. Dùng Claude Code đã cài, không đụng đăng nhập | `core/claude/cli.rs`; G19-46 | Bản cài qua npm (`claude.cmd`) chưa thử |
 | 23. Claude Code có công cụ AHW | `core/claude`; G19-26 | Claude thật: đạt |
 | 24. Bản nháp, việc không hoàn tác luôn hỏi | `core/claude/guard.rs`; G19-27, 29 | Gộp bản nháp do Claude tạo chưa thử trên app thật |
-| 25. Danh sách thư mục, ra ngoài thì hỏi | G19-43, 29, 30 | Chat ở bảng chính tự có thư mục workflow đang mở, **chưa** tự thêm thư mục "đơn đang làm" (đơn chỉ có phiên riêng với thư mục của nó). Đường dẫn trong lệnh shell chỉ bắt được dạng rõ |
+| 25. Danh sách thư mục, ra ngoài thì hỏi | G19-43, 29, 30; Auto chỉ đọc: `g19_auto_doc.rs`, G19-236 đến 239 | Chat ở bảng chính tự có thư mục workflow đang mở, **chưa** tự thêm thư mục "đơn đang làm" (đơn chỉ có phiên riêng với thư mục của nó). Đường dẫn trong lệnh shell chỉ bắt được dạng rõ |
 | 26. Bốn chế độ quyền, đầu là Auto, nhớ lựa chọn | G19-42, 37 | Claude thật: đạt |
 | 27. Chọn model và mức suy nghĩ | G19-21, 42 | Không |
 | 28. Đính kèm, `@`, `/`, diff, chi phí, hạn mức | G19-30, 32, 33, 44, 47, 49 | Cảnh báo hạn mức thật chưa gặp |
