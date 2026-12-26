@@ -335,10 +335,51 @@ mod tests {
         std::fs::write(s.folder().join("SKILL.md"), "---\n---\n1. Đọc. Xong.\n").unwrap();
         assert!(html(&env, at("ohta-lamdon")).contains(t("qt.stale")));
 
+        // It can be taken off the page whatever is chosen; the whole picture is no process.
+        let chosen = Place {
+            chosen: Some("b1".into()),
+            ..at("ohta-lamdon")
+        };
+        assert!(page.contains("qt-drop") && html(&env, chosen).contains("qt-drop"));
+        assert!(!first.contains("qt-drop"));
+
         let docs = Place {
             documents: true,
             ..Place::default()
         };
         assert!(html(&env, docs).contains(t("qt.doc_none")));
+    }
+
+    #[test]
+    fn wf_115_a_process_goes_from_the_bar_after_a_yes_and_its_skill_stays() {
+        static HOME: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        fn env() -> Env {
+            let d = HOME.get_or_init(|| tempfile::tempdir().unwrap()).path();
+            Env {
+                data_dir: d.join("data"),
+                skills_dir: d.join("skills"),
+                ask: Arc::new(Nobody),
+            }
+        }
+        fn app() -> Element {
+            let at = Place {
+                skill: Some("ohta-lamdon".into()),
+                ..Place::default()
+            };
+            rsx! { Shown { env: env(), at } }
+        }
+        let has = |skill: &str| {
+            let book = ahw_core::quy_trinh::dieu_kien::Book::load(&env().data_dir).unwrap();
+            book.processes.iter().any(|p| p.skill == skill)
+        };
+        let s = Skill::create(&env().skills_dir, "ohta-lamdon", "---\n---\n1. Đọc.\n").unwrap();
+        let mut page = crate::hands::Page::new(app);
+        page.press("qt-drop");
+        assert!(page.html().contains(t("qt.drop_process_ask")) && has("ohta-lamdon"));
+        page.press("qt-drop-yes");
+        assert!(!has("ohta-lamdon") && has("ohta-check"));
+        let after = page.html();
+        assert!(!after.contains("qt-drop") && !after.contains(">Làm đơn<"));
+        assert!(s.folder().join("SKILL.md").is_file());
     }
 }
