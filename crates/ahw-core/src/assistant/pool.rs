@@ -18,8 +18,10 @@ use super::agent::Agent;
 use super::confirm::{Card, Confirmer, Decision, TIMEOUT};
 use super::draft::Summary;
 use super::hub::{ChatFlow, FlowAccess, FlowHub};
+use super::inbox::{Inbox, Late};
 use super::merge::{Blocked, BlockedBy, Merged, Winner, Writer};
 use super::prompt::ScreenContext;
+use super::rest::{Job, Rest};
 use super::session::{SessionError, SessionEvent as E, SessionLog, Sessions};
 use crate::ai::provider::ImagePart;
 use crate::change::Change;
@@ -259,6 +261,8 @@ struct Chat {
     inner: Arc<ChatFlow>,
     flow: Arc<dyn FlowAccess>,
     confirmer: Arc<Confirmer>,
+    inbox: Arc<Inbox>,
+    rest: Arc<Rest>,
     turn: Option<Turn>,
 }
 
@@ -272,9 +276,15 @@ impl Chat {
     fn state(&self) -> ChatState {
         match (self.active(), self.confirmer.pending().is_empty()) {
             (false, _) => ChatState::Idle,
-            (true, true) => ChatState::Running,
+            // Work behind the answer may still have a card.
             (true, false) => ChatState::WaitingConfirm,
+            (true, true) if self.rest.resting() => ChatState::Idle,
+            (true, true) => ChatState::Running,
         }
+    }
+
+    fn busy(&self) -> bool {
+        self.state() != ChatState::Idle
     }
 }
 
@@ -283,6 +293,8 @@ pub struct ChatPool {
     make: MakeAgent,
     shared: Arc<Shared>,
     confirm_timeout: std::time::Duration,
+    /// A chat may rest while work goes on behind its answer.
+    rests: bool,
     chats: Mutex<HashMap<String, Chat>>,
 }
 
@@ -299,6 +311,7 @@ impl ChatPool {
                 notices: Mutex::default(),
             }),
             confirm_timeout: TIMEOUT,
+            rests: false,
             chats: Mutex::default(),
         }
     }
@@ -308,6 +321,12 @@ impl ChatPool {
         Arc::get_mut(&mut self.shared)
             .expect("the pool is not shared yet")
             .redactor = Some(redactor);
+        self
+    }
+
+    /// Lets a chat give its answer while work goes on behind it (G25 article 24).
+    pub fn with_rests(mut self) -> Self {
+        self.rests = true;
         self
     }
 
@@ -396,6 +415,8 @@ impl ChatPool {
                     inner,
                     flow,
                     confirmer: Arc::new(Confirmer::with_timeout(self.confirm_timeout)),
+                    inbox: Arc::default(),
+                    rest: Arc::default(),
                     turn: None,
                 },
             );
@@ -428,7 +449,7 @@ impl ChatPool {
         images: Vec<ImagePart>,
     ) -> Result<(), PoolError> {
         let mut chats = lock(&self.chats);
-        let running = chats.values().filter(|c| c.active()).count();
+        let running = chats.values().filter(|c| c.busy()).count();
         let chat = self.entry(&mut chats, id)?;
         if chat.active() {
             return Err(PoolError::Busy(id.to_owned()));
@@ -448,7 +469,13 @@ impl ChatPool {
         })
         .map_err(PoolError::Setup)?;
         let notes = lock(&self.shared.next_turn).remove(id).unwrap_or_default();
-        let agent = agent.with_notes(notes).with_images(images);
+        let agent = (agent.with_notes(notes))
+            .with_images(images)
+            .with_inbox(Arc::clone(&chat.inbox));
+        let agent = match self.rests {
+            true => agent.with_rest(Arc::clone(&chat.rest)),
+            false => agent,
+        };
         let (cancel, done) = (
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
@@ -464,6 +491,56 @@ impl ChatPool {
             let _ = agent.run_turn_report(&text, screen.as_ref(), &cancel);
         });
         Ok(())
+    }
+
+    fn inbox(&self, id: &str) -> Option<Arc<Inbox>> {
+        lock(&self.chats).get(id).map(|c| Arc::clone(&c.inbox))
+    }
+
+    /// Hands `late` to the turn chat `id` runs now; `false` when none takes it (none runs, or its
+    /// model reads one message a turn).
+    pub fn tell(&self, id: &str, late: Late) -> bool {
+        self.inbox(id).is_some_and(|i| i.put(late))
+    }
+
+    /// What was sent in the turn that runs now and is not read yet.
+    pub fn unread(&self, id: &str) -> Vec<(u64, String)> {
+        self.inbox(id).map_or_else(Vec::new, |i| i.unread())
+    }
+
+    pub fn drop_unread(&self, id: &str, key: u64) -> bool {
+        self.inbox(id).is_some_and(|i| i.drop_unread(key))
+    }
+
+    /// The messages turns ended without reading, each chat's in order, once.
+    pub fn take_left(&self) -> Vec<(String, Vec<Late>)> {
+        (lock(&self.chats).iter())
+            .filter(|(_, c)| !c.active())
+            .map(|(id, c)| (id.clone(), c.inbox.take_left()))
+            .filter(|(_, left)| !left.is_empty())
+            .collect()
+    }
+
+    /// The answer of chat `id` is given, and work goes on behind it: a message goes to the same
+    /// Claude Code.
+    pub fn resting(&self, id: &str) -> bool {
+        (lock(&self.chats).get(id)).is_some_and(|c| c.active() && c.rest.resting())
+    }
+
+    /// What runs behind chat `id`.
+    pub fn jobs(&self, id: &str) -> Vec<Job> {
+        (lock(&self.chats).get(id)).map_or_else(Vec::new, |c| c.rest.jobs())
+    }
+
+    /// What runs behind any chat: all of it ends with the app.
+    pub fn all_jobs(&self) -> Vec<Job> {
+        (lock(&self.chats).values())
+            .flat_map(|c| c.rest.jobs())
+            .collect()
+    }
+
+    pub fn stop_job(&self, id: &str, job: &str) -> bool {
+        (lock(&self.chats).get(id)).is_some_and(|c| c.rest.stop(job))
     }
 
     /// Stops the turn of chat `id` only; `false` when it runs none.
@@ -527,7 +604,7 @@ impl ChatPool {
     pub fn active(&self) -> Vec<(String, ChatState)> {
         let chats = lock(&self.chats);
         let mut busy: Vec<_> = (chats.iter())
-            .filter(|(_, c)| c.active())
+            .filter(|(_, c)| c.busy())
             .map(|(id, c)| (id.clone(), c.state()))
             .collect();
         busy.sort_by(|a, b| a.0.cmp(&b.0));

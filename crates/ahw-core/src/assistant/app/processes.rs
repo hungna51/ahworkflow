@@ -621,7 +621,7 @@ fn process_list(tools: &Tools) -> Result<Value, String> {
     Ok(json!({ "processes": all, "installed_skills": skill::installed(dir) }))
 }
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
         .map_or(0, |d| d.as_millis() as u64)
 }

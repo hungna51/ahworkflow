@@ -319,6 +319,14 @@ fn app() -> Element {
     let hosts = use_context_provider(run::Hosts::default);
     let closing = use_signal(|| false);
     let mut quit_ask = use_signal(|| false);
+    // The quit question came from the update: its installer runs on yes.
+    let mut install_then = use_signal(|| false);
+    // Filled below, where the assistant is made.
+    let quit_ai = use_hook(|| Rc::new(std::cell::OnceCell::<Arc<assistant::Assistant>>::new()));
+    let quit_jobs = {
+        let quit_ai = quit_ai.clone();
+        move || quit_ai.get().map_or_else(Vec::new, |a| a.all_jobs())
+    };
     // Order windows with unsaved changes found when the user chose Thoát (G16 item 16.4).
     let mut quit_orders = use_signal(Vec::<String>::new);
     let main_window = dioxus::desktop::window();
@@ -365,6 +373,7 @@ fn app() -> Element {
         let main_window = main_window.clone();
         let hosts = hosts.clone();
         let quit_now = quit_now.clone();
+        let quit_jobs = quit_jobs.clone();
         move || {
             let mut quit_ask = quit_ask;
             let mut quit_orders = quit_orders;
@@ -374,7 +383,7 @@ fn app() -> Element {
                 main_window.set_minimized(false);
                 main_window.set_focus();
                 quit_orders.set(unsaved);
-            } else if Shutdown::any_busy(&hosts.all()) {
+            } else if Shutdown::any_busy(&hosts.all()) || !quit_jobs().is_empty() {
                 main_window.set_visible(true);
                 main_window.set_minimized(false);
                 main_window.set_focus();
@@ -572,17 +581,27 @@ fn app() -> Element {
             });
         }
     };
+    let quit_updater = updater.clone();
     {
         let cancel_updater = updater.clone();
         let (updater, hosts, quit_now) = (updater.clone(), hosts.clone(), quit_now.clone());
+        let quit_jobs = quit_jobs.clone();
         let confirm = move |()| {
+            if !quit_jobs().is_empty() {
+                install_then.set(true);
+                quit_ask.set(true);
+                return;
+            }
             let outcome = updater
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .install(&update::AppHost(hosts.clone()), &update::SpawnRunner, false);
             match outcome {
                 // A workflow is running: the window's own "Dừng và thoát" question comes first.
-                update::Install::NeedsStop => quit_ask.set(true),
+                update::Install::NeedsStop => {
+                    install_then.set(true);
+                    quit_ask.set(true);
+                }
                 update::Install::Launched => quit_now(),
                 update::Install::NothingReady => update_ask.set(false),
             }
@@ -614,7 +633,7 @@ fn app() -> Element {
     let mut ui = use_context_provider(|| Signal::new(UiState::default()));
     // The assistant (G5d1 D7): its tools reach the engines and editors of this window.
     use_context_provider(|| assistant::Reload(Signal::new(0)));
-    use_context_provider(|| {
+    let ai = use_context_provider(|| {
         let ctx = consume_context::<Context>();
         let (tx, rx) = std::sync::mpsc::channel();
         let (asker, asked) = quy_trinh::nho::pair();
@@ -648,6 +667,7 @@ fn app() -> Element {
             opened: Arc::new(std::sync::Mutex::new(rx)),
         }
     });
+    let _ = quit_ai.set(ai.assistant);
     let mut view = use_signal(View::default);
     // The Files dock of the app (G6b): one for every page, kept in `files-dock.json`.
     let files_path = data_dir().join("files-dock.json");
@@ -1348,13 +1368,14 @@ fn app() -> Element {
                         titles: quit_orders(),
                         on_answer: {
                             let (quit_now, hosts, main_window) = (quit_now.clone(), hosts.clone(), main_window.clone());
+                            let quit_jobs = quit_jobs.clone();
                             move |ok: bool| {
                                 quit_orders.set(Vec::new());
                                 if !ok {
                                     return;
                                 }
                                 // Unsaved orders were answered; a running workflow still gets its own question.
-                                if Shutdown::any_busy(&hosts.all()) {
+                                if Shutdown::any_busy(&hosts.all()) || !quit_jobs().is_empty() {
                                     main_window.set_visible(true);
                                     quit_ask.set(true);
                                 } else {
@@ -1366,11 +1387,20 @@ fn app() -> Element {
                 }
                 if quit_ask() && !closing() {
                     tray::QuitBox {
+                        workflows: Shutdown::any_busy(&hosts.all()),
+                        jobs: quit_jobs(),
                         on_answer: {
                             let quit_now = quit_now.clone();
+                            let (updater, hosts) = (quit_updater.clone(), hosts.clone());
                             move |ok: bool| {
                                 quit_ask.set(false);
+                                let install = std::mem::take(&mut *install_then.write());
                                 if ok {
+                                    if install {
+                                        (updater.lock())
+                                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                            .install(&update::AppHost(hosts.clone()), &update::SpawnRunner, true);
+                                    }
                                     quit_now();
                                 }
                             }

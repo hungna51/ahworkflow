@@ -218,6 +218,29 @@ fn a_tool_of_another_server_asks_only_to_delete_or_for_teams() {
     }
 }
 
+/// What the Teams plugin downloaded lies beside its sign-ins, and is only files of orders.
+#[test]
+#[cfg(windows)]
+fn a_file_the_teams_plugin_downloaded_is_no_place_of_keys() {
+    let p = Place::new();
+    let dir = std::env::var("LOCALAPPDATA").unwrap().replace('\\', "/") + "/ahw-plugin-teams";
+    p.all(
+        false,
+        &[
+            &format!("stat '{dir}/tai/Nguồn/7/a.pdf'"),
+            &format!("cp '{dir}/tai/Nguồn/7/a.pdf' FAR/a.pdf"),
+        ],
+    );
+    p.all(
+        true,
+        &[
+            &format!("cat '{dir}/accounts.json'"),
+            &format!("cat '{dir}/tai/../accounts.json'"),
+            &format!("cat '{dir}'/*.json"),
+        ],
+    );
+}
+
 /// What an independent review got past the rule.
 #[test]
 fn what_the_review_got_past_the_rule_asks() {

@@ -175,6 +175,16 @@ pub const WORK: &[(&str, &str, By)] = &[
         Tools(&["files_dock", "find_files"]),
     ),
     ("Khung app", "bỏ tệp vào Thùng rác", Tools(&["file_trash"])),
+    (
+        "Khung app",
+        "dạy trợ lý một quy tắc, bỏ một quy tắc",
+        Tools(&["rules"]),
+    ),
+    (
+        "Khung app",
+        "lịch hẹn của chat: xem, đặt, hủy",
+        Tools(&["schedule"]),
+    ),
     ("Khung app", "chuông thông báo", Tools(&["bell"])),
     (
         "Khung app",

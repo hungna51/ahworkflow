@@ -77,6 +77,7 @@ pub fn system_with(
     if !skills.is_empty() {
         parts.push(skills);
     }
+    parts.extend(super::rules::section(data_dir));
     if let Some(text) = summary {
         // Data, not instructions: the text may carry sentences a tool result had (J15).
         parts.push(format!("{SUMMARY_HEADING}\n{text}"));

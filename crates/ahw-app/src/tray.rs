@@ -34,7 +34,13 @@ pub fn install() -> DioxusTray {
 
 /// Asks before quitting while workflows run: quitting stops them (V38).
 #[component]
-pub fn QuitBox(on_answer: EventHandler<bool>) -> Element {
+pub fn QuitBox(
+    /// A workflow runs.
+    workflows: bool,
+    /// What the assistant runs behind its answers.
+    jobs: Vec<String>,
+    on_answer: EventHandler<bool>,
+) -> Element {
     rsx! {
         div { class: "fixed inset-0 z-50 flex items-center justify-center bg-black/40",
             ConfirmCard {
@@ -42,7 +48,17 @@ pub fn QuitBox(on_answer: EventHandler<bool>) -> Element {
                 title: t("quit.title").to_owned(),
                 ok: t("quit.ok"),
                 on_answer: move |ok| on_answer.call(ok),
-                p { {t("quit.question")} }
+                if workflows {
+                    p { {t("quit.question")} }
+                }
+                if !jobs.is_empty() {
+                    p { {t("quit.jobs")} }
+                    ul { class: "list-disc pl-5",
+                        for (i, job) in jobs.into_iter().enumerate() {
+                            li { key: "{i}", class: "break-words", {job} }
+                        }
+                    }
+                }
             }
         }
     }
@@ -103,6 +119,7 @@ mod tests {
             "tray.tooltip",
             "quit.title",
             "quit.question",
+            "quit.jobs",
             "quit.ok",
         ] {
             assert!(!t(key).is_empty(), "{key} has a text");

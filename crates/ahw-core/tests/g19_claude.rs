@@ -13,6 +13,8 @@ use ahw_core::assistant::agent::{Agent, TurnEnd};
 use ahw_core::assistant::ask::ASK_USER;
 use ahw_core::assistant::confirm::{Confirmer, Decision};
 use ahw_core::assistant::hub::{ChatFlow, FlowAccess, FlowHub};
+use ahw_core::assistant::inbox::Inbox;
+use ahw_core::assistant::rest::Rest;
 use ahw_core::assistant::session::{SessionEvent as E, SessionLog};
 use ahw_core::assistant::tools::Tools;
 use ahw_core::assistant::{AssistantSettings, Level};
@@ -43,11 +45,14 @@ pub(crate) struct Seen {
 
 pub(crate) struct FakeCli {
     script: Arc<Script>,
+    /// What it says by itself, not as an answer.
+    said: Arc<Mutex<VecDeque<String>>>,
     pub(crate) seen: Arc<Mutex<Seen>>,
 }
 
 struct FakePipe {
     script: Arc<Script>,
+    said: Arc<Mutex<VecDeque<String>>>,
     seen: Arc<Mutex<Seen>>,
     out: VecDeque<String>,
 }
@@ -58,6 +63,7 @@ impl Cli for FakeCli {
         seen.runs.push((args.to_vec(), cwd.to_owned()));
         Ok(Box::new(FakePipe {
             script: Arc::clone(&self.script),
+            said: Arc::clone(&self.said),
             seen: Arc::clone(&self.seen),
             out: VecDeque::new(),
         }))
@@ -81,7 +87,8 @@ impl Pipe for FakePipe {
     }
 
     fn recv(&mut self, wait: Duration) -> Result<Option<String>, String> {
-        match self.out.pop_front() {
+        let said = self.said.lock().unwrap().pop_front();
+        match self.out.pop_front().or(said) {
             Some(l) => Ok(Some(l)),
             None => {
                 std::thread::sleep(wait.min(Duration::from_millis(10)));
@@ -94,6 +101,7 @@ impl Pipe for FakePipe {
 pub(crate) fn fake(script: impl Fn(&Value) -> Vec<Value> + Send + Sync + 'static) -> Arc<FakeCli> {
     Arc::new(FakeCli {
         script: Arc::new(script),
+        said: Arc::default(),
         seen: Arc::default(),
     })
 }
@@ -158,6 +166,45 @@ pub(crate) fn run_on(r: &ToolRig, cli: &Arc<FakeCli>, mode: Mode) -> Run {
         agent: Arc::new(agent),
         log,
         confirmer,
+    }
+}
+
+impl Seen {
+    pub(crate) fn opened(&self) -> usize {
+        self.runs.len()
+    }
+}
+
+impl FakeCli {
+    pub(crate) fn push(&self, v: &Value) {
+        self.said.lock().unwrap().push_back(v.to_string());
+    }
+
+    /// The command line of the last process.
+    pub(crate) fn args(&self) -> Vec<String> {
+        self.seen.lock().unwrap().runs.last().unwrap().0.clone()
+    }
+}
+
+impl Run {
+    /// The same agent with its work in `folder`.
+    pub(crate) fn in_folder(mut self, cli: &Arc<FakeCli>, folder: &Path) -> Self {
+        let agent = Arc::into_inner(self.agent).unwrap();
+        self.agent = Arc::new(agent.with_claude(engine(cli, &[folder], Mode::Auto)));
+        self
+    }
+
+    pub(crate) fn with_rest(mut self, rest: &Arc<Rest>) -> Self {
+        let agent = Arc::into_inner(self.agent).unwrap();
+        self.agent = Arc::new(agent.with_rest(Arc::clone(rest)));
+        self
+    }
+
+    /// The agent of a chat whose user may write while it works.
+    pub(crate) fn with_inbox(mut self, inbox: &Arc<Inbox>) -> Self {
+        let agent = Arc::into_inner(self.agent).unwrap();
+        self.agent = Arc::new(agent.with_inbox(Arc::clone(inbox)));
+        self
     }
 }
 
