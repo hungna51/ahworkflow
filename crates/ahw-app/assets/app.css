@@ -104,6 +104,8 @@
     button, a[href], select, summary, input[type="checkbox"] { cursor: pointer; }
     button:disabled { cursor: not-allowed; opacity: 0.45; }
     :focus-visible { outline: 2px solid var(--accent-c); outline-offset: 2px; }
+    /* Chromium also rings an SVG shape on a mouse click, where :focus-visible does not match. */
+    svg :focus:not(:focus-visible) { outline: none; }
     #chat-input:focus-visible { outline: none; }
     /* Dense mouse layout stays compact; touch screens get 44px targets (R-03). */
     @media (pointer: coarse) {
