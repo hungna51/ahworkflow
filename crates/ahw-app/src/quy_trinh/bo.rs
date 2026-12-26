@@ -53,13 +53,24 @@ pub struct Desk {
     /// The last result, and whether it went wrong.
     said: Signal<Option<(String, bool)>>,
     busy: Signal<bool>,
+    /// Runs [`go`] as work of the list: the question and the line that ask for it go away before
+    /// it ends, and their own work would end with them.
+    start: Callback<Start>,
 }
 
+/// The line, the status the user agreed to replace, and what does it.
+type Start = (Row, Option<Vec<String>>, Option<Drops>);
+
 pub fn use_desk() -> Desk {
+    let asked = use_signal(|| None);
+    let said = use_signal(|| None);
+    let busy = use_signal(|| false);
+    let start = use_callback(move |start| go(said, busy, start));
     Desk {
-        asked: use_signal(|| None),
-        said: use_signal(|| None),
-        busy: use_signal(|| false),
+        asked,
+        said,
+        busy,
+        start,
     }
 }
 
@@ -78,70 +89,69 @@ impl Desk {
             return;
         }
         if what == What::Drop && row.task.lost.is_empty() {
-            self.go(row, None, drops);
+            self.start.call((row, None, drops));
         } else {
             self.said.set(None);
             self.asked.set(Some(Asked { row, what, from }));
         }
     }
+}
 
-    /// Takes the line off the list; first marks its order complete when `shown`, the status the
-    /// user agreed to replace, is there.
-    fn go(mut self, row: Row, shown: Option<Vec<String>>, drops: Option<Drops>) {
-        let name = row.task.live.name.clone();
-        let mut lines = try_consume_context::<TaskNow>().map(|l| l.0);
-        if let Some(id) = row.task.fire() {
-            if let Some(d) = drops {
-                d.drop_match.call(id.to_owned());
-            }
-            self.said
-                .set(Some((t("qt.drop_done").replace("{code}", &name), false)));
-            refocus("");
-            return;
+/// Takes the line off the list; first marks its order complete when `shown`, the status the
+/// user agreed to replace, is there.
+fn go(mut said: Signal<Option<(String, bool)>>, mut busy: Signal<bool>, start: Start) {
+    let (row, shown, drops) = start;
+    let name = row.task.live.name.clone();
+    let mut lines = try_consume_context::<TaskNow>().map(|l| l.0);
+    if let Some(id) = row.task.fire() {
+        if let Some(d) = drops {
+            d.drop_match.call(id.to_owned());
         }
-        let Spot::Order(key) = row.task.spot.clone() else {
-            return;
-        };
-        let Some(intake) = drops.and_then(|d| d.intake) else {
-            self.said
-                .set(Some((t("order.ai.no_tools").to_owned(), true)));
-            return;
-        };
-        self.busy.set(true);
-        let marks = shown.is_some();
-        if marks {
-            let words = t("qt.complete_busy").replace("{code}", &name);
-            self.said.set(Some((words, false)));
-        }
-        spawn(async move {
-            let work = move || {
-                if let Some(shown) = shown {
-                    (intake.complete(&key, &shown)).map_err(|e| ("qt.complete_failed", e))?;
-                }
-                (intake.drop_order(&key)).map_err(|e| ("qt.drop_failed", e))
-            };
-            let done = (tokio::task::spawn_blocking(work).await)
-                .unwrap_or_else(|e| Err(("qt.drop_failed", e.to_string())));
-            let (words, wrong) = match done {
-                Ok(()) => {
-                    // The next look, within two seconds, no longer lists it.
-                    if let Some(lines) = &mut lines {
-                        lines.write().retain(|l| l.id != row.task.id);
-                    }
-                    let words = if marks {
-                        "qt.complete_done"
-                    } else {
-                        "qt.drop_done"
-                    };
-                    (t(words).to_owned(), false)
-                }
-                Err((words, why)) => (t(words).replace("{why}", &why), true),
-            };
-            self.said.set(Some((words.replace("{code}", &name), wrong)));
-            self.busy.set(false);
-            refocus("");
-        });
+        said.set(Some((t("qt.drop_done").replace("{code}", &name), false)));
+        refocus("");
+        return;
     }
+    let Spot::Order(key) = row.task.spot.clone() else {
+        return;
+    };
+    let Some(intake) = drops.and_then(|d| d.intake) else {
+        said.set(Some((t("order.ai.no_tools").to_owned(), true)));
+        return;
+    };
+    busy.set(true);
+    let marks = shown.is_some();
+    if marks {
+        let words = t("qt.complete_busy").replace("{code}", &name);
+        said.set(Some((words, false)));
+    }
+    spawn(async move {
+        let work = move || {
+            if let Some(shown) = shown {
+                (intake.complete(&key, &shown)).map_err(|e| ("qt.complete_failed", e))?;
+            }
+            (intake.drop_order(&key)).map_err(|e| ("qt.drop_failed", e))
+        };
+        let done = (tokio::task::spawn_blocking(work).await)
+            .unwrap_or_else(|e| Err(("qt.drop_failed", e.to_string())));
+        let (words, wrong) = match done {
+            Ok(()) => {
+                // The next look, within two seconds, no longer lists it.
+                if let Some(lines) = &mut lines {
+                    lines.write().retain(|l| l.id != row.task.id);
+                }
+                let words = if marks {
+                    "qt.complete_done"
+                } else {
+                    "qt.drop_done"
+                };
+                (t(words).to_owned(), false)
+            }
+            Err((words, why)) => (t(words).replace("{why}", &why), true),
+        };
+        said.set(Some((words.replace("{code}", &name), wrong)));
+        busy.set(false);
+        refocus("");
+    });
 }
 
 fn icon(what: What) -> &'static str {
@@ -309,7 +319,7 @@ fn Question(asked: Asked, desk: Desk) -> Element {
         move |_| {
             { desk }.asked.set(None);
             let shown = known.clone().filter(|_| marks);
-            desk.go(row.clone(), shown, drops.clone());
+            desk.start.call((row.clone(), shown, drops.clone()));
         }
     };
     let keys = {
