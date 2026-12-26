@@ -489,7 +489,12 @@ impl Agent {
     fn execute(&self, call: &ToolCall, secret: Option<&str>) -> Result<Value, String> {
         match &self.order {
             // `level_of` has said the name is one of the session's.
-            Some(o) => (o.call)(&call.name, &call.input),
+            Some(o) => {
+                if self.coordinator && call.name == coordinator::READS_WORDS {
+                    self.read_words.store(true, Ordering::SeqCst);
+                }
+                (o.call)(&call.name, &call.input)
+            }
             None => (self.tools).call_with_secret(&call.name, &call.input, secret),
         }
     }

@@ -141,7 +141,7 @@ struct Sends;
 
 impl Sender for Sends {
     fn difficulty(&self, _: &str) -> Result<String, String> {
-        Ok("2".into())
+        Ok("1".into())
     }
     fn send(&self, _: &Permit, _: &Draft) -> Result<(), SendError> {
         Ok(())
