@@ -33,6 +33,8 @@ pub(super) struct Places {
     whole: Vec<Vec<String>>,
     /// Nothing under these, whatever entry holds it.
     closed: Vec<Vec<String>>,
+    /// Open again under a closed one.
+    open: Vec<Vec<String>>,
 }
 
 impl Places {
@@ -86,6 +88,7 @@ impl Places {
         Self {
             whole: whole.into_iter().filter_map(real_of).collect(),
             closed: closed.into_iter().filter_map(real_of).collect(),
+            open: Vec::new(),
         }
     }
 
@@ -95,6 +98,13 @@ impl Places {
         let data = real(&data_dir.to_string_lossy(), Path::new(""));
         places.closed.retain(|c| Some(c) != data.as_ref());
         places.whole.retain(|c| Some(c) != data.as_ref());
+        // What the Teams plugin downloaded.
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            let files = local.join("ahw-plugin-teams").join("tai");
+            places
+                .open
+                .extend(real(&files.to_string_lossy(), Path::new("")));
+        }
         places
     }
 
@@ -106,7 +116,8 @@ impl Places {
     /// [`Self::closes`] with the folders of `.claude` that are open.
     pub(super) fn shuts(&self, path: &[String], claude: &[&str]) -> bool {
         let names: Vec<String> = path.iter().map(|p| p.to_lowercase()).collect();
-        self.closed.iter().any(|c| path.starts_with(c))
+        (self.closed.iter().any(|c| path.starts_with(c))
+            && !self.open.iter().any(|o| path.starts_with(o)))
             || names.iter().any(|n| KEY_FOLDERS.contains(&n.as_str()))
             // The rest of `.claude` holds sign-ins, settings and hooks.
             || (names.iter().enumerate()).any(|(i, n)| {

@@ -17,8 +17,10 @@ use super::auto;
 use super::compact::{self, Compactor};
 use super::confirm::{Card, Confirmer, ORDER_WORK_WAIT, Outcome};
 use super::hub::FlowAccess;
+use super::inbox::Inbox;
 use super::picture;
 use super::prompt::{self, ScreenContext};
+use super::rest::Rest;
 use super::session::{SessionError, SessionEvent as E, SessionLog};
 use super::textcall;
 use super::tools::Tools;
@@ -98,6 +100,10 @@ pub struct Agent {
     notes: Vec<String>,
     /// Pictures sent with the next turn's message.
     images: Vec<ImagePart>,
+    /// What the user sends while a turn on Claude Code runs.
+    inbox: Option<Arc<Inbox>>,
+    /// Where the chat keeps what runs behind its answers; without it a turn waits for the end.
+    rest: Option<Arc<Rest>>,
     /// The `ask_user` tool is offered.
     questions: bool,
     /// A card was refused in the turn that runs now.
@@ -151,6 +157,8 @@ impl Agent {
             flow: None,
             notes: Vec::new(),
             images: Vec::new(),
+            inbox: None,
+            rest: None,
             questions: false,
             refused: AtomicBool::new(false),
             read_words: AtomicBool::new(false),
@@ -186,6 +194,17 @@ impl Agent {
     /// Pictures attached to the message of this agent's turn.
     pub fn with_images(mut self, images: Vec<ImagePart>) -> Self {
         self.images = images;
+        self
+    }
+
+    /// Where the user's messages come in while a turn runs.
+    pub fn with_rest(mut self, rest: Arc<Rest>) -> Self {
+        self.rest = Some(rest);
+        self
+    }
+
+    pub fn with_inbox(mut self, inbox: Arc<Inbox>) -> Self {
+        self.inbox = Some(inbox);
         self
     }
 

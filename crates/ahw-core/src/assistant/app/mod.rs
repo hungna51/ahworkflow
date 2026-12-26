@@ -258,9 +258,8 @@ impl Tools {
             _ if name.starts_with("settings_") || name.starts_with("model_") => {
                 config::call(self, name, args)
             }
-            "open_page" | "files_dock" | "file_trash" | "bell" | "app_update" | "chats" => {
-                shell::call(self, name, args)
-            }
+            "open_page" | "files_dock" | "file_trash" | "rules" | "schedule" | "bell"
+            | "app_update" | "chats" => shell::call(self, name, args),
             _ => processes::call(self, name, args),
         };
         done.map_err(|e| format!("công cụ `{name}`: {e}"))

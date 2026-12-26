@@ -7,12 +7,14 @@ use std::time::Duration;
 use super::claude::{self, Status, absolute_paths, now_ms};
 use super::claude_ui::{Extra, Pop, Switch};
 use super::composer::MenuKind;
+use super::later::{Later, LaterAct};
 use super::panel::fill;
 use super::queue::Picked;
 use super::tests::{Rig, line, multi_box, rig, say, view, wait};
 use super::words::readable;
 use super::*;
 use ahw_core::assistant::engines::{Limit, Model};
+use ahw_core::assistant::rest::Job;
 use ahw_core::assistant::session::Sessions;
 use ahw_core::claude::warm::Heat;
 use ahw_core::claude::{Cli, Mode, Pipe};
@@ -46,7 +48,37 @@ impl Pipe for FakePipe {
                     .to_string(),
             );
         }
+        // A turn that works until it is written to: what came later is read at once.
+        let text = v["message"]["content"].as_array().and_then(|c| c.last());
+        let text = text.and_then(|t| t["text"].as_str()).unwrap_or("");
+        if v["type"] == "user" && text == "làm lâu" {
+            self.1.push_back(
+                json!({"type": "system", "subtype": "init", "session_id": "s1"}).to_string(),
+            );
+            return Ok(());
+        }
+        if v["request"]["subtype"] == "stop_task" {
+            for out in [
+                json!({"type": "system", "subtype": "task_notification", "task_id": "b1", "status": "stopped"}),
+                json!({"type": "system", "subtype": "background_tasks_changed", "tasks": []}),
+            ] {
+                self.1.push_back(out.to_string());
+            }
+        }
+        // Its answer comes while the build goes on.
+        if v["type"] == "user" && text == "build nền" {
+            self.1.push_back(
+                json!({"type": "system", "subtype": "background_tasks_changed",
+                    "tasks": [{"task_id": "b1", "task_type": "local_bash", "description": "Build app"}]})
+                .to_string(),
+            );
+        }
         if v["type"] == "user" {
+            if v["uuid"].is_string() {
+                self.1.push_back(
+                    json!({"type": "command_lifecycle", "command_uuid": v["uuid"], "state": "started"}).to_string(),
+                );
+            }
             for out in [
                 json!({"type": "system", "subtype": "init", "session_id": "s1", "slash_commands": ["compact", "ohta-ve"]}),
                 json!({"type": "assistant", "parent_tool_use_id": null, "message": {"content": [{"type": "text", "text": "Xong."}]}}),
@@ -737,4 +769,162 @@ fn g19_9b_a_card_says_the_work_in_words_and_keeps_the_exact_arguments() {
     assert_eq!(said.title, "Chạy lệnh");
     assert_eq!(said.full.as_deref(), Some("rm -rf build\necho xong"));
     assert_eq!(said.why.as_deref(), Some("Lệnh xóa"));
+}
+
+/// G25 article 23: a message goes into the turn that runs; what the turn cannot read waits for its
+/// end, as before.
+#[test]
+fn g25_23_a_message_goes_into_the_turn_that_runs() {
+    let (r, seen) = with_claude();
+    let a = &r.assistant;
+    let _ = a.pick("", "claude:sonnet");
+    let id = a.new_chat().unwrap();
+    assert!(a.post(&id, "làm lâu", &[], "wf").unwrap());
+    assert!(!a.post(&id, "/compact", &[], "wf").unwrap());
+    assert_eq!(a.queued(&id).len(), 1, "a command waits");
+    a.drop_queued(&id, a.queued(&id)[0].0);
+    // The turn may not take messages yet: it gets them as soon as it does.
+    assert!(!a.post(&id, "thêm việc này", &[], "wf").unwrap());
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while !a.queued(&id).is_empty() || !a.active().is_empty() {
+        assert!(std::time::Instant::now() < end, "{:?}", a.queued(&id));
+        a.pump();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(lock(&seen.args).len(), 1, "the turn that ran read it");
+    assert!(a.queued(&id).is_empty());
+    let said: Vec<_> = (a.lines(&id).into_iter())
+        .filter_map(|l| match l.event {
+            E::User { text } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said, ["làm lâu", "thêm việc này"]);
+}
+
+#[test]
+fn g25_24_the_chat_goes_on_while_work_runs_behind_it() {
+    let (r, seen) = with_claude();
+    let a = &r.assistant;
+    let _ = a.pick("", "claude:sonnet");
+    let id = a.new_chat().unwrap();
+    assert!(a.post(&id, "build nền", &[], "wf").unwrap());
+    wait(a);
+    assert_eq!(a.all_jobs(), ["Build app"]);
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    let until = |what: &str, ok: &dyn Fn() -> bool| {
+        while !ok() {
+            assert!(std::time::Instant::now() < end, "{what}");
+            a.pump();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let answers = || {
+        let lines = a.lines(&id).into_iter();
+        (lines.filter(|l| matches!(l.event, E::Assistant { .. }))).count()
+    };
+    until("the chat rests", &|| a.pool.resting(&id) && answers() == 1);
+    // The same Claude Code answers.
+    assert!(!a.post(&id, "còn gì nữa", &[], "wf").unwrap());
+    until("the next answer", &|| a.pool.resting(&id) && answers() == 2);
+    assert_eq!(lock(&seen.args).len(), 1);
+    // Another model waits for the end of the work, and says so.
+    a.set_model("claude:opus").unwrap();
+    assert!(!a.post(&id, "dùng opus", &[], "wf").unwrap());
+    a.pump();
+    assert_eq!(a.queued(&id).len(), 1);
+    assert_eq!(a.stuck(&id).as_deref(), Some(t("assistant.waits_for_jobs")));
+    let job = a.later(&id).jobs[0].id.clone();
+    a.act_later(&id, LaterAct::StopJob(job)).unwrap();
+    until("the turn with the other model", &|| answers() == 3);
+    assert!(a.all_jobs().is_empty());
+    assert_eq!(lock(&seen.args).len(), 2);
+}
+
+#[test]
+fn g25_26_a_plan_comes_as_a_message_and_a_missed_one_comes_once() {
+    let (r, _seen) = with_claude();
+    let a = &r.assistant;
+    let _ = a.pick("", "claude:sonnet");
+    let id = a.new_chat().unwrap();
+    let now = now_ms();
+    let add = |chat: &str, args: Value| {
+        ahw_core::assistant::schedule::add(a.data_dir(), chat, "xem lại", &args, now).unwrap()
+    };
+    add(&id, json!({"in_minutes": 2}));
+    let often = add(&id, json!({"every_minutes": 10}));
+    add("khong-con", json!({"in_minutes": 2}));
+    a.run_due(now).unwrap();
+    assert!(a.lines(&id).is_empty() && a.later(&id).plans.len() == 2);
+    // The chat works: its plans wait in the file, however long that takes.
+    assert!(a.post(&id, "làm lâu", &[], "wf").unwrap());
+    for h in 1..4 {
+        a.run_due(now + h * 3_600_000).unwrap();
+    }
+    assert!(a.queued(&id).is_empty() && a.later(&id).plans.len() == 2);
+    a.stop(&id);
+    wait(a);
+    // Hours later, as after the app was closed.
+    a.run_due(now + 5 * 3_600_000).unwrap();
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while !a.queued(&id).is_empty() || !a.active().is_empty() {
+        assert!(std::time::Instant::now() < end);
+        a.pump();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let said: Vec<_> = (a.lines(&id).into_iter())
+        .filter_map(|l| match l.event {
+            E::User { text } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said.len(), 3, "{said:?}");
+    assert!((said[1..].iter()).all(|s| s.starts_with("[Lịch hẹn ") && s.ends_with("] xem lại")));
+    let left = a.later(&id).plans;
+    assert_eq!(left.len(), 1);
+    a.act_later(&id, LaterAct::Cancel(often.id)).unwrap();
+    assert!(a.later(&id).plans.is_empty());
+}
+
+#[test]
+fn g25_25_what_runs_and_what_is_planned_show_with_a_button_each() {
+    let later = Later {
+        jobs: vec![Job {
+            id: "b1".into(),
+            what: "Build app".into(),
+        }],
+        plans: vec![(3, "mỗi ngày 08:00".into(), "xem đơn".into())],
+    };
+    #[component]
+    fn Frame(later: Later) -> Element {
+        super::later::rows(later, EventHandler::new(|_| {}))
+    }
+    let mut dom = VirtualDom::new_with_props(Frame, FrameProps { later });
+    dom.rebuild_in_place();
+    let h = dioxus_ssr::render(&dom);
+    for part in [
+        "Đang chạy nền:",
+        "Build app",
+        "Dừng",
+        "Lịch hẹn mỗi ngày 08:00:",
+        "xem đơn",
+        "Hủy",
+    ] {
+        assert!(h.contains(part), "{part}: {h}");
+    }
+}
+
+#[test]
+fn g25_30_quitting_names_the_work_that_stops() {
+    #[component]
+    fn Frame() -> Element {
+        rsx! {
+            crate::tray::QuitBox { workflows: false, jobs: vec!["Build app".to_owned()], on_answer: |_| {} }
+        }
+    }
+    let mut dom = VirtualDom::new(Frame);
+    dom.rebuild_in_place();
+    let h = dioxus_ssr::render(&dom);
+    assert!(h.contains(t("quit.jobs")) && h.contains("Build app"), "{h}");
+    assert!(!h.contains(t("quit.question")), "no workflow runs: {h}");
 }

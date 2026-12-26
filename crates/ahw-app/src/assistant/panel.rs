@@ -17,6 +17,7 @@ use dioxus::prelude::*;
 use super::claude::{self, now_ms};
 use super::claude_ui::{Act, Extra, Pop, Switch};
 use super::composer::{Menu, MenuKind, chosen, menu_of};
+use super::later::Later;
 use super::picker;
 use super::question::AskDraft;
 use super::queue::{Attach, Picked, attach_pasted, attach_path};
@@ -47,6 +48,7 @@ pub struct AssistantState {
     /// The list and the drafts are read from disk: slowly, or at once after a button changed them.
     fresh: Signal<bool>,
     queued: Signal<Vec<(u64, String)>>,
+    later: Signal<Later>,
     chips: Signal<Vec<Attach>>,
     menu: Signal<Option<Menu>>,
     model_open: Signal<bool>,
@@ -98,6 +100,7 @@ impl AssistantState {
         self.current.set(Some(id));
         self.lines.set(Vec::new());
         self.queued.set(Vec::new());
+        self.later.set(Later::default());
         self.error.set(None);
         self.list_open.set(false);
         // A box that asked about another chat goes with it.
@@ -189,6 +192,7 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
         list_open: use_signal(|| false),
         fresh: use_signal(|| true),
         queued: use_signal(Vec::new),
+        later: use_signal(Later::default),
         chips: use_signal(Vec::new),
         menu: use_signal(|| None),
         model_open: use_signal(|| false),
@@ -222,6 +226,7 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
                 mut error,
                 mut fresh,
                 mut queued,
+                mut later,
                 mut models,
                 mut asks,
                 mut pictures,
@@ -280,6 +285,15 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
                 let waits = a.queued(&id);
                 if *queued.peek() != waits {
                     queued.set(waits);
+                }
+                if tick % 4 == 3
+                    && let Err(e) = a.run_due(now_ms())
+                {
+                    error.set(Some(e));
+                }
+                let after = a.later(&id);
+                if *later.peek() != after {
+                    later.set(after);
                 }
                 let stuck = a.stuck(&id);
                 if stuck != stuck_seen {
@@ -482,6 +496,7 @@ pub fn AssistantPanel(
         mut list_open,
         mut fresh,
         mut queued,
+        mut later,
         mut chips,
         mut menu,
         mut model_open,
@@ -626,6 +641,7 @@ pub fn AssistantPanel(
     let merge = a.clone();
     let discard = a.clone();
     let drop_queued = a.clone();
+    let on_later = a.clone();
     let pick_model = a.clone();
     let close = ctx.clone();
     let act = {
@@ -737,6 +753,15 @@ pub fn AssistantPanel(
             },
             multi: MultiView { chats: chats(), drafts: drafts(), cards: cards() },
             queued: queued(),
+            later: later(),
+            on_later: move |act| {
+                if let Some(id) = current() {
+                    if let Err(e) = on_later.act_later(&id, act) {
+                        error.set(Some(e));
+                    }
+                    later.set(on_later.later(&id));
+                }
+            },
             chips: chips.read().iter().map(|c| c.name.clone()).collect::<Vec<_>>(),
             menu: menu(),
             models: models(),

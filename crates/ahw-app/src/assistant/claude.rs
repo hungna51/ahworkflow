@@ -13,7 +13,6 @@ use ahw_core::ai::models::{ModelDef, ModelKind};
 use ahw_core::ai::provider::{Provider, ProviderError, Request, Response};
 use ahw_core::assistant::AssistantSettings;
 use ahw_core::assistant::engines::{self, Engines};
-use ahw_core::assistant::pool::ChatState;
 use ahw_core::assistant::session::{SessionEvent as E, Sessions};
 use ahw_core::claude::warm::{Heat, heat};
 use ahw_core::claude::{self, Cli, Engine, Mode, SystemCli};
@@ -670,7 +669,7 @@ impl Assistant {
 
     /// The yes of the box: the chat goes over with a summary and the picker to `model`.
     pub fn switch(&self, id: &str, model: &str) -> Result<(), String> {
-        if self.pool.active().iter().any(|(c, _)| c == id) {
+        if self.pool.resting(id) || self.pool.active().iter().any(|(c, _)| c == id) {
             return Err(t("assistant.busy").to_owned());
         }
         let log = Sessions::new(&self.data_dir)
@@ -837,7 +836,7 @@ impl Assistant {
                 live += 1;
             }
             let running =
-                (self.pool.active().iter()).any(|(c, st)| *c == chat && *st != ChatState::Idle);
+                self.pool.resting(&chat) || (self.pool.active().iter()).any(|(c, _)| *c == chat);
             // Only after a real turn of this run: a ping repeats its tools and system note.
             if !stopped
                 && live <= settings.warm_max

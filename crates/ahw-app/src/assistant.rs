@@ -45,6 +45,7 @@ use crate::strings::t;
 mod claude;
 mod claude_ui;
 mod composer;
+mod later;
 pub(crate) mod markdown;
 mod panel;
 mod picker;
@@ -348,7 +349,9 @@ fn maker(
             (def, provider)
         };
         let redactor = redactor_of(&ctx);
-        let tools = Arc::new(Tools::clone(&tools).with_flow(Arc::clone(&parts.flow)));
+        let tools = Arc::new(
+            (Tools::clone(&tools).with_flow(Arc::clone(&parts.flow))).with_chat(parts.log.id()),
+        );
         let log = parts.log.with_redactor(Arc::clone(&redactor));
         let agent = Agent::new(ctx.clone(), &data_dir, tools, def, provider, settings, log)
             .with_flow(parts.flow)
@@ -432,7 +435,7 @@ impl Assistant {
             Arc::clone(&claude_hub),
             Arc::clone(&plugin),
         );
-        let pool = ChatPool::new(sessions, hub, make).with_redactor(redactor);
+        let pool = (ChatPool::new(sessions, hub, make).with_redactor(redactor)).with_rests();
         // A turn the app was closed in gets its line; its draft stays (G5d2 J17).
         let _ = pool.recover();
         let me = Self {
@@ -1171,6 +1174,8 @@ pub fn ChatBox(
     #[props(default)]
     asks: BTreeMap<String, AskDraft>,
     #[props(default)] on_drop_queued: EventHandler<u64>,
+    #[props(default)] later: later::Later,
+    #[props(default)] on_later: EventHandler<later::LaterAct>,
     #[props(default)] on_attach: EventHandler<()>,
     #[props(default)] on_remove_chip: EventHandler<usize>,
     #[props(default)] on_slash: EventHandler<()>,
@@ -1398,6 +1403,7 @@ pub fn ChatBox(
                     }
                 }
                 {claude_ui::guide(&extra, on_claude)}
+                {later::rows(later, on_later)}
                 for (key, text) in queued {
                     div { key: "q{key}", class: "mx-2.5 mb-2 flex shrink-0 items-center gap-2 rounded-[10px] border border-dashed border-[var(--border-c)] py-1 pl-3 pr-1.5", "data-role": "queued",
                         span { class: "min-w-0 flex-1 break-words",

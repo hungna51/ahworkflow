@@ -23,6 +23,7 @@ pub(crate) const STRICT_MCP: &str = "--strict-mcp-config";
 /// A plugin of the user's Claude Code that puts every tool result over 4 KB away and points at
 /// its own MCP tool. The strict configuration leaves that tool out, so the AI would be blind.
 const HIDES_RESULTS: &str = "context-mode@context-mode";
+const TIMERS: &str = "CronCreate,CronDelete,CronList,ScheduleWakeup";
 const MCP_CONFIG: &str = r#"{"mcpServers":{"ahw":{"type":"sdk","name":"ahw"}}}"#;
 
 /// What a session was started with. A ping sends the same, or it would miss the cache.
@@ -32,6 +33,8 @@ pub(crate) struct Setup {
     pub tools: Vec<ToolSpec>,
     /// `--strict-mcp-config` and the extra environment of an order session.
     pub strict_mcp: bool,
+    /// AHW keeps the times (G25): Claude Code's own timers end with its process.
+    pub own_timer: bool,
     pub env: Vec<(String, String)>,
     /// Folders of an order session besides its own, so Claude Code does not ask for them.
     pub add_dirs: Vec<String>,
@@ -64,6 +67,9 @@ impl Setup {
             .collect();
         if self.strict_mcp {
             out.push(STRICT_MCP.to_owned());
+        }
+        if self.own_timer {
+            out.extend(["--disallowedTools", TIMERS].map(str::to_owned));
         }
         out
     }
@@ -205,6 +211,30 @@ impl Wire {
     pub fn user(&mut self, content: Vec<Value>) -> Result<(), String> {
         self.send(&json!({"type": "user", "parent_tool_use_id": null,
             "message": {"role": "user", "content": content}}))
+    }
+
+    /// A message in the middle of a turn. Claude Code tells by `id` (a UUID) when it reads it.
+    pub fn late(&mut self, id: &str, content: Vec<Value>) -> Result<(), String> {
+        self.send(
+            &json!({"type": "user", "uuid": id, "parent_tool_use_id": null,
+            "message": {"role": "user", "content": content}}),
+        )
+    }
+
+    /// Ends one piece of work running behind the answers.
+    pub fn stop_task(&mut self, id: &str) -> Result<(), String> {
+        self.send(
+            &json!({"type": "control_request", "request_id": format!("stop-{id}"),
+            "request": {"subtype": "stop_task", "task_id": id}}),
+        )
+    }
+
+    /// Takes back message `id`, if it is not read yet.
+    pub fn take_back(&mut self, id: &str) -> Result<(), String> {
+        self.send(
+            &json!({"type": "control_request", "request_id": format!("back-{id}"),
+            "request": {"subtype": "cancel_async_message", "message_uuid": id}}),
+        )
     }
 
     pub fn respond(&mut self, request_id: &Value, response: Value) -> Result<(), String> {

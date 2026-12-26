@@ -289,6 +289,8 @@ type Env = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 pub struct Tools {
     pub(super) ctx: Context,
     pub(super) data_dir: PathBuf,
+    /// The chat that calls, for what it plans.
+    pub(super) chat: Option<String>,
     pub(super) host: Arc<dyn Host>,
     env: Env,
     pub(super) plugins: Option<Arc<PluginManager>>,
@@ -325,6 +327,7 @@ impl Tools {
         Self {
             ctx,
             data_dir: data_dir.to_owned(),
+            chat: None,
             host,
             env: Arc::new(|n| std::env::var(n).ok()),
             plugins: None,
@@ -353,6 +356,11 @@ impl Tools {
     /// One chat's way into the workflows (G5d2 J8): the flow tools edit and read the draft of
     /// that chat, and the tools that act on the live workflow merge the draft first. Without
     /// it they use the editor of the `Host`, as in d1.
+    pub fn with_chat(mut self, id: &str) -> Self {
+        self.chat = Some(id.to_owned());
+        self
+    }
+
     pub fn with_flow(mut self, flow: Arc<dyn FlowAccess>) -> Self {
         self.flow = Some(flow);
         self

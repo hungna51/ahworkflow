@@ -6,10 +6,12 @@ use std::path::{Path, PathBuf};
 
 use ahw_core::ai::models::Models;
 use ahw_core::ai::provider::ImagePart;
+use ahw_core::assistant::inbox::Late;
 use ahw_core::assistant::pool::{MAX_RUNNING, PoolError};
 use ahw_core::assistant::prompt::ScreenContext;
 use ahw_core::assistant::session::{Line, SessionEvent as E};
 use ahw_core::assistant::{AssistantSettings, PANEL_MIN_WIDTH};
+use ahw_core::claude::Mode;
 use ahw_core::files::base64;
 use ahw_core::order_chat::unbase64;
 
@@ -128,6 +130,15 @@ pub struct Queue {
     /// Why the first message of a chat could not start; it is not tried again until the user
     /// does something.
     stuck: HashMap<String, String>,
+    /// The settings the last turn of a chat started with: Claude Code keeps them while it runs.
+    began: HashMap<String, Began>,
+}
+
+/// Model, effort, mode and folders.
+type Began = (Option<String>, Option<String>, Mode, Vec<String>);
+
+fn began(s: AssistantSettings) -> Began {
+    (s.model, s.claude_effort, s.claude_mode, s.claude_dirs)
 }
 
 /// What choosing a model in the picker led to.
@@ -337,7 +348,10 @@ impl Assistant {
             Some(name) => lock(&self.turn_skill).insert(id.to_owned(), name),
             None => lock(&self.turn_skill).remove(id),
         };
-        self.pool.start_turn_with(id, &full, Some(screen), images)
+        self.pool.start_turn_with(id, &full, Some(screen), images)?;
+        let now = began(load_settings(&self.data_dir));
+        lock(&self.queue).began.insert(id.to_owned(), now);
+        Ok(())
     }
 
     /// Copies the attached files into the chat's folder; returns the lines that name them and
@@ -404,6 +418,7 @@ impl Assistant {
         };
         let active = self.pool.active();
         let busy = active.len() >= MAX_RUNNING || active.iter().any(|(c, _)| c == id);
+        let busy = busy || self.pool.resting(id);
         if !waits && !busy {
             let screen = ScreenContext {
                 workflow: workflow.to_owned(),
@@ -420,9 +435,23 @@ impl Assistant {
                 }
             }
         }
+        let key = {
+            let mut q = lock(&self.queue);
+            q.next += 1;
+            q.next
+        };
+        if !waits && let Some(text) = self.said_while_busy(id, &full) {
+            let late = Late {
+                key,
+                text,
+                images: images.clone(),
+                workflow: workflow.to_owned(),
+            };
+            if self.pool.tell(id, late) {
+                return Ok(false);
+            }
+        }
         let mut q = lock(&self.queue);
-        q.next += 1;
-        let key = q.next;
         q.chats.entry(id.to_owned()).or_default().push_back(Queued {
             key,
             text: full,
@@ -435,12 +464,53 @@ impl Assistant {
     /// The messages of chat `id` that wait, in order.
     pub fn queued(&self, id: &str) -> Vec<(u64, String)> {
         let r = self.redactor();
-        lock(&self.queue).chats.get(id).map_or_else(Vec::new, |c| {
-            c.iter().map(|m| (m.key, r.redact(&m.text))).collect()
-        })
+        let mut out = self.pool.unread(id);
+        if let Some(c) = lock(&self.queue).chats.get(id) {
+            out.extend(c.iter().map(|m| (m.key, m.text.clone())));
+        }
+        for (_, text) in &mut out {
+            *text = r.redact(text);
+        }
+        out
+    }
+
+    /// `text` as the turn that runs now can read it, or `None` when it has to wait for the end: a
+    /// command, a file outside the folders the turn was given, the coordinator, an API model.
+    fn said_while_busy(&self, id: &str, text: &str) -> Option<String> {
+        let pinned = coordinator_id(&self.data_dir).as_deref() == Some(id);
+        let resting = self.pool.resting(id);
+        let command = text.starts_with('/') && !resting;
+        if pinned || command || self.chat_engine(id) != Some("claude") || self.changed(id) {
+            return None;
+        }
+        let (full, dirs) = claude::absolute_paths(&self.data_dir, text);
+        let auto = load_settings(&self.data_dir).claude_mode == Mode::Auto;
+        (dirs.is_empty() || auto).then_some(full)
+    }
+
+    /// Whether the user changed the model, the mode or the folders since the last turn of chat
+    /// `id` began.
+    fn changed(&self, id: &str) -> bool {
+        let now = began(load_settings(&self.data_dir));
+        (lock(&self.queue).began.get(id)).is_some_and(|b| *b != now)
+    }
+
+    /// Keeps `text` for the user, who sees why it did not go.
+    pub(super) fn keep_waiting(&self, id: &str, text: String, why: String) {
+        let mut q = lock(&self.queue);
+        q.next += 1;
+        let key = q.next;
+        q.chats.entry(id.to_owned()).or_default().push_back(Queued {
+            key,
+            text,
+            workflow: String::new(),
+            images: Vec::new(),
+        });
+        q.stuck.insert(id.to_owned(), why);
     }
 
     pub fn drop_queued(&self, id: &str, key: u64) {
+        self.pool.drop_unread(id, key);
         let mut q = lock(&self.queue);
         q.stuck.remove(id);
         if let Some(c) = q.chats.get_mut(id) {
@@ -450,12 +520,31 @@ impl Assistant {
 
     /// Why the queue of chat `id` stands still, if it does.
     pub fn stuck(&self, id: &str) -> Option<String> {
-        lock(&self.queue).stuck.get(id).cloned()
+        let (stuck, waits) = {
+            let q = lock(&self.queue);
+            let waits = q.chats.get(id).is_some_and(|c| !c.is_empty());
+            (q.stuck.get(id).cloned(), waits)
+        };
+        let for_jobs = || t("assistant.waits_for_jobs").to_owned();
+        stuck.or_else(|| (waits && self.pool.resting(id) && self.changed(id)).then(for_jobs))
     }
 
     /// Sends the next message of every chat that is free, the oldest first. `true` when a
     /// turn started. Called by the polling loop, shown panel or not.
     pub fn pump(&self) -> bool {
+        // What a turn ended without reading goes first.
+        for (id, left) in self.pool.take_left() {
+            let mut q = lock(&self.queue);
+            let chat = q.chats.entry(id).or_default();
+            for m in left.into_iter().rev() {
+                chat.push_front(Queued {
+                    key: m.key,
+                    text: m.text,
+                    workflow: m.workflow,
+                    images: m.images,
+                });
+            }
+        }
         let mut waiting: Vec<(String, Queued)> = {
             let q = lock(&self.queue);
             q.chats
@@ -471,10 +560,24 @@ impl Assistant {
         let mut started = false;
         for (id, m) in waiting {
             let active = self.pool.active();
-            if active.len() >= MAX_RUNNING {
-                break;
+            if self.pool.resting(&id) || active.iter().any(|(c, _)| *c == id) {
+                // The Claude Code that runs takes it.
+                if let Some(text) = self.said_while_busy(&id, &m.text) {
+                    let late = Late {
+                        key: m.key,
+                        text,
+                        images: m.images.clone(),
+                        workflow: m.workflow.clone(),
+                    };
+                    if self.pool.tell(&id, late)
+                        && let Some(c) = lock(&self.queue).chats.get_mut(&id)
+                    {
+                        c.retain(|x| x.key != m.key);
+                    }
+                }
+                continue;
             }
-            if active.iter().any(|(c, _)| *c == id) {
+            if active.len() >= MAX_RUNNING {
                 continue;
             }
             let screen = ScreenContext {
