@@ -372,7 +372,6 @@ pub fn step_words(process: &str, n: usize, step: &Step) -> String {
 
 #[component]
 fn StepSide(page: Page, skill: String, chosen: Option<String>) -> Element {
-    let env = use_context::<Env>();
     let model = page.model.read();
     let steps = model.steps(&skill).to_vec();
     let name = (model.process(&skill)).map_or_else(String::new, |p| p.name.clone());
@@ -382,7 +381,6 @@ fn StepSide(page: Page, skill: String, chosen: Option<String>) -> Element {
         .iter()
         .position(|s| Some(&s.id) == chosen.as_ref())
         .map(|i| (i, steps[i].clone()));
-    let mut ask_drop = use_signal(|| false);
     let Some((i, s)) = at else {
         return rsx! {
             h3 { "{name}" }
@@ -390,30 +388,8 @@ fn StepSide(page: Page, skill: String, chosen: Option<String>) -> Element {
             p { class: "qt-m qt-gap", {t("qt.how_to")} }
             if edited {
                 p { class: "qt-w qt-gap", {t("qt.edited")} }
-            }
-            div { class: "qt-row qt-act",
-                if edited {
+                div { class: "qt-row qt-act",
                     DropEdits { page, skill: skill.clone() }
-                }
-                if ask_drop() {
-                    span { {t("qt.drop_process_ask")} }
-                    button {
-                        r#type: "button",
-                        onclick: {
-                            let skill = skill.clone();
-                            move |_| match mo_hinh::drop_process(&env, &skill) {
-                                Ok(()) => {
-                                    page.edit(|m| m.refresh(&env));
-                                    page.go(None, None);
-                                }
-                                Err(e) => page.work.fail(&skill, e),
-                            }
-                        },
-                        {t("qt.drop_process_yes")}
-                    }
-                    button { r#type: "button", onclick: move |_| ask_drop.set(false), {t("qt.no")} }
-                } else {
-                    button { r#type: "button", onclick: move |_| ask_drop.set(true), {t("qt.drop_process")} }
                 }
             }
         };

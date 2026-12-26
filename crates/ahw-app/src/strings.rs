@@ -3486,7 +3486,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("qt.draw_first", "Vẽ sơ đồ từ skill"),
     ("qt.drop", "Bỏ"),
     ("qt.drop_edits", "Bỏ chỗ đã sửa"),
-    ("qt.drop_process", "Bỏ quy trình khỏi trang"),
+    ("qt.drop_process", "Bỏ quy trình"),
     (
         "qt.drop_process_ask",
         "Bỏ quy trình này và các điều kiện chạy của nó? Skill vẫn giữ nguyên.",

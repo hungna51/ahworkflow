@@ -212,7 +212,8 @@ pub fn Processes(parts: Element) -> Element {
                 }
             }
             button { r#type: "button", onclick: move |_| panel.set(Panel::Add), {t("qt.add")} }
-            if skill.is_some() {
+            if let Some(s) = skill.clone() {
+                DropProcess { key: "{s}", page, skill: s }
                 button {
                     class: "qt-main qt-end",
                     r#type: "button",
@@ -232,6 +233,39 @@ pub fn Processes(parts: Element) -> Element {
                 khung::Side { page, skill: skill.clone() }
             }
         }
+    }
+}
+
+/// Takes the process on screen off the page, after a yes; its skill stays.
+#[component]
+fn DropProcess(page: Page, skill: String) -> Element {
+    let env = use_context::<Env>();
+    let mut ask = use_signal(|| false);
+    if !ask() {
+        return rsx! {
+            button {
+                r#type: "button",
+                "data-role": "qt-drop",
+                onclick: move |_| ask.set(true),
+                {t("qt.drop_process")}
+            }
+        };
+    }
+    rsx! {
+        span { role: "status", {t("qt.drop_process_ask")} }
+        button {
+            r#type: "button",
+            "data-role": "qt-drop-yes",
+            onclick: move |_| match mo_hinh::drop_process(&env, &skill) {
+                Ok(()) => {
+                    page.edit(|m| m.refresh(&env));
+                    page.go(None, None);
+                }
+                Err(e) => page.work.fail(&skill, e),
+            },
+            {t("qt.drop_process_yes")}
+        }
+        button { r#type: "button", onclick: move |_| ask.set(false), {t("qt.no")} }
     }
 }
 
