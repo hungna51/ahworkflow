@@ -174,6 +174,7 @@ pub const WORK: &[(&str, &str, By)] = &[
         "bảng Tệp: thêm, bỏ thư mục, mở tệp, tìm tệp",
         Tools(&["files_dock", "find_files"]),
     ),
+    ("Khung app", "bỏ tệp vào Thùng rác", Tools(&["file_trash"])),
     ("Khung app", "chuông thông báo", Tools(&["bell"])),
     (
         "Khung app",

@@ -265,7 +265,7 @@ pub(super) fn lines_changed(old: &str, new: &str, most: usize) -> String {
     out
 }
 
-fn edits_of(args: &Value) -> Result<Vec<Edit>, String> {
+pub(crate) fn edits_of(args: &Value) -> Result<Vec<Edit>, String> {
     let all = args["edits"].as_array().filter(|a| !a.is_empty());
     (all.ok_or("đối số `edits` phải có ít nhất một đoạn")?.iter())
         .map(|e| {

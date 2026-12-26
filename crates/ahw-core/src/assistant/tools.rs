@@ -372,6 +372,10 @@ impl Tools {
         self
     }
 
+    pub(super) fn remover(&self) -> Option<&(dyn Remover + Send + Sync)> {
+        self.remover.as_deref()
+    }
+
     /// Where `purge` sends what it cleans (the Recycle Bin in the app, a fake in tests).
     pub fn with_remover(mut self, remover: Arc<dyn Remover + Send + Sync>) -> Self {
         self.remover = Some(remover);

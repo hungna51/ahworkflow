@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::ask::{self, ASK_USER};
+use super::auto;
 use super::compact::{self, Compactor};
 use super::confirm::{Card, Confirmer, ORDER_WORK_WAIT, Outcome};
 use super::hub::FlowAccess;
@@ -25,7 +26,7 @@ use super::{AssistantSettings, Level, Redactor};
 use crate::ai::limits::Limits;
 use crate::ai::models::{ModelDef, ModelKind};
 use crate::ai::provider::{ImagePart, Message, Provider, Request, Response, ToolCall, ToolSpec};
-use crate::claude::guard::Folder;
+use crate::claude::guard::{self, Folder};
 use crate::claude::{Engine, Mode, OrderSession};
 use crate::context::Context;
 use crate::donai::coordinator;
@@ -119,6 +120,11 @@ pub struct Agent {
     work_wait: Duration,
     /// The folder name of the workflow on screen in the turn that runs now.
     workflow: Mutex<String>,
+}
+
+/// What the chat says of a send that a skill let through.
+fn unasked(skill: &str, what: &str) -> String {
+    format!("Skill {skill} cho làm không cần hỏi. {what}")
 }
 
 impl Agent {
@@ -478,8 +484,23 @@ impl Agent {
         (r.tokens_in as f64 * self.def.price_in + r.tokens_out as f64 * self.def.price_out) / 1e6
     }
 
+    /// Whether this is the assistant with Claude Code in Auto (G25 item 1).
+    fn in_auto(&self) -> bool {
+        self.order.is_none() && self.claude.as_ref().is_some_and(|c| c.mode == Mode::Auto)
+    }
+
+    /// What the skills opened in this chat let it send.
+    fn may_send(&self) -> Vec<(guard::Send, String)> {
+        // A log that cannot be read lets nothing through.
+        let events: Vec<E> = (self.log.events().into_iter().flatten())
+            .map(|l| l.event)
+            .collect();
+        self.tools.may_send(&auto::opened(&events))
+    }
+
     /// How much `call` asks first; an order session knows only its own tools.
-    fn level_of(&self, call: &ToolCall) -> Result<Level, String> {
+    /// The second answer is the skill that lets a send through.
+    fn level_of(&self, call: &ToolCall) -> Result<(Level, Option<String>), String> {
         match &self.order {
             Some(o) => (o.tools.iter())
                 .find(|t| t.spec.name == call.name)
@@ -488,10 +509,13 @@ impl Agent {
                     let told = self.coordinator
                         && t.spec.name == coordinator::OPENS
                         && self.read_words.load(Ordering::SeqCst);
-                    if told { Level::Ask } else { t.level }
+                    (if told { Level::Ask } else { t.level }, None)
                 })
                 .ok_or_else(|| format!("công cụ `{}` không có trong phiên đơn", call.name)),
-            None => self.tools.level(&call.name, &call.input),
+            None if self.in_auto() => {
+                (self.tools).auto_level(&call.name, &call.input, || self.may_send())
+            }
+            None => (self.tools.level(&call.name, &call.input)).map(|level| (level, None)),
         }
     }
 
@@ -519,11 +543,17 @@ impl Agent {
             ..call.clone()
         };
         let question = self.questions && call.name == ASK_USER;
-        let level = if question {
-            Ok(Level::Read)
+        let (level, by_skill) = if question {
+            (Ok(Level::Read), None)
         } else {
-            self.level_of(call)
+            match self.level_of(call) {
+                Ok((level, skill)) => (Ok(level), skill),
+                Err(e) => (Err(e), None),
+            }
         };
+        // Said as it stands before the call changes it.
+        let sent =
+            by_skill.map(|skill| unasked(&skill, &self.tools.describe(&call.name, &call.input)));
         self.log.append(&E::ToolCall {
             id: call.id.clone(),
             tool: call.name.clone(),
@@ -552,6 +582,10 @@ impl Agent {
             ok,
             summary: summary.clone(),
         })?;
+        if let Some(text) = sent.filter(|_| ok) {
+            let text = self.redactor.redact(&text);
+            self.log.append(&E::SystemNote { text })?;
+        }
         Ok((ok, summary))
     }
 

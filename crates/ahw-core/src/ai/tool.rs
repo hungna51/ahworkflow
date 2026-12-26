@@ -37,6 +37,13 @@ pub struct ToolDef {
     pub input_schema: Value,
     #[serde(default)]
     pub level: ToolLevel,
+    /// What it sends on Teams or Lists, in the words of the line `gui-khong-hoi` of a skill: in
+    /// Auto the assistant calls it unasked when a skill opened in the chat has the word (G25).
+    #[serde(default)]
+    pub send: Option<String>,
+    /// The values of the argument `hanh_dong` that still ask in Auto; the others do not (G25).
+    #[serde(default)]
+    pub ask_on: Option<Vec<String>>,
     /// Program and arguments; no `{{...}}` (the arguments of a call go over stdin).
     pub command: Vec<String>,
     pub timeout_s: Option<f64>,

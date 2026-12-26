@@ -149,7 +149,15 @@ fn run_process_keys(
     };
     let result = status.map_err(with_stderr).and_then(|status| {
         if !status.success() {
-            return Err(with_stderr(format!("`{program}` exited with {status}")));
+            // Many tools say why on stdout, as `{"error": ...}`.
+            let said = serde_json::from_str::<Value>(&stdout).ok();
+            let said = said
+                .as_ref()
+                .and_then(|v| (v["error"].as_str()).or_else(|| v["outputs"]["error"].as_str()));
+            let why = said.map_or(String::new(), |why| format!(": {why}"));
+            return Err(with_stderr(format!(
+                "`{program}` exited with {status}{why}"
+            )));
         }
         match serde_json::from_str::<Value>(&stdout) {
             Ok(Value::Object(mut reply)) => match reply.remove("outputs") {
