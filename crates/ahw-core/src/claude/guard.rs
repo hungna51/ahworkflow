@@ -7,11 +7,13 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 mod code;
+mod danger;
 mod folders;
 mod order;
 mod psread;
 mod pycode;
 mod reads;
+mod vars;
 mod words;
 pub use folders::{Folder, folder_refusal};
 pub use order::{check_order, check_order_python, check_order_with};
@@ -88,9 +90,18 @@ const LAUNCHERS: &[&str] = &[
 /// Words that may stand before the command itself.
 const KEYWORDS: &[&str] = &["if", "then", "elif", "else", "while", "do", "!", "="];
 /// Options of a Teams tool whose value is the next word.
-const TEAMS_VALUE_OPTIONS: &[&str] =
-    &["--profile", "--config", "--account", "--format", "--output"];
-const TEAMS_READS: &[&str] = &["get", "list", "read", "sync", "download", "status"];
+const TEAMS_VALUE_OPTIONS: &[&str] = &[
+    "--profile",
+    "--config",
+    "--account",
+    "--format",
+    "--output",
+    "--kenh",
+    "--out-dir",
+];
+const TEAMS_READS: &[&str] = &[
+    "get", "list", "read", "sync", "download", "status", "doc-don",
+];
 const TEAMS_LOCAL: &[&str] = &["ai", "cad", "lab", "templates"];
 /// Tools of the Teams skill that send or change something.
 const SEND_TOOLS: &[&str] = &["gui-tin", "sua-don", "dinh-tep"];
@@ -167,8 +178,8 @@ pub fn check(tool: &str, input: &Value, cwd: &Path, dirs: &[PathBuf], data_dir: 
     answer
 }
 
-/// [`check`] for the assistant in Auto (the PO's rule of 25/12/2026): what surely only reads
-/// needs no card wherever it reads, but for the places of keys.
+/// [`check`] for the assistant in Auto (the PO's rules of 25/12 and 26/12/2026): no card but for
+/// what [`danger`] names, and none at all for what surely only reads and may be read.
 pub fn check_auto(
     tool: &str,
     input: &Value,
@@ -176,10 +187,16 @@ pub fn check_auto(
     dirs: &[PathBuf],
     data_dir: &Path,
 ) -> Guard {
-    match check(tool, input, cwd, dirs, data_dir) {
-        Guard::Ask(_) if reads::only(tool, input, cwd, dirs, data_dir) => Guard::Pass,
-        other => other,
+    let why = match check(tool, input, cwd, dirs, data_dir) {
+        Guard::Ask(why) => why,
+        // `check` does not see every place a command names (`$LOCALAPPDATA/x` of Git Bash).
+        Guard::Pass if matches!(tool, "Bash" | "PowerShell" | "Monitor") => String::new(),
+        other => return other,
+    };
+    if reads::only(tool, input, cwd, dirs, data_dir) {
+        return Guard::Pass;
     }
+    danger::reason(why, tool, input, cwd, dirs, data_dir).map_or(Guard::Pass, Guard::Ask)
 }
 
 /// What the app keeps in the data folder and changes only through its own tools: workflows,
@@ -253,12 +270,19 @@ fn name_of(word: &str) -> String {
 
 /// The rules of a shell command read on its whole text.
 fn text_rules(command: &str) -> Option<Guard> {
-    let ask = |why: &str| Some(Guard::Ask(why.to_owned()));
+    // Before the other rules: a send cannot be undone, so it is what the user must read.
+    (app_files(command))
+        .or_else(|| writes_teams(command, &[true, false]).then_some("Lệnh gửi hoặc sửa trên Teams"))
+        .map(|why| Guard::Ask(why.to_owned()))
+}
+
+/// Why a command that names the files of AHW asks.
+fn app_files(command: &str) -> Option<&'static str> {
     if command.to_lowercase().contains("workflow.json") {
-        return ask("Lệnh đụng tới tệp workflow.json");
+        return Some("Lệnh đụng tới tệp workflow.json");
     }
     if command.to_lowercase().contains("donai") {
-        return ask("Lệnh đụng tới sổ và cài đặt gửi của AHW");
+        return Some("Lệnh đụng tới sổ và cài đặt gửi của AHW");
     }
     // The files of `protected`, by name: a command may write them from any folder.
     const KEPT: [&str; 6] = [
@@ -273,13 +297,15 @@ fn text_rules(command: &str) -> Option<Guard> {
         .split(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '-' | '_')))
         .any(|w| KEPT.contains(&w.trim_end_matches('.')))
     {
-        return ask("Lệnh đụng tới tệp dữ liệu của AHW");
-    }
-    // Before the other rules: a send cannot be undone, so it is what the user must read.
-    if writes_teams(command) {
-        return ask("Lệnh gửi hoặc sửa trên Teams");
+        return Some("Lệnh đụng tới tệp dữ liệu của AHW");
     }
     None
+}
+
+/// A command of git that sends the code away or drops what was changed.
+fn discards(names: &[String]) -> bool {
+    let has = |n: &str| names.iter().any(|w| w == n);
+    has("git") && (has("push") || has("clean") || (has("reset") && has("--hard")))
 }
 
 /// The rules of a shell command; `inside` says whether it may name a path without asking.
@@ -303,7 +329,7 @@ fn shell(command: &str, inside: &dyn Fn(&str) -> bool) -> Guard {
         {
             return ask("Lệnh xóa");
         }
-        if has("git") && (has("push") || has("clean") || (has("reset") && has("--hard"))) {
+        if discards(&names) {
             return ask("Lệnh git đẩy mã hoặc bỏ thay đổi");
         }
         let sends = words.iter().any(|w| {
@@ -349,14 +375,15 @@ fn shell(command: &str, inside: &dyn Fn(&str) -> bool) -> Guard {
     Guard::Pass
 }
 
-/// Whether a command may send or change something on Teams. It is read twice, with quoted text
-/// kept as one word and with quotes ignored (`cmd /c "..."`, odd escapes); either reading asks.
-fn writes_teams(command: &str) -> bool {
+/// Whether a command may send or change something on Teams, read with quoted text kept as one
+/// word (`true` in `quotes`), with quotes ignored (`cmd /c "..."`, odd escapes), or both ways;
+/// either reading asks.
+fn writes_teams(command: &str, quotes: &[bool]) -> bool {
     let command = command
         .replace("\r\n", "\n")
         .replace(" \\\n", " ")
         .replace(" `\n", " ");
-    [true, false].into_iter().any(|quotes| {
+    quotes.iter().any(|&quotes| {
         segments(&command, quotes).iter().any(|words| {
             teams_tool_writes(words) || teams_script_sends(words) || script_sends_tool(words)
         })
@@ -498,6 +525,10 @@ fn teams_args(words: &[String]) -> Option<(&[String], bool)> {
         if word.starts_with('$') && value.is_some_and(is_teams) {
             return Some((after, false));
         }
+        // `$folder/tool`.
+        if word.starts_with('$') && word.contains(['/', '\\']) && is_teams(word) {
+            return Some((after, false));
+        }
         if KEYWORDS.contains(&word.as_str())
             || word.starts_with('$')
             || (value.is_some() && !word.contains(['/', '\\']))
@@ -556,7 +587,9 @@ fn teams_tool_writes(words: &[String]) -> bool {
     let verb = commands.get(1).map_or("", String::as_str);
     let local = TEAMS_LOCAL.contains(&group)
         || (group == "lamdon"
-            && (matches!(verb, "render" | "redraw" | "open") || verb.starts_with("cap")));
+            && (matches!(verb, "render" | "redraw" | "open")
+                || verb.starts_with("cap")
+                || verb.starts_with("ref")));
     !(local || TEAMS_READS.contains(&group) || TEAMS_READS.contains(&verb))
 }
 

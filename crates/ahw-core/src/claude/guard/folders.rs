@@ -143,7 +143,7 @@ pub fn folder_refusal(path: &Path, data_dir: &Path) -> Option<&'static str> {
     Places::of(data_dir).entry(path).err()
 }
 
-fn network(path: &str) -> bool {
+pub(super) fn network(path: &str) -> bool {
     let path = path.strip_prefix(r"\\?\").unwrap_or(path);
     path.starts_with(r"\\")
         || path.starts_with("//")

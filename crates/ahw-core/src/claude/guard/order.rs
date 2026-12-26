@@ -15,12 +15,15 @@ use super::{
 };
 use super::{code, pycode, words};
 
-/// Text that never belongs in a command, path or address of an order session.
-const BANNED: &[(&str, &str)] = &[
+/// Names of the Teams plugin, which no order session may even write.
+const PLUGIN: &[(&str, &str)] = &[
     ("teams-plugin", "chạy plugin Teams"),
     ("teams_plugin", "chạy plugin Teams"),
     ("teamsplugin", "chạy plugin Teams"),
     ("ahw-plugin-teams", "đụng tới thư mục của plugin Teams"),
+];
+/// Text that never belongs in a command, path or address of an order session.
+const BANNED: &[(&str, &str)] = &[
     ("ahw_teams_", "đụng tới kho đăng nhập của plugin Teams"),
     ("env:ahw", "đụng tới kho đăng nhập của plugin Teams"),
     ("graph.microsoft", "gọi Microsoft Graph"),
@@ -239,8 +242,7 @@ pub fn check_order_python(
             };
             let low = text.to_lowercase();
             // A file may carry any of these names; only the plugin's own places count.
-            let bad = BANNED
-                .iter()
+            let bad = (PLUGIN.iter().chain(BANNED))
                 .find(|(b, _)| (field == "url" || b.starts_with("ahw")) && low.contains(b));
             if let Some((_, why)) = bad {
                 return deny(why);
@@ -358,6 +360,31 @@ fn readings(command: &str, bash: bool) -> (String, String) {
 
 /// Why `command` is refused.
 fn command_reason(command: &str, bash: bool) -> Option<&'static str> {
+    reason_of(command, bash, PLUGIN, segment_reason)
+}
+
+/// Why `command` may carry data out of this machine or hide what it runs.
+pub(super) fn leaks(command: &str, bash: bool) -> Option<&'static str> {
+    reason_of(command, bash, &[], leak_reason)
+}
+
+/// [`leaks`] for the code of a script, in lower case.
+pub(super) fn code_leaks(code: &str) -> Option<&'static str> {
+    let plain = code.replace(['"', '\''], "");
+    (BANNED.iter().chain(BANNED_IN_SHELL))
+        .find(|(banned, _)| plain.contains(banned))
+        .map(|(_, why)| *why)
+        .or_else(|| {
+            (NET_CODE.iter().any(|m| plain.contains(m))).then_some("gọi mạng từ mã chạy trong lệnh")
+        })
+}
+
+fn reason_of(
+    command: &str,
+    bash: bool,
+    more: &[(&'static str, &'static str)],
+    segment: fn(&[String]) -> Option<&'static str>,
+) -> Option<&'static str> {
     let (command, programs) = readings(command, bash);
     // Lines joined by the continuation of bash, PowerShell or cmd; dashes PowerShell takes.
     let joined = |text: &str| {
@@ -377,7 +404,7 @@ fn command_reason(command: &str, bash: bool) -> Option<&'static str> {
     // `'teams' + '-plugin'`, and `te\ams` of bash.
     let glued = plain.replace(" + ", "").replace('+', "");
     let unescaped = glued.replace('\\', "");
-    for (banned, why) in BANNED.iter().chain(BANNED_IN_SHELL) {
+    for (banned, why) in more.iter().chain(BANNED).chain(BANNED_IN_SHELL) {
         if [&plain, &glued, &unescaped]
             .iter()
             .any(|t| t.contains(banned))
@@ -409,7 +436,7 @@ fn command_reason(command: &str, bash: bool) -> Option<&'static str> {
         });
     rough
         .chain(quoted_segments(&cased))
-        .find_map(|words| segment_reason(&words))
+        .find_map(|words| segment(&words))
 }
 
 /// The segments of a command with what stands in quotes kept as one word.
@@ -449,11 +476,11 @@ fn quoted_segments(text: &str) -> Vec<Vec<String>> {
     segments
 }
 
-fn segment_reason(cased: &[String]) -> Option<&'static str> {
+/// Data that leaves this machine, or a command that is hidden.
+fn leak_reason(cased: &[String]) -> Option<&'static str> {
     let words: &[String] = &cased.iter().map(|w| w.to_lowercase()).collect::<Vec<_>>();
     let names: Vec<String> = words.iter().map(|w| name_of(w)).collect();
     let has = |n: &str| names.iter().any(|w| w == n);
-    let flag = |f: &str| words.iter().any(|w| w == f);
 
     // `-e`, `-ec`, `-enc` … are all `-EncodedCommand`.
     let powershell = has("powershell") || has("pwsh");
@@ -475,6 +502,21 @@ fn segment_reason(cased: &[String]) -> Option<&'static str> {
     {
         return Some("gửi dữ liệu qua mạng");
     }
+    // AHW itself would run a workflow that sends.
+    if command_at(words, &names).is_some_and(|i| matches!(names[i].as_str(), "ahw" | "ahw-app")) {
+        return Some("chạy AHWorkflow");
+    }
+    None
+}
+
+fn segment_reason(cased: &[String]) -> Option<&'static str> {
+    if let Some(why) = leak_reason(cased) {
+        return Some(why);
+    }
+    let words: &[String] = &cased.iter().map(|w| w.to_lowercase()).collect::<Vec<_>>();
+    let names: Vec<String> = words.iter().map(|w| name_of(w)).collect();
+    let has = |n: &str| names.iter().any(|w| w == n);
+    let flag = |f: &str| words.iter().any(|w| w == f);
     if flag("tool") && (has("gui-tin") || has("sua-don") || has("dinh-tep")) {
         return Some("gọi công cụ ghi của plugin Teams");
     }
@@ -493,10 +535,6 @@ fn segment_reason(cased: &[String]) -> Option<&'static str> {
     }
     if words.iter().any(|w| w.starts_with("--nhan-don")) && !rehearsal {
         return Some("nhận đơn khi không có --thu");
-    }
-    // AHW itself would run a workflow that sends.
-    if command_at(words, &names).is_some_and(|i| matches!(names[i].as_str(), "ahw" | "ahw-app")) {
-        return Some("chạy AHWorkflow");
     }
     if let Some((script, args)) = run
         && is_teams(script)

@@ -14,8 +14,14 @@ use super::folders::{
 use super::{psread, words};
 
 /// The folders of `.claude` that hold no sign-in, setting or hook.
-const CLAUDE_OPEN: &[&str] = &[
-    "skills", "projects", "plans", "plugins", "agents", "commands",
+pub(super) const CLAUDE_OPEN: &[&str] = &[
+    "skills",
+    "projects",
+    "plans",
+    "plugins",
+    "agents",
+    "commands",
+    "worktrees",
 ];
 const KEY_FILES: &[&str] = &[
     ".env",
@@ -42,7 +48,7 @@ const KEY_ENDS: &[&str] = &[
     ".keystore",
 ];
 /// Commands of PowerShell that show what stands in the files they are given.
-const POWERSHELL_CONTENT: &[&str] = &[
+pub(super) const POWERSHELL_CONTENT: &[&str] = &[
     "get-content",
     "gc",
     "cat",
@@ -690,7 +696,7 @@ impl Shell {
             && at(if folder.is_empty() { "." } else { folder }).is_some_and(|f| self.mine(&f))
     }
 
-    /// The commands of `git` that only show, in a repository that names no program to run.
+    /// The commands of `git` that only show.
     pub fn git(&self, args: &[Arg]) -> bool {
         let mut folder = self.here.clone();
         let mut rest = args;
@@ -725,7 +731,6 @@ impl Shell {
             ..self.clone()
         };
         shows
-            && here.plain_repository()
             && args.iter().all(|a| {
                 let text = a.text.as_str();
                 if text.starts_with('-') {
@@ -764,68 +769,6 @@ impl Shell {
                 let named =
                     !wild(&path.text) || !hidden_glob(&path.text) && !aims_at_key(&path.text);
                 path.text.is_empty() || named && here.sees(&path, Look::Content)
-            })
-    }
-
-    /// Whether the folder is in a repository whose own settings run no program: one that came
-    /// with a download may.
-    fn plain_repository(&self) -> bool {
-        const RUNS: &[&str] = &[
-            "fsmonitor",
-            "external",
-            "textconv",
-            "pager",
-            "command",
-            "clean",
-            "smudge",
-            "process",
-            "hookspath",
-            "program",
-            "promisor",
-            "partialclone",
-            "uploadpack",
-        ];
-        let mut root = None;
-        for folder in self.here.ancestors() {
-            // Git also takes a folder that looks like the inside of a repository.
-            let has = |name: &str| folder.join(name).exists();
-            if has("HEAD") && (has("objects") || has("commondir")) {
-                return false;
-            }
-            if folder.join(".git").exists() {
-                root = Some(folder);
-                break;
-            }
-        }
-        let Some(root) = root else {
-            return false;
-        };
-        let more = [
-            ".git/commondir",
-            ".git/hooks/post-index-change",
-            ".git/hooks/post-index-change.exe",
-            ".gitmodules",
-        ];
-        let Ok(mut config) = std::fs::read_to_string(root.join(".git/config")) else {
-            return false;
-        };
-        // The settings of one worktree, which git adds to them.
-        let own = root.join(".git/config.worktree");
-        if own.exists() {
-            match std::fs::read_to_string(own) {
-                Ok(own) => config = format!("{config}\n{own}"),
-                Err(_) => return false,
-            }
-        }
-        !more.iter().any(|m| root.join(m).exists())
-            && config.to_lowercase().lines().all(|line| {
-                // `[core] fsmonitor = x` is one line too.
-                let key = match line.trim_start().strip_prefix('[') {
-                    Some(line) => line.split_once(']').map_or("", |(_, key)| key),
-                    None => line,
-                };
-                let key = key.split('=').next().unwrap_or_default();
-                !line.contains("[include") && !RUNS.iter().any(|r| key.contains(r))
             })
     }
 
@@ -1063,7 +1006,9 @@ pub(super) fn closed_name(text: &str) -> bool {
 pub(super) fn aims_at_key(text: &str) -> bool {
     let name = text.rsplit(['/', '\\']).next().unwrap_or_default();
     let name = name.to_lowercase().replace(['*', '?'], "");
-    let starts = |keys: &[&str]| keys.iter().any(|k| k.starts_with(&name));
+    // `*.py` does not stand for `.pypirc`.
+    let open = text.ends_with(['*', '?', ']']);
+    let starts = |keys: &[&str]| open && keys.iter().any(|k| k.starts_with(&name));
     wild(text)
         && (key_file(&name)
             || name.len() > 2 && (starts(KEY_STARTS) || starts(KEY_ENDS) || starts(KEY_FILES)))
@@ -1089,7 +1034,7 @@ fn around(name: &str) -> (String, String) {
 
 /// Whether a name with a wildcard may stand for a file of keys, in folders that are not looked
 /// into. Bash leaves out hidden names.
-fn may_be_key(name: &str) -> bool {
+pub(super) fn may_be_key(name: &str) -> bool {
     if !wild(name) {
         return key_file(name);
     }
@@ -1104,7 +1049,7 @@ fn may_be_key(name: &str) -> bool {
 }
 
 /// Whether `folder` has a file of keys that `name` may stand for.
-fn holds_key(folder: &Path, name: &str) -> bool {
+pub(super) fn holds_key(folder: &Path, name: &str) -> bool {
     let (start, end) = around(name);
     let Ok(files) = folder.read_dir() else {
         return true;

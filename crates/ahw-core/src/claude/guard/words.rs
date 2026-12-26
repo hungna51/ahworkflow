@@ -23,11 +23,11 @@ pub(super) struct Split {
 }
 
 /// Besides the launchers, programs that run one of their words as a command.
-const EVALUATORS: &[&str] = &["eval", "trap", "watch", "su", "source"];
+pub(super) const EVALUATORS: &[&str] = &["eval", "trap", "watch", "su", "source"];
 /// Shells: they read their words again wherever they stand (`X=1 bash -c …`, `winpty cmd …`).
-const SHELLS: &[&str] = &["cmd", "powershell", "pwsh", "bash", "sh", "wsl"];
+pub(super) const SHELLS: &[&str] = &["cmd", "powershell", "pwsh", "bash", "sh", "wsl"];
 /// Options that hand an interpreter its code as text.
-const CODE_OPTIONS: &[&str] = &["-c", "-e", "--eval", "-p", "--print"];
+pub(super) const CODE_OPTIONS: &[&str] = &["-c", "-e", "--eval", "-p", "--print"];
 
 /// `None`: an odd or nested quote, an escape, a variable other than the profile folder's, a
 /// sub-command, a block, a comment, or a program that reads its words as a command again.
