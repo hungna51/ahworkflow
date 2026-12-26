@@ -255,6 +255,15 @@ fn g23_02_filters_and_the_groups_that_stand_apart() {
     let cut = ask(json!({"toi_da": 2}));
     assert_eq!(codes(&cut).len(), 2);
     assert_eq!((&cut["tong"], &cut["chua_hien"]), (&json!(10), &json!(8)));
+    let old = ask(json!({"han": "qua_han", "trang_thai": "Đã hoàn thành"}));
+    assert_eq!(old["tong"], 0, "a finished order is not late");
+    // A status nobody has is a wrong name, not zero orders.
+    let wrong = json!({"trang_thai": "Hoàn thành"});
+    let why = call(dir.path(), Fake::new(many()), "liet_ke_don", wrong).unwrap_err();
+    assert!(
+        why.contains("Đã hoàn thành") && why.contains("Đang check"),
+        "{why}"
+    );
     for bad in [
         json!({"han": "mai"}),
         json!({"tu_ngay": "26/12/2026"}),
@@ -484,6 +493,59 @@ fn g23_08_the_sessions_say_how_their_orders_stand_on_lists() {
         got["lists_loi"].as_str().unwrap().contains("mất mạng"),
         "{got}"
     );
+}
+
+#[test]
+fn g23_12_each_send_has_its_own_answers_also_in_the_same_words() {
+    let dir = tempfile::tempdir().unwrap();
+    for (kind, at) in [
+        (SendKind::Question, "2026-12-23T10:00:00"),
+        (SendKind::Check, "2026-12-23T12:00:00"),
+    ] {
+        session_of(dir.path(), "3", "A-3", kind, "Xem giúp", at_ms(at));
+    }
+    let mut fake = Fake::new(many());
+    fake.thread = Some(vec![
+        wrote("Máy AI", "2026-12-23T10:00:05", "Xem giúp"),
+        wrote("Người Kiểm", "2026-12-23T11:00:00", "sửa lỗ"),
+        wrote("Máy AI", "2026-12-23T12:00:05", "Xem giúp"),
+    ]);
+    let got = call(dir.path(), fake, "xem_don", json!({"don": "A-3"})).unwrap();
+    let answers = |kind: &str| {
+        (got["da_gui"].as_array().unwrap().iter())
+            .find(|s| s["viec"] == kind)
+            .unwrap()["tra_loi"]
+            .clone()
+    };
+    assert_eq!(
+        answers("question"),
+        json!([{"nguoi": "Người Kiểm", "luc": "11:00 23/12/2026"}])
+    );
+    assert_eq!(answers("check"), "chưa ai trả lời");
+}
+
+#[test]
+fn g23_13_one_order_and_the_sessions_tell_too_that_it_was_given_to_somebody_else() {
+    let dir = tempfile::tempdir().unwrap();
+    session_of(dir.path(), "13", "B-4", SendKind::Question, "Hỏi", 1);
+    session_of(dir.path(), "4", "A-4", SendKind::Question, "Hỏi", 1);
+    let one = call(
+        dir.path(),
+        Fake::new(many()),
+        "xem_don",
+        json!({"don": "B-4"}),
+    )
+    .unwrap();
+    assert_eq!(one["giao_trung"], "có phiên AI chưa nộp");
+    let all = call(dir.path(), Fake::new(many()), "tinh_trang", json!({})).unwrap();
+    let sign = |code: &str| {
+        (all["don"].as_array().unwrap().iter())
+            .find(|d| d["ma"] == code)
+            .unwrap()["giao_trung"]
+            .clone()
+    };
+    assert_eq!(sign("B-4"), "có phiên AI chưa nộp");
+    assert_eq!(sign("A-4"), Value::Null, "nobody took it on Lists");
 }
 
 #[test]
