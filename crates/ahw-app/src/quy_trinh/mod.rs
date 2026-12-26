@@ -3,10 +3,12 @@
 pub mod chay;
 pub mod cua_so;
 pub mod dieu_kien;
+pub mod don;
 pub mod hinh;
 mod khung;
 pub mod mo_hinh;
 mod mo_ta;
+pub mod ngang;
 pub mod nho;
 pub(crate) mod trang;
 pub(crate) mod ve;
@@ -190,6 +192,7 @@ pub fn use_workflow(env: impl FnOnce() -> Env) -> trang::Page {
         panel: use_signal(|| trang::Panel::Links),
         notice: use_signal(|| None),
         rules_draft: use_signal(|| None),
+        order: use_signal(|| None),
         work,
         show: ve::use_show(),
     };

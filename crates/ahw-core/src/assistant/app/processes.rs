@@ -72,6 +72,13 @@ pub(super) fn rows() -> Vec<Row> {
             json!({}),
         ),
         row(
+            "process_orders",
+            "Các đơn đang chạy và đang chờ của mọi quy trình: đơn nào chờ bạn, đang ở bước mấy, từ lúc nào, thứ mấy trong hàng.",
+            Level::Read,
+            &[],
+            json!({}),
+        ),
+        row(
             "process_get",
             "Đọc một quy trình: các bước của sơ đồ, điều kiện, nội dung SKILL.md, các bản cũ. Truyền `version` để đọc một bản cũ của SKILL.md.",
             Level::Read,
@@ -370,6 +377,9 @@ pub(super) fn call(tools: &Tools, name: &str, args: &Value) -> Result<Value, Str
     let skills_dir = &tools.env()?.skills_dir;
     if name == "process_list" {
         return process_list(tools);
+    }
+    if name == "process_orders" {
+        return tools.host.ui(UiAsk::Tasks);
     }
     let id = text(args, "skill")?;
     if !plain_name(id) {

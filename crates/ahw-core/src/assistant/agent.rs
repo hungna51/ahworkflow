@@ -28,6 +28,8 @@ use crate::ai::provider::{ImagePart, Message, Provider, Request, Response, ToolC
 use crate::claude::guard::Folder;
 use crate::claude::{Engine, Mode, OrderSession};
 use crate::context::Context;
+use crate::donai::coordinator;
+use crate::donai::settings::Settings;
 
 mod claude_turn;
 
@@ -99,6 +101,8 @@ pub struct Agent {
     questions: bool,
     /// A card was refused in the turn that runs now.
     refused: AtomicBool,
+    /// The coordinator read the messages of an order in the turn that runs now.
+    read_words: AtomicBool,
     /// Turns run on Claude Code instead of the model.
     claude: Option<Engine>,
     /// The turns on Claude Code are those of one order.
@@ -107,6 +111,8 @@ pub struct Agent {
     coordinator: bool,
     /// The folders of an order session besides its own.
     folders: Vec<Folder>,
+    /// Where the pictures of an order session may lie besides its own folder.
+    pictures: Vec<PathBuf>,
     /// The Python looked for for an order session; `None` when nobody looked.
     python: Option<Option<PathBuf>>,
     /// How long a permission card of an order session waits.
@@ -141,10 +147,12 @@ impl Agent {
             images: Vec::new(),
             questions: false,
             refused: AtomicBool::new(false),
+            read_words: AtomicBool::new(false),
             claude: None,
             order: None,
             coordinator: false,
             folders: Vec::new(),
+            pictures: Vec::new(),
             python: None,
             work_wait: ORDER_WORK_WAIT,
             workflow: Mutex::default(),
@@ -191,6 +199,12 @@ impl Agent {
     /// The folders of Settings an order session may use besides the order's own.
     pub fn with_folders(mut self, folders: Vec<Folder>) -> Self {
         self.folders = folders;
+        self
+    }
+
+    /// Folders the pictures of an order session may come from besides the order's own.
+    pub fn with_pictures(mut self, folders: Vec<PathBuf>) -> Self {
+        self.pictures = folders;
         self
     }
 
@@ -259,6 +273,7 @@ impl Agent {
         cancel: &AtomicBool,
     ) -> TurnReport {
         self.refused.store(false, Ordering::SeqCst);
+        self.read_words.store(false, Ordering::SeqCst);
         *self.workflow.lock().unwrap_or_else(PoisonError::into_inner) =
             screen.map_or_else(String::new, |s| s.workflow.clone());
         let mut result = self.turn(text, screen, cancel);
@@ -468,7 +483,13 @@ impl Agent {
         match &self.order {
             Some(o) => (o.tools.iter())
                 .find(|t| t.spec.name == call.name)
-                .map(|t| t.level)
+                .map(|t| {
+                    // What others wrote may ask for a session; only the user opens one then.
+                    let told = self.coordinator
+                        && t.spec.name == coordinator::OPENS
+                        && self.read_words.load(Ordering::SeqCst);
+                    if told { Level::Ask } else { t.level }
+                })
                 .ok_or_else(|| format!("công cụ `{}` không có trong phiên đơn", call.name)),
             None => self.tools.level(&call.name, &call.input),
         }
@@ -478,7 +499,12 @@ impl Agent {
     fn execute(&self, call: &ToolCall, secret: Option<&str>) -> Result<Value, String> {
         match &self.order {
             // `level_of` has said the name is one of the session's.
-            Some(o) => (o.call)(&call.name, &call.input),
+            Some(o) => {
+                if self.coordinator && call.name == coordinator::READS_WORDS {
+                    self.read_words.store(true, Ordering::SeqCst);
+                }
+                (o.call)(&call.name, &call.input)
+            }
             None => (self.tools).call_with_secret(&call.name, &call.input, secret),
         }
     }
@@ -676,13 +702,16 @@ impl Agent {
         let open = (!workflow.is_empty() && name.file_name() == Some(name.as_os_str()))
             .then(|| self.data_dir.join("workflows").join(name));
         let claude = self.claude.iter().flat_map(|c| c.dirs.iter().cloned());
-        // A picture of an order session may be sent to Teams: the order folder only.
+        // A picture of an order session may be sent to Teams: the folders of the order only.
         if self.order.is_some() {
-            return claude.collect();
+            return claude.chain(self.pictures.iter().cloned()).collect();
         }
+        let granted = Settings::load(&self.data_dir).folders;
         open.into_iter()
             .chain(claude)
             .chain(self.settings.claude_dirs.iter().map(PathBuf::from))
+            // Orders are done in this chat too, with their pictures there.
+            .chain(granted.into_iter().map(|f| f.path))
             .chain([self.data_dir.clone()])
             .collect()
     }

@@ -301,6 +301,30 @@ fn g19_55_added_folders_and_the_open_workflow_are_allowed() {
     );
 }
 
+#[test]
+fn g19_237_a_picture_in_a_folder_granted_for_the_orders_is_shown() {
+    let granted = tempfile::tempdir().unwrap();
+    let there = put(&granted.path().join("AB-7/ai/hoi_Q1.png"), PNG);
+    let r = rig();
+    refused(
+        &ask(&r, one_question(by_path(&there), Value::Null)),
+        "not granted yet",
+    );
+    ahw_core::donai::settings::Settings::update(r.dir.path(), |s| {
+        s.folders.push(ahw_core::claude::guard::Folder {
+            path: granted.path().to_owned(),
+            write: false,
+        });
+    })
+    .unwrap();
+    let asked = ask(&r, one_question(by_path(&there), Value::Null));
+    assert!(
+        image_of(&asked.card)["file"].is_string(),
+        "{}",
+        asked.card.args
+    );
+}
+
 #[cfg(windows)]
 #[test]
 fn g19_56_a_link_that_leads_out_is_refused() {

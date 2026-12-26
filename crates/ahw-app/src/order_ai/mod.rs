@@ -34,10 +34,11 @@ mod fix_tests;
 mod folder_tests;
 #[cfg(test)]
 mod heat_tests;
-mod hub;
+pub mod hub;
 pub mod intake;
 #[cfg(test)]
 mod intake_tests;
+mod now;
 pub mod service;
 pub mod table;
 #[cfg(test)]

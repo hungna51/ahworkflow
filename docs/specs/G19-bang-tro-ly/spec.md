@@ -43,7 +43,7 @@ Giao ba đợt. Đợt sau chỉ bắt đầu khi đợt trước đã chạy đ
 13. **Thẻ câu hỏi**: nhiều câu thì có tab; mỗi câu có các lựa chọn đánh số, mô tả, ô "Khác" để tự gõ, chọn một hoặc nhiều. Có nút câu tiếp, gửi, thu gọn và đóng. Phím số để chọn, `Esc` để hủy.
 13a. **Câu hỏi có hình** (PO thêm 23/12/2026): câu hỏi có hình ở trên các lựa chọn, và mỗi lựa chọn có hình riêng ở bên phải.
     - Câu hỏi về bản vẽ, tấm, hình dạng hoặc giao diện **phải có hình**, khoanh đúng chỗ đang hỏi. Các lựa chọn khác nhau về hình dạng thì mỗi lựa chọn một hình. Câu không có gì để nhìn (ví dụ đặt tên) thì chỉ có chữ.
-    - Hình là tệp ảnh, một vùng của trang PDF hoặc bản vẽ, hoặc hình AI tự vẽ. Chỉ lấy từ thư mục được phép. Hình trích từ tệp thì ghi tên tệp và số trang. Hình AI tự vẽ thì ghi rõ là hình minh hoạ.
+    - Hình là tệp ảnh, một vùng của trang PDF hoặc bản vẽ, hoặc hình AI tự vẽ. Chỉ lấy từ thư mục được phép; thư mục cấp cho việc làm đơn trong Cài đặt cũng được (phiên đơn chỉ thư mục con mang mã đơn đó, vì hình có thể gửi lên Teams). Hình trích từ tệp thì ghi tên tệp và số trang. Hình AI tự vẽ thì ghi rõ là hình minh hoạ.
     - Bấm hình để phóng to; `Esc` đóng hình trước, chưa hủy câu hỏi. Mỗi hình có chữ mô tả cho trình đọc màn hình.
     - Hình không mở được thì báo tại chỗ và vẫn trả lời được. Hình được giữ cùng cuộc chat, mở lại vẫn thấy.
 14. **Thẻ xin phép**: nói rõ việc sẽ làm, có Cho phép và Từ chối.
@@ -132,6 +132,7 @@ Việc nào không làm được thì chọn cách gần spec nhất và an toà
 46b. Người được tag là **người phụ trách ở cột 担当者** của đơn, không phải người check. Tên ở cột đối chiếu với thành viên của kênh: đúng cả tên, rồi đúng phần tên cuối, kể cả dấu; chỉ gần giống thì không tính; ô có dấu `+` là nhiều người, tag đủ từng người. Cột trống thì lấy ô "Người phụ trách" trong Cài đặt. Tên nào không khớp đúng một người thì **không gửi, không tạo thẻ**, báo PO tên đó ở chat của đơn và ở chuông. Cài đặt có ô ghi tên trên Teams của tên viết tắt (`tên ở cột = tên trên Teams`), dùng trước khi đối chiếu. AI không chọn người nhận.
 46c. Gửi xong thì **thêm** trạng thái "Câu hỏi - xác nhận", giữ các trạng thái đang có; đã có sẵn thì không đổi. Không đọc được trạng thái đang có thì không ghi, chỉ báo.
 46d. Quyền gửi câu hỏi theo cột "Gửi check" của bảng ở mục 45. Công tắc tắt thì luôn là thẻ xem trước của mục 48; thẻ hiện cả ảnh gửi kèm.
+46e. (PO duyệt 26/12/2026) Nộp hoàn thành cũng tag **người phụ trách ở cột 担当者**, theo đúng luật ở 46b. Không bao giờ tự tag người check thay vào; không tìm ra người thì không gửi và báo PO.
 47. Chỗ nào AI tự quyết thì ghi vào tin gửi check.
 48. "PO duyệt" là thẻ xem trước: nội dung tin, người nhận, tệp, cột sẽ đổi. Bấm Gửi mới gửi. Thẻ này không hết hạn.
 48a. (Thêm sau lần chạy thật) Thẻ **xin phép làm việc** của phiên đơn (ra ngoài thư mục, lệnh xóa, lệnh lạ…) không ai trả lời trong 3 phút thì tự **từ chối**, không bao giờ tự cho phép; phiên nhận lý do để tìm cách khác. Bấm Từ chối cũng gửi lý do đó. Thẻ duyệt gửi và thẻ câu hỏi vẫn chờ. Bảng chính không đổi.

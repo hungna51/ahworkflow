@@ -552,7 +552,7 @@ fn g19_126_the_coordinator_lists_and_hands_over_and_has_no_way_to_send() {
     let fake = Fake::new();
     let s = coordinator_tools(dir.path(), &fake);
     let names: Vec<&str> = s.tools.iter().map(|t| t.spec.name.as_str()).collect();
-    assert_eq!(names, ["tinh_trang", "mo_phien"]);
+    assert_eq!(names, ["liet_ke_don", "xem_don", "tinh_trang", "mo_phien"]);
     assert!((s.call)("gui_check", &json!({"noi_dung": "x"})).is_err());
     assert!((s.call)("nop_bai", &json!({"noi_dung": "x"})).is_err());
     let none = json!({"nguon": "Đơn hàng", "don": "404", "tin": "làm"});
@@ -578,17 +578,17 @@ fn g19_126_the_coordinator_lists_and_hands_over_and_has_no_way_to_send() {
     );
 }
 
-struct FakeCli {
-    requests: Vec<Value>,
-    lines: Arc<Mutex<Vec<Value>>>,
-    args: Arc<Mutex<Vec<String>>>,
-    result: Value,
+pub struct FakeCli {
+    pub requests: Vec<Value>,
+    pub lines: Arc<Mutex<Vec<Value>>>,
+    pub args: Arc<Mutex<Vec<String>>>,
+    pub result: Value,
 }
 
 struct FakePipe {
-    requests: Vec<Value>,
-    lines: Arc<Mutex<Vec<Value>>>,
-    result: Value,
+    pub requests: Vec<Value>,
+    pub lines: Arc<Mutex<Vec<Value>>>,
+    pub result: Value,
     out: VecDeque<String>,
 }
 
@@ -639,11 +639,11 @@ impl Pipe for FakePipe {
     }
 }
 
-fn ok_result() -> Value {
+pub fn ok_result() -> Value {
     json!({"type": "result", "is_error": false, "session_id": "s", "result": "ok"})
 }
 
-fn engine(cli: FakeCli, dirs: Vec<PathBuf>) -> Engine {
+pub fn engine(cli: FakeCli, dirs: Vec<PathBuf>) -> Engine {
     Engine {
         cli: Arc::new(cli),
         model: None,

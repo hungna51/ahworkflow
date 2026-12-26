@@ -4,18 +4,18 @@
 //! A session is work for the inbox of the orders: it waits there for a free place, and is still
 //! there after a restart.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use ahw_core::assistant::session::SessionEvent as E;
+use ahw_core::assistant::session::{Line, SessionEvent as E};
 use ahw_core::donai::inbox::{Delivery, Inbox, Job, Origin};
 use ahw_core::donai::order::{OrderRef, chat_of};
 use ahw_core::order_sync::Listed;
 use ahw_core::quy_trinh::dieu_kien::{Book, Fire, Ledger, Order, Rule, When, Why, dir};
 use ahw_core::quy_trinh::skill::Skill;
-use ahw_core::quy_trinh::so_do::Diagram;
+use ahw_core::quy_trinh::so_do::{Diagram, Step};
 use ahw_core::store::write_atomic;
 use chrono::{DateTime, Local, NaiveDateTime};
 use dioxus::prelude::*;
@@ -28,7 +28,7 @@ use crate::strings::t;
 pub const TICK: Duration = Duration::from_secs(5);
 /// An order whose row cannot be read this many times is left out, so it does not hold the others.
 const TRIES: u32 = 3;
-/// Work a rule already said yes to, before the id it had.
+/// Task a rule already said yes to, before the id it had.
 const AGREED: &str = "qt:";
 /// What a session writes when it begins a step.
 const STEP: &str = "▶ Bước ";
@@ -247,13 +247,15 @@ impl Rules {
         })
     }
 
-    /// The steps the session is asked to call out; empty without a diagram of this very text.
+    /// The steps the session is asked to call out; empty when the diagram no longer tells of
+    /// this text (spec 23a).
     fn note(&self, skill: &str) -> String {
         let Some(steps) = Skill::open(&self.skills_dir, skill)
             .ok()
             .and_then(|s| {
                 let d = Diagram::load(s.folder()).ok()??;
-                (!d.stale(&s.text)).then_some(d.steps)
+                let still = |x: &Step| !x.source.is_empty() && s.text.contains(&x.source);
+                (!d.stale(&s.text) || d.steps.iter().all(still)).then_some(d.steps)
             })
             .filter(|s| !s.is_empty())
         else {
@@ -463,44 +465,206 @@ impl At {
     }
 }
 
-/// The skill the last message of a chat began, and how far that work is.
-pub fn at_of(events: &[E]) -> Option<(String, At)> {
-    let mut now = None;
-    for e in events {
+/// The number in a line that calls a step out.
+fn called_out(line: &str) -> Option<usize> {
+    let rest = &line[line.find(STEP)? + STEP.len()..];
+    let end = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    rest[..end].parse().ok()
+}
+
+/// How far the work is that a chat began last.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Track {
+    pub skill: String,
+    pub at: At,
+    /// When each step was called out, the last time it was.
+    pub begun: BTreeMap<usize, u64>,
+    /// Every skill the chat ever began.
+    pub skills: BTreeSet<String>,
+}
+
+impl Track {
+    pub fn of(lines: &[Line]) -> Option<Self> {
+        let mut now = None;
+        for l in lines {
+            Self::add(&mut now, l.time_ms, &l.event);
+        }
+        now
+    }
+
+    /// The same after one more message of the user.
+    pub fn told(now: Option<Self>, text: &str) -> Option<Self> {
+        let mut now = now;
+        Self::add(&mut now, 0, &E::User { text: text.into() });
+        now
+    }
+
+    fn add(now: &mut Option<Self>, time_ms: u64, e: &E) {
         match e {
             E::User { text } => {
                 let head = text.split_whitespace().next().unwrap_or_default();
                 if let Some(skill) = head.strip_prefix('/').filter(|s| !s.is_empty()) {
-                    now = Some((skill.to_owned(), At::default()));
+                    // After a limit or a restart the same command comes again; the work goes on.
+                    let same = now.as_ref().is_some_and(|w| w.skill == skill);
+                    if same && crate::order_ai::hub::goes_on(text) {
+                        return;
+                    }
+                    let mut skills = now.take().map(|w| w.skills).unwrap_or_default();
+                    skills.insert(skill.to_owned());
+                    *now = Some(Self {
+                        skill: skill.to_owned(),
+                        skills,
+                        ..Self::default()
+                    });
                 }
             }
             E::Assistant { text, .. } => {
-                let step = text.lines().rev().find_map(|l| {
-                    let rest = &l[l.find(STEP)? + STEP.len()..];
-                    let end = rest
-                        .find(|c: char| !c.is_ascii_digit())
-                        .unwrap_or(rest.len());
-                    rest[..end].parse().ok()
-                });
-                if let (Some((_, at)), Some(n)) = (&mut now, step) {
-                    at.step = Some(n);
+                let Some(track) = now else { return };
+                for n in text.lines().filter_map(called_out) {
+                    track.at.step = Some(n);
+                    track.begun.insert(n, time_ms);
                 }
             }
             E::ToolCall { args, .. } => {
                 let name = args["skill"].as_str().or(args["subagent_type"].as_str());
-                if let (Some((_, at)), Some(n)) = (&mut now, name) {
-                    at.called.push(n.to_owned());
+                if let (Some(track), Some(n)) = (now, name) {
+                    track.at.called.push(n.to_owned());
                 }
             }
             _ => {}
         }
     }
-    now
 }
 
-/// The sessions that run now, for the page.
+/// Where a line of the list leads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Spot {
+    /// The session of an order, by its key.
+    Order(String),
+    /// A chat of the assistant.
+    Chat(String),
+    /// Nothing is open yet.
+    None,
+}
+
+/// What a line of the list waits for (spec 24b).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Phase {
+    /// The user, for this; a key of the strings.
+    Asks(&'static str),
+    /// Its turn is over. It waits for the user when the step is one that stops there.
+    Ended,
+    Runs,
+    /// Its place in line.
+    Queued(usize),
+    /// The usage limit to open again, at this time.
+    Later(u64),
+    /// The user to press "Chạy": a rule matched. With the time of a turn that was missed.
+    Matched(Option<String>),
+}
+
+/// An order, or a job of none, that runs or waits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Task {
+    /// The same as long as it is the same line.
+    pub id: String,
+    pub live: Live,
+    pub begun: BTreeMap<usize, u64>,
+    pub spot: Spot,
+    pub phase: Phase,
+    /// The keys of the orders "Chạy" runs, for a match of orders.
+    pub orders: BTreeSet<String>,
+}
+
+impl Task {
+    pub fn new(name: String, track: Track, spot: Spot, phase: Phase) -> Self {
+        let id = match &spot {
+            Spot::Order(at) | Spot::Chat(at) => at.clone(),
+            Spot::None => name.clone(),
+        };
+        Self {
+            id: format!("{}|{id}", track.skill),
+            live: Live {
+                skill: track.skill,
+                name,
+                at: track.at,
+            },
+            begun: track.begun,
+            spot,
+            phase,
+            orders: BTreeSet::new(),
+        }
+    }
+
+    /// The id of the match it is, for "Chạy".
+    pub fn fire(&self) -> Option<&str> {
+        self.id.strip_prefix(FIRE)
+    }
+}
+
+const FIRE: &str = "fire:";
+
+/// Adds what matched a rule and was not run (spec 24d). `begun` tells whether an order, by its key,
+/// has a session of a skill already; `watched` are the keys of the orders in work, `None` when
+/// they are not known.
+pub fn add_matches<'a>(
+    all: &mut Vec<Task>,
+    fires: impl IntoIterator<Item = &'a Fire>,
+    begun: impl Fn(&str, &str) -> bool,
+    watched: Option<&BTreeSet<String>>,
+) {
+    for f in fires {
+        let left: Vec<&(String, String)> = (f.orders.iter())
+            .filter(|(key, _)| watched.is_none_or(|w| w.contains(key)))
+            .filter(|(key, _)| !f.per_order || !begun(key, &f.skill))
+            .collect();
+        let id = format!("{FIRE}{}", f.id);
+        if left.is_empty() && !f.orders.is_empty() || all.iter().any(|w| w.id == id) {
+            continue;
+        }
+        let codes: Vec<&str> = left.iter().map(|(_, code)| code.as_str()).collect();
+        let (name, orders) = if f.per_order && !left.is_empty() {
+            let keys = left.iter().map(|(key, _)| key.clone()).collect();
+            (codes.join(", "), keys)
+        } else {
+            (f.process.clone(), BTreeSet::new())
+        };
+        let missed = match &f.why {
+            Why::Missed(time) => Some(time.clone()),
+            Why::Match | Why::Both => None,
+        };
+        let track = Track {
+            skill: f.skill.clone(),
+            ..Track::default()
+        };
+        all.push(Task {
+            id,
+            orders,
+            ..Task::new(name, track, Spot::None, Phase::Matched(missed))
+        });
+    }
+}
+
+/// Leaves in a match only the orders its line shows: the others have a session or are done.
+pub fn keep_shown(fire: &mut Fire, shown: &BTreeSet<String>) {
+    if fire.per_order && !shown.is_empty() {
+        fire.orders.retain(|(key, _)| shown.contains(key));
+    }
+}
+
+/// What runs and waits now, for the page.
 #[derive(Clone, Copy)]
-pub struct LiveNow(pub Signal<Vec<Live>>);
+pub struct TaskNow(pub Signal<Vec<Task>>);
+
+/// Runs a match of the list, by its id.
+#[derive(Clone, Copy, PartialEq)]
+pub struct RunMatch(pub Callback<String>);
+
+/// Shows a chat of the assistant.
+#[derive(Clone, Copy, PartialEq)]
+pub struct OpenChat(pub Callback<String>);
 
 #[cfg(test)]
 mod tests {
@@ -510,6 +674,15 @@ mod tests {
     use std::cell::RefCell;
 
     const NOW: u64 = 1_800_000_000_000;
+
+    fn at_of(events: &[E]) -> Option<(String, At)> {
+        let line = |e: &E| Line {
+            time_ms: 0,
+            event: e.clone(),
+        };
+        let lines: Vec<Line> = events.iter().map(line).collect();
+        Track::of(&lines).map(|t| (t.skill, t.at))
+    }
 
     struct Rig {
         dir: tempfile::TempDir,
@@ -777,5 +950,147 @@ mod tests {
         // A number the diagram does not have is no step.
         all.push(says("▶ Bước 9"));
         assert_eq!(at_of(&all).unwrap().1.step, Some(9));
+    }
+
+    #[test]
+    fn wf_108_the_time_of_a_step_is_the_last_one_told_since_the_skill_began() {
+        let at = |time_ms, event| Line { time_ms, event };
+        let user = |text: &str| E::User { text: text.into() };
+        let says = |text: &str| E::Assistant {
+            text: text.into(),
+            tokens_in: 0,
+            tokens_out: 0,
+            cost: 0.0,
+        };
+        let mut all = vec![
+            at(1, user("/ohta-doc 131")),
+            at(2, says("▶ Bước 7")),
+            at(3, user("/ohta-lamdon 131")),
+            at(4, says("▶ Bước 1\nĐọc.\n▶ Bước 2")),
+            at(5, says("▶ Bước 4")),
+            at(6, says("▶ Bước 2")),
+        ];
+        let track = Track::of(&all).unwrap();
+        assert_eq!(track.skill, "ohta-lamdon");
+        assert_eq!(track.at.step, Some(2));
+        assert_eq!(track.begun, BTreeMap::from([(1, 4), (2, 6), (4, 5)]));
+        // A message that waits begins another skill anew, and an answer does not.
+        let same = Track::told(Some(track.clone()), "ok, làm tiếp");
+        assert_eq!(same.as_ref(), Some(&track));
+        let other = Track::told(same, "/ohta-sua 131").unwrap();
+        assert!(other.skill == "ohta-sua" && other.begun.is_empty());
+        all.clear();
+        assert_eq!(Track::of(&all), None);
+    }
+
+    #[test]
+    fn wf_109_a_match_is_listed_until_its_order_has_a_session() {
+        let fire = |id: &str, why: Why, orders: &[&str]| Fire {
+            id: id.into(),
+            skill: "s".into(),
+            process: "Làm đơn".into(),
+            per_order: !orders.is_empty(),
+            orders: (orders.iter())
+                .map(|k| ((*k).to_owned(), format!("ma-{k}")))
+                .collect(),
+            auto: false,
+            why,
+        };
+        let track = Track {
+            skill: "s".into(),
+            ..Track::default()
+        };
+        let runs = Task::new("ma-a".into(), track, Spot::Order("a".into()), Phase::Runs);
+        let fires = [
+            fire("1", Why::Match, &["a"]),
+            fire("2", Why::Match, &["b"]),
+            fire("3", Why::Match, &["gone"]),
+            fire("2", Why::Match, &["b"]),
+            fire("4", Why::Missed("20:00".into()), &[]),
+            // One of three is left.
+            fire("5", Why::Match, &["a", "c", "gone"]),
+        ];
+        let begun = |key: &str, skill: &str| (key, skill) == ("a", "s");
+        let known = BTreeSet::from(["a", "b", "c"].map(str::to_owned));
+        let mut all = vec![runs.clone()];
+        add_matches(&mut all, &fires, begun, Some(&known));
+        let names: Vec<&str> = all.iter().map(|w| w.live.name.as_str()).collect();
+        assert_eq!(names, ["ma-a", "ma-b", "Làm đơn", "ma-c"]);
+        assert_eq!((all[0].fire(), all[1].fire()), (None, Some("2")));
+        assert_eq!(all[2].phase, Phase::Matched(Some("20:00".into())));
+        // "Chạy" runs what the line shows and nothing else.
+        let mut five = fires[5].clone();
+        keep_shown(&mut five, &all[3].orders);
+        assert_eq!(five.orders, [("c".to_owned(), "ma-c".to_owned())]);
+        // Without the list from Teams nothing is held back.
+        let mut all = vec![runs];
+        add_matches(&mut all, &fires, begun, None);
+        assert_eq!(all.len(), 5);
+    }
+
+    #[test]
+    fn wf_112_work_given_again_goes_on_from_its_step() {
+        let user = |text: &str| E::User { text: text.into() };
+        let step = |n: usize| E::Assistant {
+            text: format!("▶ Bước {n}"),
+            tokens_in: 0,
+            tokens_out: 0,
+            cost: 0.0,
+        };
+        let track = |events: &[E]| {
+            let line = |(i, e): (usize, &E)| Line {
+                time_ms: i as u64,
+                event: e.clone(),
+            };
+            let lines: Vec<Line> = events.iter().enumerate().map(line).collect();
+            Track::of(&lines).unwrap()
+        };
+        let mut events = vec![user("/ohta-lamdon 131"), step(1), step(5)];
+        let late = Delivery {
+            not_before_ms: 1,
+            ..from_teams("a", "/ohta-lamdon 131")
+        };
+        let again = Delivery {
+            started: true,
+            ..from_teams("a", "/ohta-lamdon 131")
+        };
+        for d in [late, again] {
+            events.push(user(&crate::order_ai::hub::words_of(&d)));
+            assert_eq!(track(&events).at.step, Some(5));
+        }
+        events.push(step(6));
+        let begun: Vec<usize> = track(&events).begun.into_keys().collect();
+        assert_eq!(begun, [1, 5, 6]);
+        // Another skill, or the same begun anew, starts from nothing; what was begun is kept.
+        events.push(user("/ohta-check 131"));
+        assert_eq!(track(&events).at.step, None);
+        events.push(user("/ohta-lamdon 131"));
+        let now = track(&events);
+        assert_eq!((now.at.step, now.skills.len()), (None, 2));
+    }
+
+    #[test]
+    fn wf_110_the_steps_are_asked_for_while_the_diagram_still_tells_of_the_skill() {
+        let r = Rig::new(Vec::new(), true);
+        let at = r.dir.path().join("skills").join("ohta-lamdon");
+        std::fs::create_dir_all(&at).unwrap();
+        let text = "---\nname: ohta-lamdon\ndescription: x\n---\nĐọc bản vẽ.\nVẽ tấm.\n";
+        let write = |text: &str| std::fs::write(at.join("SKILL.md"), text).unwrap();
+        write(text);
+        let step = |id: &str, source: &str| Step {
+            id: id.into(),
+            title: id.into(),
+            source: source.into(),
+            ..Step::default()
+        };
+        let steps = vec![step("doc", "Đọc bản vẽ."), step("ve", "Vẽ tấm.")];
+        let d = Diagram::new(text, steps).unwrap();
+        d.save(&at).unwrap();
+        assert!(r.rules.note("ohta-lamdon").contains("1. doc; 2. ve"));
+        // A line about something else.
+        write(&format!("{text}Đường dẫn máy này.\n"));
+        assert!(r.rules.note("ohta-lamdon").contains("1. doc; 2. ve"));
+        write(&text.replace("Vẽ tấm.", "Vẽ mọi tấm."));
+        assert_eq!(r.rules.note("ohta-lamdon"), "");
     }
 }

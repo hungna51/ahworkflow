@@ -434,6 +434,51 @@ fn g19_105_a_question_can_go_to_the_person_in_charge_through_the_gate() {
 }
 
 #[test]
+fn g19_238_an_order_shows_pictures_of_its_own_folder_among_the_granted_ones() {
+    let granted = tempfile::tempdir().unwrap();
+    let png = [0x89, b'P', b'N', b'G', 13, 10, 26, 10];
+    for code in ["AB-7", "AB-8"] {
+        std::fs::create_dir_all(granted.path().join(code).join("ai")).unwrap();
+        std::fs::write(granted.path().join(code).join("ai/hoi.png"), png).unwrap();
+    }
+    let option = |code: &str| {
+        json!({"label": code, "image":
+            {"path": granted.path().join(code).join("ai/hoi.png"), "alt": "a"}})
+    };
+    let mut ask = ask_request();
+    ask["request"]["message"]["params"]["arguments"]["questions"][0]["options"] =
+        json!([option("AB-7"), option("AB-8")]);
+    let rig = Rig::new(vec![ask]);
+    ahw_core::donai::settings::Settings::update(rig.dir.path(), |s| {
+        s.folders.push(ahw_core::claude::guard::Folder {
+            path: granted.path().to_owned(),
+            write: false,
+        });
+    })
+    .unwrap();
+    let s = rig.session("7");
+    rig.hub.post(&s, "làm đi").unwrap();
+    rig.until("the card", || !rig.hub.view(&s).cards.is_empty());
+    let order = OrderRef {
+        plugin: "teams".into(),
+        source: "Đơn".into(),
+        id: "7".into(),
+    };
+    let chat = ahw_core::donai::order::chat_of(rig.dir.path(), &order).unwrap();
+    let log = Sessions::new(&order.chat_root(rig.dir.path()));
+    let shown = (log.open(&chat).unwrap().events().unwrap().into_iter())
+        .find_map(|l| match l.event {
+            E::AskPictures { questions, .. } => Some(questions),
+            _ => None,
+        })
+        .unwrap();
+    let image = |i: usize| shown[0]["options"][i]["image"].clone();
+    assert!(image(0)["file"].is_string(), "{shown}");
+    // It may be sent to Teams: nothing of another order.
+    assert!(image(1)["error"].is_string(), "{shown}");
+}
+
+#[test]
 fn g19_232_the_card_of_a_question_shows_its_pictures_and_says_the_status_is_added() {
     let rig = Rig::new(vec![]);
     let s = rig.session("7");

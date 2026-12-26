@@ -516,6 +516,14 @@ impl Rig {
         }
     }
 
+    /// The person of the settings, for an order that names nobody in charge.
+    fn owner(self) -> Self {
+        let mut s = Settings::load(self.dir.path());
+        s.owner = "Người Phụ Trách".into();
+        s.save(self.dir.path()).unwrap();
+        self
+    }
+
     /// The tools of one turn.
     fn turn(&self) -> OrderSession {
         order_session(Arc::new(Desk::new(
@@ -539,7 +547,7 @@ fn call(s: &OrderSession, name: &str, args: Value) -> Result<String, String> {
 
 #[test]
 fn g19_92_the_app_sets_the_order_and_the_columns_and_the_switch_holds_every_send() {
-    let rig = Rig::new("1", false);
+    let rig = Rig::new("1", false).owner();
     let s = rig.turn();
     let names: Vec<&str> = s.tools.iter().map(|t| t.spec.name.as_str()).collect();
     assert_eq!(
@@ -606,7 +614,7 @@ fn g19_93_only_files_of_the_order_folder_are_sent() {
 
 #[test]
 fn g19_94_a_second_send_of_the_same_kind_in_one_turn_waits() {
-    let rig = Rig::new("2", true);
+    let rig = Rig::new("2", true).owner();
     let s = rig.turn();
     let got = call(&s, "gui_check", json!({"noi_dung": "Nhờ check"})).unwrap();
     assert!(got.contains("Đã gửi"), "{got}");
@@ -620,7 +628,7 @@ fn g19_94_a_second_send_of_the_same_kind_in_one_turn_waits() {
 
 #[test]
 fn g19_95_a_new_waiting_card_replaces_the_old_one_of_its_kind() {
-    let rig = Rig::new("5", true);
+    let rig = Rig::new("5", true).owner();
     let s = rig.turn();
     call(&s, "gui_check", json!({"noi_dung": "bản 1"})).unwrap();
     call(&s, "nop_bai", json!({"noi_dung": "xong"})).unwrap();
@@ -909,6 +917,49 @@ fn g19_229_a_name_that_is_not_one_member_sends_nothing_and_the_po_is_told() {
 }
 
 #[test]
+fn g19_236_a_finished_order_goes_to_the_person_in_charge_and_never_to_the_checker() {
+    let hand_in = |charge: &str, owner: bool| {
+        let mut rig = Rig::new("2", true);
+        if owner {
+            rig = rig.owner();
+        }
+        rig.fake.set("doc-don", row(charge, "Đang check"));
+        let got = call(&rig.turn(), "nop_bai", json!({"noi_dung": "Đã xong"}));
+        (rig, got)
+    };
+    for (charge, owner, want) in [
+        ("チャック", false, vec!["ドー・フー・チャック"]),
+        // The order says who, not the settings.
+        ("チャック", true, vec!["ドー・フー・チャック"]),
+        (
+            "コイ+チャック",
+            false,
+            vec!["グエン・クォック・コイ", "ドー・フー・チャック"],
+        ),
+        ("", true, vec!["Người Phụ Trách"]),
+    ] {
+        let (rig, got) = hand_in(charge, owner);
+        got.unwrap();
+        assert_eq!(rig.records()[0].kind, SendKind::Submit);
+        assert_eq!(rig.records()[0].tags, want, "{charge}");
+    }
+    // Nobody is found: nothing goes out and the PO is told.
+    for charge in ["", "アン"] {
+        let (rig, got) = hand_in(charge, false);
+        let why = got.unwrap_err();
+        assert!(why.starts_with("Chưa nộp bài"), "{why}");
+        assert!(rig.records().is_empty() && rig.fake.ran("gui-tin").is_empty());
+        let bell = ahw_core::donai::inbox::Inbox::new(rig.dir.path()).notices();
+        assert_eq!(bell.len(), 1);
+    }
+    // A check still goes to the checker.
+    let rig = Rig::new("2", true);
+    rig.fake.set("doc-don", row("チャック", ""));
+    call(&rig.turn(), "gui_check", json!({"noi_dung": "Nhờ check"})).unwrap();
+    assert_eq!(rig.records()[0].tags, ["Người Kiểm"]);
+}
+
+#[test]
 fn g19_230_statuses_that_are_there_or_cannot_be_read_are_not_written_over() {
     let rig = Rig::new("2", false);
     let there = row("チャック", "Đang sửa, Câu hỏi - xác nhận");
@@ -1067,7 +1118,7 @@ fn g19_92_a_command_of_the_session_cannot_reach_the_books_of_the_gate() {
 
 #[test]
 fn g19_107_a_second_submit_of_an_order_waits_for_the_po() {
-    let rig = Rig::new("1", true);
+    let rig = Rig::new("1", true).owner();
     let got = call(&rig.turn(), "nop_bai", json!({"noi_dung": "Đã xong"})).unwrap();
     assert!(got.contains("Đã gửi"), "{got}");
     // Another turn, other words.

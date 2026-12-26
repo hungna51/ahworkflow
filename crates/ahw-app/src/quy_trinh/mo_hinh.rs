@@ -111,6 +111,11 @@ impl Model {
         self.skills.get(skill).map_or(&[], |o| &o.draft.steps)
     }
 
+    /// The steps on disk: a session was given their numbers, not those of the draft.
+    pub fn told_steps(&self, skill: &str) -> &[Step] {
+        self.skills.get(skill).map_or(&[], |o| &o.old.steps)
+    }
+
     /// Changes one step of the draft.
     pub fn with_step(&mut self, skill: &str, id: &str, change: impl FnOnce(&mut Step)) {
         if let Some(s) =
@@ -477,5 +482,53 @@ mod tests {
         assert!(env.skills_dir.join("ohta-lamdon/SKILL.md").is_file());
         let whole = m.whole();
         assert_eq!(whole[1].key, CONFIRMS);
+    }
+
+    #[test]
+    fn wf_111_the_list_keeps_to_its_process_and_the_assistant_is_told_the_same() {
+        use super::super::chay::{At, Phase, Spot, Task, Track};
+        let (_d, env) = env(&[DRAWN]);
+        let mut m = Model::load(&env);
+        let o = redraw(&env, "ohta-lamdon", &AtomicBool::new(false)).unwrap();
+        m.skills.insert("ohta-lamdon".into(), o);
+        // A step put in and not saved changes no number.
+        m.add_step("ohta-lamdon", None);
+        let task = |name: &str, skill: &str, step, phase| {
+            let track = Track {
+                skill: skill.into(),
+                at: At {
+                    step,
+                    called: Vec::new(),
+                },
+                begun: step.map(|n| (n, 1)).into_iter().collect(),
+                ..Track::default()
+            };
+            Task::new(name.into(), track, Spot::Order(name.into()), phase)
+        };
+        let all = [
+            task("1", "ohta-lamdon", None, Phase::Queued(1)),
+            task("2", "ohta-lamdon", Some(2), Phase::Runs),
+            task("3", "ohta-check", None, Phase::Runs),
+            // Not a process of the page.
+            task("4", "ohta-ve", None, Phase::Runs),
+            task("5", "ohta-lamdon", Some(1), Phase::Asks("qt.wait_answer")),
+        ];
+        let names = |skill| -> Vec<String> {
+            let rows = super::super::don::rows(&all, &m, skill);
+            rows.into_iter().map(|r| r.task.live.name).collect()
+        };
+        assert_eq!(names(Some("ohta-lamdon")), ["5", "2", "1"]);
+        assert_eq!(names(None), ["5", "2", "3", "1"]);
+
+        let rows = super::super::don::rows(&all, &m, None);
+        let told = super::super::don::told(&rows, &m);
+        assert_eq!(told[1]["order"], "2");
+        assert_eq!(
+            (&told[1]["step"], &told[1]["steps"]),
+            (&2.into(), &2.into())
+        );
+        assert_eq!(told[1]["step_title"], "Vẽ");
+        assert!(told[1]["since"].is_string() && told[3]["since"].is_null());
+        assert_eq!(told[3]["group"], "Chờ tới lượt");
     }
 }

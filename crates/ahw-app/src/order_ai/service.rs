@@ -6,21 +6,24 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use ahw_core::assistant::pool::ChatState;
 use ahw_core::context::Context;
 use ahw_core::donai::board::State;
 use ahw_core::donai::inbox::{Delivery, Inbox, Notice};
 use ahw_core::donai::order::OrderRef;
 use ahw_core::donai::status::{self, Waiting};
 use ahw_core::plugins::PluginManager;
+use ahw_core::quy_trinh::dieu_kien::Fire;
 use dioxus::prelude::*;
 
 use super::hub::OrderAi;
 use super::intake::Service;
+use super::now::{Looked, Now};
 use super::table::{StatusTable, TableRow, table_rows};
 use super::teams_plugin;
 use crate::assistant::{self, Assistant};
 use crate::bell::AssistantWaiting;
-use crate::quy_trinh::chay::{self, Live, Rules};
+use crate::quy_trinh::chay::{self, Phase, Rules, Spot, Task, Track, add_matches};
 use crate::strings::t;
 
 /// How often the thread looks; the kept chats of orders less often.
@@ -42,6 +45,7 @@ pub struct Intake {
     hub: Arc<OrderAi>,
     service: Arc<Service>,
     assistant: Arc<Assistant>,
+    now: Arc<Now>,
     /// The rules of the processes (G20).
     pub rules: Arc<Rules>,
 }
@@ -109,6 +113,7 @@ pub fn start(
         hub,
         service,
         assistant: kept,
+        now: Arc::new(Now::new(data_dir)),
         rules,
     })
 }
@@ -122,24 +127,35 @@ impl Intake {
         )
     }
 
-    /// The sessions that run a skill now, and at which step they are.
-    pub fn live(&self) -> Vec<Live> {
-        let mut all = self.hub.running();
+    /// The sessions of a skill that run or wait now, and how far each is.
+    pub fn tasks(&self, fires: &[Fire], watched: Option<&BTreeSet<String>>) -> Vec<Task> {
+        let looked = Looked {
+            running: self.hub.running(),
+            line: self.hub.line(),
+        };
+        let mut all = self.now.orders(looked, now_ms());
         let active = self.assistant.active();
         if !active.is_empty() {
             let names = self.assistant.chats();
-            for (id, _) in active {
+            for (id, state) in active {
+                let Some(track) = Track::of(&self.assistant.lines(&id)) else {
+                    continue;
+                };
                 let name = (names.iter().find(|c| c.id == id)).map(|c| c.name.clone());
-                let lines = self.assistant.lines(&id).into_iter().map(|l| l.event);
-                all.push((name.unwrap_or_default(), lines.collect()));
+                let phase = if state == ChatState::WaitingConfirm {
+                    Phase::Asks("qt.wait_answer")
+                } else {
+                    Phase::Runs
+                };
+                let name = name.unwrap_or_default();
+                all.push(Task::new(name, track, Spot::Chat(id), phase));
             }
         }
-        (all.into_iter())
-            .filter_map(|(name, events)| {
-                let (skill, at) = chay::at_of(&events)?;
-                Some(Live { skill, name, at })
-            })
-            .collect()
+        if !fires.is_empty() {
+            let begun = self.now.begun(&all, now_ms());
+            add_matches(&mut all, fires, begun, watched);
+        }
+        all
     }
 
     /// The lines for the bell, taken once.
