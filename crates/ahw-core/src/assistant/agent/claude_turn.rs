@@ -539,6 +539,7 @@ impl Agent {
         let mut told = false;
         // The user stopped the answer, but not the work behind it.
         let mut stopping: Option<Instant> = None;
+        let mut answered = false;
         loop {
             let resting = self.rest.as_ref().is_some_and(|r| r.resting());
             if cancel.load(Ordering::SeqCst) {
@@ -633,7 +634,11 @@ impl Agent {
                         return Err(e);
                     }
                 }
+                // A chat opened again is first told of the work that stopped with the last process:
+                // the message is not answered yet.
+                Some("result") if !answered && v["origin"]["kind"] == "task-notification" => {}
                 Some("result") => {
+                    answered = true;
                     let mut outcome = self.result(run, &v);
                     let stopped = stopping.take().is_some();
                     if stopped {

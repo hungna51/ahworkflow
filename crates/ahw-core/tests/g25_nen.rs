@@ -283,6 +283,35 @@ fn g25_24_a_message_says_what_is_on_screen_when_that_changed() {
     c.worker.join().unwrap();
 }
 
+/// Measured with Claude Code 2.1.358: a chat opened again after its work was stopped is first
+/// told so, with a `result` of no steps; the answer to the message comes after it.
+#[test]
+fn g25_24_a_chat_opened_again_after_a_stop_still_answers() {
+    let r = rig();
+    let cli = fake(|v| {
+        if !is_user(v) {
+            return vec![];
+        }
+        let mut told = done("s-1", 0.0);
+        told["num_turns"] = json!(0);
+        told["result"] = json!("");
+        told["origin"] = json!({"kind": "task-notification"});
+        vec![
+            over("b1", "stopped"),
+            init("s-1"),
+            told,
+            init("s-1"),
+            say("blue"),
+            done("s-1", 0.01),
+        ]
+    });
+    let (inbox, rest) = (Arc::new(Inbox::default()), Arc::new(Rest::default()));
+    let run = (run_on(&r, &cli, Mode::Auto).with_inbox(&inbox)).with_rest(&rest);
+    run.agent.run_turn("which color?", None, &NO).unwrap();
+    let said: Vec<_> = answers(&run).into_iter().map(|a| a.0).collect();
+    assert_eq!(said, ["blue"]);
+}
+
 #[test]
 fn g25_25_stopping_the_chat_says_what_stopped() {
     let c = resting();
