@@ -459,8 +459,13 @@ fn g19_238_an_order_shows_pictures_of_its_own_folder_among_the_granted_ones() {
     let s = rig.session("7");
     rig.hub.post(&s, "làm đi").unwrap();
     rig.until("the card", || !rig.hub.view(&s).cards.is_empty());
-    let chat = ahw_core::donai::order::chat_of(rig.dir.path(), &s.order).unwrap();
-    let log = Sessions::new(&s.order.chat_root(rig.dir.path()));
+    let order = OrderRef {
+        plugin: "teams".into(),
+        source: "Đơn".into(),
+        id: "7".into(),
+    };
+    let chat = ahw_core::donai::order::chat_of(rig.dir.path(), &order).unwrap();
+    let log = Sessions::new(&order.chat_root(rig.dir.path()));
     let shown = (log.open(&chat).unwrap().events().unwrap().into_iter())
         .find_map(|l| match l.event {
             E::AskPictures { questions, .. } => Some(questions),

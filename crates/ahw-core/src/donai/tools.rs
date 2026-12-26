@@ -76,12 +76,7 @@ impl Desk {
     /// each folder the PO granted, where the skills keep the drawings and the pictures.
     fn own_folders(&self, code: &str, settings: &Settings) -> Vec<PathBuf> {
         let mut own = vec![self.order.folder(&self.data_dir)];
-        let mut parts = Path::new(code).components();
-        let plain = matches!(parts.next(), Some(Component::Normal(n)) if n == code);
-        // A row without a code gives its id, which may be the code of another order.
-        if plain && parts.next().is_none() && code != self.order.id {
-            own.extend(settings.folders.iter().map(|f| f.path.join(code)));
-        }
+        own.extend(granted(&self.order, code, settings));
         own
     }
 
@@ -353,6 +348,32 @@ pub fn ask_owner(desk: &Desk, questions: &[Question], files_dir: &Path) -> Resul
     let outcome = desk.submit(&draft, &settings)?;
     let said = desk.told(outcome)?;
     Ok(said.as_str().unwrap_or_default().to_owned())
+}
+
+/// The folder named by the code of `order` in each folder the PO granted.
+fn granted(order: &OrderRef, code: &str, settings: &Settings) -> Vec<PathBuf> {
+    let mut parts = Path::new(code).components();
+    let plain = matches!(parts.next(), Some(Component::Normal(n)) if n == code);
+    // A row without a code gives its id, which may be the code of another order.
+    if plain && parts.next().is_none() && code != order.id {
+        settings.folders.iter().map(|f| f.path.join(code)).collect()
+    } else {
+        Vec::new()
+    }
+}
+
+/// Where the pictures of the questions of `order` may lie besides its session's folder. They
+/// may be sent to Teams, so these are the order's own folders only (item 46a).
+pub fn picture_folders(data_dir: &Path, order: &OrderRef) -> Vec<PathBuf> {
+    let known = Inbox::new(data_dir).book().remove(&order.key());
+    let code = known.map(|k| k.code).unwrap_or_default();
+    let mut own = granted(order, &code, &Settings::load(data_dir));
+    // Not where a link of that name leads: a session can make one.
+    own.retain(|folder| {
+        let root = folder.parent().and_then(|p| p.canonicalize().ok());
+        root.is_some_and(|r| folder.canonicalize().is_ok_and(|f| f == r.join(&code)))
+    });
+    own
 }
 
 pub(super) fn tool(name: &str, description: &str, schema: Value, level: Level) -> OrderTool {

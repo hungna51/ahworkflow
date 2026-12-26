@@ -26,7 +26,7 @@ use ahw_core::donai::order::{OrderRef, chat_of, ensure_chat};
 use ahw_core::donai::outbox::{Outbox, Outcome, Record, Status as Sent};
 use ahw_core::donai::settings::Settings;
 use ahw_core::donai::teams::{PluginRun, Teams};
-use ahw_core::donai::tools::{Desk, ask_owner, order_session, outbox_dir};
+use ahw_core::donai::tools::{Desk, ask_owner, order_session, outbox_dir, picture_folders};
 use ahw_core::files::base64;
 use ahw_core::host::Host as Engines;
 use ahw_core::types::PortTypes;
@@ -1018,6 +1018,7 @@ fn maker(
         .with_questions()
         .with_claude(engine)
         .with_order(order_session(desk))
+        .with_pictures(picture_folders(&shared.data_dir, &order))
         .with_python(shared.find_python())
         .with_work_wait(*lock(&shared.work_wait))
         // Read for every turn: a change in Settings counts from the next message.
