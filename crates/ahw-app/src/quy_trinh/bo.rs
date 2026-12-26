@@ -251,8 +251,8 @@ pub fn Said(desk: Desk) -> Element {
             class: if said.as_ref().is_some_and(|s| s.1) { "qt-said qt-e" } else { "qt-said" },
             role: "status",
             "data-role": "qt-said",
-            if let Some((words, _)) = said {
-                {words}
+            if let Some((words, _)) = &said {
+                {words.as_str()}
             }
         }
         if let Some(asked) = (desk.asked)() {

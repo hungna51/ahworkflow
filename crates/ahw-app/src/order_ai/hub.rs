@@ -211,7 +211,6 @@ impl Session {
             .collect()
     }
 
-    #[cfg(test)]
     pub fn order(&self) -> &OrderRef {
         &self.order
     }

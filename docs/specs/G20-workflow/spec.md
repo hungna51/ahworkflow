@@ -94,6 +94,8 @@ Hướng mới, theo lời PO: AI chạy theo **skill**. Sơ đồ khối để 
 
 ## 6b. Đơn đang chạy và chờ
 
+Bỏ đơn khỏi danh sách, đánh dấu hoàn thành và tự bỏ đơn đã xong: xem [G24](../G24-bo-don-khoi-danh-sach/spec.md).
+
 24a. Danh sách **Đơn đang chạy và chờ** nằm trên cùng cột phải, trên khung Chi tiết. Đầu danh sách ghi "N chạy, M chờ". Danh sách này thay các dòng trạng thái phiên phía trên sơ đồ.
 24b. Ba nhóm, theo thứ tự:
 
@@ -102,9 +104,9 @@ Hướng mới, theo lời PO: AI chạy theo **skill**. Sơ đồ khối để 
 | Chờ bạn | Phiên có thẻ câu hỏi, có tin chờ duyệt gửi hoặc chờ kiểm, hoặc đã dừng ở khối "Dừng chờ bạn" | Bước mấy, chờ bạn trả lời | Mở |
 | Chờ bạn | Đơn khớp điều kiện mà chưa mở phiên | Khớp điều kiện, chưa mở phiên | Chạy |
 | Đang chạy | Phiên đang có lượt chạy | Bước mấy, tên bước | Mở |
-| Chờ tới lượt | Đơn xếp hàng, đơn chờ hết hạn mức | Thứ mấy trong hàng, hoặc chạy tiếp lúc mấy giờ | Không |
+| Chờ tới lượt | Đơn xếp hàng, đơn chờ hết hạn mức | Thứ mấy trong hàng, hoặc chạy tiếp lúc mấy giờ | Mở, nếu là việc của một đơn (G24) |
 
-24c. Trang của một quy trình chỉ hiện đơn của skill đó. Toàn cảnh hiện mọi đơn, có tên quy trình ở trước. Không có đơn nào thì ghi rõ là không có.
+24c. Trang của một quy trình chỉ hiện đơn của skill đó. Toàn cảnh hiện mọi đơn, tên quy trình nằm sau tình trạng (G24). Không có đơn nào thì ghi rõ là không có.
 24d. Nhóm "Khớp điều kiện" lấy từ chuông, nên tắt mở AHW vẫn còn. Đơn đã có phiên của skill đó, hoặc không còn trong danh sách đơn đang theo dõi, thì không hiện.
 24e. Bấm một đơn để xem tiến độ, bấm lần nữa để thôi. Ở Toàn cảnh, bấm đơn thì sang quy trình của đơn đó.
 24f. Sơ đồ khi đang xem một đơn: bước đã qua có ✓, bước đang làm viền sáng, phần khác mờ đi.
