@@ -6,8 +6,8 @@
 .qt button:hover:not(:disabled) { background: var(--hover-bg); }
 .qt button:disabled { opacity: .5; cursor: default; }
 .qt :focus-visible { outline: 2px solid var(--qt-at); outline-offset: 2px; }
-.qt .qt-main { background: var(--accent-c); border-color: var(--accent-c); color: var(--accent-fg); font-weight: 600; }
-.qt .qt-main:hover:not(:disabled) { background: var(--accent-c); filter: brightness(1.08); }
+.qt .qt-main, .qt [data-role=qt-drop-ok] { background: var(--accent-c); border-color: var(--accent-c); color: var(--accent-fg); font-weight: 600; }
+.qt .qt-main:hover:not(:disabled), .qt [data-role=qt-drop-ok]:hover { background: var(--accent-c); filter: brightness(1.08); }
 .qt .qt-link { border: 0; padding: 0; color: var(--qt-at); text-align: left; }
 .qt .qt-link:hover:not(:disabled) { background: none; text-decoration: underline; }
 .qt .qt-small { padding: 2px 8px; font-size: 13px; }
@@ -20,7 +20,7 @@
 .qt-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .qt-row.qt-act { margin-top: 14px; }
 .qt-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.qt-top > button[aria-pressed=true] { border-color: var(--qt-at); color: var(--qt-at); font-weight: 600; }
+.qt-top [aria-haspopup=listbox] { height: auto; font-weight: 600; }
 .qt-end { margin-left: auto; }
 .qt-seg { display: inline-flex; gap: 2px; padding: 3px; margin-right: 8px; border: 1px solid var(--border-c); border-radius: 9px; }
 .qt-seg button { border-color: transparent; padding: 4px 13px; border-radius: 6px; }

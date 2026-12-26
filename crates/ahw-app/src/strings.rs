@@ -3513,9 +3513,8 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("qt.drop_process", "Bỏ quy trình"),
     (
         "qt.drop_process_ask",
-        "Bỏ quy trình này và các điều kiện chạy của nó? Skill vẫn giữ nguyên.",
+        "Các điều kiện chạy của quy trình này cũng bị xóa. Skill vẫn giữ nguyên.",
     ),
-    ("qt.drop_process_yes", "Bỏ quy trình này"),
     ("qt.edit_step", "Sửa bước"),
     (
         "qt.edited",
@@ -3630,6 +3629,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("qt.part_docs", "Mô tả"),
     ("qt.part_skill", "SKILL"),
     ("qt.parts", "Phần của tab Workflow"),
+    ("qt.pick", "Chọn quy trình"),
     ("qt.pick_files", "Chọn tệp"),
     ("qt.pick_skill", "Chọn skill"),
     ("qt.play", "Xem chạy"),
