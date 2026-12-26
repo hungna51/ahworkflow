@@ -100,7 +100,7 @@ pub fn rows(all: &[Task], model: &Model, skill: Option<&str>) -> Vec<Row> {
         .filter(|w| skill.is_none_or(|s| s == w.live.skill))
         .filter_map(|w| {
             let process = model.process(&w.live.skill)?.name.clone();
-            row(w.clone(), process, model.steps(&w.live.skill))
+            row(w.clone(), process, model.told_steps(&w.live.skill))
         })
         .collect();
     out.sort_by_key(|r| r.group);
@@ -110,7 +110,7 @@ pub fn rows(all: &[Task], model: &Model, skill: Option<&str>) -> Vec<Row> {
 /// The same for the assistant.
 pub fn told(rows: &[Row], model: &Model) -> Value {
     let one = |r: &Row| {
-        let steps = model.steps(&r.task.live.skill);
+        let steps = model.told_steps(&r.task.live.skill);
         let since = r.step.and_then(|i| r.task.begun.get(&(i + 1)));
         json!({
             "order": r.task.live.name,
@@ -301,7 +301,7 @@ pub fn Tasks(page: Page, skill: Option<String>) -> Element {
 /// How far one order is, in the box of the details (spec 24g).
 #[component]
 pub fn Progress(page: Page, row: Row) -> Element {
-    let steps = page.model.read().steps(&row.task.live.skill).to_vec();
+    let steps = page.model.read().told_steps(&row.task.live.skill).to_vec();
     let marks = marks(&row, steps.len());
     let since = |i: usize| row.task.begun.get(&(i + 1)).map(|ms| clock(*ms));
     let head = match row.step {
@@ -399,6 +399,7 @@ mod tests {
                 called: Vec::new(),
             },
             begun: told.iter().copied().collect(),
+            ..Track::default()
         };
         Task::new("131".into(), track, Spot::Order("k".into()), phase)
     }

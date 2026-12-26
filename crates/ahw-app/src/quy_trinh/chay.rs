@@ -481,6 +481,8 @@ pub struct Track {
     pub at: At,
     /// When each step was called out, the last time it was.
     pub begun: BTreeMap<usize, u64>,
+    /// Every skill the chat ever began.
+    pub skills: BTreeSet<String>,
 }
 
 impl Track {
@@ -504,8 +506,16 @@ impl Track {
             E::User { text } => {
                 let head = text.split_whitespace().next().unwrap_or_default();
                 if let Some(skill) = head.strip_prefix('/').filter(|s| !s.is_empty()) {
+                    // After a limit or a restart the same command comes again; the work goes on.
+                    let same = now.as_ref().is_some_and(|w| w.skill == skill);
+                    if same && crate::order_ai::hub::goes_on(text) {
+                        return;
+                    }
+                    let mut skills = now.take().map(|w| w.skills).unwrap_or_default();
+                    skills.insert(skill.to_owned());
                     *now = Some(Self {
                         skill: skill.to_owned(),
+                        skills,
                         ..Self::default()
                     });
                 }
@@ -564,6 +574,8 @@ pub struct Task {
     pub begun: BTreeMap<usize, u64>,
     pub spot: Spot,
     pub phase: Phase,
+    /// The keys of the orders "Chạy" runs, for a match of orders.
+    pub orders: BTreeSet<String>,
 }
 
 impl Task {
@@ -582,6 +594,7 @@ impl Task {
             begun: track.begun,
             spot,
             phase,
+            orders: BTreeSet::new(),
         }
     }
 
@@ -593,30 +606,30 @@ impl Task {
 
 const FIRE: &str = "fire:";
 
-/// Adds what matched a rule and was not run (spec 24d). `watched` are the keys of the orders in
-/// work, `None` when they are not known.
+/// Adds what matched a rule and was not run (spec 24d). `begun` tells whether an order, by its key,
+/// has a session of a skill already; `watched` are the keys of the orders in work, `None` when
+/// they are not known.
 pub fn add_matches<'a>(
     all: &mut Vec<Task>,
-    fires: impl Iterator<Item = &'a Fire>,
+    fires: impl IntoIterator<Item = &'a Fire>,
+    begun: impl Fn(&str, &str) -> bool,
     watched: Option<&BTreeSet<String>>,
 ) {
     for f in fires {
-        let begun = |key: &str| {
-            (all.iter()).any(|w| w.live.skill == f.skill && w.spot == Spot::Order(key.to_owned()))
-        };
-        let left: Vec<&str> = (f.orders.iter())
+        let left: Vec<&(String, String)> = (f.orders.iter())
             .filter(|(key, _)| watched.is_none_or(|w| w.contains(key)))
-            .filter(|(key, _)| !f.per_order || !begun(key))
-            .map(|(_, code)| code.as_str())
+            .filter(|(key, _)| !f.per_order || !begun(key, &f.skill))
             .collect();
         let id = format!("{FIRE}{}", f.id);
         if left.is_empty() && !f.orders.is_empty() || all.iter().any(|w| w.id == id) {
             continue;
         }
-        let name = if f.per_order && !left.is_empty() {
-            left.join(", ")
+        let codes: Vec<&str> = left.iter().map(|(_, code)| code.as_str()).collect();
+        let (name, orders) = if f.per_order && !left.is_empty() {
+            let keys = left.iter().map(|(key, _)| key.clone()).collect();
+            (codes.join(", "), keys)
         } else {
-            f.process.clone()
+            (f.process.clone(), BTreeSet::new())
         };
         let missed = match &f.why {
             Why::Missed(time) => Some(time.clone()),
@@ -628,8 +641,16 @@ pub fn add_matches<'a>(
         };
         all.push(Task {
             id,
+            orders,
             ..Task::new(name, track, Spot::None, Phase::Matched(missed))
         });
+    }
+}
+
+/// Leaves in a match only the orders its line shows: the others have a session or are done.
+pub fn keep_shown(fire: &mut Fire, shown: &BTreeSet<String>) {
+    if fire.per_order && !shown.is_empty() {
+        fire.orders.retain(|(key, _)| shown.contains(key));
     }
 }
 
@@ -986,18 +1007,66 @@ mod tests {
             fire("3", Why::Match, &["gone"]),
             fire("2", Why::Match, &["b"]),
             fire("4", Why::Missed("20:00".into()), &[]),
+            // One of three is left.
+            fire("5", Why::Match, &["a", "c", "gone"]),
         ];
-        let known = BTreeSet::from(["a".to_owned(), "b".to_owned()]);
+        let begun = |key: &str, skill: &str| (key, skill) == ("a", "s");
+        let known = BTreeSet::from(["a", "b", "c"].map(str::to_owned));
         let mut all = vec![runs.clone()];
-        add_matches(&mut all, fires.iter(), Some(&known));
+        add_matches(&mut all, &fires, begun, Some(&known));
         let names: Vec<&str> = all.iter().map(|w| w.live.name.as_str()).collect();
-        assert_eq!(names, ["ma-a", "ma-b", "Làm đơn"]);
+        assert_eq!(names, ["ma-a", "ma-b", "Làm đơn", "ma-c"]);
         assert_eq!((all[0].fire(), all[1].fire()), (None, Some("2")));
         assert_eq!(all[2].phase, Phase::Matched(Some("20:00".into())));
+        // "Chạy" runs what the line shows and nothing else.
+        let mut five = fires[5].clone();
+        keep_shown(&mut five, &all[3].orders);
+        assert_eq!(five.orders, [("c".to_owned(), "ma-c".to_owned())]);
         // Without the list from Teams nothing is held back.
         let mut all = vec![runs];
-        add_matches(&mut all, fires.iter(), None);
-        assert_eq!(all.len(), 4);
+        add_matches(&mut all, &fires, begun, None);
+        assert_eq!(all.len(), 5);
+    }
+
+    #[test]
+    fn wf_112_work_given_again_goes_on_from_its_step() {
+        let user = |text: &str| E::User { text: text.into() };
+        let step = |n: usize| E::Assistant {
+            text: format!("▶ Bước {n}"),
+            tokens_in: 0,
+            tokens_out: 0,
+            cost: 0.0,
+        };
+        let track = |events: &[E]| {
+            let line = |(i, e): (usize, &E)| Line {
+                time_ms: i as u64,
+                event: e.clone(),
+            };
+            let lines: Vec<Line> = events.iter().enumerate().map(line).collect();
+            Track::of(&lines).unwrap()
+        };
+        let mut events = vec![user("/ohta-lamdon 131"), step(1), step(5)];
+        let late = Delivery {
+            not_before_ms: 1,
+            ..from_teams("a", "/ohta-lamdon 131")
+        };
+        let again = Delivery {
+            started: true,
+            ..from_teams("a", "/ohta-lamdon 131")
+        };
+        for d in [late, again] {
+            events.push(user(&crate::order_ai::hub::words_of(&d)));
+            assert_eq!(track(&events).at.step, Some(5));
+        }
+        events.push(step(6));
+        let begun: Vec<usize> = track(&events).begun.into_keys().collect();
+        assert_eq!(begun, [1, 5, 6]);
+        // Another skill, or the same begun anew, starts from nothing; what was begun is kept.
+        events.push(user("/ohta-check 131"));
+        assert_eq!(track(&events).at.step, None);
+        events.push(user("/ohta-lamdon 131"));
+        let now = track(&events);
+        assert_eq!((now.at.step, now.skills.len()), (None, 2));
     }
 
     #[test]

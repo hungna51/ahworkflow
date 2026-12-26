@@ -11,6 +11,7 @@ use ahw_core::donai::inbox::{Delivery, Inbox, Job};
 use ahw_core::donai::order::{OrderRef, chat_of};
 use ahw_core::donai::status::{self, OrderRow, Waiting};
 
+use super::hub::words_of;
 use crate::quy_trinh::chay::{Phase, Spot, Task, Track};
 
 /// A session that stopped for the user longer ago than this is no longer listed, as at the bell.
@@ -98,8 +99,7 @@ impl Now {
             if !key.is_empty() && !seen.insert(key.clone()) {
                 continue;
             }
-            place += 1;
-            let text = text.or_else(|| given.map(|d| d.text.clone()));
+            let text = given.map(|d| words_of(d)).or(text);
             let old = OrderRef::from_key(&key).and_then(|o| self.track(&o, true));
             let Some(track) = Track::told(old, &text.unwrap_or_default()) else {
                 continue;
@@ -107,8 +107,13 @@ impl Now {
             let code = (given.map(|d| d.code.clone()))
                 .or_else(|| row(&key).map(|r| r.code.clone()))
                 .unwrap_or_default();
-            let phase = match given.map_or(0, |d| d.not_before_ms) {
-                at if at > now_ms => Phase::Later(at),
+            let later = given.map(|d| d.not_before_ms).filter(|at| *at > now_ms);
+            place += usize::from(later.is_none());
+            // A new message in line does not hide a send that waits for the user.
+            let asks = (row(&key).filter(|r| r.waiting != Waiting::Question)).and_then(asked);
+            let phase = match (asks, later) {
+                (Some(words), _) => Phase::Asks(words),
+                (_, Some(at)) => Phase::Later(at),
                 _ => Phase::Queued(place),
             };
             let spot = if key.is_empty() {
@@ -128,7 +133,9 @@ impl Now {
                 (_, Waiting::Nothing, Some(State::Done)) => Phase::Ended,
                 _ => continue,
             };
-            if let Some(track) = self.track(&r.order, phase != Phase::Ended) {
+            // A card that waits is among those that run; this one was left by a closed app.
+            let any_age = !matches!(phase, Phase::Ended | Phase::Asks("qt.wait_answer"));
+            if let Some(track) = self.track(&r.order, any_age) {
                 all.push(Task::new(
                     r.code.clone(),
                     track,
@@ -138,6 +145,33 @@ impl Now {
             }
         }
         all
+    }
+
+    /// Whether an order, by its key, has a session of a skill, whatever became of it; `all` are
+    /// the listed ones.
+    pub fn begun<'s>(&'s self, all: &[Task], now_ms: u64) -> impl Fn(&str, &str) -> bool + use<'s> {
+        let pending = Inbox::new(&self.data_dir).pending();
+        let rows = status::rows(&self.data_dir, now_ms).unwrap_or_default();
+        let listed: BTreeSet<String> = (all.iter())
+            .filter_map(|w| match &w.spot {
+                Spot::Order(key) => Some(key.clone()),
+                _ => None,
+            })
+            .collect();
+        move |key, skill| {
+            let given = |d: &Delivery| {
+                d.order.as_ref().is_some_and(|o| o.key() == key)
+                    && Track::told(None, &d.text).is_some_and(|t| t.skill == skill)
+            };
+            // It runs, but its files are still on the way: the chat tells nothing yet.
+            let opens = |r: &OrderRow| {
+                r.key == key && r.state == Some(State::Running) && !listed.contains(key)
+            };
+            pending.iter().any(given)
+                || rows.iter().any(opens)
+                || (OrderRef::from_key(key).and_then(|o| self.track(&o, true)))
+                    .is_some_and(|t| t.skills.contains(skill))
+        }
     }
 }
 
@@ -278,6 +312,29 @@ mod tests {
         assert_eq!(phase("13viec"), Some(Phase::Queued(4)));
         assert_eq!(phase("137"), Some(Phase::Later(NOW + 1)));
         assert_eq!(all.len(), 8);
+    }
+
+    #[test]
+    fn wf_113_an_order_held_by_the_limit_takes_no_place_in_line() {
+        let r = Rig::new();
+        r.gives(Some("7"), 1, NOW + 1);
+        r.gives(None, 2, 0);
+        let all = r.look(&[]);
+        assert!(all.contains(&("13viec".into(), Phase::Queued(1))));
+    }
+
+    #[test]
+    fn wf_114_a_session_that_ended_or_only_opens_still_counts_as_begun() {
+        let r = Rig::new();
+        r.says("1", &["▶ Bước 9"]);
+        r.board.set(&order("1").key(), State::Stopped).unwrap();
+        r.board.set(&order("2").key(), State::Running).unwrap();
+        r.gives(Some("3"), 1, 0);
+        assert!(r.look(&[]).iter().all(|w| w.0 != "131"), "not listed");
+        let begun = r.now.begun(&[], NOW);
+        let of = |id: &str, skill: &str| begun(&order(id).key(), skill);
+        assert!(of("1", "ohta-lamdon") && of("2", "ohta-lamdon") && of("3", "ohta-lamdon"));
+        assert!(!of("1", "ohta-check") && !of("3", "ohta-check") && !of("4", "ohta-lamdon"));
     }
 
     #[test]

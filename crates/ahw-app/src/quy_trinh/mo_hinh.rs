@@ -111,6 +111,11 @@ impl Model {
         self.skills.get(skill).map_or(&[], |o| &o.draft.steps)
     }
 
+    /// The steps on disk: a session was given their numbers, not those of the draft.
+    pub fn told_steps(&self, skill: &str) -> &[Step] {
+        self.skills.get(skill).map_or(&[], |o| &o.old.steps)
+    }
+
     /// Changes one step of the draft.
     pub fn with_step(&mut self, skill: &str, id: &str, change: impl FnOnce(&mut Step)) {
         if let Some(s) =
@@ -486,6 +491,8 @@ mod tests {
         let mut m = Model::load(&env);
         let o = redraw(&env, "ohta-lamdon", &AtomicBool::new(false)).unwrap();
         m.skills.insert("ohta-lamdon".into(), o);
+        // A step put in and not saved changes no number.
+        m.add_step("ohta-lamdon", None);
         let task = |name: &str, skill: &str, step, phase| {
             let track = Track {
                 skill: skill.into(),
@@ -494,6 +501,7 @@ mod tests {
                     called: Vec::new(),
                 },
                 begun: step.map(|n| (n, 1)).into_iter().collect(),
+                ..Track::default()
             };
             Task::new(name.into(), track, Spot::Order(name.into()), phase)
         };

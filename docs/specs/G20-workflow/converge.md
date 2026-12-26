@@ -43,3 +43,12 @@ Chạy app thật (bản debug) trên AI-OFT với hồ sơ riêng: plugin Teams
 Lỗi chỉ thấy khi chạy app thật, đã sửa: trang trắng vì gọi hook trong hook.
 
 Chưa thử: phiên Claude thật báo bước trên đơn thật; trợ lý thật gọi `process_orders` (mới có test).
+
+Lượt soát độc lập trước khi gộp tìm ra chín lỗi, đã sửa cả chín. Các lỗi chính:
+
+- Đơn đã có phiên mà không còn trong danh sách (chờ trả lời, đã dừng, đang tải tệp) lại hiện nút Chạy: wf_114.
+- Nút Chạy mở cả những đơn mà dòng đó không hiện: wf_109.
+- Hết hạn mức hoặc mở lại app thì mất tiến độ các bước: wf_112.
+- Đơn chờ hết hạn mức chiếm chỗ trong thứ tự hàng: wf_113.
+- Sơ đồ sửa chưa lưu làm lệch số bước của đơn đang chạy: wf_111.
+- Bảng phiên ghi lại tệp mỗi 2 giây dù không có gì đổi: looking_at_the_board_does_not_write_it.

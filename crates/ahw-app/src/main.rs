@@ -941,16 +941,18 @@ fn app() -> Element {
                         bell.write().push(Row::ring(ring, order_beat::now_ms()));
                     }
                     let look = intake.clone();
-                    let now = tokio::task::spawn_blocking(move || look.tasks()).await;
-                    if let Ok(mut now) = now {
+                    let rows = bell.peek().rows.clone();
+                    let now = tokio::task::spawn_blocking(move || {
                         let watched = (order_beat::sync().and_then(|s| s.orders()))
                             .map(|all| all.iter().map(|l| l.order.key()).collect());
-                        let rows = bell.peek();
-                        let fires = rows.rows.iter().filter_map(|r| r.fire.as_ref());
-                        quy_trinh::chay::add_matches(&mut now, fires, watched.as_ref());
-                        if *tasks.peek() != now {
-                            tasks.set(now);
-                        }
+                        let fires: Vec<_> = rows.into_iter().filter_map(|r| r.fire).collect();
+                        look.tasks(&fires, watched.as_ref())
+                    })
+                    .await;
+                    if let Ok(now) = now
+                        && *tasks.peek() != now
+                    {
+                        tasks.set(now);
                     }
                     tokio::time::sleep(Duration::from_secs(2)).await;
                 }
@@ -995,6 +997,10 @@ fn app() -> Element {
         let of = |r: &Row| r.fire.as_ref().is_some_and(|f| f.id == id);
         let at = bell.peek().rows.iter().position(of);
         if let Some(i) = at {
+            let line = tasks.peek().iter().find(|w| w.fire() == Some(&id)).cloned();
+            if let (Some(line), Some(fire)) = (line, bell.write().rows[i].fire.as_mut()) {
+                quy_trinh::chay::keep_shown(fire, &line.orders);
+            }
             ring_fire.call(i);
         }
     });

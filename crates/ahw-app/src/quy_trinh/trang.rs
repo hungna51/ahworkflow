@@ -276,10 +276,12 @@ fn Diagram(page: Page, skill: Option<String>) -> Element {
     // The show is an example: while it plays, the real sessions wait.
     let (mut said, mut glow) = (Vec::new(), None);
     if let (Some(row), false) = (&followed, lit.playing) {
-        glow = Some(don::follow(&mut lit, row, &steps));
+        let told = model.told_steps(&row.task.live.skill);
+        glow = Some(don::follow(&mut lit, row, told));
         said.push(format!("{}: {}", row.task.live.name, row.words));
     } else if !lit.playing {
-        said = light(&mut lit, &live, skill.as_deref(), &steps);
+        let told = skill.as_deref().map_or(&[][..], |s| model.told_steps(s));
+        said = light(&mut lit, &live, skill.as_deref(), told);
     }
     let name = (skill.as_ref())
         .and_then(|s| model.process(s))

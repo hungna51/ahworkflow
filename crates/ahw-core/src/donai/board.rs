@@ -32,7 +32,7 @@ pub enum Slot {
     Queued,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Entry {
     state: State,
     rounds: u32,
@@ -40,7 +40,7 @@ struct Entry {
     seq: u64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Data {
     next_seq: u64,
     orders: BTreeMap<String, Entry>,
@@ -160,8 +160,12 @@ impl Board {
         let _lock = locked(&self.path.with_extension("lock"))?;
         let mut data =
             read(&self.path)?.ok_or_else(|| format!("{} đã mất", self.path.display()))?;
+        let before = data.clone();
         let out = change(&mut data)?;
-        write(&self.path, &data)?;
+        // It is looked at every few seconds.
+        if data != before {
+            write(&self.path, &data)?;
+        }
         *self.last.lock().unwrap_or_else(PoisonError::into_inner) = data;
         Ok(out)
     }
@@ -274,6 +278,22 @@ mod tests {
         assert_eq!(b.start("7"), Ok(Slot::Queued));
         assert!(b.set("6", State::Running).is_err());
         assert_eq!(a.state("7"), Some(State::Queued));
+    }
+
+    #[test]
+    fn looking_at_the_board_does_not_write_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("board.json");
+        let board = Board::open(&path).unwrap();
+        board.start("1").unwrap();
+        // The same data in other bytes: a write would put the bytes of this app back.
+        let text = std::fs::read_to_string(&path).unwrap() + "\n";
+        std::fs::write(&path, &text).unwrap();
+        assert_eq!(
+            (board.line().len(), board.state("1")),
+            (0, Some(State::Running))
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     }
 
     #[test]

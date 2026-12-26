@@ -116,6 +116,23 @@ fn with_note(text: &str, note: &str) -> String {
     }
 }
 
+/// What the session is told when `d` is given to it.
+pub fn words_of(d: &Delivery) -> String {
+    let mut text = d.text.clone();
+    if d.started {
+        text = with_note(&text, AGAIN);
+    }
+    if d.not_before_ms > 0 {
+        text = with_note(&text, AFTER_LIMIT);
+    }
+    text
+}
+
+/// The same work once more: it goes on where it stopped.
+pub fn goes_on(text: &str) -> bool {
+    text.contains(AGAIN) || text.contains(AFTER_LIMIT)
+}
+
 impl Shared {
     /// The Python of the order sessions, never one of a folder they can write. The first
     /// search takes a while: not for the interface thread.
@@ -366,13 +383,7 @@ impl OrderAi {
         if !waits || self.holds(&s.order.key(), &delivery.id) {
             return;
         }
-        let mut text = delivery.text.clone();
-        if delivery.started {
-            text = with_note(&text, AGAIN);
-        }
-        if delivery.not_before_ms > 0 {
-            text = with_note(&text, AFTER_LIMIT);
-        }
+        let text = words_of(&delivery);
         s.limited.store(false, Ordering::SeqCst);
         lock(&s.queue).push_back(Msg {
             text,

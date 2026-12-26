@@ -13,6 +13,7 @@ use ahw_core::donai::inbox::{Delivery, Inbox, Notice};
 use ahw_core::donai::order::OrderRef;
 use ahw_core::donai::status::{self, Waiting};
 use ahw_core::plugins::PluginManager;
+use ahw_core::quy_trinh::dieu_kien::Fire;
 use dioxus::prelude::*;
 
 use super::hub::OrderAi;
@@ -22,7 +23,7 @@ use super::table::{StatusTable, TableRow, table_rows};
 use super::teams_plugin;
 use crate::assistant::{self, Assistant};
 use crate::bell::AssistantWaiting;
-use crate::quy_trinh::chay::{self, Phase, Rules, Spot, Task, Track};
+use crate::quy_trinh::chay::{self, Phase, Rules, Spot, Task, Track, add_matches};
 use crate::strings::t;
 
 /// How often the thread looks; the kept chats of orders less often.
@@ -127,7 +128,7 @@ impl Intake {
     }
 
     /// The sessions of a skill that run or wait now, and how far each is.
-    pub fn tasks(&self) -> Vec<Task> {
+    pub fn tasks(&self, fires: &[Fire], watched: Option<&BTreeSet<String>>) -> Vec<Task> {
         let looked = Looked {
             running: self.hub.running(),
             line: self.hub.line(),
@@ -149,6 +150,10 @@ impl Intake {
                 let name = name.unwrap_or_default();
                 all.push(Task::new(name, track, Spot::Chat(id), phase));
             }
+        }
+        if !fires.is_empty() {
+            let begun = self.now.begun(&all, now_ms());
+            add_matches(&mut all, fires, begun, watched);
         }
         all
     }
