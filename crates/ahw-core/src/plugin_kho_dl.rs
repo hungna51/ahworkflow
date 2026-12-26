@@ -12,6 +12,8 @@ use crate::plugin_kho_du::{answer, or_empty, query, text};
 /// Reads any table of the store.
 pub const TABLES: &str = "bang-kho";
 pub const VECTOR: &str = "vector";
+/// The customers' drawings by company and name.
+pub const DRAWINGS: &str = "ban-ve";
 /// Orders shown at a time.
 pub const LIST: u64 = 60;
 pub const PLATES: u64 = 100;
@@ -430,6 +432,119 @@ pub struct Found {
     pub ket_qua: Vec<Similar>,
 }
 
+/// The customers' drawings by name.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Drawings {
+    pub tong: u64,
+    pub ban_ve: Vec<Drawing>,
+    pub cong_ty: Vec<Firm>,
+    pub dem: DrawingCounts,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct DrawingCounts {
+    pub tong_ten: u64,
+    /// Files whose name nobody can tell.
+    pub chua_ro: u64,
+}
+
+/// One drawing: the files of a company with the same name.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Drawing {
+    pub id: String,
+    /// `None`: not known; the file stands alone.
+    pub ten: Option<String>,
+    #[serde(deserialize_with = "or_empty")]
+    pub khach: String,
+    pub tep: String,
+    /// The name is the number of a building site, so it holds for one lot only.
+    pub cong_trinh: bool,
+    pub so_don: u64,
+    pub don: Vec<DrawingOrder>,
+    #[serde(deserialize_with = "or_empty")]
+    pub ngay: String,
+    pub so_tep: u64,
+    pub pdf: bool,
+    pub cad: bool,
+}
+
+impl Drawing {
+    pub fn name(&self) -> &str {
+        self.ten.as_deref().unwrap_or(&self.tep)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct DrawingOrder {
+    pub id: Value,
+    pub ma: String,
+    #[serde(deserialize_with = "or_empty")]
+    pub ngay: String,
+    /// The file as this order names it.
+    #[serde(deserialize_with = "or_empty")]
+    pub tep: String,
+    #[serde(deserialize_with = "or_empty")]
+    pub duong_dan: String,
+}
+
+/// A drawing with its versions.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct WholeDrawing {
+    #[serde(flatten)]
+    pub ban_ve: Drawing,
+    /// Oldest first; one content once.
+    pub ban: Vec<Version>,
+    pub gan_giong: Vec<NearName>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Version {
+    pub id_don: Value,
+    pub phan: String,
+    pub tep: String,
+    /// `pdf` or `cad`.
+    pub loai: String,
+    /// Every name in the file, `;` between them.
+    pub ten: String,
+    #[serde(deserialize_with = "or_empty")]
+    pub nguon: String,
+    pub nguoi_sua: bool,
+    /// Replaced, ordered again; empty for the first one.
+    #[serde(deserialize_with = "or_empty")]
+    pub kieu: String,
+    #[serde(deserialize_with = "or_empty")]
+    pub ngay: String,
+    pub don: Vec<DrawingOrder>,
+    /// Said beside a CAD file.
+    #[serde(deserialize_with = "or_empty")]
+    pub nhac: String,
+    /// The pages with a small picture, by the names `vector` has for them.
+    #[serde(deserialize_with = "or_empty")]
+    pub trang: Vec<String>,
+}
+
+impl Version {
+    /// What finds the drawing this file is in, whatever its name is now.
+    pub fn file_id(&self) -> String {
+        format!("?|{}|{}/{}", text(&self.id_don), self.phan, self.tep)
+    }
+}
+
+/// A drawing whose name differs by a letter or two; the machine does not join them.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct NearName {
+    pub id: String,
+    pub ten: String,
+    pub so_don: u64,
+}
+
 /// The small picture of a record.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
@@ -542,6 +657,8 @@ pub struct Point {
     pub nhom: Value,
     /// The large point it hangs on.
     pub noi: Option<String>,
+    /// How many orders it stands for; 0 where a point is one record.
+    pub co: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]

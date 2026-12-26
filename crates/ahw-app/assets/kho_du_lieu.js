@@ -83,7 +83,7 @@ function paint() {
   drawn = P.map((q, j) => ({ ...q, j })).filter(q => !q.hidden).sort((a, b) => b.d - a.d);
   const zoom = Math.sqrt(Math.max(0.8, view.z));
   for (const q of drawn) {
-    const v = q.v, r = (v.hub ? 7 + Math.min(7, v.n / 9) : 3 + Math.min(4, v.n * 0.42)) * q.f * zoom * (q.j === chosen ? 1.25 : 1);
+    const v = q.v, r = (v.hub ? 7 + Math.min(7, v.n / 9) : v.co ? 2.5 + Math.min(6, v.co * 0.9) : 3 + Math.min(4, v.n * 0.42)) * q.f * zoom * (q.j === chosen ? 1.25 : 1);
     const alpha = near.has(q.j) ? 1 : flat ? 0.85 : Math.max(0.45, Math.min(1, 0.82 - q.d / 700));
     q.r = r;
     x.fillStyle = colorOf(v, q.j);
@@ -127,7 +127,7 @@ c.addEventListener("pointermove", e => {
   const q = under(e);
   c.style.cursor = q ? "pointer" : "";
   if (!q) return;
-  tip.textContent = [q.v.hub || q.v.ten, names[q.v.g], q.v.n + " đường nối"].filter(Boolean).join(" · ");
+  tip.textContent = [q.v.hub || q.v.ten, names[q.v.g], q.v.co ? q.v.co + " đơn" : q.v.n + " đường nối"].filter(Boolean).join(" · ");
   tip.hidden = false;
   tip.style.left = Math.max(4, Math.min(q.x + 14, box.clientWidth - tip.offsetWidth - 6)) + "px";
   tip.style.top = Math.max(4, q.y - 26) + "px";

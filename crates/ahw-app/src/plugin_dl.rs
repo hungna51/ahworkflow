@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ahw_core::plugin_kho::Kho;
+use ahw_core::plugin_kho_dl::DRAWINGS;
 use ahw_core::settings::{Settings, SettingsStore};
 use dioxus::prelude::*;
 use serde_json::Value;
@@ -14,7 +15,7 @@ use crate::plugin_dl_don::{Chats, ChatsView, Orders, OrdersView, Plates, PlatesV
 use crate::plugin_dl_ve::Overview;
 use crate::plugin_dl_vec::{Vectors, VectorsView};
 use crate::plugin_kho::{MAIN, focus};
-use crate::plugin_kho_bang::{Note, Talk, toast, use_kept_talk};
+use crate::plugin_kho_bang::{Note, Talk, toast_of, use_kept_talk};
 use crate::plugin_kho_bc::{Desk, WhoBox};
 use crate::plugin_kho_don::CHAT;
 use crate::plugin_tab::Run;
@@ -290,7 +291,8 @@ pub fn DataScreen(
                 if let Some(why) = (talk.refused)() {
                     p { class: "shrink-0 break-words text-[var(--err)]", role: "alert", "data-role": "kho-loi", {why} }
                 }
-                {toast(talk, disabled)}
+                // Names of drawings are all that is changed and taken back here.
+                {toast_of(DRAWINGS, talk, disabled)}
             }
             if (desk.asking)() {
                 WhoBox { desk, keep: keep_name }
@@ -357,6 +359,7 @@ pub(crate) fn branch(
         button {
             class: "kt-dong kt-con",
             r#type: "button",
+            "data-role": "nhanh-{name}",
             title,
             "aria-current": on.then_some("true"),
             "aria-expanded": open.map(|o| o.to_string()),
@@ -380,7 +383,7 @@ pub(crate) const WARN: &str = "--warn";
 /// Pressed while it is on.
 pub(crate) fn pill(name: &'static str, on: bool, pick: Callback<()>) -> Element {
     rsx! {
-        button { r#type: "button", "aria-pressed": on.to_string(), onclick: move |_| pick.call(()), {t(name)} }
+        button { r#type: "button", "data-role": name, "aria-pressed": on.to_string(), onclick: move |_| pick.call(()), {t(name)} }
     }
 }
 
@@ -388,6 +391,7 @@ pub(crate) fn pill(name: &'static str, on: bool, pick: Callback<()>) -> Element 
 mod tests {
     use std::cell::{Cell, RefCell};
 
+    use ahw_core::plugin_kho::Done;
     use ahw_core::plugin_kho_du::text;
     use serde_json::json;
 
@@ -472,6 +476,47 @@ mod tests {
             ("vector", "giong" | "tim") => {
                 json!({ "ket_qua": [{ "ban_ghi": record("V-2", "trang"), "diem": 0.91, "vi_sao": { "hinh": 0.93, "vat_lieu": 1.0, "do_day": 1.0 } }] })
             }
+            ("ban-ve", "ds") => {
+                let one = |id: &str, ten: Value, khach: Value| {
+                    json!({ "id": id, "ten": ten, "khach": khach, "tep": "V-1.pdf", "cong_trinh": id == "B-2", "so_don": 2,
+                        "don": [{ "id": 2, "ma": "900002", "ngay": "2026-12-25" }, { "id": 1, "ma": "900001", "ngay": null }],
+                        "ngay": "2026-12-25", "so_tep": 2, "pdf": true, "cad": id == "B-1" })
+                };
+                let all = if a["chua_ro"] == true {
+                    vec![one(
+                        "?|3|1-Bản vẽ khách/Drawing1.dxf",
+                        Value::Null,
+                        Value::Null,
+                    )]
+                } else if a["tim"] == "không có" {
+                    vec![]
+                } else {
+                    vec![
+                        one("B-1", json!("Dầm №6"), json!("Khách A")),
+                        one("B-2", json!("47121-51"), json!("Khách A")),
+                    ]
+                };
+                json!({ "tong": all.len(), "ban_ve": all, "cong_ty": [{ "ten": "", "so": 0 }, { "ten": "Khách A", "so": 2 }],
+                    "dem": { "tong_ten": 2, "chua_ro": 1 } })
+            }
+            ("ban-ve", "xem") => {
+                let file = |id: i64, kind: &str, kieu: Value| {
+                    json!({ "id_don": id, "phan": "1-Bản vẽ khách", "tep": format!("V-{id}.{}", if kind == "CAD" { "dxf" } else { "pdf" }), "loai": kind, "ten": "Dầm №6",
+                        "nguon": "tên tệp", "nguoi_sua": id == 2, "kieu": kieu, "ngay": "2026-12-25", "duong_dan": "D:\\khong-co\\v",
+                        "don": [{ "id": id, "ma": (900_000 + id).to_string(), "ngay": null, "tep": "V", "duong_dan": "D:\\khong-co\\v" }],
+                        "nhac": if kind == "CAD" { json!("CAD có thể khác PDF, làm theo PDF") } else { Value::Null },
+                        "trang": if kind == "PDF" { json!(["trang|1|1-Bản vẽ khách/V-1.pdf#1"]) } else { Value::Null } })
+                };
+                json!({ "id": "B-1", "ten": "Dầm №6", "khach": "Khách A", "tep": "V-1.pdf", "cong_trinh": false, "so_don": 2,
+                    "don": [{ "id": 2, "ma": "900002", "ngay": "2026-12-25" }], "ngay": null, "so_tep": 2, "pdf": true, "cad": true,
+                    "ban": [file(1, "PDF", Value::Null), file(2, "CAD", json!("差し替え"))],
+                    "gan_giong": [{ "id": "B-5", "ten": "Dầm №5", "so_don": 1 }] })
+            }
+            ("ban-ve", "so-do") => {
+                json!({ "tong": 2, "diem": [{ "id": "B-1", "ten": "Dầm №6", "id_don": 1, "nhom": null, "co": 2, "noi": "Khách A" }, { "id": "B-2", "ten": "47121-51", "id_don": 1, "nhom": null, "co": 1, "noi": null }],
+                    "canh": [{ "a": 0, "b": 1, "loai": "don" }], "nhom": [] })
+            }
+            ("vector", "anh") => json!({ "mime": "image/jpeg", "b64": "AAAA" }),
             _ => Value::Null,
         }
     }
@@ -489,6 +534,7 @@ mod tests {
         });
         let mut hoi = use_signal(|| None);
         let mut rev = use_signal(|| 0u32);
+        let mut xong = use_signal(|| None);
         let run = move |r: Run| {
             let Target::Query(stdin) = r.target else {
                 return;
@@ -499,12 +545,18 @@ mod tests {
                     (q["khoa"].as_str().unwrap().to_owned(), v)
                 })
                 .collect();
+            xong.set(stdin["lenh"].is_object().then(|| Done {
+                ban: 0,
+                viec: "Sửa tên bản vẽ".into(),
+                su: 7,
+            }));
             SENT.with_borrow_mut(|all| all.push(stdin));
             hoi.set(Some(said));
             rev += 1;
         };
         let kho = Kho {
             hoi: hoi(),
+            xong: xong(),
             ..Kho::default()
         };
         rsx! { DataScreen { title: "Kho dữ liệu", kho, lost: None, run, on_retry: |()| {}, disabled: false, rev: rev(), first } }
@@ -646,9 +698,94 @@ mod tests {
         let h = Page::new(|| rsx! { Shown { first: 4, order: None } }).html();
         holds(
             &h,
-            &["dl-chua-bat", "Chưa có vector nào", "Tệp CAD vẫn so được"],
+            &[
+                "dl-chua-bat",
+                "Chưa có vector nào",
+                "Tấm đã làm vẫn so được",
+            ],
         );
         assert_eq!(asked(), ["vector bo", "bang-kho doc"]);
+    }
+
+    /// The names need no vector, and nothing is asked about them before they are opened.
+    fn names() -> Page {
+        VECTOR_ON.set(false);
+        SENT.with_borrow_mut(Vec::clear);
+        let mut p = Page::new(|| rsx! { Shown { first: 4, order: None } });
+        assert!(!asked().iter().any(|q| q.starts_with("ban-ve")));
+        p.press("nhanh-Bản vẽ theo tên");
+        p
+    }
+
+    #[test]
+    fn the_drawings_stand_by_name_with_their_orders_and_versions() {
+        let h = names().html();
+        assert_controls_named(&h);
+        holds(
+            &h,
+            &[
+                "Tấm đã làm",
+                "Chưa rõ tên",
+                "Khách A",
+                "Chưa ghi công ty",
+                "Dầm №6",
+                "900002",
+                "PDF, CAD (2)",
+                "Bản đầu",
+                "差し替え",
+                "CAD có thể khác PDF, làm theo PDF",
+                "Dầm №5",
+                "Máy không tự gộp",
+                "data:image/jpeg;base64,AAAA",
+                // The files are on the server, so there is nothing to open here.
+                "dl-tep-xa",
+            ],
+        );
+        assert!(!h.contains("dl-mo-tep"), "{h}");
+        // The newest version is on top.
+        assert!(h.find("V-2.dxf") < h.find("V-1.pdf"), "{h}");
+        // Each file says its own kind.
+        assert!(h.contains(">CAD<") && h.contains(">PDF<"), "{h}");
+    }
+
+    #[test]
+    fn the_drawings_also_stand_on_a_map_without_likeness() {
+        let mut p = names();
+        p.press("dl.v_points");
+        let h = p.html();
+        assert_controls_named(&h);
+        holds(&h, &["dl-so-do", "2 bản vẽ", "Cùng một đơn", "Dầm №6"]);
+        assert!(!h.contains('%'), "{h}");
+    }
+
+    #[test]
+    fn a_name_is_written_for_one_file_of_one_order_by_a_person() {
+        let mut p = names();
+        p.press("dl-sua-ten");
+        p.write("dl-ten-moi", " Dầm №7 ");
+        p.press("dl-luu-ten");
+        // Nobody said who they are yet.
+        holds(&p.html(), &["kho-ai"]);
+        p.write("kho-ten-toi", "An");
+        p.press("kho-ai-ghi");
+        let sent = SENT.with_borrow(|all| Value::from(all.clone()).to_string());
+        holds(
+            &sent,
+            &[
+                "\"sua-ten\"",
+                "\"ten\":\"Dầm №7\"",
+                "\"tep\":\"V-1.pdf\"",
+                "\"thay_mat\":\"An\"",
+            ],
+        );
+        // Taken back by the only tool this tab may change names with.
+        p.press("kho-hoan-tac");
+        let last = SENT.with_borrow(|all| all.last().unwrap()["lenh"].clone());
+        assert_eq!(last["cong_cu"], "ban-ve");
+        assert_eq!(
+            (&last["args"]["hanh_dong"], &last["args"]["su"]),
+            (&json!("hoan-tac"), &json!(7))
+        );
     }
 
     #[test]

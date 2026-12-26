@@ -173,6 +173,10 @@ td .kt-vet dd::after { content: "\A"; white-space: pre; }
 /* The record beside the list is narrow: the plate is already named, its ID stands in the knowledge store. */
 .kd .kd-ma { display: none; }
 .kd-ben td { text-wrap: pretty; }
+.kd-ben-rong { width: 380px; }
+.kd-cty { margin-top: 12px; }
+.kd-ban { display: grid; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-c); }
+.kd-trang { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
 .kd-h4 { margin: 18px 0 6px; font-weight: 600; }
 .kd-nhom { margin: 12px 10px 4px; font-weight: 600; }
 .kd-nhom:first-child { margin-top: 2px; }
@@ -275,6 +279,7 @@ td > .kd-tn { width: 64px; }
   .kd-vt > *, .kd-hai > * { flex: none; min-width: 0; }
   .kd-vt > .kd-ben { width: auto; overflow: visible; padding: 0; }
   .kd .kd-nhom { display: none; }
+  .kd-cty { display: contents; }
   .kd-nhs { display: flex; }
   .kd-nhs label { flex: none; min-height: 40px; white-space: nowrap; }
   .kd-map { flex: none; height: 300px; }
