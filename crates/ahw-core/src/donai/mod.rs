@@ -5,6 +5,7 @@ pub mod board;
 pub mod coordinator;
 pub mod inbox;
 pub mod intake;
+pub mod lists;
 pub mod order;
 pub mod outbox;
 pub mod settings;

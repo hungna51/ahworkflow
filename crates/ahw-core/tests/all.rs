@@ -131,6 +131,7 @@ mod g21_kho_du_lieu;
 mod g22_cai_dat;
 mod g22_don;
 mod g22_workflow;
+mod g23_dieu_phoi;
 mod g6b_state;
 mod i155_unconfigured_block;
 mod kh01_keep_off;

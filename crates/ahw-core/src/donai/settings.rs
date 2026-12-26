@@ -27,8 +27,7 @@ pub struct Settings {
     /// What the status column gets with a check request and with a finished order.
     pub check_status: String,
     pub done_status: String,
-    /// The person told of a finished order (empty: the order's checker), and asked when the
-    /// order names nobody in charge.
+    /// The person told of a finished order, and asked, when the order names nobody in charge.
     pub owner: String,
     /// The Teams names of the short names in the column of the person in charge:
     /// `short = name; short = name` (item 46b).
