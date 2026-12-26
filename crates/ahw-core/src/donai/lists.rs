@@ -2,7 +2,7 @@
 //! the model never counts. Days are the days of Việt Nam.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
@@ -262,13 +262,29 @@ pub(super) fn answer(
     let now = now();
     let today = now.date_naive();
     let filter = Filter::new(args, today)?;
-    let sign = |row: &Row| twice.as_ref().ok().and_then(|t| t.sign(row));
+    if !filter.status.is_empty() && !source.rows.iter().any(|r| has(&r.status, &filter.status)) {
+        let known: BTreeSet<&str> = (source.rows.iter())
+            .flat_map(|r| r.status.split(',').map(str::trim))
+            .filter(|s| !s.is_empty())
+            .collect();
+        let known: Vec<&str> = known.into_iter().collect();
+        return Err(format!(
+            "không đơn nào có trạng thái `{}`. Các trạng thái đang có: {}",
+            filter.status,
+            known.join("; ")
+        ));
+    }
+    // Looked up once: each may read the disk.
+    let signs: BTreeMap<&str, &str> = (twice.iter())
+        .flat_map(|t| (source.rows.iter()).filter_map(|r| Some((r.id.as_str(), t.sign(r)?))))
+        .collect();
+    let sign = |row: &Row| signs.get(row.id.as_str()).copied();
     let mut told: Vec<(&Row, &str)> = (source.rows.iter())
         .filter_map(|r| Some((r, sign(r)?)))
         .collect();
     told.sort_by(|(a, _), (b, _)| order(a, b));
 
-    let is_late = |r: &&Row| r.due.is_some_and(|d| d < today);
+    let is_late = |r: &&Row| !r.done && r.due.is_some_and(|d| d < today);
     let mut stopped = Vec::new();
     let mut rows: Vec<&Row> = source.rows.iter().filter(|r| filter.takes(r)).collect();
     if filter.late {

@@ -32,6 +32,9 @@ Lọc theo hạn làm ở AHW, không ở plugin: AHW phải đọc cả nguồn
 | G23-09 | Chỉ chạy lệnh đọc của plugin; không có công cụ gửi, sửa, tải |
 | G23-10 | Đã đọc tin của đơn thì mở phiên phải hỏi; chưa đọc thì chạy thẳng |
 | G23-11 | `ToolSearch` chỉ nạp được công cụ của Điều phối |
+| G23-12 | Hai tin gửi cùng chữ: mỗi tin có người trả lời riêng |
+| G23-13 | Xem một đơn và tình trạng phiên cũng nêu đơn giao trùng |
+| G19-236 | Nộp bài tag người phụ trách, không tag người check; không tìm ra người thì không gửi |
 | I-HD-15 (plugin) | Tổng, đã xong, cột được nêu, tên nguồn |
 
 G19-126 đổi danh sách công cụ từ hai thành bốn, theo spec mục 5.

@@ -104,10 +104,15 @@ impl Desk {
             })
     }
 
-    /// Who a question is for, by the names Teams has: everyone in the column of the person in
+    /// Who a question or a finished order is for, by the names Teams has: everyone in the column of the person in
     /// charge, or the one of the settings when it is empty. One name that is not one member of
     /// the channel is an error, also told to the PO in the chat and at the bell.
-    fn in_charge(&self, info: &OrderInfo, settings: &Settings) -> Result<Vec<String>, String> {
+    fn in_charge(
+        &self,
+        info: &OrderInfo,
+        settings: &Settings,
+        kind: SendKind,
+    ) -> Result<Vec<String>, String> {
         let column = if info.in_charge.is_empty() {
             settings.owner.trim()
         } else {
@@ -130,11 +135,15 @@ impl Desk {
             None if !names.is_empty() => Ok(names),
             why => {
                 let why = why.unwrap_or_else(|| format!("cột 担当者 ghi `{column}`."));
-                let text = format!("Chưa gửi câu hỏi: {why}");
+                let (what, id) = match kind {
+                    SendKind::Submit => ("Chưa nộp bài", "submit"),
+                    _ => ("Chưa gửi câu hỏi", "ask"),
+                };
+                let text = format!("{what}: {why}");
                 self.note(text.clone());
                 // The error stands without the bell.
                 let _ = Inbox::new(&self.data_dir).notify(Notice {
-                    id: format!("ask:{}:{column}", self.order.key()),
+                    id: format!("{id}:{}:{column}", self.order.key()),
                     kind: NoticeKind::Problem,
                     who: format!("Đơn {}: {text}", info.code),
                     code: info.code.clone(),
@@ -157,13 +166,12 @@ impl Desk {
             .map(|f| Self::own_file(f.as_str().unwrap_or_default(), &own))
             .collect::<Result<Vec<_>, _>>()?;
         let (status, tags) = match kind {
-            SendKind::Submit if !settings.owner.trim().is_empty() => (
+            SendKind::Submit => (
                 settings.done_status.as_str(),
-                vec![settings.owner.trim().to_owned()],
+                self.in_charge(&info, &settings, kind)?,
             ),
-            SendKind::Submit => (settings.done_status.as_str(), info.checkers),
             SendKind::Check => (settings.check_status.as_str(), info.checkers),
-            SendKind::Question => (ASKED, self.in_charge(&info, &settings)?),
+            SendKind::Question => (ASKED, self.in_charge(&info, &settings, kind)?),
         };
         let draft = Draft {
             order: self.order.key(),
@@ -262,7 +270,12 @@ impl Desk {
                  chỗ tự quyết trong tin gửi check."
             )),
             // Nobody to send it to: the PO gets the card instead.
-            Ask::Owner if info.is_ok_and(|i| self.in_charge(&i, &settings).is_err()) => Value::Null,
+            Ask::Owner
+                if info
+                    .is_ok_and(|i| self.in_charge(&i, &settings, SendKind::Question).is_err()) =>
+            {
+                Value::Null
+            }
             Ask::Owner => {
                 let questions = ask::parse(args)?;
                 let dir = args["files_dir"].as_str().ok_or("thiếu thư mục hình")?;
@@ -291,7 +304,7 @@ impl Desk {
 pub fn ask_owner(desk: &Desk, questions: &[Question], files_dir: &Path) -> Result<String, String> {
     let settings = Settings::load(&desk.data_dir);
     let info = desk.teams.order_info()?;
-    let tags = desk.in_charge(&info, &settings)?;
+    let tags = desk.in_charge(&info, &settings, SendKind::Question)?;
     let folder = desk.order.folder(&desk.data_dir).join("hoi");
     fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let mut files = Vec::new();
@@ -413,8 +426,8 @@ pub fn order_session(desk: Arc<Desk>) -> OrderSession {
         ),
         tool(
             "nop_bai",
-            "Nộp hoàn thành đơn. AHW tự đặt đơn, người được tag và cột trạng thái, và quyết gửi \
-             ngay hay chờ PO duyệt.",
+            "Nộp hoàn thành đơn. AHW tự tag người phụ trách của đơn (cột 担当者), tự đặt cột \
+             trạng thái, và quyết gửi ngay hay chờ PO duyệt.",
             message,
             Level::Direct,
         ),

@@ -2,7 +2,7 @@
 //! the sessions of AHW, and hand a message to an order's session. It has no tool that sends
 //! or changes anything on Teams.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -71,38 +71,43 @@ fn send_line(s: &SendLine) -> Value {
 
 /// The sessions of AHW, each with how its order stands on Lists.
 fn sessions(data_dir: &Path, plugin: &PluginNow) -> Result<Value, String> {
-    let rows = status::rows(data_dir, now_ms())?;
-    let mut read: BTreeMap<&str, Result<Source, String>> = BTreeMap::new();
-    if !rows.is_empty() {
-        let run = plugin().ok_or("chưa cài plugin Teams".to_owned());
-        for r in &rows {
-            read.entry(&r.order.source).or_insert_with(|| {
-                let (_, run) = run.as_ref().map_err(Clone::clone)?;
-                lists::read(&**run, &r.order.source)
-            });
+    let rows = status::rows(data_dir, now_ms());
+    let all = rows.as_ref().map_err(Clone::clone)?;
+    let settings = Settings::load(data_dir);
+    let mut wrong = Vec::new();
+    let mut read: BTreeMap<&str, (Source, Option<Twice>)> = BTreeMap::new();
+    let names: BTreeSet<&str> = all.iter().map(|r| r.order.source.as_str()).collect();
+    for name in names {
+        let one = plugin()
+            .ok_or("chưa cài plugin Teams".to_owned())
+            .and_then(|(_, run)| Ok((lists::read(&*run, name)?, run)));
+        match one {
+            Ok((source, run)) => {
+                let twice = twice(&*run, name, &rows, &settings)
+                    .map_err(|e| wrong.push(format!("chưa kiểm được đơn giao trùng: {e}")));
+                read.insert(name, (source, twice.ok()));
+            }
+            Err(why) => wrong.push(why),
         }
     }
-    let orders: Vec<Value> = (rows.iter())
+    let orders: Vec<Value> = (all.iter())
         .map(|r| {
             let mut v = json!({
                 "nguon": r.order.source, "don": r.order.id, "ma": r.code, "do_kho": r.level,
                 "dang_o": r.waiting.words(),
                 "da_gui": r.sends.iter().map(send_line).collect::<Vec<_>>(),
             });
-            if let Ok(source) = &read[r.order.source.as_str()] {
-                v["lists"] = match source.rows.iter().find(|x| x.id == r.order.id) {
-                    Some(row) => row.brief(),
-                    None => json!("không còn trên Lists"),
-                };
+            if let Some((source, twice)) = read.get(r.order.source.as_str()) {
+                let row = source.rows.iter().find(|x| x.id == r.order.id);
+                v["lists"] = row.map_or_else(|| json!("không còn trên Lists"), lists::Row::brief);
+                if let Some(why) = row.and_then(|row| twice.as_ref()?.sign(row)) {
+                    v["giao_trung"] = json!(why);
+                }
             }
             v
         })
         .collect();
     let mut out = json!({ "don": orders });
-    let wrong: Vec<&str> = read
-        .values()
-        .filter_map(|r| r.as_ref().err().map(String::as_str))
-        .collect();
     if !wrong.is_empty() {
         out["lists_loi"] = json!(wrong.join("; "));
     }

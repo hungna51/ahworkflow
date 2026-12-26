@@ -301,7 +301,7 @@ fn maker(
 ) -> MakeAgent {
     Arc::new(move |parts| {
         let mut settings = load_settings(&data_dir);
-        // The coordinator is always Claude Code, restricted, with its own two tools.
+        // The coordinator is always Claude Code, restricted, with its own tools.
         if coordinator_id(&data_dir).as_deref() == Some(parts.log.id()) {
             let id = parts.log.id().to_owned();
             let model = settings.model.clone().unwrap_or_default();

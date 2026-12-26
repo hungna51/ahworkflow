@@ -231,17 +231,16 @@ pub(super) fn replies(
     };
     let wanted = plain(check);
     let from = local(sent_ms.saturating_sub(SKEW_MS))?;
-    // The server's own time of the check, when it is found: the clocks then agree.
+    let sent = local(sent_ms)?;
+    // The server's own time of the check, when it is found: the clocks then agree. The same
+    // words may have gone out more than once.
     let found = (thread.iter())
         .filter(|m| same(m) && !wanted.is_empty())
         .filter(|m| plain(m["noi_dung"].as_str().unwrap_or_default()).contains(&wanted))
         .filter_map(written)
         .filter(|at| *at >= from)
-        .max();
-    let since = match found {
-        Some(at) => at,
-        None => local(sent_ms)?,
-    };
+        .min_by_key(|at| (*at - sent).abs());
+    let since = found.unwrap_or(sent);
     Ok((thread.iter())
         .filter(|m| !same(m))
         .filter_map(|m| Some((m["nguoi"].as_str()?.trim().to_owned(), written(m)?)))

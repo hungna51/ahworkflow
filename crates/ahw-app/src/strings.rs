@@ -2635,7 +2635,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ),
     (
         "donai.owner",
-        "Người phụ trách (nộp bài: để trống thì tag người check; hỏi: dùng khi đơn trống cột 担当者)",
+        "Người phụ trách (nộp bài và hỏi: dùng khi đơn trống cột 担当者)",
     ),
     (
         "donai.owner_names",
