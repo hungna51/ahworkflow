@@ -263,6 +263,106 @@ fn g19_22_the_reply_and_its_cost_are_logged_and_the_next_turn_resumes() {
     assert_eq!(seen.runs[0].1, seen.runs[1].1);
 }
 
+/// The work Claude Code says is running behind the turn.
+fn behind(ids: &[&str]) -> Value {
+    let tasks: Vec<Value> = (ids.iter())
+        .map(|id| json!({"task_id": id, "task_type": "local_agent"}))
+        .collect();
+    json!({"type": "system", "subtype": "background_tasks_changed", "tasks": tasks})
+}
+
+/// G19-241: the process of a turn ends with it, and with the process its agents: three checks of
+/// orders were cut off on 26/12/2026.
+#[test]
+fn g19_241_a_turn_waits_for_the_work_it_left_running() {
+    let r = rig();
+    let cli = fake(|v| {
+        if !is_user(v) {
+            return vec![];
+        }
+        vec![
+            init("s-1"),
+            behind(&["a", "b"]),
+            say("checks are running"),
+            done("s-1", 0.01),
+            behind(&["b"]),
+            init("s-1"),
+            say("a is right"),
+            // The other ends while Claude Code still answers.
+            behind(&[]),
+            done("s-1", 0.02),
+            init("s-1"),
+            say("b is right"),
+            done("s-1", 0.03),
+        ]
+    });
+    let run = run_on(&r, &cli, Mode::Auto);
+    let out = run.agent.run_turn("check", None, &NO).unwrap();
+    assert_eq!(out.text, "checks are running\n\na is right\n\nb is right");
+    let all = events(&run.log);
+    let (mut texts, mut tokens, mut cost) = (Vec::new(), 0, 0.0);
+    for e in &all {
+        if let E::Assistant {
+            text,
+            tokens_in,
+            cost: c,
+            ..
+        } = e
+        {
+            texts.push(text.as_str());
+            tokens += tokens_in;
+            cost += c;
+        }
+    }
+    assert_eq!(texts, ["checks are running", "a is right", "b is right"]);
+    assert_eq!(tokens, 3 * 1015);
+    assert!((cost - 0.03).abs() < 1e-9);
+    // Said once, not after each of them.
+    let notes = |e: &&E| matches!(e, E::SystemNote { text } if text.contains("chạy nền"));
+    assert_eq!(all.iter().filter(notes).count(), 1);
+}
+
+/// G19-242: the user can stop the wait, and what ended without an answer does not hold the turn.
+#[test]
+fn g19_242_the_wait_for_work_left_running_ends() {
+    let r = rig();
+    let cli = fake(|v| match is_user(v) {
+        true => vec![
+            init("s-1"),
+            behind(&["a"]),
+            say("running"),
+            done("s-1", 0.01),
+        ],
+        false => vec![],
+    });
+    let run = run_on(&r, &cli, Mode::Auto);
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker = {
+        let (agent, stop) = (Arc::clone(&run.agent), Arc::clone(&stop));
+        std::thread::spawn(move || agent.run_turn_report("check", None, &stop))
+    };
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!worker.is_finished(), "it did not wait");
+    stop.store(true, Ordering::SeqCst);
+    assert_eq!(worker.join().unwrap().end, TurnEnd::Stopped);
+
+    let cli = fake(|v| match is_user(v) {
+        true => vec![
+            init("s-1"),
+            behind(&["a"]),
+            say("running"),
+            done("s-1", 0.01),
+            behind(&[]),
+        ],
+        false => vec![],
+    });
+    let run = run_on(&r, &cli, Mode::Auto);
+    let from = Instant::now();
+    let out = run.agent.run_turn("check", None, &NO).unwrap();
+    assert_eq!(out.text, "running");
+    assert!(from.elapsed() < Duration::from_secs(15));
+}
+
 #[test]
 fn g19_23_tools_of_claude_code_appear_in_the_chat() {
     let r = rig();

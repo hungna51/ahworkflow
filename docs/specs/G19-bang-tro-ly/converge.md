@@ -48,7 +48,7 @@ So `spec.md` với code và test trên `main` sau khi gộp ba đợt, kèm ph�
 | 27. Chọn model và mức suy nghĩ | G19-21, 42 | Không |
 | 28. Đính kèm, `@`, `/`, diff, chi phí, hạn mức | G19-30, 32, 33, 44, 47, 49 | Cảnh báo hạn mức thật chưa gặp |
 | 29. Hộp nhắc khi đổi bộ máy | G19-34, 45 | Chỉ test |
-| 30. Lịch sử chung, có nhãn, mở lại chat tiếp | G19-22, 49 | Không |
+| 30. Lịch sử chung, có nhãn, mở lại chat tiếp | G19-22, 49; chờ việc chạy nền: G19-241, 242 | Không |
 | Chạy thử trước đợt 2 | `chay-thu-dot-2.md` điểm 1 đến 11 đạt | Điểm 12 chưa thử. agy mới thử bằng dòng lệnh |
 
 ## Đợt 3

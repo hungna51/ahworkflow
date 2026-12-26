@@ -72,6 +72,7 @@ Giao ba đợt. Đợt sau chỉ bắt đầu khi đợt trước đã chạy đ
 28. Có đủ: đính kèm và dán ảnh, `@tệp`, lệnh `/` và skill đã cài, diff mỗi lần sửa tệp, chi phí, token và cảnh báo hạn mức. Số liệu nào Claude Code không cung cấp thì ghi "không có số liệu", không đoán.
 29. **Đổi bộ máy giữa cuộc chat**: hiện hộp nhắc rằng bộ máy mới chỉ nhận bản tóm tắt, có thể mất chi tiết và tốn thêm token. Đồng ý thì chuyển tóm tắt rồi chat tiếp; không thì giữ như cũ.
 30. Lịch sử gồm cả hai loại, có nhãn bộ máy. Mở lại app thì xem và chat tiếp được.
+    - Bổ sung ngày 26/12/2026 (PO bảo sửa): Claude Code kết lượt mà còn việc chạy nền (subagent, lệnh nền) thì app giữ nó chạy tới khi các việc đó xong và nó trả lời tiếp, áp dụng cả bảng chính và phiên đơn. Trong lúc đợi có một dòng báo số việc còn chạy, thẻ xin phép vẫn hiện, bấm Dừng thì các việc đó dừng theo. Tin gõ thêm vẫn xếp hàng như khi đang chạy. Im 30 phút thì thôi đợi.
 
 ### Chạy thử trước khi viết đợt 2
 
