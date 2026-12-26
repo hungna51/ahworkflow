@@ -1,7 +1,7 @@
 # G23: Điều phối đọc được đơn trên Lists
 
 Ngày: 26/12/2026.
-Trạng thái: **chờ PO duyệt**. Các câu cần PO quyết nằm ở mục 8, đã có lựa chọn sẵn.
+Trạng thái: **PO đã duyệt ngày 26/12/2026**, theo các lựa chọn ở mục 8.
 
 ## 0. Vì sao làm
 
