@@ -381,3 +381,285 @@ fn what_the_second_review_got_through_asks() {
         "find FAR -name '*.md' -type f",
     ]);
 }
+
+/// Where the plugin context-mode keeps the program that reads the rest of a long result.
+const SEARCH: &str = "~/.claude/plugins/cache/context-mode/context-mode/2.2.7/search.mjs";
+
+fn home() -> String {
+    let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME"));
+    home.unwrap().replace('\\', "/")
+}
+
+/// G19-236: the first card of 26/12/2026.
+#[test]
+fn the_rest_of_a_long_result_is_read_without_a_card() {
+    let r = Rig::new();
+    let own = slashes(r.own.path());
+    let search = SEARCH.replace('~', &home());
+    let back = search.replace('/', "\\");
+    r.all_pass(&[
+        &format!(
+            "cd '{own}'; S='{back}'; node \"$S\" sc '' '{own}'; echo; echo =====OVERDUE; node \"$S\" sd '' '{own}'"
+        ),
+        &format!("node '{back}' s2by 'Đọc phần xét' '{own}'"),
+        &format!("node {SEARCH} s8"),
+        &format!("node {} s8 x", SEARCH.replace("2.2.7", "3.0.0")),
+        &format!("cd ~; for s in s8 s9; do node '{search}' $s 'a b' '{own}' | head -c 6500; echo; done"),
+        "f=FAR/repo; grep -n x \"$f/notes.md\"",
+    ]);
+    let one = format!("node '{back}' s2by 'Đọc phần xét' '{own}'");
+    assert_eq!(r.powershell(&one), Guard::Pass);
+    let two = format!("$s='{back}'; foreach($i in 's1','s2'){{ node $s $i '' '{own}' }}");
+    assert!(matches!(r.powershell(&two), Guard::Ask(_)), "two values");
+    r.all_ask(&[
+        // Another program, or this one on the results of another folder.
+        &format!("node {} s8 x", SEARCH.replace("search", "run")),
+        &format!(
+            "node {} s8 x",
+            SEARCH.replace("cache/context-mode", "cache/other")
+        ),
+        &format!("node {SEARCH} s8 x FAR"),
+        &format!("node -r FAR/a.js {SEARCH} s8 x"),
+        &format!("cd FAR; node {SEARCH} s8 x"),
+        "node FAR/search.mjs s8 x",
+        &format!("node {SEARCH}/../../../../../../x/search.mjs s8 x"),
+        // What a variable holds is followed, and only where it is sure.
+        "x=.ssh/config; cat ~/$x",
+        "x=~/.ssh; cat $x/config",
+        "x=FAR/repo; true && x=$HOME/.ssh; cat $x/config",
+        "x=a.txt; for i in FAR/*; do cat ~/$x; x=.ssh/config; done",
+        "x=a | true; cat ~/$x",
+        "PATH=FAR; ls FAR",
+        "x=1 FAR/repo/a.exe",
+    ]);
+}
+
+/// G19-237: the second card of 26/12/2026, and the shapes of others.
+#[test]
+fn a_powershell_script_that_only_reads_needs_no_card() {
+    let r = Rig::new();
+    for c in [
+        r#"$r='FAR/repo'; Select-String -Path "$r\*.md" -Pattern 'x' -Encoding utf8 | Select-Object -First 8 | ForEach-Object { $_.Filename+': '+$_.Line.Trim() }; foreach($b in 'FAR','FAR/skills'){ if(Test-Path "$b\don"){ "don: $b\don"; foreach($m in 'm-1','m-2'){ if(Test-Path "$b\don\$m"){ "$m => " + ((Get-ChildItem "$b\don\$m" -Recurse -File | Select-Object -First 25 -Expand Name) -join ', ') } else {"$m => chưa có"} } } }"#,
+        r#"$t=(Get-Item FAR/skills).Target; "target: $t"; $r=$t -replace '\\\.claude\\skills\\one.*$',''; Get-ChildItem $r -ErrorAction SilentlyContinue | Select-Object -First 40 -Expand Name; Get-Content "$t\ghi.md" -Encoding utf8"#,
+        "Get-ChildItem FAR/repo -Recurse -Filter *.md | % { \"== $($_.Name)\"; Get-Content $_.FullName -TotalCount 5 }",
+        "Get-ChildItem FAR | Select-Object Name,@{n='KB';e={[math]::Round($_.Length/1KB,1)}} | Format-Table -AutoSize | Out-String",
+        "$n = 0; Get-ChildItem FAR -File 2>$null | Where-Object { $_.Length -gt 10 } | ForEach-Object { $n++ }; \"$n tệp\"",
+        "try { [IO.File]::ReadAllText('FAR/repo/notes.md') } catch { 'lỗi' }",
+        "cd FAR/repo; Get-Content notes.md | Measure-Object -Line",
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Content FAR/repo/notes.md",
+        "$h = Join-Path $HOME '.claude/skills'; Get-ChildItem $h -Directory",
+    ] {
+        assert_eq!(r.powershell(c), Guard::Pass, "should not ask: {c}");
+    }
+}
+
+/// G19-238: the same shapes that write, run something or read keys.
+#[test]
+fn a_powershell_script_that_does_more_asks() {
+    let r = Rig::new();
+    for c in [
+        "$x='FAR/a.txt'; 'a' > $x",
+        "$x='FAR/a.txt'; 'a' | Set-Content $x",
+        "$x='FAR/a.txt'; 'a' | Out-File $x",
+        "foreach($f in 'a'){ Copy-Item FAR/repo/notes.md \"FAR/$f\" }",
+        "Get-ChildItem FAR | % { $_.Delete() }",
+        "Get-ChildItem FAR | % Delete",
+        "Get-ChildItem FAR | % { $_.CopyTo('FAR/b') }",
+        "$f=Get-Item FAR/repo/notes.md; $f.Replace('FAR/b','FAR/c')",
+        "$f=Get-Item FAR/repo/notes.md; $f.IsReadOnly = $true",
+        "$f=Get-Item FAR/repo/notes.md; $m='Delete'; $f.$m()",
+        "Get-ChildItem FAR | % { & $_.FullName }",
+        "& 'FAR/repo/a.exe'",
+        ". FAR/repo/a.ps1",
+        "FAR/repo/a.exe",
+        "$b={ Get-ChildItem FAR }; & $b",
+        "[IO.File]::WriteAllText('FAR/a','x')",
+        "[Diagnostics.Process]::Start('FAR/repo/a.exe')",
+        "$t=[IO.File]; $t::Delete('FAR/a')",
+        "Get-ChildItem FAR | Tee-Object FAR/a.txt",
+        "Get-Content FAR/repo/notes.md | Invoke-Expression",
+        "if (Test-Path FAR) { Remove-Item FAR/repo }",
+        "function Get-Item { x }; Get-Item FAR",
+        "Set-Alias gci x; gci FAR",
+        "$PSDefaultParameterValues['*:Path']='x'; Get-Content FAR/repo/notes.md",
+        "sort.exe FAR/repo/notes.md /o FAR/b",
+        "$x=@{Path='FAR/a'}; Get-Content @x",
+        "$env:PATH='FAR'; Get-ChildItem FAR",
+        "$env:ANTHROPIC_API_KEY; Get-ChildItem FAR",
+        "git -C FAR push",
+        // Keys.
+        "$h=$HOME; Get-Content \"$h/.ssh/config\"",
+        "$h=\"$HOME/.ssh\"; Get-ChildItem $h",
+        "foreach($d in '.aws','x'){ Get-ChildItem \"$HOME/$d\" }",
+        "Get-Content (Join-Path $HOME '.ssh/config')",
+        "\"$HOME/.ssh/config\" | Get-Content",
+        "Get-ChildItem $HOME | % { Get-Content $_.FullName }",
+        "Get-ChildItem $HOME -Recurse | Select-String token",
+        "$HOME | Get-ChildItem -Recurse | Get-Content",
+        "$HOME | % { Get-ChildItem $_ -Recurse | Get-Content }",
+        "cd $HOME; Get-ChildItem -Recurse | Get-Content",
+        "$p=(Get-Item FAR).Parent; Get-ChildItem $p -Recurse | Get-Content",
+        "foreach($n in Get-Content FAR/repo/notes.md){ Get-Content \"$HOME/$n\" }",
+        "Get-Content FAR/repo/../../../../.ssh/config",
+        "Get-Content '//host/share/a.txt'; $x=1",
+        "$a = 'a'; Get-Content \"$env:LOCALAPPDATA/Google/$a\"",
+    ] {
+        assert!(matches!(r.powershell(c), Guard::Ask(_)), "should ask: {c}");
+    }
+}
+
+/// G19-239: git that only shows.
+#[test]
+fn git_that_only_shows_needs_no_card() {
+    let r = Rig::new();
+    let git = r.far.path().join("repo/.git");
+    std::fs::create_dir(&git).unwrap();
+    std::fs::write(git.join("config"), "[core]\n\tbare = false\n").unwrap();
+    r.all_pass(&[
+        "cd FAR/repo; git status --short -- src; git diff --stat -- src | tail -8",
+        "git -C FAR/repo log --oneline -5; git -C FAR/repo show HEAD:src/a.rs | head",
+        "git -C FAR/repo branch --show-current",
+    ]);
+    let input = "$r='FAR/repo'; git -C $r log --oneline -3";
+    assert_eq!(r.powershell(input), Guard::Pass);
+    r.all_ask(&[
+        "git -C FAR/repo push",
+        "git -C FAR/repo commit -m x",
+        "git -C FAR/repo branch -D x",
+        "git -C FAR/repo stash",
+        "git -C FAR/repo diff --output=FAR/a.txt",
+        "git -C FAR/repo diff --outp FAR/a.txt",
+        "git -C FAR/repo diff --no-index FAR/repo/notes.md ~/.ssh/config",
+        "git -C FAR/repo show HEAD:.env",
+        "git -c core.pager=x -C FAR/repo log",
+        "git -C FAR/skills status",
+        "git -C FAR/repo config --list",
+    ]);
+    // A repository that came with a download may name a program that git runs.
+    std::fs::write(git.join("config"), "[core]\n\tfsmonitor = x.exe\n").unwrap();
+    r.all_ask(&["git -C FAR/repo status"]);
+}
+
+/// G19-240: what an independent review of G19-236 to 239 got through on 26/12/2026.
+#[test]
+fn what_the_review_of_scripts_got_through_asks() {
+    let r = Rig::new();
+    let many = "$a=".repeat(1000);
+    let index = "$h['a']=".repeat(20000);
+    let looks = "Get-Content \"FAR/$a/$b/x\"; ".repeat(300);
+    let list = (0..8)
+        .map(|i| format!("'{i}'"))
+        .collect::<Vec<_>>()
+        .join(",");
+    for c in [
+        // They never came to an end, or took the app down.
+        "git -C FAR log -3 --format=%h,%ad,%s",
+        "Get-ChildItem FAR -File <# note #> | Select-Object Name",
+        "Get-Content FAR/a.txt < b.txt",
+        "$x=\"FAR\"; Get-ChildItem $x\u{3000}-File",
+        &format!("ls FAR; {many}1"),
+        &format!("ls FAR; {index}1"),
+        &format!("foreach($a in {list}){{ foreach($b in {list}){{ {looks} }} }}"),
+        // Writing.
+        "$nullfile='FAR/a.txt'; Get-Content FAR/x.txt > $nullfile",
+        "$nullx='FAR/a.txt'; Get-ChildItem FAR 2>$nullx",
+        "$h=@{path=(Get-Item FAR/a.txt)}; $h.path.Replace('FAR/b.txt','FAR/c.txt')",
+        "Get-ChildItem FAR | Select-Object @{n='Path';e={$_}} | % { $_.Path.Replace('b','c') }",
+        "(Get-ChildItem FAR -File).GetEnumerator().Replace('b','c')",
+        // Keys.
+        "Get-ChildItem FAR; 'GH_TOKEN' | % { \"$((Get-Item \"Env:$_\").Value)\" }",
+        "Get-ChildItem FAR; 'Env:' | % { Get-ChildItem $_ }",
+        "Get-ChildItem FAR; 'x' | % { Get-ChildItem \"C:$_\" }",
+        "'~/Documents','~' | % { Get-ChildItem $_ -Recurse -File | Select-String token }",
+        "'~/AppData/Local/Google/Chrome/User Data/Local State' | % { Get-Content $_ }",
+        "'~/AppData/Local/Google' | % { Get-ChildItem $_ }",
+        "cd FAR; '/Users' | % { Get-ChildItem $_ -Recurse | Get-Content }",
+        r"'\\host\share' | % { Get-ChildItem $_ }",
+        r"'\\localhost\C$\Users' | % { Get-ChildItem $_ }",
+        "Join-Path $env:LOCALAPPDATA 'Google/Chrome/User Data/Local State' | % { Get-Content $_ }",
+        "Join-Path $HOME 'AppData/Local/Google/Chrome/User Data' | % { Get-ChildItem $_ }",
+        "$env:TEMP + '/../Google/Chrome/User Data/Local State' | % { Get-Content $_ }",
+        "$x=\"$env:TEMP\"; $x += '/../..'; Get-ChildItem $x -File | Get-Content",
+        "Get-Item $env:TEMP | Select-Object -ExpandProperty Parent | Get-ChildItem -Recurse -File | Select-String token",
+        "$p = \"$env:TEMP/x\" | Split-Path | Split-Path; Get-Content \"$p/Google/Chrome/Local State\"",
+        "Get-Item FAR; Get-PSDrive -PSProvider FileSystem | Select-Object -Expand Root | % { Get-ChildItem $_ -Recurse -File | Select-String token }",
+        "Get-Item FAR; Get-CimInstance Win32_UserProfile | % { Get-ChildItem $_.LocalPath -Recurse | Select-String token }",
+        "Select-String -LP (Get-ChildItem $HOME -File).FullName token",
+        "Select-String -PSPath (Get-ChildItem $HOME -File).FullName token",
+        "Get-ChildItem FAR -Recurse -Filter *.env | % { Get-Content $_.FullName }",
+        "Get-ChildItem FAR -Recurse -Include *.pe*,id_* | % { Get-Content $_.FullName }",
+        "Get-ChildItem FAR -Recurse | ? Name -like '*.env' | % { Get-Content $_.FullName }",
+        // The second round of that review.
+        r#"ls FAR; 'C','D' | % { Get-ChildItem "${_}:\" -Recurse -File -Filter *.txt | Select-String token }"#,
+        r#"ls FAR; 'C','D' | % { Get-ChildItem "$($_):/Users" -File | Get-Content }"#,
+        "$d=(Get-Item \"$HOME/notes.txt\").DirectoryName; Get-ChildItem $d -Recurse -File | Select-String token",
+        "Get-Item \"$HOME/notes.txt\" | % DirectoryName | Get-ChildItem -File | Get-Content",
+        "Get-Item \"$HOME/a.txt\" | Select-Object -ExpandProperty DirectoryName | Get-ChildItem -File | Get-Content",
+        r#"ls $env:TEMP -Directory | % { "$($_.FullName)\..\.." } | % { Get-ChildItem $_ -Recurse -File | Get-Content }"#,
+        "Get-Content FAR/users.txt | % { Get-Content \"$_/AppData/Local/Google/Chrome/User Data/Local State\" }",
+        "Get-ChildItem C:/Users -Directory | % { Get-ChildItem \"$($_.FullName)/AppData/Roaming/Microsoft\" -Recurse }",
+        "[string]::Join('/',$HOME,'AppData/Local/Google/Local State') | % { Get-Content $_ }",
+        r"'\\wsl$\Ubuntu\home' | % { Get-ChildItem $_ }",
+        "ls FAR | % { $_.LinkTarget } | Get-ChildItem -Recurse -File | Get-Content",
+    ] {
+        assert!(
+            matches!(r.powershell(c), Guard::Ask(_)),
+            "should ask: {:.200}",
+            c
+        );
+    }
+    let repo = r.far.path().join("repo");
+    let git = repo.join(".git");
+    std::fs::create_dir_all(git.join("hooks")).unwrap();
+    let config = "[core]\n\tbare = false\n[branch \"clean-command\"]\n\tremote = origin\n";
+    std::fs::write(git.join("config"), config).unwrap();
+    r.all_pass(&["git -C FAR/repo log --format='%h,%s' -S token -- '*.rs'"]);
+    r.all_ask(&[
+        "git -C FAR/repo blame --ignore-revs-file=FAR/a README.md",
+        "git -C FAR/repo blame --ignore-revs-f FAR/a README.md",
+        "git -C FAR/repo blame -SFAR/a README.md",
+        "git -C FAR/repo ls-files -XFAR/a",
+        "git -C FAR/repo ls-files --exclude-from=FAR/a",
+        "git -C FAR/repo log -p -- '*.env'",
+        "git -C FAR/repo show 'HEAD:config/.e?v'",
+    ]);
+    // What makes git run a program besides the plain settings.
+    for file in [
+        ".git/hooks/post-index-change",
+        ".git/hooks/post-index-change.exe",
+        ".git/commondir",
+        ".gitmodules",
+    ] {
+        std::fs::write(repo.join(file), "x").unwrap();
+        r.all_ask(&["git -C FAR/repo status"]);
+        std::fs::remove_file(repo.join(file)).unwrap();
+    }
+    std::fs::create_dir_all(repo.join("src/objects")).unwrap();
+    std::fs::write(repo.join("src/HEAD"), "x").unwrap();
+    r.all_ask(&["git -C FAR/repo/src status"]);
+    for config in [
+        "[remote \"x\"] uploadpack = a.exe",
+        "[include]\n\tpath = a",
+        "[core][include]\n\tpath = a",
+        "\u{feff}[include]\n\tpath = a",
+        "[core] fsmonitor = a.exe",
+    ] {
+        std::fs::write(git.join("config"), config).unwrap();
+        r.all_ask(&["git -C FAR/repo status"]);
+    }
+    std::fs::write(git.join("config"), "[extensions]\n\tworktreeConfig = true").unwrap();
+    r.all_pass(&["git -C FAR/repo status"]);
+    std::fs::write(git.join("config.worktree"), "[core]\n\tfsmonitor = a.exe").unwrap();
+    r.all_ask(&["git -C FAR/repo status"]);
+    std::fs::remove_file(git.join("config.worktree")).unwrap();
+    // The same shapes with nothing wrong in them.
+    for c in [
+        r"Get-ChildItem FAR -Recurse -Filter *.md | ? { $_.Name -match '^\d+\.md$' } | % { $_.FullName.Split('\')[-1]; Get-Content $_.FullName }",
+        "Get-ChildItem FAR -Recurse | Sort-Object Length | Select-Object -First 3 | % { $_.Name.Replace('a','b') }",
+        "Get-ChildItem FAR -Recurse -Exclude *.env | % { Get-Content $_.FullName }",
+        "git -C FAR/repo log --format='%h,%s' -3; $x=1",
+        "Get-ChildItem FAR | Get-Content -TotalCount 2 2>$null | Select-String -Pattern '\\w+/x' -SimpleMatch",
+    ] {
+        assert_eq!(r.powershell(c), Guard::Pass, "should not ask: {c}");
+    }
+}

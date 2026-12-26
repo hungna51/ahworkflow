@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::folders::{
-    ACTING, Places, READERS, hidden_glob, native, paths_of, printed_lines, read_only, real, sorting,
+    ACTING, KEY_FOLDERS, Places, READERS, hidden_glob, native, paths_of, printed_lines, read_only,
+    real, sorting,
 };
-use super::words;
+use super::{psread, words};
 
 /// The folders of `.claude` that hold no sign-in, setting or hook.
 const CLAUDE_OPEN: &[&str] = &[
@@ -120,7 +121,7 @@ const MOST_COMMANDS: usize = 500;
 
 /// How much of a path a command shows.
 #[derive(Clone, Copy, PartialEq)]
-enum Look {
+pub(super) enum Look {
     /// The names of files.
     Names,
     /// What stands in one file.
@@ -154,11 +155,12 @@ pub(super) fn only(
             .collect(),
         left: MOST_COMMANDS,
         bash: tool != "PowerShell",
+        looping: false,
     };
     let command = input["command"].as_str().unwrap_or_default();
     match tool {
         "Bash" | "Monitor" => tokens(command).is_some_and(|t| shell.run(&t).is_some()),
-        "PowerShell" => shell.powershell(command),
+        "PowerShell" => shell.powershell(command) || psread::only(command, &shell),
         _ if READERS.contains(&tool) => {
             let look = match tool {
                 "Glob" | "LS" => Look::Names,
@@ -196,14 +198,14 @@ struct Piece {
 
 /// A word with its variables written out.
 #[derive(Clone)]
-struct Arg {
-    text: String,
+pub(super) struct Arg {
+    pub text: String,
     /// Holds a wildcard that the shell fills in.
-    glob: bool,
+    pub glob: bool,
 }
 
 impl Arg {
-    fn plain(text: String) -> Self {
+    pub fn plain(text: String) -> Self {
         Self { text, glob: false }
     }
 }
@@ -215,7 +217,7 @@ impl Token {
     }
 }
 
-fn wild(text: &str) -> bool {
+pub(super) fn wild(text: &str) -> bool {
     text.contains(['*', '?', '['])
 }
 
@@ -386,17 +388,57 @@ fn tokens(command: &str) -> Option<Vec<Token>> {
     Some(out)
 }
 
-struct Shell {
+#[derive(Clone)]
+pub(super) struct Shell {
     places: Places,
     own: Vec<Vec<String>>,
     /// The folder the shell stands in.
-    here: PathBuf,
+    pub here: PathBuf,
     values: BTreeMap<String, Arg>,
     left: usize,
     bash: bool,
+    /// Inside `for … done`, whose rounds may be more than the ones followed here.
+    looping: bool,
+}
+
+/// `PATH` and the like change what a command runs, and the shell itself sets `_`.
+fn free_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && (name.len() == 1 || name == name.to_lowercase())
 }
 
 impl Shell {
+    /// `x=value` as a command of its own.
+    fn assigned(&self, word: &[Piece]) -> Option<(String, Arg)> {
+        let (first, rest) = word.split_first()?;
+        let (name, start) = first.text.split_once('=')?;
+        let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        // The shell writes out a `~` behind the sign.
+        let odd = |text: &str| wild(text) || text.contains('~');
+        if first.quoted
+            || first.variable
+            || !free_name(name)
+            || !name.chars().all(plain)
+            || odd(start)
+            || (rest.iter()).any(|p| !p.quoted && !p.variable && odd(&p.text))
+        {
+            return None;
+        }
+        let mut value = Arg::plain(start.to_owned());
+        for p in rest {
+            let text = match p.variable {
+                true => self.values.get(&p.text).filter(|v| !v.glob)?.text.as_str(),
+                false => p.text.as_str(),
+            };
+            value.text.push_str(text);
+        }
+        Some((name.to_owned(), value))
+    }
+
+    pub fn home(&self) -> Option<String> {
+        self.values.get("HOME").map(|h| h.text.clone())
+    }
+
     fn arg(&self, pieces: &[Piece]) -> Option<Arg> {
         let mut arg = Arg::plain(String::new());
         for p in pieces {
@@ -450,9 +492,18 @@ impl Shell {
                 })
                 .collect();
             at += words.len();
-            let args = (words.iter().map(|w| self.arg(w))).collect::<Option<Vec<_>>>()?;
             let piped =
                 before == Link::Pipe || matches!(tokens.get(at), Some(Token::Link(Link::Pipe)));
+            if let [word] = words.as_slice()
+                && let Some((name, value)) = self.assigned(word)
+            {
+                // Only where it surely sets the variable, for all that comes after.
+                (sure && !piped && !self.looping).then_some(())?;
+                self.values.insert(name, value);
+                moved = false;
+                continue;
+            }
+            let args = (words.iter().map(|w| self.arg(w))).collect::<Option<Vec<_>>>()?;
             moved = args.first().is_some_and(|a| a.text == "cd");
             if moved {
                 (sure && !piped).then_some(())?;
@@ -472,12 +523,7 @@ impl Shell {
         let [name] = name.as_slice() else {
             return None;
         };
-        // `PATH` and the like change what a command runs, and the shell itself sets `_`.
-        if name.quoted
-            || name.variable
-            || !name.text.starts_with(|c: char| c.is_ascii_alphabetic())
-            || name.text.len() > 1 && name.text != name.text.to_lowercase()
-        {
+        if name.quoted || name.variable || !free_name(&name.text) {
             return None;
         }
         tokens.get(at + 2)?.is("in").then_some(())?;
@@ -510,6 +556,7 @@ impl Shell {
             at += 1;
         }
         let here = self.here.clone();
+        let outer = std::mem::replace(&mut self.looping, true);
         for value in values {
             self.left = self.left.checked_sub(1)?;
             self.values.insert(name.text.clone(), value);
@@ -517,11 +564,12 @@ impl Shell {
         }
         // Behind a pipe or a condition the value and the folder may be others.
         self.values.remove(&name.text);
+        self.looping = outer;
         (self.here == here).then_some(())?;
         matches!(tokens.get(at + 1), None | Some(Token::Link(_))).then_some(at + 1)
     }
 
-    fn moves(&mut self, args: &[Arg]) -> Option<()> {
+    pub fn moves(&mut self, args: &[Arg]) -> Option<()> {
         let [to] = args else {
             return None;
         };
@@ -612,8 +660,173 @@ impl Shell {
                 }
                 true
             }
+            "git" => self.git(args),
+            "node" => self.index_search(args),
             _ => false,
         }
+    }
+
+    /// `node …/context-mode/<version>/search.mjs <id> <words> <folder>`: how the plugin
+    /// context-mode has the rest of a long result read. It looks into the index of that folder
+    /// and does nothing else.
+    pub fn index_search(&self, args: &[Arg]) -> bool {
+        let [script, words @ ..] = args else {
+            return false;
+        };
+        if words.len() > 3 || args.iter().any(|a| a.glob) {
+            return false;
+        }
+        let at = |path: &str| real(&self.native(path), &self.here);
+        let plugin = (self.home()).and_then(|h| {
+            at(&format!(
+                "{h}/.claude/plugins/cache/context-mode/context-mode"
+            ))
+        });
+        let rest = (plugin.zip(at(&script.text)))
+            .and_then(|(plugin, script)| script.strip_prefix(plugin.as_slice()).map(<[_]>::to_vec));
+        let folder = words.get(2).map_or(".", |f| f.text.as_str());
+        matches!(rest.as_deref(), Some([_, file]) if file == "search.mjs")
+            // Another folder has the results of other sessions.
+            && at(if folder.is_empty() { "." } else { folder }).is_some_and(|f| self.mine(&f))
+    }
+
+    /// The commands of `git` that only show, in a repository that names no program to run.
+    pub fn git(&self, args: &[Arg]) -> bool {
+        let mut folder = self.here.clone();
+        let mut rest = args;
+        loop {
+            match rest {
+                [c, to, more @ ..] if c.text == "-C" => {
+                    if to.glob || !self.sees(to, Look::Names) {
+                        return false;
+                    }
+                    folder = folder.join(self.native(&to.text));
+                    rest = more;
+                }
+                [flag, more @ ..] if flag.text == "--no-pager" => rest = more,
+                _ => break,
+            }
+        }
+        let Some((command, args)) = rest.split_first() else {
+            return false;
+        };
+        let texts: Vec<&str> = args.iter().map(|a| a.text.as_str()).collect();
+        let shows = match command.text.as_str() {
+            "status" | "log" | "diff" | "show" | "ls-files" | "ls-tree" | "rev-parse"
+            | "rev-list" | "merge-base" | "blame" | "describe" | "shortlog" => true,
+            "branch" => (texts.iter())
+                .all(|t| matches!(*t, "-a" | "-r" | "-v" | "-vv" | "--list" | "--show-current")),
+            "remote" => matches!(texts.as_slice(), [] | ["-v"]),
+            "worktree" | "stash" => matches!(texts.as_slice(), ["list"]),
+            _ => false,
+        };
+        let here = Shell {
+            here: folder,
+            ..self.clone()
+        };
+        shows
+            && here.plain_repository()
+            && args.iter().all(|a| {
+                let text = a.text.as_str();
+                if text.starts_with('-') {
+                    let (name, value) = text.split_once('=').unwrap_or((text, ""));
+                    // They write a file, run a program or read a file of any folder.
+                    return !a.glob
+                        && !text.starts_with("-O")
+                        && !closed_name(value)
+                        && !(text.starts_with("-S") && command.text == "blame")
+                        && !(text.starts_with("-X") && command.text == "ls-files")
+                        && ![
+                            "--output",
+                            "--ext-diff",
+                            "--textconv",
+                            "--no-index",
+                            "--contents",
+                            "--ignore-revs-file",
+                            "--exclude-from",
+                            "--exclude-per-directory",
+                            "--pathspec-from-file",
+                        ]
+                        .iter()
+                        // Git takes the start of a long option for the whole.
+                        .any(|o| name.len() > 3 && o.starts_with(name));
+                }
+                // `HEAD:src/a.rs`.
+                let path = match text.split_once(':') {
+                    Some((commit, path)) if commit.len() > 1 => path,
+                    _ => text,
+                };
+                let path = Arg {
+                    text: path.to_owned(),
+                    glob: a.glob,
+                };
+                // Git fills in a wildcard itself.
+                let named =
+                    !wild(&path.text) || !hidden_glob(&path.text) && !aims_at_key(&path.text);
+                path.text.is_empty() || named && here.sees(&path, Look::Content)
+            })
+    }
+
+    /// Whether the folder is in a repository whose own settings run no program: one that came
+    /// with a download may.
+    fn plain_repository(&self) -> bool {
+        const RUNS: &[&str] = &[
+            "fsmonitor",
+            "external",
+            "textconv",
+            "pager",
+            "command",
+            "clean",
+            "smudge",
+            "process",
+            "hookspath",
+            "program",
+            "promisor",
+            "partialclone",
+            "uploadpack",
+        ];
+        let mut root = None;
+        for folder in self.here.ancestors() {
+            // Git also takes a folder that looks like the inside of a repository.
+            let has = |name: &str| folder.join(name).exists();
+            if has("HEAD") && (has("objects") || has("commondir")) {
+                return false;
+            }
+            if folder.join(".git").exists() {
+                root = Some(folder);
+                break;
+            }
+        }
+        let Some(root) = root else {
+            return false;
+        };
+        let more = [
+            ".git/commondir",
+            ".git/hooks/post-index-change",
+            ".git/hooks/post-index-change.exe",
+            ".gitmodules",
+        ];
+        let Ok(mut config) = std::fs::read_to_string(root.join(".git/config")) else {
+            return false;
+        };
+        // The settings of one worktree, which git adds to them.
+        let own = root.join(".git/config.worktree");
+        if own.exists() {
+            match std::fs::read_to_string(own) {
+                Ok(own) => config = format!("{config}\n{own}"),
+                Err(_) => return false,
+            }
+        }
+        !more.iter().any(|m| root.join(m).exists())
+            && config.to_lowercase().lines().all(|line| {
+                // `[core] fsmonitor = x` is one line too.
+                let key = match line.trim_start().strip_prefix('[') {
+                    Some(line) => line.split_once(']').map_or("", |(_, key)| key),
+                    None => line,
+                };
+                let key = key.split('=').next().unwrap_or_default();
+                !line.contains("[include") && !RUNS.iter().any(|r| key.contains(r))
+            })
     }
 
     /// The folders of `find` stand before its first test.
@@ -636,7 +849,7 @@ impl Shell {
 
     /// `grep` and `rg`: each word is an option, the value of one, the pattern or a place that
     /// is searched. An option that is not known asks.
-    fn searches(&self, rg: bool, args: &[Arg]) -> bool {
+    pub fn searches(&self, rg: bool, args: &[Arg]) -> bool {
         let (valued, flags) = match rg {
             true => ("ABCegjmMrtTE", "abciIlLnNopPqsSuUvwxFH0."),
             false => ("ABCemdD", "EFGPiywxvcnHhoqsLlrRaITUbzZ0123456789"),
@@ -725,7 +938,7 @@ impl Shell {
     }
 
     /// Whether the assistant may look at `path` that much.
-    fn sees(&self, path: &Arg, look: Look) -> bool {
+    pub fn sees(&self, path: &Arg, look: Look) -> bool {
         let text = self.native(&path.text);
         // `env:x`, `a.txt:stream`.
         if text.rfind(':').is_some_and(|at| at != 1) || path.glob && hidden_glob(&text) {
@@ -799,12 +1012,17 @@ impl Shell {
             && self.sees(&Arg::plain(from), Look::Names)
     }
 
+    /// Whether `path` is a place of keys, or under one.
+    pub fn shuts(&self, path: &[String]) -> bool {
+        !self.mine(path) && self.places.shuts(path, CLAUDE_OPEN)
+    }
+
     fn mine(&self, path: &[String]) -> bool {
         self.own.iter().any(|d| path.starts_with(d))
     }
 
     /// Whether going through all of `path` meets no closed place.
-    fn wide(&self, path: &[String]) -> bool {
+    pub fn wide(&self, path: &[String]) -> bool {
         self.mine(path) || !self.places.holds(path)
     }
 
@@ -825,6 +1043,30 @@ impl Shell {
 
 fn starts_wild(arg: &Arg) -> bool {
     arg.glob && arg.text.starts_with(['*', '?', '['])
+}
+
+/// Whether a text names a file or folder of keys, wherever that is.
+pub(super) fn closed_name(text: &str) -> bool {
+    let names: Vec<String> = (text.split(['/', '\\']))
+        .map(|n| n.trim_end_matches(['.', ' ']).to_lowercase())
+        .filter(|n| !n.is_empty())
+        .collect();
+    (names.iter().enumerate()).any(|(i, n)| {
+        KEY_FOLDERS.contains(&n.as_str())
+            || key_file(n)
+            || n == ".claude"
+                && (names.get(i + 1)).is_some_and(|m| !CLAUDE_OPEN.contains(&m.as_str()))
+    })
+}
+
+/// Whether a name with a wildcard is meant for files of keys: `*.env`, `id_*`, `*.pe*`.
+pub(super) fn aims_at_key(text: &str) -> bool {
+    let name = text.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name = name.to_lowercase().replace(['*', '?'], "");
+    let starts = |keys: &[&str]| keys.iter().any(|k| k.starts_with(&name));
+    wild(text)
+        && (key_file(&name)
+            || name.len() > 2 && (starts(KEY_STARTS) || starts(KEY_ENDS) || starts(KEY_FILES)))
 }
 
 fn key_file(name: &str) -> bool {

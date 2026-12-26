@@ -22,7 +22,7 @@ pub struct Folder {
 /// Tools that only read what they name.
 pub(super) const READERS: &[&str] = &["Read", "Glob", "Grep", "LS", "NotebookRead"];
 /// Folders of keys and sign-ins, wherever they are.
-const KEY_FOLDERS: &[&str] = &[
+pub(super) const KEY_FOLDERS: &[&str] = &[
     ".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker", ".codex", ".gemini",
 ];
 
