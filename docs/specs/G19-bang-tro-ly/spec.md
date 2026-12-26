@@ -43,7 +43,7 @@ Giao ba đợt. Đợt sau chỉ bắt đầu khi đợt trước đã chạy đ
 13. **Thẻ câu hỏi**: nhiều câu thì có tab; mỗi câu có các lựa chọn đánh số, mô tả, ô "Khác" để tự gõ, chọn một hoặc nhiều. Có nút câu tiếp, gửi, thu gọn và đóng. Phím số để chọn, `Esc` để hủy.
 13a. **Câu hỏi có hình** (PO thêm 23/12/2026): câu hỏi có hình ở trên các lựa chọn, và mỗi lựa chọn có hình riêng ở bên phải.
     - Câu hỏi về bản vẽ, tấm, hình dạng hoặc giao diện **phải có hình**, khoanh đúng chỗ đang hỏi. Các lựa chọn khác nhau về hình dạng thì mỗi lựa chọn một hình. Câu không có gì để nhìn (ví dụ đặt tên) thì chỉ có chữ.
-    - Hình là tệp ảnh, một vùng của trang PDF hoặc bản vẽ, hoặc hình AI tự vẽ. Chỉ lấy từ thư mục được phép. Hình trích từ tệp thì ghi tên tệp và số trang. Hình AI tự vẽ thì ghi rõ là hình minh hoạ.
+    - Hình là tệp ảnh, một vùng của trang PDF hoặc bản vẽ, hoặc hình AI tự vẽ. Chỉ lấy từ thư mục được phép; thư mục cấp cho việc làm đơn trong Cài đặt cũng được (phiên đơn chỉ thư mục con mang mã đơn đó, vì hình có thể gửi lên Teams). Hình trích từ tệp thì ghi tên tệp và số trang. Hình AI tự vẽ thì ghi rõ là hình minh hoạ.
     - Bấm hình để phóng to; `Esc` đóng hình trước, chưa hủy câu hỏi. Mỗi hình có chữ mô tả cho trình đọc màn hình.
     - Hình không mở được thì báo tại chỗ và vẫn trả lời được. Hình được giữ cùng cuộc chat, mở lại vẫn thấy.
 14. **Thẻ xin phép**: nói rõ việc sẽ làm, có Cho phép và Từ chối.

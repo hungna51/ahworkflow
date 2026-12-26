@@ -29,6 +29,7 @@ use crate::claude::guard::Folder;
 use crate::claude::{Engine, Mode, OrderSession};
 use crate::context::Context;
 use crate::donai::coordinator;
+use crate::donai::settings::Settings;
 
 mod claude_turn;
 
@@ -110,6 +111,8 @@ pub struct Agent {
     coordinator: bool,
     /// The folders of an order session besides its own.
     folders: Vec<Folder>,
+    /// Where the pictures of an order session may lie besides its own folder.
+    pictures: Vec<PathBuf>,
     /// The Python looked for for an order session; `None` when nobody looked.
     python: Option<Option<PathBuf>>,
     /// How long a permission card of an order session waits.
@@ -149,6 +152,7 @@ impl Agent {
             order: None,
             coordinator: false,
             folders: Vec::new(),
+            pictures: Vec::new(),
             python: None,
             work_wait: ORDER_WORK_WAIT,
             workflow: Mutex::default(),
@@ -195,6 +199,12 @@ impl Agent {
     /// The folders of Settings an order session may use besides the order's own.
     pub fn with_folders(mut self, folders: Vec<Folder>) -> Self {
         self.folders = folders;
+        self
+    }
+
+    /// Folders the pictures of an order session may come from besides the order's own.
+    pub fn with_pictures(mut self, folders: Vec<PathBuf>) -> Self {
+        self.pictures = folders;
         self
     }
 
@@ -692,13 +702,16 @@ impl Agent {
         let open = (!workflow.is_empty() && name.file_name() == Some(name.as_os_str()))
             .then(|| self.data_dir.join("workflows").join(name));
         let claude = self.claude.iter().flat_map(|c| c.dirs.iter().cloned());
-        // A picture of an order session may be sent to Teams: the order folder only.
+        // A picture of an order session may be sent to Teams: the folders of the order only.
         if self.order.is_some() {
-            return claude.collect();
+            return claude.chain(self.pictures.iter().cloned()).collect();
         }
+        let granted = Settings::load(&self.data_dir).folders;
         open.into_iter()
             .chain(claude)
             .chain(self.settings.claude_dirs.iter().map(PathBuf::from))
+            // Orders are done in this chat too, with their pictures there.
+            .chain(granted.into_iter().map(|f| f.path))
             .chain([self.data_dir.clone()])
             .collect()
     }
