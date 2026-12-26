@@ -1,14 +1,15 @@
 //! The SKILL page: the processes, the diagram of one, and what stands beside it.
 
 use ahw_core::quy_trinh::skill::{Edit, Skill};
-use ahw_core::quy_trinh::so_do::{self, Kind, Step};
+use ahw_core::quy_trinh::so_do::{Kind, Step};
 use dioxus::prelude::*;
 
-use super::chay::{Live, LiveNow};
-use super::hinh::{self, OPENS, Paint, Picture};
+use super::chay::{Live, Phase, Task};
+use super::don::{self, Row};
+use super::hinh::{self, Beat, OPENS, Paint, Picture};
 use super::mo_hinh::{self, Model, Opened};
-use super::ve::{Drawing, Lit, PlayBar, Show};
-use super::{Env, Place, Work, dieu_kien, khung};
+use super::ve::{Drawing, Lit, PlayButton, Show};
+use super::{Env, Place, Work, dieu_kien, khung, ngang};
 use crate::strings::t;
 
 /// What the box on the right shows.
@@ -39,6 +40,8 @@ pub struct Page {
     pub notice: Signal<Option<String>>,
     /// The process whose conditions are being changed and not saved.
     pub rules_draft: Signal<Option<String>>,
+    /// The line of the list whose way is shown, by its id.
+    pub order: Signal<Option<String>>,
     pub work: Work,
     pub show: Show,
 }
@@ -53,9 +56,19 @@ impl Page {
         drop(p);
         self.panel.set(Panel::Links);
         self.notice.set(None);
+        self.order.set(None);
+    }
+
+    /// The order whose way is shown, while it is in the list of `skill`.
+    pub fn followed(&self, tasks: &[Task], skill: &str) -> Option<Row> {
+        let order = self.order.read();
+        let id = order.as_ref()?;
+        let rows = don::rows(tasks, &self.model.read(), Some(skill));
+        rows.into_iter().find(|r| r.task.id == *id)
     }
 
     pub fn choose(mut self, key: Option<String>) {
+        self.order.set(None);
         self.place.write().chosen = key;
     }
 
@@ -158,13 +171,9 @@ impl Page {
 }
 
 /// Everything about one process that its picture shows.
-pub fn picture_of(model: &Model, skill: &str) -> Option<Picture> {
-    let p = model.process(skill)?;
-    Some(hinh::process(
-        &p.name,
-        &dieu_kien::opening(p),
-        model.steps(skill),
-    ))
+pub fn picture_of(model: &Model, skill: &str, room: (f64, f64)) -> Option<Picture> {
+    let opens = dieu_kien::opening(model.process(skill)?);
+    Some(ngang::process(&opens, model.steps(skill), room))
 }
 
 #[component]
@@ -218,7 +227,10 @@ pub fn Processes(parts: Element) -> Element {
         }
         div { class: "qt-body",
             Diagram { page, skill: skill.clone() }
-            khung::Side { page, skill: skill.clone() }
+            div { class: "qt-col",
+                don::Tasks { page, skill: skill.clone() }
+                khung::Side { page, skill: skill.clone() }
+            }
         }
     }
 }
@@ -226,10 +238,14 @@ pub fn Processes(parts: Element) -> Element {
 #[component]
 fn Diagram(page: Page, skill: Option<String>) -> Element {
     let env = use_context::<Env>();
+    // The room of the picture; until it is known, that of a common window.
+    let mut room = use_signal(|| (1200.0, 640.0));
+    let tasks = don::use_tasks();
+    let followed = (skill.as_deref()).and_then(|s| page.followed(&tasks, s));
     let model = page.model.read();
     let opened = skill.as_ref().and_then(|s| model.skills.get(s)).cloned();
     let picture = match &skill {
-        Some(s) => picture_of(&model, s).unwrap_or_default(),
+        Some(s) => picture_of(&model, s, room()).unwrap_or_default(),
         None => hinh::whole(&model.whole()),
     };
     let steps = skill
@@ -252,13 +268,19 @@ fn Diagram(page: Page, skill: Option<String>) -> Element {
         hinh::show_process(&picture, &order, &[hinh::CONFIRMS.to_owned()])
     };
     let mut lit = (page.show.lit)();
-    let live = try_use_context::<LiveNow>().map_or_else(Vec::new, |l| (l.0)());
+    let waits = |w: &Task| matches!(w.phase, Phase::Queued(_) | Phase::Later(_));
+    let live: Vec<Live> = (don::rows(&tasks, &model, None).into_iter())
+        .filter(|r| !waits(&r.task) && r.task.fire().is_none())
+        .map(|r| r.task.live)
+        .collect();
     // The show is an example: while it plays, the real sessions wait.
-    let said = if lit.playing {
-        Vec::new()
-    } else {
-        light(&mut lit, &live, skill.as_deref(), &steps)
-    };
+    let (mut said, mut glow) = (Vec::new(), None);
+    if let (Some(row), false) = (&followed, lit.playing) {
+        glow = Some(don::follow(&mut lit, row, &steps));
+        said.push(format!("{}: {}", row.task.live.name, row.words));
+    } else if !lit.playing {
+        said = light(&mut lit, &live, skill.as_deref(), &steps);
+    }
     let name = (skill.as_ref())
         .and_then(|s| model.process(s))
         .map_or_else(|| t("qt.whole").to_owned(), |p| p.name.clone());
@@ -302,6 +324,11 @@ fn Diagram(page: Page, skill: Option<String>) -> Element {
             }
         }
     };
+    // What is lit is said too, for those who do not see it.
+    let label = ([t("qt.diagram_of").replace("{name}", &name)].into_iter())
+        .chain(said)
+        .collect::<Vec<_>>()
+        .join(". ");
     rsx! {
         section { class: "qt-box qt-draw", "aria-label": t("qt.diagram"),
             header {
@@ -345,30 +372,36 @@ fn Diagram(page: Page, skill: Option<String>) -> Element {
             if stale {
                 p { class: "qt-when qt-w", role: "status", {t("qt.stale")} }
             }
-            for words in said {
-                p { class: "qt-when", role: "status", "data-role": "qt-live", "{words}" }
-            }
             BusyLine { work: page.work }
             if let Some(e) = error {
                 p { class: "qt-when qt-e", role: "alert", "{e}" }
             }
-            div { class: "qt-scroll",
+            div {
+                class: "qt-scroll qt-fit",
+                onresize: move |e| {
+                    // A scroll bar that comes or goes must not lay it out over and over.
+                    if let Ok(s) = e.get_content_box_size()
+                        && ((s.width - room.peek().0).abs() > 4.0
+                            || (s.height - room.peek().1).abs() > 4.0)
+                    {
+                        room.set((s.width, s.height));
+                    }
+                },
                 if empty {
                     Empty { page, skill: skill.clone().unwrap_or_default(), opened: opened.clone() }
                 } else {
                     Drawing {
+                        zoom: ngang::zoom(&picture, room()),
                         picture,
-                        label: t("qt.diagram_of").replace("{name}", &name),
+                        label,
                         chosen,
                         lit,
+                        glow,
                         on_pick,
                     }
                 }
             }
-            if !empty {
-                PlayBar { show: page.show, beats }
-            }
-            Legend { whole: skill.is_none() }
+            Legend { page, whole: skill.is_none(), beats: (!empty).then_some(beats) }
         }
     }
 }
@@ -380,12 +413,7 @@ fn light(lit: &mut Lit, live: &[Live], skill: Option<&str>, steps: &[Step]) -> V
         return Vec::new();
     };
     let mine: Vec<&Live> = live.iter().filter(|l| l.skill == skill).collect();
-    let drawn = so_do::Diagram {
-        version: 0,
-        skill_hash: String::new(),
-        steps: steps.to_vec(),
-    };
-    let words = (mine.iter()).map(|l| match l.at.place(&drawn) {
+    let words = (mine.iter()).map(|l| match don::place(&l.at, steps) {
         Some(i) => {
             lit.now.insert(steps[i].id.clone());
             // With several sessions a step is done for one and not for another.
@@ -459,8 +487,10 @@ fn Empty(page: Page, skill: String, opened: Option<Opened>) -> Element {
     }
 }
 
+/// The button of the show and what the marks mean; while the show speaks, its words alone.
 #[component]
-fn Legend(whole: bool) -> Element {
+fn Legend(page: Page, whole: bool, beats: Option<Vec<Beat>>) -> Element {
+    let words = page.show.lit.read().words.clone();
     let dots: &[(Paint, &str)] = if whole {
         &[
             (Paint::Main, "qt.legend_process"),
@@ -475,7 +505,15 @@ fn Legend(whole: bool) -> Element {
         ]
     };
     rsx! {
-        div { class: "qt-legend",
+        div { class: if words.is_empty() { "qt-legend" } else { "qt-legend says" },
+            if let Some(beats) = beats {
+                PlayButton {
+                    show: page.show,
+                    beats,
+                    on_start: move |()| page.choose(None),
+                }
+            }
+            span { role: "status", "{words}" }
             for (paint, words) in dots.iter() {
                 span { style: "--c:{paint.var()}",
                     i { class: "qt-dot" }

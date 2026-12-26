@@ -929,7 +929,7 @@ fn app() -> Element {
         skills_dir: quy_trinh::skills_dir(),
         ask: Arc::new(quy_trinh::Installed(data_dir().join("quy-trinh"))),
     });
-    let mut live = use_context_provider(|| quy_trinh::chay::LiveNow(Signal::new(Vec::new()))).0;
+    let mut tasks = use_context_provider(|| quy_trinh::chay::TaskNow(Signal::new(Vec::new()))).0;
     use_future({
         let intake = intake.clone();
         move || {
@@ -941,11 +941,16 @@ fn app() -> Element {
                         bell.write().push(Row::ring(ring, order_beat::now_ms()));
                     }
                     let look = intake.clone();
-                    let now = tokio::task::spawn_blocking(move || look.live()).await;
-                    if let Ok(now) = now
-                        && *live.peek() != now
-                    {
-                        live.set(now);
+                    let now = tokio::task::spawn_blocking(move || look.tasks()).await;
+                    if let Ok(mut now) = now {
+                        let watched = (order_beat::sync().and_then(|s| s.orders()))
+                            .map(|all| all.iter().map(|l| l.order.key()).collect());
+                        let rows = bell.peek();
+                        let fires = rows.rows.iter().filter_map(|r| r.fire.as_ref());
+                        quy_trinh::chay::add_matches(&mut now, fires, watched.as_ref());
+                        if *tasks.peek() != now {
+                            tasks.set(now);
+                        }
                     }
                     tokio::time::sleep(Duration::from_secs(2)).await;
                 }
@@ -986,6 +991,22 @@ fn app() -> Element {
         }
         true
     });
+    let run_match = use_callback(move |id: String| {
+        let of = |r: &Row| r.fire.as_ref().is_some_and(|f| f.id == id);
+        let at = bell.peek().rows.iter().position(of);
+        if let Some(i) = at {
+            ring_fire.call(i);
+        }
+    });
+    use_context_provider(|| quy_trinh::chay::RunMatch(run_match));
+    let open_chat = use_callback({
+        let ctx = ai_ctx.clone();
+        move |id: String| {
+            ai.open_chat(id);
+            ai.show(&ctx, true);
+        }
+    });
+    use_context_provider(|| quy_trinh::chay::OpenChat(open_chat));
     let list = || {
         order_beat::sync()
             .and_then(|s| s.orders())

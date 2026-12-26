@@ -449,3 +449,14 @@ fn g22_a_skill_is_made_a_process_taken_away_and_a_run_asked() {
     assert_eq!(list["installed_skills"], json!(["moi", "thu"]));
     assert!(Skill::open(&r.dir.path().join("claude-skills"), "moi").is_ok());
 }
+
+#[test]
+fn g22_what_runs_and_waits_is_read_without_asking() {
+    let (r, t) = setup();
+    assert_eq!(
+        t.level("process_orders", &Value::Null).unwrap(),
+        Level::Read
+    );
+    call(&t, "process_orders", json!({}));
+    assert!(r.host.asks.lock().unwrap().contains(&UiAsk::Tasks));
+}

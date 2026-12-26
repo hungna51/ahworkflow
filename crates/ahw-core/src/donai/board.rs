@@ -203,6 +203,13 @@ impl Board {
         data.queue().first().map(|o| (*o).to_owned())
     }
 
+    /// The orders in line, first first.
+    pub fn line(&self) -> Vec<String> {
+        (self.now().queue().into_iter())
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// Sets the state; `Running` is refused when every place is taken.
     pub fn set(&self, order: &str, state: State) -> Result<(), String> {
         self.update(|data| {

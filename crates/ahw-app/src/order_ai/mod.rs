@@ -38,6 +38,7 @@ mod hub;
 pub mod intake;
 #[cfg(test)]
 mod intake_tests;
+mod now;
 pub mod service;
 pub mod table;
 #[cfg(test)]

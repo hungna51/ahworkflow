@@ -44,6 +44,11 @@ pub const WORK: &[(&str, &str, By)] = &[
     ),
     (
         "Workflow",
+        "xem đơn đang chạy và chờ, tới bước nào",
+        Tools(&["process_orders"]),
+    ),
+    (
+        "Workflow",
         "thêm, bỏ quy trình",
         Tools(&["process_add", "process_remove"]),
     ),

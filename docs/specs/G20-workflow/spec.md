@@ -3,6 +3,8 @@
 Trạng thái: **PO đã duyệt ngày 24/12/2026, cùng bản mẫu 4.**
 Mẫu bấm thử: [mau-workflow-4.html](mau-4.html).
 
+Phần SKILL sửa ngày 26/12/2026 theo [bản mẫu 5](mau-5-ngang.html), PO duyệt cùng ngày: sơ đồ nằm ngang, danh sách đơn đang chạy và chờ, tiến độ của một đơn. Các điều 8, 11, 11a, 23, 33t đã sửa theo; điều mới là 11j đến 11l và mục 6b.
+
 ## 0. Vì sao làm lại
 
 - Quy trình `ohta-lam-don` cũ có 29 khối, chỉ 2 khối là việc AI làm thật; 14 khối chỉ để chạy lệnh và rẽ nhánh. Lần chạy gần nhất dừng giữa chừng.
@@ -46,14 +48,14 @@ Hướng mới, theo lời PO: AI chạy theo **skill**. Sơ đồ khối để 
 | Dừng chờ bạn | Hồng | Phiên dừng, báo chuông, chờ trả lời hoặc duyệt |
 | Việc tách ra phiên riêng | Xanh ngọc, viền đứt | Chạy ở phiên phụ, xong báo kết quả về phiên chính |
 
-8. Điều kiện là chữ trên mũi tên, ví dụ "Có chỗ chưa rõ". Không có khối rẽ nhánh.
+8. Điều kiện ghi ở dòng cuối của khối, ví dụ "Khi: Có chỗ chưa rõ". Không có khối rẽ nhánh.
 9. Mỗi khối có: tên, việc cần làm, chỉ làm khi, skill dùng, đọc gì ở Kho tri thức, ghi gì vào Kho dữ liệu.
 10. Liên kết với hai kho vẽ thẳng trên sơ đồ, theo Điều 3b.
-11. Khối được xếp tự động từ trên xuống. Phần vẽ, phóng to, thu nhỏ dùng lại phần đã có của tab Workflow.
+11. Khối được xếp tự động, theo hàng ngang như điều 11a. Mỗi khối ghi số bước.
 
 ## 3b. Liên kết với Kho tri thức và Kho dữ liệu
 
-11a. Sơ đồ có ba cột: **Kho tri thức** bên trái, **quy trình** ở giữa, **Kho dữ liệu** bên phải. Cột kho chỉ hiện các mục mà quy trình đó dùng.
+11a. Sơ đồ của một quy trình nằm ngang: **Kho tri thức** ở trên, **Kho dữ liệu** ở dưới, các bước ở giữa. Bước đi hàng đầu từ trái sang phải, hàng sau từ phải sang trái. Hai kho chỉ hiện các mục mà quy trình đó dùng.
 11b. Đường liền, mũi tên vào khối: bước đó **đọc** kho. Đường đứt, mũi tên ra khỏi khối: bước đó **ghi** vào kho. Màu đường theo kho.
 11c. Mỗi đường nối có ba điều: lấy gì hoặc ghi gì, kho chưa có thì làm sao, và lượt chạy gần nhất đã dùng dòng nào (kèm mã ID).
 11d. Bấm một khối: các đường của khối đó sáng lên, phần khác mờ đi, bên phải liệt kê từng liên kết. Bấm một mục của kho: hiện mọi bước ở mọi quy trình đang đọc hoặc ghi mục đó, kèm nút mở trong kho.
@@ -62,6 +64,10 @@ Hướng mới, theo lời PO: AI chạy theo **skill**. Sơ đồ khối để 
 11g. Trang **Toàn cảnh** mở đầu tiên, vẽ cả vòng: kho cho AI làm đơn, đơn đạt check hằng ngày vào Kho dữ liệu, điều mới gặp vào Chờ xác nhận, bạn xác nhận thì quay lại Kho tri thức.
 11h. Quy trình Làm đơn không ghi thẳng vào Đơn hoàn thành. Nó ghi vào **Đơn đang làm**, tức thư mục đơn, viền đứt. Check hằng ngày đạt mới vào kho, như PO đã chốt.
 11i. Dòng nào của kho đã dùng lấy từ dấu vết "Dựa vào" của kho 4 cấp. Lượt chạy không có dấu vết thì ghi "Chưa có lượt chạy nào ghi lại".
+
+11j. AHW tự chọn số cột và cỡ hình để cả quy trình nằm vừa khung, không phải cuộn. Khung quá nhỏ thì hình rộng bằng khung và cuộn xuống.
+11k. Đường nối với kho đi qua khe giữa các khối, không đè lên khối.
+11l. **Toàn cảnh** vẫn vẽ ba cột, thu cho vừa khung. Phần **Mô tả** giữ nguyên.
 
 ## 4. Từ skill ra sơ đồ
 
@@ -82,8 +88,37 @@ Hướng mới, theo lời PO: AI chạy theo **skill**. Sơ đồ khối để 
 20. Một đơn một phiên chính, chạy từ đầu tới cuối. Đơn đã có phiên thì vào tiếp phiên đó.
 21. Khối "Việc tách ra phiên riêng" mở phiên phụ. Phiên phụ chỉ nhận phần việc được giao, xong thì gửi kết quả về phiên chính. Nó không nhắn Teams.
 22. Phiên phụ hỏng hoặc quá giờ: phiên chính nhận tin báo lỗi rồi dừng hỏi bạn, không tự coi là đạt.
-23. Khi phiên đang chạy, khối đang làm sáng lên; khối xong có dấu xong. Phiên không báo bước thì ghi "Không rõ đang ở bước nào".
+23. Khi phiên đang chạy, khối đang làm sáng lên; khối xong có dấu ✓ cạnh số bước. Phiên không báo bước thì ghi "Không rõ đang ở bước nào".
+23a. Phiên được nhắc báo bước khi sơ đồ còn khớp với skill: skill chưa đổi, hoặc đã đổi nhưng đoạn nguồn của mọi khối vẫn còn nguyên trong skill.
 24. Giữ mức tối đa 5 phiên đơn chạy cùng lúc, đơn khác xếp hàng. Phiên phụ không tính vào 5.
+
+## 6b. Đơn đang chạy và chờ
+
+24a. Danh sách **Đơn đang chạy và chờ** nằm trên cùng cột phải, trên khung Chi tiết. Đầu danh sách ghi "N chạy, M chờ". Danh sách này thay các dòng trạng thái phiên phía trên sơ đồ.
+24b. Ba nhóm, theo thứ tự:
+
+| Nhóm | Gồm | Ghi | Nút |
+|---|---|---|---|
+| Chờ bạn | Phiên có thẻ câu hỏi, có tin chờ duyệt gửi hoặc chờ kiểm, hoặc đã dừng ở khối "Dừng chờ bạn" | Bước mấy, chờ bạn trả lời | Mở |
+| Chờ bạn | Đơn khớp điều kiện mà chưa mở phiên | Khớp điều kiện, chưa mở phiên | Chạy |
+| Đang chạy | Phiên đang có lượt chạy | Bước mấy, tên bước | Mở |
+| Chờ tới lượt | Đơn xếp hàng, đơn chờ hết hạn mức | Thứ mấy trong hàng, hoặc chạy tiếp lúc mấy giờ | Không |
+
+24c. Trang của một quy trình chỉ hiện đơn của skill đó. Toàn cảnh hiện mọi đơn, có tên quy trình ở trước. Không có đơn nào thì ghi rõ là không có.
+24d. Nhóm "Khớp điều kiện" lấy từ chuông, nên tắt mở AHW vẫn còn. Đơn đã có phiên của skill đó, hoặc không còn trong danh sách đơn đang theo dõi, thì không hiện.
+24e. Bấm một đơn để xem tiến độ, bấm lần nữa để thôi. Ở Toàn cảnh, bấm đơn thì sang quy trình của đơn đó.
+24f. Sơ đồ khi đang xem một đơn: bước đã qua có ✓, bước đang làm viền sáng, phần khác mờ đi.
+24g. Khung Chi tiết liệt kê đủ các bước: ✓ kèm giờ bắt đầu, ● đang làm hoặc chờ bạn, – "Không báo" với bước nằm trước bước hiện tại mà phiên không báo, ○ chưa tới. AHW không tự coi bước không báo là đã xong. Bấm một bước thì mở chi tiết bước đó.
+24h. Giờ bắt đầu lấy từ dòng "▶ Bước n" của phiên. Phiên làm lại một bước thì lấy giờ lần sau.
+
+**Trợ lý làm việc này bằng gì** (G22)
+
+| Việc của người dùng | Công cụ của trợ lý |
+|---|---|
+| Xem đơn nào đang chạy, đang chờ, tới bước nào | `process_orders` |
+| Mở phiên của một đơn | `order_open` |
+| Chạy đơn đã khớp điều kiện | `process_run` |
+| Bấm chọn một đơn để sơ đồ sáng theo | Chỉ người dùng: đây là cách xem trên màn hình, trợ lý trả lời bằng chữ |
 
 ## 7. Điều kiện mở phiên
 
@@ -136,7 +171,7 @@ Theo mẫu PO gửi: [open-motion, node connections](https://github.com/yogupro/
 33q. Khối là thẻ phẳng, nền trầm, có chấm màu nhỏ phát sáng cho biết loại. Màu loại không tô cả viền khi khối đang nghỉ.
 33r. Đường nối là dây cong phát sáng, có điểm cắm sáng ở đầu đi. Nét liền là đọc, nét đứt là ghi, mũi tên chỉ chiều.
 33s. Bấm một khối: khối sáng viền, dây của nó sáng lên và có một gói sáng chạy một lượt theo chiều đọc, ghi. Phần không liên quan mờ đi.
-33t. Nút **Xem chạy** cho gói sáng đi lần lượt qua các bước và ghi bằng chữ đang ở bước nào. Đây chỉ là minh họa, không mở phiên, không chạy skill. Bấm lần nữa là dừng.
+33t. Nút **Xem chạy** nằm ở thanh chú giải dưới sơ đồ, cho gói sáng đi lần lượt qua các bước và ghi bằng chữ đang ở bước nào. Đây chỉ là minh họa, không mở phiên, không chạy skill. Bấm lần nữa là dừng.
 33u. Khi có phiên chạy thật, sơ đồ dùng cùng kiểu sáng đó để chỉ bước đang làm.
 33v. Không có chuyển động chạy mãi. Máy đặt giảm chuyển động thì bỏ gói sáng, chỉ sáng viền khối.
 
@@ -169,6 +204,9 @@ Theo mẫu PO gửi: [open-motion, node connections](https://github.com/yogupro/
 12f. Từ khối Vẽ mở sơ đồ `ohta-ve`, vào sơ đồ tấm bẻ, rồi quay về đúng khối.
 12g. Số ở bảng "Gồm những gì" bằng số đếm trực tiếp trong kho.
 12h. Bấm Xem chạy ở mọi quy trình và sơ đồ mô tả: đi hết các bước, dừng được giữa chừng, không có phiên nào mở.
+12i. Quy trình Làm đơn (9 bước) nằm vừa khung ở cửa sổ 1600×900 và 1920×1000, không phải cuộn.
+12j. Đơn thử đang chạy có trong nhóm Đang chạy, đúng bước. Bấm vào thì sơ đồ và danh sách bước khớp với phiên.
+12k. Tắt AHW rồi mở lại: đơn khớp điều kiện mà chưa chạy vẫn còn trong danh sách.
 13. Nền tối, nền sáng, màn hình 375px: không tràn, không lỗi.
 
 ## 10. Không làm

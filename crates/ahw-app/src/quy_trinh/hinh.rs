@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ahw_core::quy_trinh::mo_ta::{self, Doc};
-use ahw_core::quy_trinh::so_do::{Dir, IN_WORK, ITEMS, Kind, Link, Step, Store, item_of};
+use ahw_core::quy_trinh::so_do::{self, Dir, IN_WORK, ITEMS, Kind, Link, Step, Store, item_of};
 
 use crate::strings::t;
 
@@ -112,6 +112,8 @@ pub struct Card {
     pub dashed: bool,
     /// Under the card.
     pub below: Option<&'static str>,
+    /// The number of a step.
+    pub no: Option<usize>,
     pub aria: String,
 }
 
@@ -127,17 +129,20 @@ pub struct Wire {
     pub ends: (String, String),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Words {
     pub x: f64,
     pub y: f64,
     pub text: String,
     pub middle: bool,
+    /// The card whose last line it is: when that step is done.
+    pub card: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Band {
     pub x: f64,
+    pub y: f64,
     pub w: f64,
     pub h: f64,
     pub paint: Paint,
@@ -152,6 +157,8 @@ pub struct Picture {
     pub cards: Vec<Card>,
     pub wires: Vec<Wire>,
     pub words: Vec<Words>,
+    /// Too much for its box: as wide as the box, and scrolled down.
+    pub long: bool,
 }
 
 impl Picture {
@@ -169,6 +176,33 @@ impl Picture {
 impl Wire {
     pub fn touches(&self, key: &str) -> bool {
         self.ends.0 == key || self.ends.1 == key
+    }
+}
+
+impl Card {
+    /// The card of an item of a store.
+    pub fn item(i: &so_do::Item, x: f64, y: f64, w: f64) -> Self {
+        let store = match i.store {
+            Store::Knowledge => t("qt.store_knowledge"),
+            Store::Data => t("qt.store_data"),
+        };
+        Self {
+            key: item_key(i.name),
+            x,
+            y,
+            w,
+            h: ITEM_H,
+            rx: 9.0,
+            paint: Paint::of_store(i.store),
+            title: i.name.to_owned(),
+            line: i.at.to_owned(),
+            more: None,
+            tag: None,
+            dashed: i.name == IN_WORK,
+            below: None,
+            no: None,
+            aria: format!("{store}: {}", i.name),
+        }
     }
 }
 
@@ -204,17 +238,17 @@ const GAP: f64 = 112.0;
 const LEFT: f64 = 10.0;
 const STEP_X: f64 = LEFT + ITEM_W + GAP;
 const RIGHT: f64 = STEP_X + STEP_W + GAP;
-const STEP_H: f64 = 78.0;
+pub const STEP_H: f64 = 78.0;
 const STEP_GAP: f64 = 46.0;
 const TOP: f64 = 54.0;
-const ITEM_H: f64 = 50.0;
+pub const ITEM_H: f64 = 50.0;
 const ITEM_STEP: f64 = ITEM_H + 14.0;
 
 fn count(links: &[Link], dir: Dir) -> usize {
     links.iter().filter(|l| l.dir == dir).count()
 }
 
-fn counted(links: &[Link]) -> String {
+pub fn counted(links: &[Link]) -> String {
     t("qt.read_write")
         .replace("{r}", &count(links, Dir::Read).to_string())
         .replace("{w}", &count(links, Dir::Write).to_string())
@@ -235,103 +269,9 @@ fn step_card(key: &str, y: f64, paint: Paint, title: &str) -> Card {
         tag: None,
         dashed: false,
         below: None,
+        no: None,
         aria: String::new(),
     }
-}
-
-/// The diagram of one process: what it reads and writes on both sides, its steps between.
-pub fn process(name: &str, opens: &Opening, steps: &[Step]) -> Picture {
-    let mut y = TOP;
-    let mut rows = vec![Row {
-        key: OPENS.into(),
-        y,
-        card: Card {
-            line: opens.line.clone(),
-            more: Some(opens.more.clone()),
-            tag: Some(t("qt.tag_opens")),
-            aria: format!("{}: {}", t("qt.kind_opens"), opens.title),
-            ..step_card(OPENS, y, Paint::Opens, &opens.title)
-        },
-        links: Vec::new(),
-    }];
-    for s in steps {
-        y += STEP_H + STEP_GAP;
-        let (tag, kind) = match s.kind {
-            Kind::Main => (t("qt.tag_main"), t("qt.kind_main")),
-            Kind::Wait => (t("qt.tag_wait"), t("qt.kind_wait")),
-            Kind::Split => (t("qt.tag_split"), t("qt.kind_split")),
-        };
-        let mut more = counted(&s.links);
-        if s.source.is_empty() {
-            more = t("qt.unclear_short").to_owned();
-        } else if s.doc.is_some() {
-            more = format!("{more}. {}", t("qt.has_doc"));
-        }
-        rows.push(Row {
-            key: s.id.clone(),
-            y,
-            card: Card {
-                line: s.skills.join(", "),
-                more: Some(more),
-                tag: Some(tag),
-                dashed: s.kind == Kind::Split,
-                aria: format!("{kind}: {}", s.title),
-                ..step_card(&s.id, y, Paint::of_step(s.kind), &s.title)
-            },
-            links: s.links.clone(),
-        });
-    }
-    let head = t("qt.column_process").replace("{name}", name);
-    let mut p = columns(&rows, &head);
-    for (i, row) in rows.iter().enumerate() {
-        let Some(next) = rows.get(i + 1) else { break };
-        p.wires.push(down(row, next.y));
-        if let Some(s) = steps.get(i)
-            && !s.when.trim().is_empty()
-        {
-            p.words.push(Words {
-                x: STEP_X + STEP_W / 2.0 + 13.0,
-                y: next.y - 18.0,
-                text: cut(&s.when, 34),
-                middle: false,
-            });
-        }
-    }
-    for s in steps {
-        let at = |id: &str| rows.iter().find(|r| r.key == id);
-        let (Some(from), Some(to)) = (at(&s.id), s.back.as_deref().and_then(at)) else {
-            continue;
-        };
-        let x = STEP_X + 44.0;
-        // Next to it: straight up. Farther: along the left side, past the steps between.
-        let near = from.y - to.y < (STEP_H + STEP_GAP) * 1.5;
-        let d = if near {
-            format!("M{x} {}V{}", from.y, to.y + STEP_H + 4.0)
-        } else {
-            let (y1, y2) = (from.y + 14.0, to.y + STEP_H - 14.0);
-            let out = STEP_X - 26.0;
-            format!("M{STEP_X} {y1}C{out} {y1} {out} {y2} {} {y2}", STEP_X - 4.0)
-        };
-        p.wires.push(Wire {
-            id: format!("{}<", s.id),
-            d,
-            paint: Paint::Flow,
-            dash: Some("4 4"),
-            plug: Some(if near {
-                (x, from.y, true)
-            } else {
-                (STEP_X, from.y + 14.0, false)
-            }),
-            ends: Default::default(),
-        });
-        p.words.push(Words {
-            x: x + 11.0,
-            y: from.y - 18.0,
-            text: t("qt.again").to_owned(),
-            middle: false,
-        });
-    }
-    p
 }
 
 fn down(from: &Row, to: f64) -> Wire {
@@ -447,6 +387,7 @@ fn columns(rows: &[Row], head: &str) -> Picture {
     ] {
         p.bands.push(Band {
             x: x - 6.0,
+            y: 4.0,
             w: ITEM_W + 12.0,
             h: end + 10.0,
             paint,
@@ -456,6 +397,7 @@ fn columns(rows: &[Row], head: &str) -> Picture {
             y: 31.0,
             text: name.to_owned(),
             middle: true,
+            card: None,
         });
     }
     p.heads.push(Words {
@@ -463,33 +405,15 @@ fn columns(rows: &[Row], head: &str) -> Picture {
         y: 31.0,
         text: head.to_owned(),
         middle: true,
+        card: None,
     });
     for (name, y) in &at {
         let Some(i) = item_of(name) else { continue };
-        let store = match i.store {
-            Store::Knowledge => t("qt.store_knowledge"),
-            Store::Data => t("qt.store_data"),
+        let x = match i.store {
+            Store::Knowledge => LEFT,
+            Store::Data => RIGHT,
         };
-        p.cards.push(Card {
-            key: item_key(name),
-            x: if i.store == Store::Knowledge {
-                LEFT
-            } else {
-                RIGHT
-            },
-            y: *y,
-            w: ITEM_W,
-            h: ITEM_H,
-            rx: 9.0,
-            paint: Paint::of_store(i.store),
-            title: i.name.to_owned(),
-            line: i.at.to_owned(),
-            more: None,
-            tag: None,
-            dashed: i.name == IN_WORK,
-            below: None,
-            aria: format!("{store}: {}", i.name),
-        });
+        p.cards.push(Card::item(i, x, *y, ITEM_W));
     }
     store_wires(&mut p, rows, &at);
     p.cards.extend(rows.iter().map(|r| r.card.clone()));
@@ -598,6 +522,7 @@ pub fn document(doc: &Doc) -> Picture {
                 y: f64::from(y),
                 text: cut(&a.words, 34),
                 middle: true,
+                card: None,
             });
         }
     }
@@ -620,6 +545,7 @@ pub fn document(doc: &Doc) -> Picture {
             tag: None,
             dashed: b.kind == mo_ta::Kind::Note,
             below: b.child.is_some().then(|| t("qt.has_child")),
+            no: None,
             aria: b.title.clone(),
         });
     }
@@ -755,6 +681,11 @@ mod tests {
             links,
             ..Step::default()
         }
+    }
+
+    /// In a box as wide as a common window leaves for it.
+    fn process(_name: &str, opens: &Opening, steps: &[Step]) -> Picture {
+        super::super::ngang::process(opens, steps, (1200.0, 640.0))
     }
 
     fn opens() -> Opening {
