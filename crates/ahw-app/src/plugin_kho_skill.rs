@@ -152,9 +152,8 @@ impl Skills {
                 } else {
                     String::new()
                 },
-                inner: false,
                 branch: self.group(name).to_owned(),
-                twig: None,
+                ..Item::default()
             })
             .collect()
     }

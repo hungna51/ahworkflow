@@ -1101,7 +1101,7 @@ fn LineForm(
         div {
             class: "flex flex-col gap-2.5 rounded-lg border border-[var(--accent-c)] p-3",
             role: "group",
-            "aria-label": "{t(if new { \"kho.f_add\" } else { \"kho.f_edit\" })} {step}",
+            "aria-label": format!("{} {step}", t(if new { "kho.f_add" } else { "kho.f_edit" })),
             "data-role": "kho-y",
             onkeydown: move |e: KeyboardEvent| {
                 if e.key() == Key::Escape {
