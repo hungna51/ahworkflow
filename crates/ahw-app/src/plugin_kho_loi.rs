@@ -43,7 +43,7 @@ const WARN: &str = "text-[var(--warn)]";
 enum Stage {
     #[default]
     Idle,
-    Adding(Report),
+    Adding(Box<Report>),
     /// The ID of the new error, and the lines not written yet; the first is on its way.
     Lines(String, Vec<Value>),
 }
@@ -215,7 +215,7 @@ pub(crate) fn FaultsView(
     let add = use_callback(move |r: Report| {
         said.set(None);
         let first = r.add();
-        stage.set(Stage::Adding(r));
+        stage.set(Stage::Adding(Box::new(r)));
         talk.act.call((DATA, first));
     });
 
