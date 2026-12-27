@@ -686,7 +686,7 @@ td .kt-vet dd::after { content: "\A"; white-space: pre; }
 .kl-dong { margin-top: 4px; overflow-wrap: anywhere; }
 .kl-dong b { font-weight: 600; }
 .kl-dong code { font: 12px/1.5 Consolas, monospace; color: var(--text-muted); }
-.kt-ds.kl-nhom { width: 290px; }
+.kt-ds.kl-nhom { width: 290px; padding-left: 0; border-left: 0; }
 .kl-nhom .kt-dong { flex-wrap: wrap; row-gap: 3px; }
 .kl-nhom .kt-dong > span:first-child { flex: 1; }
 .kl-nhom small { display: block; font-size: 12px; color: var(--text-muted); }
