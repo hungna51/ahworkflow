@@ -1819,7 +1819,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("kho.last_right", "Bản cuối đã so với lỗi."),
     (
         "kho.last_unlocked",
-        "Đã có bản sửa nhưng chưa ai soát và chốt. Xem kỹ trước khi chép.",
+        "Chưa ai soát lại bản này sau khi bị báo lỗi. So với lỗi trước khi chép.",
     ),
     ("kho.last_unknown", "Chưa rõ bản cuối, đừng chép."),
     // G26: the errors, their 8D sheets, the checklist and the checked standards.
