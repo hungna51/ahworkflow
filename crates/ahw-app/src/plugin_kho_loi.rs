@@ -567,7 +567,7 @@ fn FaultTable(
                     th { class: MINOR, scope: "col", {t("kho.f_day")} }
                     th { scope: "col", {t("kho.c_order")} }
                     th { scope: "col", {t("kho.f_fault")} }
-                    th { scope: "col", "8D" }
+                    th { class: MINOR, scope: "col", "8D" }
                 }
             }
             tbody {
@@ -599,8 +599,10 @@ fn FaultTable(
                                     span { class: WARN_TAG, {t("kho.f_to_take")} }
                                 }
                             }
+                            // A phone has no room for a column of them.
+                            div { class: "mt-1 [@container(min-width:860px)]:hidden", {eight(f.steps())} }
                         }
-                        td { {eight(f.steps())} }
+                        td { class: MINOR, {eight(f.steps())} }
                     }
                 }
             }
@@ -743,9 +745,6 @@ fn group_head(
                 {late_words(g, &all.gan_day_tu)}
             }
             p { class: NOTE, {t("kho.f_no_rate")} }
-            if !g.mo_ta.is_empty() {
-                p { class: "break-words", {g.mo_ta.clone()} }
-            }
         }
     }
 }
@@ -824,6 +823,12 @@ fn Sheet(
                     }
                     if let Some(f) = fault.as_ref().filter(|_| s.ma == "D2") {
                         {told(f)}
+                    }
+                    if let Some(g) = sheet.nhom.as_ref().filter(|_| of_group && s.ma == "D2") {
+                        if !g.mo_ta.is_empty() {
+                            p { class: "break-words", {g.mo_ta.clone()} }
+                        }
+                        p { class: NOTE, "{thousands(g.so)} " {t("kho.f_unit")} ". " {t("kho.f_customers")} " {thousands(g.khach)}." }
                     }
                     if of_group && s.ma == "D4" {
                         {causes(&s, writer)}
@@ -1189,7 +1194,7 @@ fn pills(
     on: Callback<String>,
 ) -> Element {
     rsx! {
-        div { class: "kd-phan shrink-0", role: "group", "aria-label": t(label),
+        div { class: "kd-phan max-w-full shrink-0", role: "group", "aria-label": t(label),
             for (v, words, n) in all {
                 button {
                     key: "{v}",
