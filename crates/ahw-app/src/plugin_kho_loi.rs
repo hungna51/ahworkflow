@@ -576,6 +576,7 @@ fn FaultTable(
                         key: "{f.ma_id}",
                         class: "cursor-pointer hover:bg-[var(--hover-bg)]",
                         "data-k": f.ma_id.clone(),
+                        "data-role": "kho-chon-{f.ma_id}",
                         "aria-current": (now.as_ref() == Some(&f.ma_id)).then_some("true"),
                         onclick: {
                             let id = f.ma_id.clone();
@@ -587,7 +588,7 @@ fn FaultTable(
                             p { class: format!("{NOTE} [@container(min-width:860px)]:hidden"), {day(&f.ngay)} }
                         }
                         td { class: "min-w-0",
-                            button { class: "break-words text-left hover:underline", r#type: "button", "data-role": "kho-chon-{f.ma_id}", {what(&f)} }
+                            button { class: "break-words text-left hover:underline", r#type: "button", {what(&f)} }
                             p { class: NOTE,
                                 {f.nhom.clone().unwrap_or_else(|| t("kho.f_no_group").to_owned())}
                                 if !f.bao.is_empty() {
@@ -1794,6 +1795,7 @@ mod tests {
         p.press("kho-y-luu");
         assert!(!p.html().contains("data-role=\"kho-y\""));
         p.press("kho-chon-goi-30");
+        p.choose("kho-f-doi-nhom", "Tấm thử");
         p.press("kho-them-D6");
         p.write("kho-y-noi-dung", "2026-12-30");
         p.press("kho-y-luu");
@@ -1804,6 +1806,7 @@ mod tests {
                 json!({ "hanh_dong": "sua", "bang": "phieu_8d", "id": 9, "dong": { "noi_dung": "Gửi lại hai tệp" } }),
                 json!({ "hanh_dong": "them", "bang": "phieu_8d", "dong": { "cua": "D-LOI-0003", "buoc": "D5", "loai": "Biện pháp",
                     "noi_dung": "Đo lại từng lỗ", "nguon": "Gợi ý của nhóm Lỗ thử", "tinh_trang": "Đã nhận" } }),
+                json!({ "hanh_dong": "sua", "bang": "loi_don", "id": 3, "dong": { "nhom": "Tấm thử" } }),
                 json!({ "hanh_dong": "them", "bang": "phieu_8d", "dong": { "cua": "D-LOI-0003", "buoc": "D6", "loai": "Ngày áp dụng",
                     "noi_dung": "2026-12-30", "tinh_trang": "Đã nhận" } }),
             ]

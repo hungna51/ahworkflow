@@ -896,12 +896,7 @@ fn Section(sec: Sec, place: Place, kho: Kho, facts: Facts, on_go: Callback<Place
     } else {
         vec![]
     };
-    // A section of one table is that table.
-    let tables = if open && (facts.has_records(sec) || tables.len() > 1) {
-        tables
-    } else {
-        vec![]
-    };
+    let tables = if open { tables } else { vec![] };
     // The twig is current, its branch only shows that it is open.
     let holds = |b: &Branch| {
         matches!((&place.spot, &b.spot), (Spot::Twig(a, _) | Spot::Branch(a), Spot::Branch(b)) if a == b)
