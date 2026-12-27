@@ -1888,6 +1888,13 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("kho.f_edit", "Sửa"),
     ("kho.f_take", "Nhận"),
     ("kho.f_offered", "Đề nghị"),
+    ("kho.f_take_all", "Nhận cả bước"),
+    ("kho.f_take_all_why", "đề nghị chờ nhận"),
+    ("kho.f_take_left", "Chưa nhận hết. Còn các ý sau:"),
+    (
+        "kho.f_no_id",
+        "Đã ghi lỗi, nhưng kho không trả mã nên các ý sau chưa ghi được. Mở lỗi ở danh sách rồi thêm lại.",
+    ),
     ("kho.f_use", "Chọn cho lỗi này"),
     ("kho.f_person_only", "Người ghi, AI để trống."),
     ("kho.f_kind", "Loại ý"),

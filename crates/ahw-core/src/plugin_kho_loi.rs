@@ -17,8 +17,6 @@ pub const SHEET_LINES: &str = "phieu_8d";
 pub const CHECKLIST: &str = "checklist";
 pub const CHECKED_RULES: &str = "quy_chuan_kiem";
 
-/// Lines of the sheets that one query gives at most.
-const MOST: u64 = 1000;
 /// A line an AI wrote, and one a person took.
 pub const OFFERED: &str = "Đề nghị";
 pub const TAKEN: &str = "Đã nhận";
@@ -80,6 +78,9 @@ pub struct Fault {
     pub tam: Value,
     #[serde(deserialize_with = "or_empty")]
     pub cho_nhan: bool,
+    /// Lines of its sheet that wait for a person.
+    #[serde(deserialize_with = "or_empty")]
+    pub de_nghi: u64,
     /// `null`: its order is not in the store.
     pub id_don: Value,
     /// The code of that order when it is another one.
@@ -167,8 +168,7 @@ pub struct Sieve {
 }
 
 impl Sieve {
-    /// `offers`: the IDs of the errors with a line that waits for a person.
-    pub fn takes(&self, f: &Fault, offers: &[String]) -> bool {
+    pub fn takes(&self, f: &Fault) -> bool {
         let find = loose(&self.find);
         let of_group = |g: &String| f.nhom.as_deref().unwrap_or_default() == g;
         let tam = text(&f.tam);
@@ -179,7 +179,7 @@ impl Sieve {
                 Lack::Nothing => true,
                 Lack::Cause => f.steps()[3] == Filled::Blank,
                 Lack::Fix => !f.ro_ban_sua,
-                Lack::Offer => f.cho_nhan || offers.contains(&f.ma_id),
+                Lack::Offer => f.cho_nhan || f.de_nghi > 0,
             }
             && (find.is_empty()
                 || words.into_iter().any(|w| loose(w).contains(&find))
@@ -256,6 +256,25 @@ pub struct SheetStep {
     /// Lines of the group, not of this error.
     #[serde(deserialize_with = "or_empty")]
     pub goi_y: Vec<SheetLine>,
+}
+
+impl SheetStep {
+    /// What is missing, said only while nothing is written. The store words it for an error; the
+    /// sheet of a group is about the group.
+    pub fn reminder(&self, of_group: bool) -> Option<String> {
+        let empty = self.dong.is_empty() && Filled::of(&self.tinh_trang) != Filled::Whole;
+        let words = Some(self.goi.as_str()).filter(|s| empty && !s.is_empty())?;
+        Some(if of_group {
+            words.replace("lỗi này", "nhóm này")
+        } else {
+            words.to_owned()
+        })
+    }
+
+    /// The lines that wait for a person.
+    pub fn offers(&self) -> Vec<SheetLine> {
+        (self.dong.iter().filter(|l| l.is_offered()).cloned()).collect()
+    }
 }
 
 /// One line of the checklist.
@@ -457,21 +476,6 @@ pub fn sheet_query(ma: &str) -> Value {
     ask(DATA, json!({ "hanh_dong": "phieu-loi", "ma": ma }))
 }
 
-/// One page of the lines an AI wrote that nobody took yet: the list of the errors does not say which
-/// of them have one.
-pub fn offers_query(page: u64) -> Value {
-    let only = json!({ "tinh_trang": OFFERED });
-    ask(
-        DATA,
-        json!({ "hanh_dong": "xem", "bang": SHEET_LINES, "loc": only, "gioi_han": MOST, "tu": page * MOST }),
-    )
-}
-
-/// How many pages of them there are.
-pub fn offer_pages(total: u64) -> u64 {
-    total.div_ceil(MOST).max(1)
-}
-
 /// What a person typed to report an error.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Report {
@@ -527,14 +531,6 @@ impl Report {
         Some(self.nguon.trim())
             .filter(|s| !s.is_empty())
             .unwrap_or("Báo trên AHW")
-    }
-
-    /// The added error in the list that came after it: the store does not say its ID.
-    pub fn made<'a>(&self, all: &'a [Fault]) -> Option<&'a Fault> {
-        (all.iter())
-            .filter(|f| f.don == self.don.trim() && f.noi_dung == self.noi_dung.trim())
-            .filter(|f| text(&f.tam) == self.tam.trim())
-            .max_by_key(|f| f.id.as_i64())
     }
 
     /// The changes that write what else is known on its sheet.
@@ -622,14 +618,14 @@ mod tests {
             "loi": [
                 { "id": 4, "ma_id": "D-LOI-0004", "don": "900004", "ngay": "2026-12-02", "bao": "Nội bộ", "nhom": null, "loai": null, "noi_dung": "Thừa tấm", "tam": 3, "cho_nhan": true, "id_don": null, "buoc": null },
                 { "id": 3, "ma_id": "D-LOI-0003", "don": "900001", "ngay": "2026-12-01", "bao": "Khách báo", "nhom": "Lỗ thử", "loai": "Sai lỗ", "noi_dung": "Đường kính sai", "tam": null, "id_don": 7, "don_kho": "900001-A", "buoc": [0, 2, 2, 1, 0, 0, 1, 0], "ro_ban_sua": true },
-                { "id": 1, "ma_id": "D-LOI-0001", "don": "900002", "ngay": "2026-01-05", "bao": "Khách báo", "nhom": "Lỗ thử", "noi_dung": "Thiếu lỗ", "buoc": [0, 1] }]
+                { "id": 1, "ma_id": "D-LOI-0001", "de_nghi": 2, "don": "900002", "ngay": "2026-01-05", "bao": "Khách báo", "nhom": "Lỗ thử", "noi_dung": "Thiếu lỗ", "buoc": [0, 1] }]
         }))
         .unwrap()
     }
 
-    fn left(s: &Sieve, offers: &[String]) -> Vec<String> {
+    fn left(s: &Sieve) -> Vec<String> {
         (faults().loi.iter())
-            .filter(|f| s.takes(f, offers))
+            .filter(|f| s.takes(f))
             .map(|f| f.ma_id.clone())
             .collect()
     }
@@ -653,7 +649,7 @@ mod tests {
         let with = |f: fn(&mut Sieve)| {
             let mut s = Sieve::default();
             f(&mut s);
-            left(&s, &["D-LOI-0001".to_owned()])
+            left(&s)
         };
         assert_eq!(with(|_| {}).len(), 3);
         // The code of the order in the store finds it too, and marks do not matter.
@@ -684,6 +680,30 @@ mod tests {
             ("D8", "Đóng phiếu")
         );
         assert!(all.iter().all(|s| !kinds(&s.ma, true).is_empty()));
+    }
+
+    #[test]
+    fn a_step_says_what_is_missing_only_while_nothing_is_written() {
+        let step = |state: &str, dong: Value| -> SheetStep {
+            serde_json::from_value(json!({ "ma": "D4", "tinh_trang": state, "dong": dong, "goi": "Chưa ai ghi nguyên nhân của lỗi này." }))
+                .unwrap()
+        };
+        let line = |state: &str| json!({ "noi_dung": "x", "tinh_trang": state });
+        let blank = step("Còn trống", json!([]));
+        assert_eq!(
+            blank.reminder(false).unwrap(),
+            "Chưa ai ghi nguyên nhân của lỗi này."
+        );
+        assert_eq!(
+            blank.reminder(true).unwrap(),
+            "Chưa ai ghi nguyên nhân của nhóm này."
+        );
+        let some = step(
+            "Có một phần",
+            json!([line(OFFERED), line(TAKEN), line(OFFERED)]),
+        );
+        assert_eq!((some.reminder(true), some.offers().len()), (None, 2));
+        assert_eq!(step("Đã ghi", json!([])).reminder(false), None);
     }
 
     #[test]
@@ -762,10 +782,7 @@ mod tests {
             (&json!("900001"), &json!("Báo trên AHW"))
         );
         assert!(add["dong"].get("tam").is_none() && add.get("bang_chung").is_none());
-        let all = faults().loi;
-        let made = r.made(&all).unwrap();
-        assert_eq!(made.ma_id, "D-LOI-0003");
-        let lines = r.lines(&made.ma_id);
+        let lines = r.lines("D-LOI-0003");
         let got: Vec<_> = lines
             .iter()
             .map(|l| (text(&l["dong"]["buoc"]), text(&l["dong"]["loai"])))

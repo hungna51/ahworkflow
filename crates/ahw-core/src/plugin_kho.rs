@@ -318,6 +318,9 @@ pub struct Done {
     /// A change of the data tables is undone by its history id, not by a version (G18h).
     #[serde(deserialize_with = "or_empty")]
     pub su: i64,
+    /// The ID of an added row; an older store does not say it (G26).
+    #[serde(deserialize_with = "or_empty")]
+    pub ma_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]

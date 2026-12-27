@@ -996,7 +996,7 @@ fn record(
     ];
     rsx! {
         div { class: "flex flex-wrap items-center gap-2",
-            h3 { class: "mr-auto break-words text-[17px] font-semibold", {name_of(r)} {fault_tag(r.tung_loi)} }
+            h3 { class: "mr-auto break-words text-[17px] font-semibold", {name_of(r)} }
             button { class: BTN, r#type: "button", "data-role": "dl-mo-don", onclick: move |_| part.go.call(to.clone()), {t("dl.open_order")} }
         }
         if r.anh {
@@ -1042,7 +1042,7 @@ fn record(
                                     }
                                     td { class: TD, colspan: if s.ban_ghi.anh { "1" } else { "2" },
                                         button { class: "kt-lien break-all", r#type: "button", {name_of(&s.ban_ghi)} }
-                                        {fault_tag(s.tung_loi || s.ban_ghi.tung_loi)}
+                                        {fault_tag(s.tung_loi)}
                                         div { class: "text-[var(--text-muted)]", {s.ban_ghi.khach.clone()} }
                                         div { class: NOTE, {s.why(&r.do_day)} }
                                     }

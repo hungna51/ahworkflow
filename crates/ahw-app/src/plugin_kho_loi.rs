@@ -5,12 +5,12 @@ use std::collections::BTreeSet;
 
 use ahw_core::plugin_kho::Kho;
 use ahw_core::plugin_kho_dl::got;
-use ahw_core::plugin_kho_du::{DATA, Rows, text};
+use ahw_core::plugin_kho_du::{DATA, text};
 use ahw_core::plugin_kho_loi::{
     CHECKED_RULES, CHECKLIST, CheckLine, CheckedRule, FAULTS, FEW, Fault, FaultGroup, FaultSheet,
     Faults, Filled, Lack, REPORTERS, Report, RuleSieve, STEPS, SheetLine, SheetStep, Sieve,
     add_line, alike, chains, change_line, drop_line, faults_query, is_called, kinds, move_fault,
-    offer_pages, offers_query, read_rows, sheet_query, take_fault, take_line,
+    read_rows, sheet_query, take_fault, take_line,
 };
 use dioxus::prelude::*;
 use serde_json::{Map, Value};
@@ -46,6 +46,8 @@ enum Stage {
     Adding(Box<Report>),
     /// The ID of the new error, and the lines not written yet; the first is on its way.
     Lines(String, Vec<Value>),
+    /// The offers of a step a person takes at once; the first is on its way.
+    Taking(Vec<SheetLine>),
 }
 
 /// The line of a sheet that is being written: its step, and the old line when it is not a new one.
@@ -98,24 +100,9 @@ pub(crate) fn FaultsView(
         },
         ..sieve()
     };
-    // The list does not say which sheets have a line that waits: their lines are asked for.
-    let offer_asks: Vec<Value> = match now.lack {
-        Lack::Offer if sec == Sec::Faults => {
-            let first = got::<Rows>(&answers.read(), &offers_query(0));
-            (0..offer_pages(first.map_or(0, |r| r.tong)))
-                .map(offers_query)
-                .collect()
-        }
-        _ => vec![],
-    };
-    let offers: Vec<String> = (offer_asks.iter())
-        .filter_map(|q| got::<Rows>(&answers.read(), q))
-        .flat_map(|r| r.dong)
-        .filter_map(|r| r.get("cua").map(text))
-        .collect();
     let faults = all.read().clone().unwrap_or_default();
     let list: Vec<Fault> = (faults.loi.iter())
-        .filter(|f| now.takes(f, &offers))
+        .filter(|f| now.takes(f))
         .cloned()
         .collect();
     let id = pick();
@@ -137,7 +124,6 @@ pub(crate) fn FaultsView(
         if matches!(sec, Sec::Faults | Sec::Common) || report() {
             wanted.push(faults_query());
         }
-        wanted.extend(offer_asks);
         wanted.extend(ma.as_deref().map(sheet_query));
     }
     let nothing_to_ask = wanted.is_empty();
@@ -167,19 +153,27 @@ pub(crate) fn FaultsView(
             Stage::Idle => return on_made.call(()),
             Stage::Adding(r) => {
                 report.set(false);
-                let new = got::<Faults>(&talk.data.peek(), &faults_query())
-                    .and_then(|a| Some(r.made(&a.loi)?.ma_id.clone()));
-                let Some(ma) = new else {
-                    let rest = r.lines("");
+                let ma = (talk.done.peek().as_ref()).map_or_else(String::new, |d| d.ma_id.clone());
+                let rest = r.lines(&ma);
+                if ma.is_empty() {
                     if !rest.is_empty() {
-                        said.set(Some(unwritten(&rest, "")));
+                        said.set(Some(unwritten(t("kho.f_no_id"), &rest, "")));
                     }
                     return end.call(None);
-                };
-                let rest = r.lines(&ma);
+                }
                 (ma, rest)
             }
             Stage::Lines(ma, rest) => (ma, rest.into_iter().skip(1).collect()),
+            Stage::Taking(rest) => {
+                let rest: Vec<SheetLine> = rest.into_iter().skip(1).collect();
+                return match rest.first().map(|l| take_line(&l.id)) {
+                    None => on_made.call(()),
+                    Some(line) => {
+                        stage.set(Stage::Taking(rest));
+                        next.set(Some(line));
+                    }
+                };
+            }
         };
         match rest.first().cloned() {
             None => end.call(Some(ma)),
@@ -200,17 +194,35 @@ pub(crate) fn FaultsView(
     let why_not = failed.clone();
     use_effect(use_reactive!(|failed| {
         let Some(why) = failed else { return };
-        // The error is there; what its sheet lacks is said, so that nobody has to remember it.
-        if let Stage::Lines(ma, rest) = stage.take() {
-            next.set(None);
-            said.set(Some(unwritten(&rest, &why)));
-            end.call(Some(ma));
+        match stage.take() {
+            // The error is there; what its sheet lacks is said, so that nobody has to remember it.
+            Stage::Lines(ma, rest) => {
+                next.set(None);
+                said.set(Some(unwritten(t("kho.f_half"), &rest, &why)));
+                end.call(Some(ma));
+            }
+            Stage::Taking(rest) => {
+                next.set(None);
+                said.set(Some(left_words(&rest, &why)));
+                on_made.call(());
+            }
+            Stage::Idle | Stage::Adding(_) => {}
         }
     }));
+    // Between two changes of one press nothing else may be pressed.
+    let disabled = disabled || next.read().is_some();
     let act = use_callback(move |v: Value| {
         stage.set(Stage::Idle);
         said.set(None);
         talk.act.call((DATA, v));
+    });
+    let take_all = use_callback(move |all: Vec<SheetLine>| {
+        let Some(first) = all.first().map(|l| take_line(&l.id)) else {
+            return;
+        };
+        said.set(None);
+        stage.set(Stage::Taking(all));
+        talk.act.call((DATA, first));
     });
     let add = use_callback(move |r: Report| {
         said.set(None);
@@ -282,7 +294,7 @@ pub(crate) fn FaultsView(
                 {group_head(&g, &faults, sheet.as_ref(), on_go)}
             }
             AskBox { ask, disabled, act: confirmed }
-            if let Some(why) = refused.clone().filter(|_| sheet.is_some() && edit.read().is_none()) {
+            if let Some(why) = refused.clone().filter(|_| sheet.is_some() && edit.read().is_none() && said.read().is_none()) {
                 p { class: "break-words text-[var(--err)]", role: "alert", "data-role": "kho-loi", {why} }
             }
             if let Some(why) = said() {
@@ -290,7 +302,7 @@ pub(crate) fn FaultsView(
             }
             match (sheet, &ma) {
                 (Some(s), Some(m)) => rsx! {
-                    Sheet { key: "{m}", sheet: s, fault: fault.clone(), edit, refused: refused.clone(), disabled, act, ask, on_go }
+                    Sheet { key: "{m}", sheet: s, fault: fault.clone(), edit, refused: refused.clone(), disabled, act, take_all, ask, on_go }
                 },
                 (None, Some(_)) if settled => rsx! { Note { words: (talk.refused)().unwrap_or_else(|| t("kho.ask_failed").to_owned()), on_retry: talk.again } },
                 (None, Some(_)) => rsx! { Note { words: t("plugintab.loading"), loading: true } },
@@ -361,8 +373,8 @@ fn key_of(g: &FaultGroup, id: &str) -> bool {
 }
 
 /// What a report could not write, with the words that were typed.
-fn unwritten(rest: &[Value], why: &str) -> String {
-    let mut all = vec![format!("{} {why}", t("kho.f_half")).trim().to_owned()];
+fn unwritten(head: &str, rest: &[Value], why: &str) -> String {
+    let mut all = vec![format!("{head} {why}").trim().to_owned()];
     all.extend(rest.iter().map(|v| {
         format!(
             "{}: {}",
@@ -370,6 +382,13 @@ fn unwritten(rest: &[Value], why: &str) -> String {
             text(&v["dong"]["noi_dung"])
         )
     }));
+    all.join("\n")
+}
+
+/// The offers that were not taken, and why the store stopped.
+fn left_words(rest: &[SheetLine], why: &str) -> String {
+    let mut all = vec![why.to_owned(), t("kho.f_take_left").to_owned()];
+    all.extend(rest.iter().map(|l| format!("{}: {}", l.loai, l.noi_dung)));
     all.join("\n")
 }
 
@@ -798,6 +817,7 @@ fn Sheet(
     refused: Option<String>,
     disabled: bool,
     act: Callback<Value>,
+    take_all: Callback<Vec<SheetLine>>,
     ask: Ask,
     on_go: Callback<Go>,
 ) -> Element {
@@ -821,6 +841,15 @@ fn Sheet(
                         {s.ten.clone()}
                         span { {Filled::of(&s.tinh_trang).words()} }
                     }
+                    if s.offers().len() > 1 {
+                        div { class: "flex flex-wrap items-center gap-2",
+                            button { class: SMALL, r#type: "button", "data-role": "kho-nhan-het-{s.ma}", "aria-label": "{t(\"kho.f_take_all\")} {s.ma}", disabled, onclick: {
+                                let all = s.offers();
+                                move |_| take_all.call(all.clone())
+                            }, {t("kho.f_take_all")} }
+                            span { class: NOTE, "{s.offers().len()} " {t("kho.f_take_all_why")} }
+                        }
+                    }
                     if let Some(f) = fault.as_ref().filter(|_| s.ma == "D2") {
                         {told(f)}
                     }
@@ -837,8 +866,9 @@ fn Sheet(
                             {line_view(&s.ma, l, writer)}
                         }
                     }
-                    if !s.goi.is_empty() {
-                        p { class: WARN, {s.goi.clone()} }
+                    // The counts of a group and the checklist are words of these two steps too.
+                    if let Some(words) = s.reminder(of_group).filter(|_| !(of_group && s.ma == "D2" || s.ma == "D7" && !sheet.checklist.is_empty())) {
+                        p { class: WARN, {words} }
                     }
                     if s.ma == "D7" {
                         for c in sheet.checklist.iter() {
@@ -1539,6 +1569,7 @@ mod tests {
         static SENT: RefCell<Vec<Value>> = const { RefCell::new(vec![]) };
         static ADDED: RefCell<Vec<Value>> = const { RefCell::new(vec![]) };
         static OLD: Cell<bool> = const { Cell::new(false) };
+        static NO_ID: Cell<bool> = const { Cell::new(false) };
         /// The changes are refused from this one on.
         static REFUSED_FROM: Cell<usize> = const { Cell::new(usize::MAX) };
     }
@@ -1575,7 +1606,7 @@ mod tests {
 
     fn faults() -> Value {
         let mut loi = vec![
-            json!({ "id": 3, "ma_id": "D-LOI-0003", "don": "900001", "ngay": "2026-12-01", "bao": "Khách báo", "nhom": "Lỗ thử", "noi_dung": "Đường kính sai", "id_don": 7, "buoc": [0, 2, 1, 0, 0, 0, 1, 0], "ro_ban_sua": true }),
+            json!({ "id": 3, "ma_id": "D-LOI-0003", "don": "900001", "ngay": "2026-12-01", "bao": "Khách báo", "nhom": "Lỗ thử", "noi_dung": "Đường kính sai", "de_nghi": 1, "id_don": 7, "buoc": [0, 2, 1, 0, 0, 0, 1, 0], "ro_ban_sua": true }),
             json!({ "id": 2, "ma_id": "D-LOI-0002", "don": "900002", "ngay": "2026-11-01", "bao": "OHTA báo", "nhom": "Tấm thử", "noi_dung": "Thừa một tấm", "id_don": null, "buoc": [0, 1, 0, 0, 0, 0, 1, 0] }),
             json!({ "id": 1, "ma_id": "D-LOI-0001", "don": "900003", "ngay": "2026-10-01", "bao": "Khách báo", "nhom": "Lỗ thử", "noi_dung": "Thiếu lỗ", "cho_nhan": true, "id_don": null, "buoc": [0, 1, 0, 0, 0, 0, 1, 0] }),
         ];
@@ -1596,7 +1627,7 @@ mod tests {
     fn sheet(ma: &str) -> Value {
         let step = |i: usize, state: &str, dong: Value, goi_y: Value| {
             json!({ "ma": format!("D{i}"), "ten": STEPS[i - 1], "tinh_trang": state, "chi_nguoi": matches!(i, 1 | 6 | 8),
-                "goi": if state == "Còn trống" { "Chưa ai ghi" } else { "" }, "dong": dong, "goi_y": goi_y })
+                "goi": "Chưa ai ghi ý nào của lỗi này.", "dong": dong, "goi_y": goi_y })
         };
         let blank = |i: usize| step(i, "Còn trống", json!([]), json!([]));
         let mut all: Vec<Value> = (1..=8).map(blank).collect();
@@ -1662,6 +1693,10 @@ mod tests {
                         ban: 0,
                         viec: "ghi thử".into(),
                         su: 5,
+                        ma_id: match NO_ID.get() {
+                            false if change["hanh_dong"] == "them" => "D-LOI-0004".into(),
+                            _ => String::new(),
+                        },
                     });
                 }
             }
@@ -1671,9 +1706,6 @@ mod tests {
                 let v = match a["hanh_dong"].as_str().unwrap_or_default() {
                     "loi" => faults(),
                     "phieu-loi" => sheet(a["ma"].as_str().unwrap()),
-                    "xem" if a["loc"]["tinh_trang"] == "Đề nghị" => {
-                        json!({ "bang": "phieu_8d", "tong": 1, "dong": [{ "cua": "D-LOI-0003" }] })
-                    }
                     _ => known.get(name).cloned().unwrap_or(Value::Null),
                 };
                 (name.to_owned(), v)
@@ -1689,6 +1721,7 @@ mod tests {
     fn page(old: bool) -> Page {
         OLD.set(old);
         REFUSED_FROM.set(usize::MAX);
+        NO_ID.set(false);
         SENT.with_borrow_mut(Vec::clear);
         ADDED.with_borrow_mut(Vec::clear);
         Page::new(|| rsx! { Shown {} })
@@ -1929,8 +1962,11 @@ mod tests {
                 "Thuận: Biên bản thử",
                 "Chưa có bằng chứng",
                 "Đúng khi: ",
+                "Chưa ai ghi ý nào của nhóm này.",
             ],
         );
+        // Six steps are blank; the second has the counts, the fourth its lines.
+        assert_eq!(h.matches("Chưa ai ghi ý nào").count(), 6, "{h}");
         assert_eq!(h.matches("data-role=\"kho-buoc-D").count(), 8, "{h}");
         p.press("kho-nhom-Tấm thử");
         holds(&p.html(), &["Chưa mở 8D"]);
@@ -1984,21 +2020,57 @@ mod tests {
 
     /// The list does not say which sheets wait for a person: the lines are asked for.
     #[test]
-    fn the_faults_with_an_offer_are_asked_for_only_when_wanted() {
+    fn the_faults_with_an_offer_are_known_from_the_list() {
         let mut p = page(false);
-        let offers = || {
-            SENT.with_borrow(|a| {
-                Value::from(a.clone())
-                    .to_string()
-                    .contains("\"loc\":{\"tinh_trang\"")
-            })
-        };
-        assert!(!offers());
         p.choose("kho-f-thieu", "nhan");
-        assert!(offers());
         let h = p.html();
         holds(&h, &["kho-chon-D-LOI-0003", "kho-chon-D-LOI-0001"]);
         assert!(!h.contains("kho-chon-D-LOI-0002"), "{h}");
+    }
+
+    #[test]
+    fn a_whole_step_is_taken_line_by_line_and_a_refusal_names_what_is_left() {
+        let mut p = page(false);
+        // One offer has its own button only.
+        assert!(!p.html().contains("kho-nhan-het-D3"));
+        p.press("kho-muc-Common");
+        let h = p.html();
+        assert_controls_named(&h);
+        holds(&h, &["Nhận cả bước", "3 đề nghị chờ nhận", "kho-nhan-21"]);
+        p.press("kho-nhan-het-D4");
+        say_name(&mut p);
+        let take = |id: i64| json!({ "hanh_dong": "sua", "bang": "phieu_8d", "id": id, "dong": { "tinh_trang": "Đã nhận" } });
+        assert_eq!(changes(), [take(21), take(22), take(23)]);
+        assert!(!p.html().contains("kho-chua-ghi"));
+        REFUSED_FROM.set(4);
+        p.press("kho-nhan-het-D4");
+        assert_eq!(changes().len(), 5);
+        let h = p.html();
+        let said = &h[h.find("kho-chua-ghi").unwrap()..];
+        let said = &said[..said.find("</p>").unwrap()];
+        holds(
+            said,
+            &[
+                DUPLICATE,
+                "Chưa nhận hết",
+                "Mắt xích: Không có bước đo",
+                "Đúng khi: Đo lại thì hết",
+            ],
+        );
+        assert!(!said.contains("Không đo lại"), "{said}");
+    }
+
+    #[test]
+    fn a_store_that_gives_no_id_still_keeps_the_report() {
+        let mut p = page(false);
+        NO_ID.set(true);
+        typed(&mut p);
+        p.press("kho-bl-luu");
+        say_name(&mut p);
+        assert_eq!(changes().len(), 1);
+        let h = p.html();
+        holds(&h, &["kho không trả mã", "Khách yêu cầu: Ø10, trang 1"]);
+        assert!(!h.contains("kho-bl-luu"), "{h}");
     }
 
     #[test]

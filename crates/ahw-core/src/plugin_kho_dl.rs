@@ -405,9 +405,6 @@ pub struct Record {
     pub anh: bool,
     #[serde(deserialize_with = "or_empty")]
     pub co_vector: bool,
-    /// Its order once had an error.
-    #[serde(deserialize_with = "or_empty")]
-    pub tung_loi: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -574,7 +571,7 @@ pub struct Similar {
     pub vi_sao: Why,
     #[serde(deserialize_with = "or_empty")]
     pub doi_xung: bool,
-    /// Its order once had an error; the store may say it here or in the record.
+    /// Its order once had an error.
     #[serde(deserialize_with = "or_empty")]
     pub tung_loi: bool,
 }

@@ -4146,6 +4146,11 @@ mod tests {
         let l = &lines(&kho(), Tab::Plates, "", &UTC)[0];
         let m = Cell::Material("SUS304 No.1".into(), Some("SUS304 No,1".into()));
         assert_eq!(l.cells[2], m);
+        assert_eq!(l.cells[0], Cell::Text("900112".into()));
+        let mut old = kho();
+        old.tam.as_mut().unwrap()[0].tung_loi = true;
+        let l = &lines(&old, Tab::Plates, "", &UTC)[0];
+        assert_eq!(l.cells[0], Cell::Faulty("900112".into()));
         assert_eq!(l.cells[3], Cell::Text("9".into()));
         assert_eq!(l.cells[5], Cell::Text("Khách A › Cuối".into()));
         let h = &lines(&kho(), Tab::History, "", &UTC)[0];

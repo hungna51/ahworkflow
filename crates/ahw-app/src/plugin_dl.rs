@@ -483,7 +483,7 @@ mod tests {
                 r
             }
             ("vector", "giong" | "tim") => {
-                json!({ "ket_qua": [{ "ban_ghi": record("V-2", "trang"), "diem": 0.91, "vi_sao": { "hinh": 0.93, "vat_lieu": 1.0, "do_day": 1.0 } }] })
+                json!({ "ket_qua": [{ "ban_ghi": record("V-2", "trang"), "tung_loi": FAULTS.get(), "diem": 0.91, "vi_sao": { "hinh": 0.93, "vat_lieu": 1.0, "do_day": 1.0 } }] })
             }
             ("ban-ve", "ds") => {
                 let one = |id: &str, ten: Value, khach: Value| {
@@ -562,6 +562,7 @@ mod tests {
                 ban: 0,
                 viec: "Sửa tên bản vẽ".into(),
                 su: 7,
+                ..Done::default()
             }));
             SENT.with_borrow_mut(|all| all.push(stdin));
             hoi.set(Some(said));
@@ -676,6 +677,7 @@ mod tests {
         p.press("dl-dang");
         holds(&p.html(), &["dl-bang-don", "kho-tung-loi"]);
         holds(&page(1).html(), &["900007", "kho-tung-loi"]);
+        holds(&page(4).html(), &["tấm V-2", "kho-tung-loi"]);
         FAULTS.set(false);
     }
 
