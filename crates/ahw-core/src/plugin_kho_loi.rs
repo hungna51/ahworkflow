@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
 
 use crate::plugin_kho::loose;
 use crate::plugin_kho_dl::ask;
@@ -17,6 +18,8 @@ pub const SHEET_LINES: &str = "phieu_8d";
 pub const CHECKLIST: &str = "checklist";
 pub const CHECKED_RULES: &str = "quy_chuan_kiem";
 
+/// A possible cause of a group.
+const CAUSE: &str = "Ứng viên";
 /// A line an AI wrote, and one a person took.
 pub const OFFERED: &str = "Đề nghị";
 pub const TAKEN: &str = "Đã nhận";
@@ -172,7 +175,7 @@ impl Sieve {
         let find = loose(&self.find);
         let of_group = |g: &String| f.nhom.as_deref().unwrap_or_default() == g;
         let tam = text(&f.tam);
-        let words = [&f.don, &f.don_kho, &f.noi_dung, &f.loai, &f.ma_id, &tam];
+        let words = [&f.don, &f.don_kho, &f.noi_dung, &f.loai, &tam];
         self.group.as_ref().is_none_or(of_group)
             && (self.from.is_empty() || self.from == f.bao)
             && match self.lack {
@@ -183,6 +186,8 @@ impl Sieve {
             }
             && (find.is_empty()
                 || words.into_iter().any(|w| loose(w).contains(&find))
+                // Every ID holds «loi»: only its beginning counts.
+                || loose(&f.ma_id).starts_with(&find)
                 || (f.nhom.iter()).any(|g| loose(g).contains(&find)))
     }
 }
@@ -271,6 +276,15 @@ impl SheetStep {
         })
     }
 
+    /// What the sheet of an error shows of its group: of the causes only what they are, for their
+    /// links have no sense away from their chain.
+    pub fn hints(&self) -> Vec<&SheetLine> {
+        let short = self.ma == "D4" && self.goi_y.iter().any(|l| l.loai == CAUSE);
+        (self.goi_y.iter())
+            .filter(|l| !short || l.loai == CAUSE)
+            .collect()
+    }
+
     /// The lines that wait for a person.
     pub fn offers(&self) -> Vec<SheetLine> {
         (self.dong.iter().filter(|l| l.is_offered()).cloned()).collect()
@@ -330,11 +344,22 @@ pub struct CheckedRule {
     pub phan_may: String,
 }
 
-/// The rows of a table as `T`; a row of another shape is left out.
-pub fn read_rows<T: serde::de::DeserializeOwned>(rows: &[Row]) -> Vec<T> {
-    (rows.iter())
+/// The rows of a table as `T`, and how many have another shape.
+pub fn read_rows<T: DeserializeOwned>(rows: &[Row]) -> (Vec<T>, usize) {
+    let all: Vec<T> = (rows.iter())
         .filter_map(|r| serde_json::from_value(Value::Object(r.clone())).ok())
-        .collect()
+        .collect();
+    let bad = rows.len() - all.len();
+    (all, bad)
+}
+
+/// The answer to `question`: `None` while there is none, `Err` when it has another shape.
+pub fn reply<T: DeserializeOwned>(
+    data: &Map<String, Value>,
+    question: &Value,
+) -> Option<Result<T, String>> {
+    let v = data.get(question["khoa"].as_str()?)?;
+    Some(serde_json::from_value(v.clone()).map_err(|e| e.to_string()))
 }
 
 /// What the checked standards are narrowed to; empty for all.
@@ -455,7 +480,7 @@ pub fn chains(lines: &[SheetLine]) -> (Vec<Chain<'_>>, Vec<&SheetLine>) {
         let chain = || number(head);
         match l.loai.as_str() {
             _ if chain() == u32::MAX => rest.push(l),
-            "Ứng viên" => all.entry(chain()).or_default().cause = Some(l),
+            CAUSE => all.entry(chain()).or_default().cause = Some(l),
             "Mắt xích" if !link.is_empty() => all.entry(chain()).or_default().links.push(l),
             "Đúng khi" | "Sai khi" => all.entry(chain()).or_default().tests.push(l),
             _ => rest.push(l),
@@ -655,6 +680,9 @@ mod tests {
         // The code of the order in the store finds it too, and marks do not matter.
         assert_eq!(with(|s| s.find = "900001-a".into()), ["D-LOI-0003"]);
         assert_eq!(with(|s| s.find = "duong kinh".into()), ["D-LOI-0003"]);
+        // «lỗ» is a word of errors, not of the IDs they all have.
+        assert_eq!(with(|s| s.find = "lỗ".into()), ["D-LOI-0003", "D-LOI-0001"]);
+        assert_eq!(with(|s| s.find = "d-loi-0004".into()), ["D-LOI-0004"]);
         assert_eq!(
             with(|s| s.group = Some("Lỗ thử".into())),
             ["D-LOI-0003", "D-LOI-0001"]
@@ -704,6 +732,35 @@ mod tests {
         );
         assert_eq!((some.reminder(true), some.offers().len()), (None, 2));
         assert_eq!(step("Đã ghi", json!([])).reminder(false), None);
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_told_from_what_is_not_there() {
+        let row = |v: Value| v.as_object().unwrap().clone();
+        let rows = [
+            row(json!({ "noi_dung": "đọc được" })),
+            row(json!({ "noi_dung": 5 })),
+        ];
+        let (all, bad) = read_rows::<CheckLine>(&rows);
+        assert_eq!((all.len(), bad), (1, 1));
+        let ask = faults_query();
+        let mut data = Map::new();
+        assert!(reply::<Faults>(&data, &ask).is_none());
+        data.insert(text(&ask["khoa"]), json!({ "tong": "nhiều" }));
+        assert!(reply::<Faults>(&data, &ask).unwrap().is_err());
+        data.insert(text(&ask["khoa"]), json!({ "tong": 3 }));
+        assert_eq!(reply::<Faults>(&data, &ask).unwrap().unwrap().tong, 3);
+    }
+
+    #[test]
+    fn the_hint_about_causes_leaves_out_their_links() {
+        let step = |ma: &str| -> SheetStep {
+            serde_json::from_value(json!({ "ma": ma, "goi_y": [
+                { "loai": "Ứng viên", "noi_dung": "A" }, { "loai": "Mắt xích", "noi_dung": "B" }] }))
+            .unwrap()
+        };
+        assert_eq!(step("D4").hints().len(), 1);
+        assert_eq!(step("D5").hints().len(), 2);
     }
 
     #[test]
@@ -822,8 +879,8 @@ mod tests {
         .into_iter()
         .map(|v| v.as_object().unwrap().clone())
         .collect();
-        let all: Vec<CheckedRule> = read_rows(&rows);
-        assert_eq!(all.len(), 2);
+        let (all, bad) = read_rows::<CheckedRule>(&rows);
+        assert_eq!((all.len(), bad), (2, 0));
         let count = |s: RuleSieve| all.iter().filter(|r| s.takes(r)).count();
         assert_eq!(count(RuleSieve::default()), 2);
         let one = |f: fn(&mut RuleSieve)| {

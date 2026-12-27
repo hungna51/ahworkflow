@@ -1889,6 +1889,11 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("kho.f_take", "Nhận"),
     ("kho.f_offered", "Đề nghị"),
     ("kho.f_take_all", "Nhận cả bước"),
+    ("kho.f_unread", "Không đọc được câu trả lời của kho."),
+    (
+        "kho.f_unread_rows",
+        "dòng không đọc được nên không có trong danh sách dưới đây.",
+    ),
     ("kho.f_take_all_why", "đề nghị chờ nhận"),
     ("kho.f_take_left", "Chưa nhận hết. Còn các ý sau:"),
     (

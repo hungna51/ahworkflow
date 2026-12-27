@@ -4,13 +4,12 @@
 use std::collections::BTreeSet;
 
 use ahw_core::plugin_kho::Kho;
-use ahw_core::plugin_kho_dl::got;
 use ahw_core::plugin_kho_du::{DATA, text};
 use ahw_core::plugin_kho_loi::{
     CHECKED_RULES, CHECKLIST, CheckLine, CheckedRule, FAULTS, FEW, Fault, FaultGroup, FaultSheet,
     Faults, Filled, Lack, REPORTERS, Report, RuleSieve, STEPS, SheetLine, SheetStep, Sieve,
     add_line, alike, chains, change_line, drop_line, faults_query, is_called, kinds, move_fault,
-    read_rows, sheet_query, take_fault, take_line,
+    read_rows, reply, sheet_query, take_fault, take_line,
 };
 use dioxus::prelude::*;
 use serde_json::{Map, Value};
@@ -91,7 +90,7 @@ pub(crate) fn FaultsView(
     let ask = use_ask();
     // The questions depend on what was answered before: which error is the first, say.
     let mut answers = use_signal(Map::new);
-    let all = use_memo(move || got::<Faults>(&answers.read(), &faults_query()));
+    let all = use_memo(move || reply::<Faults>(&answers.read(), &faults_query()));
 
     let now = Sieve {
         group: match &place.spot {
@@ -100,7 +99,7 @@ pub(crate) fn FaultsView(
         },
         ..sieve()
     };
-    let faults = all.read().clone().unwrap_or_default();
+    let faults = all.read().clone().and_then(Result::ok).unwrap_or_default();
     let list: Vec<Fault> = (faults.loi.iter())
         .filter(|f| now.takes(f))
         .cloned()
@@ -272,12 +271,13 @@ pub(crate) fn FaultsView(
             }, {t("kho.f_report")} }
         }
     };
-    let sheet = (ma.as_deref()).and_then(|m| got::<FaultSheet>(&answers.read(), &sheet_query(m)));
+    let sheet = (ma.as_deref()).and_then(|m| reply::<FaultSheet>(&answers.read(), &sheet_query(m)));
     let names: Vec<String> = (faults.nhom.iter())
         .filter(|g| g.ma_id.is_some())
         .map(|g| g.ten.clone())
         .collect();
-    let none = all.read().is_none();
+    let none = !matches!(*all.read(), Some(Ok(_)));
+    let unread = matches!(*all.read(), Some(Err(_)));
     let refused = (talk.refused)();
     let page = rsx! {
         article {
@@ -291,7 +291,7 @@ pub(crate) fn FaultsView(
             if let Some(f) = fault.clone() {
                 FaultHead { key: "{f.ma_id}", fault: f, groups: names.clone(), disabled, act, ask, on_go }
             } else if let Some(g) = group.clone() {
-                {group_head(&g, &faults, sheet.as_ref(), on_go)}
+                {group_head(&g, &faults, sheet.as_ref().and_then(|s| s.as_ref().ok()), on_go)}
             }
             AskBox { ask, disabled, act: confirmed }
             if let Some(why) = refused.clone().filter(|_| sheet.is_some() && edit.read().is_none() && said.read().is_none()) {
@@ -301,7 +301,8 @@ pub(crate) fn FaultsView(
                 p { class: "whitespace-pre-line break-words text-[var(--err)]", role: "alert", "data-role": "kho-chua-ghi", {why} }
             }
             match (sheet, &ma) {
-                (Some(s), Some(m)) => rsx! {
+                (Some(Err(_)), Some(_)) => rsx! { Note { words: t("kho.f_unread"), on_retry: talk.again } },
+                (Some(Ok(s)), Some(m)) => rsx! {
                     Sheet { key: "{m}", sheet: s, fault: fault.clone(), edit, refused: refused.clone(), disabled, act, take_all, ask, on_go }
                 },
                 (None, Some(_)) if settled => rsx! { Note { words: (talk.refused)().unwrap_or_else(|| t("kho.ask_failed").to_owned()), on_retry: talk.again } },
@@ -315,7 +316,9 @@ pub(crate) fn FaultsView(
         }
     };
     let waits = rsx! {
-        if none && settled {
+        if unread {
+            Note { words: t("kho.f_unread"), on_retry: talk.again }
+        } else if none && settled {
             Note { words: (talk.refused)().unwrap_or_else(|| t("kho.ask_failed").to_owned()), on_retry: talk.again }
         } else if none {
             Note { words: t("plugintab.loading"), loading: true }
@@ -324,10 +327,10 @@ pub(crate) fn FaultsView(
     rsx! {
         match sec {
             Sec::Checklist => rsx! {
-                CheckView { rows: read_rows::<CheckLine>(facts.rows(CHECKLIST)), loading: !asked, pick: id, {buttons} }
+                CheckView { read: read_rows::<CheckLine>(facts.rows(CHECKLIST)), loading: !asked, pick: id, {buttons} }
             },
             Sec::Checks => rsx! {
-                RulesView { rows: read_rows::<CheckedRule>(facts.rows(CHECKED_RULES)), loading: !asked, pick: id, {buttons} }
+                RulesView { read: read_rows::<CheckedRule>(facts.rows(CHECKED_RULES)), loading: !asked, pick: id, {buttons} }
             },
             Sec::Common => rsx! {
                 section { class: "kt-ds kl-nhom", "aria-label": sec.title(),
@@ -1051,7 +1054,7 @@ fn hints(s: &SheetStep, group: &str, ma: &str, w: Writer) -> Element {
             p { class: LABEL, {t("kho.f_hint")} " «{group}»" }
             p { class: NOTE, {t("kho.f_hint_why")} }
             ul { class: "flex flex-col gap-1",
-                for l in s.goi_y.iter() {
+                for l in s.hints() {
                     li { key: "{l.ma_id}", class: "break-words",
                         if !l.loai.is_empty() {
                             "{l.loai}: "
@@ -1240,6 +1243,15 @@ fn pills(
     }
 }
 
+/// `2 dòng không đọc được.`: they are missing from the list below.
+fn unread_rows(bad: usize) -> Element {
+    rsx! {
+        if bad > 0 {
+            p { class: WARN, role: "alert", "data-role": "kho-dong-hong", "{bad} " {t("kho.f_unread_rows")} }
+        }
+    }
+}
+
 /// Puts the line a link leads to in view.
 fn use_picked(pick: Option<String>) {
     use_effect(use_reactive!(|pick| {
@@ -1252,11 +1264,13 @@ fn use_picked(pick: Option<String>) {
 /// The checklist, by when each line is done. The ticks are for the person who looks now.
 #[component]
 fn CheckView(
-    rows: Vec<CheckLine>,
+    /// The lines, and how many could not be read.
+    read: (Vec<CheckLine>, usize),
     loading: bool,
     pick: Option<String>,
     children: Element,
 ) -> Element {
+    let (rows, bad) = read;
     let mut how = use_signal(String::new);
     let mut ticks = use_signal(BTreeSet::<String>::new);
     use_picked(pick.clone());
@@ -1281,6 +1295,7 @@ fn CheckView(
                 {children}
             }
             p { class: NOTE, {t("kho.f_ticks")} }
+            {unread_rows(bad)}
             div { id: "kho-khung", class: "kd-cuon", tabindex: "0", "aria-label": t("kho.list"),
                 if rows.is_empty() {
                     Note { words: t(if loading { "plugintab.loading" } else { "kho.list_none" }), loading }
@@ -1330,11 +1345,13 @@ fn CheckView(
 /// The standards, and who checks each of them.
 #[component]
 fn RulesView(
-    rows: Vec<CheckedRule>,
+    /// The standards, and how many could not be read.
+    read: (Vec<CheckedRule>, usize),
     loading: bool,
     pick: Option<String>,
     children: Element,
 ) -> Element {
+    let (rows, bad) = read;
     let mut sieve = use_signal(RuleSieve::default);
     let mut shown = use_signal(|| SHOWN);
     use_picked(pick.clone());
@@ -1410,6 +1427,7 @@ fn RulesView(
                 span { class: NOTE, role: "status", "data-role": "kho-so-qc", "{thousands(left.len() as u64)} " {t("kho.f_rules_unit")} }
                 {children}
             }
+            {unread_rows(bad)}
             div { id: "kho-khung", class: "kd-cuon", tabindex: "0", "aria-label": t("kho.list"),
                 if left.is_empty() {
                     Note { words: t(if loading && rows.is_empty() { "plugintab.loading" } else if rows.is_empty() { "kho.list_none" } else { "kho.f_no_rule" }), loading: loading && rows.is_empty() }
@@ -1569,6 +1587,8 @@ mod tests {
         static SENT: RefCell<Vec<Value>> = const { RefCell::new(vec![]) };
         static ADDED: RefCell<Vec<Value>> = const { RefCell::new(vec![]) };
         static OLD: Cell<bool> = const { Cell::new(false) };
+        /// The store answers in another shape.
+        static BROKEN: Cell<bool> = const { Cell::new(false) };
         static NO_ID: Cell<bool> = const { Cell::new(false) };
         /// The changes are refused from this one on.
         static REFUSED_FROM: Cell<usize> = const { Cell::new(usize::MAX) };
@@ -1601,7 +1621,8 @@ mod tests {
         all.insert("rows:checklist:0".into(), json!({ "dong": [
             { "id": 1, "ma_id": "L-MCL-0001", "luc": "Trước khi nộp", "noi_dung": "Đủ tệp", "cach": "Máy kiểm", "may": "Đếm tệp trong gói", "script": "dem.py", "nhom": "Lỗ thử" },
             { "id": 2, "ma_id": "L-MCL-0002", "luc": "Vẽ", "noi_dung": "So đường kính", "cach": "Máy + AI", "may": "Đo lỗ", "script": "lo.py", "can_viet": "đọc lỗ dài", "ai": "Ghi trang và số đo" },
-            { "id": 3, "ma_id": "L-MCL-0003", "luc": "Đọc đơn", "noi_dung": "Đọc chữ viết tay", "cach": "AI kiểm", "ai": "Ghi nguyên văn" }] }));
+            { "id": 3, "ma_id": "L-MCL-0003", "luc": "Đọc đơn", "noi_dung": "Đọc chữ viết tay", "cach": "AI kiểm", "ai": "Ghi nguyên văn" },
+            { "id": 4, "ma_id": "L-MCL-0004", "luc": "Vẽ", "noi_dung": 5 }] }));
         all.insert("rows:quy_chuan_kiem:0".into(), json!({ "dong": [
             { "id": 1, "ma_id": "L-QCK-0001", "ma_goc": "A-1", "loai": "Quy chuẩn chung", "noi_dung": "Khổ bàn cắt", "cach": "Máy kiểm", "may": "So X, Y", "script": "qc.py", "phan_may": "Kiểm được ngay" },
             { "id": 2, "ma_id": "L-QCK-0002", "ma_goc": "B-1", "loai": "Riêng công ty", "rieng_cho": "Khách A", "noi_dung": "Khe hở khi hàn", "cach": "Máy + AI", "may": "So khe", "con_thieu": "số khe", "ai": "Ghi khe ở bản vẽ", "phan_may": "Thiếu số liệu" }] }));
@@ -1708,6 +1729,7 @@ mod tests {
             let said = (stdin["hoi"].as_array().unwrap().iter()).map(|q| {
                 let (name, a) = (q["khoa"].as_str().unwrap(), &q["args"]);
                 let v = match a["hanh_dong"].as_str().unwrap_or_default() {
+                    "loi" | "phieu-loi" if BROKEN.get() => json!({ "tong": "nhiều", "buoc": 8 }),
                     "loi" => faults(),
                     "phieu-loi" => sheet(a["ma"].as_str().unwrap()),
                     _ => known.get(name).cloned().unwrap_or(Value::Null),
@@ -1726,6 +1748,7 @@ mod tests {
         OLD.set(old);
         REFUSED_FROM.set(usize::MAX);
         NO_ID.set(false);
+        BROKEN.set(false);
         SENT.with_borrow_mut(Vec::clear);
         ADDED.with_borrow_mut(Vec::clear);
         Page::new(|| rsx! { Shown {} })
@@ -2079,6 +2102,37 @@ mod tests {
         let h = p.html();
         holds(&h, &["kho không trả mã", "Khách yêu cầu: Ø10, trang 1"]);
         assert!(!h.contains("kho-bl-luu"), "{h}");
+    }
+
+    #[test]
+    fn an_answer_nobody_can_read_is_said_and_can_be_asked_again() {
+        let mut p = page(false);
+        assert!(!p.html().contains("Không đọc được"));
+        BROKEN.set(true);
+        p.press("kho-chon-D-LOI-0002");
+        let h = p.html();
+        // The list was read before; only this sheet is not.
+        holds(
+            &h,
+            &["kho-chon-D-LOI-0003", "Không đọc được câu trả lời của kho."],
+        );
+        assert!(!h.contains("data-role=\"kho-buoc-D"), "{h}");
+        let mut p = page(false);
+        BROKEN.set(true);
+        p.press("kho-nhan-9");
+        say_name(&mut p);
+        let h = p.html();
+        holds(&h, &["Không đọc được câu trả lời của kho.", "Thử lại"]);
+        assert!(!h.contains("kho-chon-") && !h.contains("Đang tải"), "{h}");
+    }
+
+    #[test]
+    fn rows_nobody_can_read_are_counted() {
+        let mut p = page(false);
+        p.press("kho-muc-Checklist");
+        holds(&p.html(), &["1 dòng không đọc được"]);
+        p.press("kho-muc-Checks");
+        assert!(!p.html().contains("kho-dong-hong"));
     }
 
     #[test]

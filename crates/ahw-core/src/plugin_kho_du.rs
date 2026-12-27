@@ -788,6 +788,22 @@ pub struct Piece {
     pub canh_bao: Value,
 }
 
+/// How the store starts the warning that repeats the errors of the order on each of its plates.
+const ORDER_FAULTS: &str = "Đơn từng bị báo lỗi";
+
+impl Piece {
+    /// Its own warnings: the errors of the order stand once, above its plates.
+    pub fn warnings(&self) -> String {
+        match &self.canh_bao {
+            Value::Array(all) => (all.iter().map(text))
+                .filter(|s| !s.is_empty() && !s.starts_with(ORDER_FAULTS))
+                .collect::<Vec<_>>()
+                .join(", "),
+            other => text(other),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct OrderFile {

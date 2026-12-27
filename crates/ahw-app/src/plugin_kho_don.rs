@@ -555,8 +555,8 @@ pub(crate) fn OrderView(
                                             if !text(&p.kho).is_empty() {
                                                 p { class: if text(&p.kho) == NO_SIZE { NOTE } else { "text-xs font-semibold text-[var(--warn)]" }, {text(&p.kho)} }
                                             }
-                                            if !text(&p.canh_bao).is_empty() {
-                                                p { class: "text-xs font-semibold text-[var(--warn)]", {text(&p.canh_bao)} }
+                                            if !p.warnings().is_empty() {
+                                                p { class: "text-xs font-semibold text-[var(--warn)]", {p.warnings()} }
                                             }
                                         }
                                         td { class: TD,
@@ -882,7 +882,8 @@ mod tests {
         let order = |last: Value| {
             json!({ "don": { "id": 7, "ma": "900001-A", "loi": ["dòng cũ"], "ban_cuoi": last,
                 "tung_loi": [{ "ma_id": "D-LOI-0003", "ngay": "2026-12-01", "nhom": "Lỗ thử", "bao": "Khách báo", "noi_dung": "Đường kính sai.", "goc": "900001" },
-                    { "ma_id": "D-LOI-0004", "ngay": null, "nhom": null, "loai": "Loại thử", "goc": null }] } })
+                    { "ma_id": "D-LOI-0004", "ngay": null, "nhom": null, "loai": "Loại thử", "goc": null }] },
+                "tam": [{ "ten": "T-1", "canh_bao": ["Đơn từng bị báo lỗi: Đường kính sai", "độ dày lạ"] }] })
         };
         let h = drawn(order("chua_ro".into()));
         let words = "01/12/2026. Lỗ thử: Đường kính sai. Khách báo. Mã ghi trong lỗi: 900001.";
@@ -890,6 +891,11 @@ mod tests {
             assert!(h.contains(s), "{s}: {h}");
         }
         assert!(!h.contains("dòng cũ"), "{h}");
+        // Said once, not again on every plate.
+        assert!(
+            h.contains(">độ dày lạ<") && !h.contains("Đơn từng bị báo lỗi:"),
+            "{h}"
+        );
         assert!(h.find("kho-loi-don") < h.find("kho-chot"), "{h}");
         assert!(drawn(order("da_chot".into())).contains("Bản cuối đã so với lỗi."));
         assert!(drawn(order("chua_chot".into())).contains("chưa ai soát và chốt"));
