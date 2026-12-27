@@ -27,10 +27,11 @@ use crate::plugin_kho_cap::{
 };
 use crate::plugin_kho_cay::{TYPES, Tree};
 use crate::plugin_kho_cho::Waiting;
-use crate::plugin_kho_don::KhoOrders;
+use crate::plugin_kho_don::{KhoOrders, fault_tag};
 use crate::plugin_kho_ho_so::{Go, Records};
 use crate::plugin_kho_kiem::{CheckPanel, use_check};
 use crate::plugin_kho_lo::Holes;
+use crate::plugin_kho_loi::FaultsView;
 use crate::plugin_kho_muc::{
     Facts, Focus, Nav, Part, Place, Sec, Sheet as Extra, Spot, TABS, items, scope, sheet_title,
     thousands,
@@ -291,6 +292,8 @@ enum Cell {
     Company(Twig),
     /// A material the sheet no longer has.
     Gone(String),
+    /// The code of an order an error was once reported on.
+    Faulty(String),
     State(&'static str, String),
     /// The standard name, and the text of the CSV when it is another one.
     Material(String, Option<String>),
@@ -515,7 +518,11 @@ fn lines(k: &Kho, tab: Tab, find: &str, display: &Display) -> Vec<Line> {
                 Line {
                     open: None,
                     cells: vec![
-                        text(&p.ma),
+                        if p.tung_loi {
+                            Cell::Faulty(p.ma.clone())
+                        } else {
+                            text(&p.ma)
+                        },
                         text(&p.ten),
                         material,
                         Cell::Text(
@@ -660,7 +667,7 @@ fn entry_of(what: &Known, kho: &Kho, facts: &Facts) -> Option<String> {
         Known::Work(name) => (items(Sec::Works, kho, facts, "").into_iter())
             .find(|i| i.name == *name)
             .map(|i| i.id),
-        Known::Cases => None,
+        Known::Cases | Known::Fault(_) => None,
     }
 }
 
@@ -1153,6 +1160,10 @@ pub fn KhoScreen(
     use_effect(use_reactive!(|(sought, sec)| {
         let Some((id, what)) = sought else { return };
         let (at, table, words) = match what {
+            Known::Fault(ma) => {
+                seek.set(None);
+                return jump.call((Place::new(Sec::Faults, Spot::Main), Some(ma)));
+            }
             Known::Firm(name) => (Sec::Firms, "khach", name),
             Known::Material(name) => (Sec::Materials, "vat_lieu", name),
             Known::Work(name) => (Sec::Works, "cong_doan", name),
@@ -1445,7 +1456,7 @@ pub fn KhoScreen(
                     option { key: "{name}", value: name.clone() }
                 }
             }
-            if sec.part() == Part::Levels && lost.is_none() {
+            if sec.part().is_flat() && lost.is_none() {
                 Nav { place: place.clone(), kho: kho.clone(), facts: facts(), on_go: go }
             }
             div {
@@ -1467,7 +1478,7 @@ pub fn KhoScreen(
                         }
                     }
                 } else {
-                    if sec.part() != Part::Levels {
+                    if !sec.part().is_flat() {
                         Nav { place: place.clone(), kho: kho.clone(), facts: facts(), on_go: go }
                     }
                     if let Spot::Four(what) = place.spot.clone() {
@@ -1491,6 +1502,22 @@ pub fn KhoScreen(
                             run,
                             chart,
                             on_go: jump,
+                        }
+                    } else if sec.part() == Part::Faults && sheet.is_none() && !place.as_table {
+                        FaultsView {
+                            place: place.clone(),
+                            kho: kho.clone(),
+                            facts: facts(),
+                            asked: base.settled,
+                            stamp: stamp(),
+                            rev,
+                            disabled: busy,
+                            run,
+                            pick,
+                            cover,
+                            on_go: jump,
+                            on_table: move |()| as_table.call(true),
+                            on_made: made,
                         }
                     } else if sec == Sec::Skills && place.as_table {
                         SkillTable { key: "{place:?}-{start}", place: place.clone(), facts: facts(), start: start(), on_go: jump, {head} }
@@ -1976,6 +2003,7 @@ fn Row(
                             button { class: "py-0.5 text-left font-semibold hover:underline", r#type: "button", {s} }
                             span { class: "ml-2 inline-block whitespace-nowrap rounded-md border border-[var(--warn)] px-2 text-xs text-[var(--warn)]", {t("kho.sheet_gone")} }
                         },
+                        Cell::Faulty(s) => rsx! { {s} {fault_tag(true)} },
                         Cell::Material(s, raw) => rsx! {
                             {s}
                             if let Some(raw) = raw {

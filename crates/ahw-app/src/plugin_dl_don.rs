@@ -13,7 +13,7 @@ use crate::plugin_dl_bang::all_tables;
 use crate::plugin_kho::{BOX, BTN, LABEL, NOTE, SMALL, focus};
 use crate::plugin_kho_bang::{Note, use_settled_text, when};
 use crate::plugin_kho_don::{
-    HEAD, OK_TAG, OrderView, PLAIN_TAG, TD, WARN_TAG, open_said, when_day,
+    HEAD, OK_TAG, OrderView, PLAIN_TAG, TD, WARN_TAG, fault_tag, open_said, when_day,
 };
 use crate::plugin_kho_muc::thousands;
 use crate::strings::t;
@@ -224,7 +224,7 @@ pub(crate) fn OrdersView(state: Orders, part: Part) -> Element {
                                             let id = o.id.clone();
                                             move |_| open.call(id.clone())
                                         },
-                                        td { class: TD, button { class: "kt-lien", r#type: "button", {o.ma.clone()} } }
+                                        td { class: TD, button { class: "kt-lien", r#type: "button", {o.ma.clone()} } {fault_tag(o.had_faults())} }
                                         td { class: TD, {o.khach.clone()} }
                                         td { class: TD, {day_or_blank(&o.ngay_hoan_thanh)} }
                                         td { class: format!("{TD} kd-phai"), "{o.so_tam}" }
@@ -274,6 +274,9 @@ pub(crate) fn OrdersView(state: Orders, part: Part) -> Element {
                                     move |_| open.call(id.clone())
                                 },
                                 b { {o.ma.clone()} }
+                                if o.had_faults() {
+                                    i { class: WARN_TAG, "data-role": "kho-tung-loi", {t("kho.had_errors")} }
+                                }
                                 if o.so_can_xem > 0 {
                                     i { class: WARN_TAG, {t("kho.need_look")} }
                                 }
@@ -389,10 +392,14 @@ fn tree(mut state: Orders, count: &Counts) -> Element {
             }
         })
         .collect();
-    let states = vec![
+    let mut states = vec![
         line(WARN, t("dl.need_look"), Branch::Look),
         line(WARN, t("kho.not_locked"), Branch::Open),
     ];
+    // An older store cannot list them alone.
+    if count.tung_loi.is_some() {
+        states.push(line(WARN, t("kho.had_errors"), Branch::Faulty));
+    }
     let named = count.cong_ty.iter().filter(|f| f.ten.is_some()).count() as u64;
     let show_months = (state.months)();
     rsx! {
@@ -516,7 +523,7 @@ pub(crate) fn PlatesView(state: Plates, part: Part) -> Element {
                                     let id = p.id_don.clone();
                                     move |_| part.go.call(To::Order(id.clone()))
                                 },
-                                td { class: TD, button { class: "kt-lien", r#type: "button", {p.ma.clone()} } }
+                                td { class: TD, button { class: "kt-lien", r#type: "button", {p.ma.clone()} } {fault_tag(p.tung_loi)} }
                                 td { class: format!("{TD} whitespace-nowrap"), {p.ten.clone()} }
                                 td { class: TD, {p.vat_lieu.clone()} }
                                 td { class: format!("{TD} kd-phai"), {cell("", &p.do_day)} }
@@ -629,6 +636,7 @@ pub(crate) fn ChatsView(state: Chats, part: Part) -> Element {
                                     move |_| part.go.call(to.clone())
                                 },
                                 b { {m.ma.clone()} }
+                                {fault_tag(m.tung_loi)}
                                 span { class: NOTE, " "
                                     if !m.khach.is_empty() {
                                         "{m.khach} · "

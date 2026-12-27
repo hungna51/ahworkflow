@@ -802,7 +802,7 @@ pub(crate) mod tests {
             ("D-TCD-7-A-1-Bẻ", main(Sec::Orders, "7")),
             ("D-KN-0002", main(Sec::Dies, "2")),
             ("D-BE-0045", data(Sec::Bends, "be_90", "D-BE-0045")),
-            ("D-LOI-0001", data(Sec::Cases, "loi_don", "D-LOI-0001")),
+            ("D-LOI-0001", main(Sec::Faults, "1")),
             (
                 "D-QHD-7--900112-",
                 Some((

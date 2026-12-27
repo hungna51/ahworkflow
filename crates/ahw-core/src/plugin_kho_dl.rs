@@ -49,6 +49,8 @@ pub enum Branch {
     Look,
     /// Not locked yet.
     Open,
+    /// An error was once reported on it.
+    Faulty,
     /// `2026-12`; `None`: no day is written.
     Month(Option<String>),
     /// A level 1 company with its branches; `None`: no company is written.
@@ -67,6 +69,7 @@ pub fn order_args(branch: &Branch, find: &str, page: u64) -> Value {
         Branch::All => {}
         Branch::Look => a["can_xem"] = true.into(),
         Branch::Open => a["chua_chot"] = true.into(),
+        Branch::Faulty => a["tung_loi"] = true.into(),
         Branch::Month(m) => a["thang"] = m.as_deref().unwrap_or(NONE).into(),
         Branch::Firm(c) => a["khach"] = c.as_deref().unwrap_or(NONE).into(),
         Branch::Sub(c, sub) => {
@@ -84,6 +87,8 @@ pub struct Counts {
     pub tong: u64,
     pub can_xem: u64,
     pub chua_chot: u64,
+    /// `None`: an older store does not count them, and cannot list them alone.
+    pub tung_loi: Option<u64>,
     pub thang: Vec<Month>,
     pub cong_ty: Vec<Firm>,
 }
@@ -110,6 +115,7 @@ impl Counts {
             Branch::All => self.tong,
             Branch::Look => self.can_xem,
             Branch::Open => self.chua_chot,
+            Branch::Faulty => self.tung_loi.unwrap_or(0),
             Branch::Month(m) => (self.thang.iter().find(|t| t.thang == *m)).map_or(0, |t| t.so),
             Branch::Firm(c) => firm(c).map_or(0, |f| f.so),
             Branch::Sub(c, sub) => firm(&Some(c.clone()))
@@ -165,6 +171,9 @@ pub struct Plate {
     pub x: Value,
     pub y: Value,
     pub so_luong: Value,
+    /// Its order once had an error.
+    #[serde(deserialize_with = "or_empty")]
+    pub tung_loi: bool,
 }
 
 /// What a person typed as a number; `Err` when it is none.
@@ -396,6 +405,9 @@ pub struct Record {
     pub anh: bool,
     #[serde(deserialize_with = "or_empty")]
     pub co_vector: bool,
+    /// Its order once had an error.
+    #[serde(deserialize_with = "or_empty")]
+    pub tung_loi: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -562,6 +574,9 @@ pub struct Similar {
     pub vi_sao: Why,
     #[serde(deserialize_with = "or_empty")]
     pub doi_xung: bool,
+    /// Its order once had an error; the store may say it here or in the record.
+    #[serde(deserialize_with = "or_empty")]
+    pub tung_loi: bool,
 }
 
 /// The parts of a likeness, 0 to 1; `null` where one of the two has nothing to compare.

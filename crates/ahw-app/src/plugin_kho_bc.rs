@@ -462,6 +462,12 @@ impl Ask {
         focus("#kho-thoi");
     }
 
+    /// Takes the question back.
+    pub fn forget(mut self) {
+        self.sure.set(None);
+        self.nothing.set(false);
+    }
+
     /// Says that nothing changed, or takes that back.
     pub fn nothing(mut self, yes: bool) {
         self.nothing.set(yes);

@@ -159,6 +159,12 @@ impl Page {
         self.send("input", at, PlatformEventData::new(Box::new(data)));
     }
 
+    /// Picks a value of a list.
+    pub fn choose(&mut self, at: &str, value: &str) {
+        let data = SerializedFormData::new(value.to_owned(), Vec::new());
+        self.send("change", at, PlatformEventData::new(Box::new(data)));
+    }
+
     pub fn key(&mut self, at: &str, key: Key) {
         let data = SerializedKeyboardData::new(
             key,

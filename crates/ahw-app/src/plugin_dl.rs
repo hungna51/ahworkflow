@@ -28,6 +28,8 @@ pub(crate) enum Known {
     Material(String),
     Work(String),
     Cases,
+    /// The 8D sheet of the error with this ID.
+    Fault(String),
 }
 
 /// Opens an entry of the knowledge store from the record of an order.
@@ -403,6 +405,8 @@ mod tests {
     thread_local! {
         static SENT: RefCell<Vec<Value>> = const { RefCell::new(vec![]) };
         static VECTOR_ON: Cell<bool> = const { Cell::new(true) };
+        /// A store that knows which orders once had an error.
+        static FAULTS: Cell<bool> = const { Cell::new(false) };
         static WENT: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
     }
 
@@ -421,6 +425,11 @@ mod tests {
     /// What the store answers, for the questions of the screen.
     fn store(tool: &str, a: &Value) -> Value {
         match (tool, a["hanh_dong"].as_str().unwrap_or_default()) {
+            ("kho-don", "ds") if a["tung_loi"] == true => {
+                let mut one = order(3);
+                one["tung_loi"] = json!([{ "ma_id": "D-LOI-0001", "noi_dung": "Thiếu lỗ" }]);
+                json!({ "tong": 1, "don": [one] })
+            }
             ("kho-don", "ds") => {
                 let all: Vec<Value> = match a["tu"].as_u64() {
                     _ if a["tim"] == "không có" => vec![],
@@ -430,7 +439,7 @@ mod tests {
                 json!({ "tong": if all.is_empty() { 0 } else { 63 }, "don": all })
             }
             ("kho-don", "dem") => {
-                json!({ "tong": 63, "can_xem": 1, "chua_chot": 62,
+                json!({ "tung_loi": FAULTS.get().then_some(1), "tong": 63, "can_xem": 1, "chua_chot": 62,
                 "thang": [{ "thang": "2026-12", "so": 60 }, { "thang": null, "so": 3 }],
                 "cong_ty": [{ "ten": "Khách A", "so": 61, "con": [{ "ten": "Chi nhánh 1", "so": 61 }] }, { "ten": null, "so": 2, "con": [] }] })
             }
@@ -440,7 +449,7 @@ mod tests {
                 "chat": [{ "stt": 5, "nguoi": "An", "chu": "nội dung tin năm" }] })
             }
             ("kho-don", "tim-tam") => {
-                json!({ "tong": 1, "tam": [{ "ten": "T-9", "ma": "900007", "id_don": 7, "vat_lieu": "SPCC", "do_day": 1.6, "so_luong": 2, "khach": "Khách A" }] })
+                json!({ "tong": 1, "tam": [{ "ten": "T-9", "ma": "900007", "id_don": 7, "vat_lieu": "SPCC", "do_day": 1.6, "so_luong": 2, "khach": "Khách A", "tung_loi": FAULTS.get() }] })
             }
             ("bang-kho", "ds") => {
                 json!({ "bang": [{ "bang": "don", "ten": "Đơn", "nhom": "don", "so_dong": 63 },
@@ -649,6 +658,25 @@ mod tests {
         WENT.with_borrow_mut(Vec::clear);
         p.press("kho-phan-0");
         assert!(WENT.with_borrow(Vec::is_empty));
+    }
+
+    /// G26: a branch of its own, and the mark beside every code; an older store has neither.
+    #[test]
+    fn the_orders_that_had_errors_stand_in_a_branch_and_are_marked() {
+        FAULTS.set(false);
+        assert!(!page(0).html().contains("Từng lỗi"));
+        assert!(!page(1).html().contains("kho-tung-loi"));
+        FAULTS.set(true);
+        let mut p = page(0);
+        assert!(!p.html().contains("kho-tung-loi"));
+        p.press("nhanh-Từng lỗi");
+        let h = p.html();
+        assert_controls_named(&h);
+        holds(&h, &["1 đơn", "900003", "kho-tung-loi"]);
+        p.press("dl-dang");
+        holds(&p.html(), &["dl-bang-don", "kho-tung-loi"]);
+        holds(&page(1).html(), &["900007", "kho-tung-loi"]);
+        FAULTS.set(false);
     }
 
     #[test]

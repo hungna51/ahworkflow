@@ -163,6 +163,42 @@ td .kt-vet dd::after { content: "\A"; white-space: pre; }
   .kt-ve { display: block; align-self: flex-start; flex: none; }
   .kt-dl { grid-template-columns: 108px minmax(0, 1fr); }
 }
+/* The errors and their 8D sheets (G26). Their look follows the approved draft g26-spec/mau-loi-8d.html. */
+.kl-ds, .kl-trang { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.kt-b3 > .kl-ds + .kt-hs { flex: 1; }
+.kt-hs > [data-role="kho-8d"] { flex: none; }
+.kl-o8 { display: inline-flex; gap: 3px; vertical-align: middle; }
+.kl-o8 i { flex: none; width: 9px; height: 14px; border: 1px solid var(--text-muted); border-radius: 2px; }
+.kl-o8 .kl-mot { border-color: var(--accent-c); background: linear-gradient(to top, var(--accent-c) 50%, transparent 50%); }
+.kl-o8 .kl-du { border-color: var(--ok); background: var(--ok); }
+.kl-buoc { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border: 1px solid var(--border-c); border-radius: 8px; background: var(--surface); }
+.kl-buoc > h3 { display: flex; align-items: baseline; gap: 8px; font-weight: 600; }
+.kl-buoc > h3 i { min-width: 22px; font-style: normal; color: var(--accent-c); }
+.kl-buoc > h3 span { margin-left: auto; flex: none; font-size: 12px; font-weight: 400; color: var(--text-muted); }
+.kl-buoc.kl-trong > h3 span { color: var(--warn); }
+.kl-buoc.kl-du > h3 span { color: var(--ok); }
+.kl-y { display: flex; flex-direction: column; gap: 3px; }
+.kl-uv { display: flex; flex-direction: column; gap: 8px; }
+.kl-uv + .kl-uv { padding-top: 10px; border-top: 1px solid var(--border-c); }
+.kl-chuoi { display: flex; flex-direction: column; gap: 8px; margin-left: 6px; padding-left: 14px; border-left: 2px solid var(--border-c); }
+.kl-chuoi:empty { display: none; }
+.kl-goi { display: flex; flex-direction: column; gap: 5px; padding: 8px 12px; border: 1px dashed var(--text-muted); border-radius: 8px; }
+.kl-muc { padding: 9px 12px; border-top: 1px solid var(--border-c); overflow-wrap: anywhere; }
+.kl-muc[aria-current="true"] { background: var(--hover-bg); box-shadow: inset 3px 0 var(--accent-c); outline: none; }
+.kl-dong { margin-top: 4px; overflow-wrap: anywhere; }
+.kl-dong b { font-weight: 600; }
+.kl-dong code { font: 12px/1.5 Consolas, monospace; color: var(--text-muted); }
+.kt-ds.kl-nhom { width: 290px; }
+.kl-nhom .kt-dong { flex-wrap: wrap; row-gap: 3px; }
+.kl-nhom .kt-dong > span:first-child { flex: 1; }
+.kl-nhom small { display: block; font-size: 12px; color: var(--text-muted); }
+.kl-nhom [aria-current="true"] small { color: inherit; }
+.kl-thanh { width: 100%; height: 4px; overflow: hidden; border-radius: 2px; background: var(--border-c); }
+.kl-thanh i { display: block; height: 100%; background: var(--accent-c); }
+[aria-current="true"] > .kl-thanh i { background: var(--accent-fg); }
+@container (max-width: 859px) {
+  .kt-ds.kl-nhom { width: auto; }
+}
 /* The data store tab (G21). Its look follows the approved draft g21-spec/mau-kho-du-lieu.html. */
 .kd { --kd-g0: #257de0; --kd-g1: #f47230; --kd-g2: #00b894; --kd-g3: #f2a600; --kd-g4: #ee7fac; --kd-g5: #008a17; --kd-g6: #6a4ce2; }
 .theme-dark .kd { --kd-g0: #338ced; --kd-g1: #e76624; --kd-g2: #00a888; --kd-g3: #d28e05; --kd-g4: #e24d8b; --kd-g5: #0aac23; --kd-g6: #9887ef; }
@@ -286,5 +322,5 @@ td > .kd-tn { width: 64px; }
   .kd-luoi { flex: none; height: 420px; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); }
   .kd-hai .kd-bang.kd-cuon, .kd-vt .kd-bang.kd-cuon { flex: none; max-height: 420px; }
   .kd-bang > table { min-width: 520px; }
-  .kd-ben .kd-bang > table, .kd-bang > table[data-role="dl-quy-trinh"] { min-width: 0; }
+  .kl-ds .kd-bang > table, .kd-ben .kd-bang > table, .kd-bang > table[data-role="dl-quy-trinh"] { min-width: 0; }
 }

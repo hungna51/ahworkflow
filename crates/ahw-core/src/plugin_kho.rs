@@ -301,6 +301,9 @@ pub struct Plate {
     /// The group of `khach`; without `khach` the branch is not known.
     pub nhom: Option<String>,
     pub canh_bao: Vec<String>,
+    /// Its order once had an error.
+    #[serde(deserialize_with = "or_empty")]
+    pub tung_loi: bool,
 }
 
 /// The change just made: `ban` is what an undo names, 0 when it cannot be undone.
