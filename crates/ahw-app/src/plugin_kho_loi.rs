@@ -1583,6 +1583,10 @@ mod tests {
             return all;
         }
         let mut names = all["ds"]["bang"].as_array().unwrap().clone();
+        // Some wait for another reason than an AI: they are in the list all the same.
+        for b in names.iter_mut().filter(|b| b["ten"] == "loi_don") {
+            b["so_can_xac_nhan"] = 4.into();
+        }
         for (ten, so) in [
             ("nhom_loi", 2),
             ("phieu_8d", 4),
@@ -1767,6 +1771,10 @@ mod tests {
         assert!(at("kho-tab-kh") < at("kho-tab-loi") && at("kho-tab-loi") < at("kho-tab-gia"));
         assert!(at("kho-muc-Faults") < at("kho-muc-Common"));
         assert!(at("kho-muc-Checklist") < at("kho-muc-Checks"));
+        assert!(
+            h.contains("Danh sách<span class=\"kt-so\"> 7</span>"),
+            "{h}"
+        );
         holds(
             &h,
             &[

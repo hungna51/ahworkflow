@@ -596,8 +596,6 @@ pub(crate) fn total(sec: Sec, kho: &Kho, facts: &Facts) -> Option<u64> {
         Sec::Waiting => list(Tab::Words),
         Sec::Orders => facts.orders,
         Sec::Skills => (facts.skills.as_ref()).map(|s| (s.all.len() + s.tools.len()) as u64),
-        // Those an AI reported count once a person took them.
-        Sec::Faults => (facts.table(FAULTS)).map(|b| b.so_dong.saturating_sub(b.so_can_xac_nhan)),
         _ => facts.table(facts.records(sec)?).map(|b| b.so_dong),
     }
 }
