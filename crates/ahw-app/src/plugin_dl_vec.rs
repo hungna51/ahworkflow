@@ -836,7 +836,7 @@ fn clusters(mut state: Vectors, c: &Cloud) -> Element {
     let first =
         |n: usize| !shown[n].1.ho.is_empty() && (n == 0 || shown[n - 1].1.ho != shown[n].1.ho);
     rsx! {
-        div { class: "kd-nhs", role: "group", "aria-label": t("dl.clusters"), "data-role": "dl-nhom",
+        div { class: "kd-nhs", role: "group", "aria-label": t(title), "data-role": "dl-nhom",
             h4 { class: "kd-nhom", {t(title)} }
             label {
                 input {
@@ -846,25 +846,27 @@ fn clusters(mut state: Vectors, c: &Cloud) -> Element {
                 }
                 b { {t("dl.everything")} }
             }
-            for (n, (i, g)) in shown.iter().map(|g| (g.0, g.1)).enumerate() {
-                if first(n) {
-                    p { key: "ho-{i}", class: "kd-ho", {g.ho.clone()} }
-                }
-                label { key: "{i}",
-                    input {
-                        r#type: "checkbox",
-                        checked: !off.contains(&i),
-                        onchange: move |e| {
-                            if e.checked() {
-                                state.off.write().remove(&i);
-                            } else {
-                                state.off.write().insert(i);
-                            }
-                        },
+            for (n, (i, g)) in shown.iter().copied().enumerate() {
+                Fragment { key: "{i}",
+                    if first(n) {
+                        p { class: "kd-ho", {g.ho.clone()} }
                     }
-                    i { style: "--c: var({dye(c, i)})" }
-                    span { {g.ten.clone()} }
-                    span { class: "kt-so", {thousands(g.so)} }
+                    label {
+                        input {
+                            r#type: "checkbox",
+                            checked: !off.contains(&i),
+                            onchange: move |e| {
+                                if e.checked() {
+                                    state.off.write().remove(&i);
+                                } else {
+                                    state.off.write().insert(i);
+                                }
+                            },
+                        }
+                        i { style: "--c: var({dye(c, i)})" }
+                        span { {g.ten.clone()} }
+                        span { class: "kt-so", {thousands(g.so)} }
+                    }
                 }
             }
         }
