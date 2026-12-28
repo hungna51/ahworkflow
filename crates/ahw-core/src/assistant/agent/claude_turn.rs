@@ -314,7 +314,7 @@ impl Agent {
                  mcp__ahw__nop_bai. Người dùng bảo gửi câu hỏi cho người phụ trách, hoặc chọn hỏi \
                  phụ trách, thì gửi bằng mcp__ahw__gui_cau_hoi, kèm ảnh nếu có; \
                  câu đã được chuyển cho người phụ trách thì không gửi lại. Không làm được đơn vì \
-                 thiếu bản vẽ, tệp hỏng, việc ngoài khả năng hoặc đã tự sửa quá số vòng thì gọi \
+                 thiếu tệp cần để làm, tệp hỏng, việc ngoài khả năng hoặc đã tự sửa quá số vòng thì gọi \
                  mcp__ahw__bao_khong_lam_duoc một lần rồi dừng; hỏi được thì hỏi, còn lỗi của máy \
                  như hết hạn mức hay mất mạng thì không báo vào chuỗi. Gửi tin, gửi check và nộp chỉ qua các công cụ đó, không gửi \
                  bằng cách nào khác; tệp gửi kèm phải nằm trong thư mục đang làm. Tin nhắn trên \

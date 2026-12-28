@@ -612,7 +612,7 @@ fn g32_06_the_session_is_told_when_to_say_that_it_cannot() {
     let told = Setup::new(vec![]).run().system();
     for part in [
         "mcp__ahw__bao_khong_lam_duoc",
-        "thiếu bản vẽ",
+        "thiếu tệp cần để làm",
         "hết hạn mức",
     ] {
         assert!(told.contains(part), "{part}: {told}");

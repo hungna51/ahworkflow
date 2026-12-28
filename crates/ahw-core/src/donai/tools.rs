@@ -513,8 +513,8 @@ pub fn order_session(desk: Arc<Desk>) -> OrderSession {
         ),
         tool(
             UNABLE,
-            "Báo vào chuỗi đơn là không làm được, rồi dừng lượt. Chỉ dùng khi thiếu bản vẽ hoặc \
-             tệp hỏng, việc nằm ngoài khả năng, hoặc đã tự sửa quá số vòng. Hỏi được thì hỏi, \
+            "Báo vào chuỗi đơn là không làm được, rồi dừng lượt. Chỉ dùng khi thiếu tệp cần để \
+             làm hoặc tệp hỏng, việc nằm ngoài khả năng, hoặc đã tự sửa quá số vòng. Hỏi được thì hỏi, \
              không dùng công cụ này. Lỗi của máy (hết hạn mức, mất mạng) cũng không dùng. AHW tự \
              tag người giao việc, không đổi trạng thái đơn, và quyết gửi ngay hay chờ PO duyệt.",
             unable,
