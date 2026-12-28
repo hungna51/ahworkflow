@@ -120,7 +120,7 @@ Mọi điều đều có việc và có cách kiểm.
 | Mã đơn của phiên đơn | Thư mục phiên đơn có thể đã đổi tên cho hợp lệ | Tra ngược qua sổ nhận đơn và bảng đơn; không có thì lấy mã trong lệnh `/skill <mã>` |
 | `Outbox` ghi `Submit` thành công thì xếp hàng | Có hai chỗ nộp đi qua `Outbox` | Không sửa `Outbox`: luồng nền đọc sổ gửi, lần nộp nào chưa xét thì xếp hàng |
 | Có tin của người check sau lần gửi check đầu | Người check nào cũng nhắn "OK" | Tin chỉ có chữ đồng ý, cảm ơn thì không tính là sửa |
-| Ghi quy chuẩn của khách bằng công cụ kho | Plugin `ohta-kho` có `cong_ty`, việc `them-quy-chuan`, bắt buộc có bằng chứng và tên người đồng ý | Gọi đúng công cụ đó. Chưa có tên người dùng máy thì báo, chưa ghi |
+| Ghi quy chuẩn của khách bằng công cụ kho | AHW là khung chung, phần riêng của một nghề nằm ở plugin | Plugin khai báo bảng `[[lesson]]` trong `plugin.toml`: chỗ ghi tên gì, nhận loại nào, gọi công cụ nào, điền những gì. AHW chỉ điền và gọi. Chưa có tên người dùng máy thì báo, chưa ghi |
 | Mục tiêu lưu cạnh chat | Lịch hẹn G25 lưu một tệp cho mọi chat | Một tệp `assistant/muc-tieu.json` |
 | Tệp kiểm khác mã băm thì dừng | Có rào trước mỗi công cụ của Claude Code | Vừa chặn sửa ngay ở rào, vừa đối chiếu mã băm sau mỗi lượt |
 

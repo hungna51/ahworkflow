@@ -45,6 +45,25 @@ pub fn add(text: &str, new: &str) -> Result<String, String> {
     Ok(format!("{out}- {new}\n"))
 }
 
+/// `text` with the rule `new` in place of `old`, or as one more when `old` is empty.
+pub fn swap(text: &str, old: &str, new: &str) -> Result<String, String> {
+    let (old, new) = (
+        old.trim(),
+        new.split_whitespace().collect::<Vec<_>>().join(" "),
+    );
+    if old.is_empty() {
+        return add(text, &new);
+    }
+    if !list(text).contains(&old) {
+        return Err("quy tắc cũ không còn; bỏ bài học này hoặc sửa lại".into());
+    }
+    let lines = text.split_inclusive('\n').map(|l| match rule(l) {
+        Some(r) if r == old => format!("- {new}\n"),
+        _ => l.to_owned(),
+    });
+    Ok(lines.collect())
+}
+
 /// `text` without the one rule that holds `words`, and that rule.
 pub fn remove(text: &str, words: &str) -> Result<(String, String), String> {
     let words = words.trim().to_lowercase();

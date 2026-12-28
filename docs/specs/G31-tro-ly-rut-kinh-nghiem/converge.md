@@ -28,3 +28,39 @@ Nhánh `feat/g31-tim-chat`.
 | Nền tối 1280x800, nền sáng 1280x800, nền sáng 375x700 | Đạt, không tràn ngang |
 | Nền tối 375x700 | Chưa chụp |
 | Liên kết tới chat đã xóa | Có mã báo ở chuông, chưa bấm thử trên app |
+
+## Đợt 2: rút kinh nghiệm
+
+Nhánh `feat/g31-rut-kinh-nghiem`, tách từ đợt 1. Test khóa: `crates/ahw-core/tests/g31_bai_hoc.rs` (18 test) và 3 test trong `crates/ahw-app/src/bai_hoc.rs`.
+
+| Điều trong spec | Chỗ làm | Chứng minh |
+|---|---|---|
+| 4, 5: đơn đã nộp và có người sửa mới chạy | `bai_hoc::look`, `run`; tin chỉ có lời đồng ý không tính là sửa | `g31_4_…` (2 test), `g31_5_…` |
+| 6: chat thường, khi người dùng bảo | Công cụ `lesson_learn` | `g31_20_…` |
+| 7: chạy ngầm, việc đơn hàng đi trước | Luồng nền ở `ahw-app/src/bai_hoc.rs`, có đơn đang chạy thì chờ | `g31_7_…`, thử trên app |
+| 8, 10: đọc chat, tin Teams, skill; tin là dữ liệu | `bai_hoc::run`: bọc trong thẻ dữ liệu, che khóa | `g31_9_…`, `g31_11_an_offer_…` |
+| 9: không có công cụ nào | `quy_trinh::tro_ly::NO_TOOLS`, một hàm dùng chung `Ask::asked` | `g31_9_…`. Claude Code 2.1.317 thật với các cờ này báo `tools: []`, không có MCP |
+| 11, 13: tối đa 3 đề nghị, phải có câu trích đúng | `bai_hoc::checked` đối chiếu từng câu trích với tin gốc | `g31_11_…` (2 test), `g31_13_…` |
+| 13: viết thành quy tắc, bỏ lỗi do máy, không đoán | Lời dặn `TASK` | Lời dặn, chưa kiểm được với model thật |
+| 12: ghi vào skill, quy tắc, hoặc quy chuẩn của khách | `Place`; plugin khai báo `[[lesson]]` | `g31_12_…` (2 test) |
+| 14: không có gì đáng học thì chỉ ghi nhật ký | `Done::Nothing` | `g31_13_…` |
+| 15: chuông báo có bài học chờ | `bai_hoc::news`, `bell.rs` | `g31_15_…`, thử trên app |
+| 16: Nhận, Sửa rồi nhận, Bỏ | `LessonsView`, `lessons::accept`, `turn_down` | `g31_16_…`, `g31_17_…`, `g31_18_…`; Nhận và Sửa rồi nhận đã thử trên app |
+| 17: giữ bản cũ, hoàn tác, không ghi đè bản đã đổi | `Skill::open`, mã băm của skill | `g31_17_…` (3 test), thử trên app |
+| 18: đã bỏ thì không đề nghị lại | Sổ `assistant/bai-hoc.json` | `g31_18_…` |
+| 19: đơn khác gặp lại thì gộp và lên đầu | `Lesson::seen_in`, `Book::shown` | `g31_19_…` |
+| 20: Trợ lý không tự bấm, không đổi được quyền gửi | Không có công cụ nhận; rào chặn sửa tệp sổ; `words_ok` | `g31_20_…`, `g31_16_…`, `g31_9_…` |
+| 36: bật tắt, số lần mỗi ngày, xem bài học | Trang Trợ lý AI trong Cài đặt | `g31_36_…`, thử trên app |
+
+### Thử trên app (bản debug, dữ liệu giả, Claude giả và Teams giả)
+
+| Nghiệm thu | Kết quả |
+|---|---|
+| Đơn giả đã nộp, có người sửa: app tự chạy ngầm, chuông báo "Có 1 bài học chờ duyệt" | Đạt. Nhật ký ghi số token của lần đó |
+| Nhận: skill đổi đúng một đoạn, bản cũ còn | Đạt |
+| Hoàn tác | Đạt, tệp về đúng từng ký tự |
+| Sửa rồi nhận | Đạt |
+| Công tắc, số lần mỗi ngày, nút Xem, Esc | Đạt |
+| Nền tối 1280x800; nền sáng ở bề rộng 369px | Đạt, không tràn ngang |
+
+Chưa làm: chạy trên 5 đơn có sửa và 3 đơn không sửa (việc 9), vì máy này không có phiên đơn nào và Claude Code hết hạn đăng nhập. Vì vậy chưa có số token thật, và công tắc vẫn để tắt theo điều 36.

@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use ahw_core::quy_trinh::tro_ly::Ask;
+use ahw_core::quy_trinh::tro_ly::{Answer, Ask};
 use dioxus::prelude::*;
 
 use crate::strings::t;
@@ -55,13 +55,22 @@ pub struct Installed(pub PathBuf);
 
 impl Ask for Installed {
     fn ask(&self, prompt: &str, cancel: &AtomicBool) -> Result<String, String> {
-        let program = ahw_core::claude::find().ok_or_else(|| t("qt.no_claude").to_owned())?;
+        self.asked(prompt, cancel).map(|a| a.text)
+    }
+
+    fn asked(&self, prompt: &str, cancel: &AtomicBool) -> Result<Answer, String> {
+        // The stand-in of a debug build, else the installed one of any version.
+        let program = match crate::assistant::find_claude() {
+            crate::assistant::ClaudeStatus::Ready { program, .. } => Some(program),
+            _ => ahw_core::claude::find(),
+        };
+        let program = program.ok_or_else(|| t("qt.no_claude").to_owned())?;
         std::fs::create_dir_all(&self.0).map_err(|e| format!("{}: {e}", self.0.display()))?;
         let once = ahw_core::quy_trinh::tro_ly::ClaudeOnce {
             program,
             cwd: self.0.clone(),
         };
-        once.ask(prompt, cancel)
+        once.asked(prompt, cancel)
     }
 }
 

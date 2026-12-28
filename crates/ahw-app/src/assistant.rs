@@ -387,6 +387,7 @@ pub struct Assistant {
     data_dir: PathBuf,
     ctx: Context,
     host: Arc<AppHost>,
+    tools: Arc<Tools>,
     pool: ChatPool,
     /// The names the user gave, by chat id; kept in `assistant/chat-names.json`.
     names: Mutex<BTreeMap<String, String>>,
@@ -432,7 +433,7 @@ impl Assistant {
         let make = maker(
             data_dir.to_owned(),
             ctx.clone(),
-            tools,
+            Arc::clone(&tools),
             provider,
             Arc::clone(&turn_skill),
             Arc::clone(&claude_hub),
@@ -445,6 +446,7 @@ impl Assistant {
             data_dir: data_dir.to_owned(),
             ctx,
             host,
+            tools,
             pool,
             names: Mutex::new(load_names(data_dir)),
             queue: Mutex::default(),
@@ -454,6 +456,11 @@ impl Assistant {
         };
         me.name_all();
         me
+    }
+
+    /// The tools of the panel, for what the user does with them.
+    pub fn tools(&self) -> Arc<Tools> {
+        Arc::clone(&self.tools)
     }
 
     pub fn context(&self) -> Context {
