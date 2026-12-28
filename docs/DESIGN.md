@@ -15,6 +15,7 @@ Reading this as: công cụ nội bộ để dựng và chạy workflow xử lý
 - **Lưới nền `.cad-grid` chỉ ở canvas sơ đồ.** Giúp căn khối theo bước 10px, đúng với cách đọc bản vẽ CAD.
 - **Icon nét mảnh, bo tròn, tự vẽ inline.** Đồng nhất với nhau và không phụ thuộc thư viện ngoài. Chỉ dùng icon khi có nghĩa; nhiều nút chỉ có chữ.
 - **Chuyển động tối thiểu (MOTION 1).** Hover và đổi trạng thái. Chạy mô phỏng chỉ đánh dấu khối đang chạy. Tôn trọng `prefers-reduced-motion`.
+- **Tab Lịch được chuyển động nhiều hơn (G28).** PO chọn các mẫu Lucian UX/UI #031, #431, #470 cho riêng tab này: trượt khi đổi tuần, thẻ nảy vào ô khi thả, nút Hoàn tác đếm ngược. Các trang khác giữ MOTION 1. Vẫn tắt hết khi `prefers-reduced-motion`.
 - **Logo (gradient xanh dương sang xanh lá):** logo hiện có của AHWorkflow, giữ nguyên. Cần bạn xác nhận đây là logo của bạn (R-23).
 
 ## Kiểm tra tự động

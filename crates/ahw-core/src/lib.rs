@@ -5,6 +5,7 @@
 pub mod actions;
 pub mod ai;
 pub mod assistant;
+pub mod calendar;
 pub mod catalog;
 pub mod change;
 pub mod claude;
