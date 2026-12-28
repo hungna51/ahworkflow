@@ -49,6 +49,9 @@ pub mod table;
 mod tests;
 #[cfg(test)]
 mod wait_tests;
+pub mod watch;
+#[cfg(test)]
+mod watch_tests;
 
 pub use ahw_core::donai::teams::teams_tab;
 use hub::{OrderAi, Session};
