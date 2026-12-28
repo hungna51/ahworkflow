@@ -290,6 +290,8 @@ pub fn Shell(
     on_plugin_tab: Option<EventHandler<(String, String)>>,
     /// The plugin tab's area, shown in the workspace when `view` is Plugin.
     plugin_view: Option<Element>,
+    /// The Lịch page (G28), shown in the workspace when `view` is Calendar.
+    calendar: Option<Element>,
     /// Dialogs and notices that cover the window whatever the page.
     overlay: Option<Element>,
     /// The Files dock of the app (G6b), at the right of every page while `files_open`.
@@ -330,6 +332,7 @@ pub fn Shell(
     let mut side_drag = use_signal(|| None::<(f64, u32)>);
     let side_w = side_width();
     let on_plugin = view == View::Plugin;
+    let on_calendar = view == View::Calendar;
     let mut pressed_inside = use_signal(|| false);
     let go = move |to: View| {
         move |()| {
@@ -466,12 +469,12 @@ pub fn Shell(
                     "data-under": panel_open.then_some("panel"),
                     ul { class: "flex min-h-0 flex-1 flex-col",
                         li {
-                            class: if plugin_tabs.is_empty() { "min-h-0 flex-1 overflow-auto" } else { "min-h-0 overflow-auto" },
+                            class: "min-h-0 overflow-auto",
                             "data-role": "nav-item",
                             NavButton {
                                 role: "nav-workflow",
                                 label: t("nav.workflow"),
-                                current: !settings_open && !on_plugin,
+                                current: !settings_open && view == View::Workflow,
                                 collapsed,
                                 onclick: go(View::Workflow),
                                 {icon(rsx! {
@@ -499,6 +502,19 @@ pub fn Shell(
                                     },
                                     {plugin_tab_icon(p.icon.as_deref(), &p.tab)}
                                 }
+                            }
+                        }
+                        li { "data-role": "nav-item",
+                            NavButton {
+                                role: "nav-calendar",
+                                label: t("nav.calendar"),
+                                current: !settings_open && on_calendar,
+                                collapsed,
+                                onclick: go(View::Calendar),
+                                {icon(rsx! {
+                                    rect { x: "3", y: "5", width: "18", height: "16", rx: "2" }
+                                    path { d: "M3 10h18M8 3v4M16 3v4" }
+                                })}
                             }
                         }
                     }
@@ -546,9 +562,12 @@ pub fn Shell(
                     if on_plugin {
                         {plugin_view}
                     }
+                    if on_calendar {
+                        {calendar}
+                    }
                     // Hidden, not removed, so tabs, view and selection are as they were on return.
                     div {
-                        class: if on_plugin { "hidden" } else { "flex min-h-0 flex-1 flex-col" },
+                        class: if on_plugin || on_calendar { "hidden" } else { "flex min-h-0 flex-1 flex-col" },
                         "data-role": "workflow-view",
                         {children}
                     }
@@ -768,7 +787,12 @@ mod tests {
         assert!(tag(&h, "bell").contains(&format!("aria-label=\"{}\"", t("bell.label"))));
 
         let nav = nav_of(&h);
-        assert_eq!(nav.matches("data-role=\"nav-item\"").count(), 2);
+        // The calendar is there without any plugin (G28).
+        assert_eq!(nav.matches("data-role=\"nav-item\"").count(), 3);
+        let calendar = nav
+            .find("data-role=\"nav-calendar\"")
+            .expect("Calendar item");
+        assert!(nav.contains(t("nav.calendar")));
         let workflow = nav
             .find("data-role=\"nav-workflow\"")
             .expect("Workflow item");
@@ -779,7 +803,7 @@ mod tests {
             .find("data-role=\"nav-collapse\"")
             .expect("Collapse button");
         assert!(
-            workflow < settings && settings < collapse,
+            workflow < calendar && calendar < settings && settings < collapse,
             "Collapse comes last"
         );
         assert!(nav.contains(t("nav.workflow")));
@@ -794,15 +818,15 @@ mod tests {
         assert!(tag(&h, "workspace").starts_with("<main"));
     }
 
-    /// T-01, T-02: the bar has the logo, Workflow, Settings and Collapse, and nothing else.
+    /// T-01, T-02: the bar has the logo, Workflow, Calendar, Settings and Collapse, and nothing else.
     #[test]
     fn t01_t02_the_left_bar_has_four_things_and_no_fake_items() {
         let h = html(Theme::Dark);
         let nav = nav_of(&h);
         assert_eq!(
             nav.matches("<button").count(),
-            3,
-            "Workflow, Settings, Collapse"
+            4,
+            "Workflow, Calendar, Settings, Collapse"
         );
         assert!(h.contains("data-role=\"logo\""));
         // The workflow list moved to the tab bar's + menu (G2c).
@@ -872,8 +896,8 @@ mod tests {
             assert!(logo.contains("<svg"), "logo has an SVG mark");
             assert_eq!(
                 nav.matches("<svg").count(),
-                3,
-                "Workflow, Settings, Collapse"
+                4,
+                "Workflow, Calendar, Settings, Collapse"
             );
         }
     }
@@ -1197,20 +1221,42 @@ mod tests {
         })
     }
 
-    /// PL-22: no plugin tab, two items as before; with tabs, one item each between Workflow
-    /// and Settings, named, and gone again when the list is empty.
+    /// G28 item 1: the calendar has its own page; the workflow stays mounted, hidden.
+    #[test]
+    fn g28_1_the_calendar_page_takes_the_workspace() {
+        let page = |view: View| {
+            dioxus_ssr::render_element(rsx! {
+                Shell {
+                    theme: Theme::Dark,
+                    view,
+                    calendar: rsx! { div { "data-role": "the-calendar" } },
+                    div { "data-role": "the-workflow" }
+                }
+            })
+        };
+        let h = page(View::Calendar);
+        assert!(h.contains("the-calendar") && h.contains("the-workflow"));
+        assert!(has_class(tag(&h, "workflow-view"), "hidden"));
+        assert!(tag(&h, "nav-calendar").contains("aria-current=\"page\""));
+        assert!(!tag(&h, "nav-workflow").contains("aria-current"));
+        assert!(!page(View::Workflow).contains("the-calendar"));
+    }
+
+    /// PL-22: no plugin tab, the three items of the app; with tabs, one item each between Workflow
+    /// and the calendar, named, and gone again when the list is empty.
     #[test]
     fn pl22_plugin_tabs_add_one_item_each_between_workflow_and_settings() {
         let none = with_plugin_tabs(View::Workflow, vec![], None);
-        assert_eq!(nav_of(&none).matches("data-role=\"nav-item\"").count(), 2);
+        assert_eq!(nav_of(&none).matches("data-role=\"nav-item\"").count(), 3);
         assert!(!none.contains("nav-plugin"));
         let h = with_plugin_tabs(View::Workflow, navs(), None);
         let nav = nav_of(&h);
-        assert_eq!(nav.matches("data-role=\"nav-item\"").count(), 4);
+        assert_eq!(nav.matches("data-role=\"nav-item\"").count(), 5);
         assert_eq!(nav.matches("data-role=\"nav-plugin\"").count(), 2);
         let at = |role: &str| nav.find(&format!("data-role=\"{role}\"")).unwrap();
         let first_plugin = at("nav-plugin");
-        assert!(at("nav-workflow") < first_plugin && first_plugin < at("nav-settings"));
+        assert!(at("nav-workflow") < first_plugin && first_plugin < at("nav-calendar"));
+        assert!(at("nav-calendar") < at("nav-settings"));
         for name in ["Đơn hàng", "Kho"] {
             assert!(nav.contains(&format!("aria-label=\"{name}\"")), "{nav}");
         }
@@ -1223,7 +1269,7 @@ mod tests {
         assert!(nav_of(&folded).contains("title=\"Đơn hàng\""));
         // Taken away again (the plugin was switched off), the bar is as before: nothing to rebuild.
         let gone = with_plugin_tabs(View::Workflow, vec![], None);
-        assert_eq!(nav_of(&gone).matches("data-role=\"nav-item\"").count(), 2);
+        assert_eq!(nav_of(&gone).matches("data-role=\"nav-item\"").count(), 3);
     }
 
     /// PL-22: the shown tab is the current item; its area replaces the page and the workflow

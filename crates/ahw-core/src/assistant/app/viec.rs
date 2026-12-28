@@ -127,6 +127,37 @@ pub const WORK: &[(&str, &str, By)] = &[
         "bấm Gửi ở thẻ chờ duyệt của phiên đơn",
         User("chỗ người duyệt tin gửi khách và người check"),
     ),
+    // Lịch (G28)
+    (
+        "Lịch",
+        "xem lịch, ai nghỉ, tổng giờ, chỗ cần xem",
+        Tools(&["calendar_get"]),
+    ),
+    (
+        "Lịch",
+        "tạo, sửa, giao, dời, bỏ phân, xóa việc",
+        Tools(&["calendar_task"]),
+    ),
+    (
+        "Lịch",
+        "tạo, sửa, dời, xóa lịch hẹn",
+        Tools(&["calendar_meeting"]),
+    ),
+    (
+        "Lịch",
+        "báo nghỉ, đổi ngày làm việc",
+        Tools(&["calendar_day_off"]),
+    ),
+    (
+        "Lịch",
+        "thêm, sửa, bỏ nhân viên",
+        Tools(&["calendar_people"]),
+    ),
+    (
+        "Lịch",
+        "đổi giờ làm, ngày làm trong tuần, ngày lễ",
+        Tools(&["calendar_hours"]),
+    ),
     // Cài đặt
     (
         "Cài đặt",

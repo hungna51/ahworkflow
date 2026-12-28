@@ -56,6 +56,7 @@ pub struct AskedTable(pub Signal<Option<Value>>);
 #[derive(Clone, Copy)]
 pub struct Shows {
     pub workflow: Callback<()>,
+    pub calendar: Callback<()>,
     /// False when no plugin has the Orders tab.
     pub orders: Callback<(), bool>,
     /// The source, id and code of an order, and whether its AI tab comes first.
@@ -67,6 +68,7 @@ pub fn use_answers(asked: Asked, show: Shows, shell: super::cua_so::Shell) {
     let env = use_context::<Env>();
     let page = use_context::<Page>();
     let desk = use_context::<mo_ta::Desk>();
+    let calendar = use_context::<crate::calendar::Desk>();
     let runner = use_context::<Runner>();
     let trial = use_context::<TryRules>();
     let table = use_context::<AskedTable>();
@@ -105,6 +107,15 @@ pub fn use_answers(asked: Asked, show: Shows, shell: super::cua_so::Shell) {
                     }
                     UiAsk::File(path) => {
                         { files }.0.set(Some(path));
+                        Ok(Value::Null)
+                    }
+                    UiAsk::Editing(Item::Calendar(id)) => Ok(json!(calendar.editing(&id))),
+                    UiAsk::Changed(Item::Calendar(_)) => {
+                        calendar.refresh();
+                        Ok(Value::Null)
+                    }
+                    UiAsk::Open(Item::Calendar(_)) => {
+                        show.calendar.call(());
                         Ok(Value::Null)
                     }
                     UiAsk::Shell(act) => shell.act(act),
@@ -180,7 +191,7 @@ fn answer(
             match item {
                 Item::Doc(id) => desk.show_document(id),
                 Item::Process(skill) => page.go(Some(skill), None),
-                Item::Orders { .. } | Item::Models => {}
+                Item::Orders { .. } | Item::Models | Item::Calendar(_) => {}
             }
             Ok(Value::Null)
         }
@@ -224,8 +235,8 @@ fn answer(
         | UiAsk::Refresh
         | UiAsk::Table(_)
         | UiAsk::File(_)
-        | UiAsk::Editing(Item::Models)
-        | UiAsk::Changed(Item::Orders { .. } | Item::Models)
+        | UiAsk::Editing(Item::Models | Item::Calendar(_))
+        | UiAsk::Changed(Item::Orders { .. } | Item::Models | Item::Calendar(_))
         | UiAsk::OrdersChanged { .. }
         | UiAsk::OrderAi { .. } => Err(t("assistant.ui_silent").into()),
     }

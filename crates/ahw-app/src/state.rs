@@ -19,6 +19,8 @@ pub const FRAME: Duration = Duration::from_millis(16);
 pub enum View {
     #[default]
     Workflow,
+    /// The work calendar (G28), there without any plugin.
+    Calendar,
     /// A plugin's `[[tab]]` (G5b P7); which one is kept by the app, so this stays `Copy`.
     Plugin,
 }

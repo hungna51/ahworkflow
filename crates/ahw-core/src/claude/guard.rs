@@ -230,7 +230,7 @@ pub fn trash_asks(path: &Path, data_dir: &Path) -> Option<&'static str> {
 }
 
 /// What the app keeps in the data folder and changes only through its own tools: workflows,
-/// diagrams, processes and their conditions, settings, the model list, the assistant's settings
+/// diagrams, processes and their conditions, the calendar, settings, the model list, the assistant's settings
 /// and undo book, or anything of the send gate (`donai`: its switch, rules and outbox).
 fn protected(path: &[String], data: &[String]) -> bool {
     let Some(rest) = path.strip_prefix(data) else {
@@ -241,7 +241,7 @@ fn protected(path: &[String], data: &[String]) -> bool {
         rest.as_slice(),
         ["workflows", .., "workflow.json"]
             | ["assistant", "settings.json" | "undo.json"]
-            | ["models.json" | "settings.json"]
+            | ["models.json" | "settings.json" | "calendar.json"]
             | ["mo-ta" | "quy-trinh", ..]
             | ["donai", ..]
     )
@@ -315,13 +315,14 @@ fn app_files(command: &str) -> Option<&'static str> {
         return Some("Lệnh đụng tới sổ và cài đặt gửi của AHW");
     }
     // The files of `protected`, by name: a command may write them from any folder.
-    const KEPT: [&str; 6] = [
+    const KEPT: [&str; 7] = [
         "quy-trinh",
         "quy-trinh.json",
         "mo-ta",
         "settings.json",
         "undo.json",
         "models.json",
+        "calendar.json",
     ];
     if (command.to_lowercase())
         .split(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '-' | '_')))
@@ -698,6 +699,7 @@ mod tests {
             r"cd mo-ta && echo x > a.json",
             r#"python -c "open('quy-trinh\quy-trinh.json','w')""#,
             "echo {} > settings.json",
+            "echo {} > calendar.json",
             "cp a assistant/undo.json",
         ] {
             assert!(matches!(text_rules(c), Some(Guard::Ask(_))), "{c}");

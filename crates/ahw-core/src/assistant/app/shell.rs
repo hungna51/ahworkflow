@@ -26,7 +26,7 @@ const AROUND: usize = 80;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellAct {
-    /// `settings/<page>`, `plugin/<id>`, `workflow`, `tab/<plugin>/<tab>`. An unknown one is an
+    /// `settings/<page>`, `plugin/<id>`, `workflow`, `calendar`, `tab/<plugin>/<tab>`. An unknown one is an
     /// error that names those there are.
     Page(String),
     /// Answers `{roots, tabs}`.
@@ -59,7 +59,7 @@ pub(super) fn rows() -> Vec<Row> {
     vec![
         row(
             "open_page",
-            "Mở một trang của app cho người dùng xem: `workflow`, `settings/<trang>` \
+            "Mở một trang của app cho người dùng xem: `workflow`, `calendar` (Lịch), `settings/<trang>` \
              (appearance, language, storage, models, actions, assistant, update, plugins, files), \
              `plugin/<id>` (cài đặt của plugin), `tab/<plugin>` hoặc `tab/<plugin>/<tab>` (tab của plugin). Sai tên thì trả \
              danh sách trang đang có. Trang Cài đặt che bảng trợ lý và thẻ hỏi: mở sau khi các việc phải \

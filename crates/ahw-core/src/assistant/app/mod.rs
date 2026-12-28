@@ -1,6 +1,7 @@
 //! What the user does on the screens of the app, as tools of the assistant (G22). They are
 //! there only for the assistant panel (`Tools::with_app`), never for an order session.
 
+mod calendar;
 pub mod config;
 mod diagrams;
 pub mod orders;
@@ -45,6 +46,8 @@ pub enum Item {
     Orders { source: String, ids: Vec<String> },
     /// The list of models.
     Models,
+    /// A task, meeting or person of the calendar, by its id; empty for the calendar as a whole.
+    Calendar(String),
 }
 
 /// What only the window can do or knows.
@@ -142,6 +145,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
     all.extend(views::rows());
     all.extend(config::rows());
     all.extend(shell::rows());
+    all.extend(calendar::rows());
     all.push(row(
         "undo_change",
         "Hoàn tác một việc bạn vừa làm trong app: trả nội dung về như trước. Không truyền `id` thì \
@@ -210,7 +214,8 @@ impl Tools {
         let own = orders::level(row.name, args)
             .or_else(|| views::level(self, row.name, args))
             .or_else(|| config::level(self, row.name, args))
-            .or_else(|| shell::level(row.name, args));
+            .or_else(|| shell::level(row.name, args))
+            .or_else(|| calendar::level(row.name, args));
         if let Some(level) = own {
             return level;
         }
@@ -252,6 +257,7 @@ impl Tools {
     pub(super) fn app_call(&self, name: &str, args: &Value) -> Result<Value, String> {
         let done = match name {
             "undo_change" => self.undo_change(args),
+            _ if name.starts_with("calendar_") => calendar::call(self, name, args),
             _ if name.starts_with("diagram_") => diagrams::call(self, name, args),
             "order_views" | "order_tags" | "auto_rules" => views::call(self, name, args),
             _ if name.starts_with("order") => orders::call(self, name, args),
@@ -332,6 +338,7 @@ impl Tools {
         let item = match entry.target.split_once('/') {
             Some(("diagram", id)) => Some(Item::Doc(id.to_owned())),
             Some(("process", skill)) => Some(Item::Process(skill.to_owned())),
+            Some(("calendar", id)) => Some(Item::Calendar(id.to_owned())),
             _ => None,
         };
         if let Some(item) = &item {

@@ -9,6 +9,7 @@ mod approval;
 mod assistant;
 mod assistant_page;
 mod bell;
+mod calendar;
 mod call_panel;
 mod canvas;
 mod config_form;
@@ -1092,12 +1093,17 @@ fn app() -> Element {
     use_context_provider(|| quy_trinh::dieu_kien::TryRules(try_rules));
     use_context_provider(|| quy_trinh::nho::AskedTable(Signal::new(None)));
     use_context_provider(|| settings::ModelsDraft(Signal::new(false)));
+    calendar::use_calendar(data_dir);
     quy_trinh::nho::use_answers(
         use_context(),
         quy_trinh::nho::Shows {
             workflow: use_callback(move |()| {
                 settings_open.set(false);
                 view.set(View::Workflow);
+            }),
+            calendar: use_callback(move |()| {
+                settings_open.set(false);
+                view.set(View::Calendar);
             }),
             orders: use_callback(move |()| {
                 let manager = consume_context::<Arc<PluginManager>>();
@@ -1122,6 +1128,11 @@ fn app() -> Element {
                     "workflow" if rest.is_empty() => {
                         settings_open.set(false);
                         view.set(View::Workflow);
+                        return Ok(());
+                    }
+                    "calendar" if rest.is_empty() => {
+                        settings_open.set(false);
+                        view.set(View::Calendar);
                         return Ok(());
                     }
                     "settings" => {
@@ -1154,7 +1165,8 @@ fn app() -> Element {
                 let settings = (settings::Page::ALL.iter())
                     .chain(&[settings::Page::Plugins, settings::Page::Files])
                     .map(|p| format!("settings/{}", p.id()));
-                let all: Vec<String> = std::iter::once("workflow".to_owned())
+                let all: Vec<String> = ["workflow".to_owned(), "calendar".to_owned()]
+                    .into_iter()
                     .chain(settings)
                     .chain(pages.iter().map(|(id, _)| format!("plugin/{id}")))
                     .chain(tabs.iter().map(|n| format!("tab/{}/{}", n.plugin, n.tab)))
@@ -1289,6 +1301,7 @@ fn app() -> Element {
                     plugin_tab::PluginTab { key: "{p}/{t}", plugin: p, tab: t }
                 }
             },
+            calendar: rsx! { calendar::CalendarPage {} },
             collapsed: collapsed(),
             on_collapse: move |()| collapsed.set(!collapsed()),
             settings_open: settings_open(),
