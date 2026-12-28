@@ -14,3 +14,17 @@ Nhánh `feat/g31-tim-chat`.
 | 26, nói rõ ngày; số liệu đọc lại từ nguồn | Mô tả của `chat_search`, câu dặn | Lời dặn, chưa có cách kiểm tự động |
 | 27, 1.000 chat trong 2 giây | Đọc song song, bỏ qua dòng không phải lời nói | `g31_27_…` |
 | Bảng mục 6: tìm chat, mở đúng chỗ | `viec.rs`: `chat_search`, `chats` với `line` | `g22_38_…`, `g31_24_a_chat_opens_…` |
+
+### Thử trên app (bản debug, dữ liệu giả, Claude giả và Teams giả)
+
+| Nghiệm thu | Kết quả |
+|---|---|
+| Gõ không dấu | Đạt. Ra cả chat của Trợ lý lẫn phiên đơn, mỗi dòng có tên, ngày giờ, ai nói, đoạn chữ |
+| Tìm theo mã đơn, theo ngày | Đạt |
+| Bấm mở đúng chỗ | Đạt, cả chat của Trợ lý lẫn cửa sổ đơn ở thẻ AI |
+| Trợ lý gọi `chat_search` qua giao thức của Claude Code, lọc theo mã đơn | Đạt với Claude giả. Chưa thử với model thật |
+| Bấm liên kết trong câu trả lời | Đạt |
+| Không tìm thấy, Esc, mở lại ô tìm | Đạt |
+| Nền tối 1280x800, nền sáng 1280x800, nền sáng 375x700 | Đạt, không tràn ngang |
+| Nền tối 375x700 | Chưa chụp |
+| Liên kết tới chat đã xóa | Có mã báo ở chuông, chưa bấm thử trên app |
