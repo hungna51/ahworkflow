@@ -78,7 +78,6 @@ pub(crate) struct Vectors {
     flat: Signal<bool>,
     /// How many of the newest are drawn; 0 is all.
     many: Signal<u32>,
-    color: Signal<bool>,
     off: Signal<BTreeSet<usize>>,
     /// The layer of a drawing whose way is lit.
     layer: Signal<Option<usize>>,
@@ -144,7 +143,6 @@ impl Vectors {
             level: use_signal(|| 80),
             flat: use_signal(|| false),
             many: use_signal(|| kept.map_points),
-            color: use_signal(|| kept.map_color),
             off: use_signal(BTreeSet::new),
             layer: use_signal(|| None),
             names: Names::hook(),
@@ -424,11 +422,8 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
         .map(|c| c.1);
     let settings = try_use_context::<Arc<SettingsStore>>();
     let keep = use_callback(move |()| {
-        let (map_points, map_color) = (*state.many.peek(), *state.color.peek());
-        let change = |s: &mut Settings| {
-            s.map_points = map_points;
-            s.map_color = map_color;
-        };
+        let map_points = *state.many.peek();
+        let change = |s: &mut Settings| s.map_points = map_points;
         if let Some(Err(e)) = settings.as_ref().map(|s| s.update(change)) {
             eprintln!("settings.json: {e}");
         }
@@ -463,7 +458,7 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
                 {firms(state.names, &data)}
             }
             if let Some(c) = groups {
-                {clusters(state, c, keep)}
+                {clusters(state, c)}
             }
         }
     };
@@ -678,7 +673,7 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
                 span { class: "kd-cg ml-auto",
                     span { i { style: "--c: var(--accent-c)" } {t("dl.l_chosen")} }
                     if *state.hang.read() != "khong" {
-                        span { i { style: if (state.color)() { "--c: var(--text)" } else { "--c: var(--kt-c3)" } } {t(if *state.hang.read() == "khach" { "kho.c_company" } else { "kho.c_material" })} }
+                        span { i { style: "--c: var(--text)" } {t(if *state.hang.read() == "khach" { "kho.c_company" } else { "kho.c_material" })} }
                     }
                     if (state.many)() == 0 {
                         span { {t("dl.near_is_alike")} }
@@ -730,7 +725,7 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
                     .filter(|_| full)
                     .map(|s| s.ban_ghi.id.as_str())
                     .collect();
-                let look = json!({ "id": id.clone().unwrap_or_default(), "hub": (state.hub)(), "color": (state.color)(), "off": (state.off)(), "near": near });
+                let look = json!({ "id": id.clone().unwrap_or_default(), "hub": (state.hub)(), "color": true, "off": (state.off)(), "near": near });
                 let cut = c.tong > c.diem.len() as u64;
                 let (total, shown) = (thousands(c.tong), thousands(c.diem.len() as u64));
                 rsx! {
@@ -828,13 +823,21 @@ fn shown_of(total: u64, shown: usize, what: &'static str) -> String {
 }
 
 /// The groups the machine made, to show or to hide.
-fn clusters(mut state: Vectors, c: &Cloud, keep: Callback<()>) -> Element {
+fn clusters(mut state: Vectors, c: &Cloud) -> Element {
     let off = (state.off)();
-    let color = (state.color)();
     let all = c.nhom.len();
+    let title = match c.nhom_theo.as_str() {
+        "gia_cong" => "dl.by_work",
+        "khach" => "kho.c_company",
+        _ => "dl.clusters",
+    };
+    let shown: Vec<_> = c.nhom.iter().enumerate().filter(|g| g.1.so > 0).collect();
+    // The kind of work is said once, above the first group of it.
+    let first =
+        |n: usize| !shown[n].1.ho.is_empty() && (n == 0 || shown[n - 1].1.ho != shown[n].1.ho);
     rsx! {
-        div { class: "kd-nhs", role: "group", "aria-label": t("dl.clusters"), "data-role": "dl-nhom",
-            h4 { class: "kd-nhom", {t("dl.clusters")} }
+        div { class: "kd-nhs", role: "group", "aria-label": t(title), "data-role": "dl-nhom",
+            h4 { class: "kd-nhom", {t(title)} }
             label {
                 input {
                     r#type: "checkbox",
@@ -843,38 +846,39 @@ fn clusters(mut state: Vectors, c: &Cloud, keep: Callback<()>) -> Element {
                 }
                 b { {t("dl.everything")} }
             }
-            for (i, g) in c.nhom.iter().enumerate().filter(|g| g.1.so > 0) {
-                label { key: "{i}",
-                    input {
-                        r#type: "checkbox",
-                        checked: !off.contains(&i),
-                        onchange: move |e| {
-                            if e.checked() {
-                                state.off.write().remove(&i);
-                            } else {
-                                state.off.write().insert(i);
-                            }
-                        },
+            for (n, (i, g)) in shown.iter().copied().enumerate() {
+                Fragment { key: "{i}",
+                    if first(n) {
+                        p { class: "kd-ho", {g.ho.clone()} }
                     }
-                    if color {
-                        i { style: if i < 7 { "--c: var(--kd-g{i})" } else { "--c: var(--text-muted)" } }
+                    label {
+                        input {
+                            r#type: "checkbox",
+                            checked: !off.contains(&i),
+                            onchange: move |e| {
+                                if e.checked() {
+                                    state.off.write().remove(&i);
+                                } else {
+                                    state.off.write().insert(i);
+                                }
+                            },
+                        }
+                        i { style: "--c: var({dye(c, i)})" }
+                        span { {g.ten.clone()} }
+                        span { class: "kt-so", {thousands(g.so)} }
                     }
-                    span { {g.ten.clone()} }
-                    span { class: "kt-so", {thousands(g.so)} }
                 }
-            }
-            label { class: "mt-2",
-                input {
-                    r#type: "checkbox",
-                    checked: color,
-                    onchange: move |e| {
-                        state.color.set(e.checked());
-                        keep.call(());
-                    },
-                }
-                span { {t("dl.color_groups")} }
             }
         }
+    }
+}
+
+/// The colour of a group: a kind of work has its own, which stays when the filter changes.
+fn dye(c: &Cloud, i: usize) -> String {
+    match c.nhom_theo.as_str() {
+        "gia_cong" => format!("--kd-p{i}"),
+        _ if i < 16 => format!("--kd-g{i}"),
+        _ => "--text-muted".to_owned(),
     }
 }
 
@@ -981,7 +985,8 @@ fn drawn(c: &Cloud) -> Value {
         .map(|e| json!({ "a": e.a, "b": e.b, "loai": e.loai }))
         .collect();
     let names: Vec<&str> = c.nhom.iter().map(|g| g.ten.as_str()).collect();
-    json!({ "diem": points, "canh": lines, "nhom": names })
+    let dyes: Vec<String> = (0..names.len()).map(|i| dye(c, i)).collect();
+    json!({ "diem": points, "canh": lines, "nhom": names, "mau": dyes })
 }
 
 /// A large point: how many hang on it, by group.
@@ -1272,6 +1277,16 @@ mod tests {
             (&json!(0), &json!(-1))
         );
         assert_eq!(d["nhom"], json!(["Tròn"]));
+        assert_eq!(d["mau"], json!(["--kd-g0"]));
+        // A kind of work keeps its own colour; the store of before does not say what groups go by.
+        let work = Cloud {
+            nhom_theo: "gia_cong".into(),
+            ..c.clone()
+        };
+        assert_eq!(
+            (dye(&work, 17), dye(&c, 16)),
+            ("--kd-p17".into(), "--text-muted".into())
+        );
     }
 
     #[test]
