@@ -265,7 +265,7 @@ impl Tools {
                 config::call(self, name, args)
             }
             "open_page" | "files_dock" | "file_trash" | "rules" | "schedule" | "bell"
-            | "app_update" | "chats" => shell::call(self, name, args),
+            | "app_update" | "chats" | "chat_search" => shell::call(self, name, args),
             _ => processes::call(self, name, args),
         };
         done.map_err(|e| format!("công cụ `{name}`: {e}"))

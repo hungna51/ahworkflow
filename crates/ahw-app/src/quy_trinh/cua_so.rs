@@ -26,11 +26,17 @@ pub struct Shell {
     store: Arc<SettingsStore>,
     ctx: AssistantCtx,
     chats: AssistantState,
+    /// Shows a chat at a line of it.
+    at: Callback<(String, usize), Result<(), String>>,
     page: Callback<String, Result<(), String>>,
 }
 
 /// `page` shows a page by its name.
-pub fn use_shell(chats: AssistantState, page: Callback<String, Result<(), String>>) -> Shell {
+pub fn use_shell(
+    chats: AssistantState,
+    at: Callback<(String, usize), Result<(), String>>,
+    page: Callback<String, Result<(), String>>,
+) -> Shell {
     Shell {
         dock: use_context(),
         open: use_context(),
@@ -40,6 +46,7 @@ pub fn use_shell(chats: AssistantState, page: Callback<String, Result<(), String
         store: use_context(),
         ctx: use_context(),
         chats,
+        at,
         page,
     }
 }
@@ -126,6 +133,7 @@ impl Shell {
                 self.chats.show(&self.ctx, true);
                 Ok(done)
             }
+            ShellAct::ChatAt(id, line) => self.at.call((id, line)).map(|()| done),
             ShellAct::ChatRename(id, name) => {
                 if coordinator_id(self.ctx.assistant.data_dir()).as_deref() == Some(id.as_str()) {
                     return Err(t("assistant.coordinator_name").into());

@@ -20,6 +20,7 @@ mod redact;
 pub mod rest;
 pub mod rules;
 pub mod schedule;
+pub mod search;
 pub mod session;
 mod settings;
 mod textcall;

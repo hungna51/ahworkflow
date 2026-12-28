@@ -7,9 +7,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ahw_core::assistant::search;
 use ahw_core::settings::SettingsStore;
 use dioxus::prelude::*;
 
+use super::find::OpenAt;
 use crate::files_dock::{DockCtx, RealFs};
 use crate::strings::t;
 
@@ -41,6 +43,8 @@ enum Inline {
 pub enum Target {
     Web(String),
     File(PathBuf),
+    /// A line of an old chat, as `chat_search` names it.
+    Chat(String, usize),
 }
 
 /// `%20` and the like of a `file:` address.
@@ -58,10 +62,13 @@ fn decoded(text: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// Only `https://` pages and local `file:///` paths open; a network path does not.
+/// Only `https://` pages, old chats and local `file:///` paths open; a network path does not.
 pub fn target_of(url: &str) -> Option<Target> {
     if let Some(rest) = url.strip_prefix("https://") {
         return (!rest.trim().is_empty()).then(|| Target::Web(url.to_owned()));
+    }
+    if let Some((chat, line)) = search::read_link(url) {
+        return Some(Target::Chat(chat, line));
     }
     let path = decoded(url.strip_prefix("file:///")?)?;
     let path = if cfg!(windows) {
@@ -449,7 +456,10 @@ fn span_of(node: &Inline, open: Opens) -> Element {
                     class: "inline break-all text-left text-[var(--accent-c)] underline",
                     r#type: "button",
                     "data-role": "md-link",
-                    title: url.clone(),
+                    title: match &target {
+                        Target::Chat(..) => t("assistant.open_chat_at").to_owned(),
+                        _ => url.clone(),
+                    },
                     onclick: move |_| open.call(target.clone()),
                     {spans(words, Opens::Nothing)}
                 }
@@ -532,10 +542,16 @@ fn all(list: &[Block], open: Opens) -> Element {
 pub fn Markdown(text: String) -> Element {
     let dock = try_use_context::<DockCtx>();
     let settings = try_use_context::<Arc<SettingsStore>>();
+    let chats = try_use_context::<OpenAt>();
     // Pages open by the rule of web links. A file opens as a double click in the Files dock
     // does: in a tab, and with the program the user set for its kind. Nothing else runs it.
     let open = use_callback(move |target: Target| match target {
         Target::Web(url) => crate::plugin_form::open_link(&url),
+        Target::Chat(chat, line) => {
+            if let Some(OpenAt(open)) = chats {
+                open.call((chat, line));
+            }
+        }
         Target::File(path) => {
             let Some(DockCtx(mut dock)) = dock else {
                 return;

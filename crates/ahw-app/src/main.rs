@@ -909,9 +909,15 @@ fn app() -> Element {
             }
         }
     });
-    let show_order = use_callback({
+    let show_order_at = use_callback({
         let settings = settings.clone();
-        move |(source, id, code, ai_first): (String, String, String, bool)| {
+        move |(source, id, code, ai_first, ai_line): (
+            String,
+            String,
+            String,
+            bool,
+            Option<usize>,
+        )| {
             let manager = consume_context::<Arc<PluginManager>>();
             let (plugin, dir, tab) =
                 order_ai::teams_tab(&manager).ok_or_else(|| t("assistant.no_orders").to_owned())?;
@@ -930,9 +936,15 @@ fn app() -> Element {
                 }),
                 settings: settings.clone(),
                 ai_first,
+                ai_line,
             })
         }
     });
+    let show_order = use_callback(
+        move |(source, id, code, ai_first): (String, String, String, bool)| {
+            show_order_at.call((source, id, code, ai_first, None))
+        },
+    );
     let open_order = use_callback(move |key: String| {
         let Some(order) = ahw_core::donai::order::OrderRef::from_key(&key) else {
             return;
@@ -1045,6 +1057,29 @@ fn app() -> Element {
         }
     });
     use_context_provider(|| quy_trinh::chay::OpenChat(open_chat));
+    let open_at = use_callback({
+        let ctx = ai_ctx.clone();
+        move |(id, line): (String, usize)| -> Result<(), String> {
+            use ahw_core::assistant::search::{Where, place_of};
+            match place_of(&data_dir(), &id) {
+                Some(Where::Assistant) => {
+                    ai.open_at(id, line);
+                    ai.show(&ctx, true);
+                    Ok(())
+                }
+                Some(Where::Order(o, code)) => {
+                    show_order_at.call((o.source, o.id, code, true, Some(line)))
+                }
+                None => Err(t("assistant.chat_gone").to_owned()),
+            }
+        }
+    });
+    let press_chat = use_callback(move |to: (String, usize)| {
+        if let Err(e) = open_at.call(to) {
+            bell.write().push(Row::info(e, 0));
+        }
+    });
+    use_context_provider(|| assistant::OpenAt(press_chat));
     let list = || {
         order_beat::sync()
             .and_then(|s| s.orders())
@@ -1119,6 +1154,7 @@ fn app() -> Element {
         },
         quy_trinh::cua_so::use_shell(
             ai,
+            open_at,
             use_callback(move |name: String| {
                 let manager = consume_context::<Arc<PluginManager>>();
                 let (mut page, tabs) = (settings_page, plugin_tab::nav_items(&manager));
