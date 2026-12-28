@@ -655,6 +655,9 @@ pub struct Map {
     pub diem: Vec<Point>,
     pub canh: Vec<Edge>,
     pub nhom: Vec<Cluster>,
+    /// What the groups go by: `gia_cong`, `khach`, `giong`. A store from before says nothing.
+    #[serde(deserialize_with = "or_empty")]
+    pub nhom_theo: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -687,6 +690,9 @@ pub struct Edge {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct Cluster {
+    /// The kind of work a group of plates is of.
+    #[serde(deserialize_with = "or_empty")]
+    pub ho: String,
     #[serde(deserialize_with = "or_empty")]
     pub ten: String,
     pub so: u64,

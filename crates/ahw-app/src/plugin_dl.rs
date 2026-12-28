@@ -742,6 +742,7 @@ mod tests {
             !h.contains("Giống từ"),
             "nothing is joined by likeness: {h}"
         );
+        assert!(!h.contains("Tô màu"), "colours are always on: {h}");
         let many = SENT.with_borrow(|all| {
             (all.iter().flat_map(|s| s["hoi"].as_array().unwrap()))
                 .find(|q| q["args"]["hanh_dong"] == "so-do")
