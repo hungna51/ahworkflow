@@ -898,7 +898,7 @@ mod tests {
         );
         assert!(h.find("kho-loi-don") < h.find("kho-chot"), "{h}");
         assert!(drawn(order("da_chot".into())).contains("Bản cuối đã so với lỗi."));
-        assert!(drawn(order("chua_chot".into())).contains("chưa ai soát và chốt"));
+        assert!(drawn(order("chua_chot".into())).contains("Chưa ai soát lại bản này"));
         assert!(!drawn(order(Value::Null)).contains("kho-ban-cuoi"));
         let clean = drawn(json!({ "don": { "id": 8, "ma": "900002" } }));
         assert!(!clean.contains("kho-loi-don"), "{clean}");
