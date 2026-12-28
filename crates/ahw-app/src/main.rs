@@ -76,6 +76,7 @@ mod plugins_page;
 mod quy_trinh;
 mod run;
 mod settings;
+mod settings_ui;
 mod shell;
 mod state;
 mod status;
@@ -118,11 +119,12 @@ pub const APP_CSS: &str = include_str!("../assets/app.css");
 /// Forwards Ctrl key presses and Esc from anywhere in the page, focused element or not, with
 /// whether a pointer button is held (a block or palette drag is under way) and whether an
 /// inner `aria-modal="true"` card/dialog (other than the Settings modal itself) was open when
-/// the key fired.
+/// the key fired. Esc in the search box of Settings only clears the box.
 const KEYS_JS: &str = r#"let held = false;
 for (const [name, on] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false], ['blur', false]])
   window.addEventListener(name, () => { held = on; }, true);
 window.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && e.target.id === 'cd-find') return;
   if (e.ctrlKey || e.key === 'Escape') {
     const modal = Boolean(document.querySelector('[aria-modal="true"]:not([data-role="settings-dialog"])'));
     dioxus.send([e.key, e.ctrlKey, held, modal]);

@@ -490,6 +490,7 @@ pub struct PluginInfo {
     pub blocks: Vec<String>,
     pub tools: Vec<String>,
     pub settings: Vec<SettingDecl>,
+    pub setting_groups: Vec<SettingGroup>,
     pub tabs: Vec<TabDecl>,
     /// Actions the plugin adds to the Files dock right-click menu.
     pub file_menus: Vec<FileMenuDecl>,
@@ -580,6 +581,44 @@ pub struct SettingDecl {
     pub choices: Vec<String>,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
+    pub view: SettingView,
+}
+
+/// How the settings page draws a setting (G29). It never changes what is stored: the kind does
+/// that, so an app that does not know a key here still reads and keeps the value.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct SettingView {
+    /// The part of the page it is in: the title of a `[[setting_group]]`, or a new part.
+    pub group: String,
+    /// A heading inside that part.
+    pub sub: String,
+    /// The box takes a line of its own.
+    pub wide: bool,
+    /// What an empty box shows.
+    pub hint: String,
+    /// A `text` that holds a number.
+    pub number: bool,
+    /// A `text` that holds the path of a file: a button picks it.
+    pub file: bool,
+    /// A `text` that takes one of these: `[value, what it says]`. An empty value is the first.
+    pub options: Vec<(String, String)>,
+    /// A `text` drawn as a switch: its value when on, and when off.
+    pub switch: Option<(String, String)>,
+    /// Hidden while the switch of this key is on, or off.
+    pub hide_when: Option<String>,
+    pub show_when: Option<String>,
+}
+
+/// One `[[setting_group]]`: a part of the settings page, in the order declared.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct SettingGroup {
+    pub title: String,
+    pub note: String,
+    /// Closed until it is opened.
+    pub fold: bool,
 }
 
 /// One `[[tab]]`: a page the plugin adds, filled by running `command`.
@@ -743,6 +782,8 @@ struct Manifest {
     block: Vec<BlockDecl>,
     #[serde(default)]
     setting: Vec<SettingDecl>,
+    #[serde(default)]
+    setting_group: Vec<SettingGroup>,
     #[serde(default)]
     tab: Vec<TabDecl>,
     /// Actions added to the Files dock context menu.
@@ -913,6 +954,7 @@ pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError
         blocks: manifest.block.iter().map(|b| b.kind.clone()).collect(),
         tools: manifest.tool.iter().map(|t| t.name.clone()).collect(),
         settings: manifest.setting,
+        setting_groups: manifest.setting_group,
         tabs: manifest.tab,
         file_menus: manifest.file_menu,
         commands,

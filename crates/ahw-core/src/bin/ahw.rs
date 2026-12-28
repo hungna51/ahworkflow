@@ -950,6 +950,7 @@ mod tests {
                 blocks: Vec::new(),
                 tools: Vec::new(),
                 settings: Vec::new(),
+                setting_groups: Vec::new(),
                 tabs: Vec::new(),
                 file_menus: Vec::new(),
                 commands: Vec::new(),

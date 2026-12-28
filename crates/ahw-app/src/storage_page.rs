@@ -1,8 +1,9 @@
-//! The "Lưu trữ và lưu giữ" page of Settings (G5a T8): the data folder, how long finished jobs
+//! The first part of the "Tệp và lưu trữ" page of Settings (G5a T8, G29): the data folder, how long finished jobs
 //! are kept, and "Dọn ngay", which shows what would move to the Recycle Bin and asks first.
 //! See `docs/specs/G5-khung-plugin-tro-ly/g5a-plan.md` section 6.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -15,6 +16,7 @@ use dioxus::prelude::*;
 
 use crate::dialogs::ConfirmCard;
 use crate::run::Hosts;
+use crate::settings_ui::{BUTTON, FIELD, Line, Part, Saved, named, say};
 use crate::strings::t;
 
 /// Where cleaned job folders go; the app provides the Recycle Bin, tests a fake.
@@ -97,6 +99,7 @@ pub fn StoragePage(settings: Settings) -> Element {
     let data_dir = crate::data_dir();
     let mut step = use_signal(Step::default);
     let mut error = use_signal(|| None::<String>);
+    let saved = try_use_context::<Saved>();
     let running = hosts.map_or(0, |h| {
         h.all()
             .iter()
@@ -115,11 +118,16 @@ pub fn StoragePage(settings: Settings) -> Element {
             on_retention: move |value: Option<u32>| {
                 error.set(None);
                 match &store {
-                    Some(s) => {
-                        if let Err(e) = set_retention_as(&ctx, Actor::User, s, value) {
-                            error.set(Some(e.to_string()));
+                    Some(s) => match set_retention_as(&ctx, Actor::User, s, value) {
+                        Ok(_) => {
+                            let (ctx, s) = (ctx.clone(), s.clone());
+                            say(saved, t("settings.saved"), Some(Rc::new(move || {
+                                (set_retention_as(&ctx, Actor::User, &s, days).map(drop))
+                                    .map_err(|e| e.to_string())
+                            })));
                         }
-                    }
+                        Err(e) => error.set(Some(e.to_string())),
+                    },
                     None => error.set(Some(t("storage.no_store").to_owned())),
                 }
             },
@@ -160,70 +168,60 @@ pub fn StorageView(
     on_answer: EventHandler<bool>,
     on_dismiss: EventHandler<()>,
 ) -> Element {
-    let field = "mt-1 block rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1.5";
-    let btn = "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)] disabled:opacity-50";
     let options = [
+        (None, "forever"),
         (Some(7), "7"),
         (Some(30), "30"),
         (Some(90), "90"),
-        (None, "forever"),
     ];
+    let note = match retention {
+        Some(d) => t("storage.keep_days").replace("{days}", &d.to_string()),
+        None => t("storage.keep_all").to_owned(),
+    };
     rsx! {
-        div { class: "space-y-6",
-            div {
-                p { class: "mb-1 text-[var(--text-muted)]", {t("storage.data_dir")} }
-                p { class: "break-all font-mono", "data-role": "data-dir", {data_dir.display().to_string()} }
+        Part { title: t("storage.title"),
+            Line { id: "data-dir", name: t("storage.data_dir"), note: data_dir.display().to_string(), stack: true,
                 button {
-                    class: "mt-3 rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]",
+                    class: BUTTON,
                     r#type: "button",
                     "data-role": "open-data-dir",
                     onclick: move |_| on_open.call(()),
                     {t("storage.open")}
                 }
             }
-            div { "data-role": "retention",
-                label { class: "block",
-                    {t("storage.keep")}
-                    select {
-                        class: field,
-                        "data-role": "retention-select",
-                        onchange: move |e| {
-                            if let Some(v) = days_of(&e.value()) {
-                                on_retention.call(v);
-                            }
-                        },
-                        for (days, value) in options {
-                            option {
-                                key: "{value}",
-                                value,
-                                selected: retention == days,
-                                {days.map_or_else(|| t("storage.forever").to_owned(), |d| format!("{d} {}", t("storage.days")))}
-                            }
+            Line { id: "retention", name: t("storage.keep"), note, stack: true, error,
+                select {
+                    class: FIELD,
+                    "aria-labelledby": named("retention"),
+                    "data-role": "retention-select",
+                    onchange: move |e| {
+                        if let Some(v) = days_of(&e.value()) {
+                            on_retention.call(v);
+                        }
+                    },
+                    for (days, value) in options {
+                        option {
+                            key: "{value}",
+                            value,
+                            selected: retention == days,
+                            {days.map_or_else(|| t("storage.forever").to_owned(), |d| t("storage.older").replace("{days}", &d.to_string()))}
                         }
                     }
                 }
-                p { class: "mt-2 text-[var(--text-muted)]", "data-role": "retention-note", {t("storage.note")} }
+                if retention.is_some() {
+                    button {
+                        class: BUTTON,
+                        r#type: "button",
+                        "data-role": "purge-now",
+                        onclick: move |_| on_clean.call(()),
+                        {t("storage.purge")}
+                    }
+                }
             }
-            div { "data-role": "purge",
-                button {
-                    class: btn,
-                    r#type: "button",
-                    disabled: retention.is_none(),
-                    "data-role": "purge-now",
-                    onclick: move |_| on_clean.call(()),
-                    {t("storage.purge")}
-                }
-                if retention.is_none() {
-                    p { class: "mt-2 text-[var(--text-muted)]", "data-role": "purge-forever", {t("storage.keep_forever")} }
-                }
-                if let Some(e) = &error {
-                    p { class: "mt-2 text-[var(--err)]", role: "alert", "data-role": "purge-error", {e.as_str()} }
-                }
-                match &step {
-                    Step::Idle => rsx! {},
-                    Step::Confirm(plan) => rsx! { ConfirmBox { plan: plan.clone(), running, on_answer } },
-                    Step::Done(report) => rsx! { PurgeResult { report: report.clone(), on_dismiss } },
-                }
+            match &step {
+                Step::Idle => rsx! {},
+                Step::Confirm(plan) => rsx! { ConfirmBox { plan: plan.clone(), running, on_answer } },
+                Step::Done(report) => rsx! { PurgeResult { report: report.clone(), on_dismiss } },
             }
         }
     }
@@ -275,7 +273,7 @@ fn PurgeResult(report: Report, on_dismiss: EventHandler<()>) -> Element {
                 }
             }
             button {
-                class: "mt-2 rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]",
+                class: "{BUTTON} mt-2",
                 r#type: "button",
                 "data-role": "purge-dismiss",
                 onclick: move |_| on_dismiss.call(()),
@@ -352,15 +350,16 @@ mod tests {
             !h.contains("<input") && !h.contains("<textarea"),
             "no box to change the folder"
         );
-        for text in ["7 ngày", "30 ngày", "90 ngày", "Vĩnh viễn"] {
+        for text in [
+            "Giữ tất cả",
+            "Cũ hơn 7 ngày",
+            "Cũ hơn 30 ngày",
+            "Cũ hơn 90 ngày",
+        ] {
             assert!(h.contains(&format!(">{text}</option>")), "{text}");
         }
-        assert!(h.contains("selected=true") && h.contains("Đầu ra của module cuối không nối dây"));
-        assert!(
-            tag(&h, "purge-now").contains(" disabled=true"),
-            "forever: nothing to clean"
-        );
-        assert!(h.contains("Đang giữ vĩnh viễn"));
+        assert!(h.contains("selected=true") && h.contains("Đang giữ tất cả job đã xong"));
+        assert!(!h.contains("purge-now"), "all are kept: nothing to clean");
 
         let plan = Plan {
             jobs: vec![
@@ -371,7 +370,8 @@ mod tests {
             total_bytes: 3_145_728,
         };
         let h = html(Some(30), Step::Confirm(plan), 2);
-        assert!(!tag(&h, "purge-now").contains(" disabled="));
+        assert!(tag(&h, "purge-now").starts_with("<button"));
+        assert!(h.contains("quá 30 ngày") && h.contains("App không tự dọn"));
         assert!(h.contains("3 job, 3,0 MB sẽ chuyển vào Thùng rác"), "{h}");
         assert!(h.contains("a: 2 job") && h.contains("b: 1 job"));
         assert!(h.contains("2 workflow đang chạy cũng được quét"));

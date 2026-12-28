@@ -17,13 +17,15 @@ use ahw_core::ai::provider::{LocalCliInfo, cli_command_for, fetch_models, scan_l
 use ahw_core::catalog;
 use ahw_core::command::{
     KeySource, KeyStatus, add_model_as, delete_key_as, key_status, remove_model_and_key_as,
-    remove_model_as, reveal_key_as, set_key_as, update_model_as,
+    remove_model_as, reveal_key_as, set_key_as, undo_model_as, update_model_as,
 };
 use ahw_core::context::Context;
 use ahw_core::secrets::{self, Secret, SecretStore};
 use dioxus::prelude::*;
 use serde_json::Value;
 
+use crate::dialogs::ConfirmCard;
+use crate::settings_ui::{BUTTON, DANGER, FIELD, Line, MAIN, Part, Switch, chevron, named};
 use crate::strings::t;
 
 type Env = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
@@ -651,11 +653,8 @@ pub struct ModelsView {
     pub has_pending_key: bool,
     /// Incremented to reset the password input box on Apply, Cancel, or provider switch.
     pub key_epoch: u64,
-    pub show_key_tip: bool,
     pub show_reasoning_tip: bool,
-    pub models_open: bool,
     pub add_open: bool,
-    pub advanced_open: bool,
     pub fetched_models: Vec<String>,
     pub fetching: bool,
     /// Local AI CLIs scanned on the machine (`claude`, `codex`, `agy`).
@@ -696,11 +695,8 @@ impl Default for ModelsView {
             env_present: false,
             has_pending_key: false,
             key_epoch: 0,
-            show_key_tip: false,
             show_reasoning_tip: false,
-            models_open: true,
             add_open: false,
-            advanced_open: false,
             fetched_models: Vec::new(),
             fetching: false,
             local_clis: default_cli_slots(),
@@ -774,8 +770,6 @@ impl ModelsView {
 pub enum ModelAction {
     SelectProvider(String),
     ScanLocalClis,
-    UseLocalCli(String),
-    ToggleKeyTip,
     ToggleReasoningTip,
     SetProviderKey(Secret),
     SetKind(ModelKind),
@@ -784,9 +778,7 @@ pub enum ModelAction {
     SetDefaultContext(u64),
     SetDefaultParallel(u32),
     SetRetryPolicy(RetryPolicy),
-    ToggleModels,
     ToggleAdd,
-    ToggleAdvanced,
     FetchModels,
     AddCatalogModel(CatalogModel),
     AddCustomModel(String),
@@ -842,6 +834,13 @@ impl FetchJob {
         let key = self.key.as_ref().map(|k| k.expose());
         (self.fetcher)(self.kind, &self.endpoint, key)
     }
+}
+
+/// The state on disk before a change that was written at once.
+#[derive(Clone)]
+pub struct Before {
+    steps: usize,
+    options: BTreeMap<String, ModelOptions>,
 }
 
 /// The model list of one data folder plus draft/apply state for the UI.
@@ -1151,7 +1150,6 @@ impl ModelsController {
             max_parallel: self.view.default_parallel.max(1),
         });
         self.view.options.insert(id.clone(), opts);
-        self.view.models_open = true;
         self.view.editing = Some(id);
     }
 
@@ -1389,7 +1387,6 @@ impl ModelsController {
                     self.view.notice = None;
                 }
                 self.view.fetched_models = ids;
-                self.view.models_open = true;
                 self.view.add_open = true;
             }
             Err(e) => {
@@ -1416,14 +1413,6 @@ impl ModelsController {
             }
             ModelAction::SelectProvider(id) => self.select_provider(&id),
             ModelAction::ScanLocalClis => self.scan_clis(),
-            ModelAction::UseLocalCli(id) => {
-                self.select_provider(&id);
-                if self.view.provider_models().is_empty() {
-                    self.view.models_open = true;
-                    self.view.add_open = true;
-                }
-            }
-            ModelAction::ToggleKeyTip => self.view.show_key_tip = !self.view.show_key_tip,
             ModelAction::ToggleReasoningTip => {
                 self.view.show_reasoning_tip = !self.view.show_reasoning_tip
             }
@@ -1450,9 +1439,14 @@ impl ModelsController {
                 self.view.retry_policy = policy;
                 self.sync_provider_models();
             }
-            ModelAction::ToggleModels => self.view.models_open = !self.view.models_open,
-            ModelAction::ToggleAdd => self.view.add_open = !self.view.add_open,
-            ModelAction::ToggleAdvanced => self.view.advanced_open = !self.view.advanced_open,
+            // One place at a time has the key box and the connection of a provider.
+            ModelAction::ToggleAdd => {
+                if self.view.add_open {
+                    self.clear_pending_key();
+                }
+                self.view.add_open = !self.view.add_open;
+                self.view.editing = None;
+            }
             ModelAction::FetchModels => {
                 if let Some(job) = self.fetch_job() {
                     let r = job.run();
@@ -1466,7 +1460,15 @@ impl ModelsController {
                 self.add_model_def(&model_id, None);
             }
             ModelAction::Edit(id) => {
-                self.view.editing = (self.view.editing.as_deref() != Some(&id)).then_some(id);
+                let opening = self.view.editing.as_deref() != Some(&id);
+                // The list has the models of every provider: go to the one of this model.
+                let of = (self.view.models.iter().find(|m| m.id == id)).map(provider_of);
+                if let Some(p) = of.filter(|p| opening && *p != self.view.provider) {
+                    self.select_provider(p);
+                }
+                self.clear_pending_key();
+                self.view.add_open = false;
+                self.view.editing = opening.then_some(id);
                 // A custom model keeps its own endpoint, key env and kind: show and sync those,
                 // not the ones of the first custom model that `SelectProvider` loaded.
                 if let Some(ed) = self.view.editing.clone()
@@ -1581,6 +1583,55 @@ impl ModelsController {
         }
     }
 
+    /// [`Self::act`], and what it changed is written at once (G29): the page has no button that
+    /// applies. A key waits for its own button. What is refused stays on the page with the reason.
+    /// Gives what [`Self::take_back`] needs when something was written.
+    pub fn act_now(&mut self, action: ModelAction) -> Option<Before> {
+        let before = Before {
+            steps: self.undo.len(),
+            options: self.view.saved_options.clone(),
+        };
+        let (editing, applying) = (self.view.editing.clone(), action == ModelAction::Apply);
+        self.act(action);
+        if applying && self.view.error.is_none() {
+            // Saving a key does not close the model it was typed in.
+            self.view.editing = editing;
+        }
+        let changed = |v: &ModelsView| v.models != v.saved_models || v.options != v.saved_options;
+        if self.view.error.is_none() && changed(&self.view) {
+            let editing = self.view.editing.clone();
+            if let Err(e) = self.apply() {
+                self.view.error = Some(e);
+                return None;
+            }
+            self.view.editing = editing;
+            self.view.notice = None;
+        }
+        (self.undo.len() > before.steps || self.view.saved_options != before.options)
+            .then_some(before)
+    }
+
+    /// Puts the models and their options back as they were at `before`. A key that went with a
+    /// model does not come back.
+    pub fn take_back(&mut self, before: &Before) -> Result<(), String> {
+        while self.undo.len() > before.steps {
+            let Some(change) = self.undo.pop() else { break };
+            undo_model_as(&self.ctx, Actor::User, &self.models, &change)
+                .map_err(|e| format!("{}: {e}", t("models.save_error")))?;
+        }
+        self.models
+            .save_options(&before.options)
+            .map_err(|e| format!("{}: {e}", t("models.save_error")))?;
+        self.view.models = self.view.saved_models.clone();
+        self.view.options = self.view.saved_options.clone();
+        self.refresh();
+        let open = self.view.editing.as_ref();
+        if open.is_some_and(|id| self.view.models.iter().all(|m| m.id != *id)) {
+            self.view.editing = None;
+        }
+        Ok(())
+    }
+
     /// Takes back the last change on disk (tests).
     #[cfg(test)]
     pub fn undo(&mut self) {
@@ -1607,31 +1658,9 @@ fn result_text(r: &ConnectResult) -> String {
     }
 }
 
-const BUTTON: &str = "rounded-lg border border-[var(--border-c)] px-3 py-1.5 text-sm hover:bg-[var(--hover-bg)] disabled:opacity-50";
 const ICON_BUTTON: &str = "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]";
-const FIELD: &str = "w-full rounded-lg border border-[var(--border-c)] bg-[var(--surface-2)] px-3 py-2 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)]";
-
-fn chevron(down: bool) -> Element {
-    rsx! {
-        svg {
-            class: "shrink-0",
-            width: "14",
-            height: "14",
-            view_box: "0 0 24 24",
-            fill: "none",
-            stroke: "currentColor",
-            stroke_width: "2",
-            stroke_linecap: "round",
-            stroke_linejoin: "round",
-            "aria-hidden": "true",
-            if down {
-                path { d: "m6 9 6 6 6-6" }
-            } else {
-                path { d: "m9 18 6-6-6-6" }
-            }
-        }
-    }
-}
+/// A box that fills its cell in the grids of "Nâng cao".
+const CELL: &str = "cd-o w-full";
 
 fn trash_icon() -> Element {
     rsx! {
@@ -1656,20 +1685,116 @@ fn trash_icon() -> Element {
 /// The page. It only draws `view`; `on_action` reports what the user did.
 #[component]
 pub fn ModelsPage(view: ModelsView, on_action: EventHandler<ModelAction>) -> Element {
-    let current_preset = preset(&view.provider);
-    let provider_models: Vec<ModelDef> = view.provider_models().into_iter().cloned().collect();
+    rsx! {
+        Part {
+            title: t("models.list_heading"),
+            role: "models",
+            action: rsx! {
+                button {
+                    class: MAIN,
+                    r#type: "button",
+                    "data-role": "model-new",
+                    "aria-expanded": "{view.add_open}",
+                    onclick: move |_| on_action.call(ModelAction::ToggleAdd),
+                    {t("models.add")}
+                }
+            },
+            if let Some(msg) = view.error.clone() {
+                p { class: "cd-err", role: "alert", "data-role": "models-error", {msg} }
+                // What was refused stays in its box until it is right or given up.
+                if view.dirty() {
+                    button {
+                        class: BUTTON,
+                        r#type: "button",
+                        "data-role": "models-cancel",
+                        onclick: move |_| on_action.call(ModelAction::Cancel),
+                        {t("models.cancel")}
+                    }
+                }
+            }
+            if let Some(msg) = view.notice.clone() {
+                p { class: "cd-note", role: "status", "data-role": "models-notice", {msg} }
+            }
+            if view.add_open {
+                AddModel { view: view.clone(), on_action }
+            }
+            div { id: "cd-r-models",
+                if view.models.is_empty() {
+                    p { class: "cd-note", "data-role": "models-empty", {t("models.empty")} }
+                }
+                for m in view.models.iter().cloned() {
+                    ModelRow { key: "{m.id}", model: m, view: view.clone(), on_action }
+                }
+            }
+            if let Some(c) = view.confirm.clone() {
+                ConfirmCard { prefix: "model", title: format!("{} {}?", t("models.confirm_title"), c.name), ok: t("models.confirm_ok"),
+                    on_answer: move |yes| on_action.call(if yes { ModelAction::ConfirmRemove } else { ModelAction::CancelRemove }),
+                    if c.affected.is_empty() {
+                        p { class: "cd-note", {t("models.confirm_none")} }
+                    } else {
+                        p { class: "cd-note", {t("models.confirm_affected")} }
+                        ul { class: "mt-1 list-disc pl-5 text-xs", "data-role": "model-affected",
+                            for a in c.affected.iter() {
+                                li { key: "{a.workflow}/{a.block}", {format!("{} / {}", a.workflow, a.block)} }
+                            }
+                        }
+                    }
+                    if c.has_key {
+                        p { class: "cd-note mt-1", "data-role": "model-confirm-key", {t("models.confirm_key")} }
+                    }
+                }
+            }
+        }
+        Part {
+            title: t("models.cli_scan_title"),
+            note: t("models.cli_note"),
+            role: "cli-scan",
+            action: rsx! {
+                button {
+                    class: BUTTON,
+                    r#type: "button",
+                    "data-role": "cli-rescan",
+                    onclick: move |_| on_action.call(ModelAction::ScanLocalClis),
+                    {t("models.cli_rescan")}
+                }
+            },
+            div { id: "cd-r-clis",
+                for cli in view.local_clis.iter() {
+                    div { key: "{cli.provider_id}", class: "cd-line", "data-role": "cli-scan-item", "data-cli": "{cli.provider_id}",
+                        title: cli.path.as_ref().map(|p| p.display().to_string()),
+                        div { {preset(cli.provider_id).label} }
+                        div { class: "cd-end",
+                            if cli.path.is_some() {
+                                span { class: "cd-state", style: "--c: var(--ok)", {t("models.cli_installed")} }
+                            } else {
+                                span { class: "cd-state", {t("models.cli_missing")} }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The key of the provider on the page: a box with its save button, or that one is saved with
+/// the buttons that show and delete it.
+#[component]
+fn KeyLine(view: ModelsView, on_action: EventHandler<ModelAction>) -> Element {
     let stored_model_id = view.first_stored_key_model();
     let has_stored_key = stored_model_id.is_some();
+    let selected_cli = view
+        .local_clis
+        .iter()
+        .find(|c| c.provider_id == view.provider);
     let mut typed_key = use_signal(String::new);
-    let mut custom_id = use_signal(String::new);
     let epoch = view.key_epoch;
     let mut last_epoch = use_signal(|| epoch);
     if *last_epoch.peek() != epoch {
         last_epoch.set(epoch);
         typed_key.set(String::new());
     }
-
-    let key_placeholder = if view.key_env.trim().is_empty() {
+    let hint = if view.key_env.trim().is_empty() {
         t("models.api_key_placeholder").to_owned()
     } else {
         format!(
@@ -1678,151 +1803,68 @@ pub fn ModelsPage(view: ModelsView, on_action: EventHandler<ModelAction>) -> Ele
             view.key_env.trim()
         )
     };
-    let dirty = view.dirty();
-    let selected_cli = view
-        .local_clis
-        .iter()
-        .find(|c| c.provider_id == view.provider);
-    let can_fetch = view.kind != ModelKind::Cli || cli_supports_fetch(&view.endpoint);
-
     rsx! {
-        div { class: "flex flex-col gap-5", "data-role": "models",
-            p { class: "text-xs text-[var(--text-muted)]", {t("models.subtitle")} }
-
-            // Local AI CLI scan card
-            div {
-                class: "flex flex-col gap-2.5 rounded-xl border border-[var(--border-c)] bg-[var(--surface-2)] p-3",
-                "data-role": "cli-scan",
-                div { class: "flex items-center justify-between gap-2",
-                    span { class: "text-xs font-semibold text-[var(--text)]", {t("models.cli_scan_title")} }
-                    button {
-                        class: "rounded border border-[var(--border-c)] bg-[var(--surface)] px-2 py-0.5 text-xs text-[var(--text)] hover:bg-[var(--hover-bg)]",
-                        r#type: "button",
-                        "data-role": "cli-rescan",
-                        onclick: move |_| on_action.call(ModelAction::ScanLocalClis),
-                        {t("models.cli_rescan")}
-                    }
-                }
-                div { class: "grid gap-2 sm:grid-cols-3",
-                    for cli in view.local_clis.iter() {
-                        {
-                            let p = preset(cli.provider_id);
-                            let installed = cli.path.is_some();
-                            let active = view.provider == cli.provider_id;
-                            let pid = cli.provider_id.to_owned();
-                            let path_text = cli
-                                .path
-                                .as_ref()
-                                .map(|path| path.display().to_string())
-                                .unwrap_or_default();
-                            rsx! {
-                                div {
-                                    key: "{cli.provider_id}",
-                                    class: "flex items-center justify-between gap-2 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-2",
-                                    "data-role": "cli-scan-item",
-                                    "data-cli": "{cli.provider_id}",
-                                    title: "{path_text}",
-                                    div { class: "min-w-0 flex-1",
-                                        div { class: "truncate text-xs font-medium text-[var(--text)]", {p.label} }
-                                        div {
-                                            class: if installed {
-                                                "truncate text-[11px] text-[var(--ok)]"
-                                            } else {
-                                                "truncate text-[11px] text-[var(--text-muted)]"
-                                            },
-                                            if installed {
-                                                "{t(\"models.cli_installed\")} · {cli.command}"
-                                            } else {
-                                                "{t(\"models.cli_missing\")} · {cli.command}"
-                                            }
-                                        }
-                                    }
-                                    button {
-                                        class: if active {
-                                            "shrink-0 rounded border border-[var(--accent-c)] px-2 py-1 text-[11px] font-medium text-[var(--accent-c)]"
-                                        } else {
-                                            "shrink-0 rounded border border-[var(--border-c)] px-2 py-1 text-[11px] hover:bg-[var(--hover-bg)] disabled:opacity-50"
-                                        },
-                                        r#type: "button",
-                                        disabled: active,
-                                        "aria-label": format!("{} {}", t("models.cli_use"), p.label),
-                                        "data-role": "cli-use",
-                                        onclick: move |_| on_action.call(ModelAction::UseLocalCli(pid.clone())),
-                                        if active {
-                                            {t("models.cli_using")}
-                                        } else {
-                                            {t("models.cli_use")}
-                                        }
-                                    }
-                                }
-                            }
+        Line { id: "model-key", name: t("models.api_key"), note: t("models.api_key_note"), stack: true, wide: true,
+            if view.kind == ModelKind::Cli {
+                if let Some(cli) = selected_cli {
+                    if let Some(ref p) = cli.path {
+                        span { class: "cd-state", style: "--c: var(--ok)", "data-role": "key-env-status",
+                            "{t(\"models.cli_installed\")}: {p.display()} · {t(\"models.cli_key_note\")}"
+                        }
+                    } else {
+                        span { class: "cd-state", style: "--c: var(--warn)", "data-role": "key-env-status",
+                            {t("models.cli_not_installed_hint")}
                         }
                     }
+                } else {
+                    span { class: "cd-state", style: "--c: var(--text-muted)", "data-role": "key-env-status",
+                        {t("models.cli_key_note")}
+                    }
+                }
+            } else if view.env_present {
+                span { class: "cd-state", style: "--c: var(--ok)", "data-role": "key-env-status",
+                    "{t(\"models.env_detected\")} {view.key_env}"
+                }
+            } else if has_stored_key {
+                span { class: "cd-state", style: "--c: var(--ok)", "data-role": "key-env-status",
+                    {t("models.key_stored")}
+                }
+            } else if !view.key_env.trim().is_empty() {
+                span { class: "cd-state", style: "--c: var(--warn)", "data-role": "key-env-status",
+                    "{t(\"models.env_missing\")} {view.key_env} {t(\"models.env_in_system\")}"
+                }
+            } else {
+                span { class: "cd-state", style: "--c: var(--text-muted)", "data-role": "key-env-status",
+                    {t("models.key_optional")}
                 }
             }
-
-            // Provider dropdown
-            div { class: "flex flex-col gap-1.5",
-                label {
-                    class: "text-sm font-medium text-[var(--text)]",
-                    r#for: "provider-select",
-                    {t("models.provider")}
+            if let Some(key_id) = stored_model_id.clone() {
+                button {
+                    class: BUTTON,
+                    r#type: "button",
+                    "data-role": "key-reveal",
+                    onclick: {
+                        let id = key_id.clone();
+                        move |_| on_action.call(ModelAction::AskReveal(id.clone()))
+                    },
+                    {t("models.key_reveal")}
                 }
-                select {
-                    id: "provider-select",
-                    class: "w-full max-w-xs rounded-lg border border-[var(--border-c)] bg-[var(--surface-2)] px-3 py-2 text-sm text-[var(--text)]",
-                    "data-role": "provider-select",
-                    onchange: move |e| on_action.call(ModelAction::SelectProvider(e.value())),
-                    for p in PROVIDERS {
-                        {
-                            let n = view.models.iter().filter(|m| provider_of(m) == p.id).count();
-                            let label = if n > 0 {
-                                format!("{} ({n})", p.label)
-                            } else {
-                                p.label.to_owned()
-                            };
-                            rsx! {
-                                option {
-                                    key: "{p.id}",
-                                    value: "{p.id}",
-                                    selected: view.provider == p.id,
-                                    {label}
-                                }
-                            }
-                        }
-                    }
+                button {
+                    class: DANGER,
+                    r#type: "button",
+                    "data-role": "key-delete",
+                    onclick: move |_| on_action.call(ModelAction::AskDeleteKey(key_id.clone())),
+                    {t("models.key_delete")}
                 }
             }
-
-            // API Key row
-            div { class: "flex flex-col gap-1.5",
-                div { class: "flex items-center gap-2",
-                    label {
-                        class: "text-sm font-medium text-[var(--text)]",
-                        r#for: "provider-key-input",
-                        {t("models.api_key")}
-                    }
-                    button {
-                        class: "inline-flex h-4 w-4 items-center justify-center rounded-full border border-[var(--border-c)] text-[10px] text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
-                        r#type: "button",
-                        "aria-label": t("models.api_key_help"),
-                        "aria-expanded": "{view.show_key_tip}",
-                        title: t("models.api_key_tip"),
-                        "data-role": "key-help",
-                        onclick: move |_| on_action.call(ModelAction::ToggleKeyTip),
-                        "?"
-                    }
-                }
-                if view.show_key_tip {
-                    p { class: "text-xs text-[var(--text-muted)]", "data-role": "key-tip", {t("models.api_key_tip")} }
-                }
+            if !has_stored_key {
                 input {
-                    id: "provider-key-input",
                     class: FIELD,
                     r#type: "password",
                     autocomplete: "off",
                     spellcheck: "false",
-                    placeholder: key_placeholder,
+                    placeholder: hint,
+                    "aria-labelledby": named("model-key"),
                     "data-role": "provider-key-input",
                     value: "{typed_key}",
                     oninput: move |e| {
@@ -1831,425 +1873,220 @@ pub fn ModelsPage(view: ModelsView, on_action: EventHandler<ModelAction>) -> Ele
                         on_action.call(ModelAction::SetProviderKey(Secret::new(v)));
                     },
                 }
-                div { class: "flex flex-wrap items-center justify-between gap-2",
-                    if view.kind == ModelKind::Cli {
-                        if let Some(cli) = selected_cli {
-                            if let Some(ref p) = cli.path {
-                                p { class: "text-xs text-[var(--ok)]", "data-role": "key-env-status",
-                                    "{t(\"models.cli_installed\")}: {p.display()} · {t(\"models.cli_key_note\")}"
-                                }
-                            } else {
-                                p { class: "text-xs text-[var(--warn)]", "data-role": "key-env-status",
-                                    {t("models.cli_not_installed_hint")}
-                                }
-                            }
-                        } else {
-                            p { class: "text-xs text-[var(--text-muted)]", "data-role": "key-env-status",
-                                {t("models.cli_key_note")}
-                            }
-                        }
-                    } else if view.env_present {
-                        p { class: "text-xs text-[var(--ok)]", "data-role": "key-env-status",
-                            "{t(\"models.env_detected\")} {view.key_env}"
-                        }
-                    } else if has_stored_key {
-                        p { class: "text-xs text-[var(--ok)]", "data-role": "key-env-status",
-                            {t("models.key_stored")}
-                        }
-                    } else if !view.key_env.trim().is_empty() {
-                        p { class: "text-xs text-[var(--warn)]", "data-role": "key-env-status",
-                            "{t(\"models.env_missing\")} {view.key_env} {t(\"models.env_in_system\")}"
-                        }
-                    } else {
-                        p { class: "text-xs text-[var(--text-muted)]", "data-role": "key-env-status",
-                            {t("models.key_optional")}
-                        }
-                    }
-
-                    if let Some(ref key_id) = stored_model_id {
-                        div { class: "flex items-center gap-2",
-                            button {
-                                class: "rounded border border-[var(--border-c)] px-2 py-1 text-xs hover:bg-[var(--hover-bg)]",
-                                r#type: "button",
-                                "data-role": "key-reveal",
-                                onclick: {
-                                    let id = key_id.clone();
-                                    move |_| on_action.call(ModelAction::AskReveal(id.clone()))
-                                },
-                                {t("models.key_reveal")}
-                            }
-                            button {
-                                class: "rounded border border-[var(--border-c)] px-2 py-1 text-xs hover:bg-[var(--hover-bg)]",
-                                r#type: "button",
-                                "data-role": "key-delete",
-                                onclick: {
-                                    let id = key_id.clone();
-                                    move |_| on_action.call(ModelAction::AskDeleteKey(id.clone()))
-                                },
-                                {t("models.key_delete")}
-                            }
-                        }
-                    }
-                }
-
-                if view.ask_reveal.is_some() {
-                    div { class: "mt-1 rounded-lg border border-[var(--err)] bg-[var(--surface-2)] p-3", role: "alertdialog",
-                        "aria-label": t("models.key_reveal_ask"), "data-role": "key-reveal-confirm",
-                        p { class: "text-xs", {t("models.key_reveal_ask")} }
-                        div { class: "mt-2 flex gap-2",
-                            button { class: BUTTON, r#type: "button", "data-role": "key-reveal-ok",
-                                onclick: move |_| on_action.call(ModelAction::ConfirmReveal), {t("models.key_reveal")} }
-                            button { class: BUTTON, r#type: "button", "data-role": "key-reveal-cancel",
-                                onclick: move |_| on_action.call(ModelAction::CancelReveal), {t("models.cancel")} }
-                        }
-                    }
-                }
-                if view.ask_delete_key.is_some() {
-                    div { class: "mt-1 rounded-lg border border-[var(--err)] bg-[var(--surface-2)] p-3", role: "alertdialog",
-                        "aria-label": t("models.key_delete_ask"), "data-role": "key-delete-confirm",
-                        p { class: "text-xs", {t("models.key_delete_ask")} }
-                        div { class: "mt-2 flex gap-2",
-                            button { class: BUTTON, r#type: "button", "data-role": "key-delete-ok",
-                                onclick: move |_| on_action.call(ModelAction::ConfirmDeleteKey), {t("models.key_delete")} }
-                            button { class: BUTTON, r#type: "button", "data-role": "key-delete-cancel",
-                                onclick: move |_| on_action.call(ModelAction::CancelDeleteKey), {t("models.cancel")} }
-                        }
-                    }
-                }
-                if let Some((_, k)) = view.revealed.as_ref() {
-                    p { class: "mt-1 text-xs", role: "status", "data-role": "key-revealed",
-                        span { class: "font-mono break-all", "data-role": "key-value", {k.expose().to_owned()} }
-                        " · "
-                        {t("models.key_hides")}
-                    }
-                }
-            }
-
-            if let Some(msg) = view.error.clone() {
-                p { class: "text-xs text-[var(--err)]", role: "alert", "data-role": "models-error", {msg} }
-            }
-            if let Some(msg) = view.notice.clone() {
-                p { class: "text-xs text-[var(--ok)]", role: "status", "data-role": "models-notice", {msg} }
-            }
-
-            // Models section
-            div { class: "flex flex-col gap-3 border-t border-[var(--border-c)] pt-4",
-                div { class: "flex items-center justify-between gap-2",
+                // With no model yet the key waits for the first one that is added.
+                if !view.provider_models().is_empty() {
                     button {
-                        class: "flex items-center gap-1.5 text-sm font-semibold text-[var(--text)]",
+                        class: BUTTON,
                         r#type: "button",
-                        "aria-expanded": "{view.models_open}",
-                        "data-role": "models-toggle",
-                        onclick: move |_| on_action.call(ModelAction::ToggleModels),
-                        if provider_models.is_empty() {
-                            {t("models.list_heading")}
-                        } else {
-                            "{t(\"models.list_heading\")} ({provider_models.len()})"
-                        }
-                        {chevron(view.models_open)}
-                    }
-                    if can_fetch {
-                        button {
-                            class: BUTTON,
-                            r#type: "button",
-                            disabled: view.fetching,
-                            "data-role": "fetch-models",
-                            onclick: move |_| on_action.call(ModelAction::FetchModels),
-                            if view.fetching { {t("models.fetching")} } else { {t("models.fetch")} }
-                        }
-                    }
-                }
-
-                if view.models_open {
-                    if let Some(c) = view.confirm.clone() {
-                        div { class: "rounded-lg border border-[var(--err)] bg-[var(--surface-2)] p-3", role: "alertdialog",
-                            "aria-label": t("models.confirm_title"), "data-role": "model-confirm",
-                            h2 { class: "text-sm font-semibold", {format!("{} {}", t("models.confirm_title"), c.name)} }
-                            if c.affected.is_empty() {
-                                p { class: "mt-1 text-xs text-[var(--text-muted)]", {t("models.confirm_none")} }
-                            } else {
-                                p { class: "mt-1 text-xs", {t("models.confirm_affected")} }
-                                ul { class: "mt-1 list-disc pl-5 font-mono text-xs", "data-role": "model-affected",
-                                    for a in c.affected.iter() {
-                                        li { key: "{a.workflow}/{a.block}", {format!("{} / {}", a.workflow, a.block)} }
-                                    }
-                                }
-                            }
-                            if c.has_key {
-                                p { class: "mt-1 text-xs", "data-role": "model-confirm-key", {t("models.confirm_key")} }
-                            }
-                            div { class: "mt-3 flex gap-2",
-                                button { class: BUTTON, r#type: "button", "data-role": "model-confirm-ok",
-                                    onclick: move |_| on_action.call(ModelAction::ConfirmRemove), {t("models.confirm_ok")} }
-                                button { class: BUTTON, r#type: "button", "data-role": "model-confirm-cancel",
-                                    onclick: move |_| on_action.call(ModelAction::CancelRemove), {t("models.cancel")} }
-                            }
-                        }
-                    }
-
-                    if provider_models.is_empty() {
-                        div {
-                            class: "rounded-xl border border-dashed border-[var(--border-c)] bg-[var(--surface-2)] p-4 text-xs text-[var(--text-muted)]",
-                            "data-role": "models-empty",
-                            {t("models.empty_provider")}
-                        }
-                    } else {
-                        ul { class: "flex flex-col gap-3", "aria-label": t("settings.models"),
-                            for m in provider_models.iter().cloned() {
-                                {
-                                    let is_saved = view.saved_models.iter().any(|s| s.id == m.id);
-                                    let opts = view.options_of(&m.id);
-                                    let key_status = view.keys.iter().find(|(i, _)| *i == m.id).map(|(_, s)| s.clone());
-                                    let result = view.results.iter().find(|(i, _)| *i == m.id).map(|(_, r)| r.clone());
-                                    let editing = view.editing.as_deref() == Some(&m.id);
-                                    let testing = view.testing.as_deref() == Some(&m.id);
-                                    rsx! {
-                                        ModelRow {
-                                            key: "{m.id}",
-                                            model: m,
-                                            options: opts,
-                                            is_saved,
-                                            editing,
-                                            testing,
-                                            show_reasoning_tip: view.show_reasoning_tip,
-                                            result,
-                                            key_status,
-                                            on_action,
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    div { class: "flex flex-wrap items-center gap-2",
-                        button {
-                            class: BUTTON,
-                            r#type: "button",
-                            "data-role": "model-new",
-                            "aria-expanded": "{view.add_open}",
-                            onclick: move |_| on_action.call(ModelAction::ToggleAdd),
-                            "+ {t(\"models.add\")}"
-                        }
-                    }
-
-                    if view.add_open {
-                        div { class: "flex flex-col gap-3 rounded-xl border border-[var(--border-c)] bg-[var(--surface-2)] p-3", "data-role": "model-picker",
-                            if !current_preset.catalog.is_empty() {
-                                div { class: "flex flex-col gap-1.5",
-                                    span { class: "text-xs font-medium text-[var(--text-muted)]", {t("models.suggestions")} }
-                                    div { class: "flex flex-wrap gap-1.5",
-                                        for cm in current_preset.catalog {
-                                            {
-                                                let added = provider_models.iter().any(|m| m.model_id == cm.model_id);
-                                                rsx! {
-                                                    button {
-                                                        key: "{cm.model_id}",
-                                                        class: "rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-1 text-xs hover:bg-[var(--hover-bg)] disabled:opacity-50",
-                                                        r#type: "button",
-                                                        disabled: added,
-                                                        "data-role": "catalog-pick",
-                                                        onclick: move |_| on_action.call(ModelAction::AddCatalogModel(*cm)),
-                                                        if added {
-                                                            "{cm.display_name} ({t(\"models.added_mark\")})"
-                                                        } else {
-                                                            "+ {cm.display_name}"
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if !view.fetched_models.is_empty() {
-                                div { class: "flex flex-col gap-1.5",
-                                    span { class: "text-xs font-medium text-[var(--text-muted)]", {t("models.fetched_list")} }
-                                    div { class: "flex max-h-40 flex-wrap gap-1.5 overflow-y-auto",
-                                        for mid in view.fetched_models.iter() {
-                                            {
-                                                let added = provider_models.iter().any(|m| m.model_id == *mid);
-                                                let id_val = mid.clone();
-                                                rsx! {
-                                                    button {
-                                                        key: "{mid}",
-                                                        class: "rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-1 font-mono text-xs hover:bg-[var(--hover-bg)] disabled:opacity-50",
-                                                        r#type: "button",
-                                                        disabled: added,
-                                                        "data-role": "fetched-pick",
-                                                        onclick: move |_| on_action.call(ModelAction::AddCustomModel(id_val.clone())),
-                                                        if added {
-                                                            "{mid} ({t(\"models.added_mark\")})"
-                                                        } else {
-                                                            "+ {mid}"
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            div { class: "flex flex-wrap items-center gap-2",
-                                input {
-                                    class: "min-w-0 flex-1 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)]",
-                                    r#type: "text",
-                                    "aria-label": t("models.custom_label"),
-                                    placeholder: t("models.custom_placeholder"),
-                                    "data-role": "custom-model-input",
-                                    value: "{custom_id}",
-                                    oninput: move |e| custom_id.set(e.value()),
-                                    onkeydown: move |e| {
-                                        if e.key() == Key::Enter {
-                                            let val = std::mem::take(&mut *custom_id.write());
-                                            on_action.call(ModelAction::AddCustomModel(val));
-                                        }
-                                    },
-                                }
-                                button {
-                                    class: BUTTON,
-                                    r#type: "button",
-                                    "data-role": "model-add",
-                                    onclick: move |_| {
-                                        let val = std::mem::take(&mut *custom_id.write());
-                                        on_action.call(ModelAction::AddCustomModel(val));
-                                    },
-                                    {t("models.save_new")}
-                                }
-                            }
-                        }
+                        disabled: !view.has_pending_key,
+                        "data-role": "key-save",
+                        onclick: move |_| on_action.call(ModelAction::Apply),
+                        {t("models.key_save")}
                     }
                 }
             }
-
-            // Collapsible Advanced settings (Base URL, Retry policy, key env, defaults)
-            div { class: "flex flex-col gap-3 border-t border-[var(--border-c)] pt-4",
-                button {
-                    class: "flex items-center gap-1.5 self-start text-sm font-semibold text-[var(--text)]",
-                    r#type: "button",
-                    "aria-expanded": "{view.advanced_open}",
-                    "data-role": "advanced-toggle",
-                    onclick: move |_| on_action.call(ModelAction::ToggleAdvanced),
-                    {t("models.advanced")}
-                    {chevron(view.advanced_open)}
+            if let Some((_, k)) = view.revealed.as_ref() {
+                p { class: "cd-small", role: "status", "data-role": "key-revealed",
+                    span { class: "break-all font-mono", "data-role": "key-value", {k.expose().to_owned()} }
+                    " · "
+                    {t("models.key_hides")}
                 }
-                if view.advanced_open {
-                    div { class: "grid gap-3 rounded-xl border border-[var(--border-c)] bg-[var(--surface-2)] p-3 sm:grid-cols-2", "data-role": "advanced-panel",
-                        if view.provider.starts_with("custom-") {
-                            label { class: "flex flex-col gap-1 text-xs sm:col-span-2",
-                                span { class: "text-[var(--text-muted)]", {t("models.kind")} }
-                                select {
-                                    class: FIELD,
-                                    "data-role": "adv-kind",
-                                    onchange: move |e| {
-                                        let k = match e.value().as_str() {
-                                            "anthropic" => ModelKind::Anthropic,
-                                            "cli" => ModelKind::Cli,
-                                            _ => ModelKind::OpenAi,
-                                        };
-                                        on_action.call(ModelAction::SetKind(k));
-                                    },
-                                    option { value: "openai", selected: view.kind == ModelKind::OpenAi, "openai" }
-                                    option { value: "anthropic", selected: view.kind == ModelKind::Anthropic, "anthropic" }
-                                    option { value: "cli", selected: view.kind == ModelKind::Cli, "cli" }
-                                }
+            }
+        }
+        if view.ask_reveal.is_some() {
+            ConfirmCard { prefix: "key-reveal", title: t("models.key_reveal_ask").to_owned(), ok: t("models.key_reveal"),
+                on_answer: move |yes| on_action.call(if yes { ModelAction::ConfirmReveal } else { ModelAction::CancelReveal }),
+            }
+        }
+        if view.ask_delete_key.is_some() {
+            ConfirmCard { prefix: "key-delete", title: t("models.key_delete_ask").to_owned(), ok: t("models.key_delete"),
+                on_answer: move |yes| on_action.call(if yes { ModelAction::ConfirmDeleteKey } else { ModelAction::CancelDeleteKey }),
+            }
+        }
+    }
+}
+
+/// How the app reaches the provider on the page. `defaults` adds what only a new model takes.
+#[component]
+fn Connection(view: ModelsView, defaults: bool, on_action: EventHandler<ModelAction>) -> Element {
+    rsx! {
+        div { class: "grid gap-3 py-2 sm:grid-cols-2", "data-role": "advanced-panel",
+            if view.provider.starts_with("custom-") {
+                label { class: "flex flex-col gap-1 text-xs sm:col-span-2",
+                    span { class: "text-[var(--text-muted)]", {t("models.kind")} }
+                    select {
+                        class: CELL,
+                        "data-role": "adv-kind",
+                        onchange: move |e| {
+                            let k = match e.value().as_str() {
+                                "anthropic" => ModelKind::Anthropic,
+                                "cli" => ModelKind::Cli,
+                                _ => ModelKind::OpenAi,
+                            };
+                            on_action.call(ModelAction::SetKind(k));
+                        },
+                        option { value: "openai", selected: view.kind == ModelKind::OpenAi, "openai" }
+                        option { value: "anthropic", selected: view.kind == ModelKind::Anthropic, "anthropic" }
+                        option { value: "cli", selected: view.kind == ModelKind::Cli, "cli" }
+                    }
+                }
+            }
+            label { class: "flex flex-col gap-1 text-xs sm:col-span-2",
+                span { class: "text-[var(--text-muted)]",
+                    if view.kind == ModelKind::Cli { {t("models.cli_command")} } else { {t("models.base_url")} }
+                }
+                input {
+                    class: CELL,
+                    r#type: "text",
+                    placeholder: preset(&view.provider).default_endpoint,
+                    "data-role": "adv-endpoint",
+                    value: "{view.endpoint}",
+                    onchange: move |e| on_action.call(ModelAction::SetEndpoint(e.value())),
+                }
+            }
+            label { class: "flex flex-col gap-1 text-xs",
+                span { class: "text-[var(--text-muted)]", {t("models.retry_policy")} }
+                select {
+                    class: CELL,
+                    "data-role": "adv-retry-policy",
+                    onchange: move |e| {
+                        let p = match e.value().as_str() {
+                            "transient" => RetryPolicy::Transient,
+                            "all_errors" => RetryPolicy::AllErrors,
+                            _ => RetryPolicy::Default,
+                        };
+                        on_action.call(ModelAction::SetRetryPolicy(p));
+                    },
+                    option { value: "default", selected: view.retry_policy == RetryPolicy::Default, {t("models.retry_default")} }
+                    option { value: "transient", selected: view.retry_policy == RetryPolicy::Transient, {t("models.retry_transient")} }
+                    option { value: "all_errors", selected: view.retry_policy == RetryPolicy::AllErrors, {t("models.retry_all")} }
+                }
+            }
+            label { class: "flex flex-col gap-1 text-xs",
+                span { class: "text-[var(--text-muted)]", {t("models.key_env_field")} }
+                input {
+                    class: CELL,
+                    r#type: "text",
+                    "data-role": "adv-key-env",
+                    value: "{view.key_env}",
+                    onchange: move |e| on_action.call(ModelAction::SetKeyEnv(e.value())),
+                }
+            }
+            if defaults {
+                label { class: "flex flex-col gap-1 text-xs",
+                    span { class: "text-[var(--text-muted)]", {t("models.context_tokens")} }
+                    input {
+                        class: CELL,
+                        r#type: "number",
+                        min: "1",
+                        "data-role": "adv-context",
+                        value: "{view.default_context}",
+                        oninput: move |e| {
+                            if let Ok(n) = e.value().trim().parse::<u64>() {
+                                on_action.call(ModelAction::SetDefaultContext(n));
                             }
-                        }
-                        label { class: "flex flex-col gap-1 text-xs sm:col-span-2",
-                            span { class: "text-[var(--text-muted)]",
-                                if view.kind == ModelKind::Cli { {t("models.cli_command")} } else { {t("models.base_url")} }
+                        },
+                    }
+                }
+                label { class: "flex flex-col gap-1 text-xs",
+                    span { class: "text-[var(--text-muted)]", {t("models.max_parallel")} }
+                    input {
+                        class: CELL,
+                        r#type: "number",
+                        min: "1",
+                        "data-role": "adv-parallel",
+                        value: "{view.default_parallel}",
+                        oninput: move |e| {
+                            if let Ok(n) = e.value().trim().parse::<u32>() {
+                                on_action.call(ModelAction::SetDefaultParallel(n));
                             }
-                            input {
-                                class: FIELD,
-                                r#type: "text",
-                                placeholder: current_preset.default_endpoint,
-                                "data-role": "adv-endpoint",
-                                value: "{view.endpoint}",
-                                oninput: move |e| on_action.call(ModelAction::SetEndpoint(e.value())),
-                            }
-                        }
-                        label { class: "flex flex-col gap-1 text-xs",
-                            span { class: "text-[var(--text-muted)]", {t("models.retry_policy")} }
-                            select {
-                                class: FIELD,
-                                "data-role": "adv-retry-policy",
-                                onchange: move |e| {
-                                    let p = match e.value().as_str() {
-                                        "transient" => RetryPolicy::Transient,
-                                        "all_errors" => RetryPolicy::AllErrors,
-                                        _ => RetryPolicy::Default,
-                                    };
-                                    on_action.call(ModelAction::SetRetryPolicy(p));
-                                },
-                                option { value: "default", selected: view.retry_policy == RetryPolicy::Default, {t("models.retry_default")} }
-                                option { value: "transient", selected: view.retry_policy == RetryPolicy::Transient, {t("models.retry_transient")} }
-                                option { value: "all_errors", selected: view.retry_policy == RetryPolicy::AllErrors, {t("models.retry_all")} }
-                            }
-                        }
-                        label { class: "flex flex-col gap-1 text-xs",
-                            span { class: "text-[var(--text-muted)]", {t("models.key_env_field")} }
-                            input {
-                                class: FIELD,
-                                r#type: "text",
-                                "data-role": "adv-key-env",
-                                value: "{view.key_env}",
-                                oninput: move |e| on_action.call(ModelAction::SetKeyEnv(e.value())),
-                            }
-                        }
-                        label { class: "flex flex-col gap-1 text-xs",
-                            span { class: "text-[var(--text-muted)]", {t("models.context_tokens")} }
-                            input {
-                                class: FIELD,
-                                r#type: "number",
-                                min: "1",
-                                "data-role": "adv-context",
-                                value: "{view.default_context}",
-                                oninput: move |e| {
-                                    if let Ok(n) = e.value().trim().parse::<u64>() {
-                                        on_action.call(ModelAction::SetDefaultContext(n));
-                                    }
-                                },
-                            }
-                        }
-                        label { class: "flex flex-col gap-1 text-xs",
-                            span { class: "text-[var(--text-muted)]", {t("models.max_parallel")} }
-                            input {
-                                class: FIELD,
-                                r#type: "number",
-                                min: "1",
-                                "data-role": "adv-parallel",
-                                value: "{view.default_parallel}",
-                                oninput: move |e| {
-                                    if let Ok(n) = e.value().trim().parse::<u32>() {
-                                        on_action.call(ModelAction::SetDefaultParallel(n));
-                                    }
-                                },
+                        },
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// "Thêm model": the provider, its key, and the models it offers.
+#[component]
+fn AddModel(view: ModelsView, on_action: EventHandler<ModelAction>) -> Element {
+    let mut custom_id = use_signal(String::new);
+    let catalog = preset(&view.provider).catalog;
+    let can_fetch = view.kind != ModelKind::Cli || cli_supports_fetch(&view.endpoint);
+    let here: Vec<ModelDef> = view.provider_models().into_iter().cloned().collect();
+    let mut add = move || {
+        let val = std::mem::take(&mut *custom_id.write());
+        on_action.call(ModelAction::AddCustomModel(val));
+    };
+    rsx! {
+        div { class: "cd-in-fold", "data-role": "model-picker",
+            Line { id: "provider", name: t("models.provider"), stack: true,
+                select {
+                    class: FIELD,
+                    "aria-labelledby": named("provider"),
+                    "data-role": "provider-select",
+                    onchange: move |e| on_action.call(ModelAction::SelectProvider(e.value())),
+                    for p in PROVIDERS {
+                        option { key: "{p.id}", value: "{p.id}", selected: view.provider == p.id, {p.label} }
+                    }
+                }
+            }
+            KeyLine { view: view.clone(), on_action }
+            details { "data-role": "advanced",
+                summary {
+                    div { {t("models.advanced")} }
+                    {chevron()}
+                }
+                Connection { view: view.clone(), defaults: true, on_action }
+            }
+            Line { id: "model-pick", name: t("models.pick"), note: t("models.pick_note"), wide: true,
+                for cm in catalog {
+                    {
+                        let added = here.iter().any(|m| m.model_id == cm.model_id);
+                        rsx! {
+                            button { key: "{cm.model_id}", class: BUTTON, r#type: "button", disabled: added, "data-role": "catalog-pick",
+                                onclick: move |_| on_action.call(ModelAction::AddCatalogModel(*cm)),
+                                if added { "{cm.display_name} ({t(\"models.added_mark\")})" } else { {cm.display_name} }
                             }
                         }
                     }
                 }
+                for mid in view.fetched_models.iter() {
+                    {
+                        let added = here.iter().any(|m| m.model_id == *mid);
+                        let id_val = mid.clone();
+                        rsx! {
+                            button { key: "got-{mid}", class: BUTTON, r#type: "button", disabled: added, "data-role": "fetched-pick",
+                                onclick: move |_| on_action.call(ModelAction::AddCustomModel(id_val.clone())),
+                                if added { "{mid} ({t(\"models.added_mark\")})" } else { "{mid}" }
+                            }
+                        }
+                    }
+                }
+                if can_fetch {
+                    button { class: BUTTON, r#type: "button", disabled: view.fetching, "data-role": "fetch-models",
+                        onclick: move |_| on_action.call(ModelAction::FetchModels),
+                        if view.fetching { {t("models.fetching")} } else { {t("models.fetch")} }
+                    }
+                }
             }
-
-            // Footer Cancel / Apply
-            div { class: "flex items-center justify-end gap-2 border-t border-[var(--border-c)] pt-4",
-                button {
-                    class: BUTTON,
-                    r#type: "button",
-                    disabled: !dirty,
-                    "data-role": "models-cancel",
-                    onclick: move |_| on_action.call(ModelAction::Cancel),
-                    {t("models.cancel")}
+            div { class: "cd-add",
+                input {
+                    class: FIELD,
+                    r#type: "text",
+                    "aria-label": t("models.custom_label"),
+                    placeholder: t("models.custom_placeholder"),
+                    "data-role": "custom-model-input",
+                    value: "{custom_id}",
+                    oninput: move |e| custom_id.set(e.value()),
+                    onkeydown: move |e| {
+                        if e.key() == Key::Enter {
+                            add();
+                        }
+                    },
                 }
-                button {
-                    class: "rounded-lg bg-[var(--accent-c)] px-4 py-1.5 text-sm font-medium text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-50",
-                    r#type: "button",
-                    disabled: !dirty,
-                    "data-role": "models-apply",
-                    onclick: move |_| on_action.call(ModelAction::Apply),
-                    {t("models.apply")}
-                }
+                button { class: BUTTON, r#type: "button", "data-role": "model-add", onclick: move |_| add(), {t("models.save_new")} }
             }
         }
     }
@@ -2267,7 +2104,7 @@ pub(crate) fn CacheCell(
         label { class: "flex flex-col gap-1 text-xs",
             span { class: "text-[var(--text-muted)]", {label} }
             input {
-                class: "w-full rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-1.5 text-sm text-[var(--text)]",
+                class: CELL,
                 r#type: "number",
                 step: "any",
                 min: "0",
@@ -2323,36 +2160,37 @@ pub fn cache_defaults(kind: ModelKind, model_id: &str, price_in: f64, opts: &mut
         ModelKind::Cli => {}
     }
 }
+/// One model: its name, provider and key, and what opens under it.
 #[component]
-fn ModelRow(
-    model: ModelDef,
-    options: ModelOptions,
-    is_saved: bool,
-    editing: bool,
-    testing: bool,
-    show_reasoning_tip: bool,
-    result: Option<ConnectResult>,
-    key_status: Option<Result<KeyStatus, String>>,
-    on_action: EventHandler<ModelAction>,
-) -> Element {
+fn ModelRow(model: ModelDef, view: ModelsView, on_action: EventHandler<ModelAction>) -> Element {
+    let options = view.options_of(&model.id);
+    let editing = view.editing.as_deref() == Some(&model.id);
+    let testing = view.testing.as_deref() == Some(&model.id);
+    let is_saved = view.saved_models.iter().any(|s| s.id == model.id);
+    let show_reasoning_tip = view.show_reasoning_tip;
+    let result = (view.results.iter().find(|(i, _)| *i == model.id)).map(|(_, r)| r.clone());
+    let key_status = (view.keys.iter().find(|(i, _)| *i == model.id)).map(|(_, s)| s.clone());
     let (id_edit, id_test, id_remove) = (model.id.clone(), model.id.clone(), model.id.clone());
     let name = model.name.clone();
-    let key_label = match key_status.as_ref() {
+    let (colour, key_label) = match key_status.as_ref() {
         Some(Ok(s)) => match &s.source {
-            KeySource::Env(var) if s.stored => {
+            KeySource::Env(var) if s.stored => (
+                "--ok",
                 format!(
                     "{} {var} ({})",
                     t("models.key_env"),
                     t("models.key_also_stored")
-                )
+                ),
+            ),
+            KeySource::Env(var) => ("--ok", format!("{} {var}", t("models.key_env"))),
+            KeySource::Stored => ("--ok", t("models.key_stored").to_owned()),
+            KeySource::Missing if model.key_env.is_empty() => {
+                ("--text-muted", t("models.key_none").to_owned())
             }
-            KeySource::Env(var) => format!("{} {var}", t("models.key_env")),
-            KeySource::Stored => t("models.key_stored").to_owned(),
-            KeySource::Missing if model.key_env.is_empty() => t("models.key_none").to_owned(),
-            KeySource::Missing => t("models.key_missing").to_owned(),
+            KeySource::Missing => ("--warn", t("models.key_missing").to_owned()),
         },
-        Some(Err(why)) => format!("{}: {why}", t("models.key_error")),
-        None => t("models.apply").to_owned(),
+        Some(Err(why)) => ("--err", format!("{}: {why}", t("models.key_error"))),
+        None => ("--text-muted", t("models.unsaved").to_owned()),
     };
     let ctx_text = format_tokens(model.context_tokens);
     let max_out_text = options
@@ -2368,504 +2206,447 @@ fn ModelRow(
     }
 
     rsx! {
-        li { class: "rounded-xl border border-[var(--border-c)] bg-[var(--surface-2)] p-3", "data-role": "model-card", "data-id": "{model.id}",
+        div { class: "cd-model", "data-role": "model-card", "data-id": "{model.id}",
+            button {
+                class: "cd-open",
+                r#type: "button",
+                "aria-expanded": "{editing}",
+                "data-role": "model-edit",
+                onclick: move |_| on_action.call(ModelAction::Edit(id_edit.clone())),
+                span { class: "cd-grow",
+                    span { class: "block", "data-role": "model-name", {model.name.as_str()} }
+                    span { class: "cd-note block", {preset(provider_of(&model)).label} }
+                }
+                span { class: "cd-state", style: "--c: var({colour})", {key_label} }
+                {chevron()}
+            }
             if editing {
-                // Expanded layout matching screenshot 1: [Model ID] [Display name] v Trash
-                div { class: "flex flex-col gap-3", "data-role": "model-edit-form",
-                    div { class: "flex flex-wrap items-center gap-2",
+                div { class: "cd-in-fold", "data-role": "model-edit-form",
+                    Line { id: "model-name", name: t("models.display_name_label"), stack: true,
                         input {
-                            class: "min-w-0 flex-1 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 font-mono text-sm text-[var(--text)]",
+                            class: FIELD,
                             r#type: "text",
-                            "aria-label": t("models.model_id_label"),
-                            placeholder: "Model ID",
-                            "data-role": "model-id-input",
-                            value: "{model.model_id}",
-                            oninput: {
-                                let m = model.clone();
-                                move |e| {
-                                    let mut next = m.clone();
-                                    next.model_id = e.value();
-                                    update_def(on_action, next);
-                                }
-                            },
-                        }
-                        input {
-                            class: "min-w-0 flex-1 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--text)]",
-                            r#type: "text",
-                            "aria-label": t("models.display_name_label"),
-                            placeholder: "Display name",
+                            "aria-labelledby": named("model-name"),
                             "data-role": "model-name-input",
                             value: "{model.name}",
-                            oninput: {
+                            onchange: {
                                 let m = model.clone();
-                                move |e| {
-                                    let mut next = m.clone();
-                                    next.name = e.value();
-                                    update_def(on_action, next);
-                                }
+                                move |e| update_def(on_action, ModelDef { name: e.value(), ..m.clone() })
                             },
                         }
-                        if is_saved {
-                            button { class: BUTTON, r#type: "button", disabled: testing, "data-role": "model-test",
-                                "aria-label": format!("{} {name}", t("models.test")),
-                                onclick: move |_| on_action.call(ModelAction::Test(id_test.clone())), {t("models.test")} }
-                        }
-                        button {
-                            class: ICON_BUTTON,
-                            r#type: "button",
-                            "data-role": "model-edit",
-                            "aria-expanded": "true",
-                            "aria-label": format!("{} {name}", t("models.done")),
-                            title: t("models.done"),
-                            onclick: move |_| on_action.call(ModelAction::Edit(id_edit.clone())),
-                            {chevron(true)}
-                        }
-                        button {
-                            class: ICON_BUTTON,
-                            r#type: "button",
-                            "data-role": "model-remove",
-                            "aria-label": format!("{} {name}", t("models.remove")),
-                            title: t("models.remove"),
-                            onclick: move |_| on_action.call(ModelAction::AskRemove(id_remove.clone())),
-                            {trash_icon()}
+                    }
+                    Line { id: "model-id", name: t("models.model_id_label"), stack: true,
+                        input {
+                            class: FIELD,
+                            r#type: "text",
+                            "aria-labelledby": named("model-id"),
+                            "data-role": "model-id-input",
+                            value: "{model.model_id}",
+                            onchange: {
+                                let m = model.clone();
+                                move |e| update_def(on_action, ModelDef { model_id: e.value(), ..m.clone() })
+                            },
                         }
                     }
-
-                    // Context window & Max output tokens
-                    div { class: "grid gap-3 sm:grid-cols-2",
-                        label { class: "flex flex-col gap-1 text-xs",
-                            span { class: "text-[var(--text-muted)]", {t("models.context_window")} }
-                            input {
-                                class: "w-full rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--text)]",
-                                r#type: "text",
-                                "data-role": "model-context",
-                                value: "{ctx_text}",
-                                onchange: {
-                                    let m = model.clone();
-                                    move |e| {
-                                        if let Some(n) = parse_tokens(&e.value()) {
-                                            let mut next = m.clone();
-                                            next.context_tokens = n;
-                                            update_def(on_action, next);
-                                        }
-                                    }
-                                },
+                    KeyLine { view: view.clone(), on_action }
+                    details { "data-role": "advanced",
+                        summary {
+                            div {
+                                {t("models.advanced")}
+                                p { class: "cd-note", {t("models.advanced_note")} }
                             }
+                            {chevron()}
                         }
-                        label { class: "flex flex-col gap-1 text-xs",
-                            span { class: "text-[var(--text-muted)]", {t("models.max_output_tokens")} }
-                            input {
-                                class: "w-full rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--text)]",
-                                r#type: "text",
-                                placeholder: "8192",
-                                "data-role": "model-max-output",
-                                value: "{max_out_text}",
-                                onchange: {
-                                    let id = model.id.clone();
-                                    let opts = options.clone();
-                                    move |e| {
-                                        let raw = e.value();
-                                        let mut next = opts.clone();
-                                        next.max_output_tokens = if raw.trim().is_empty() {
-                                            None
-                                        } else {
-                                            parse_tokens(&raw).or(next.max_output_tokens)
-                                        };
-                                        update_opts(on_action, &id, next);
-                                    }
-                                },
-                            }
-                        }
-                    }
-
-                    // Input types: [x] Text [ ] Image
-                    div { class: "flex flex-col gap-1.5",
-                        span { class: "text-xs text-[var(--text-muted)]", {t("models.input_types")} }
-                        div { class: "flex flex-wrap items-center gap-4 text-sm",
-                            label { class: "inline-flex items-center gap-2",
+                        Connection { view: view.clone(), defaults: false, on_action }
+                        // Context window & Max output tokens
+                        div { class: "grid gap-3 sm:grid-cols-2",
+                            label { class: "flex flex-col gap-1 text-xs",
+                                span { class: "text-[var(--text-muted)]", {t("models.context_window")} }
                                 input {
-                                    r#type: "checkbox",
-                                    "data-role": "model-input-text",
-                                    checked: options.input_text,
+                                    class: CELL,
+                                    r#type: "text",
+                                    "data-role": "model-context",
+                                    value: "{ctx_text}",
+                                    onchange: {
+                                        let m = model.clone();
+                                        move |e| {
+                                            if let Some(n) = parse_tokens(&e.value()) {
+                                                let mut next = m.clone();
+                                                next.context_tokens = n;
+                                                update_def(on_action, next);
+                                            }
+                                        }
+                                    },
+                                }
+                            }
+                            label { class: "flex flex-col gap-1 text-xs",
+                                span { class: "text-[var(--text-muted)]", {t("models.max_output_tokens")} }
+                                input {
+                                    class: CELL,
+                                    r#type: "text",
+                                    placeholder: "8192",
+                                    "data-role": "model-max-output",
+                                    value: "{max_out_text}",
                                     onchange: {
                                         let id = model.id.clone();
                                         let opts = options.clone();
-                                        move |_| {
+                                        move |e| {
+                                            let raw = e.value();
                                             let mut next = opts.clone();
-                                            next.input_text = !next.input_text;
+                                            next.max_output_tokens = if raw.trim().is_empty() {
+                                                None
+                                            } else {
+                                                parse_tokens(&raw).or(next.max_output_tokens)
+                                            };
                                             update_opts(on_action, &id, next);
                                         }
                                     },
                                 }
-                                {t("models.input_text")}
-                            }
-                            label { class: "inline-flex items-center gap-2",
-                                input {
-                                    r#type: "checkbox",
-                                    "data-role": "model-input-image",
-                                    checked: options.input_image,
-                                    onchange: {
-                                        let id = model.id.clone();
-                                        let opts = options.clone();
-                                        move |_| {
-                                            let mut next = opts.clone();
-                                            next.input_image = !next.input_image;
-                                            update_opts(on_action, &id, next);
-                                        }
-                                    },
-                                }
-                                {t("models.input_image")}
                             }
                         }
-                    }
 
-                    // Reasoning levels: label + ? + switch, and level table when ON
-                    div { class: "flex flex-col gap-2",
-                        div { class: "flex items-center justify-between gap-2",
-                            div { class: "flex items-center gap-2",
-                                span { class: "text-xs font-medium text-[var(--text-muted)]", {t("models.reasoning_levels")} }
-                                button {
-                                    class: "inline-flex h-4 w-4 items-center justify-center rounded-full border border-[var(--border-c)] text-[10px] text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
-                                    r#type: "button",
-                                    "aria-label": t("models.reasoning_help"),
-                                    "aria-expanded": "{show_reasoning_tip}",
-                                    title: t("models.reasoning_tip"),
-                                    "data-role": "reasoning-help",
-                                    onclick: move |_| on_action.call(ModelAction::ToggleReasoningTip),
-                                    "?"
-                                }
-                            }
-                            button {
-                                class: if options.reasoning_enabled {
-                                    "relative inline-flex h-5 w-10 items-center rounded-full bg-[var(--accent-c)] p-0.5 transition-colors"
-                                } else {
-                                    "relative inline-flex h-5 w-10 items-center rounded-full border border-[var(--border-c)] bg-[var(--surface)] p-0.5 transition-colors"
-                                },
-                                r#type: "button",
-                                role: "switch",
-                                "aria-checked": "{options.reasoning_enabled}",
-                                "aria-label": t("models.reasoning_levels"),
-                                "data-role": "reasoning-toggle",
-                                onclick: {
-                                    let id = model.id.clone();
-                                    let opts = options.clone();
-                                    move |_| {
-                                        let mut next = opts.clone();
-                                        next.reasoning_enabled = !next.reasoning_enabled;
-                                        update_opts(on_action, &id, next);
-                                    }
-                                },
-                                span {
-                                    class: if options.reasoning_enabled {
-                                        "ml-auto block h-4 w-4 rounded-full bg-[var(--accent-fg)]"
-                                    } else {
-                                        "block h-4 w-4 rounded-full bg-[var(--text-muted)]"
-                                    },
-                                }
-                            }
-                        }
-                        if show_reasoning_tip {
-                            p { class: "text-xs text-[var(--text-muted)]", "data-role": "reasoning-tip", {t("models.reasoning_tip")} }
-                        }
-                        if options.reasoning_enabled {
-                            div { class: "flex flex-col gap-2", "data-role": "reasoning-table",
-                                label { class: "flex items-center justify-between gap-2 text-xs",
-                                    span { class: "text-[var(--text-muted)]", {t("models.reasoning_active")} }
-                                    select {
-                                        class: "rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-1 text-xs text-[var(--text)]",
-                                        "data-role": "reasoning-default",
+                        // Input types: [x] Text [ ] Image
+                        div { class: "flex flex-col gap-1.5",
+                            span { class: "text-xs text-[var(--text-muted)]", {t("models.input_types")} }
+                            div { class: "flex flex-wrap items-center gap-4 text-sm",
+                                label { class: "inline-flex items-center gap-2",
+                                    input {
+                                        r#type: "checkbox",
+                                        "data-role": "model-input-text",
+                                        checked: options.input_text,
                                         onchange: {
                                             let id = model.id.clone();
                                             let opts = options.clone();
-                                            move |e| {
+                                            move |_| {
                                                 let mut next = opts.clone();
-                                                let v = e.value();
-                                                next.reasoning_level = (!v.is_empty()).then_some(v);
+                                                next.input_text = !next.input_text;
                                                 update_opts(on_action, &id, next);
                                             }
                                         },
-                                        {
-                                            let active_level = options
-                                                .reasoning_level
-                                                .as_deref()
-                                                .or_else(|| options.reasoning_levels.first().map(|r| r.level.as_str()))
-                                                .unwrap_or("");
-                                            rsx! {
-                                                for row in options.reasoning_levels.iter() {
-                                                    option {
-                                                        key: "{row.level}",
-                                                        value: "{row.level}",
-                                                        selected: active_level == row.level,
-                                                        "{row.level}"
-                                                    }
-                                                }
+                                    }
+                                    {t("models.input_text")}
+                                }
+                                label { class: "inline-flex items-center gap-2",
+                                    input {
+                                        r#type: "checkbox",
+                                        "data-role": "model-input-image",
+                                        checked: options.input_image,
+                                        onchange: {
+                                            let id = model.id.clone();
+                                            let opts = options.clone();
+                                            move |_| {
+                                                let mut next = opts.clone();
+                                                next.input_image = !next.input_image;
+                                                update_opts(on_action, &id, next);
                                             }
-                                        }
+                                        },
+                                    }
+                                    {t("models.input_image")}
+                                }
+                            }
+                        }
+
+                        // Reasoning levels: label + ? + switch, and level table when ON
+                        div { class: "flex flex-col gap-2",
+                            div { class: "flex items-center justify-between gap-2",
+                                div { class: "flex items-center gap-2",
+                                    span { class: "text-xs font-medium text-[var(--text-muted)]", {t("models.reasoning_levels")} }
+                                    button {
+                                        class: "inline-flex h-4 w-4 items-center justify-center rounded-full border border-[var(--border-c)] text-[10px] text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
+                                        r#type: "button",
+                                        "aria-label": t("models.reasoning_help"),
+                                        "aria-expanded": "{show_reasoning_tip}",
+                                        title: t("models.reasoning_tip"),
+                                        "data-role": "reasoning-help",
+                                        onclick: move |_| on_action.call(ModelAction::ToggleReasoningTip),
+                                        "?"
                                     }
                                 }
-                                div { class: "grid grid-cols-2 gap-2 text-xs text-[var(--text-muted)]",
-                                    span { {t("models.reasoning_level")} }
-                                    span { {t("models.reasoning_api_value")} }
-                                }
-                                for (idx, row) in options.reasoning_levels.iter().enumerate() {
-                                    div { key: "{idx}", class: "flex items-center gap-2", "data-role": "reasoning-row",
+                            Switch { on: options.reasoning_enabled, label: t("models.reasoning_levels"), role: "reasoning-toggle",
+                                on_change: {
+                                    let id = model.id.clone();
+                                    let opts = options.clone();
+                                    move |on| {
+                                        let mut next = opts.clone();
+                                        next.reasoning_enabled = on;
+                                        update_opts(on_action, &id, next);
+                                    }
+                                },
+                            }
+                            }
+                            if show_reasoning_tip {
+                                p { class: "text-xs text-[var(--text-muted)]", "data-role": "reasoning-tip", {t("models.reasoning_tip")} }
+                            }
+                            if options.reasoning_enabled {
+                                div { class: "flex flex-col gap-2", "data-role": "reasoning-table",
+                                    label { class: "flex items-center justify-between gap-2 text-xs",
+                                        span { class: "text-[var(--text-muted)]", {t("models.reasoning_active")} }
                                         select {
-                                            class: "min-w-0 flex-1 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-1.5 text-sm text-[var(--text)]",
-                                            "aria-label": format!("{} {}", t("models.reasoning_level"), idx + 1),
-                                            "data-role": "reasoning-level-select",
+                                            class: FIELD,
+                                            "data-role": "reasoning-default",
                                             onchange: {
                                                 let id = model.id.clone();
                                                 let opts = options.clone();
                                                 move |e| {
                                                     let mut next = opts.clone();
-                                                    if let Some(item) = next.reasoning_levels.get_mut(idx) {
-                                                        item.level = e.value();
-                                                    }
+                                                    let v = e.value();
+                                                    next.reasoning_level = (!v.is_empty()).then_some(v);
                                                     update_opts(on_action, &id, next);
                                                 }
                                             },
-                                            for lv in REASONING_LEVELS {
-                                                option { key: "{lv}", value: "{lv}", selected: row.level == lv, "{lv}" }
+                                            {
+                                                let active_level = options
+                                                    .reasoning_level
+                                                    .as_deref()
+                                                    .or_else(|| options.reasoning_levels.first().map(|r| r.level.as_str()))
+                                                    .unwrap_or("");
+                                                rsx! {
+                                                    for row in options.reasoning_levels.iter() {
+                                                        option {
+                                                            key: "{row.level}",
+                                                            value: "{row.level}",
+                                                            selected: active_level == row.level,
+                                                            "{row.level}"
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
-                                        input {
-                                            class: "min-w-0 flex-1 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-1.5 text-sm text-[var(--text)]",
-                                            r#type: "text",
-                                            "aria-label": format!("{} {}", t("models.reasoning_api_value"), idx + 1),
-                                            "data-role": "reasoning-api-input",
-                                            value: "{row.api_value}",
-                                            oninput: {
-                                                let id = model.id.clone();
-                                                let opts = options.clone();
-                                                move |e| {
-                                                    let mut next = opts.clone();
-                                                    if let Some(item) = next.reasoning_levels.get_mut(idx) {
-                                                        item.api_value = e.value();
-                                                    }
-                                                    update_opts(on_action, &id, next);
-                                                }
-                                            },
-                                        }
-                                        button {
-                                            class: ICON_BUTTON,
-                                            r#type: "button",
-                                            "aria-label": format!("{} {}", t("models.remove_level"), idx + 1),
-                                            title: t("models.remove_level"),
-                                            "data-role": "reasoning-remove",
-                                            onclick: {
-                                                let id = model.id.clone();
-                                                let opts = options.clone();
-                                                move |_| {
-                                                    let mut next = opts.clone();
-                                                    if idx < next.reasoning_levels.len() {
-                                                        next.reasoning_levels.remove(idx);
+                                    }
+                                    div { class: "grid grid-cols-2 gap-2 text-xs text-[var(--text-muted)]",
+                                        span { {t("models.reasoning_level")} }
+                                        span { {t("models.reasoning_api_value")} }
+                                    }
+                                    for (idx, row) in options.reasoning_levels.iter().enumerate() {
+                                        div { key: "{idx}", class: "flex items-center gap-2", "data-role": "reasoning-row",
+                                            select {
+                                                class: "cd-o flex-1",
+                                                "aria-label": format!("{} {}", t("models.reasoning_level"), idx + 1),
+                                                "data-role": "reasoning-level-select",
+                                                onchange: {
+                                                    let id = model.id.clone();
+                                                    let opts = options.clone();
+                                                    move |e| {
+                                                        let mut next = opts.clone();
+                                                        if let Some(item) = next.reasoning_levels.get_mut(idx) {
+                                                            item.level = e.value();
+                                                        }
                                                         update_opts(on_action, &id, next);
                                                     }
+                                                },
+                                                for lv in REASONING_LEVELS {
+                                                    option { key: "{lv}", value: "{lv}", selected: row.level == lv, "{lv}" }
                                                 }
-                                            },
-                                            {trash_icon()}
+                                            }
+                                            input {
+                                                class: "cd-o flex-1",
+                                                r#type: "text",
+                                                "aria-label": format!("{} {}", t("models.reasoning_api_value"), idx + 1),
+                                                "data-role": "reasoning-api-input",
+                                                value: "{row.api_value}",
+                                                onchange: {
+                                                    let id = model.id.clone();
+                                                    let opts = options.clone();
+                                                    move |e| {
+                                                        let mut next = opts.clone();
+                                                        if let Some(item) = next.reasoning_levels.get_mut(idx) {
+                                                            item.api_value = e.value();
+                                                        }
+                                                        update_opts(on_action, &id, next);
+                                                    }
+                                                },
+                                            }
+                                            button {
+                                                class: ICON_BUTTON,
+                                                r#type: "button",
+                                                "aria-label": format!("{} {}", t("models.remove_level"), idx + 1),
+                                                title: t("models.remove_level"),
+                                                "data-role": "reasoning-remove",
+                                                onclick: {
+                                                    let id = model.id.clone();
+                                                    let opts = options.clone();
+                                                    move |_| {
+                                                        let mut next = opts.clone();
+                                                        if idx < next.reasoning_levels.len() {
+                                                            next.reasoning_levels.remove(idx);
+                                                            update_opts(on_action, &id, next);
+                                                        }
+                                                    }
+                                                },
+                                                {trash_icon()}
+                                            }
                                         }
                                     }
+                                    button {
+                                        class: "self-start rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1 text-xs hover:bg-[var(--hover-bg)]",
+                                        r#type: "button",
+                                        "data-role": "reasoning-add",
+                                        onclick: {
+                                            let id = model.id.clone();
+                                            let opts = options.clone();
+                                            move |_| {
+                                                let mut next = opts.clone();
+                                                let pick = REASONING_LEVELS
+                                                    .iter()
+                                                    .find(|l| !next.reasoning_levels.iter().any(|r| r.level == **l))
+                                                    .copied()
+                                                    .unwrap_or("medium");
+                                                next.reasoning_levels.push(ReasoningLevel {
+                                                    level: pick.to_owned(),
+                                                    api_value: pick.to_owned(),
+                                                });
+                                                update_opts(on_action, &id, next);
+                                            }
+                                        },
+                                        "+ {t(\"models.add_level\")}"
+                                    }
                                 }
-                                button {
-                                    class: "self-start rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1 text-xs hover:bg-[var(--hover-bg)]",
-                                    r#type: "button",
-                                    "data-role": "reasoning-add",
-                                    onclick: {
-                                        let id = model.id.clone();
-                                        let opts = options.clone();
-                                        move |_| {
-                                            let mut next = opts.clone();
-                                            let pick = REASONING_LEVELS
-                                                .iter()
-                                                .find(|l| !next.reasoning_levels.iter().any(|r| r.level == **l))
-                                                .copied()
-                                                .unwrap_or("medium");
-                                            next.reasoning_levels.push(ReasoningLevel {
-                                                level: pick.to_owned(),
-                                                api_value: pick.to_owned(),
-                                            });
-                                            update_opts(on_action, &id, next);
+                            }
+                        }
+
+                        // Cache prices and lifetime (G12 items 27); empty price is the input price.
+                        div { class: "grid gap-3 border-t border-[var(--border-c)] pt-2 sm:grid-cols-4",
+                            CacheCell {
+                                label: t("models.price_cache_read"),
+                                role: "model-price-cache-read",
+                                value: options.price_cache_read.map(|v| v.to_string()).unwrap_or_default(),
+                                on_change: {
+                                    let (o, id) = (options.clone(), model.id.clone());
+                                    move |s: String| {
+                                        let mut next = o.clone();
+                                        next.price_cache_read = s.trim().parse().ok();
+                                        update_opts(on_action, &id, next);
+                                    }
+                                },
+                            }
+                            CacheCell {
+                                label: t("models.price_cache_write_5m"),
+                                role: "model-price-cache-write-5m",
+                                value: options.price_cache_write_5m.map(|v| v.to_string()).unwrap_or_default(),
+                                on_change: {
+                                    let (o, id) = (options.clone(), model.id.clone());
+                                    move |s: String| {
+                                        let mut next = o.clone();
+                                        next.price_cache_write_5m = s.trim().parse().ok();
+                                        update_opts(on_action, &id, next);
+                                    }
+                                },
+                            }
+                            CacheCell {
+                                label: t("models.price_cache_write_1h"),
+                                role: "model-price-cache-write-1h",
+                                value: options.price_cache_write_1h.map(|v| v.to_string()).unwrap_or_default(),
+                                on_change: {
+                                    let (o, id) = (options.clone(), model.id.clone());
+                                    move |s: String| {
+                                        let mut next = o.clone();
+                                        next.price_cache_write_1h = s.trim().parse().ok();
+                                        update_opts(on_action, &id, next);
+                                    }
+                                },
+                            }
+                            CacheCell {
+                                label: t("models.cache_ttl_min"),
+                                role: "model-cache-ttl",
+                                value: options.cache_ttl_min.map(|v| v.to_string()).unwrap_or_default(),
+                                on_change: {
+                                    let (o, id) = (options.clone(), model.id.clone());
+                                    move |s: String| {
+                                        let mut next = o.clone();
+                                        next.cache_ttl_min = s.trim().parse().ok();
+                                        update_opts(on_action, &id, next);
+                                    }
+                                },
+                            }
+                        }
+
+                        // Pricing & parallelism
+                        div { class: "grid gap-3 border-t border-[var(--border-c)] pt-2 sm:grid-cols-3",
+                            label { class: "flex flex-col gap-1 text-xs",
+                                span { class: "text-[var(--text-muted)]", {t("models.price_in")} }
+                                input {
+                                    class: CELL,
+                                    r#type: "number",
+                                    step: "any",
+                                    min: "0",
+                                    "data-role": "model-price-in",
+                                    value: "{model.price_in}",
+                                    onchange: {
+                                        let m = model.clone();
+                                        move |e| {
+                                            if let Ok(v) = e.value().trim().parse::<f64>() {
+                                                let mut next = m.clone();
+                                                next.price_in = v;
+                                                update_def(on_action, next);
+                                            }
                                         }
                                     },
-                                    "+ {t(\"models.add_level\")}"
                                 }
                             }
-                        }
-                    }
-
-                    // Cache prices and lifetime (G12 items 27); empty price is the input price.
-                    div { class: "grid gap-3 border-t border-[var(--border-c)] pt-2 sm:grid-cols-4",
-                        CacheCell {
-                            label: t("models.price_cache_read"),
-                            role: "model-price-cache-read",
-                            value: options.price_cache_read.map(|v| v.to_string()).unwrap_or_default(),
-                            on_change: {
-                                let (o, id) = (options.clone(), model.id.clone());
-                                move |s: String| {
-                                    let mut next = o.clone();
-                                    next.price_cache_read = s.trim().parse().ok();
-                                    update_opts(on_action, &id, next);
-                                }
-                            },
-                        }
-                        CacheCell {
-                            label: t("models.price_cache_write_5m"),
-                            role: "model-price-cache-write-5m",
-                            value: options.price_cache_write_5m.map(|v| v.to_string()).unwrap_or_default(),
-                            on_change: {
-                                let (o, id) = (options.clone(), model.id.clone());
-                                move |s: String| {
-                                    let mut next = o.clone();
-                                    next.price_cache_write_5m = s.trim().parse().ok();
-                                    update_opts(on_action, &id, next);
-                                }
-                            },
-                        }
-                        CacheCell {
-                            label: t("models.price_cache_write_1h"),
-                            role: "model-price-cache-write-1h",
-                            value: options.price_cache_write_1h.map(|v| v.to_string()).unwrap_or_default(),
-                            on_change: {
-                                let (o, id) = (options.clone(), model.id.clone());
-                                move |s: String| {
-                                    let mut next = o.clone();
-                                    next.price_cache_write_1h = s.trim().parse().ok();
-                                    update_opts(on_action, &id, next);
-                                }
-                            },
-                        }
-                        CacheCell {
-                            label: t("models.cache_ttl_min"),
-                            role: "model-cache-ttl",
-                            value: options.cache_ttl_min.map(|v| v.to_string()).unwrap_or_default(),
-                            on_change: {
-                                let (o, id) = (options.clone(), model.id.clone());
-                                move |s: String| {
-                                    let mut next = o.clone();
-                                    next.cache_ttl_min = s.trim().parse().ok();
-                                    update_opts(on_action, &id, next);
-                                }
-                            },
-                        }
-                    }
-
-                    // Pricing & parallelism
-                    div { class: "grid gap-3 border-t border-[var(--border-c)] pt-2 sm:grid-cols-3",
-                        label { class: "flex flex-col gap-1 text-xs",
-                            span { class: "text-[var(--text-muted)]", {t("models.price_in")} }
-                            input {
-                                class: "w-full rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-1.5 text-sm text-[var(--text)]",
-                                r#type: "number",
-                                step: "any",
-                                min: "0",
-                                "data-role": "model-price-in",
-                                value: "{model.price_in}",
-                                onchange: {
-                                    let m = model.clone();
-                                    move |e| {
-                                        if let Ok(v) = e.value().trim().parse::<f64>() {
-                                            let mut next = m.clone();
-                                            next.price_in = v;
-                                            update_def(on_action, next);
+                            label { class: "flex flex-col gap-1 text-xs",
+                                span { class: "text-[var(--text-muted)]", {t("models.price_out")} }
+                                input {
+                                    class: CELL,
+                                    r#type: "number",
+                                    step: "any",
+                                    min: "0",
+                                    "data-role": "model-price-out",
+                                    value: "{model.price_out}",
+                                    onchange: {
+                                        let m = model.clone();
+                                        move |e| {
+                                            if let Ok(v) = e.value().trim().parse::<f64>() {
+                                                let mut next = m.clone();
+                                                next.price_out = v;
+                                                update_def(on_action, next);
+                                            }
                                         }
-                                    }
-                                },
+                                    },
+                                }
                             }
-                        }
-                        label { class: "flex flex-col gap-1 text-xs",
-                            span { class: "text-[var(--text-muted)]", {t("models.price_out")} }
-                            input {
-                                class: "w-full rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-1.5 text-sm text-[var(--text)]",
-                                r#type: "number",
-                                step: "any",
-                                min: "0",
-                                "data-role": "model-price-out",
-                                value: "{model.price_out}",
-                                onchange: {
-                                    let m = model.clone();
-                                    move |e| {
-                                        if let Ok(v) = e.value().trim().parse::<f64>() {
-                                            let mut next = m.clone();
-                                            next.price_out = v;
-                                            update_def(on_action, next);
+                            label { class: "flex flex-col gap-1 text-xs",
+                                span { class: "text-[var(--text-muted)]", {t("models.max_parallel")} }
+                                input {
+                                    class: CELL,
+                                    r#type: "number",
+                                    min: "1",
+                                    "data-role": "model-parallel",
+                                    value: "{model.max_parallel}",
+                                    onchange: {
+                                        let m = model.clone();
+                                        move |e| {
+                                            if let Ok(v) = e.value().trim().parse::<u32>() {
+                                                let mut next = m.clone();
+                                                next.max_parallel = v.max(1);
+                                                update_def(on_action, next);
+                                            }
                                         }
-                                    }
-                                },
-                            }
-                        }
-                        label { class: "flex flex-col gap-1 text-xs",
-                            span { class: "text-[var(--text-muted)]", {t("models.max_parallel")} }
-                            input {
-                                class: "w-full rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-1.5 text-sm text-[var(--text)]",
-                                r#type: "number",
-                                min: "1",
-                                "data-role": "model-parallel",
-                                value: "{model.max_parallel}",
-                                onchange: {
-                                    let m = model.clone();
-                                    move |e| {
-                                        if let Ok(v) = e.value().trim().parse::<u32>() {
-                                            let mut next = m.clone();
-                                            next.max_parallel = v.max(1);
-                                            update_def(on_action, next);
-                                        }
-                                    }
-                                },
+                                    },
+                                }
                             }
                         }
                     }
-                }
-            } else {
-                // Collapsed summary row
-                div { class: "flex flex-wrap items-center justify-between gap-2",
-                    div { class: "min-w-0",
-                        div { class: "flex flex-wrap items-center gap-2",
-                            span { class: "font-semibold text-[var(--text)]", "data-role": "model-name", {model.name.as_str()} }
-                            span { class: "rounded border border-[var(--border-c)] px-1.5 py-0.5 font-mono text-xs text-[var(--text-muted)]", {model.model_id.as_str()} }
-                            if options.input_image {
-                                span { class: "rounded border border-[var(--border-c)] px-1.5 py-0.5 text-xs text-[var(--text-muted)]", {t("models.input_image")} }
-                            }
-                            if options.reasoning_enabled {
-                                span { class: "rounded border border-[var(--border-c)] px-1.5 py-0.5 text-xs text-[var(--text-muted)]", {t("models.reasoning_levels")} }
-                            }
-                        }
-                        p { class: "mt-1 text-xs text-[var(--text-muted)]",
-                            {format!("{ctx_text} · ${} / ${} · {} · {} {}", model.price_in, model.price_out, key_label, model.max_parallel, t("models.parallel"))}
-                        }
-                    }
-                    div { class: "flex flex-wrap items-center gap-1.5",
+                    div { class: "cd-add",
                         if is_saved {
                             button { class: BUTTON, r#type: "button", disabled: testing, "data-role": "model-test",
                                 "aria-label": format!("{} {name}", t("models.test")),
                                 onclick: move |_| on_action.call(ModelAction::Test(id_test.clone())), {t("models.test")} }
                         }
                         button {
-                            class: ICON_BUTTON,
-                            r#type: "button",
-                            "data-role": "model-edit",
-                            "aria-expanded": "false",
-                            "aria-label": format!("{} {name}", t("models.edit")),
-                            title: t("models.edit"),
-                            onclick: move |_| on_action.call(ModelAction::Edit(id_edit.clone())),
-                            {chevron(false)}
-                        }
-                        button {
-                            class: ICON_BUTTON,
+                            class: DANGER,
                             r#type: "button",
                             "data-role": "model-remove",
-                            "aria-label": format!("{} {name}", t("models.remove")),
-                            title: t("models.remove"),
+                            "aria-label": format!("{} {name}", t("models.confirm_title")),
                             onclick: move |_| on_action.call(ModelAction::AskRemove(id_remove.clone())),
-                            {trash_icon()}
+                            {t("models.confirm_ok")}
                         }
                     }
                 }
             }
             if testing {
-                p { class: "mt-2 text-xs", role: "status", "data-role": "model-result", {t("models.testing")} }
+                p { class: "cd-note", role: "status", "data-role": "model-result", {t("models.testing")} }
             } else if let Some(r) = result {
-                p { class: "mt-2 text-xs", role: "status", "data-role": "model-result", "data-result": result_kind(&r), {result_text(&r)} }
+                p { class: "cd-note", role: "status", "data-role": "model-result", "data-result": result_kind(&r), {result_text(&r)} }
             }
         }
     }
@@ -3101,6 +2882,7 @@ mod tests {
         let mut f = fixture();
         f.store.set(&key_name("m1"), KEY).unwrap();
         f.ctl.refresh();
+        f.ctl.act(ModelAction::Edit("m1".to_owned()));
 
         f.ctl.act(ModelAction::AskReveal("m1".to_owned()));
         let h = html(&f.ctl.view);
@@ -3116,6 +2898,75 @@ mod tests {
         assert!(html(&f.ctl.view).contains("data-role=\"key-delete-confirm\""));
         f.ctl.act(ModelAction::ConfirmDeleteKey);
         assert_eq!(f.store.get(&key_name("m1")).unwrap(), None);
+    }
+
+    /// G29 spec 19: the models of every provider are on one list, and opening one goes to its
+    /// provider.
+    #[test]
+    fn g29_19_the_list_has_the_models_of_every_provider() {
+        let mut f = fixture();
+        f.ctl
+            .act(ModelAction::SelectProvider("deepseek".to_owned()));
+        f.ctl
+            .act_now(ModelAction::AddCatalogModel(PROVIDERS[2].catalog[0]));
+        assert!(f.ctl.view.error.is_none(), "{:?}", f.ctl.view.error);
+        let h = html(&f.ctl.view);
+        assert_eq!(h.matches("data-role=\"model-card\"").count(), 4);
+        assert_eq!(f.ctl.view.editing.as_deref(), Some("deepseek-chat"));
+        f.ctl.act(ModelAction::Edit("m1".to_owned()));
+        let m1 = f.ctl.view.models[0].clone();
+        assert_eq!(f.ctl.view.provider, provider_of(&m1));
+        assert_eq!(f.ctl.view.endpoint, m1.endpoint);
+    }
+
+    /// G29 spec 6: a change is on disk at once, what is refused is not, and undo puts both the
+    /// model and its options back.
+    #[test]
+    fn g29_6_a_change_is_written_at_once_and_taken_back() {
+        let mut f = fixture();
+        f.ctl.act(ModelAction::Edit("m1".to_owned()));
+        let old = f.ctl.view.models[0].clone();
+        let mut opts = f.ctl.view.options_of("m1");
+        opts.max_output_tokens = Some(64_000);
+        let before = f
+            .ctl
+            .act_now(ModelAction::SetModelOptions("m1".to_owned(), opts))
+            .expect("options are written");
+        assert_eq!(
+            f.ctl.models.load_options()["m1"].max_output_tokens,
+            Some(64_000)
+        );
+        assert_eq!(f.ctl.view.editing.as_deref(), Some("m1"), "it stays open");
+        f.ctl.take_back(&before).unwrap();
+        assert!(!f.ctl.models.load_options().contains_key("m1"));
+
+        let named = |name: &str| {
+            to_value(&ModelDef {
+                name: name.into(),
+                ..old.clone()
+            })
+        };
+        let before = f
+            .ctl
+            .act_now(ModelAction::Update(named("Tên mới")))
+            .unwrap();
+        assert_eq!(f.ctl.models.list().unwrap()[0].name, "Tên mới");
+        f.ctl.take_back(&before).unwrap();
+        assert_eq!(f.ctl.models.list().unwrap()[0], old);
+
+        assert!(f.ctl.act_now(ModelAction::Update(named("  "))).is_none());
+        assert!(f.ctl.view.error.is_some());
+        assert_eq!(f.ctl.models.list().unwrap()[0], old);
+        assert!(html(&f.ctl.view).contains("data-role=\"models-cancel\""));
+
+        // A removed model comes back too; opening and closing writes nothing.
+        f.ctl.act(ModelAction::Cancel);
+        f.ctl.act(ModelAction::AskRemove("m1".to_owned()));
+        let before = f.ctl.act_now(ModelAction::ConfirmRemove).unwrap();
+        assert_eq!(f.ctl.models.list().unwrap().len(), 2);
+        f.ctl.take_back(&before).unwrap();
+        assert_eq!(f.ctl.models.list().unwrap()[0], old);
+        assert!(f.ctl.act_now(ModelAction::Edit("m1".to_owned())).is_none());
     }
 
     #[test]
@@ -3141,6 +2992,7 @@ mod tests {
     #[test]
     fn e27_02_a_key_is_typed_in_a_box_that_hides_it_and_is_saved_in_the_store() {
         let mut f = fixture();
+        f.ctl.act(ModelAction::Edit("m1".to_owned()));
         let h = html(&f.ctl.view);
         let open = &h[h.find("data-role=\"provider-key-input\"").unwrap()..];
         let input = &h[h[..h.len() - open.len()].rfind("<input").unwrap()..];
@@ -3201,6 +3053,7 @@ mod tests {
         let mut f = fixture();
         f.store.set(&key_name("m1"), KEY).unwrap();
         f.ctl.refresh();
+        f.ctl.act(ModelAction::Edit("m1".to_owned()));
 
         f.ctl.act(ModelAction::AskReveal("m1".to_owned()));
         let h = html(&f.ctl.view);
@@ -3258,6 +3111,7 @@ mod tests {
         let mut f = fixture();
         f.store.set(&key_name("m1"), KEY).unwrap();
         f.ctl.refresh();
+        f.ctl.act(ModelAction::Edit("m1".to_owned()));
         f.ctl.act(ModelAction::AskDeleteKey("m1".to_owned()));
         let h = html(&f.ctl.view);
         assert!(h.contains("data-role=\"key-delete-confirm\""));
@@ -3313,12 +3167,13 @@ mod tests {
         let mut f = fixture();
         f.store.set(&key_name("m1"), KEY).unwrap();
         f.ctl.refresh();
+        f.ctl.act(ModelAction::Edit("m1".to_owned()));
         f.ctl.act(ModelAction::AskReveal("m1".to_owned()));
         f.ctl.act(ModelAction::AskDeleteKey("m1".to_owned()));
         let h = html(&f.ctl.view);
         crate::a11y::assert_controls_named(&h);
         let at = |role: &str| h.find(&format!("data-role=\"{role}\"")).unwrap();
-        assert!(at("provider-key-input") < at("key-reveal"));
+        assert!(!h.contains("provider-key-input"), "a saved key has no box");
         assert!(at("key-reveal") < at("key-delete"));
         assert!(at("key-delete") < at("key-reveal-confirm"));
         assert!(at("key-reveal-confirm") < at("key-delete-confirm"));
@@ -3478,7 +3333,6 @@ mod tests {
         f.store.set(&key_name("m1"), KEY).unwrap();
         f.ctl.refresh();
         f.ctl.act(ModelAction::ToggleAdd);
-        f.ctl.act(ModelAction::ToggleAdvanced);
         f.ctl.act(ModelAction::Edit("m1".to_owned()));
         let mut opts = f.ctl.view.options_of("m1");
         opts.reasoning_enabled = true;
@@ -3524,7 +3378,9 @@ mod tests {
         assert!(h.contains(t("models.cli_installed")));
         assert!(h.contains(t("models.cli_missing")));
 
-        ctl.act(ModelAction::UseLocalCli("agy-cli".to_owned()));
+        ctl.act(ModelAction::ToggleAdd);
+        ctl.act(ModelAction::SelectProvider("agy-cli".to_owned()));
+        ctl.act(ModelAction::ToggleAdd);
         assert_eq!(ctl.view.provider, "agy-cli");
         assert_eq!(ctl.view.kind, ModelKind::Cli);
         assert_eq!(

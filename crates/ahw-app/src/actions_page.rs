@@ -14,6 +14,7 @@ use dioxus::prelude::*;
 
 use crate::canvas::draw::{is_fresh, with_editor};
 use crate::display::use_display;
+use crate::settings_ui::{BUTTON, FIELD, Part};
 use crate::strings::t;
 
 /// The editors of the open canvases, by workflow folder. Owned by the window, so this page can
@@ -159,22 +160,18 @@ pub fn ActionsTable(
     on_day: EventHandler<Option<u64>>,
     on_undo: EventHandler<usize>,
 ) -> Element {
-    let field =
-        "mt-1 block rounded border border-[var(--border-c)] bg-[var(--surface)] px-2 py-1.5";
     let who = match by {
         None => "all",
         Some(Actor::User) => "user",
         Some(Actor::Assistant) => "assistant",
     };
-    let cell = "border-b border-[var(--border-c)] px-2 py-1.5 align-top";
-    // Body cells: bare when stacked, the table-cell look from 1500px.
-    let cell_xl = "min-[1500px]:table-cell min-[1500px]:order-none min-[1500px]:border-b min-[1500px]:border-[var(--border-c)] min-[1500px]:px-2 min-[1500px]:py-1.5 min-[1500px]:align-top";
     rsx! {
-        div { class: "flex flex-wrap gap-4", "data-role": "actions-filters",
-            label { class: "block", "data-role": "actions-by",
-                {t("actions.by")}
+        Part { note: t("actions.note"),
+            div { class: "cd-filter", id: "cd-r-actions", "data-role": "actions-filters",
                 select {
-                    class: field,
+                    class: FIELD,
+                    "aria-label": t("actions.by"),
+                    "data-role": "actions-by",
                     onchange: move |e| on_by.call(match e.value().as_str() {
                         "user" => Some(Actor::User),
                         "assistant" => Some(Actor::Assistant),
@@ -184,11 +181,10 @@ pub fn ActionsTable(
                         option { key: "{value}", value, selected: who == value, {label} }
                     }
                 }
-            }
-            label { class: "block", "data-role": "actions-day",
-                {t("actions.day")}
                 select {
-                    class: field,
+                    class: FIELD,
+                    "aria-label": t("actions.day"),
+                    "data-role": "actions-day",
                     onchange: move |e| on_day.call(e.value().parse().ok()),
                     option { value: "", selected: day.is_none(), {t("actions.day_all")} }
                     for d in days {
@@ -196,52 +192,44 @@ pub fn ActionsTable(
                     }
                 }
             }
-        }
-        p { class: "text-[var(--text-muted)]", "data-role": "actions-undo-note", {t("actions.undo_only")} }
-        if let Some(e) = error {
-            p { class: "text-[var(--err)]", role: "alert", "data-role": "actions-error", {e} }
-        }
-        if rows.is_empty() {
-            p { class: "text-[var(--text-muted)]", "data-role": "actions-empty", {t("actions.empty")} }
-        } else {
-            div { class: "min-w-0 overflow-x-auto",
-                // Below 1500px the rows stack in wrapping flex boxes (time, who and undo on the first
-                // line) so no column is squeezed; from 1500px up it is a plain table again.
-                table { class: "block w-full text-left min-[1500px]:table", "data-role": "actions-table",
-                    thead { class: "sr-only min-[1500px]:not-sr-only min-[1500px]:table-header-group",
-                        tr { class: "text-[var(--text-muted)]",
+            if let Some(e) = error {
+                p { class: "cd-err", role: "alert", "data-role": "actions-error", {e} }
+            }
+            if rows.is_empty() {
+                p { class: "cd-note", "data-role": "actions-empty", {t("actions.empty")} }
+            } else {
+                table { class: "cd-table", "data-role": "actions-table",
+                    thead {
+                        tr {
                             for h in ["actions.time", "actions.by", "actions.command", "actions.target", "actions.summary"] {
-                                th { key: "{h}", class: cell, scope: "col", {t(h)} }
+                                th { key: "{h}", scope: "col", {t(h)} }
                             }
-                            th { class: cell, scope: "col", span { class: "sr-only", {t("actions.undo")} } }
                         }
                     }
-                    tbody { class: "block min-[1500px]:table-row-group",
+                    tbody {
                         for (i, (a, on)) in rows.into_iter().zip(can.into_iter().chain(std::iter::repeat(false))).enumerate() {
-                            tr {
-                                key: "{i}",
-                                class: "flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--border-c)] py-2 min-[1500px]:table-row min-[1500px]:border-b-0 min-[1500px]:py-0",
-                                "data-role": "action-row",
-                                td { class: format!("order-1 whitespace-nowrap {cell_xl}"), {fmt_datetime(a.time_ms, &display)} }
-                                td { class: format!("order-2 {cell_xl}"), {actor_label(a.by)} }
-                                td { class: format!("order-5 break-words font-mono {cell_xl}"), {a.command} }
-                                td { class: format!("order-6 break-words {cell_xl}"), {a.target} }
-                                td { class: format!("order-4 basis-full {cell_xl}"),
-                                    {a.summary}
-                                    if !a.ok {
-                                        " "
-                                        span { class: "text-[var(--err)]", {t("actions.failed")} }
-                                    }
-                                }
-                                td { class: format!("order-3 ml-auto min-[1500px]:ml-0 {cell_xl}"),
-                                    button {
-                                        class: "whitespace-nowrap rounded border border-[var(--border-c)] px-2 py-1 hover:bg-[var(--hover-bg)] disabled:opacity-50",
-                                        r#type: "button",
-                                        "data-role": "action-undo",
-                                        disabled: !on,
-                                        title: (!on).then(|| t("actions.undo_only")),
-                                        onclick: move |_| on_undo.call(i),
-                                        {t("actions.undo")}
+                            tr { key: "{i}", "data-role": "action-row",
+                                td { "data-l": t("actions.time"), {fmt_datetime(a.time_ms, &display)} }
+                                td { "data-l": t("actions.by"), {actor_label(a.by)} }
+                                td { "data-l": t("actions.command"), {a.command} }
+                                td { "data-l": t("actions.target"), {a.target} }
+                                td { "data-l": t("actions.summary"),
+                                    div {
+                                        {a.summary}
+                                        if !a.ok {
+                                            " "
+                                            span { class: "text-[var(--err)]", {t("actions.failed")} }
+                                        }
+                                        // Only the newest step of an open workflow can be taken back.
+                                        if on {
+                                            button {
+                                                class: "{BUTTON} mt-1",
+                                                r#type: "button",
+                                                "data-role": "action-undo",
+                                                onclick: move |_| on_undo.call(i),
+                                                {t("actions.undo")}
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -347,7 +335,7 @@ mod tests {
             assert!(h.contains(&format!(">{head}</th>")), "{head}");
         }
         // Filter by who: the options, and the log keeps only that actor's rows.
-        for o in ["Tất cả", "Người dùng", "Trợ lý"] {
+        for o in ["Mọi người", "Người dùng", "Trợ lý"] {
             assert!(h.contains(&format!(">{o}</option>")), "{o}");
         }
         let mine = log.read(&Filter {
@@ -380,17 +368,10 @@ mod tests {
         crate::a11y::assert_controls_named(&h);
     }
 
-    /// The class attribute of the first element whose opening tag carries `marker`.
-    fn classes_of<'a>(h: &'a str, marker: &str) -> &'a str {
-        let at = h.find(marker).unwrap_or_else(|| panic!("{marker} in {h}"));
-        let tag = &h[h[..at].rfind('<').unwrap()..];
-        let tag = &tag[..tag.find('>').unwrap()];
-        let from = tag.find("class=\"").unwrap() + 7;
-        &tag[from..from + tag[from..].find('"').unwrap()]
-    }
-
+    /// Issue 374, as G29 draws it: a narrow window turns each row into a card, and every cell
+    /// carries the name of its column for it.
     #[test]
-    fn issue_374_the_log_fits_a_narrow_window_without_breaking_words_or_scrolling_sideways() {
+    fn issue_374_the_log_fits_a_narrow_window() {
         let rows = vec![act(
             LATE,
             Actor::User,
@@ -400,16 +381,10 @@ mod tests {
         )];
         let h = html(rows, vec![true], vec![LATE], None);
         let row = rows_of(&h)[0];
-        // Target and command never break inside a word (only where one would overflow a line).
-        for cell in ["set_block_config", "workflow/that"] {
-            let classes = classes_of(row, &format!(">{cell}</td>"));
-            assert!(!classes.contains("break-all"), "{cell}: {classes}");
+        for head in ["Thời gian", "Ai làm", "Lệnh", "Đối tượng", "Tóm tắt"] {
+            assert!(row.contains(&format!("data-l=\"{head}\"")), "{head}");
         }
-        // Below the 1500px breakpoint a row stacks in a wrapping flex box, so no column is squeezed
-        // and the undo button stays in view; from 1500px up it is a table row again.
-        assert!(classes_of(&h, "data-role=\"action-row\"").contains("flex-wrap"));
-        assert!(classes_of(&h, "data-role=\"action-row\"").contains("min-[1500px]:table-row"));
-        assert!(h.contains("min-[1500px]:table-row-group"));
+        assert!(h.contains("class=\"cd-table\"") && !h.contains("break-all"));
     }
 
     #[test]
@@ -467,17 +442,11 @@ mod tests {
         assert_eq!(flags, [false, false, true, false]);
         let h = html(rows, flags, Vec::new(), None);
         let r = rows_of(&h);
-        let buttons: Vec<_> = r
-            .iter()
-            .filter(|r| r.contains("Hoàn tác việc này"))
+        // G29: the button is on the one row it works for.
+        let with: Vec<_> = (r.iter())
+            .map(|r| r.contains("Hoàn tác việc này"))
             .collect();
-        assert_eq!(buttons.len(), 4, "every row has the button");
-        assert!(!r[2].contains(" disabled="), "{}", r[2]);
-        for i in [0, 1, 3] {
-            assert!(r[i].contains(" disabled="), "{}", r[i]);
-            assert!(r[i].contains(&format!("title=\"{}\"", t("actions.undo_only"))));
-        }
-        assert!(h.contains(t("actions.undo_only")));
+        assert_eq!(with, [false, false, true, false]);
 
         undo_step(&mut slot, &dir, ctx.clone()).unwrap();
         let ed = slot.as_ref().unwrap();

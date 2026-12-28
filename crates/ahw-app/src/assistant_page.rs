@@ -3,16 +3,21 @@
 //! `assistant/settings.json`. See `g5d1-plan.md` section 4 and G29.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use ahw_core::ai::skill::MAX_BYTES;
+use ahw_core::ai::skill::{self, MAX_BYTES};
 use ahw_core::ai::tool::{self, ToolLevel};
 use ahw_core::assistant::tools::{always_asks, panel_levels};
 use ahw_core::assistant::{AssistantSettings, Level};
 use ahw_core::assistant::{MAX_STEPS, MAX_WARM_CHATS, MAX_WARM_HOURS};
 use ahw_core::context::Context;
+use ahw_core::plugin_kho::loose;
+use ahw_core::settings::Settings;
 use dioxus::prelude::*;
 
 use crate::assistant::{AssistantCtx, ClaudeStatus};
+use crate::settings::Edit;
+use crate::settings_ui::{BUTTON, FIELD, Line, NumberLine, Part, Saved, Switch, Undo, named, say};
 use crate::strings::t;
 
 /// One change the user made on the page.
@@ -51,6 +56,8 @@ pub fn apply(data_dir: &Path, change: Change) -> Result<(), String> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkillRow {
     pub name: String,
+    /// What its `SKILL.md` says it is for.
+    pub description: String,
     pub on: bool,
     pub too_big: bool,
 }
@@ -71,8 +78,8 @@ pub struct View {
     pub skills: Vec<SkillRow>,
     pub tools: Vec<ToolRow>,
     pub error: Option<String>,
-    /// Whether Claude Code is on this machine, in words.
-    pub claude: String,
+    /// Whether Claude Code is on this machine; `None` while it is looked for.
+    pub claude: Option<ClaudeStatus>,
 }
 
 /// The skill folders under `assistant/skills/`, those with a `SKILL.md`.
@@ -82,9 +89,14 @@ fn skills(dir: &Path, on: &[String]) -> Vec<SkillRow> {
         .flatten()
         .flatten()
         .filter_map(|e| {
-            let size = std::fs::metadata(e.path().join("SKILL.md")).ok()?.len();
+            let file = e.path().join("SKILL.md");
+            let size = std::fs::metadata(&file).ok()?.len();
             let name = e.file_name().into_string().ok()?;
             Some(SkillRow {
+                description: std::fs::read_to_string(&file)
+                    .ok()
+                    .and_then(|text| skill::description(&text))
+                    .unwrap_or_default(),
                 on: on.contains(&name),
                 too_big: size > MAX_BYTES as u64,
                 name,
@@ -134,7 +146,7 @@ pub fn load(data_dir: &Path, ctx: &Context, error: Option<String>) -> View {
         settings,
         tools,
         error,
-        claude: t("assistant.cc_checking").to_owned(),
+        claude: None,
     }
 }
 
@@ -162,86 +174,106 @@ fn parse_level(v: &str) -> Option<Level> {
         .find(|l| level_name(*l) == v)
 }
 
-const FIELD: &str = "rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1.5";
+/// Puts back the settings from before a change, unless something changed them since.
+fn back(data_dir: &Path, before: AssistantSettings) -> Option<Undo> {
+    let after = AssistantSettings::load(data_dir).ok()?;
+    let dir = data_dir.to_owned();
+    Some(Rc::new(move || {
+        let now = AssistantSettings::load(&dir).map_err(|e| e.to_string())?;
+        if now != after {
+            return Err(t("settings.changed_since").to_owned());
+        }
+        before.save(&dir).map_err(|e| e.to_string())
+    }))
+}
+
+/// Saves a change, says so with its undo, or gives the error to show.
+fn save(data_dir: &Path, change: Change, saved: Option<Saved>) -> Option<String> {
+    let before = AssistantSettings::load(data_dir).ok();
+    match apply(data_dir, change) {
+        Ok(()) => {
+            let undo = before.and_then(|b| back(data_dir, b));
+            say(saved, t("settings.saved"), undo);
+            None
+        }
+        Err(e) => Some(e),
+    }
+}
+
+fn error_line(error: &Option<String>) -> Element {
+    rsx! {
+        if let Some(e) = error {
+            p { class: "cd-err", role: "alert", "data-role": "asp-error", {t("asp.error")} ": {e}" }
+        }
+    }
+}
+
+fn claude_state(status: &Option<ClaudeStatus>) -> (&'static str, String) {
+    match status {
+        None => ("--text-muted", t("assistant.cc_checking").to_owned()),
+        Some(ClaudeStatus::Ready { version, .. }) => (
+            "--ok",
+            t("assistant.cc_found").replace("{version}", version),
+        ),
+        Some(ClaudeStatus::Old { version }) => (
+            "--warn",
+            t("assistant.cc_old").replace("{version}", version),
+        ),
+        Some(ClaudeStatus::Missing) => ("--text-muted", t("assistant.cc_not_found").to_owned()),
+    }
+}
 
 #[component]
-pub fn AssistantForm(view: View, on_change: EventHandler<Change>) -> Element {
+pub fn AssistantForm(
+    view: View,
+    /// Most conversations of workflow blocks kept warm; it lives in the settings of the app.
+    keepwarm: u32,
+    on_change: EventHandler<Change>,
+    on_keepwarm: EventHandler<u32>,
+    on_check: EventHandler<()>,
+) -> Element {
     let s = view.settings.clone();
+    let (colour, claude) = claude_state(&view.claude);
     rsx! {
-        div { class: "flex max-w-3xl flex-col gap-6", "data-role": "assistant-settings",
-            if let Some(e) = view.error.clone() {
-                p { class: "text-[var(--err)]", role: "alert", "data-role": "asp-error", {t("asp.error")} ": " {e} }
-            }
-            div { class: "flex flex-col gap-1",
-                label { r#for: "asp-language", {t("asp.language")} }
+        {error_line(&view.error)}
+        Part { title: t("asp.answers"),
+            Line { id: "language", name: t("asp.language"), stack: true,
                 select {
-                    id: "asp-language",
                     class: FIELD,
+                    "aria-labelledby": named("language"),
                     "data-role": "asp-language",
                     onchange: move |e| on_change.call(Change::Language(e.value())),
                     option { value: "vi", selected: s.language != "user", {t("asp.lang_vi")} }
                     option { value: "user", selected: s.language == "user", {t("asp.lang_user")} }
                 }
             }
-            div { class: "flex flex-col gap-1",
-                label { r#for: "asp-steps", {t("asp.steps")} }
-                input {
-                    id: "asp-steps",
-                    class: FIELD,
-                    r#type: "number",
-                    min: "1",
-                    max: "{MAX_STEPS}",
-                    value: "{s.max_steps}",
-                    "data-role": "asp-steps",
-                    onchange: move |e| {
-                        if let Ok(n) = e.value().trim().parse::<u32>() {
-                            on_change.call(Change::Steps(n));
-                        }
-                    },
+            NumberLine { id: "steps", name: t("asp.steps"), note: t("asp.steps_note"), value: s.max_steps, min: 1, max: Some(MAX_STEPS), role: "asp-steps",
+                on_change: move |n| on_change.call(Change::Steps(n)),
+            }
+            // G31: "Số lượt tối đa khi làm tới khi đạt" goes here, and its part
+            // "Rút kinh nghiệm" after this one.
+        }
+        Part { title: t("asp.cc"), role: "asp-claude",
+            Line { id: "claude", name: t("asp.cc_here"), note: t("asp.cc_here_hint"), stack: true,
+                span { class: "cd-state", style: "--c: var({colour})", role: "status", {claude} }
+                button {
+                    class: BUTTON,
+                    r#type: "button",
+                    "data-role": "asp-claude-check",
+                    onclick: move |_| on_check.call(()),
+                    {t("assistant.cc_recheck")}
                 }
             }
-            div { class: "flex flex-wrap items-center justify-between gap-2", "data-role": "asp-claude",
-                div {
-                    p { {t("asp.cc_here")} }
-                    p { class: "text-xs text-[var(--text-muted)]", {t("asp.cc_here_hint")} }
-                }
-                span { {view.claude.clone()} }
+        }
+        Part { title: t("asp.warm"), note: t("asp.warm_about"),
+            NumberLine { id: "warm-max", name: t("asp.warm_max"), note: t("asp.warm_max_note"), value: s.warm_max, min: 0, max: Some(MAX_WARM_CHATS), role: "asp-warm-max",
+                on_change: move |n| on_change.call(Change::WarmMax(n)),
             }
-            section { class: "flex flex-col gap-2", "aria-labelledby": "asp-warm-title",
-                h2 { id: "asp-warm-title", class: "font-medium", {t("asp.warm")} }
-                p { class: "text-xs text-[var(--text-muted)]", {t("asp.warm_about")} }
-                label { class: "flex flex-wrap items-center justify-between gap-2",
-                    {t("asp.warm_hours")}
-                    input {
-                        class: FIELD,
-                        r#type: "number",
-                        min: "1",
-                        max: "{MAX_WARM_HOURS}",
-                        value: "{s.warm_hours}",
-                        "data-role": "asp-warm-hours",
-                        onchange: move |e| {
-                            if let Ok(n) = e.value().trim().parse::<u32>() {
-                                on_change.call(Change::WarmHours(n));
-                            }
-                        },
-                    }
-                }
-                label { class: "flex flex-wrap items-center justify-between gap-2",
-                    {t("asp.warm_max")}
-                    input {
-                        class: FIELD,
-                        r#type: "number",
-                        min: "0",
-                        max: "{MAX_WARM_CHATS}",
-                        value: "{s.warm_max}",
-                        "data-role": "asp-warm-max",
-                        onchange: move |e| {
-                            if let Ok(n) = e.value().trim().parse::<u32>() {
-                                on_change.call(Change::WarmMax(n));
-                            }
-                        },
-                    }
-                }
+            NumberLine { id: "warm-hours", name: t("asp.warm_hours"), note: t("asp.warm_hours_note"), value: s.warm_hours, min: 1, max: Some(MAX_WARM_HOURS), role: "asp-warm-hours",
+                on_change: move |n| on_change.call(Change::WarmHours(n)),
+            }
+            NumberLine { id: "keepwarm", name: t("settings.keepwarm_max"), note: t("settings.keepwarm_note"), value: keepwarm, min: 1, max: None, role: "keepwarm-max-input",
+                on_change: move |n| on_keepwarm.call(n),
             }
         }
     }
@@ -254,60 +286,93 @@ pub fn SkillsForm(
     on_change: EventHandler<Change>,
     on_open_skills: EventHandler<()>,
 ) -> Element {
+    let mut word = use_signal(String::new);
+    let mut only = use_signal(|| None::<Level>);
+    let want = loose(&word.read());
+    let shown: Vec<ToolRow> = (view.tools.iter())
+        .filter(|r| only().is_none_or(|l| l == r.level))
+        .filter(|r| loose(&format!("{} {}", r.description, r.name)).contains(&want))
+        .cloned()
+        .collect();
+    let levels = [Level::Read, Level::Direct, Level::Undoable, Level::Ask];
     rsx! {
-        div { class: "flex max-w-3xl flex-col gap-6",
-            if let Some(e) = view.error.clone() {
-                p { class: "text-[var(--err)]", role: "alert", "data-role": "asp-error", {t("asp.error")} ": " {e} }
-            }
-            section { class: "flex flex-col gap-2", "aria-labelledby": "asp-skills-title", "data-role": "asp-skills",
-                div { class: "flex items-center justify-between gap-2",
-                    h2 { id: "asp-skills-title", class: "font-medium", {t("asp.skills")} }
-                    button {
-                        class: "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]",
-                        r#type: "button",
-                        "data-role": "asp-skills-open",
-                        onclick: move |_| on_open_skills.call(()),
-                        {t("asp.skills_open")}
-                    }
+        {error_line(&view.error)}
+        Part {
+            title: t("asp.skills"),
+            note: t("asp.skills_hint"),
+            role: "asp-skills",
+            action: rsx! {
+                button {
+                    class: BUTTON,
+                    r#type: "button",
+                    "data-role": "asp-skills-open",
+                    onclick: move |_| on_open_skills.call(()),
+                    {t("asp.skills_open")}
                 }
-                p { class: "text-xs text-[var(--text-muted)]", {t("asp.skills_hint")} }
+            },
+            div { id: "cd-r-skills",
                 if view.skills.is_empty() {
-                    p { class: "text-[var(--text-muted)]", {t("asp.skills_none")} }
+                    p { class: "cd-note", {t("asp.skills_none")} }
                 }
                 for k in view.skills.clone() {
-                    label { key: "{k.name}", class: "flex flex-wrap items-center gap-2", "data-role": "asp-skill",
-                        input {
-                            r#type: "checkbox",
-                            checked: k.on,
-                            onchange: {
-                                let name = k.name.clone();
-                                move |e| on_change.call(Change::Skill(name.clone(), e.checked()))
-                            },
+                    div { key: "{k.name}", class: "cd-line", "data-role": "asp-skill",
+                        div {
+                            div { "{k.name}" }
+                            if !k.description.is_empty() {
+                                p { class: "cd-note", "{k.description}" }
+                            }
+                            if k.too_big {
+                                p { class: "cd-err", {t("asp.skill_big")} }
+                            }
                         }
-                        "{k.name}"
-                        if k.too_big {
-                            span { class: "text-xs text-[var(--err)]", {t("asp.skill_big")} }
+                        div { class: "cd-end",
+                            Switch { on: k.on, label: t("asp.skill_use").replace("{name}", &k.name), role: "asp-skill-on",
+                                on_change: move |on| on_change.call(Change::Skill(k.name.clone(), on)),
+                            }
                         }
                     }
                 }
             }
-            section { class: "flex flex-col gap-2", "aria-labelledby": "asp-tools-title", "data-role": "asp-tools",
-                h2 { id: "asp-tools-title", class: "font-medium", {t("asp.tools")} }
-                ul { class: "flex flex-col divide-y divide-[var(--border-c)] rounded border border-[var(--border-c)]",
-                    for r in view.tools.clone() {
-                        li { key: "{r.name}", class: "flex flex-col gap-1 px-3 py-2 sm:flex-row sm:items-center sm:justify-between", "data-role": "asp-tool",
-                            div { class: "min-w-0",
-                                p { class: "break-words font-mono text-xs", "{r.name}" }
-                                p { class: "text-xs text-[var(--text-muted)]", "{r.description}" }
-                                if r.locked {
-                                    p { class: "text-xs text-[var(--text-muted)]", "data-role": "asp-locked", {t("asp.locked")} }
-                                }
-                            }
+        }
+        Part { title: t("asp.tools"), note: t("asp.tools_note"), role: "asp-tools",
+            div { class: "cd-filter", id: "cd-r-tools",
+                input {
+                    class: FIELD,
+                    r#type: "search",
+                    placeholder: t("asp.tool_find"),
+                    "aria-label": t("asp.tool_find"),
+                    "data-role": "asp-tool-find",
+                    value: "{word}",
+                    oninput: move |e| word.set(e.value()),
+                }
+                select {
+                    class: FIELD,
+                    "aria-label": t("asp.tool_filter"),
+                    "data-role": "asp-tool-filter",
+                    onchange: move |e| only.set(parse_level(&e.value())),
+                    option { value: "", selected: only().is_none(), {t("asp.lv_all")} }
+                    for l in levels {
+                        option { key: "{level_name(l)}", value: level_name(l), selected: only() == Some(l), {level_label(l)} }
+                    }
+                }
+            }
+            if shown.is_empty() {
+                p { class: "cd-note", "data-role": "asp-tools-none", {t("asp.tools_none")} }
+            }
+            for r in shown {
+                div { key: "{r.name}", class: "cd-line cd-stack", "data-role": "asp-tool",
+                    div {
+                        div { "{r.description}" }
+                        p { class: "cd-small", "{r.name}" }
+                    }
+                    div { class: "cd-end",
+                        if r.locked {
+                            span { class: "cd-note", "data-role": "asp-locked", {t("asp.locked")} }
+                        } else {
                             select {
                                 class: FIELD,
                                 "aria-label": "{t(\"asp.level\")} {r.name}",
                                 "data-role": "asp-level",
-                                disabled: r.locked,
                                 onchange: {
                                     let name = r.name.clone();
                                     move |e| {
@@ -316,8 +381,8 @@ pub fn SkillsForm(
                                         }
                                     }
                                 },
-                                for l in [Level::Read, Level::Direct, Level::Undoable, Level::Ask] {
-                                    option { key: "{level_name(l)}", value: "{level_name(l)}", selected: l == r.level, {level_label(l)} }
+                                for l in levels {
+                                    option { key: "{level_name(l)}", value: level_name(l), selected: l == r.level, {level_label(l)} }
                                 }
                             }
                         }
@@ -330,8 +395,9 @@ pub fn SkillsForm(
 
 /// The page: reads the data folder, saves each change at once and reads it again.
 #[component]
-pub fn AssistantPage() -> Element {
+pub fn AssistantPage(settings: Settings, on_change: EventHandler<Edit>) -> Element {
     let data_dir: PathBuf = crate::data_dir();
+    let saved = try_use_context::<Saved>();
     let mut error = use_signal(|| None::<String>);
     // Bumped after each save so the page reads the file again.
     let mut rev = use_signal(|| 0u32);
@@ -339,41 +405,31 @@ pub fn AssistantPage() -> Element {
     // The assistant changed something while the page is open.
     let _ = try_use_context::<crate::plugins_page::Rev>().map(|r| (r.0)());
     let ctx = try_use_context::<Context>().unwrap_or_default();
-    let mut view = load(&data_dir, &ctx, error());
-    // The check runs a program, so it happens off this thread; the page looks until it ends.
-    let hub = try_use_context::<AssistantCtx>().map(|c| c.assistant.claude().clone());
     let mut found = use_signal(|| None::<ClaudeStatus>);
-    use_future(move || {
-        let hub = hub.clone();
-        async move {
-            let Some(hub) = hub else { return };
-            hub.refresh();
-            for _ in 0..100 {
-                if let Some(status) = hub.status() {
-                    found.set(Some(status));
-                    return;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            }
-        }
+    let view = View {
+        claude: found(),
+        ..load(&data_dir, &ctx, error())
+    };
+    // The check runs a program, so it happens off this thread.
+    let hub = try_use_context::<AssistantCtx>().map(|c| c.assistant.claude().clone());
+    let check = use_callback(move |()| {
+        let Some(hub) = hub.clone() else { return };
+        found.set(None);
+        spawn(async move {
+            found.set(tokio::task::spawn_blocking(move || hub.check()).await.ok());
+        });
     });
-    match found() {
-        Some(ClaudeStatus::Ready { version, .. }) => {
-            view.claude = t("assistant.cc_found").replace("{version}", &version);
-        }
-        Some(ClaudeStatus::Old { version }) => {
-            view.claude = t("assistant.cc_old").replace("{version}", &version);
-        }
-        Some(ClaudeStatus::Missing) => view.claude = t("assistant.cc_not_found").to_owned(),
-        None => {}
-    }
+    use_hook(|| check.call(()));
     rsx! {
         AssistantForm {
             view,
+            keepwarm: settings.keepwarm_max,
             on_change: move |c| {
-                error.set(apply(&data_dir, c).err());
+                error.set(save(&data_dir, c, saved));
                 *rev.write() += 1;
             },
+            on_keepwarm: move |n| on_change.call(Edit::KeepwarmMax(n)),
+            on_check: move |()| check.call(()),
         }
     }
 }
@@ -382,6 +438,7 @@ pub fn AssistantPage() -> Element {
 #[component]
 pub fn SkillsPage() -> Element {
     let data_dir: PathBuf = crate::data_dir();
+    let saved = try_use_context::<Saved>();
     let mut error = use_signal(|| None::<String>);
     let mut rev = use_signal(|| 0u32);
     rev();
@@ -393,7 +450,7 @@ pub fn SkillsPage() -> Element {
         SkillsForm {
             view,
             on_change: move |c| {
-                error.set(apply(&data_dir, c).err());
+                error.set(save(&data_dir, c, saved));
                 *rev.write() += 1;
             },
             on_open_skills: move |()| {
@@ -416,7 +473,7 @@ mod tests {
         #[component]
         fn Frame(view: View) -> Element {
             rsx! {
-                AssistantForm { view: view.clone(), on_change: |_| {} }
+                AssistantForm { view: view.clone(), keepwarm: 5, on_change: |_| {}, on_keepwarm: |_| {}, on_check: |_| {} }
                 SkillsForm { view, on_change: |_| {}, on_open_skills: |_| {} }
             }
         }
@@ -432,6 +489,11 @@ mod tests {
             std::fs::create_dir_all(skills.join(name)).unwrap();
             std::fs::write(skills.join(name).join("SKILL.md"), "a".repeat(size)).unwrap();
         }
+        std::fs::write(
+            skills.join("tong-hop").join("SKILL.md"),
+            "---\nname: tong-hop\ndescription: Gom các bản vẽ của đơn\n---\nLàm thế này.",
+        )
+        .unwrap();
         dir
     }
 
@@ -459,6 +521,10 @@ mod tests {
         assert!(h.contains("tong-hop") && h.contains("qua-lon") && h.contains("quá 20 KB"));
         assert_eq!(h.matches("data-role=\"asp-skill\"").count(), 2);
         assert!(h.contains(">Mở thư mục</button>"));
+        assert!(
+            h.contains("Gom các bản vẽ của đơn"),
+            "what the skill is for"
+        );
         // Every control has a name for a screen reader.
         assert!(
             unnamed_controls(&h).is_empty(),
@@ -491,11 +557,10 @@ mod tests {
         );
         let h = render(view.clone());
         assert_eq!(h.matches("data-role=\"asp-locked\"").count(), locked.len());
-        assert!(h.contains("Luôn hỏi trước, không hạ mức được"));
-        // The select of a locked tool is disabled; the others are not.
+        assert!(h.contains(">Luôn hỏi trước</span>"));
+        // G29: a locked tool has words instead of a box.
         let selects = h.matches("data-role=\"asp-level\"").count();
-        assert_eq!(selects, view.tools.len());
-        assert_eq!(h.matches("disabled").count(), locked.len(), "{h}");
+        assert_eq!(selects, view.tools.len() - locked.len());
         // A tool that can change shows all four levels.
         for label in [
             "Chỉ đọc",
@@ -561,5 +626,22 @@ mod tests {
             (s.model.as_deref(), s.bubble, s.max_steps),
             (Some("m2"), false, 12)
         );
+    }
+
+    #[test]
+    fn g29_6_undo_puts_a_change_back_unless_the_file_changed_since() {
+        let d = data();
+        let p = d.path();
+        let load = || AssistantSettings::load(p).unwrap();
+        let before = load();
+        apply(p, Change::Steps(12)).unwrap();
+        back(p, before.clone()).unwrap()().unwrap();
+        assert_eq!(load(), before);
+
+        apply(p, Change::Steps(12)).unwrap();
+        let undo = back(p, before).unwrap();
+        apply(p, Change::Language("user".into())).unwrap();
+        assert_eq!(undo().unwrap_err(), t("settings.changed_since"));
+        assert_eq!((load().max_steps, load().language.as_str()), (12, "user"));
     }
 }

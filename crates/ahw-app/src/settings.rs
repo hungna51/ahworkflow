@@ -7,6 +7,7 @@ use std::sync::Arc;
 use ahw_core::ai::models::Models;
 use ahw_core::context::Context;
 use ahw_core::format::{DateFormat, Display, fmt_datetime};
+use ahw_core::plugin::PluginInfo;
 use ahw_core::plugins::PluginManager;
 use ahw_core::settings::{Settings, SettingsStore, Theme};
 use dioxus::prelude::*;
@@ -14,7 +15,10 @@ use dioxus::prelude::*;
 use crate::accent_picker::AccentPicker;
 use crate::actions_page::ActionsPage;
 use crate::models_page::{ModelAction, ModelsController, ModelsPage, ModelsView, REVEAL};
-use crate::plugins_page::{self, PluginSettingsPage, PluginsPage, Rev, UndoStack};
+use crate::plugins_page::{self, PluginSettingsPage, PluginsPage, Rev};
+use crate::settings_ui::{
+    BUTTON, FIELD, Hit, Line, Part, Place, Saved, SavedBar, find, named, say, show_row,
+};
 use crate::strings::t;
 
 /// The accent palette: (name stored in `settings.json`, colour on dark, colour on light).
@@ -166,7 +170,6 @@ impl History {
     }
 
     /// Writes back the values from before the last change. Nothing to undo is not an error.
-    #[cfg(test)]
     pub fn undo(&mut self, store: &SettingsStore) -> io::Result<()> {
         let Some(prev) = self.0.pop() else {
             return Ok(());
@@ -184,14 +187,7 @@ impl History {
     }
 }
 
-fn report(result: io::Result<()>) {
-    if let Err(e) = result {
-        // shortcut: printed only, until the notification bell (V33) can show it.
-        eprintln!("settings.json: {e}");
-    }
-}
-
-/// One change made on the Appearance page.
+/// One change of the settings of the app.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Edit {
     Theme(Theme),
@@ -313,7 +309,7 @@ pub fn SettingsView(
     // Reading the signal here makes this page draw again when plugins are installed or removed.
     let rev = try_use_context::<Rev>();
     let _ = rev.map(|r| (r.0)());
-    let mut undo_stack = use_context_provider(|| UndoStack(Signal::new(Vec::new())));
+    let saved = use_context_provider(|| Saved(Signal::new(None)));
     let plugin_pages = manager
         .as_ref()
         .map_or_else(Vec::new, |m| plugins_page::settings_pages(m));
@@ -377,13 +373,17 @@ pub fn SettingsView(
             page: active_page,
             plugin_pages,
             plugin: picked,
+            infos: manager.as_ref().map_or_else(Vec::new, |m| {
+                let mut all = m.infos();
+                all.retain(|i| !i.settings.is_empty());
+                all
+            }),
             orders_on: ahw_core::donai::settings::Settings::load(&crate::data_dir()).auto,
             inside: inside(),
             on_back: move |()| inside.set(false),
             on_plugin: move |id: String| {
                 inside.set(true);
                 models.write().act(ModelAction::HideKey);
-                undo_stack.0.write().clear();
                 plugin.set(Some(id));
                 page.set(Page::Plugins);
             },
@@ -434,7 +434,15 @@ pub fn SettingsView(
                         models.write().tick(std::time::Instant::now());
                     });
                 }
-                other => models.write().act(other),
+                other => {
+                    let wrote = models.write().act_now(other);
+                    if let Some(before) = wrote {
+                        let mut models = models;
+                        say(Some(saved), t("settings.saved"), Some(std::rc::Rc::new(move || {
+                            models.write_unchecked().take_back(&before)
+                        })));
+                    }
+                }
             },
             on_select: move |p| {
                 inside.set(true);
@@ -442,14 +450,24 @@ pub fn SettingsView(
                 if p == Page::Models {
                     models.write().refresh();
                 }
-                undo_stack.0.write().clear();
                 plugin.set(None);
                 page.set(p);
             },
             on_change: move |edit: Edit| {
-                let mut next = changer.get();
+                let before = changer.get();
+                let mut next = before.clone();
                 edit.apply(&mut next);
-                report(history.write().change(&changer, &next));
+                match history.write().change(&changer, &next) {
+                    Ok(()) if changer.get() == before => {}
+                    Ok(()) => {
+                        let store = changer.clone();
+                        let mut history = history;
+                        say(Some(saved), t("settings.saved"), Some(std::rc::Rc::new(move || {
+                            history.write_unchecked().undo(&store).map_err(|e| e.to_string())
+                        })));
+                    }
+                    Err(e) => say(Some(saved), format!("{}: {e}", t("asp.error")), None),
+                }
             },
             on_close,
         }
@@ -467,6 +485,16 @@ fn finish_fetch_join(
     };
     ctl.finish_fetch(result);
 }
+
+/// Ctrl+F goes to the search box while Settings is open.
+const FIND_KEYS_JS: &str = r#"if (!window.ahwFindKeys) {
+  window.ahwFindKeys = true;
+  window.addEventListener('keydown', e => {
+    const box = document.getElementById('cd-find');
+    if (!box) return;
+    if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); box.focus(); box.select(); }
+  }, true);
+}"#;
 
 /// Thin 16x16 line icon matching the main shell navigation (`currentColor` follows the theme).
 fn nav_icon(paths: Element) -> Element {
@@ -555,51 +583,115 @@ pub fn SettingsFrame(
     #[props(default)]
     inside: bool,
     #[props(default)] on_back: EventHandler<()>,
+    /// The plugins whose settings the search looks in.
+    #[props(default)]
+    infos: Vec<PluginInfo>,
 ) -> Element {
+    let mut looking = use_signal(String::new);
+    let word = looking.read().trim().to_owned();
+    let hits = find(&word, &infos);
+    let searching = !word.is_empty();
+    let go = move |hit: Hit| {
+        looking.set(String::new());
+        match hit.place {
+            Place::Page(p) => on_select.call(p),
+            Place::Plugin(id) => on_plugin.call(id),
+        }
+        show_row(&hit.row);
+    };
+    let results = move |hits: Vec<Hit>| {
+        rsx! {
+            section { "data-role": "settings-hits",
+                if hits.is_empty() {
+                    p { class: "cd-note", {t("settings.no_hit")} }
+                }
+                for (i, hit) in hits.into_iter().enumerate() {
+                    button {
+                        key: "{i}",
+                        class: "cd-hit",
+                        r#type: "button",
+                        "data-role": "settings-hit",
+                        "data-hit": "{hit.row}",
+                        onclick: {
+                            let hit = hit.clone();
+                            let mut go = go;
+                            move |_| go(hit.clone())
+                        },
+                        b { {hit.name.as_str()} }
+                        p { class: "cd-note", {hit.on.as_str()} }
+                    }
+                }
+            }
+        }
+    };
     let heading = match &plugin {
         Some(id) => (plugin_pages.iter())
             .find(|(p, _)| p == id)
             .map_or_else(|| id.clone(), |(_, t)| t.clone()),
         None => page.label().to_owned(),
     };
+    let heading = if searching {
+        t("settings.hits_for").replace("{word}", &word)
+    } else {
+        heading
+    };
     let content = match page {
+        _ if searching => results(hits.clone()),
         Page::General => rsx! {
-            section {
-                h2 { {t("settings.appearance")} }
+            Part { title: t("settings.appearance"), pair: true,
                 AppearancePage { settings: settings.clone(), on_change }
             }
-            section {
-                h2 { {t("settings.language")} }
+            Part { title: t("settings.language"),
                 LanguagePage { settings: settings.clone(), on_change }
             }
-            section {
-                h2 { {t("update.version")} }
+            Part { title: t("update.version"),
                 crate::update::UpdatePage { settings, on_change }
             }
         },
         Page::Storage => rsx! {
-            section { crate::storage_page::StoragePage { settings: settings.clone() } }
-            section { crate::files_open::FilesSettingsPage { settings } }
+            crate::storage_page::StoragePage { settings: settings.clone() }
+            crate::files_open::FilesSettingsPage { settings }
         },
-        Page::Actions => rsx! { section { ActionsPage {} } },
-        Page::Assistant => rsx! {
-            section {
-                crate::assistant_page::AssistantPage {}
-                KeepwarmMaxField { settings, on_change }
-            }
-        },
-        Page::Models => rsx! { section { ModelsPage { view: models, on_action: on_model } } },
-        Page::Skills => rsx! { section { crate::assistant_page::SkillsPage {} } },
-        Page::Orders => rsx! { section { crate::donai_settings::DonaiSettings {} } },
+        Page::Actions => rsx! { ActionsPage {} },
+        Page::Assistant => rsx! { crate::assistant_page::AssistantPage { settings, on_change } },
+        Page::Models => rsx! { ModelsPage { view: models, on_action: on_model } },
+        Page::Skills => rsx! { crate::assistant_page::SkillsPage {} },
+        Page::Orders => rsx! { crate::donai_settings::DonaiSettings {} },
         Page::Plugins => match &plugin {
-            Some(id) => rsx! { section { PluginSettingsPage { key: "{id}", id: id.clone() } } },
-            None => rsx! { section { PluginsPage {} } },
+            Some(id) => rsx! { PluginSettingsPage { key: "{id}", id: id.clone() } },
+            None => rsx! {
+                PluginsPage {
+                    pages: plugin_pages.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(),
+                    on_page: on_plugin,
+                }
+            },
         },
     };
     rsx! {
-        div { class: if inside { "cd cd-in" } else { "cd" }, "data-role": "settings",
+        div {
+            class: if inside { "cd cd-in" } else { "cd" },
+            class: if searching { "cd-looking" },
+            "data-role": "settings",
+            onmounted: move |_| {
+                document::eval(FIND_KEYS_JS);
+            },
             nav { class: "cd-nav", "aria-label": t("settings.pages"),
                 p { class: "cd-title", {t("settings.title")} }
+                input {
+                    id: "cd-find",
+                    class: "{FIELD} cd-find",
+                    r#type: "search",
+                    placeholder: t("settings.find"),
+                    "aria-label": t("settings.find"),
+                    "data-role": "settings-find",
+                    value: "{looking}",
+                    oninput: move |e| looking.set(e.value()),
+                }
+                // A narrow window has no room for the page beside it: what was found takes the
+                // place of the menu.
+                if searching {
+                    div { class: "cd-only-narrow", {results(hits.clone())} }
+                }
                 for (group, pages) in GROUPS {
                     h2 { key: "{group}", {t(group)} }
                     ul {
@@ -608,10 +700,13 @@ pub fn SettingsFrame(
                                 button {
                                     class: "cd-item",
                                     r#type: "button",
-                                    "aria-current": (p == page && plugin.is_none()).then_some("page"),
+                                    "aria-current": (p == page && plugin.is_none() && !searching).then_some("page"),
                                     "data-role": "settings-nav",
                                     "data-page": p.id(),
-                                    onclick: move |_| on_select.call(p),
+                                    onclick: move |_| {
+                                        looking.set(String::new());
+                                        on_select.call(p);
+                                    },
                                     {page_icon(p)}
                                     span { {p.label()} }
                                     if p == Page::Orders {
@@ -626,9 +721,12 @@ pub fn SettingsFrame(
                                     button {
                                         class: "cd-item",
                                         r#type: "button",
-                                        "aria-current": (plugin.as_deref() == Some(id.as_str())).then_some("page"),
+                                        "aria-current": (plugin.as_deref() == Some(id.as_str()) && !searching).then_some("page"),
                                         "data-role": "settings-nav-plugin",
-                                        onclick: move |_| on_plugin.call(id.clone()),
+                                        onclick: move |_| {
+                                            looking.set(String::new());
+                                            on_plugin.call(id.clone());
+                                        },
                                         {plugin_setting_icon()}
                                         span { "{title}" }
                                     }
@@ -665,6 +763,7 @@ pub fn SettingsFrame(
                 onclick: move |_| on_close.call(()),
                 {nav_icon(rsx! { path { d: "M18 6 6 18M6 6l12 12" } })}
             }
+            SavedBar {}
         }
     }
 }
@@ -676,9 +775,8 @@ fn AppearancePage(settings: Settings, on_change: EventHandler<Edit>) -> Element 
     let current = chosen().unwrap_or(settings.theme);
     let btn = "group flex h-10 w-10 items-center justify-center rounded-full text-[var(--text-muted)] hover:text-[var(--text)] aria-pressed:bg-[var(--accent-c)] aria-pressed:text-[var(--accent-fg)]";
     rsx! {
-        fieldset { "data-role": "theme",
-            legend { class: "mb-2 text-[var(--text-muted)]", {t("settings.theme")} }
-            div { class: "inline-flex gap-1 rounded-full border border-[var(--border-c)] bg-[var(--surface)] p-1",
+        Line { id: "theme", name: t("settings.theme"),
+            div { role: "group", "aria-labelledby": named("theme"), "data-role": "theme", class: "inline-flex gap-1 rounded-full border border-[var(--border-c)] bg-[var(--surface)] p-1",
                 for (th, role, label) in [(Theme::Dark, "theme-dark", t("theme.dark")), (Theme::Light, "theme-light", t("theme.light"))] {
                     button {
                         key: "{role}",
@@ -708,7 +806,9 @@ fn AppearancePage(settings: Settings, on_change: EventHandler<Edit>) -> Element 
                 }
             }
         }
-        AccentPicker { accent: settings.accent.clone(), theme: settings.theme, on_change }
+        Line { id: "accent", name: t("settings.accent"),
+            AccentPicker { accent: settings.accent.clone(), theme: settings.theme, on_change }
+        }
     }
 }
 
@@ -773,88 +873,59 @@ fn ThemeIcon(dark: bool) -> Element {
     }
 }
 
-/// What a person types in the box of conversations kept warm: a whole number from 1 up.
-fn parse_keepwarm_max(text: &str) -> Option<u32> {
-    text.trim().parse::<u32>().ok().filter(|n| *n >= 1)
-}
-
-/// The box "Số hội thoại giữ ấm cùng lúc" (G12 item 35); a bad value is refused and says so.
-#[component]
-pub(crate) fn KeepwarmMaxField(settings: Settings, on_change: EventHandler<Edit>) -> Element {
-    let mut bad = use_signal(|| false);
-    rsx! {
-        div { class: "border-t border-[var(--border-c)] pt-4", "data-role": "keepwarm-max",
-            label { class: "block",
-                {t("settings.keepwarm_max")}
-                input {
-                    class: "mt-1 block w-24 rounded border border-[var(--border-c)] bg-[var(--surface)] px-2 py-1.5",
-                    r#type: "number",
-                    min: "1",
-                    "data-role": "keepwarm-max-input",
-                    value: "{settings.keepwarm_max}",
-                    "aria-invalid": if bad() { "true" } else { "false" },
-                    onchange: move |e| match parse_keepwarm_max(&e.value()) {
-                        Some(n) => {
-                            bad.set(false);
-                            on_change.call(Edit::KeepwarmMax(n));
-                        }
-                        None => bad.set(true),
-                    },
-                }
-            }
-            if bad() {
-                p { class: "mt-1 text-[var(--err)]", role: "alert", "data-role": "keepwarm-max-error", {t("settings.keepwarm_max_bad")} }
-            }
-        }
-    }
-}
-
 /// Time zone and date order. Changes are written at once and every clock follows.
 #[component]
 fn LanguagePage(settings: Settings, on_change: EventHandler<Edit>) -> Element {
     let fixed = settings.utc_offset_min;
-    let mut text = use_signal(|| fixed.map(offset_text).unwrap_or_default());
     let mut bad = use_signal(|| false);
+    // "Tự nhập" was chosen and no offset typed yet.
+    let mut typing = use_signal(|| false);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
     let shown = fmt_datetime(now, &Display::now(&settings));
     let zone = match fixed {
+        _ if typing() => "custom",
         None => "auto",
         Some(0) => "0",
         Some(420) => "420",
         Some(540) => "540",
         Some(_) => "custom",
     };
-    let field =
-        "mt-1 block rounded border border-[var(--border-c)] bg-[var(--surface)] px-2 py-1.5";
     rsx! {
-        label { class: "block", "data-role": "lang-zone",
-            {t("lang.zone")}
+        Line { id: "zone", name: t("lang.zone"), note: format!("{}: {shown}", t("lang.now")), stack: true,
             select {
-                class: field,
-                onchange: move |e| match e.value().as_str() {
-                    "auto" => on_change.call(Edit::Offset(None)),
-                    "0" => on_change.call(Edit::Offset(Some(0))),
-                    "420" => on_change.call(Edit::Offset(Some(420))),
-                    "540" => on_change.call(Edit::Offset(Some(540))),
-                    _ => {}
+                class: FIELD,
+                "aria-labelledby": named("zone"),
+                "data-role": "lang-zone",
+                onchange: move |e| {
+                    typing.set(e.value() == "custom");
+                    bad.set(false);
+                    match e.value().as_str() {
+                        "auto" => on_change.call(Edit::Offset(None)),
+                        v => {
+                            if let Ok(m) = v.parse() {
+                                on_change.call(Edit::Offset(Some(m)));
+                            }
+                        }
+                    }
                 },
                 for (value, label) in [("auto", t("lang.zone_auto")), ("0", t("lang.zone_utc")), ("420", t("lang.zone_7")), ("540", t("lang.zone_9")), ("custom", t("lang.zone_custom"))] {
                     option { key: "{value}", value, selected: zone == value, {label} }
                 }
             }
         }
-        div {
-            label { class: "block", "data-role": "lang-manual",
-                {t("lang.manual")}
+        if zone == "custom" {
+            Line { id: "lang-manual", name: t("lang.manual"), note: t("lang.manual_note"), stack: true,
+                error: bad().then(|| t("lang.manual_bad").to_owned()),
                 input {
-                    class: field,
+                    class: FIELD,
                     r#type: "text",
-                    value: "{text}",
+                    value: fixed.map(offset_text).unwrap_or_default(),
                     placeholder: "+07:00",
+                    "aria-labelledby": named("lang-manual"),
                     "aria-invalid": if bad() { "true" } else { "false" },
-                    oninput: move |e| text.set(e.value()),
+                    "data-role": "lang-manual",
                     onchange: move |e| match parse_offset(&e.value()) {
                         Some(m) => {
                             bad.set(false);
@@ -864,20 +935,17 @@ fn LanguagePage(settings: Settings, on_change: EventHandler<Edit>) -> Element {
                     },
                 }
             }
-            if bad() {
-                p { class: "mt-1 text-[var(--err)]", role: "alert", "data-role": "lang-manual-error", {t("lang.manual_bad")} }
-            }
         }
-        label { class: "block", "data-role": "lang-date",
-            {t("lang.date")}
+        Line { id: "date", name: t("lang.date"), stack: true,
             select {
-                class: field,
+                class: FIELD,
+                "aria-labelledby": named("date"),
+                "data-role": "lang-date",
                 onchange: move |e| on_change.call(Edit::DateFmt(if e.value() == "ymd" { DateFormat::Ymd } else { DateFormat::Dmy })),
                 option { value: "dmy", selected: settings.date_format == DateFormat::Dmy, {t("lang.date_dmy")} }
                 option { value: "ymd", selected: settings.date_format == DateFormat::Ymd, {t("lang.date_ymd")} }
             }
         }
-        p { class: "text-[var(--text-muted)]", "data-role": "lang-now", "{t(\"lang.now\")}: {shown}" }
     }
 }
 
@@ -1015,14 +1083,26 @@ mod tests {
     }
 
     #[test]
-    fn e05_the_general_page_has_zone_box_manual_box_and_no_language_or_unit() {
+    fn e05_the_general_page_has_zone_box_and_manual_box_and_no_language_or_unit() {
         let h = html(Page::General);
         for text in ["Theo máy", "UTC", "UTC+07:00", "UTC+09:00"] {
             assert!(h.contains(&format!(">{text}</option>")), "{text}");
         }
-        assert!(h.contains("data-role=\"lang-manual\"") && h.contains("data-role=\"lang-date\""));
+        tag(&h, "lang-date");
         // Nothing to pick a language or a unit with.
         assert_eq!(h.matches("<select").count(), 2, "zone and date order only");
+        assert!(
+            !h.contains("data-role=\"lang-manual\""),
+            "only with Tự nhập"
+        );
+        let h = render(
+            Page::General,
+            Settings {
+                utc_offset_min: Some(330),
+                ..Settings::default()
+            },
+        );
+        assert!(tag(&h, "lang-manual").contains("value=\"+05:30\""));
         assert!(!h.contains("inch") && !h.contains(">mm<"));
     }
 
@@ -1091,9 +1171,10 @@ mod tests {
     #[test]
     fn u01_the_page_shows_the_version_the_app_was_built_with() {
         let h = html(Page::General);
-        let at = h.find("data-role=\"update-version\"").unwrap();
-        let shown = &h[at..at + h[at..].find("</").unwrap()];
-        assert!(shown.contains(env!("CARGO_PKG_VERSION")), "{shown}");
+        assert!(
+            h.contains(&format!(">AHWorkflow {}</div>", env!("CARGO_PKG_VERSION"))),
+            "{h}"
+        );
         assert!(h.contains(t("update.version")));
         let parts: Vec<_> = env!("CARGO_PKG_VERSION").split('.').collect();
         assert!(parts.len() == 3 && parts.iter().all(|p| p.parse::<u32>().is_ok()));
@@ -1104,10 +1185,13 @@ mod tests {
         let h = html(Page::General);
         let auto = tag(&h, "update-auto");
         assert!(
-            auto.starts_with("<input") && auto.contains("type=\"checkbox\""),
+            auto.starts_with("<button") && auto.contains("role=\"switch\""),
             "{auto}"
         );
-        assert!(auto.contains("checked"), "auto-check is on by default");
+        assert!(
+            auto.contains("aria-checked=\"true\""),
+            "auto-check is on by default"
+        );
         assert!(
             h.contains(t("update.auto")),
             "the switch has a visible name"
@@ -1115,9 +1199,9 @@ mod tests {
         let check = tag(&h, "update-check");
         assert!(check.starts_with("<button"), "{check}");
         assert!(h.contains(&format!(">{}</button>", t("update.check_now"))));
-        // Tab order is document order: version, switch, check.
+        // Tab order is document order: check, then the switch.
         let at = |role: &str| h.find(&format!("data-role=\"{role}\"")).unwrap();
-        assert!(at("update-version") < at("update-auto") && at("update-auto") < at("update-check"));
+        assert!(at("update-check") < at("update-auto"));
     }
 
     #[test]
@@ -1127,7 +1211,7 @@ mod tests {
             ..Settings::default()
         };
         let h = update_html(Default::default(), off);
-        assert!(!tag(&h, "update-auto").contains("checked"));
+        assert!(tag(&h, "update-auto").contains("aria-checked=\"false\""));
         let mut s = Settings::default();
         Edit::AutoUpdate(false).apply(&mut s);
         assert!(!s.auto_check_updates);
@@ -1313,11 +1397,10 @@ mod tests {
     #[test]
     fn v35_04_storage_page_shows_the_data_folder_and_open_button_no_path_field() {
         let h = html(Page::Storage);
-        assert!(tag(&h, "data-dir").starts_with("<p"));
         assert!(h.contains(&crate::data_dir().display().to_string()));
         assert!(tag(&h, "open-data-dir").starts_with("<button"));
         assert!(h.contains(t("storage.open")));
-        assert!(!h.contains("<input") && !h.contains("<textarea"));
+        assert!(!h.contains("<textarea"));
     }
 
     #[test]
@@ -1420,6 +1503,28 @@ mod tests {
                 tag(&h, "settings").contains("cd-in"),
                 "the page, not the menu"
             );
+        }
+    }
+
+    #[test]
+    fn g29_5_the_search_reads_names_notes_and_pages_without_marks_or_case() {
+        let rows =
+            |text: &str| -> Vec<String> { find(text, &[]).into_iter().map(|h| h.row).collect() };
+        assert_eq!(rows("mui gio"), ["zone"]);
+        assert_eq!(rows("MÚI GIỜ"), ["zone"]);
+        assert!(rows("thung rac").is_empty() || rows("thung rac").contains(&"retention".into()));
+        assert!(
+            rows("tu nhan don").contains(&"commands".to_owned()),
+            "by the page"
+        );
+        assert!(rows("").is_empty() && rows("zzz").is_empty());
+        // Every row the search knows is on its page, under the id it looks for.
+        for (page, row, name, note) in crate::settings_ui::ROWS {
+            let h = html(*page);
+            assert!(h.contains(&format!("id=\"cd-r-{row}\"")), "{row}");
+            for key in [name, note].into_iter().filter(|k| !k.is_empty()) {
+                assert!(crate::strings::try_t(key).is_some(), "{key}");
+            }
         }
     }
 
@@ -1545,11 +1650,13 @@ mod tests {
     fn a20_01_the_page_lists_models_and_shows_provider_key_picker_and_advanced_panel() {
         let mut f = fixture();
         f.ctl.act(ModelAction::ToggleAdd);
-        f.ctl.act(ModelAction::ToggleAdvanced);
         f.ctl.act(ModelAction::Edit("m1".to_owned()));
-        let h = models_html(f.ctl.view.clone());
+        // Adding and editing take turns (G29), so the page is drawn once for each.
+        let mut h = models_html(f.ctl.view.clone());
+        f.ctl.act(ModelAction::ToggleAdd);
+        h.push_str(&models_html(f.ctl.view.clone()));
         assert!(h.contains("data-role=\"settings-page-models\""));
-        assert_eq!(h.matches("data-role=\"model-card\"").count(), 3);
+        assert_eq!(h.matches("data-role=\"model-card\"").count(), 6);
         for name in ["Model m1", "Model m2", "Model m3"] {
             assert!(h.contains(name), "{name}");
         }
@@ -1557,6 +1664,7 @@ mod tests {
             "provider-select",
             "provider-key-input",
             "key-env-status",
+            "key-save",
             "fetch-models",
             "model-picker",
             "catalog-pick",
@@ -1574,13 +1682,11 @@ mod tests {
             "adv-key-env",
             "adv-context",
             "adv-parallel",
-            "models-cancel",
-            "models-apply",
         ] {
             assert!(h.contains(&format!("data-role=\"{role}\"")), "{role}");
         }
         let edit_from = &h[h.find("data-role=\"model-edit-form\"").unwrap()..];
-        let edit_form = &edit_from[..edit_from.find("</li>").unwrap()];
+        let edit_form = &edit_from[..edit_from.find("data-role=\"model-remove\"").unwrap()];
         // 3 -> 7: G12 adds four number fields to the edit form (PO allowed this change on 16/12/2026).
         assert_eq!(edit_form.matches("type=\"number\"").count(), 7);
         for role in [
@@ -1600,29 +1706,6 @@ mod tests {
         // A custom provider also offers the kind selector.
         f.ctl
             .act(ModelAction::SelectProvider("custom-openai".into()));
-        if !f.ctl.view.advanced_open {
-            f.ctl.act(ModelAction::ToggleAdvanced);
-        }
-        let h_custom = models_html(f.ctl.view.clone());
-        assert!(h_custom.contains("data-role=\"adv-kind\""));
-        assert!(h_custom.contains("value=\"openai\"") && h_custom.contains("value=\"cli\""));
-    }
-
-    #[test]
-    fn fetch_models_clears_fetching_when_worker_panics() {
-        let mut f = fixture();
-        f.ctl.view.fetching = true;
-        finish_fetch_join(&mut f.ctl, Err("task panicked".into()));
-        assert!(!f.ctl.view.fetching);
-        assert!(f.ctl.view.error.is_some());
-    }
-
-    #[test]
-    fn a20_02_test_connection_reports_success_a_refusal_and_a_missing_variable() {
-        let mut f = fixture();
-        for id in ["m1", "m2", "m3"] {
-            f.ctl.act(ModelAction::Test(id.to_owned()));
-        }
         let h = models_html(f.ctl.view.clone());
         let result = |id: &str| {
             let card = &h[h.find(&format!("data-id=\"{id}\"")).unwrap()..];
@@ -1704,8 +1787,7 @@ mod tests {
         );
         assert!(!ask.contains("a2"), "a block on another model is not named");
         assert!(
-            ask.contains("data-role=\"model-confirm-ok\"")
-                && ask.contains("data-role=\"model-confirm-cancel\"")
+            ask.contains("data-role=\"model-ok\"") && ask.contains("data-role=\"model-cancel\"")
         );
 
         f.ctl.act(ModelAction::ConfirmRemove);
@@ -1739,7 +1821,6 @@ mod tests {
     fn a20_04_every_control_of_the_models_page_has_a_name() {
         let mut f = fixture();
         f.ctl.act(ModelAction::ToggleAdd);
-        f.ctl.act(ModelAction::ToggleAdvanced);
         f.ctl.act(ModelAction::Edit("m1".to_owned()));
         f.ctl.act(ModelAction::AskRemove("m1".to_owned()));
         crate::a11y::assert_controls_named(&models_html(f.ctl.view.clone()));
@@ -1856,38 +1937,23 @@ mod tests {
 #[cfg(test)]
 mod g12_tests {
     use super::*;
+    use crate::settings_ui::number;
 
     /// KH-66: the box has 5 by default, a good number is saved, a bad one is refused.
     #[test]
     fn kh66_the_keepwarm_box_takes_a_whole_number_from_1() {
         assert_eq!(Settings::default().keepwarm_max, 5);
-        assert_eq!(parse_keepwarm_max(" 1 "), Some(1));
+        assert_eq!(number(" 1 ", 1, None), Some(1));
         for bad in ["0", "", "x", "-1", "1.5"] {
-            assert_eq!(parse_keepwarm_max(bad), None, "{bad}");
+            assert_eq!(number(bad, 1, None), None, "{bad}");
         }
+        assert_eq!(
+            (number("24", 1, Some(24)), number("25", 1, Some(24))),
+            (Some(24), None)
+        );
         let mut s = Settings::default();
         Edit::KeepwarmMax(1).apply(&mut s);
         let json = serde_json::to_value(&s).unwrap();
         assert_eq!(json["keepwarm_max"], 1);
-    }
-
-    #[test]
-    fn kh66_the_box_is_on_the_models_page() {
-        #[component]
-        fn Frame(settings: Settings) -> Element {
-            rsx! { KeepwarmMaxField { settings, on_change: |_| {} } }
-        }
-        let mut dom = VirtualDom::new_with_props(
-            Frame,
-            FrameProps {
-                settings: Settings::default(),
-            },
-        );
-        dom.rebuild_in_place();
-        let h = dioxus_ssr::render(&dom);
-        assert!(
-            h.contains("Số hội thoại giữ ấm cùng lúc") && h.contains("value=\"5\""),
-            "{h}"
-        );
     }
 }

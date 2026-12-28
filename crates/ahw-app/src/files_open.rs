@@ -4,12 +4,14 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::sync::Arc;
 
 pub use ahw_core::settings::{FileOpenRule, normalize_ext};
 use ahw_core::settings::{Settings, SettingsStore};
 use dioxus::prelude::*;
 
+use crate::settings_ui::{BUTTON, DANGER, FIELD, MAIN, Part, Saved, say};
 use crate::strings::t;
 
 /// Returns the lowercased extension after the last dot of a file name, or `None` for dotfiles,
@@ -246,32 +248,66 @@ pub fn FilesSettingsView(
     #[props(default)] on_change_program: EventHandler<String>,
     #[props(default)] on_remove: EventHandler<String>,
 ) -> Element {
-    let field_cls = "w-full min-w-0 rounded border border-[var(--border-c)] bg-[var(--surface)] px-2.5 py-1.5 text-sm text-[var(--text)] sm:w-44";
-    let btn_cls = "inline-flex shrink-0 items-center justify-center rounded border border-[var(--border-c)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--text)] hover:bg-[var(--hover-bg)]";
     let ask_text = state
         .pending_replace
         .as_ref()
         .map(|p| t("files.rule_replace_ask").replace("{ext}", &p.ext));
 
     rsx! {
-        div { class: "flex min-w-0 flex-col gap-4 text-[var(--text)]", "data-role": "files-rules-section",
-            div { class: "flex min-w-0 flex-col gap-2",
-                h2 { class: "text-sm font-medium text-[var(--text)]", {t("files.rules_title")} }
-                div { class: "flex min-w-0 flex-wrap items-end gap-2",
-                    label { class: "flex min-w-0 flex-col gap-1 text-xs text-[var(--text-muted)]",
-                        {t("files.rule_ext_label")}
-                        input {
-                            class: field_cls,
-                            r#type: "text",
-                            value: "{state.ext_input}",
-                            placeholder: t("files.rule_ext_placeholder"),
-                            "aria-invalid": if state.ext_error.is_some() { "true" } else { "false" },
-                            "data-role": "files-rule-ext",
-                            oninput: move |e| on_ext_input.call(e.value()),
+        Part { title: t("files.rules_title"), note: t("files.rules_note"), role: "files-rules-section",
+            div { id: "cd-r-rules",
+                if settings.file_open_rules.is_empty() {
+                    p { class: "cd-note", "data-role": "files-rules-empty", {t("files.rules_empty")} }
+                }
+                for rule in settings.file_open_rules.clone() {
+                    {
+                        let ext = rule.ext.clone();
+                        let (for_change, for_remove) = (ext.clone(), ext.clone());
+                        let missing = !Path::new(&rule.program).is_file();
+                        rsx! {
+                            div { key: "{ext}", class: "cd-line cd-stack", "data-role": "files-rule-row",
+                                div {
+                                    div { ".{ext} · {program_file_name(&rule.program)}" }
+                                    p { class: "cd-small truncate", title: "{rule.program}", "{rule.program}" }
+                                    if missing {
+                                        p { class: "cd-err", "data-role": "files-rule-missing", {t("files.rule_missing")} }
+                                    }
+                                }
+                                div { class: "cd-end",
+                                    button {
+                                        class: BUTTON,
+                                        r#type: "button",
+                                        "aria-label": format!("{} .{ext}", t("files.rule_change_of")),
+                                        "data-role": "files-rule-change",
+                                        onclick: move |_| on_change_program.call(for_change.clone()),
+                                        {t("files.rule_change")}
+                                    }
+                                    button {
+                                        class: DANGER,
+                                        r#type: "button",
+                                        "aria-label": format!("{} .{ext}", t("files.rule_remove")),
+                                        "data-role": "files-rule-remove",
+                                        onclick: move |_| on_remove.call(for_remove.clone()),
+                                        {t("files.rule_remove")}
+                                    }
+                                }
+                            }
                         }
                     }
+                }
+                div { class: "cd-add",
+                    input {
+                        class: FIELD,
+                        r#type: "text",
+                        value: "{state.ext_input}",
+                        placeholder: t("files.rule_ext_placeholder"),
+                        "aria-label": t("files.rule_ext_label"),
+                        "aria-invalid": if state.ext_error.is_some() { "true" } else { "false" },
+                        "data-role": "files-rule-ext",
+                        oninput: move |e| on_ext_input.call(e.value()),
+                    }
                     button {
-                        class: btn_cls,
+                        class: BUTTON,
                         r#type: "button",
                         "data-role": "files-rule-pick",
                         onclick: move |_| on_add.call(()),
@@ -279,95 +315,25 @@ pub fn FilesSettingsView(
                     }
                 }
                 if let Some(err) = &state.ext_error {
-                    p {
-                        class: "text-xs text-[var(--err)]",
-                        role: "alert",
-                        "data-role": "files-rule-error",
-                        "{err}"
-                    }
+                    p { class: "cd-err", role: "alert", "data-role": "files-rule-error", "{err}" }
                 }
-            }
-
-            if let Some(question) = ask_text {
-                div {
-                    class: "flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] p-3",
-                    role: "region",
-                    "aria-label": "{question}",
-                    "data-role": "files-rule-replace-card",
-                    p { class: "text-xs text-[var(--text)]", "{question}" }
-                    div { class: "flex flex-wrap gap-2",
-                        button {
-                            class: btn_cls,
-                            r#type: "button",
-                            "data-role": "files-rule-replace-confirm",
-                            onclick: move |_| on_confirm_replace.call(()),
-                            {t("files.rule_replace_confirm")}
-                        }
-                        button {
-                            class: btn_cls,
-                            r#type: "button",
-                            "data-role": "files-rule-replace-cancel",
-                            onclick: move |_| on_cancel_replace.call(()),
-                            {t("files.rule_replace_cancel")}
-                        }
-                    }
-                }
-            }
-
-            if settings.file_open_rules.is_empty() {
-                p {
-                    class: "text-sm text-[var(--text-muted)]",
-                    "data-role": "files-rules-empty",
-                    {t("files.rules_empty")}
-                }
-            } else {
-                ul { class: "flex min-w-0 flex-col gap-2", "data-role": "files-rules-list",
-                    for rule in &settings.file_open_rules {
-                        {
-                            let ext = rule.ext.clone();
-                            let ext_for_change = ext.clone();
-                            let ext_for_remove = ext.clone();
-                            let prog_name = program_file_name(&rule.program);
-                            let missing = !Path::new(&rule.program).is_file();
-                            rsx! {
-                                li {
-                                    key: "{ext}",
-                                    class: "flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-c)] bg-[var(--surface)] px-3 py-2",
-                                    "data-role": "files-rule-row",
-                                    div { class: "min-w-0 flex-1 space-y-0.5",
-                                        p { class: "text-sm font-medium text-[var(--text)]", ".{ext} · {prog_name}" }
-                                        p {
-                                            class: "truncate text-xs text-[var(--text-muted)]",
-                                            title: "{rule.program}",
-                                            "{rule.program}"
-                                        }
-                                        if missing {
-                                            p {
-                                                class: "text-xs text-[var(--err)]",
-                                                "data-role": "files-rule-missing",
-                                                {t("files.rule_missing")}
-                                            }
-                                        }
-                                    }
-                                    div { class: "flex shrink-0 flex-wrap items-center gap-2",
-                                        button {
-                                            class: btn_cls,
-                                            r#type: "button",
-                                            "aria-label": format!("{} .{ext}", t("files.rule_change")),
-                                            "data-role": "files-rule-change",
-                                            onclick: move |_| on_change_program.call(ext_for_change.clone()),
-                                            {t("files.rule_change")}
-                                        }
-                                        button {
-                                            class: btn_cls,
-                                            r#type: "button",
-                                            "aria-label": format!("{} .{ext}", t("files.rule_remove")),
-                                            "data-role": "files-rule-remove",
-                                            onclick: move |_| on_remove.call(ext_for_remove.clone()),
-                                            {t("files.rule_remove")}
-                                        }
-                                    }
-                                }
+                if let Some(question) = ask_text {
+                    div { class: "cd-line cd-stack", role: "region", "aria-label": "{question}", "data-role": "files-rule-replace-card",
+                        p { "{question}" }
+                        div { class: "cd-end",
+                            button {
+                                class: BUTTON,
+                                r#type: "button",
+                                "data-role": "files-rule-replace-cancel",
+                                onclick: move |_| on_cancel_replace.call(()),
+                                {t("files.rule_replace_cancel")}
+                            }
+                            button {
+                                class: MAIN,
+                                r#type: "button",
+                                "data-role": "files-rule-replace-confirm",
+                                onclick: move |_| on_confirm_replace.call(()),
+                                {t("files.rule_replace_confirm")}
                             }
                         }
                     }
@@ -380,6 +346,7 @@ pub fn FilesSettingsView(
 #[component]
 pub fn FilesSettingsPage(settings: Settings) -> Element {
     let store = try_use_context::<Arc<SettingsStore>>();
+    let saved = try_use_context::<Saved>();
     let mut ctl = use_signal(FilesRulesController::default);
     let mut current = use_signal(move || settings.clone());
     if let Some(s) = &store {
@@ -391,6 +358,27 @@ pub fn FilesSettingsPage(settings: Settings) -> Element {
 
     let snapshot = current.read().clone();
     let state = ctl.read().clone();
+    let rules = snapshot.file_open_rules.clone();
+    let undo_store = store.clone();
+    let done = use_callback(move |()| {
+        let Some(store) = undo_store.clone() else {
+            return;
+        };
+        let (before, after) = (rules.clone(), store.get().file_open_rules);
+        let undo = move || {
+            let mut same = true;
+            let put = store.update(|s| {
+                same = s.file_open_rules == after;
+                if same {
+                    s.file_open_rules.clone_from(&before);
+                }
+            });
+            put.map_err(|e| e.to_string())?;
+            same.then_some(())
+                .ok_or_else(|| t("settings.changed_since").to_owned())
+        };
+        say(saved, t("settings.saved"), Some(Rc::new(undo)));
+    });
 
     rsx! {
         FilesSettingsView {
@@ -408,6 +396,7 @@ pub fn FilesSettingsPage(settings: Settings) -> Element {
                     let picker = SystemExePicker;
                     let mut guard = ctl.write();
                     if guard.try_add(&mut s, store.as_deref(), &picker) {
+                        done.call(());
                         current.set(s);
                     }
                 }
@@ -418,6 +407,7 @@ pub fn FilesSettingsPage(settings: Settings) -> Element {
                     let mut s = store.as_ref().map_or_else(|| current.read().clone(), |st| st.get());
                     let mut guard = ctl.write();
                     if guard.confirm_replace(&mut s, store.as_deref()) {
+                        done.call(());
                         current.set(s);
                     }
                 }
@@ -432,6 +422,7 @@ pub fn FilesSettingsPage(settings: Settings) -> Element {
                     let picker = SystemExePicker;
                     let mut guard = ctl.write();
                     if guard.change_program(&mut s, store.as_deref(), &ext, &picker) {
+                        done.call(());
                         current.set(s);
                     }
                 }
@@ -442,6 +433,7 @@ pub fn FilesSettingsPage(settings: Settings) -> Element {
                     let mut s = store.as_ref().map_or_else(|| current.read().clone(), |st| st.get());
                     let mut guard = ctl.write();
                     if guard.remove_rule(&mut s, store.as_deref(), &ext) {
+                        done.call(());
                         current.set(s);
                     }
                 }

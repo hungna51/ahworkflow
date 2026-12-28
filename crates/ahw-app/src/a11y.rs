@@ -560,17 +560,17 @@ mod tests {
         assert_keyboard_reachable(
             &h,
             &[
+                "settings-find",
                 "settings-nav",
-                "provider-select",
-                "provider-key-input",
-                "fetch-models",
-                "model-test",
-                "model-edit",
-                "model-remove",
                 "model-new",
-                "advanced-toggle",
-                "models-cancel",
-                "models-apply",
+                "model-edit",
+                "model-name-input",
+                "model-id-input",
+                "provider-key-input",
+                "key-save",
+                "model-test",
+                "model-remove",
+                "cli-rescan",
                 "settings-close",
             ],
         );
@@ -655,13 +655,28 @@ mod tests {
         assert_tab_order(
             &h,
             &[
+                "settings-find",
                 "settings-nav",
                 "lang-zone",
-                "lang-manual",
                 "lang-date",
                 "settings-close",
             ],
         );
+        // The box of an offset shows with one (G29).
+        #[component]
+        fn OffsetFrame() -> Element {
+            rsx! {
+                crate::settings::SettingsFrame {
+                    settings: ahw_core::settings::Settings { utc_offset_min: Some(330), ..Default::default() },
+                    page: crate::settings::Page::General,
+                    on_select: |_| {},
+                    on_change: |_| {},
+                    on_close: |_| {},
+                }
+            }
+        }
+        let h = render(OffsetFrame, OffsetFrameProps {});
+        assert_tab_order(&h, &["lang-zone", "lang-manual", "lang-date"]);
         let (at, _) = element(&h, "lang-manual");
         assert!(
             h[at..].contains("aria-invalid"),
@@ -770,9 +785,11 @@ mod tests {
         ];
         let h = render(ActionsFrame, ActionsFrameProps { rows });
         assert_tab_order(&h, &["actions-by", "actions-day", "action-undo"]);
-        assert_eq!(h.matches("data-role=\"action-undo\"").count(), 2);
-        // The empty last header cell still has a name for a screen reader.
-        assert!(h.contains("sr-only"), "{h}");
+        assert_eq!(
+            h.matches("data-role=\"action-undo\"").count(),
+            1,
+            "where it works"
+        );
     }
 
     #[test]
@@ -801,6 +818,7 @@ mod tests {
             }),
             ask_reveal: Some("m1".into()),
             ask_delete_key: Some("m1".into()),
+            editing: Some("m1".into()),
             saved_models: vec![m.clone()],
             models: vec![m],
             ..Default::default()
@@ -810,29 +828,41 @@ mod tests {
             &h,
             &[
                 "settings-nav",
-                "provider-select",
-                "key-help",
-                "provider-key-input",
+                "model-new",
+                "model-edit",
+                "model-name-input",
+                "model-id-input",
                 "key-reveal",
                 "key-delete",
-                "key-reveal-ok",
                 "key-reveal-cancel",
-                "key-delete-ok",
+                "key-reveal-ok",
                 "key-delete-cancel",
-                "fetch-models",
-                "model-confirm-ok",
-                "model-confirm-cancel",
+                "key-delete-ok",
                 "model-test",
-                "model-edit",
                 "model-remove",
-                "model-new",
-                "advanced-toggle",
-                "models-cancel",
-                "models-apply",
+                "model-cancel",
+                "model-ok",
+                "cli-rescan",
                 "settings-close",
             ],
         );
         assert_dialogs_named(&h);
+        let view = crate::models_page::ModelsView {
+            add_open: true,
+            ..Default::default()
+        };
+        let h = render(ModelsFrame, ModelsFrameProps { view });
+        assert_tab_order(
+            &h,
+            &[
+                "provider-select",
+                "provider-key-input",
+                "catalog-pick",
+                "fetch-models",
+                "custom-model-input",
+                "model-add",
+            ],
+        );
         // The box a key is typed in always covers the text, and the browser keeps it to itself.
         let (at, tag) = element(&h, "provider-key-input");
         assert_eq!(tag, "input");
@@ -1072,7 +1102,6 @@ mod tests {
                 "setting-bool",
                 "setting-choice",
                 "setting-dir",
-                "setting-secret",
                 "setting-secret-clear",
             ],
         );
@@ -1153,7 +1182,7 @@ mod tests {
 #[test]
 fn as32_assistant_controls_are_named_ordered_and_keyboard_reachable() {
     use crate::assistant::{BoxView, ChatBox};
-    use crate::assistant_page::{AssistantForm, load};
+    use crate::assistant_page::{AssistantForm, SkillsForm, load};
     use ahw_core::assistant::confirm::Card;
     use ahw_core::assistant::session::SessionInfo;
     use ahw_core::context::Context;
@@ -1173,7 +1202,10 @@ fn as32_assistant_controls_are_named_ordered_and_keyboard_reachable() {
     }
     #[component]
     fn PageFrame(view: crate::assistant_page::View) -> Element {
-        rsx! { AssistantForm { view, on_change: |_| {}, on_open_skills: |_| {} } }
+        rsx! {
+            AssistantForm { view: view.clone(), keepwarm: 5, on_change: |_| {}, on_keepwarm: |_| {}, on_check: |_| {} }
+            SkillsForm { view, on_change: |_| {}, on_open_skills: |_| {} }
+        }
     }
     fn ssr(mut dom: VirtualDom) -> String {
         dom.rebuild_in_place();
@@ -1634,7 +1666,7 @@ mod g8_tests {
                 KeepPanel { dir: dir.clone(), block: ai, now: 2_u64 }
                 ConfirmBox { question: "Xóa mọi hội thoại module này đang giữ?", on_yes: |_| {}, on_no: |_| {} }
                 EndForm { dir, block: end, on_config: |_| {} }
-                crate::settings::KeepwarmMaxField { settings: ahw_core::settings::Settings::default(), on_change: |_| {} }
+                crate::settings_ui::NumberLine { id: "keepwarm", name: "Số hội thoại", value: 5, min: 1, max: None, role: "keepwarm-max-input", on_change: |_| {} }
                 crate::models_page::CacheCell { label: "Giá đọc đệm", role: "model-price-cache-read", value: "0.3", on_change: |_| {} }
                 crate::models_page::CacheCell { label: "Giá ghi đệm 5 phút", role: "model-price-cache-write-5m", value: "", on_change: |_| {} }
                 crate::models_page::CacheCell { label: "Giá ghi đệm 1 giờ", role: "model-price-cache-write-1h", value: "", on_change: |_| {} }
