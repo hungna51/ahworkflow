@@ -1153,7 +1153,7 @@ mod tests {
 #[test]
 fn as32_assistant_controls_are_named_ordered_and_keyboard_reachable() {
     use crate::assistant::{BoxView, ChatBox};
-    use crate::assistant_page::{AssistantForm, load};
+    use crate::assistant_page::{AssistantForm, SkillsForm, load};
     use ahw_core::assistant::confirm::Card;
     use ahw_core::assistant::session::SessionInfo;
     use ahw_core::context::Context;
@@ -1173,7 +1173,10 @@ fn as32_assistant_controls_are_named_ordered_and_keyboard_reachable() {
     }
     #[component]
     fn PageFrame(view: crate::assistant_page::View) -> Element {
-        rsx! { AssistantForm { view, on_change: |_| {}, on_open_skills: |_| {} } }
+        rsx! {
+            AssistantForm { view: view.clone(), on_change: |_| {} }
+            SkillsForm { view, on_change: |_| {}, on_open_skills: |_| {} }
+        }
     }
     fn ssr(mut dom: VirtualDom) -> String {
         dom.rebuild_in_place();
