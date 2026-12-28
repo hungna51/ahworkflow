@@ -68,6 +68,8 @@ function placeAll(map) {
   const balls = [...of].sort((a, b) => b[1].length - a[1].length);
   const size = n => 6 + 7 * Math.cbrt(n);
   const first = size(balls[0]?.[1].length ?? 0), put = [];
+  // Made up from the number alone, so that the same map comes out each time.
+  const any = i => { const f = Math.sin(i * 12.9898) * 43758.5453; return f - Math.floor(f); };
   balls.forEach(([k, all], j) => {
     const R = size(all.length), t = j * 2.399963, u = flat ? 0 : 0.92 * (1 - 2 * ((j * 0.618034) % 1)), q = Math.sqrt(1 - u * u);
     let far = j ? first + R + 6 : 0;
@@ -78,21 +80,20 @@ function placeAll(map) {
     put.push(o);
     all.forEach((v, i) => {
       // Plates of one shape would lie on each other: each a little aside, the same way each time.
-      const e = i * 2.399963, w = 1 - 2 * ((i * 0.618034) % 1), h = Math.sqrt(1 - w * w), a = 0.03 + 0.05 * ((i % 13) / 13);
+      const e = 6.2832 * any(i + 1), w = 1 - 2 * any(i + 0.5), h = Math.sqrt(1 - w * w), a = 0.07 * any(i + 0.25);
       let x, y, z;
       if (v.o) {
         [x, y, z] = v.o.map(n => n / 100);
         // The store's cube into a ball.
         const d = Math.hypot(x, y, z) || 1, m = Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) / d;
         x = x * m + a * h * Math.cos(e); y = y * m + a * h * Math.sin(e); z = z * m + a * w;
-      } else { x = 1.12 * h * Math.cos(e); y = 1.12 * h * Math.sin(e); z = 1.12 * w; }
+      } else { const far = 0.75 + 5 * a; x = far * h * Math.cos(e); y = far * h * Math.sin(e); z = far * w; }
       v.x = o.x + R * x; v.y = o.y + R * y; v.z = flat ? 0 : o.z + R * z;
     });
     if (k) V.push({ hub: k, g: -1, x: o.x, y: o.y, z: flat ? 0 : o.z, n: all.length });
   });
-  let far = 1;
-  for (const p of put) far = Math.max(far, Math.hypot(p.x, p.y, p.z) + p.R);
-  for (const v of V) { v.x *= 235 / far; v.y *= 235 / far; v.z *= 235 / far; }
+  const out = V.map(v => Math.hypot(v.x, v.y, v.z)).sort((a, b) => a - b)[Math.floor(V.length * 0.985)] || 1;
+  for (const v of V) { v.x *= 235 / out; v.y *= 235 / out; v.z *= 235 / out; }
 }
 
 // Many points: squares, one colour at a time, the far ones first. No line but those of the chosen one.
@@ -115,7 +116,7 @@ function paintAll(x, w, h, look) {
     const q = at2(v);
     q.j = j;
     if (q.x < -20 || q.y < -20 || q.x > w + 20 || q.y > h + 20) continue;
-    q.r = v.hub ? (5 + Math.min(8, Math.cbrt(v.n) / 2)) * q.f : dot * q.f;
+    q.r = v.hub ? (2.5 + Math.min(10, Math.cbrt(v.n) * 0.7)) * q.f : dot * q.f;
     P.push(q);
     if (v.hub || j === chosen) continue;
     const band = bands[q.d > 60 ? 0 : q.d > -60 ? 1 : 2], col = only && v.noi !== only ? "dim" : colorOf(v, j);
