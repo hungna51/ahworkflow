@@ -8,6 +8,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use crate::cong_ty::{self, For};
 use crate::context::{Context, Registration};
 use crate::plugin::{self, DEFAULT_TIMEOUT_S};
 use crate::plugin_settings::{PluginEnv, ProcessEnv};
@@ -83,13 +84,39 @@ pub(crate) fn provide_env(ctx: &Context, name: &str, env: Arc<PluginEnv>) -> Reg
 pub(crate) fn plugin_secrets(ctx: &Context) -> Vec<String> {
     let envs = ctx.service_keys(ENV_PREFIX).into_iter();
     let envs = envs.filter_map(|k| ctx.service::<Arc<PluginEnv>>(&k));
-    envs.filter_map(|env| env.resolve().ok())
-        .flat_map(|e| e.secrets)
-        .collect()
+    envs.flat_map(|env| env.secrets()).collect()
 }
 
 pub fn get(ctx: &Context, name: &str) -> Option<Arc<ToolDef>> {
     ctx.service(&format!("{KEY_PREFIX}{name}"))
+}
+
+/// The read tools of store plugin `plugin`.
+pub(crate) fn of_store(ctx: &Context, plugin: &str) -> Vec<Arc<ToolDef>> {
+    (names(ctx).iter())
+        .filter(|name| {
+            let env = ctx.service::<Arc<PluginEnv>>(&format!("{ENV_PREFIX}{name}"));
+            env.is_some_and(|e| e.is_store() && e.dir.file_name().is_some_and(|d| d == plugin))
+        })
+        .filter_map(|name| get(ctx, name))
+        .filter(|d| d.level == ToolLevel::Read)
+        .collect()
+}
+
+/// The schema of `def` for a model that may choose the company (G30).
+pub fn schema_of(ctx: &Context, def: &ToolDef) -> Value {
+    let mut schema = def.input_schema.clone();
+    let env = ctx.service::<Arc<PluginEnv>>(&format!("{ENV_PREFIX}{}", def.name));
+    if env.is_some_and(|e| e.is_store()) {
+        if !schema.is_object() {
+            schema = json!({ "type": "object" });
+        }
+        schema["properties"][cong_ty::ARG] = json!({
+            "type": "string",
+            "description": "Tên công ty có kho cần tra. Bỏ trống khi chỉ có một công ty. Người dùng nói \"kho này\" thì xem công ty đang chọn ở `company_list`."
+        });
+    }
+    schema
 }
 
 /// Every registered tool name, sorted.
@@ -132,6 +159,51 @@ pub fn call_hiding(
     if !allowed {
         return Err(format!("công cụ `{name}` không được phép dùng ở khối này"));
     }
+    let env = ctx.service::<Arc<PluginEnv>>(&format!("{ENV_PREFIX}{name}"));
+    let mut args = args.clone();
+    // The company a store tool is asked about is for the app, not for the plugin (G30).
+    let company = match (&env, args.as_object_mut()) {
+        (Some(env), Some(o)) if env.is_store() => o.remove(cong_ty::ARG),
+        _ => None,
+    };
+    let company = match &company {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.as_str()),
+        Some(_) => return Err(format!("công cụ `{name}`: `{}` phải là chữ", cong_ty::ARG)),
+    };
+    run(
+        ctx,
+        name,
+        &def,
+        &args,
+        (workspace, job, secrets),
+        For::Named(company),
+    )
+}
+
+/// Runs a read tool for the company `who` says, whatever a block was granted: the caller chose it.
+pub(crate) fn call_for(
+    ctx: &Context,
+    name: &str,
+    args: &Value,
+    workspace: &Path,
+    who: For<'_>,
+) -> Result<Value, String> {
+    let def = get(ctx, name).ok_or_else(|| format!("không có công cụ `{name}`"))?;
+    if def.level != ToolLevel::Read {
+        return Err(format!("công cụ `{name}` không chỉ để đọc"));
+    }
+    run(ctx, name, &def, args, (workspace, "", &[]), who)
+}
+
+fn run(
+    ctx: &Context,
+    name: &str,
+    def: &ToolDef,
+    args: &Value,
+    (workspace, job, secrets): (&Path, &str, &[String]),
+    who: For<'_>,
+) -> Result<Value, String> {
     let Value::Object(inputs) = args else {
         return Err(format!(
             "công cụ `{name}`: đối số phải là một đối tượng json"
@@ -149,10 +221,11 @@ pub fn call_hiding(
         config: &config,
         inputs,
     };
-    let mut settings = match ctx.service::<Arc<PluginEnv>>(&format!("{ENV_PREFIX}{name}")) {
-        Some(env) => env.resolve()?,
-        None => ProcessEnv::default(),
-    };
+    let (mut settings, company) =
+        match ctx.service::<Arc<PluginEnv>>(&format!("{ENV_PREFIX}{name}")) {
+            Some(env) => env.resolve_for(who)?,
+            None => (ProcessEnv::default(), None),
+        };
     settings.secrets.extend(secrets.iter().cloned());
     let mut out = plugin::run_process_with(&input, &settings)?;
     if let Some(error) = out.remove("error") {
@@ -160,5 +233,6 @@ pub fn call_hiding(
             .as_str()
             .map_or_else(|| error.to_string(), str::to_owned));
     }
-    Ok(out.remove("result").unwrap_or(Value::Object(out)))
+    let result = out.remove("result").unwrap_or(Value::Object(out));
+    Ok(cong_ty::signed(company, result))
 }

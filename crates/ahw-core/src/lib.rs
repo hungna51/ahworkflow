@@ -10,6 +10,7 @@ pub mod catalog;
 pub mod change;
 pub mod claude;
 pub mod command;
+pub mod cong_ty;
 pub mod context;
 pub mod donai;
 pub mod engine;

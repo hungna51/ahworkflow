@@ -88,6 +88,16 @@ pub fn chat_of(data_dir: &Path, order: &OrderRef) -> Option<String> {
     Some(chat.chat)
 }
 
+/// The order has no chat any more; the file that named it is kept beside.
+pub(crate) fn leave_chat(data_dir: &Path, order: &OrderRef) -> Result<(), String> {
+    let root = order.chat_root(data_dir);
+    let Some(chat) = chat_of(data_dir, order) else {
+        return Ok(());
+    };
+    let old = root.join(format!("chat-{}.json", safe_part(&chat)));
+    fs::rename(root.join("chat.json"), old).map_err(|e| e.to_string())
+}
+
 /// The chat of the order, made on first use: one order, one chat.
 pub fn ensure_chat(data_dir: &Path, order: &OrderRef) -> Result<String, String> {
     if let Some(id) = chat_of(data_dir, order) {

@@ -9,7 +9,7 @@ use ahw_core::plugin_kho::{
 };
 use ahw_core::plugin_kho_bc::PROOF;
 use ahw_core::plugin_kho_du::{Diff, Trace, query};
-use ahw_core::settings::{Settings, SettingsStore};
+use ahw_core::settings::SettingsStore;
 use dioxus::prelude::*;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -804,9 +804,9 @@ pub fn KhoScreen(
     let display = crate::display::use_display();
     let settings = try_use_context::<Arc<SettingsStore>>();
     // Who writes, for every part of the screen that sends a change.
-    let desk = use_context_provider(|| {
-        Desk::new((settings.as_ref()).map_or_else(String::new, |s| s.get().person.clone()))
-    });
+    let desk = use_context_provider(|| Desk::new(String::new()));
+    let who_again = use_signal(|| 0u32);
+    crate::company::use_person(desk.person, who_again);
     // Each tab keeps the section that was open in it.
     let mut places: Signal<Vec<Place>> =
         use_signal(|| TABS.iter().map(|p| Place::first(*p)).collect());
@@ -898,17 +898,6 @@ pub fn KhoScreen(
     let mut chosen: Signal<[String; 4]> = use_signal(Default::default);
     let mut look = use_signal(Look::default);
     let mut only = use_signal(|| false);
-    let keep_name = {
-        let settings = settings.clone();
-        use_callback(move |person: String| {
-            if let Some(s) = &settings {
-                let next = Settings { person, ..s.get() };
-                if let Err(e) = s.save(next) {
-                    eprintln!("settings.json: {e}");
-                }
-            }
-        })
-    };
     let mut branches = use_signal(|| Branches {
         kept: (settings.iter().flat_map(|s| s.get().open_companies)).collect(),
         ..Branches::default()
@@ -1758,7 +1747,7 @@ pub fn KhoScreen(
             }
             {toast(top, busy)}
             if (desk.asking)() {
-                WhoBox { desk, keep: keep_name }
+                WhoBox { desk, again: who_again }
             }
             if let Some((ban, what)) = undo() {
                 Toast {

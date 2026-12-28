@@ -139,6 +139,8 @@ mod g25_hoi;
 mod g25_nen;
 mod g25_nho;
 mod g28_calendar;
+mod g30_cong_cu;
+mod g30_cong_ty;
 mod g6b_state;
 mod i155_unconfigured_block;
 mod kh01_keep_off;

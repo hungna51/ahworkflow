@@ -841,6 +841,45 @@ pub fn record_replace_error(ctx: &Context, by: Actor, src: &Path, err: &InstallE
     note_by(ctx, by, ("replace_plugin", &target, "cài đè plugin"), &res);
 }
 
+/// Copies each saved plain value that the new version declares as a secret into the key store, before
+/// the replace drops it from the file (G30).
+fn keep_as_secret(
+    ctx: &Context,
+    manager: &PluginManager,
+    src: &Path,
+    zip: bool,
+) -> Result<(), InstallError> {
+    let Some(store) = crate::secrets::store(ctx) else {
+        return Ok(());
+    };
+    // What is wrong with the source is told by the replace itself.
+    let Ok(next) = (if zip {
+        manager.preview_replace_zip(src)
+    } else {
+        manager.preview_replace_dir(src)
+    }) else {
+        return Ok(());
+    };
+    let dir = manager.plugin_dir(&next.info.id);
+    for d in &next.info.settings {
+        if d.kind != crate::plugin::SettingKind::Secret {
+            continue;
+        }
+        let old = crate::plugin_settings::load_plain(&dir, &d.key);
+        if let Some(old) = old
+            .as_ref()
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+        {
+            let name = crate::plugin_settings::secret_name(&next.info.id, &d.key);
+            store
+                .set(&name, old)
+                .map_err(|e| InstallError::Io(std::io::Error::other(e)))?;
+        }
+    }
+    Ok(())
+}
+
 /// Replaces (or installs if absent) the plugin at `src` (G9); logged as `replace_plugin`.
 pub fn replace_plugin_as(
     ctx: &Context,
@@ -853,6 +892,16 @@ pub fn replace_plugin_as(
     let zip = src
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    if let Err(e) = keep_as_secret(ctx, manager, src, zip) {
+        let result = Err(e);
+        note_by(
+            ctx,
+            by,
+            ("replace_plugin", &replace_target(src), "cài đè plugin"),
+            &result,
+        );
+        return result;
+    }
     let result = if zip {
         manager.replace_zip(src, remover, keys)
     } else {

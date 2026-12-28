@@ -150,11 +150,6 @@ pub const ASSISTANT: &[Known] = &[
 /// What only the user changes (G22 item 37): (name, page, why).
 pub const USER_ONLY: &[(&str, &str, &str)] = &[
     (
-        "person",
-        "tab/ohta-kho",
-        "tên người dùng máy này ký vào các xác nhận ở Kho tri thức",
-    ),
-    (
         "assistant.levels",
         "skills",
         "mức quyền của công cụ: trợ lý không tự nới quyền cho mình",
@@ -311,7 +306,7 @@ fn get(t: &Tools, args: &Value) -> Result<Value, String> {
             }
             let values =
                 plugin_settings::load_values(&plugins.plugin_dir(&info.id), &info.settings);
-            for d in &info.settings {
+            for d in &crate::cong_ty::own_settings(&t.data_dir, &info.settings) {
                 let mut one = json!({ "name": format!("{at}/{}", d.key), "page": at,
                     "what": words_of(d), "takes": takes(d) });
                 if d.kind == SettingKind::Secret {

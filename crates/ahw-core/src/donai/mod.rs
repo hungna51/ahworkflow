@@ -143,7 +143,7 @@ fn lock_file(path: &Path) -> Result<File, String> {
 }
 
 /// The lock of `path`, held until dropped, against every thread and process.
-fn locked(path: &Path) -> Result<File, String> {
+pub(crate) fn locked(path: &Path) -> Result<File, String> {
     let file = lock_file(path)?;
     file.lock()
         .map_err(|e| format!("{}: {e}", path.display()))?;

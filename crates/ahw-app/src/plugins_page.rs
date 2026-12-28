@@ -741,7 +741,7 @@ pub fn PluginSettingsPage(id: String) -> Element {
             }
         }
         PluginSettingsView {
-            decls: info.settings.clone(),
+            decls: ahw_core::cong_ty::own_settings(&crate::data_dir(), &info.settings),
             values,
             saved,
             epoch,
