@@ -196,6 +196,10 @@ pub struct Settings {
     pub file_open_rules: Vec<FileOpenRule>,
     /// Level 1 companies of the knowledge store whose level 2 companies are shown (G18e).
     pub open_companies: Vec<String>,
+    /// How many of the newest records the map of the data store draws; 0 is all of them (G21).
+    pub map_points: u32,
+    /// The groups of that map have a colour each.
+    pub map_color: bool,
     /// Name of the person at this machine, as they gave it: the knowledge store writes it down with
     /// each change (G18j). Empty until it was asked.
     pub person: String,
@@ -223,6 +227,8 @@ impl Default for Settings {
             keepwarm_max: 5,
             file_open_rules: Vec::new(),
             open_companies: Vec::new(),
+            map_points: 0,
+            map_color: true,
             person: String::new(),
         }
     }
@@ -232,6 +238,9 @@ impl Default for Settings {
 pub fn load_settings(path: &Path) -> Result<Settings, SettingsError> {
     read_json(path)
 }
+
+/// The numbers of points the map of the data store can be set to.
+pub const MAP_POINTS: [u32; 4] = [0, 260, 1000, 2000];
 
 /// The accents that have a name; the app has their colours.
 pub const ACCENTS: [&str; 5] = ["blue", "teal", "indigo", "purple", "pink"];
@@ -245,6 +254,7 @@ impl Settings {
             && (self.utc_offset_min).is_none_or(|m| (-12 * 60..=14 * 60).contains(&m))
             && (self.retention_days).is_none_or(|d| crate::retention::CHOICES.contains(&d))
             && self.keepwarm_max >= 1
+            && MAP_POINTS.contains(&self.map_points)
     }
 }
 

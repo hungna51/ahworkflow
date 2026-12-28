@@ -117,6 +117,7 @@ pub fn DataScreen(
         on.set(true);
         desk
     });
+    let vectors = Vectors::hook(settings.clone());
     let keep_name = use_callback(move |person: String| {
         if let Some(s) = &settings {
             let next = Settings { person, ..s.get() };
@@ -130,7 +131,6 @@ pub fn DataScreen(
     let plates = Plates::hook();
     let chats = Chats::hook();
     let mut tables = Tables::hook();
-    let vectors = Vectors::hook();
     // The questions depend on what the store answered before: which order is the first, say.
     let answers = use_signal(serde_json::Map::new);
     let wanted = match tab() {
@@ -715,7 +715,7 @@ mod tests {
         holds(
             &h,
             &[
-                "3 điểm · 3 đường · 1 nhóm",
+                "3 điểm · 1 nhóm",
                 "Tròn có lỗ, thép",
                 "tấm V-1",
                 "91%",
@@ -723,6 +723,31 @@ mod tests {
                 "768 số",
             ],
         );
+    }
+
+    /// All records and a colour for each group, until the person says otherwise.
+    #[test]
+    fn the_map_asks_for_every_record_and_colours_the_groups() {
+        let h = page(4).html();
+        holds(
+            &h,
+            &[
+                "dl-bao-nhieu",
+                "Số điểm: Tất cả",
+                "Gần nhau là giống nhau",
+                "--kd-g0",
+            ],
+        );
+        assert!(
+            !h.contains("Giống từ"),
+            "nothing is joined by likeness: {h}"
+        );
+        let many = SENT.with_borrow(|all| {
+            (all.iter().flat_map(|s| s["hoi"].as_array().unwrap()))
+                .find(|q| q["args"]["hanh_dong"] == "so-do")
+                .map(|q| q["args"]["so"].clone())
+        });
+        assert_eq!(many, Some(json!(0)));
     }
 
     #[test]

@@ -2,12 +2,14 @@
 //! records, and what is most alike.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use ahw_core::plugin_kho_dl::{
     Cad, Collection, Collections, Found, Map as Cloud, Picture, Record, Records, Similar,
     TABLES as TOOL, TablePage, VECTOR, Whole, ask, got, is_code, measure,
 };
 use ahw_core::plugin_kho_du::text;
+use ahw_core::settings::{MAP_POINTS, Settings, SettingsStore};
 use dioxus::document::Eval;
 use dioxus::prelude::*;
 use serde_json::{Map, Value, json};
@@ -74,6 +76,8 @@ pub(crate) struct Vectors {
     /// How alike two points are, in percent, to be joined.
     level: Signal<u32>,
     flat: Signal<bool>,
+    /// How many of the newest are drawn; 0 is all.
+    many: Signal<u32>,
     color: Signal<bool>,
     off: Signal<BTreeSet<usize>>,
     /// The layer of a drawing whose way is lit.
@@ -120,7 +124,8 @@ fn is_off(all: &Collections, set: &str) -> bool {
 }
 
 impl Vectors {
-    pub fn hook() -> Vectors {
+    pub fn hook(settings: Option<Arc<SettingsStore>>) -> Vectors {
+        let kept = use_hook(|| settings.map(|s| s.get()).unwrap_or_default());
         let mut s = Vectors {
             set: use_signal(|| SETS[0].0),
             kind: use_signal(|| Kind::Points),
@@ -138,7 +143,8 @@ impl Vectors {
             hang: use_signal(|| "vat_lieu".to_owned()),
             level: use_signal(|| 80),
             flat: use_signal(|| false),
-            color: use_signal(|| false),
+            many: use_signal(|| kept.map_points),
+            color: use_signal(|| kept.map_color),
             off: use_signal(BTreeSet::new),
             layer: use_signal(|| None),
             names: Names::hook(),
@@ -213,6 +219,7 @@ impl Vectors {
         let mut a = self.filters("so-do");
         a["nguong"] = (f64::from((self.level)()) / 100.0).into();
         a["noi"] = (self.hang)().into();
+        a["so"] = (self.many)().into();
         ask(VECTOR, a)
     }
 
@@ -271,7 +278,8 @@ impl Vectors {
             return Some(got::<Found>(data, &q)?.ket_qua.first()?.ban_ghi.id.clone());
         }
         if self.seen() == Kind::Points {
-            return Some(got::<Cloud>(data, &self.points())?.diem.first()?.id.clone());
+            let all = data.get(self.points()["khoa"].as_str()?)?;
+            return all["diem"][0]["id"].as_str().map(str::to_owned);
         }
         Some(
             got::<Records>(data, &self.list())?
@@ -411,9 +419,20 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
     let on = got::<Collections>(&data, &sets());
     let set = (state.set)();
     let about = SETS.iter().find(|s| s.0 == set).unwrap_or(&SETS[0]);
-    let cloud = use_last(got::<Cloud>(&data, &state.points()).map(|c| (set, c)))
+    let cloud = use_last(use_cloud(&data, &state.points()).map(|c| (set, c)))
         .filter(|c| c.0 == set)
         .map(|c| c.1);
+    let settings = try_use_context::<Arc<SettingsStore>>();
+    let keep = use_callback(move |()| {
+        let (map_points, map_color) = (*state.many.peek(), *state.color.peek());
+        let change = |s: &mut Settings| {
+            s.map_points = map_points;
+            s.map_color = map_color;
+        };
+        if let Some(Err(e)) = settings.as_ref().map(|s| s.update(change)) {
+            eprintln!("settings.json: {e}");
+        }
+    });
     let Some(on) = on else {
         return rsx! {
             if settled {
@@ -444,7 +463,7 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
                 {firms(state.names, &data)}
             }
             if let Some(c) = groups {
-                {clusters(state, c)}
+                {clusters(state, c, keep)}
             }
         }
     };
@@ -625,26 +644,48 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
                         option { value: v, selected: *state.hang.read() == v, {t(name)} }
                     }
                 }
-                label { class: "flex items-center gap-2 text-[var(--text-muted)]",
-                    {t("dl.alike_from")}
-                    input {
-                        r#type: "range",
-                        min: "60",
-                        max: "95",
-                        step: "5",
-                        class: "w-[90px] accent-[var(--accent-c)]",
-                        value: "{state.level}",
-                        onchange: move |e| state.level.set(e.value().parse().unwrap_or(80)),
+                select {
+                    class: format!("{BOX} kd-chon"),
+                    "aria-label": t("dl.map_many"),
+                    "data-role": "dl-bao-nhieu",
+                    onchange: move |e| {
+                        state.many.set(e.value().parse().unwrap_or_default());
+                        state.forget();
+                        keep.call(());
+                    },
+                    for n in MAP_POINTS {
+                        option { value: "{n}", selected: (state.many)() == n,
+                            {t("dl.map_many")} ": "
+                            if n == 0 { {t("dl.many_all")} } else { "{thousands(n.into())} " {t("dl.newest")} }
+                        }
                     }
-                    b { class: "tabular-nums", "{state.level}%" }
+                }
+                if (state.many)() != 0 {
+                    label { class: "flex items-center gap-2 text-[var(--text-muted)]",
+                        {t("dl.alike_from")}
+                        input {
+                            r#type: "range",
+                            min: "60",
+                            max: "95",
+                            step: "5",
+                            class: "w-[90px] accent-[var(--accent-c)]",
+                            value: "{state.level}",
+                            onchange: move |e| state.level.set(e.value().parse().unwrap_or(80)),
+                        }
+                        b { class: "tabular-nums", "{state.level}%" }
+                    }
                 }
                 span { class: "kd-cg ml-auto",
                     span { i { style: "--c: var(--accent-c)" } {t("dl.l_chosen")} }
                     if *state.hang.read() != "khong" {
                         span { i { style: if (state.color)() { "--c: var(--text)" } else { "--c: var(--kt-c3)" } } {t(if *state.hang.read() == "khach" { "kho.c_company" } else { "kho.c_material" })} }
                     }
-                    span { i { class: "kd-vach" } {t("dl.l_true")} }
-                    span { i { class: "kd-vach kd-dut" } {t("dl.l_alike")} }
+                    if (state.many)() == 0 {
+                        span { {t("dl.near_is_alike")} }
+                    } else {
+                        span { i { class: "kd-vach" } {t("dl.l_true")} }
+                        span { i { class: "kd-vach kd-dut" } {t("dl.l_alike")} }
+                    }
                 }
             }
         }
@@ -674,21 +715,30 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
             }
             Some(c) => {
                 let kinds = c.nhom.iter().filter(|g| g.so > 0).count();
-                let count = format!(
-                    "{} {} · {} {} · {kinds} {}",
-                    thousands(c.points() as u64),
-                    t("dl.points_word"),
-                    thousands(c.lines() as u64),
-                    t("dl.lines_word"),
-                    t("dl.groups_word"),
-                );
+                let full = (state.many)() == 0;
+                let points = format!("{} {}", thousands(c.points() as u64), t("dl.points_word"));
+                let lines = format!("{} {}", thousands(c.lines() as u64), t("dl.lines_word"));
+                let kinds = format!("{kinds} {}", t("dl.groups_word"));
+                let count = if full {
+                    vec![points, kinds]
+                } else {
+                    vec![points, lines, kinds]
+                };
+                let count = count.join(" · ");
+                // What is most alike to the chosen one, to join it with on the whole map.
+                let near: Vec<&str> = (results.iter().flatten())
+                    .filter(|_| full)
+                    .map(|s| s.ban_ghi.id.as_str())
+                    .collect();
+                let look = json!({ "id": id.clone().unwrap_or_default(), "hub": (state.hub)(), "color": (state.color)(), "off": (state.off)(), "near": near });
                 let cut = c.tong > c.diem.len() as u64;
-                let (total, shown) = (thousands(c.tong), c.diem.len());
+                let (total, shown) = (thousands(c.tong), thousands(c.diem.len() as u64));
                 rsx! {
                     Points {
                         cloud: c,
                         flat: state.flat,
-                        look: json!({ "id": id.clone().unwrap_or_default(), "hub": (state.hub)(), "color": (state.color)(), "off": (state.off)() }),
+                        full,
+                        look,
                         pick,
                         hub: Callback::new(move |h| state.hub.set(Some(h))),
                     }
@@ -778,7 +828,7 @@ fn shown_of(total: u64, shown: usize, what: &'static str) -> String {
 }
 
 /// The groups the machine made, to show or to hide.
-fn clusters(mut state: Vectors, c: &Cloud) -> Element {
+fn clusters(mut state: Vectors, c: &Cloud, keep: Callback<()>) -> Element {
     let off = (state.off)();
     let color = (state.color)();
     let all = c.nhom.len();
@@ -814,11 +864,43 @@ fn clusters(mut state: Vectors, c: &Cloud) -> Element {
                 }
             }
             label { class: "mt-2",
-                input { r#type: "checkbox", checked: color, onchange: move |e| state.color.set(e.checked()) }
+                input {
+                    r#type: "checkbox",
+                    checked: color,
+                    onchange: move |e| {
+                        state.color.set(e.checked());
+                        keep.call(());
+                    },
+                }
                 span { {t("dl.color_groups")} }
             }
         }
     }
+}
+
+/// The map, read out of the answer once: with all records it is some megabytes, and this screen is made
+/// anew at each click.
+fn use_cloud(data: &Map<String, Value>, q: &Value) -> Option<Arc<Cloud>> {
+    let mut kept = use_hook(|| CopyValue::new(None::<(Value, Arc<Cloud>)>));
+    let raw = data.get(q["khoa"].as_str()?)?;
+    let all = raw["diem"].as_array()?;
+    // Another answer has another length, or other records at its ends.
+    let mark = json!([
+        q["khoa"],
+        raw["tong"],
+        raw["nhom"],
+        all.len(),
+        all.first(),
+        all.last()
+    ]);
+    if let Some((of, c)) = &*kept.peek()
+        && *of == mark
+    {
+        return Some(c.clone());
+    }
+    let c = Arc::new(got::<Cloud>(data, q)?);
+    kept.set(Some((mark, c.clone())));
+    Some(c)
 }
 
 const DRAW: &str = include_str!("../assets/kho_du_lieu.js");
@@ -826,8 +908,10 @@ const DRAW: &str = include_str!("../assets/kho_du_lieu.js");
 /// The map: the script draws it and says what was clicked.
 #[component]
 pub(crate) fn Points(
-    cloud: Cloud,
+    cloud: Arc<Cloud>,
     flat: Signal<bool>,
+    /// All records: the store says where each stands, and only the chosen one is joined.
+    full: bool,
     /// What is chosen and how it is coloured, as the script takes it.
     look: Value,
     pick: Callback<String>,
@@ -851,9 +935,9 @@ pub(crate) fn Points(
         }
     };
     let ready = tool.read().is_some();
-    use_effect(use_reactive!(|(cloud, flat, ready)| {
+    use_effect(use_reactive!(|(cloud, flat, full, ready)| {
         if ready {
-            send(json!({ "map": drawn(&cloud), "flat": flat }));
+            send(json!({ "map": drawn(&cloud), "flat": flat, "full": full }));
         }
     }));
     use_effect(use_reactive!(|(look, ready)| {
@@ -891,7 +975,7 @@ pub(crate) fn Points(
 /// The map as the script takes it: groups by their number, -1 for none.
 fn drawn(c: &Cloud) -> Value {
     let points: Vec<Value> = (c.diem.iter())
-        .map(|p| json!({ "id": p.id, "ten": p.ten, "g": c.group(p).map_or(-1, |g| g as i64), "noi": p.noi, "co": p.co }))
+        .map(|p| json!({ "id": p.id, "ten": p.ten, "g": c.group(p).map_or(-1, |g| g as i64), "noi": p.noi, "co": p.co, "o": p.o }))
         .collect();
     let lines: Vec<Value> = (c.canh.iter())
         .map(|e| json!({ "a": e.a, "b": e.b, "loai": e.loai }))
