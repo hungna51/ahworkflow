@@ -26,7 +26,7 @@ Nhánh `feat/g31-tim-chat`.
 | Bấm liên kết trong câu trả lời | Đạt |
 | Không tìm thấy, Esc, mở lại ô tìm | Đạt |
 | Nền tối 1280x800, nền sáng 1280x800, nền sáng 375x700 | Đạt, không tràn ngang |
-| Nền tối 375x700 | Chưa chụp |
+| Nền tối bề rộng 369px | Đạt |
 | Liên kết tới chat đã xóa | Đạt: chuông báo "Chat này không còn trên máy" |
 
 ## Đợt 2: rút kinh nghiệm
@@ -64,3 +64,33 @@ Nhánh `feat/g31-rut-kinh-nghiem`, tách từ đợt 1. Test khóa: `crates/ahw-
 | Nền tối 1280x800; nền sáng 1280x800 và bề rộng 369px | Đạt, không tràn ngang |
 
 Chưa làm: chạy trên 5 đơn có sửa và 3 đơn không sửa (việc 9), vì máy này không có phiên đơn nào và Claude Code hết hạn đăng nhập. Vì vậy chưa có số token thật, và công tắc vẫn để tắt theo điều 36.
+
+## Đợt 3: làm tới khi đạt
+
+Nhánh `feat/g31-lam-toi-khi-dat`, tách từ đợt 2. Test khóa: `crates/ahw-core/tests/g31_muc_tieu.rs` (9 test), 1 test `g31_33_…` trong `g19_claude.rs`, 3 test trong `crates/ahw-app/src/assistant/goal.rs`.
+
+| Điều trong spec | Chỗ làm | Chứng minh |
+|---|---|---|
+| 28: thẻ mục tiêu có đủ bốn phần | `muc_tieu::offer`, công cụ `goal_set`, `GoalCard` | `g31_28_…`, `g31_29_…`, thử trên app |
+| 28: Trợ lý tự hiện thẻ khi nghe "làm tới khi…" | Lời dặn trong `claude_turn.rs` và mô tả công cụ | Lời dặn, chưa thử với model thật |
+| 29: người dùng sửa thẻ, bấm Bắt đầu | `GoalForm`, `muc_tieu::begin` | `g31_29_…`, bấm Bắt đầu đã thử trên app; sửa chữ trong thẻ mới có test vẽ, chưa gõ thử |
+| 30: app tự chạy lệnh, tự xem tệp | `run_command`, `look_at` | `g31_30_…` (tệp, lệnh); tệp đã thử trên app |
+| 30: còn lại thì AI riêng chấm, phải có bằng chứng | `judge`: hỏi không công cụ, câu trích phải có trong lượt | `g31_30_what_can_only_be_read_…` |
+| 31: chưa đạt thì nhận lý do và làm tiếp | `Goal::message`, `progress` | `g31_30_…`, `g31_31_…`, thử trên app |
+| 32: các lý do dừng, luôn nói còn thiếu gì | `End::words`, `after_turn` | `g31_32_…` (2 test), `g31_29_…`, thử trên app |
+| 33: không sửa được thẻ và tệp dùng để kiểm | `goal_set` từ chối khi đang chạy; rào `muc_tieu::refuses`; đối chiếu mã băm sau mỗi lượt | `g31_33_…` (2 test), `g31_29_…` |
+| 34: không thêm quyền | Mỗi lượt là một tin thường, đi qua rào cũ; lệnh kiểm phải là lệnh vốn không cần hỏi | `g31_34_…` |
+| 35: tắt AHW thì tạm dừng, mở lại thì hỏi | `pause_all`, `resume` | `g31_35_…` (2 test), thử trên app |
+| 37: ô số lượt tối đa, mặc định 10 | Trang Trợ lý AI, `assistant.goal_turns` | `g31_29_…`, thử trên app |
+
+### Thử trên app (bản debug, dữ liệu giả, Claude giả)
+
+| Nghiệm thu | Kết quả |
+|---|---|
+| Một việc đạt ở lượt 3 | Đạt. Claude giả nói "Xong" ngay từ lượt 1, app vẫn đòi tệp; tới khi có tệp thật mới báo đạt |
+| Một việc không thể đạt | Dừng sau hai lượt không tiến thêm, nói còn thiếu gì |
+| Tắt app giữa chừng rồi mở lại | Hỏi "Làm tiếp không?"; Làm tiếp và Dừng đều chạy |
+| Để Trợ lý sửa tệp kiểm | Chưa thử trên app; có test đi qua đúng đường gọi của Claude Code |
+| Nền tối và nền sáng 1280x800, nền tối bề rộng 369px | Đạt, không tràn ngang |
+
+Giới hạn: mục tiêu chỉ dùng trong chat của Trợ lý, chưa dùng trong phiên đơn.

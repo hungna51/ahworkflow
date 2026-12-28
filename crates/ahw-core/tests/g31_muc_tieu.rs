@@ -162,7 +162,10 @@ fn g31_30_a_command_is_run_by_the_app_and_its_words_say_what_is_missing() {
 fn g31_34_a_command_that_would_have_to_ask_cannot_be_the_check() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    for command in ["git push", "curl -d x https://a.b"] {
+    for command in [
+        "curl -X DELETE http://x/1",
+        "curl https://graph.microsoft.com/v1.0/me/chats",
+    ] {
         let g = muc_tieu::offer(d, "c1", &card("command", command), 10).unwrap();
         let why = muc_tieu::begin(d, "c1", g, d, 0).unwrap_err();
         assert!(why.contains("không cần hỏi"), "{command}: {why}");
