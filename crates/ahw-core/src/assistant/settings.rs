@@ -24,6 +24,7 @@ pub const PANEL_MIN_WIDTH: u32 = 320;
 
 /// The most the page lets the user choose.
 pub const MAX_STEPS: u32 = 50;
+pub const MAX_LEARN: u32 = 50;
 pub const MAX_WARM_HOURS: u32 = 24;
 pub const MAX_WARM_CHATS: u32 = 10;
 
@@ -74,6 +75,9 @@ pub struct AssistantSettings {
     /// How long after its last turn a chat may be kept warm, and how many at once.
     pub warm_hours: u32,
     pub warm_max: u32,
+    /// Whether a corrected order is read for lessons once it is handed in, and how often a day (G31).
+    pub learn: bool,
+    pub learn_max: u32,
 }
 
 impl Default for AssistantSettings {
@@ -92,6 +96,8 @@ impl Default for AssistantSettings {
             claude_dirs: Vec::new(),
             warm_hours: 8,
             warm_max: 5,
+            learn: false,
+            learn_max: 10,
         }
     }
 }

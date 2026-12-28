@@ -4,6 +4,7 @@
 mod calendar;
 pub mod config;
 mod diagrams;
+pub mod lessons;
 pub mod orders;
 pub(super) mod processes;
 pub mod shell;
@@ -146,6 +147,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
     all.extend(config::rows());
     all.extend(shell::rows());
     all.extend(calendar::rows());
+    all.extend(lessons::rows());
     all.push(row(
         "undo_change",
         "Hoàn tác một việc bạn vừa làm trong app: trả nội dung về như trước. Không truyền `id` thì \
@@ -258,6 +260,7 @@ impl Tools {
         let done = match name {
             "undo_change" => self.undo_change(args),
             _ if name.starts_with("calendar_") => calendar::call(self, name, args),
+            _ if name.starts_with("lesson_") => lessons::call(self, name, args),
             _ if name.starts_with("diagram_") => diagrams::call(self, name, args),
             "order_views" | "order_tags" | "auto_rules" => views::call(self, name, args),
             _ if name.starts_with("order") => orders::call(self, name, args),
@@ -265,7 +268,7 @@ impl Tools {
                 config::call(self, name, args)
             }
             "open_page" | "files_dock" | "file_trash" | "rules" | "schedule" | "bell"
-            | "app_update" | "chats" => shell::call(self, name, args),
+            | "app_update" | "chats" | "chat_search" => shell::call(self, name, args),
             _ => processes::call(self, name, args),
         };
         done.map_err(|e| format!("công cụ `{name}`: {e}"))

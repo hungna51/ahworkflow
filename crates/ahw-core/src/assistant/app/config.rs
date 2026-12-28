@@ -12,7 +12,7 @@ use crate::actions::{self, Action, Actor};
 use crate::ai::models::{self, ConnectResult, ModelOptions, Models};
 use crate::assistant::Level;
 use crate::assistant::settings::{
-    AssistantSettings, MAX_STEPS, MAX_WARM_CHATS, MAX_WARM_HOURS, PANEL_MIN_WIDTH,
+    AssistantSettings, MAX_LEARN, MAX_STEPS, MAX_WARM_CHATS, MAX_WARM_HOURS, PANEL_MIN_WIDTH,
 };
 use crate::assistant::tools::Tools;
 use crate::command;
@@ -151,6 +151,18 @@ pub const ASSISTANT: &[Known] = &[
         "assistant",
         "Số chat giữ ấm cùng lúc",
         "số từ 0 đến 10",
+    ),
+    (
+        "assistant.learn",
+        "assistant",
+        "Tự rút kinh nghiệm sau mỗi đơn bị sửa",
+        "true hoặc false",
+    ),
+    (
+        "assistant.learn_max",
+        "assistant",
+        "Số lần tự rút kinh nghiệm tối đa mỗi ngày",
+        "số từ 1 đến 50",
     ),
 ];
 
@@ -527,6 +539,7 @@ fn assistant_ok(t: &Tools, key: &str, s: &AssistantSettings) -> Result<bool, Str
         "max_steps" => (1..=MAX_STEPS).contains(&s.max_steps),
         "warm_hours" => (1..=MAX_WARM_HOURS).contains(&s.warm_hours),
         "warm_max" => s.warm_max <= MAX_WARM_CHATS,
+        "learn_max" => (1..=MAX_LEARN).contains(&s.learn_max),
         "claude_effort" => (s.claude_effort.as_deref()).is_none_or(|e| {
             let e = e.strip_suffix(crate::claude::ULTRA).unwrap_or(e);
             ["low", "medium", "high", "xhigh", "max"].contains(&e)

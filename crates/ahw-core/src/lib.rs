@@ -5,6 +5,7 @@
 pub mod actions;
 pub mod ai;
 pub mod assistant;
+pub mod bai_hoc;
 pub mod calendar;
 pub mod catalog;
 pub mod change;
