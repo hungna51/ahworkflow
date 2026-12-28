@@ -561,7 +561,6 @@ mod tests {
             &h,
             &[
                 "settings-nav",
-                "settings-close",
                 "provider-select",
                 "provider-key-input",
                 "fetch-models",
@@ -572,6 +571,7 @@ mod tests {
                 "advanced-toggle",
                 "models-cancel",
                 "models-apply",
+                "settings-close",
             ],
         );
     }
@@ -649,17 +649,17 @@ mod tests {
         let h = render(
             PageFrame,
             PageFrameProps {
-                page: crate::settings::Page::Language,
+                page: crate::settings::Page::General,
             },
         );
         assert_tab_order(
             &h,
             &[
                 "settings-nav",
-                "settings-close",
                 "lang-zone",
                 "lang-manual",
                 "lang-date",
+                "settings-close",
             ],
         );
         let (at, _) = element(&h, "lang-manual");
@@ -810,7 +810,6 @@ mod tests {
             &h,
             &[
                 "settings-nav",
-                "settings-close",
                 "provider-select",
                 "key-help",
                 "provider-key-input",
@@ -830,6 +829,7 @@ mod tests {
                 "advanced-toggle",
                 "models-cancel",
                 "models-apply",
+                "settings-close",
             ],
         );
         assert_dialogs_named(&h);

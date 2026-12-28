@@ -59,6 +59,14 @@ fn icon(paths: Element) -> Element {
     }
 }
 
+/// The gear of Settings, drawn by the left bar and by its "Chung" page.
+pub(crate) fn gear() -> Element {
+    rsx! {
+        path { d: "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" }
+        circle { cx: "12", cy: "12", r: "3" }
+    }
+}
+
 /// One entry of the left bar. Folded, only the icon shows, and the name moves to
 /// `aria-label` and `title`.
 #[component]
@@ -273,12 +281,11 @@ pub fn Shell(
     on_minimize: Option<EventHandler<()>>,
     on_maximize: Option<EventHandler<()>>,
     on_close: Option<EventHandler<()>>,
-    /// Whether the centered Settings modal is open over the window.
+    /// Whether Settings covers the window below its title bar.
     #[props(default)]
     settings_open: bool,
     on_settings: Option<EventHandler<()>>,
-    on_settings_close: Option<EventHandler<()>>,
-    /// The Settings page, shown inside the centered modal when `settings_open` is true.
+    /// The Settings page, shown when `settings_open` is true.
     settings: Option<Element>,
     /// One item per tab of the plugins that are on, between Workflow and Settings. None when no
     /// plugin has a tab, so the bar is as it was.
@@ -333,7 +340,6 @@ pub fn Shell(
     let side_w = side_width();
     let on_plugin = view == View::Plugin;
     let on_calendar = view == View::Calendar;
-    let mut pressed_inside = use_signal(|| false);
     let go = move |to: View| {
         move |()| {
             if let Some(h) = on_view {
@@ -530,10 +536,7 @@ pub fn Shell(
                                         h.call(());
                                     }
                                 },
-                                {icon(rsx! {
-                                    path { d: "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" }
-                                    circle { cx: "12", cy: "12", r: "3" }
-                                })}
+                                {icon(gear())}
                             }
                         }
                         li {
@@ -682,29 +685,14 @@ pub fn Shell(
                 }
                 if settings_open {
                     div {
-                        class: "fixed inset-x-0 bottom-0 top-12 z-40 flex items-center justify-center bg-black/50 p-4 sm:p-6",
+                        class: "fixed inset-x-0 bottom-0 top-12 z-40 flex",
                         "data-role": "settings-backdrop",
-                        onmousedown: move |_| pressed_inside.set(false),
-                        onclick: move |_| {
-                            if pressed_inside() {
-                                pressed_inside.set(false);
-                                return;
-                            }
-                            if let Some(h) = on_settings_close {
-                                h.call(());
-                            }
-                        },
                         div {
-                            class: "flex h-full max-h-[40rem] w-full max-w-[920px] flex-col overflow-hidden rounded-2xl border border-[var(--border-c)] bg-[var(--surface)] shadow-xl",
+                            class: "flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--surface)]",
                             role: "dialog",
                             "aria-modal": "true",
                             "aria-label": t("settings.title"),
                             "data-role": "settings-dialog",
-                            onmousedown: move |e: MouseEvent| {
-                                pressed_inside.set(true);
-                                e.stop_propagation();
-                            },
-                            onclick: |e: MouseEvent| e.stop_propagation(),
                             {settings}
                         }
                     }
@@ -973,7 +961,7 @@ mod tests {
     }
 
     #[test]
-    fn s02_settings_modal_opens_centered_over_the_workspace() {
+    fn s02_settings_opens_over_the_whole_window() {
         let w = on(View::Workflow, false);
         assert!(!w.contains("settings-stub"));
         assert!(!w.contains("settings-backdrop"));
