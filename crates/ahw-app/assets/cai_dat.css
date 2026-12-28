@@ -91,6 +91,7 @@ input.cd-o[type="number"] { width: 84px; }
 .cd-chev { flex: none; color: var(--text-muted); }
 .cd details[open] > summary > .cd-chev { transform: rotate(90deg); }
 .cd-in-fold { margin-bottom: 14px; padding: 0 0 12px 16px; border-left: 2px solid var(--border-c); }
+.cd [data-role="advanced"] > * + * + * { margin-top: 14px; }
 .cd-in-fold > h3 { padding-top: 16px; font-size: 14px; font-weight: 600; }
 
 /* Tables that turn into cards in a narrow window */
@@ -100,6 +101,8 @@ input.cd-o[type="number"] { width: 84px; }
 .cd-table td:last-child, .cd-table th:last-child { padding-right: 0; }
 .cd-table .cd-o { width: 100%; }
 .cd-log td:nth-child(-n + 2) { white-space: nowrap; }
+/* A word breaks only where it would not fit a line of its own. */
+.cd-log td { overflow-wrap: break-word; }
 .cd-table .cd-fit { width: 1%; text-align: right; white-space: nowrap; }
 
 .cd-said { position: absolute; left: 50%; bottom: 20px; z-index: 2; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; max-width: calc(100% - 32px); padding: 8px 8px 8px 16px; border: 1px solid var(--cd-line); border-radius: 10px; background: var(--bg); box-shadow: 0 6px 24px #0005; }
