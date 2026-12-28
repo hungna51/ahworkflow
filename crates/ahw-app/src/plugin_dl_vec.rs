@@ -646,7 +646,7 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
                 }
                 select {
                     class: format!("{BOX} kd-chon"),
-                    "aria-label": t("dl.how_many"),
+                    "aria-label": t("dl.map_many"),
                     "data-role": "dl-bao-nhieu",
                     onchange: move |e| {
                         state.many.set(e.value().parse().unwrap_or_default());
@@ -655,7 +655,7 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
                     },
                     for n in MAP_POINTS {
                         option { value: "{n}", selected: (state.many)() == n,
-                            {t("dl.how_many")} ": "
+                            {t("dl.map_many")} ": "
                             if n == 0 { {t("dl.many_all")} } else { "{thousands(n.into())} " {t("dl.newest")} }
                         }
                     }
