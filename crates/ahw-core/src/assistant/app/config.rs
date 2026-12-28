@@ -205,7 +205,6 @@ pub const INNER: &[&str] = &[
     "last_run_version",
     "open_companies",
     "map_points",
-    "map_color",
 ];
 
 pub(super) fn rows() -> Vec<Row> {

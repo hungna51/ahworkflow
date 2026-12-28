@@ -6,13 +6,13 @@ const c = document.getElementById("kd-ve");
 if (!c) return;
 const box = c.parentElement, tip = box.querySelector(".kd-goi");
 const HOME = { a: -0.8, b: -0.6, z: 1, px: 0, py: 0 };
-let view = { ...HOME }, V = [], E = [], names = [], drawn = [], flat = false, full = false, at = new Map();
+let view = { ...HOME }, V = [], E = [], names = [], dyes = [], drawn = [], flat = false, full = false, at = new Map();
 let S = { id: "", hub: null, color: false, off: [], near: [] };
 const rest = () => new Promise(r => setTimeout(r));
 
 // Points that hang together come close, the others keep away from each other.
 async function place(map) {
-  names = map.nhom;
+  names = map.nhom; dyes = map.mau || [];
   V = map.diem.map((p, i) => {
     // The same points always start at the same places.
     const g = p.g + 1, r = 30 + 60 * Math.cbrt((i % 17) / 17), t = i * 2.399963, u = 1 - 2 * ((i * 0.618034) % 1), q = Math.sqrt(1 - u * u);
@@ -60,7 +60,7 @@ async function place(map) {
 // All records: a ball for each large point, the largest in the middle, and in it each record where the store
 // put it.
 function placeAll(map) {
-  names = map.nhom; E = [];
+  names = map.nhom; dyes = map.mau || []; E = [];
   V = map.diem.map(p => ({ ...p, n: 0 }));
   at = new Map(V.map((v, i) => [v.id, i]));
   const of = new Map();
@@ -169,9 +169,9 @@ function paint() {
   x.scale(k, k);
   const st = getComputedStyle(c), col = t => st.getPropertyValue(t).trim();
   const accent = col("--accent-c"), text = col("--text"), muted = col("--text-muted"), ground = col("--surface"), green = col("--kt-c3");
-  const colors = Array.from({ length: 7 }, (_, i) => col("--kd-g" + i));
+  const colors = dyes.map(col);
   const chosen = full && !S.hub ? at.get(S.id) ?? -1 : V.findIndex(v => S.hub ? v.hub === S.hub : v.id !== undefined && v.id === S.id);
-  const colorOf = (v, j) => j === chosen && !v.hub ? accent : v.hub ? (S.color ? text : green) : !S.color || v.g < 0 || v.g > 6 ? muted : colors[v.g];
+  const colorOf = (v, j) => j === chosen && !v.hub ? accent : v.hub ? (S.color ? text : green) : !S.color || v.g < 0 ? muted : colors[v.g] || muted;
   const look = { accent, text, muted, ground, colorOf, chosen, st };
   if (full) return paintAll(x, w, h, look);
   const a0 = flat ? 0 : view.a, b0 = flat ? 0 : view.b, ca = Math.cos(a0), sa = Math.sin(a0), cb = Math.cos(b0), sb = Math.sin(b0), scale = Math.min(w, h) / 490 * view.z;
