@@ -31,6 +31,8 @@ pub enum SendKind {
     Submit,
     /// A question to the person in charge; it has the rights of a check.
     Question,
+    /// The AI cannot do the order; it has the rights of a check.
+    Unable,
 }
 
 /// What the gate says.
@@ -107,7 +109,7 @@ pub fn difficulty(text: &str) -> u8 {
 pub fn gate(kind: SendKind, level: u8, auto_on: bool, rules: &Rules) -> Verdict {
     let rule = rules.level(level);
     let auto = match kind {
-        SendKind::Check | SendKind::Question => rule.check_auto,
+        SendKind::Check | SendKind::Question | SendKind::Unable => rule.check_auto,
         SendKind::Submit => rule.submit_auto,
     };
     if auto_on && auto {

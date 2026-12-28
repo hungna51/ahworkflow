@@ -136,14 +136,18 @@ impl Pipe for FakePipe {
             let mut asked = self.0.asked.lock().unwrap();
             asked.push(text.as_str().unwrap_or_default().to_owned());
             if self.0.gives_up.swap(false, Ordering::SeqCst) {
-                say(json!({"type": "control_request", "request_id": "r1", "request":
+                say(
+                    json!({"type": "control_request", "request_id": "r1", "request":
                     {"subtype": "mcp_message", "message": {"jsonrpc": "2.0", "id": 1,
                         "method": "tools/call", "params": {"name": "bao_khong_lam_duoc",
-                            "arguments": {"vi_sao": "Thiếu bản vẽ.", "can_gi": "Gửi bản vẽ."}}}}}));
+                            "arguments": {"vi_sao": "Thiếu bản vẽ.", "can_gi": "Gửi bản vẽ."}}}}}),
+                );
             }
             let broken = self.0.broken.load(Ordering::SeqCst);
-            say(json!({"type": "result", "is_error": broken, "session_id": "s",
-                "result": if broken { "fetch failed" } else { "xong" }}));
+            say(
+                json!({"type": "result", "is_error": broken, "session_id": "s",
+                "result": if broken { "fetch failed" } else { "xong" }}),
+            );
         }
         Ok(())
     }
@@ -371,4 +375,91 @@ fn g32_15_it_tells_once_rests_and_goes_on_when_somebody_answers() {
     let records = Outbox::open(&outbox_dir(rig.dir.path())).unwrap().records();
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].status, Sent::Sent);
+}
+
+/// The approval card, the status table and the rights of the settings, in the two themes, for
+/// a look in a browser.
+#[test]
+#[ignore = "writes pages for the visual comparison"]
+fn g32_write_pages() {
+    #[component]
+    fn Page(view: PaneView, rows: Vec<TableRow>) -> Element {
+        let settings = crate::donai_settings::DonaiView {
+            settings: Settings::default(),
+            asking: false,
+            found: vec![],
+            error: None,
+        };
+        rsx! {
+            div { style: "display:flex;flex-direction:column;height:560px;padding:10px",
+                AiPane { view, input: String::new(), on: move |_: PaneAct| {} }
+            }
+            StatusTable { rows, on_open: move |_| {} }
+            div { style: "padding:10px",
+                crate::donai_settings::DonaiForm { view: settings, on: move |_| {} }
+            }
+        }
+    }
+    let dir = std::env::var("AHW_PAGES").expect("AHW_PAGES");
+    let row = |code: &str, level: &str, state: &str, wait: bool, sends: &str| TableRow {
+        key: code.into(),
+        code: code.into(),
+        level: level.into(),
+        state: state.into(),
+        wait,
+        sends: sends.into(),
+        heat: None,
+    };
+    let props = PageProps {
+        view: PaneView {
+            started: true,
+            status: Status::ForYou,
+            sends: vec![SendCard {
+                id: "1".into(),
+                kind: SendKind::Unable,
+                status: Sent::Waiting,
+                to: vec!["Người Giao".into()],
+                text: "Đơn AB-7: AI không làm được.\nVì sao: Đơn không có bản vẽ tấm T3, tệp PDF \
+                       đính kèm mở ra bị lỗi.\nCần: Người giao đính lại bản vẽ tấm T3 vào đơn."
+                    .into(),
+                files: vec![],
+                pictures: vec![],
+                columns: vec![],
+                warn: false,
+            }],
+            ..PaneView::default()
+        },
+        rows: vec![
+            row(
+                "AB-7",
+                "4",
+                "Chờ bạn duyệt gửi",
+                true,
+                "Không làm được (chờ duyệt)",
+            ),
+            row(
+                "AB-8",
+                "2",
+                "Phiên đang nghỉ",
+                false,
+                "Check (tự động), Không làm được (tự động)",
+            ),
+        ],
+    };
+    let mut dom = VirtualDom::new_with_props(Page, props);
+    dom.rebuild_in_place();
+    let body = dioxus_ssr::render(&dom);
+    for (theme, name) in [
+        (ahw_core::settings::Theme::Dark, "dark"),
+        (ahw_core::settings::Theme::Light, "light"),
+    ] {
+        let page = format!(
+            "<!doctype html><meta charset=\"utf-8\"><style>{}</style><div class=\"{}\" \
+             data-theme=\"{name}\" style=\"{};background:var(--bg);color:var(--text)\">{body}</div>",
+            crate::APP_CSS,
+            ["theme-", name].concat(),
+            crate::settings::accent_style(theme, "blue"),
+        );
+        std::fs::write(Path::new(&dir).join(format!("g32-{name}.html")), page).unwrap();
+    }
 }

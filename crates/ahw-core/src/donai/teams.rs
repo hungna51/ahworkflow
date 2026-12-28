@@ -438,6 +438,34 @@ impl Teams {
         Ok(Some(json!(all)))
     }
 
+    /// The heart of the AI account on the message `id` of one of the order's threads.
+    pub fn heart(&self, id: &str) -> Result<(), String> {
+        let account = self.account()?;
+        let window = |command: &str, mut args: Value| -> Result<Value, String> {
+            args["nguon"] = json!(self.order.source);
+            args["don"] = json!(self.order.id);
+            let line = ["tab", "cua-so-don", command, &self.order.source, &account];
+            let ran = (self.run)
+                .run(&line, &args, READ)
+                .map_err(|_| "không chạy được plugin Teams".to_owned())?;
+            if ran.code != Some(0) {
+                return Err(ran.stderr.trim().to_owned());
+            }
+            serde_json::from_str(&ran.stdout).map_err(|e| e.to_string())
+        };
+        // The feed does not say which thread of the order a message is in.
+        let got = window("chat-doc", json!({ "anh": false }))?;
+        let has = |t: &&Value| {
+            let all = t["tin"].as_array();
+            all.is_some_and(|all| all.iter().any(|m| m["id"] == id))
+        };
+        let thread = (got["chuoi"].as_array().into_iter().flatten())
+            .find(has)
+            .ok_or("tin không có trong chuỗi của đơn")?;
+        let heart = json!({ "chuoi": thread["id"], "tin": id, "loai": "heart", "bat": true });
+        window("chat-cam-xuc", heart).map(|_| ())
+    }
+
     /// Every message of the order's thread, or why it cannot be had whole.
     pub fn thread(&self) -> Result<Vec<Value>, String> {
         let mut got = self

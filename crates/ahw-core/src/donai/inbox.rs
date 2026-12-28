@@ -69,6 +69,18 @@ pub struct Delivery {
     pub started: bool,
 }
 
+/// How the id of an order given by its column begins; every other id is that of a message.
+const GIVEN: &str = "giao:";
+
+impl Delivery {
+    /// The order whose thread has the message this work came with, when it gets a heart: words
+    /// of Teams the AI took as work.
+    pub fn to_heart(&self) -> Option<&OrderRef> {
+        let taken = self.origin == Origin::Teams && self.job != Job::Stop;
+        (self.order.as_ref()).filter(|_| taken && !self.id.starts_with(GIVEN))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NoticeKind {
@@ -97,6 +109,8 @@ pub struct Notice {
 pub struct Known {
     pub code: String,
     pub level: String,
+    /// Who gave it to the AI on Teams, by the name there; empty when that is not known.
+    pub giver: String,
     /// The last message that came for it from outside.
     pub replied_ms: u64,
 }
@@ -280,6 +294,10 @@ impl Router<'_> {
             let known = data.book.entry(order.key()).or_default();
             known.code.clone_from(&code);
             known.replied_ms = known.replied_ms.max(m.luc_ms);
+            // What comes to a session later is about the work, it does not give it.
+            if matches!(job, Job::Start | Job::Coordinator) {
+                m.nguoi.trim().clone_into(&mut known.giver);
+            }
         }
         data.push(Delivery {
             id: m.id,
@@ -340,11 +358,9 @@ impl Router<'_> {
         let skill = (self.config.commands.iter())
             .find(|c| c.on && c.name == "/lamdon")
             .map_or(ORDER_SKILL, |c| c.skill.as_str());
-        data.book
-            .entry(order.key())
-            .or_default()
-            .code
-            .clone_from(&code);
+        let known = data.book.entry(order.key()).or_default();
+        known.code.clone_from(&code);
+        a.boi.trim().clone_into(&mut known.giver);
         data.push(Delivery {
             id,
             job: Job::Start,
@@ -518,7 +534,7 @@ impl Inbox {
             };
             items.push((
                 a.luc_ms,
-                format!("giao:{}:{}:{when}", a.nguon, a.don),
+                format!("{GIVEN}{}:{}:{when}", a.nguon, a.don),
                 Err(a),
             ));
         }
@@ -635,6 +651,12 @@ impl Inbox {
             d.pending.retain(|p| p.id != id);
             Ok(())
         })
+    }
+
+    /// Whether the message `id` has no heart yet. It is written down first: a heart lost when
+    /// the app closes is better than a second one.
+    pub fn heart_once(&self, id: &str) -> Result<bool, String> {
+        self.seen()?.first(&format!("tim:{id}"))
     }
 
     /// A line for the bell that does not come from a read of Teams.

@@ -35,6 +35,7 @@ fn sent_words(s: &SendLine) -> String {
         SendKind::Check => t("donai.sent_check"),
         SendKind::Submit => t("donai.sent_submit"),
         SendKind::Question => t("donai.sent_question"),
+        SendKind::Unable => t("donai.sent_unable"),
     };
     let how = match s.status {
         Sent::Sent if s.auto => t("donai.sent_auto"),
