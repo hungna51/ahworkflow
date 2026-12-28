@@ -632,6 +632,12 @@ pub struct Order {
     /// Errors reported on the order, one ready line each.
     #[serde(deserialize_with = "or_empty")]
     pub loi: Vec<String>,
+    /// The same errors, part by part (G26); an older store has only the lines.
+    #[serde(deserialize_with = "or_empty")]
+    pub tung_loi: Vec<OldFault>,
+    /// Whether the files in the store are the corrected ones: `chua_ro`, `chua_chot`, `da_chot`.
+    #[serde(deserialize_with = "or_empty")]
+    pub ban_cuoi: String,
     /// What the customer wrote under 注意.
     #[serde(deserialize_with = "or_empty")]
     pub chu_y: String,
@@ -641,6 +647,33 @@ pub struct Order {
     /// Where its files are; not every machine has that folder.
     #[serde(deserialize_with = "or_empty")]
     pub thu_muc: String,
+}
+
+impl Order {
+    pub fn had_faults(&self) -> bool {
+        !self.loi.is_empty() || !self.tung_loi.is_empty()
+    }
+}
+
+/// An error once reported on an order.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct OldFault {
+    #[serde(deserialize_with = "or_empty")]
+    pub ma_id: String,
+    #[serde(deserialize_with = "or_empty")]
+    pub ngay: String,
+    #[serde(deserialize_with = "or_empty")]
+    pub nhom: String,
+    #[serde(deserialize_with = "or_empty")]
+    pub bao: String,
+    #[serde(deserialize_with = "or_empty")]
+    pub loai: String,
+    #[serde(deserialize_with = "or_empty")]
+    pub noi_dung: String,
+    /// The code the error was written for, when it is not the code of the order.
+    #[serde(deserialize_with = "or_empty")]
+    pub goc: String,
 }
 
 /// A CAD file of the customer that could not be turned into DXF.
@@ -753,6 +786,22 @@ pub struct Piece {
     /// How the flat size fits the sheets in stock.
     pub kho: Value,
     pub canh_bao: Value,
+}
+
+/// How the store starts the warning that repeats the errors of the order on each of its plates.
+const ORDER_FAULTS: &str = "Đơn từng bị báo lỗi";
+
+impl Piece {
+    /// Its own warnings: the errors of the order stand once, above its plates.
+    pub fn warnings(&self) -> String {
+        match &self.canh_bao {
+            Value::Array(all) => (all.iter().map(text))
+                .filter(|s| !s.is_empty() && !s.starts_with(ORDER_FAULTS))
+                .collect::<Vec<_>>()
+                .join(", "),
+            other => text(other),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -893,6 +942,9 @@ pub struct Hit {
     pub nguoi: String,
     #[serde(deserialize_with = "or_empty")]
     pub chu: String,
+    /// Its order once had an error.
+    #[serde(deserialize_with = "or_empty")]
+    pub tung_loi: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]

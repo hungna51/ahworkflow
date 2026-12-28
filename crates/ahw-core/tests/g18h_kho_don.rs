@@ -50,6 +50,7 @@ fn a_light_answer_keeps_the_lists_of_the_screen_before_it() {
         ban: 0,
         su: 8,
         viec: "sửa dòng".into(),
+        ..Done::default()
     };
     assert_eq!(now.xong, Some(done));
     assert!(now.hoi.unwrap().contains_key("ds"));

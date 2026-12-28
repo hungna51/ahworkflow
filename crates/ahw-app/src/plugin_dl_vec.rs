@@ -17,7 +17,7 @@ use crate::plugin_dl_bv::{Names, NamesView, firms};
 use crate::plugin_dl_ve::{cad_way, layers, way};
 use crate::plugin_kho::{BOX, BTN, NOTE, SMALL};
 use crate::plugin_kho_bang::{Note, use_settled_text};
-use crate::plugin_kho_don::{HEAD, PLAIN_TAG, TD, when_day};
+use crate::plugin_kho_don::{HEAD, PLAIN_TAG, TD, fault_tag, when_day};
 use crate::plugin_kho_muc::thousands;
 use crate::strings::t;
 
@@ -1042,6 +1042,7 @@ fn record(
                                     }
                                     td { class: TD, colspan: if s.ban_ghi.anh { "1" } else { "2" },
                                         button { class: "kt-lien break-all", r#type: "button", {name_of(&s.ban_ghi)} }
+                                        {fault_tag(s.tung_loi)}
                                         div { class: "text-[var(--text-muted)]", {s.ban_ghi.khach.clone()} }
                                         div { class: NOTE, {s.why(&r.do_day)} }
                                     }

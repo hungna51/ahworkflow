@@ -202,6 +202,14 @@ pub const WORK: &[(&str, &str, By)] = &[
         "xác nhận bằng chứng, xác nhận dòng dữ liệu, chọn một trong hai",
         User("kho cần dấu của người"),
     ),
+    // Lỗi (G26): the list, the 8D sheets, the checklist and the standards are read with the
+    // plugin's `xem_du_lieu`; an error, a line of a sheet and the group of an error are written
+    // with its `sua_du_lieu`, as an offer a person takes.
+    (
+        "Kho tri thức",
+        "nhận lỗi và nhận ý của phiếu 8D do AI đề nghị, ghi D1, D6, D8",
+        User("kho không cho AI xác nhận, giao trách nhiệm hay đóng phiếu thay người"),
+    ),
     // Kho dữ liệu: orders, plates, talk and the search for alike ones are the plugin's own tools.
     (
         "Kho dữ liệu",

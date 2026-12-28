@@ -1,10 +1,11 @@
-//! G18i M1: where everything of the knowledge store stands: six tabs, the sections of each, and the
+//! G18i M1: where everything of the knowledge store stands: seven tabs, the sections of each, and the
 //! branches of a section. The counts of the tree come from the same rows as the list beside it.
 
 use ahw_core::plugin_kho::{Kho, fold};
 use ahw_core::plugin_kho_du::{
     DATA, ORDERS, PLATE_PRICES, PRICE_KINDS, Row, SEEN, Table, Tables, answer, query, text,
 };
+use ahw_core::plugin_kho_loi::{CHECKED_RULES, CHECKLIST, FAULT_GROUPS, FAULTS, SHEET_LINES};
 use dioxus::prelude::*;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -17,15 +18,17 @@ use crate::strings::t;
 pub(crate) enum Part {
     Stuff,
     Sales,
+    Faults,
     Prices,
     Words,
     Skills,
     Levels,
 }
 
-pub(crate) const TABS: [Part; 6] = [
+pub(crate) const TABS: [Part; 7] = [
     Part::Stuff,
     Part::Sales,
+    Part::Faults,
     Part::Prices,
     Part::Words,
     Part::Skills,
@@ -37,6 +40,7 @@ impl Part {
         match self {
             Part::Stuff => "kho-tab-vl",
             Part::Sales => "kho-tab-kh",
+            Part::Faults => "kho-tab-loi",
             Part::Prices => "kho-tab-gia",
             Part::Words => "kho-tab-tn",
             Part::Skills => "kho-tab-sk",
@@ -48,6 +52,7 @@ impl Part {
         t(match self {
             Part::Stuff => "kho.part_stuff",
             Part::Sales => "kho.part_sales",
+            Part::Faults => "kho.part_faults",
             Part::Prices => "kho.part_prices",
             Part::Words => "kho.part_words",
             Part::Skills => "kho.part_skills",
@@ -60,11 +65,17 @@ impl Part {
         match self {
             Part::Stuff => &[Sec::Materials, Sec::Dies, Sec::Bends, Sec::Works],
             Part::Sales => &[Sec::Firms, Sec::Orders, Sec::Cases],
+            Part::Faults => &[Sec::Faults, Sec::Common, Sec::Checklist, Sec::Checks],
             Part::Prices => &[Sec::Prices],
             Part::Words => &[Sec::Waiting, Sec::Terms],
             Part::Skills => &[Sec::Skills],
             Part::Levels => &[Sec::Levels],
         }
+    }
+
+    /// Its sections are one row of buttons above the page, not a tree beside it.
+    pub fn is_flat(self) -> bool {
+        matches!(self, Part::Faults | Part::Levels)
     }
 }
 
@@ -77,6 +88,12 @@ pub(crate) enum Sec {
     Firms,
     Orders,
     Cases,
+    Faults,
+    /// The groups of the errors, the most common first.
+    Common,
+    Checklist,
+    /// The standards and how each is checked.
+    Checks,
     Prices,
     Waiting,
     Terms,
@@ -100,6 +117,10 @@ impl Sec {
             Sec::Firms => "kho.companies",
             Sec::Orders => "kho.done_orders",
             Sec::Cases => "kho.cases",
+            Sec::Faults => "kho.f_list",
+            Sec::Common => "kho.f_common",
+            Sec::Checklist => "kho.f_checklist",
+            Sec::Checks => "kho.f_checks",
             Sec::Prices => "kho.prices",
             Sec::Waiting => "kho.words",
             Sec::Terms => "kho.terms",
@@ -114,6 +135,7 @@ impl Sec {
             Sec::Dies => Some("khuon"),
             Sec::Works => Some("cong_doan"),
             Sec::Terms => Some("thuat_ngu"),
+            Sec::Faults => Some(FAULTS),
             _ => None,
         }
     }
@@ -370,7 +392,9 @@ impl Facts {
             let one = json!({ "hanh_dong": "cho", "tim": "", "gioi_han": 1, "tu": 0 });
             all.push(query("cho", "bang-chung", one));
         }
-        for name in ["ten_phu"].into_iter().chain(self.records(sec)) {
+        // The errors and their groups come ready made, see `plugin_kho_loi`.
+        let own = (self.records(sec)).filter(|_| !matches!(sec, Sec::Faults | Sec::Common));
+        for name in ["ten_phu"].into_iter().chain(own) {
             if let Some(b) = self.table(name) {
                 all.extend(whole_table(name, b.so_dong));
             }
@@ -382,10 +406,21 @@ impl Facts {
         self.tables.iter().find(|b| b.ten == name)
     }
 
-    /// The data table whose rows are the records of a section. An older store has no kinds of price.
+    /// The data table whose rows are the records of a section. An older store lacks some of them.
     pub fn records(&self, sec: Sec) -> Option<&'static str> {
-        let kinds = || self.table(PRICE_KINDS).map(|_| PRICE_KINDS);
-        (sec.table()).or_else(|| kinds().filter(|_| sec == Sec::Prices))
+        let newer = match sec {
+            Sec::Prices => PRICE_KINDS,
+            Sec::Common => FAULT_GROUPS,
+            Sec::Checklist => CHECKLIST,
+            Sec::Checks => CHECKED_RULES,
+            _ => return sec.table(),
+        };
+        self.table(newer).map(|_| newer)
+    }
+
+    /// The store keeps the 8D sheets (G26).
+    pub fn has_sheets(&self) -> bool {
+        self.table(SHEET_LINES).is_some()
     }
 
     pub fn has_records(&self, sec: Sec) -> bool {
@@ -470,6 +505,8 @@ pub(crate) fn dot(level: Option<u8>) -> Element {
 pub(crate) fn home(table: &Table) -> Option<Sec> {
     Some(match (table.ten.as_str(), table.muc.as_str()) {
         ("khuon" | "cong_doan" | "thuat_ngu" | PRICE_KINDS, _) => return None,
+        (FAULTS | FAULT_GROUPS | CHECKLIST | CHECKED_RULES, _) => return None,
+        (SHEET_LINES, _) => Sec::Faults,
         (PLATE_PRICES, _) => Sec::Prices,
         // Only the search across the store opens the other views.
         (_, SEEN) => return None,
@@ -574,6 +611,8 @@ pub(crate) struct Item {
     /// The branch, and the branch of it; empty when the store has nothing there.
     pub branch: String,
     pub twig: Option<String>,
+    /// An order an error was once reported on.
+    pub had_faults: bool,
 }
 
 impl Item {
@@ -639,6 +678,7 @@ pub(crate) fn items(sec: Sec, kho: &Kho, facts: &Facts, find: &str) -> Vec<Item>
                 inner: false,
                 branch: m.ho.clone().unwrap_or_default(),
                 twig: Some(m.mac.clone().unwrap_or_default()),
+                had_faults: false,
             })
             .collect(),
         Sec::Firms => ids(Tab::Companies)
@@ -660,7 +700,7 @@ pub(crate) fn items(sec: Sec, kho: &Kho, facts: &Facts, find: &str) -> Vec<Item>
                     note: some_of(c.so_don, t("kho.orders")),
                     inner: second,
                     branch: t(if second { "kho.level_2" } else { "kho.level_1" }).into(),
-                    twig: None,
+                    ..Item::default()
                 })
             })
             .collect(),
@@ -767,6 +807,25 @@ pub(crate) fn Nav(place: Place, kho: Option<Kho>, facts: Facts, on_go: Callback<
     let part = place.sec.part();
     let kho = kho.unwrap_or_default();
     let now = place.sheet(&facts);
+    if part == Part::Faults {
+        return rsx! {
+            div { class: "kd-phan shrink-0", role: "group", "aria-label": t("kho.sections"),
+                for sec in part.secs().iter().copied() {
+                    button {
+                        key: "{sec:?}",
+                        r#type: "button",
+                        "data-role": "kho-muc-{sec:?}",
+                        "aria-pressed": (place.sec == sec).to_string(),
+                        onclick: move |_| on_go.call(Place::new(sec, Spot::Main)),
+                        {sec.title()}
+                        if let Some(n) = total(sec, &kho, &facts) {
+                            span { class: "kt-so", " {thousands(n)}" }
+                        }
+                    }
+                }
+            }
+        };
+    }
     if part == Part::Levels {
         let pages = [("kho.four", Spot::Four(Focus::All)), ("kho.map", Spot::Map)];
         let here = |spot: &Spot| match spot {
@@ -835,12 +894,7 @@ fn Section(sec: Sec, place: Place, kho: Kho, facts: Facts, on_go: Callback<Place
     } else {
         vec![]
     };
-    // A section of one table is that table.
-    let tables = if open && (facts.has_records(sec) || tables.len() > 1) {
-        tables
-    } else {
-        vec![]
-    };
+    let tables = if open { tables } else { vec![] };
     // The twig is current, its branch only shows that it is open.
     let holds = |b: &Branch| {
         matches!((&place.spot, &b.spot), (Spot::Twig(a, _) | Spot::Branch(a), Spot::Branch(b)) if a == b)

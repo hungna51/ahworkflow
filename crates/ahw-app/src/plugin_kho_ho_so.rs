@@ -21,7 +21,7 @@ use crate::plugin_kho_bang::{
 };
 use crate::plugin_kho_bc::{Desk, Evidence, use_open};
 use crate::plugin_kho_cap::IdButton;
-use crate::plugin_kho_don::OrderView;
+use crate::plugin_kho_don::{OrderView, fault_tag};
 use crate::plugin_kho_muc::{Facts, Item, Place, Sec, Sheet, Spot, dot, items, thousands};
 use crate::plugin_kho_skill::{SkillRecord, looked_up_by};
 use crate::plugin_tab::Run;
@@ -217,6 +217,7 @@ pub(crate) fn Records(
                 id: text(&o.id),
                 name: o.ma.clone(),
                 note: o.khach.clone(),
+                had_faults: o.had_faults(),
                 ..Item::default()
             })
             .collect(),
@@ -383,7 +384,7 @@ pub(crate) fn Records(
                             let id = i.id.clone();
                             move |_| choose.call(id.clone())
                         },
-                        span { {i.name.clone()} }
+                        span { {i.name.clone()} {fault_tag(i.had_faults)} }
                         if !i.note.is_empty() {
                             span { class: "kt-so", {i.note.clone()} }
                         }
@@ -426,7 +427,7 @@ pub(crate) fn Records(
 }
 
 /// Puts the focus on the heading of the record a person was led to, once it is `there`.
-fn use_aim(there: bool) {
+pub(crate) fn use_aim(there: bool) {
     let desk = try_use_context::<Desk>();
     use_effect(use_reactive!(|there| {
         let Some(mut aim) = desk.map(|d| d.aim) else {

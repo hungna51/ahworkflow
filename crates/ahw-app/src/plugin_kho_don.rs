@@ -5,8 +5,8 @@ use ahw_core::format::Display;
 use ahw_core::order_window::safe_to_open;
 use ahw_core::plugin_kho::Kho;
 use ahw_core::plugin_kho_du::{
-    Detail, Hits, ORDERS, OrderFile, Orders, PAGE, PictureState, answer, by_part, order_args,
-    query, summary, text,
+    Detail, Hits, ORDERS, OldFault, Order, OrderFile, Orders, PAGE, PictureState, answer, by_part,
+    order_args, query, summary, text,
 };
 use dioxus::prelude::*;
 use serde_json::{Value, json};
@@ -233,6 +233,77 @@ pub(crate) const WARN_TAG: &str = "inline-block whitespace-nowrap rounded-md bor
 pub(crate) const PLAIN_TAG: &str = "inline-block whitespace-nowrap rounded-md border border-[var(--text-muted)] px-2 text-xs text-[var(--text-muted)]";
 pub(crate) const OK_TAG: &str = "inline-block whitespace-nowrap rounded-md border border-[var(--ok)] px-2 text-xs text-[var(--ok)]";
 
+/// Marks the code of an order an error was once reported on.
+pub(crate) fn fault_tag(yes: bool) -> Element {
+    rsx! {
+        if yes {
+            span { class: format!("ml-2 {WARN_TAG}"), "data-role": "kho-tung-loi", {t("kho.had_errors")} }
+        }
+    }
+}
+
+/// The errors of an order, before anything else about it: what was wrong, and whether these files
+/// may be copied.
+fn fault_box(don: &Order, links: Option<KnowLink>) -> Element {
+    if !don.had_faults() {
+        return rsx! {};
+    }
+    let last = match don.ban_cuoi.as_str() {
+        "da_chot" => Some(("text-[var(--ok)]", "kho.last_right")),
+        "chua_chot" => Some(("text-[var(--warn)]", "kho.last_unlocked")),
+        "chua_ro" => Some(("text-[var(--warn)]", "kho.last_unknown")),
+        _ => None,
+    };
+    rsx! {
+        section { class: "flex flex-col gap-1 rounded-lg border border-[var(--warn)] px-3 py-2", role: "note", "aria-label": t("kho.order_errors"), "data-role": "kho-loi-don",
+            h3 { class: "font-semibold text-[var(--warn)]", {t("kho.order_errors")} }
+            ul { class: "flex flex-col gap-1",
+                // An older store has only ready lines.
+                if don.tung_loi.is_empty() {
+                    for (i, line) in don.loi.iter().enumerate() {
+                        li { key: "{i}", class: "break-words", {line.clone()} }
+                    }
+                }
+                for (i, f) in don.tung_loi.iter().enumerate() {
+                    li { key: "{i}", class: "break-words",
+                        {fault_words(f)}
+                        if let Some(KnowLink(go)) = links.filter(|_| !f.ma_id.is_empty()) {
+                            " "
+                            button { class: "kt-lien", r#type: "button", "data-role": "kho-xem-8d", "aria-label": "{t(\"kho.f_open_sheet\")} {f.ma_id}", onclick: {
+                                let ma = f.ma_id.clone();
+                                move |_| go.call(Known::Fault(ma.clone()))
+                            }, {t("kho.f_open_sheet")} }
+                        }
+                    }
+                }
+            }
+            if let Some((tone, words)) = last {
+                p { class: format!("font-semibold {tone}"), "data-role": "kho-ban-cuoi", {t(words)} }
+            }
+        }
+    }
+}
+
+/// `02/01/2026. Lỗ, rãnh: Thiếu lỗ. Khách báo. Mã trong lỗi: 900001-1.`
+fn fault_words(f: &OldFault) -> String {
+    let what = match (f.nhom.as_str(), f.noi_dung.as_str()) {
+        ("", "") => f.loai.clone(),
+        ("", s) | (s, "") => s.to_owned(),
+        (a, b) => format!("{a}: {b}"),
+    };
+    let goc = match f.goc.as_str() {
+        "" => String::new(),
+        code => format!("{} {code}", t("kho.f_origin")),
+    };
+    let all = [&when_day(&f.ngay), &what, &f.bao, &goc];
+    let parts = all.iter().map(|s| s.trim().trim_end_matches('.'));
+    let words: Vec<String> = parts
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("{s}."))
+        .collect();
+    words.join(" ")
+}
+
 #[component]
 fn OrderList(orders: Orders, on_open: Callback<Value>) -> Element {
     rsx! {
@@ -262,9 +333,7 @@ fn OrderList(orders: Orders, on_open: Callback<Value>) -> Element {
                             if o.da_chot {
                                 span { class: format!("ml-2 {OK_TAG}"), {t("kho.locked")} }
                             }
-                            if !o.loi.is_empty() {
-                                span { class: format!("ml-2 {WARN_TAG}"), "data-role": "kho-tung-loi", {t("kho.had_errors")} }
-                            }
+                            {fault_tag(o.had_faults())}
                         }
                         td { class: TD, {o.khach.clone()} }
                         td { class: format!("{TD} {MINOR}"), {o.ngay_hoan_thanh.clone()} }
@@ -303,6 +372,7 @@ fn ChatHits(hits: Hits, display: Display, on_open: Callback<Value>) -> Element {
                                 move |_| on_open.call(id.clone())
                             },
                             span { class: "font-semibold", {m.ma.clone()} }
+                            {fault_tag(m.tung_loi)}
                             span { class: NOTE, " · {when(&m.luc, &display)} · {m.nguoi}" }
                             span { class: "block break-words", {m.chu.clone()} }
                         }
@@ -377,6 +447,7 @@ pub(crate) fn OrderView(
     let done = Some(when_day(&don.ngay_hoan_thanh)).filter(|d| !d.is_empty());
     rsx! {
         div { class: "flex flex-col gap-3 p-3",
+            {fault_box(&don, links)}
             div { class: "flex flex-col gap-1.5",
                 div { class: "flex flex-wrap items-center gap-2",
                     // The order arrives after the click: focus moves when it is on the page.
@@ -438,16 +509,6 @@ pub(crate) fn OrderView(
                     "\n{don.chu_y}"
                 }
             }
-            if !don.loi.is_empty() {
-                section { class: "flex flex-col gap-1 rounded-lg border border-[var(--warn)] px-3 py-2", "data-role": "kho-loi-don",
-                    h3 { class: LABEL, {t("kho.order_errors")} }
-                    ul {
-                        for (i, line) in don.loi.iter().enumerate() {
-                            li { key: "{i}", class: "break-words", {line.clone()} }
-                        }
-                    }
-                }
-            }
             div { class: "kd-phan", role: "group", "aria-label": t("kho.order_parts"),
                 for (i, name) in PARTS.into_iter().enumerate() {
                     button {
@@ -494,8 +555,8 @@ pub(crate) fn OrderView(
                                             if !text(&p.kho).is_empty() {
                                                 p { class: if text(&p.kho) == NO_SIZE { NOTE } else { "text-xs font-semibold text-[var(--warn)]" }, {text(&p.kho)} }
                                             }
-                                            if !text(&p.canh_bao).is_empty() {
-                                                p { class: "text-xs font-semibold text-[var(--warn)]", {text(&p.canh_bao)} }
+                                            if !p.warnings().is_empty() {
+                                                p { class: "text-xs font-semibold text-[var(--warn)]", {p.warnings()} }
                                             }
                                         }
                                         td { class: TD,
@@ -813,6 +874,34 @@ mod tests {
         let h = dioxus_ssr::render(&dom);
         assert_eq!(h.matches("kho-tung-loi").count(), 1, "{h}");
         assert_controls_named(&h);
+    }
+
+    /// G26: what was wrong stands before everything else, with whether the files may be copied.
+    #[test]
+    fn an_order_with_errors_warns_first_and_says_if_the_last_files_are_right() {
+        let order = |last: Value| {
+            json!({ "don": { "id": 7, "ma": "900001-A", "loi": ["dòng cũ"], "ban_cuoi": last,
+                "tung_loi": [{ "ma_id": "D-LOI-0003", "ngay": "2026-12-01", "nhom": "Lỗ thử", "bao": "Khách báo", "noi_dung": "Đường kính sai.", "goc": "900001" },
+                    { "ma_id": "D-LOI-0004", "ngay": null, "nhom": null, "loai": "Loại thử", "goc": null }] },
+                "tam": [{ "ten": "T-1", "canh_bao": ["Đơn từng bị báo lỗi: Đường kính sai", "độ dày lạ"] }] })
+        };
+        let h = drawn(order("chua_ro".into()));
+        let words = "01/12/2026. Lỗ thử: Đường kính sai. Khách báo. Mã ghi trong lỗi: 900001.";
+        for s in [words, "Loại thử.", "Chưa rõ bản cuối, đừng chép."] {
+            assert!(h.contains(s), "{s}: {h}");
+        }
+        assert!(!h.contains("dòng cũ"), "{h}");
+        // Said once, not again on every plate.
+        assert!(
+            h.contains(">độ dày lạ<") && !h.contains("Đơn từng bị báo lỗi:"),
+            "{h}"
+        );
+        assert!(h.find("kho-loi-don") < h.find("kho-chot"), "{h}");
+        assert!(drawn(order("da_chot".into())).contains("Bản cuối đã so với lỗi."));
+        assert!(drawn(order("chua_chot".into())).contains("Chưa ai soát lại bản này"));
+        assert!(!drawn(order(Value::Null)).contains("kho-ban-cuoi"));
+        let clean = drawn(json!({ "don": { "id": 8, "ma": "900002" } }));
+        assert!(!clean.contains("kho-loi-don"), "{clean}");
     }
 
     /// Evidence names a message by its number in the store, not by its place among those shown.
