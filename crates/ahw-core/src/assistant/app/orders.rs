@@ -135,7 +135,7 @@ pub(super) fn rows() -> Vec<Row> {
         ),
         row(
             "order_ai",
-            "Phiên AI làm đơn: `status` xem tình trạng, `start` mở phiên, `send` nhắn thêm vào phiên đang có, \
+            "Phiên AI làm đơn: `status` xem tình trạng, trong đó `watch` là điều Canh đơn thấy không ổn ở lượt đang chạy, `start` mở phiên, `send` nhắn thêm vào phiên đang có, \
              `stop` dừng, hủy việc đang xếp hàng và bỏ đơn khỏi danh sách chờ, `keep` bật hoặc tắt giữ ấm. Thẻ chờ duyệt gửi thì chỉ người dùng bấm.",
             Level::Direct,
             &["op", "order"],

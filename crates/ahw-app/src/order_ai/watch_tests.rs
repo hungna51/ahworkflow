@@ -61,7 +61,11 @@ struct FakePipe(Arc<Script>, VecDeque<String>, bool);
 
 impl Cli for FakeCli {
     fn open(&self, _: &[String], _: &Path) -> Result<Box<dyn Pipe>, String> {
-        Ok(Box::new(FakePipe(Arc::clone(&self.0), VecDeque::new(), false)))
+        Ok(Box::new(FakePipe(
+            Arc::clone(&self.0),
+            VecDeque::new(),
+            false,
+        )))
     }
     fn open_with_env(
         &self,
@@ -88,7 +92,9 @@ impl Pipe for FakePipe {
             self.2 = true;
             self.1.push_back(
                 json!({"type": "assistant", "parent_tool_use_id": null,
-                    "message": {"content": [{"type": "text", "text": SAID}]}})
+                    "message": {"content": [{"type": "text", "text": SAID},
+                        // The chat gets a block when the next one comes.
+                        {"type": "text", "text": "Đang thử tiếp."}]}})
                 .to_string(),
             );
         }
@@ -246,7 +252,10 @@ fn g32_40_a_long_turn_is_told_once_and_nothing_is_done_to_it() {
     assert_eq!(rig.asked(), 1);
     let told = rig.hub.take_alarms();
     assert_eq!(told.len(), 1);
-    assert_eq!((told[0].code.as_str(), told[0].found.kind), ("AB-7", Kind::Loop));
+    assert_eq!(
+        (told[0].code.as_str(), told[0].found.kind),
+        ("AB-7", Kind::Loop)
+    );
     // The same trouble at the later looks: nothing new, and three looks at most.
     rig.work(150);
     assert_eq!(rig.asked(), 3);
@@ -254,7 +263,14 @@ fn g32_40_a_long_turn_is_told_once_and_nothing_is_done_to_it() {
     // The session goes on, got no message, and nothing went to Teams.
     assert!(rig.hub.view(&s).running);
     assert_eq!(rig.script.0.lock().unwrap().len(), 1);
-    assert!(!rig.plugin.0.lock().unwrap().iter().any(|c| c == "gui-tin" || c == "sua-don"));
+    assert!(
+        !rig.plugin
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c == "gui-tin" || c == "sua-don")
+    );
 }
 
 #[test]
@@ -290,7 +306,10 @@ fn g32_41_the_bell_has_the_line_and_two_buttons_also_after_a_restart() {
     // Pressed once: the order can still be opened.
     bell.stopped(0, "Đã dừng phiên.");
     let h = html(&bell);
-    assert!(h.contains("Đã dừng phiên.") && !h.contains(">Dừng phiên<"), "{h}");
+    assert!(
+        h.contains("Đã dừng phiên.") && !h.contains(">Dừng phiên<"),
+        "{h}"
+    );
     assert_eq!(bell.stop_of(0), None);
     assert_eq!(bell.open_watch(0), Some(order().key()));
 }
@@ -305,7 +324,10 @@ fn g32_42_the_button_stops_that_turn_and_never_another() {
     rig.hub.stop_turn(&order().key(), turn).unwrap();
     rig.until("the stop", || !rig.hub.view(&s).running);
     assert_eq!(rig.hub.board_state(&order().key()), Some(State::Stopped));
-    assert!(rig.hub.stop_turn(&order().key(), turn).is_err(), "it is over");
+    assert!(
+        rig.hub.stop_turn(&order().key(), turn).is_err(),
+        "it is over"
+    );
 }
 
 #[test]
@@ -373,7 +395,9 @@ fn g32_45_the_order_and_the_table_show_it_while_the_turn_runs() {
     let mut dom = VirtualDom::new_with_props(Pane, PaneProps { view });
     dom.rebuild_in_place();
     let h = dioxus_ssr::render(&dom);
-    let at = h.find("data-role=\"ai-watch\"").expect("the line of the watchdog");
+    let at = h
+        .find("data-role=\"ai-watch\"")
+        .expect("the line of the watchdog");
     assert!(h[at..].contains("AI thử lại bước 2 mãi.") && h[at..].contains(SAID));
 
     let row = TableRow {
@@ -400,7 +424,9 @@ fn g32_45_the_order_and_the_table_show_it_while_the_turn_runs() {
 
     // The turn is over: there is nothing left to stop.
     rig.script.1.store(true, Ordering::SeqCst);
-    rig.until("the end", || !rig.hub.view(&s).running && rig.hub.turns().is_empty());
+    rig.until("the end", || {
+        !rig.hub.view(&s).running && rig.hub.turns().is_empty()
+    });
     assert!(rig.hub.view(&s).watch.is_empty() && rig.hub.watched(&row.key).is_empty());
     assert_eq!(with_watch(row.clone(), &[]), row);
 }
@@ -416,8 +442,86 @@ fn g32_46_what_is_found_after_the_turn_ended_is_dropped() {
     rig.work(60);
     assert_eq!(rig.asked(), 1);
     rig.script.1.store(true, Ordering::SeqCst);
-    rig.until("the end", || !rig.hub.view(&s).running && rig.hub.turns().is_empty());
+    rig.until("the end", || {
+        !rig.hub.view(&s).running && rig.hub.turns().is_empty()
+    });
     rig.judge.held.store(false, Ordering::SeqCst);
     rig.until("the look", || !rig.watch.busy());
     assert!(rig.hub.take_alarms().is_empty() && rig.hub.view(&s).watch.is_empty());
+}
+
+/// The bell, the AI tab, the table and the settings with the watchdog, in the two themes, for a
+/// look in a browser.
+#[test]
+#[ignore = "writes pages for the visual comparison"]
+fn g32_write_watch_pages() {
+    #[component]
+    fn Page(bell: Bell, view: PaneView, rows: Vec<TableRow>) -> Element {
+        let settings = DonaiView {
+            settings: Settings {
+                watch: true,
+                ..Settings::default()
+            },
+            asking: false,
+            found: vec![],
+            error: None,
+        };
+        rsx! {
+            div { style: "display:flex;justify-content:flex-end;align-items:flex-start;height:330px;padding:10px",
+                BellMenu { bell, expanded: true }
+            }
+            div { style: "display:flex;flex-direction:column;height:380px;padding:10px",
+                AiPane { view, input: String::new(), on: move |_: PaneAct| {} }
+            }
+            StatusTable { rows, on_open: move |_| {} }
+            div { style: "padding:10px;height:420px;overflow:hidden",
+                DonaiForm { view: settings, on: move |_| {} }
+            }
+        }
+    }
+    let dir = std::env::var("AHW_PAGES").expect("AHW_PAGES");
+    let mut found = alarm();
+    found.found.words = "AI chạy lại bước 2 lần thứ 6, lần nào cũng báo chưa đạt.".into();
+    let mut bell = Bell::default();
+    let mut old = Row::watch(&found, 1_800_000_000_000);
+    old.reason = "Đơn AB-8: AI làm 2 bản trong khi đơn cần 4.".into();
+    bell.push(old);
+    bell.stopped(0, "Đã dừng phiên.");
+    bell.push(Row::watch(&found, 1_800_000_000_000));
+    let row = TableRow {
+        key: order().key(),
+        code: "AB-7".into(),
+        level: "2".into(),
+        state: "Đang làm".into(),
+        wait: false,
+        sends: "Check (tự động)".into(),
+        heat: None,
+    };
+    let props = PageProps {
+        bell,
+        view: PaneView {
+            started: true,
+            running: true,
+            status: super::Status::Running,
+            watch: vec![found.found.clone()],
+            ..PaneView::default()
+        },
+        rows: vec![with_watch(row, &[found.found])],
+    };
+    let mut dom = VirtualDom::new_with_props(Page, props);
+    dom.rebuild_in_place();
+    let body = dioxus_ssr::render(&dom);
+    for (theme, name) in [
+        (ahw_core::settings::Theme::Dark, "dark"),
+        (ahw_core::settings::Theme::Light, "light"),
+    ] {
+        let page = format!(
+            "<!doctype html><meta charset=\"utf-8\"><style>{}</style><div class=\"{}\" \
+             data-theme=\"{name}\" style=\"{};background:var(--bg);color:var(--text)\">{body}</div>",
+            crate::APP_CSS,
+            ["theme-", name].concat(),
+            crate::settings::accent_style(theme, "blue"),
+        );
+        std::fs::write(Path::new(&dir).join(format!("canh-{name}.html")), page).unwrap();
+    }
 }

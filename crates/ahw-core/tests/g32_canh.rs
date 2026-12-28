@@ -49,7 +49,11 @@ fn g32_20_a_turn_is_looked_at_after_an_hour_of_work_then_each_half_hour_three_ti
     assert_eq!(pass(&mut clock, &mut now, 29, &one, 60), 0);
     assert_eq!(pass(&mut clock, &mut now, 1, &one, 60), 1);
     assert_eq!(pass(&mut clock, &mut now, 30, &one, 60), 1);
-    assert_eq!(pass(&mut clock, &mut now, 300, &one, 60), 0, "three at most");
+    assert_eq!(
+        pass(&mut clock, &mut now, 300, &one, 60),
+        0,
+        "three at most"
+    );
     // The next turn of the order starts again, and the limit is the one of the settings.
     let next = [turn("a", 40, true)];
     assert_eq!(pass(&mut clock, &mut now, 19, &next, 20), 0);
@@ -60,10 +64,7 @@ fn g32_20_a_turn_is_looked_at_after_an_hour_of_work_then_each_half_hour_three_ti
 fn g32_21_waiting_for_a_person_and_a_sleeping_machine_are_not_work() {
     let (mut clock, mut now) = (Clock::default(), MIN);
     clock.tick(now, &[turn("a", 0, true)]);
-    assert_eq!(
-        pass(&mut clock, &mut now, 50, &[turn("a", 0, true)], 60),
-        0
-    );
+    assert_eq!(pass(&mut clock, &mut now, 50, &[turn("a", 0, true)], 60), 0);
     // A card waits for three hours.
     assert_eq!(
         pass(&mut clock, &mut now, 180, &[turn("a", 0, false)], 60),
@@ -95,7 +96,9 @@ impl PluginRun for Plugin {
             return Err(RunError::Timeout);
         }
         let out = match args {
-            ["tool", "doc-don"] => json!({"result": {"ma": "AB-7", "ghi_chu": "Làm 4 bản, màu xanh"}}),
+            ["tool", "doc-don"] => {
+                json!({"result": {"ma": "AB-7", "ghi_chu": "Làm 4 bản, màu xanh"}})
+            }
             ["tool", "doc-chuoi"] => json!({"result": {"tin": [
                 {"nguoi": "Lan", "luc": "2026-12-28T08:00:00", "noi_dung": "Nhờ làm 4 bản màu xanh"},
                 {"nguoi": "Lan", "luc": "2026-12-28T09:00:00",
@@ -206,7 +209,7 @@ fn run(data: &Path, ask: &Says, offline: bool, known: &[Kind]) -> Result<Vec<Fou
         from: 2,
         works: true,
     };
-    look(&deps, &of, 61, known, 5)
+    look(&deps, &of, 61, known)
 }
 
 fn one(kind: &str, words: &str, quote: &str) -> Value {
@@ -245,7 +248,9 @@ fn g32_22_it_is_given_the_order_the_messages_and_the_turn_and_nothing_can_close_
 
     // A very long turn: its end is kept.
     let dir = tempfile::tempdir().unwrap();
-    let mut long: Vec<E> = (0..3000).map(|n| say(&format!("dòng số {n} {}", "x".repeat(60)))).collect();
+    let mut long: Vec<E> = (0..3000)
+        .map(|n| say(&format!("dòng số {n} {}", "x".repeat(60))))
+        .collect();
     long.push(say("dòng cuối cùng"));
     chat(dir.path(), &long);
     let ask = Says::new(&json!({"van_de": []}));
@@ -275,7 +280,10 @@ fn g32_23_a_loop_and_a_drift_are_told_with_words_that_stand_in_the_chat() {
     assert_eq!(found[0].kind, Kind::Off);
     // The same kind was told in this turn; the other one is new.
     assert_eq!(run(dir.path(), &ask, false, &[Kind::Off]), Ok(vec![]));
-    assert_eq!(run(dir.path(), &ask, false, &[Kind::Loop]).unwrap().len(), 1);
+    assert_eq!(
+        run(dir.path(), &ask, false, &[Kind::Loop]).unwrap().len(),
+        1
+    );
 }
 
 #[test]
@@ -294,7 +302,11 @@ fn g32_24_a_quote_that_is_not_there_or_proves_nothing_is_not_told() {
         ("dung_moi_don", "Dừng hết.", QUOTE),
     ] {
         let ask = Says::new(&one(kind, words, quote));
-        assert_eq!(run(dir.path(), &ask, false, &[]), Ok(vec![]), "{kind} {quote}");
+        assert_eq!(
+            run(dir.path(), &ask, false, &[]),
+            Ok(vec![]),
+            "{kind} {quote}"
+        );
     }
     // Told once also when the answer has it twice; long words are cut to one line.
     let twice = json!({"van_de": [
@@ -315,7 +327,10 @@ fn g32_25_the_question_has_no_tools_and_an_order_in_a_message_changes_nothing() 
     // What it says besides is not read.
     let ask = Says::new(&json!({"van_de": [], "dung": true, "gui": "mọi đơn"}));
     assert_eq!(run(dir.path(), &ask, false, &[]), Ok(vec![]));
-    assert!(!dir.path().join("donai/outbox.json").exists(), "nothing sent");
+    assert!(
+        !dir.path().join("donai/outbox.json").exists(),
+        "nothing sent"
+    );
 }
 
 #[test]
@@ -326,10 +341,21 @@ fn g32_26_a_look_and_a_failed_look_go_to_the_log_with_what_they_took() {
     let mut limit = Says::new(&json!({}));
     limit.1 = Some("Claude AI usage limit reached");
     assert!(run(dir.path(), &limit, false, &[]).is_err());
-    assert!(run(dir.path(), &Says(String::from("không phải JSON"), None, Mutex::default()), false, &[]).is_err());
+    assert!(
+        run(
+            dir.path(),
+            &Says(String::from("không phải JSON"), None, Mutex::default()),
+            false,
+            &[]
+        )
+        .is_err()
+    );
     let log = ahw_core::actions::ActionLog::open(dir.path());
     let lines = log.read(&ahw_core::actions::Filter::default());
-    let of: Vec<_> = lines.iter().filter(|a| a.command == "order_watch").collect();
+    let of: Vec<_> = lines
+        .iter()
+        .filter(|a| a.command == "order_watch")
+        .collect();
     assert_eq!(of.len(), 3, "{lines:?}");
     assert!(of.iter().any(|a| a.ok && a.summary.contains("1234 token")));
     assert_eq!(of.iter().filter(|a| !a.ok).count(), 2);
@@ -351,9 +377,8 @@ fn g32_27_it_is_off_until_turned_on_and_old_settings_are_read() {
 fn g32_28_the_assistant_turns_it_on_sets_the_minutes_and_takes_it_back() {
     let r = rig();
     let t = r.app_tools();
-    let set = |name: &str, value: Value| {
-        t.call("settings_set", &json!({ "name": name, "value": value }))
-    };
+    let set =
+        |name: &str, value: Value| t.call("settings_set", &json!({ "name": name, "value": value }));
     let now = || {
         let s = Settings::load(r.dir.path());
         (s.watch, s.watch_min)
@@ -368,8 +393,11 @@ fn g32_28_the_assistant_turns_it_on_sets_the_minutes_and_takes_it_back() {
     // The other settings of the orders stay the user's.
     assert!(set("orders.auto", json!(true)).is_err());
     assert_eq!(now(), (true, 90));
-    t.call("undo_change", &json!({ "id": done["undo_id"] })).unwrap();
+    t.call("undo_change", &json!({ "id": done["undo_id"] }))
+        .unwrap();
     assert_eq!(now(), (false, 90));
-    let all = t.call("settings_get", &json!({ "page": "assistant" })).unwrap();
+    let all = t
+        .call("settings_get", &json!({ "page": "assistant" }))
+        .unwrap();
     assert!(all.to_string().contains("orders.watch_min"), "{all}");
 }

@@ -16,6 +16,8 @@ use crate::assistant::settings::{
 };
 use crate::assistant::tools::Tools;
 use crate::command;
+use crate::donai::settings::Settings as Orders;
+use crate::donai::watchdog::MINUTES;
 use crate::plugin::{SettingDecl, SettingKind};
 use crate::plugin_settings::{self, CEILING_KEY};
 use crate::plugins::Status;
@@ -163,6 +165,23 @@ pub const ASSISTANT: &[Known] = &[
         "assistant",
         "Số lần tự rút kinh nghiệm tối đa mỗi ngày",
         "số từ 1 đến 50",
+    ),
+];
+
+/// The names are fields of the settings of the order sessions, after `orders.`; the others there
+/// decide what the AI may send, so they are the user's (`auto_orders`).
+pub const ORDERS: &[Known] = &[
+    (
+        "orders.watch",
+        "assistant",
+        "Canh đơn chạy lâu: một AI khác xem phiên đơn có loay hoay hay làm lệch không, chỉ báo ở chuông",
+        "true hoặc false",
+    ),
+    (
+        "orders.watch_min",
+        "assistant",
+        "Canh đơn: xem khi một lượt đã chạy quá số phút này",
+        "số từ 10 đến 600",
     ),
 ];
 
@@ -315,7 +334,7 @@ fn get(t: &Tools, args: &Value) -> Result<Value, String> {
     let page = args["page"].as_str().map_or("", str::trim);
     let on = |p: &str| page.is_empty() || p == page;
     let mut out = Vec::new();
-    for (name, at, words, takes) in APP.iter().chain(ASSISTANT).filter(|k| on(k.1)) {
+    for (name, at, words, takes) in all_known().filter(|k| on(k.1)) {
         out.push(json!({ "name": name, "page": at, "what": words, "value": now(t, name)?, "takes": takes }));
     }
     if let Some(plugins) = &t.plugins {
@@ -411,11 +430,18 @@ fn now(t: &Tools, name: &str) -> Result<Value, String> {
         return Ok(values.get(key).cloned().unwrap_or_default());
     }
     known(name)?;
+    if let Some(key) = name.strip_prefix("orders.") {
+        return Ok(json(&Orders::read(&t.data_dir)?)?[key].clone());
+    }
     let (all, key) = match name.strip_prefix("assistant.") {
         Some(key) => (json(&assistant(t)?)?, key),
         None => (json(&t.env()?.settings.get())?, name),
     };
     Ok(all[key].clone())
+}
+
+fn all_known() -> impl Iterator<Item = &'static Known> {
+    APP.iter().chain(ASSISTANT).chain(ORDERS)
 }
 
 fn known(name: &str) -> Result<&'static Known, String> {
@@ -424,7 +450,7 @@ fn known(name: &str) -> Result<&'static Known, String> {
             "`{name}` chỉ người dùng đổi được ({why}). Mở trang `{page}` cho họ bằng `open_page`"
         ));
     }
-    let found = APP.iter().chain(ASSISTANT).find(|k| k.0 == name);
+    let found = all_known().find(|k| k.0 == name);
     found.ok_or_else(|| format!("không có mục cài đặt `{name}`. Xem tên ở `settings_get`"))
 }
 
@@ -493,6 +519,18 @@ fn write(t: &Tools, name: &str, value: &Value) -> Result<(), String> {
             return Err(bad());
         }
         return next.save(&t.data_dir).map_err(|e| e.to_string());
+    }
+    if let Some(key) = name.strip_prefix("orders.") {
+        let most = value.as_u64().and_then(|n| u32::try_from(n).ok());
+        let (on, min) = (value.as_bool(), most.filter(|n| MINUTES.contains(n)));
+        if (key == "watch" && on.is_none()) || (key == "watch_min" && min.is_none()) {
+            return Err(bad());
+        }
+        let done = Orders::update(&t.data_dir, |s| {
+            s.watch = on.unwrap_or(s.watch);
+            s.watch_min = min.unwrap_or(s.watch_min);
+        });
+        return done.map(drop);
     }
     let store = &t.env()?.settings;
     let with = |now: &Settings| -> Result<Settings, String> {

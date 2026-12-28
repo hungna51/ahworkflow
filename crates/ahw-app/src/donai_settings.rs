@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ahw_core::claude::guard::Folder;
 use ahw_core::donai::intake::QuickCommand;
 use ahw_core::donai::settings::{Person, Settings};
+use ahw_core::donai::watchdog::MINUTES;
 use ahw_core::donai::{Ask, LevelRule};
 use ahw_core::plugins::PluginManager;
 use dioxus::prelude::*;
@@ -35,6 +36,9 @@ pub enum DonaiChange {
     CheckStatus(String),
     DoneStatus(String),
     KeepWarm(bool),
+    /// The watchdog of long turns (G32), and its minutes.
+    Watch(bool),
+    WatchMin(u32),
     /// Opens the folder dialog.
     PickFolder,
     AddFolder(PathBuf),
@@ -112,6 +116,8 @@ pub fn apply(data_dir: &Path, change: &DonaiChange) -> Result<(), String> {
             C::CheckStatus(v) if !v.trim().is_empty() => v.trim().clone_into(&mut s.check_status),
             C::DoneStatus(v) if !v.trim().is_empty() => v.trim().clone_into(&mut s.done_status),
             C::KeepWarm(on) => s.keep_warm = *on,
+            C::Watch(on) => s.watch = *on,
+            C::WatchMin(n) => s.watch_min = (*n).clamp(*MINUTES.start(), *MINUTES.end()),
             _ => {}
         })?,
     };
@@ -277,6 +283,32 @@ pub fn DonaiForm(view: DonaiView, on: EventHandler<DonaiChange>) -> Element {
                         "data-role": "donai-keep-warm",
                         checked: s.keep_warm,
                         onchange: move |e| on.call(DonaiChange::KeepWarm(e.checked())),
+                    }
+                }
+                label { class: "flex items-center justify-between gap-2",
+                    span {
+                        {t("donai.watch")}
+                        span { class: "block text-xs text-[var(--text-muted)]", {t("donai.watch_about")} }
+                    }
+                    input {
+                        r#type: "checkbox",
+                        "data-role": "donai-watch",
+                        checked: s.watch,
+                        onchange: move |e| on.call(DonaiChange::Watch(e.checked())),
+                    }
+                }
+                label { class: "flex items-center justify-between gap-2",
+                    {t("donai.watch_min")}
+                    input {
+                        class: "w-20 rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1.5",
+                        r#type: "number",
+                        min: "{MINUTES.start()}",
+                        max: "{MINUTES.end()}",
+                        "data-role": "donai-watch-min",
+                        value: "{s.watch_min}",
+                        onchange: move |e| if let Ok(n) = e.value().trim().parse() {
+                            on.call(DonaiChange::WatchMin(n));
+                        },
                     }
                 }
                 {text_row(t("donai.owner"), s.owner.clone(), move |v| on.call(DonaiChange::Owner(v)))}

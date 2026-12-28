@@ -26,6 +26,7 @@
 //   5phut    reports a five minute cache, so the chat turns cold five minutes later
 //   lamdon   the session of an order (what "Làm đơn" sends): reads the order and its thread,
 //            asks a question with pictures, then asks to send a check (see tools/fake-teams)
+//   loayhoay an order session that tries the same step again and again and never ends (G32)
 //   hethanmuc  the first time in a folder: refused for the usage limit, which opens in 90 s
 // In the chat "Điều phối" (known by its system note): every message reads the status of the
 // orders; one with "giao" or "làm giúp" also hands order 7 of the fake Teams over to its session.
@@ -41,7 +42,7 @@ if (args.includes('--version')) {
 }
 
 // One question without tools (`--output-format json`, the prompt on stdin): the lessons of a corrected
-// order, or the judge of a goal. What it says is made up from the words of the prompt.
+// order, the watchdog of a long turn, or the judge of a goal. What it says is made up from the words of the prompt.
 if (args[args.indexOf('--output-format') + 1] === 'json') {
   const prompt = fs.readFileSync(0, 'utf8');
   const quote = /"noi_dung":"([^"]*tháng trước[^"]*)"/.exec(prompt)?.[1] ?? '';
@@ -49,6 +50,8 @@ if (args[args.indexOf('--output-format') + 1] === 'json') {
     cu: '1. Ô trống điền số 0.', moi: '1. Ô trống điền số của tháng trước, vì số 0 làm lệch trung bình.',
     bang_chung: [{ trich: quote }] };
   const answer = prompt.includes('rút kinh nghiệm') ? { bai_hoc: quote ? [lesson] : [], ly_do: quote ? '' : 'không ai nói phải làm thế nào' }
+    : prompt.includes('Bạn canh') ? { van_de: (prompt.match(/Thử bước 2 lần \d+: chưa đạt\./g) ?? []).slice(-1)
+      .map((trich) => ({ loai: 'lap_lai', cau: `AI chạy lại bước 2, tới ${/lần \d+/.exec(trich)[0]} vẫn chưa đạt.`, trich })) }
     : prompt.includes('Bạn chấm') ? { dat: false, thieu: ['chưa thấy số liệu'], bang_chung: '' } : {};
   console.log(JSON.stringify({ type: 'result', is_error: false, result: JSON.stringify(answer), total_cost_usd: 0.02,
     usage: { input_tokens: 9000, output_tokens: 300 } }));
@@ -235,6 +238,12 @@ async function turn(text) {
   }
   if (/\bhanmuc\b/.test(text)) {
     out({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', utilization: 0.98, resetsAt: Math.floor(Date.now() / 1000) + 3600 } });
+  }
+  if (/\bloayhoay\b/.test(text)) {
+    for (let n = 1; ; n++) {
+      say(`Thử bước 2 lần ${n}: chưa đạt.`);
+      await new Promise((next) => setTimeout(next, 5000));
+    }
   }
   if (/\blamdon\b/.test(text)) {
     await orderTurn();

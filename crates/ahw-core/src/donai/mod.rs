@@ -12,6 +12,7 @@ pub mod settings;
 pub mod status;
 pub mod teams;
 pub mod tools;
+pub mod watchdog;
 
 use std::fs::{self, File};
 use std::path::Path;

@@ -27,6 +27,7 @@ use ahw_core::donai::outbox::{Outbox, Outcome, Record, Status as Sent};
 use ahw_core::donai::settings::Settings;
 use ahw_core::donai::teams::{PluginRun, Teams};
 use ahw_core::donai::tools::{Desk, ask_owner, order_session, outbox_dir, picture_folders};
+use ahw_core::donai::watchdog::{self, Found};
 use ahw_core::files::base64;
 use ahw_core::host::Host as Engines;
 use ahw_core::types::PortTypes;
@@ -220,9 +221,23 @@ impl Session {
     }
 }
 
+/// What the watchdog found, for the bell (G32).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Alarm {
+    /// The key of the order, and the turn it is about.
+    pub key: String,
+    pub turn: usize,
+    pub code: String,
+    pub found: Found,
+}
+
 pub struct OrderAi {
     shared: Arc<Shared>,
     sessions: Mutex<BTreeMap<String, Arc<Session>>>,
+    /// By order: the last turn the watchdog found something in, and what.
+    watched: Mutex<BTreeMap<String, (usize, Vec<Found>)>>,
+    /// Those the bell did not take yet.
+    alarms: Mutex<Vec<Alarm>>,
     /// One pump at a time, so two never start the same message.
     pumping: Mutex<()>,
 }
@@ -249,6 +264,8 @@ impl OrderAi {
                 warm: Mutex::default(),
             }),
             sessions: Mutex::default(),
+            watched: Mutex::default(),
+            alarms: Mutex::default(),
             pumping: Mutex::default(),
         }))
     }
@@ -458,6 +475,68 @@ impl OrderAi {
                 Some((s.order.key(), lock(&s.code).clone(), asks))
             })
             .collect()
+    }
+
+    /// The turns that run now, for the watchdog.
+    pub fn turns(&self) -> Vec<watchdog::Turn> {
+        let all: Vec<Arc<Session>> = lock(&self.sessions).values().cloned().collect();
+        (all.iter())
+            .filter_map(|s| {
+                let from = lock(&s.turn).as_ref()?.lines;
+                Some(watchdog::Turn {
+                    key: s.order.key(),
+                    code: lock(&s.code).clone(),
+                    from,
+                    works: self.state_of(s)? == ChatState::Running,
+                })
+            })
+            .collect()
+    }
+
+    fn turn_of(&self, key: &str) -> Option<usize> {
+        let of = |t: &watchdog::Turn| t.key == key;
+        self.turns().into_iter().find(of).map(|t| t.from)
+    }
+
+    /// What the watchdog found in the turn of `key` that runs now.
+    pub fn watched(&self, key: &str) -> Vec<Found> {
+        let now = self.turn_of(key);
+        (lock(&self.watched).get(key))
+            .filter(|(turn, _)| Some(*turn) == now)
+            .map_or_else(Vec::new, |(_, found)| found.clone())
+    }
+
+    /// Keeps what was found in `turn` and tells the bell; nothing once the turn is over.
+    pub fn found(&self, turn: &watchdog::Turn, found: Vec<Found>) {
+        if found.is_empty() || self.turn_of(&turn.key) != Some(turn.from) {
+            return;
+        }
+        let mut watched = lock(&self.watched);
+        let kept = watched.entry(turn.key.clone()).or_default();
+        if kept.0 != turn.from {
+            *kept = (turn.from, Vec::new());
+        }
+        for f in found {
+            kept.1.push(f.clone());
+            lock(&self.alarms).push(Alarm {
+                key: turn.key.clone(),
+                turn: turn.from,
+                code: turn.code.clone(),
+                found: f,
+            });
+        }
+    }
+
+    pub fn take_alarms(&self) -> Vec<Alarm> {
+        std::mem::take(&mut lock(&self.alarms))
+    }
+
+    /// The PO stops the turn an alarm was about; a later one is left alone.
+    pub fn stop_turn(&self, key: &str, turn: usize) -> Result<(), String> {
+        if self.turn_of(key) != Some(turn) {
+            return Err(t("watch.over").to_owned());
+        }
+        self.clear_order(key)
     }
 
     /// The orders in line, first first, and the message each waits with when it is known.
@@ -881,6 +960,7 @@ impl OrderAi {
             pictures,
             started,
             notice,
+            watch: self.watched(&key),
             quota: assistant::claude_quota(&engines.claude, &model, now_ms()),
             quota_open: false,
             model,
