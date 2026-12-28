@@ -913,7 +913,7 @@
                     </label>
                     <label class="flex flex-col gap-1 sm:col-span-2">
                       <span class="text-[var(--text-muted)]">Tên công ty (tự nhận Ưu đãi / Đặc biệt kg)</span>
-                      <input id="pc-company" type="text" list="pc-company-datalist" placeholder="VD: Akazawa Manufacturing, OTK BANDO..." class="h-8 px-2.5 rounded border border-[var(--border-c)] bg-[var(--surface)] text-[var(--text)]" />
+                      <input id="pc-company" type="text" list="pc-company-datalist" placeholder="VD: Mihon Manufacturing, NHÓM MẪU 1..." class="h-8 px-2.5 rounded border border-[var(--border-c)] bg-[var(--surface)] text-[var(--text)]" />
                       <datalist id="pc-company-datalist"></datalist>
                     </label>
                   </div>
@@ -5599,15 +5599,15 @@ resolver = "2"`
         { mat: 'A1100', group: 'ss', thick: 0.8, base: 0, external: true, bend: 600, cut: 260, hole: 20, tapu: 150, chamfer: 1800, density: 2.52, sheet: '3048x1524' }
       ],
       companies: [
-        { name: 'Akazawa Manufacturing', jp: '赤沢製作所', pref: true },
-        { name: 'Amron', jp: 'アムロン', pref: true },
-        { name: 'Fuji Steel', jp: '富士スチール', pref: true },
-        { name: 'Hanwa Materials', jp: '阪和マテリアルズ', pref: false },
-        { name: 'Zen Group', jp: 'ゼングループ', pref: true }
+        { name: 'Mihon Manufacturing', jp: '見本製作所', pref: true },
+        { name: 'Reiji', jp: 'レイジ', pref: true },
+        { name: 'Mihon Steel', jp: '見本スチール', pref: true },
+        { name: 'Reiji Materials', jp: '例示マテリアルズ', pref: false },
+        { name: 'Mihon Group', jp: '見本グループ', pref: true }
       ],
       specialCompanies: [
-        { name: 'OTK BANDO', simpleRate: 230, procRate: 280, compareNormal: false },
-        { name: 'OTK TOYO', simpleRate: 230, procRate: 280, compareNormal: false },
+        { name: 'NHÓM MẪU 1', simpleRate: 230, procRate: 280, compareNormal: false },
+        { name: 'NHÓM MẪU 2', simpleRate: 230, procRate: 280, compareNormal: false },
         { name: 'Sankyo Machinery Industry', simpleRate: 250, procRate: 350, compareNormal: true }
       ],
       savedPlates: [],
@@ -5617,26 +5617,26 @@ resolver = "2"`
       orders: [
         {
           orderId: 'OT-2026-001',
-          company: 'Akazawa Manufacturing',
+          company: 'Mihon Manufacturing',
           orderType: 'deploy',
           maker: 'Hùng Nguyễn',
           deployer: 'Phụ trách A',
           linkedOrderId: '080605-1',
           updatedAt: 'Hôm nay 14:20',
           plates: [
-            { name: 'Tấm đáy A-01', mat: 'SUS304', thick: 1.5, x: 420, y: 280, qty: 4, density: 7.93, company: 'Akazawa Manufacturing', mode: 'normal', holeS: 6, holeL: 0, tapu: 2, sara: 0, bendCnt: 2, bendLenMm: 420, pressCnt: 0, chamferMm: 0, pitchiType: '', pitchiN: 0, pitchiLenMm: 0, rollType: '', manualMatRaw: '', skipMinKg: false, blankWeight: 1.48, coef: 1.05, matCost: 963, cutCost: 25, procCost: 1320, unitPrice: 2310, lineTotal: 9240, ruleApplied: 'Thông thường', isPref: true, specialObj: null }
+            { name: 'Tấm đáy A-01', mat: 'SUS304', thick: 1.5, x: 420, y: 280, qty: 4, density: 7.93, company: 'Mihon Manufacturing', mode: 'normal', holeS: 6, holeL: 0, tapu: 2, sara: 0, bendCnt: 2, bendLenMm: 420, pressCnt: 0, chamferMm: 0, pitchiType: '', pitchiN: 0, pitchiLenMm: 0, rollType: '', manualMatRaw: '', skipMinKg: false, blankWeight: 1.48, coef: 1.05, matCost: 963, cutCost: 25, procCost: 1320, unitPrice: 2310, lineTotal: 9240, ruleApplied: 'Thông thường', isPref: true, specialObj: null }
           ]
         },
         {
           orderId: '080605-1',
-          company: 'Akazawa Manufacturing',
+          company: 'Mihon Manufacturing',
           orderType: 'quote',
           maker: 'Kỹ sư Minh',
           deployer: 'Phụ trách B',
           linkedOrderId: 'OT-2026-001',
           updatedAt: 'Hôm qua 16:45',
           plates: [
-            { name: 'Tấm đáy A-01 (Báo giá)', mat: 'SUS304', thick: 1.5, x: 420, y: 280, qty: 4, density: 7.93, company: 'Akazawa Manufacturing', mode: 'normal', holeS: 6, holeL: 0, tapu: 2, sara: 0, bendCnt: 2, bendLenMm: 420, pressCnt: 0, chamferMm: 0, pitchiType: '', pitchiN: 0, pitchiLenMm: 0, rollType: '', manualMatRaw: '', skipMinKg: false, blankWeight: 1.48, coef: 1.05, matCost: 963, cutCost: 25, procCost: 1320, unitPrice: 2310, lineTotal: 9240, ruleApplied: 'Thông thường', isPref: true, specialObj: null }
+            { name: 'Tấm đáy A-01 (Báo giá)', mat: 'SUS304', thick: 1.5, x: 420, y: 280, qty: 4, density: 7.93, company: 'Mihon Manufacturing', mode: 'normal', holeS: 6, holeL: 0, tapu: 2, sara: 0, bendCnt: 2, bendLenMm: 420, pressCnt: 0, chamferMm: 0, pitchiType: '', pitchiN: 0, pitchiLenMm: 0, rollType: '', manualMatRaw: '', skipMinKg: false, blankWeight: 1.48, coef: 1.05, matCost: 963, cutCost: 25, procCost: 1320, unitPrice: 2310, lineTotal: 9240, ruleApplied: 'Thông thường', isPref: true, specialObj: null }
           ]
         }
       ],

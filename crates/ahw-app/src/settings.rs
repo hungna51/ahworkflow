@@ -740,7 +740,7 @@ pub fn SettingsFrame(
                 // Outside of what scrolls, so the name of the page and X stay where they are.
                 header { class: "cd-head",
                     div { class: "cd-col",
-                        button { class: "cd-back", r#type: "button", "data-role": "settings-back-menu", onclick: move |_| on_back.call(()),
+                        button { class: "cd-back", r#type: "button", "data-role": "settings-to-menu", onclick: move |_| on_back.call(()),
                             {nav_icon(rsx! { path { d: "m15 18-6-6 6-6" } })}
                             {t("settings.title")}
                         }
@@ -1078,7 +1078,7 @@ mod tests {
                 "the menu first"
             );
             assert!(!h.split(['"', ' ']).any(|c| c == "w-56"), "fixed w-56");
-            tag(&h, "settings-back-menu");
+            tag(&h, "settings-to-menu");
         }
     }
 
@@ -1400,6 +1400,10 @@ mod tests {
         assert!(h.contains(&crate::data_dir().display().to_string()));
         assert!(tag(&h, "open-data-dir").starts_with("<button"));
         assert!(h.contains(t("storage.open")));
+        // Two boxes: the search of the menu and the extension of a new rule.
+        assert!(
+            h.matches("<input").count() == 2 && tag(&h, "files-rule-ext").starts_with("<input")
+        );
         assert!(!h.contains("<textarea"));
     }
 
