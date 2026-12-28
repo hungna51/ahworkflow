@@ -78,6 +78,8 @@ pub struct AssistantSettings {
     /// Whether a corrected order is read for lessons once it is handed in, and how often a day (G31).
     pub learn: bool,
     pub learn_max: u32,
+    /// The most turns of a goal, before the user changes them on its card (G31).
+    pub goal_turns: u32,
 }
 
 impl Default for AssistantSettings {
@@ -98,6 +100,7 @@ impl Default for AssistantSettings {
             warm_max: 5,
             learn: false,
             learn_max: 10,
+            goal_turns: 10,
         }
     }
 }

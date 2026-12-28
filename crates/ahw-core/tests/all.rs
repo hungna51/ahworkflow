@@ -140,6 +140,7 @@ mod g25_nen;
 mod g25_nho;
 mod g28_calendar;
 mod g31_bai_hoc;
+mod g31_muc_tieu;
 mod g31_tim_chat;
 mod g6b_state;
 mod i155_unconfigured_block;
