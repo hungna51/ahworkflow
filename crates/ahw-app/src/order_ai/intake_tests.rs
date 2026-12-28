@@ -293,17 +293,17 @@ fn g19_133_the_switch_page_warns_to_turn_it_on_on_one_machine_only() {
     let h = render(off);
     for part in [
         "Cho phép máy này tự nhận và gửi đơn",
-        "Đang tắt",
+        "aria-checked=\"false\"",
         "Chỉ bật ở một máy",
         "Hai máy cùng bật có thể làm và gửi một đơn hai lần",
         "Bật ở máy này",
-        "Để tắt",
+        ">Hủy</button>",
         "Quyền theo độ khó",
         "Người được giao việc cho AI",
         "Lệnh nhanh trên Teams",
         "/lamdon",
         "Gửi người phụ trách",
-        "Tự giữ ấm đơn đã gửi check",
+        "Giữ ấm đơn đang chờ phản hồi",
     ] {
         assert!(h.contains(part), "{part}: {h}");
     }
@@ -324,7 +324,7 @@ fn g19_233_the_teams_names_of_the_short_names_are_kept_and_shown() {
         rsx! { DonaiForm { view, on: move |_| {} } }
     }
     let h = render(page);
-    for part in ["Tên trên Teams của tên ở cột 担当者", "アン = Lê Thị An"] {
+    for part in ["Tên trên Teams của người ở cột 担当者", "アン = Lê Thị An"] {
         assert!(h.contains(part), "{part}: {h}");
     }
     let dir = tempfile::tempdir().unwrap();

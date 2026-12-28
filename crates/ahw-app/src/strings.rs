@@ -964,7 +964,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("models.env_detected", "Đã phát hiện biến môi trường"),
     (
         "models.env_missing",
-        "Chưa thấy biến môi trường. Nhập khóa API ở trên hoặc đặt",
+        "Chưa có khóa. Nhập vào ô dưới, hoặc đặt biến môi trường",
     ),
     ("models.env_in_system", "trong hệ thống."),
     (
@@ -4341,7 +4341,8 @@ mod tests {
             "Giá ghi đệm 5 phút",
             "Giá ghi đệm 1 giờ",
             "Thời hạn đệm (phút)",
-            "Số hội thoại giữ ấm cùng lúc",
+            // G29 renames the box of all blocks.
+            "Số hội thoại của module AI cùng lúc",
             "Kết thúc hội thoại",
             "Module AI đích",
         ];

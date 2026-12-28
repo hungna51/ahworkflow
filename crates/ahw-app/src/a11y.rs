@@ -675,7 +675,9 @@ mod tests {
                 }
             }
         }
-        let h = render(OffsetFrame, OffsetFrameProps {});
+        let mut dom = VirtualDom::new(OffsetFrame);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
         assert_tab_order(&h, &["lang-zone", "lang-manual", "lang-date"]);
         let (at, _) = element(&h, "lang-manual");
         assert!(
@@ -934,6 +936,7 @@ mod tests {
                 step,
                 notice: None,
                 error: None,
+                adding: true,
                 on_path: |_| {},
                 on_install: |_| {},
                 on_toggle: |_| {},
@@ -997,10 +1000,13 @@ mod tests {
         assert_keyboard_reachable(
             &h,
             &[
-                "plugin-switch",
-                "plugin-remove",
+                "plugin-new",
                 "plugin-path",
+                "plugin-pick-dir",
+                "plugin-pick-zip",
                 "plugin-install",
+                "plugin-remove",
+                "plugin-switch",
             ],
         );
         let src = m.info("p").unwrap();
@@ -1018,11 +1024,11 @@ mod tests {
         assert_keyboard_reachable(
             &h,
             &[
-                "plugin-switch",
                 "plugin-path",
                 "plugin-install",
                 "plugin-install-cancel",
                 "plugin-install-ok",
+                "plugin-switch",
             ],
         );
         let step = Step::Remove {
@@ -1034,11 +1040,11 @@ mod tests {
         assert_keyboard_reachable(
             &h,
             &[
-                "plugin-switch",
                 "plugin-path",
                 "plugin-install",
                 "plugin-remove-cancel",
                 "plugin-remove-ok",
+                "plugin-switch",
             ],
         );
     }
@@ -1066,11 +1072,11 @@ mod tests {
         assert_keyboard_reachable(
             &h,
             &[
-                "plugin-switch",
                 "plugin-path",
                 "plugin-install",
                 "plugin-replace-cancel",
                 "plugin-replace-ok",
+                "plugin-switch",
             ],
         );
     }
@@ -1440,9 +1446,12 @@ mod g7_tests {
             "an input is in tab order by itself"
         );
         assert_eq!(attr(tag, "disabled"), None);
-        // Named by the label around it.
-        let label = &h[h[..at].rfind("<label").unwrap()..at];
-        assert!(label.contains("Số job chạy cùng lúc tối đa"), "{label}");
+        // Named by the row it is in.
+        assert_eq!(attr(tag, "aria-labelledby"), Some("cd-n-plugin-ceiling"));
+        assert!(
+            h.contains("id=\"cd-n-plugin-ceiling\">Số job chạy cùng lúc tối đa</div>"),
+            "{h}"
+        );
     }
 }
 

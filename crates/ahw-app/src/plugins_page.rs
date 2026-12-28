@@ -251,13 +251,16 @@ pub fn PluginsPage(
     #[props(default)]
     pages: Vec<String>,
     #[props(default)] on_page: EventHandler<String>,
+    /// Starts with the boxes that say where a new plugin is.
+    #[props(default)]
+    open: bool,
 ) -> Element {
     let ctx = try_use_context::<Context>().unwrap_or_default();
     let rev = try_use_context::<Rev>();
     let saved = try_use_context::<Saved>();
     let manager = try_use_context::<Arc<PluginManager>>();
     let remover = try_use_context::<Remove>().map(|r| r.0);
-    let mut adding = use_signal(|| false);
+    let mut adding = use_signal(|| open);
     let mut state = use_signal({
         let (manager, ctx) = (manager.clone(), ctx.clone());
         move || Plugins::new(manager, remover, secrets::store(&ctx)).audited(ctx)
@@ -1323,7 +1326,7 @@ command = ["python", "run.py", "--tab"]
         let h = view(&r.page());
         has_all(
             &h,
-            "Alpha|v1.2.3|Làm thử một plugin|1 module · 1 công cụ · 1 tab|Đang bật|Đã tắt|beta|1 module · 0 công cụ · 0 tab",
+            "Alpha|v1.2.3|Làm thử một plugin|1 module · 1 công cụ · 1 tab|beta|1 module · 0 công cụ · 0 tab",
         );
         assert_eq!(h.matches("data-role=\"plugin-row\"").count(), 3);
         assert!(h.contains("aria-label=\"Bật plugin Alpha\""), "{h}");
@@ -2571,7 +2574,7 @@ default = "low"
             use_context_provider(|| Remove(props.bin.clone()));
             use_context_provider(|| Rev(Signal::new(0)));
             rsx! {
-                PluginsPage {}
+                PluginsPage { open: true }
                 PluginSettingsPage { id: "alpha".to_owned() }
             }
         }

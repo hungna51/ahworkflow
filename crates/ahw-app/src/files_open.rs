@@ -920,14 +920,20 @@ fn main() {{
         let light = render_settings_frame(Page::Storage, s);
 
         for html in [&dark, &light] {
-            assert!(html.contains("var(--surface)"), "{html}");
-            assert!(html.contains("var(--text)"), "{html}");
-            assert!(html.contains("var(--border-c)"), "{html}");
+            // The colours are in `cai_dat.css` (G29), by the variables of the theme.
+            assert!(
+                html.contains("cd-line cd-stack") && !html.contains("#fff"),
+                "{html}"
+            );
             assert!(
                 !html.split(['"', ' ']).any(|c| c == "w-56"),
                 "fixed w-56 below sm"
             );
             assert!(!html.contains("min-w-[4"), "{html}");
+        }
+        for name in ["--surface", "--text", "--border-c", "--bg"] {
+            let css = &crate::APP_CSS[crate::APP_CSS.find("\n.cd {").unwrap()..];
+            assert!(css.contains(&format!("var({name})")), "{name}");
         }
     }
 }

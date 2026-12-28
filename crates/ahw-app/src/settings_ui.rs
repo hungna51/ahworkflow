@@ -375,7 +375,7 @@ pub fn find(text: &str, plugins: &[PluginInfo]) -> Vec<Hit> {
     if want.is_empty() {
         return Vec::new();
     }
-    let word = |key: &str| if key.is_empty() { "" } else { t(key) }.to_owned();
+    let word = |key: &&'static str| if key.is_empty() { "" } else { t(key) }.to_owned();
     let app = ROWS.iter().map(|(page, row, name, note)| Hit {
         place: Place::Page(*page),
         row: (*row).to_owned(),

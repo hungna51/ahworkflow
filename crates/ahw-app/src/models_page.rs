@@ -1808,33 +1808,33 @@ fn KeyLine(view: ModelsView, on_action: EventHandler<ModelAction>) -> Element {
             if view.kind == ModelKind::Cli {
                 if let Some(cli) = selected_cli {
                     if let Some(ref p) = cli.path {
-                        span { class: "cd-state", style: "--c: var(--ok)", "data-role": "key-env-status",
+                        span { class: "cd-state cd-full", style: "--c: var(--ok)", "data-role": "key-env-status",
                             "{t(\"models.cli_installed\")}: {p.display()} · {t(\"models.cli_key_note\")}"
                         }
                     } else {
-                        span { class: "cd-state", style: "--c: var(--warn)", "data-role": "key-env-status",
+                        span { class: "cd-state cd-full", style: "--c: var(--warn)", "data-role": "key-env-status",
                             {t("models.cli_not_installed_hint")}
                         }
                     }
                 } else {
-                    span { class: "cd-state", style: "--c: var(--text-muted)", "data-role": "key-env-status",
+                    span { class: "cd-state cd-full", style: "--c: var(--text-muted)", "data-role": "key-env-status",
                         {t("models.cli_key_note")}
                     }
                 }
             } else if view.env_present {
-                span { class: "cd-state", style: "--c: var(--ok)", "data-role": "key-env-status",
+                span { class: "cd-state cd-full", style: "--c: var(--ok)", "data-role": "key-env-status",
                     "{t(\"models.env_detected\")} {view.key_env}"
                 }
             } else if has_stored_key {
-                span { class: "cd-state", style: "--c: var(--ok)", "data-role": "key-env-status",
+                span { class: "cd-state cd-full", style: "--c: var(--ok)", "data-role": "key-env-status",
                     {t("models.key_stored")}
                 }
             } else if !view.key_env.trim().is_empty() {
-                span { class: "cd-state", style: "--c: var(--warn)", "data-role": "key-env-status",
+                span { class: "cd-state cd-full", style: "--c: var(--warn)", "data-role": "key-env-status",
                     "{t(\"models.env_missing\")} {view.key_env} {t(\"models.env_in_system\")}"
                 }
             } else {
-                span { class: "cd-state", style: "--c: var(--text-muted)", "data-role": "key-env-status",
+                span { class: "cd-state cd-full", style: "--c: var(--text-muted)", "data-role": "key-env-status",
                     {t("models.key_optional")}
                 }
             }
@@ -2739,7 +2739,7 @@ mod tests {
 
     fn card(h: &str, id: &str) -> String {
         let from = &h[h.find(&format!("data-id=\"{id}\"")).unwrap()..];
-        let end = from.find("</li>").unwrap();
+        let end = from.find("data-role=\"model-card\"").unwrap_or(from.len());
         from[..end].to_owned()
     }
 

@@ -17,7 +17,7 @@ use crate::actions_page::ActionsPage;
 use crate::models_page::{ModelAction, ModelsController, ModelsPage, ModelsView, REVEAL};
 use crate::plugins_page::{self, PluginSettingsPage, PluginsPage, Rev};
 use crate::settings_ui::{
-    BUTTON, FIELD, Hit, Line, Part, Place, Saved, SavedBar, find, named, say, show_row,
+    FIELD, Hit, Line, Part, Place, Saved, SavedBar, find, named, say, show_row,
 };
 use crate::strings::t;
 
@@ -437,7 +437,6 @@ pub fn SettingsView(
                 other => {
                     let wrote = models.write().act_now(other);
                     if let Some(before) = wrote {
-                        let mut models = models;
                         say(Some(saved), t("settings.saved"), Some(std::rc::Rc::new(move || {
                             models.write_unchecked().take_back(&before)
                         })));
@@ -457,11 +456,11 @@ pub fn SettingsView(
                 let before = changer.get();
                 let mut next = before.clone();
                 edit.apply(&mut next);
-                match history.write().change(&changer, &next) {
+                let done = history.write().change(&changer, &next);
+                match done {
                     Ok(()) if changer.get() == before => {}
                     Ok(()) => {
                         let store = changer.clone();
-                        let mut history = history;
                         say(Some(saved), t("settings.saved"), Some(std::rc::Rc::new(move || {
                             history.write_unchecked().undo(&store).map_err(|e| e.to_string())
                         })));
@@ -669,8 +668,11 @@ pub fn SettingsFrame(
     };
     rsx! {
         div {
-            class: if inside { "cd cd-in" } else { "cd" },
-            class: if searching { "cd-looking" },
+            class: match (inside, searching) {
+                (true, _) => "cd cd-in",
+                (_, true) => "cd cd-looking",
+                _ => "cd",
+            },
             "data-role": "settings",
             onmounted: move |_| {
                 document::eval(FIND_KEYS_JS);
@@ -924,8 +926,8 @@ fn LanguagePage(settings: Settings, on_change: EventHandler<Edit>) -> Element {
                     value: fixed.map(offset_text).unwrap_or_default(),
                     placeholder: "+07:00",
                     "aria-labelledby": named("lang-manual"),
-                    "aria-invalid": if bad() { "true" } else { "false" },
                     "data-role": "lang-manual",
+                    "aria-invalid": if bad() { "true" } else { "false" },
                     onchange: move |e| match parse_offset(&e.value()) {
                         Some(m) => {
                             bad.set(false);
@@ -1710,6 +1712,27 @@ mod tests {
         // A custom provider also offers the kind selector.
         f.ctl
             .act(ModelAction::SelectProvider("custom-openai".into()));
+        f.ctl.act(ModelAction::ToggleAdd);
+        let h_custom = models_html(f.ctl.view.clone());
+        assert!(h_custom.contains("data-role=\"adv-kind\""));
+        assert!(h_custom.contains("value=\"openai\"") && h_custom.contains("value=\"cli\""));
+    }
+
+    #[test]
+    fn fetch_models_clears_fetching_when_worker_panics() {
+        let mut f = fixture();
+        f.ctl.view.fetching = true;
+        finish_fetch_join(&mut f.ctl, Err("task panicked".into()));
+        assert!(!f.ctl.view.fetching);
+        assert!(f.ctl.view.error.is_some());
+    }
+
+    #[test]
+    fn a20_02_test_connection_reports_success_a_refusal_and_a_missing_variable() {
+        let mut f = fixture();
+        for id in ["m1", "m2", "m3"] {
+            f.ctl.act(ModelAction::Test(id.to_owned()));
+        }
         let h = models_html(f.ctl.view.clone());
         let result = |id: &str| {
             let card = &h[h.find(&format!("data-id=\"{id}\"")).unwrap()..];

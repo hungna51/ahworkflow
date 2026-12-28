@@ -198,7 +198,7 @@ pub fn ActionsTable(
             if rows.is_empty() {
                 p { class: "cd-note", "data-role": "actions-empty", {t("actions.empty")} }
             } else {
-                table { class: "cd-table", "data-role": "actions-table",
+                table { class: "cd-table cd-log", "data-role": "actions-table",
                     thead {
                         tr {
                             for h in ["actions.time", "actions.by", "actions.command", "actions.target", "actions.summary"] {
@@ -384,7 +384,7 @@ mod tests {
         for head in ["Thời gian", "Ai làm", "Lệnh", "Đối tượng", "Tóm tắt"] {
             assert!(row.contains(&format!("data-l=\"{head}\"")), "{head}");
         }
-        assert!(h.contains("class=\"cd-table\"") && !h.contains("break-all"));
+        assert!(h.contains("class=\"cd-table cd-log\"") && !h.contains("break-all"));
     }
 
     #[test]

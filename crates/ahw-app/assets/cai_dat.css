@@ -59,6 +59,8 @@ select.cd-o { max-width: 100%; padding-right: 6px; }
 input.cd-o { width: 220px; max-width: 100%; }
 input.cd-o[type="number"] { width: 84px; }
 .cd-wide input.cd-o, .cd-add input.cd-o { flex: 1; }
+.cd .cd-o.w-full { width: 100%; }
+.cd-end > .cd-full { flex: 0 0 100%; }
 .cd-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 14px; border: 1px solid var(--cd-line); border-radius: 8px; white-space: nowrap; color: var(--text); }
 .cd-btn:hover:not(:disabled) { background: var(--hover-bg); }
 .cd-btn:disabled { opacity: .5; }
@@ -97,6 +99,7 @@ input.cd-o[type="number"] { width: 84px; }
 .cd-table td { padding: 8px 8px 8px 0; border-top: 1px solid var(--border-c); vertical-align: middle; overflow-wrap: anywhere; }
 .cd-table td:last-child, .cd-table th:last-child { padding-right: 0; }
 .cd-table .cd-o { width: 100%; }
+.cd-log td:nth-child(-n + 2) { white-space: nowrap; }
 .cd-table .cd-fit { width: 1%; text-align: right; white-space: nowrap; }
 
 .cd-said { position: absolute; left: 50%; bottom: 20px; z-index: 2; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; max-width: calc(100% - 32px); padding: 8px 8px 8px 16px; border: 1px solid var(--cd-line); border-radius: 10px; background: var(--bg); box-shadow: 0 6px 24px #0005; }
