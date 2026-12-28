@@ -671,6 +671,8 @@ pub struct Point {
     pub noi: Option<String>,
     /// How many orders it stands for; 0 where a point is one record.
     pub co: u64,
+    /// Where it stands among the points of its large one, -100 to 100, when all are drawn.
+    pub o: Option<[i32; 3]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]

@@ -117,6 +117,7 @@ pub fn DataScreen(
         on.set(true);
         desk
     });
+    let vectors = Vectors::hook(settings.clone());
     let keep_name = use_callback(move |person: String| {
         if let Some(s) = &settings {
             let next = Settings { person, ..s.get() };
@@ -130,7 +131,6 @@ pub fn DataScreen(
     let plates = Plates::hook();
     let chats = Chats::hook();
     let mut tables = Tables::hook();
-    let vectors = Vectors::hook();
     // The questions depend on what the store answered before: which order is the first, say.
     let answers = use_signal(serde_json::Map::new);
     let wanted = match tab() {

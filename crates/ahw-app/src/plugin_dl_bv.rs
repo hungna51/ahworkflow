@@ -1,6 +1,8 @@
 //! The customers' drawings by company, name and order, in the tab "Kho dữ liệu". A PDF is the drawing to
 //! work from; a CAD file only comes with it.
 
+use std::sync::Arc;
+
 use ahw_core::plugin_kho_dl::{
     DRAWINGS, Drawing, Drawings, Map as Cloud, Picture, Version, WholeDrawing, ask, got,
 };
@@ -252,8 +254,9 @@ pub(crate) fn NamesView(state: Names, part: Part) -> Element {
                                 span { i { class: "kd-vach" } {t("dl.n_line")} }
                             }
                             Points {
-                                cloud: c,
+                                cloud: Arc::new(c),
                                 flat: state.flat,
+                                full: false,
                                 look: json!({ "id": on, "hub": null, "color": false, "off": [] }),
                                 pick,
                                 hub: Callback::new(move |h| state.branch(Some(h), false)),
