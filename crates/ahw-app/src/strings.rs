@@ -579,6 +579,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("assistant.find_summary", "Tóm tắt"),
     ("assistant.open_chat_at", "Mở chat tại đây"),
     ("assistant.chat_gone", "Chat này không còn trên máy"),
+    ("assistant.chat_unopened", "Không mở được chat"),
     ("assistant.you", "Bạn"),
     ("assistant.name", "Trợ lý"),
     ("assistant.tool", "Công cụ"),

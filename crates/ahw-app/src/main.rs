@@ -1076,7 +1076,9 @@ fn app() -> Element {
     });
     let press_chat = use_callback(move |to: (String, usize)| {
         if let Err(e) = open_at.call(to) {
-            bell.write().push(Row::info(e, 0));
+            let title = Some(t("assistant.chat_unopened").to_owned());
+            let row = Row::info(e, 0);
+            bell.write().push(Row { title, ..row });
         }
     });
     use_context_provider(|| assistant::OpenAt(press_chat));

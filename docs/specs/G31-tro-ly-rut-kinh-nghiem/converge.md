@@ -27,4 +27,4 @@ Nhánh `feat/g31-tim-chat`.
 | Không tìm thấy, Esc, mở lại ô tìm | Đạt |
 | Nền tối 1280x800, nền sáng 1280x800, nền sáng 375x700 | Đạt, không tràn ngang |
 | Nền tối 375x700 | Chưa chụp |
-| Liên kết tới chat đã xóa | Có mã báo ở chuông, chưa bấm thử trên app |
+| Liên kết tới chat đã xóa | Đạt: chuông báo "Chat này không còn trên máy" |
