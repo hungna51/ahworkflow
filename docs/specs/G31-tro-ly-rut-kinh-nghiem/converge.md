@@ -45,7 +45,7 @@ Nhánh `feat/g31-rut-kinh-nghiem`, tách từ đợt 1. Test khóa: `crates/ahw-
 | 12: ghi vào skill, quy tắc, hoặc quy chuẩn của khách | `Place`; plugin khai báo `[[lesson]]` | `g31_12_…` (2 test) |
 | 14: không có gì đáng học thì chỉ ghi nhật ký | `Done::Nothing` | `g31_13_…` |
 | 15: chuông báo có bài học chờ | `bai_hoc::news`, `bell.rs` | `g31_15_…`, thử trên app |
-| 16: Nhận, Sửa rồi nhận, Bỏ | `LessonsView`, `lessons::accept`, `turn_down` | `g31_16_…`, `g31_17_…`, `g31_18_…`; Nhận và Sửa rồi nhận đã thử trên app |
+| 16: Nhận, Sửa rồi nhận, Bỏ | `LessonsView`, `lessons::accept`, `turn_down` | `g31_16_…`, `g31_17_…`, `g31_18_…`; cả ba nút đã thử trên app |
 | 17: giữ bản cũ, hoàn tác, không ghi đè bản đã đổi | `Skill::open`, mã băm của skill | `g31_17_…` (3 test), thử trên app |
 | 18: đã bỏ thì không đề nghị lại | Sổ `assistant/bai-hoc.json` | `g31_18_…` |
 | 19: đơn khác gặp lại thì gộp và lên đầu | `Lesson::seen_in`, `Book::shown` | `g31_19_…` |
@@ -59,8 +59,8 @@ Nhánh `feat/g31-rut-kinh-nghiem`, tách từ đợt 1. Test khóa: `crates/ahw-
 | Đơn giả đã nộp, có người sửa: app tự chạy ngầm, chuông báo "Có 1 bài học chờ duyệt" | Đạt. Nhật ký ghi số token của lần đó |
 | Nhận: skill đổi đúng một đoạn, bản cũ còn | Đạt |
 | Hoàn tác | Đạt, tệp về đúng từng ký tự |
-| Sửa rồi nhận | Đạt |
+| Sửa rồi nhận; Bỏ | Đạt |
 | Công tắc, số lần mỗi ngày, nút Xem, Esc | Đạt |
-| Nền tối 1280x800; nền sáng ở bề rộng 369px | Đạt, không tràn ngang |
+| Nền tối 1280x800; nền sáng 1280x800 và bề rộng 369px | Đạt, không tràn ngang |
 
 Chưa làm: chạy trên 5 đơn có sửa và 3 đơn không sửa (việc 9), vì máy này không có phiên đơn nào và Claude Code hết hạn đăng nhập. Vì vậy chưa có số token thật, và công tắc vẫn để tắt theo điều 36.
