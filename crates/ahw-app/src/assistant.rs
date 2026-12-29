@@ -8,7 +8,7 @@
 // shortcut: the redactor of the log files and of the notice bar is the one made when the app
 // started; each turn masks with the keys of that moment.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -22,6 +22,7 @@ use ahw_core::assistant::confirm::{Card, Decision};
 use ahw_core::assistant::draft::Summary;
 use ahw_core::assistant::engines::{self, Engines};
 use ahw_core::assistant::hub::FlowHub;
+use ahw_core::assistant::muc_tieu::{self, Goal};
 use ahw_core::assistant::pool::{ChatCard, ChatInfo, ChatPool, ChatState, MakeAgent};
 use ahw_core::assistant::search;
 use ahw_core::assistant::session::{Line, SessionEvent as E, SessionInfo, Sessions};
@@ -47,6 +48,7 @@ mod claude;
 mod claude_ui;
 mod composer;
 mod find;
+mod goal;
 mod later;
 pub(crate) mod markdown;
 mod panel;
@@ -101,6 +103,7 @@ pub use ahw_core::assistant::pool::MAX_RUNNING;
 pub use claude_ui::{Act, Extra, Pop, cold_line, heat_button, heat_icon, heat_popup};
 pub use composer::{Composer, Menu};
 pub use find::{OpenAt, jump};
+pub use goal::{GoalAct, GoalCard};
 pub use panel::{AssistantPanel, AssistantState, limits_age, use_assistant};
 pub use picker::{Quota, Tab, claude_quota, quota_popup, quota_ring};
 pub use question::{AskCard, AskDraft};
@@ -391,6 +394,8 @@ pub struct Assistant {
     pool: ChatPool,
     /// The names the user gave, by chat id; kept in `assistant/chat-names.json`.
     names: Mutex<BTreeMap<String, String>>,
+    /// The chats whose goal is being checked now (G31).
+    checking: Mutex<HashSet<String>>,
     /// Messages that wait for their chat to be free (G19).
     queue: Mutex<queue::Queue>,
     turn_skill: TurnSkills,
@@ -442,6 +447,10 @@ impl Assistant {
         let pool = (ChatPool::new(sessions, hub, make).with_redactor(redactor)).with_rests();
         // A turn the app was closed in gets its line; its draft stays (G5d2 J17).
         let _ = pool.recover();
+        // A goal that ran waits for the user; the file is read again when it is shown.
+        if let Err(e) = muc_tieu::pause_all(data_dir) {
+            eprintln!("{e}");
+        }
         let me = Self {
             data_dir: data_dir.to_owned(),
             ctx,
@@ -449,6 +458,7 @@ impl Assistant {
             tools,
             pool,
             names: Mutex::new(load_names(data_dir)),
+            checking: Mutex::default(),
             queue: Mutex::default(),
             turn_skill,
             hub: claude_hub,
@@ -1217,6 +1227,10 @@ pub fn ChatBox(
     /// The coordinator chat: pinned in the list, its name is fixed.
     #[props(default)]
     pinned: Option<String>,
+    /// The goal of the chat on screen (G31).
+    #[props(default)]
+    goal: Option<Goal>,
+    #[props(default)] on_goal: EventHandler<GoalAct>,
     /// What the search box over the list of chats found.
     #[props(default)]
     found: Option<Result<search::Found, String>>,
@@ -1432,6 +1446,9 @@ pub fn ChatBox(
                     }
                 }
                 {claude_ui::guide(&extra, on_claude)}
+                if let Some(goal) = goal {
+                    GoalCard { goal, on: on_goal }
+                }
                 {later::rows(later, on_later)}
                 for (key, text) in queued {
                     div { key: "q{key}", class: "mx-2.5 mb-2 flex shrink-0 items-center gap-2 rounded-[10px] border border-dashed border-[var(--border-c)] py-1 pl-3 pr-1.5", "data-role": "queued",

@@ -10,6 +10,7 @@ use std::time::Duration;
 use ahw_core::assistant::AssistantSettings;
 use ahw_core::assistant::ask::{self, ASK_USER};
 use ahw_core::assistant::confirm::Decision;
+use ahw_core::assistant::muc_tieu::Goal;
 use ahw_core::assistant::pool::{ChatCard, ChatInfo, ChatState};
 use ahw_core::assistant::search::{Found, Query};
 use ahw_core::assistant::session::{Line, SessionEvent as E};
@@ -51,6 +52,7 @@ pub struct AssistantState {
     fresh: Signal<bool>,
     queued: Signal<Vec<(u64, String)>>,
     later: Signal<Later>,
+    goal: Signal<Option<Goal>>,
     chips: Signal<Vec<Attach>>,
     menu: Signal<Option<Menu>>,
     model_open: Signal<bool>,
@@ -114,6 +116,7 @@ impl AssistantState {
         self.lines.set(Vec::new());
         self.queued.set(Vec::new());
         self.later.set(Later::default());
+        self.goal.set(None);
         self.error.set(None);
         self.list_open.set(false);
         // A box that asked about another chat goes with it.
@@ -206,6 +209,7 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
         fresh: use_signal(|| true),
         queued: use_signal(Vec::new),
         later: use_signal(Later::default),
+        goal: use_signal(|| None),
         chips: use_signal(Vec::new),
         menu: use_signal(|| None),
         model_open: use_signal(|| false),
@@ -240,6 +244,7 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
                 mut fresh,
                 mut queued,
                 mut later,
+                mut goal,
                 mut models,
                 mut asks,
                 mut pictures,
@@ -307,6 +312,10 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
                 let after = a.later(&id);
                 if *later.peek() != after {
                     later.set(after);
+                }
+                let now = a.goal(&id);
+                if *goal.peek() != now {
+                    goal.set(now);
                 }
                 let stuck = a.stuck(&id);
                 if stuck != stuck_seen {
@@ -397,6 +406,9 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
                 }
                 // After the turns that ended are seen, so their merges reach the canvases.
                 a.pump();
+                if tick % 4 == 1 {
+                    a.check_goals();
+                }
                 tick = tick.wrapping_add(1);
                 // Collected before waiting: the guard must not live across the sleep.
                 let dirs: Vec<PathBuf> = {
@@ -510,6 +522,7 @@ pub fn AssistantPanel(
         mut fresh,
         mut queued,
         mut later,
+        mut goal,
         mut chips,
         mut menu,
         mut model_open,
@@ -680,6 +693,7 @@ pub fn AssistantPanel(
     let discard = a.clone();
     let drop_queued = a.clone();
     let on_later = a.clone();
+    let on_goal = a.clone();
     let pick_model = a.clone();
     let close = ctx.clone();
     let act = {
@@ -792,6 +806,13 @@ pub fn AssistantPanel(
             multi: MultiView { chats: chats(), drafts: drafts(), cards: cards() },
             queued: queued(),
             later: later(),
+            goal: goal(),
+            on_goal: move |act| {
+                if let Some(id) = current() {
+                    error.set(on_goal.act_goal(&id, act).err());
+                    goal.set(on_goal.goal(&id));
+                }
+            },
             on_later: move |act| {
                 if let Some(id) = current() {
                     if let Err(e) = on_later.act_later(&id, act) {

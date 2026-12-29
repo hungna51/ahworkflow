@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::folders::{Places, native, paths_of, real};
+use super::folders::{Places, native, network, paths_of, real};
 use super::plain::plain;
 use super::reads::{
     CLAUDE_OPEN, POWERSHELL_CONTENT, aims_at_key, closed_name, holds_key, may_be_key, wild,
@@ -150,7 +150,7 @@ pub(super) fn keeps_keys(path: &Path, data_dir: &Path) -> bool {
     let danger = Danger {
         places: Places::of_keys(data_dir),
         own: Vec::new(),
-        temp: std::env::temp_dir(),
+        temp: temp_dir(),
         cwd: PathBuf::new(),
         data: data_dir.to_owned(),
         may: &[],
@@ -167,6 +167,17 @@ pub(super) fn keeps_keys(path: &Path, data_dir: &Path) -> bool {
     danger.closed(&text, false, &[PathBuf::new()])
         || gate::named(&text).is_some()
         || real(&text, Path::new("")).is_none_or(|at| danger.places.holds(&at))
+}
+
+/// The temporary folder by its long name. Windows may give `C:\Users\NGUYEN~1\…`, and a word with
+/// a `~` is never taken for it: a delete there would ask, and a move into it would not.
+fn temp_dir() -> PathBuf {
+    let given = std::env::temp_dir();
+    let long = given.canonicalize().ok().and_then(|p| {
+        let text = p.to_str().filter(|t| !network(t))?;
+        Some(PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(text)))
+    });
+    long.unwrap_or(given)
 }
 
 struct Danger<'a> {
@@ -191,7 +202,7 @@ impl<'a> Danger<'a> {
             own: (own.iter())
                 .filter_map(|d| real(&d.to_string_lossy(), cwd))
                 .collect(),
-            temp: std::env::temp_dir(),
+            temp: temp_dir(),
             cwd: cwd.to_owned(),
             data: data_dir.to_owned(),
             may,

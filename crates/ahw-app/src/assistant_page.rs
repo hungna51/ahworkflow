@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use ahw_core::ai::skill::MAX_BYTES;
 use ahw_core::ai::tool::{self, ToolLevel};
+use ahw_core::assistant::muc_tieu::MAX_TURNS;
 use ahw_core::assistant::tools::{always_asks, panel_levels};
 use ahw_core::assistant::{AssistantSettings, Level};
 use ahw_core::assistant::{MAX_LEARN, MAX_STEPS, MAX_WARM_CHATS, MAX_WARM_HOURS};
@@ -26,6 +27,7 @@ pub enum Change {
     WarmMax(u32),
     Learn(bool),
     LearnMax(u32),
+    GoalTurns(u32),
 }
 
 /// Saves `change` to `assistant/settings.json` under `data_dir`. The error is ready to show.
@@ -45,6 +47,7 @@ pub fn apply(data_dir: &Path, change: Change) -> Result<(), String> {
         Change::WarmMax(n) => s.warm_max = n.min(MAX_WARM_CHATS),
         Change::Learn(on) => s.learn = on,
         Change::LearnMax(n) => s.learn_max = n.clamp(1, MAX_LEARN),
+        Change::GoalTurns(n) => s.goal_turns = n.clamp(1, MAX_TURNS),
         Change::Level(tool, level) => {
             return AssistantSettings::set_level(data_dir, &tool, level).map_err(|e| e.to_string());
         }
@@ -210,6 +213,24 @@ pub fn AssistantForm(
                         }
                     },
                 }
+            }
+            div { class: "flex flex-col gap-1",
+                label { r#for: "asp-goal-turns", {t("asp.goal_turns")} }
+                input {
+                    id: "asp-goal-turns",
+                    class: FIELD,
+                    r#type: "number",
+                    min: "1",
+                    max: "{MAX_TURNS}",
+                    value: "{s.goal_turns}",
+                    "data-role": "asp-goal-turns",
+                    onchange: move |e| {
+                        if let Ok(n) = e.value().trim().parse::<u32>() {
+                            on_change.call(Change::GoalTurns(n));
+                        }
+                    },
+                }
+                p { class: "text-xs text-[var(--text-muted)]", {t("asp.goal_turns_hint")} }
             }
             section { class: "flex flex-col gap-2", "aria-labelledby": "asp-learn-title", "data-role": "asp-learn",
                 h2 { id: "asp-learn-title", class: "font-medium", {t("asp.learn")} }
