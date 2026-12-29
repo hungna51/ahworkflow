@@ -244,7 +244,7 @@ fn g30_06_a_tool_takes_the_only_company_and_asks_for_one_among_several() {
     );
     assert!(!why.contains("ohk_"), "{why}");
     let out = r
-        .call(json!({ "ma": "1", "cong_ty": "công ty b" }))
+        .call(json!({ "ma": "1", cong_ty::ARG: "công ty b" }))
         .unwrap();
     assert_eq!(out["cong_ty"], "Công ty B");
     assert_eq!(
@@ -257,7 +257,7 @@ fn g30_06_a_tool_takes_the_only_company_and_asks_for_one_among_several() {
         "the plugin does not see the choice"
     );
     assert!(!out.to_string().contains(KEY_B), "{out}");
-    assert!(r.call(json!({ "cong_ty": "Công ty C" })).is_err());
+    assert!(r.call(json!({ cong_ty::ARG: "Công ty C" })).is_err());
     r.all().update(|book| book.remove(&b).map(drop)).unwrap();
     assert_eq!(
         r.call(json!({ "ma": "1" })).unwrap()["cong_ty"],
@@ -276,7 +276,7 @@ fn g30_07_a_fixed_company_cannot_be_talked_into_another() {
         "https://b:1"
     );
     for other in [a.as_str(), "Công ty A", "Công ty B"] {
-        assert!(call(json!({ "cong_ty": other })).is_err());
+        assert!(call(json!({ cong_ty::ARG: other })).is_err());
     }
 }
 

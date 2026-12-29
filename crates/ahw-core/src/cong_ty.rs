@@ -26,8 +26,9 @@ const ADDRESS: &str = "may_chu";
 const KEY: &str = "khoa_truy_cap";
 const CERT: &str = "chung_chi";
 
-/// The argument of a store tool that names the company.
-pub const ARG: &str = "cong_ty";
+/// The argument the app adds to a store tool to name the company. The `ahw_` keeps it apart from the
+/// arguments of the plugin: the store of OHTA has a `cong_ty` of its own, a customer.
+pub const ARG: &str = "ahw_cong_ty";
 
 const FILE: &str = "cong-ty.json";
 const VERSION: u32 = 1;
@@ -597,7 +598,7 @@ pub fn call_fixed(
 /// The result of a store tool with the name of the company it is from.
 pub(crate) fn signed(company: Option<String>, result: Value) -> Value {
     match company {
-        Some(ten) => json!({ ARG: ten, "ket_qua": result }),
+        Some(ten) => json!({ "cong_ty": ten, "ket_qua": result }),
         None => result,
     }
 }
