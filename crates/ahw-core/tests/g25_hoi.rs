@@ -632,7 +632,8 @@ fn a_permission_request_in_auto_is_answered_by_the_rule() {
 #[test]
 fn a_file_goes_to_the_recycle_bin_without_a_card() {
     let r = panel();
-    let far = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    // The disk of the repo may have no Recycle Bin yet.
+    let far = TempDir::new().unwrap();
     let folder = far.path().join("cu");
     std::fs::create_dir_all(&folder).unwrap();
     let args = json!({ "paths": [folder] });
@@ -659,7 +660,8 @@ fn what_has_no_recycle_bin_or_holds_keys_asks() {
     assert!(trash_asks(Path::new(r"\\server\share\a.txt"), data).is_some());
     let home = std::env::home_dir().unwrap();
     assert!(trash_asks(&home.join(".ssh/config"), data).is_some());
-    let far = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    // The disk of the repo may have no Recycle Bin yet.
+    let far = TempDir::new().unwrap();
     assert_eq!(trash_asks(far.path(), data), None);
     // The levels the user set, and the plugins, stand in the data folder.
     for name in ["assistant", "plugins/x", "donai"] {

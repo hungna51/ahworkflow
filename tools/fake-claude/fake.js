@@ -26,6 +26,8 @@
 //   5phut    reports a five minute cache, so the chat turns cold five minutes later
 //   lamdon   the session of an order (what "Làm đơn" sends): reads the order and its thread,
 //            asks a question with pictures, then asks to send a check (see tools/fake-teams)
+//   (a goal with bang-gia.csv, G31)  says it is done at once, leaves an empty file at turn 2 and a
+//            filled one at turn 3
 //   hethanmuc  the first time in a folder: refused for the usage limit, which opens in 90 s
 // In the chat "Điều phối" (known by its system note): every message reads the status of the
 // orders; one with "giao" or "làm giúp" also hands order 7 of the fake Teams over to its session.
@@ -37,6 +39,21 @@ const zlib = require('zlib');
 const args = process.argv.slice(2);
 if (args.includes('--version')) {
   console.log('2.1.337 (Claude Code)');
+  process.exit(0);
+}
+
+// One question without tools (`--output-format json`, the prompt on stdin): the lessons of a corrected
+// order, or the judge of a goal. What it says is made up from the words of the prompt.
+if (args[args.indexOf('--output-format') + 1] === 'json') {
+  const prompt = fs.readFileSync(0, 'utf8');
+  const quote = /"noi_dung":"([^"]*tháng trước[^"]*)"/.exec(prompt)?.[1] ?? '';
+  const lesson = { cau: 'Ô trống điền số của tháng trước, không điền số 0.', noi: 'skill', ten: 'bao-cao',
+    cu: '1. Ô trống điền số 0.', moi: '1. Ô trống điền số của tháng trước, vì số 0 làm lệch trung bình.',
+    bang_chung: [{ trich: quote }] };
+  const answer = prompt.includes('rút kinh nghiệm') ? { bai_hoc: quote ? [lesson] : [], ly_do: quote ? '' : 'không ai nói phải làm thế nào' }
+    : prompt.includes('Bạn chấm') ? { dat: false, thieu: ['chưa thấy số liệu'], bang_chung: '' } : {};
+  console.log(JSON.stringify({ type: 'result', is_error: false, result: JSON.stringify(answer), total_cost_usd: 0.02,
+    usage: { input_tokens: 9000, output_tokens: 300 } }));
   process.exit(0);
 }
 
@@ -206,6 +223,11 @@ async function turn(text) {
   }
   const call = /\bgoi (\w+) (\{.*\})/s.exec(text);
   if (call) say(await ahw(call[1], JSON.parse(call[2])));
+  const goal = /\[Mục tiêu, lượt (\d+)\/[^]*bang-gia\.csv/.exec(text);
+  if (goal) {
+    await new Promise((r) => setTimeout(r, 4000));
+    if (+goal[1] > 1) fs.writeFileSync('bang-gia.csv', +goal[1] > 2 ? 'a;1\n' : '');
+  }
   const gone = /\bxoa (\S+)/.exec(text);
   if (gone) {
     await ask({

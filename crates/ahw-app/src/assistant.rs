@@ -8,7 +8,7 @@
 // shortcut: the redactor of the log files and of the notice bar is the one made when the app
 // started; each turn masks with the keys of that moment.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -22,7 +22,9 @@ use ahw_core::assistant::confirm::{Card, Decision};
 use ahw_core::assistant::draft::Summary;
 use ahw_core::assistant::engines::{self, Engines};
 use ahw_core::assistant::hub::FlowHub;
+use ahw_core::assistant::muc_tieu::{self, Goal};
 use ahw_core::assistant::pool::{ChatCard, ChatInfo, ChatPool, ChatState, MakeAgent};
+use ahw_core::assistant::search;
 use ahw_core::assistant::session::{Line, SessionEvent as E, SessionInfo, Sessions};
 use ahw_core::assistant::tools::{Host as ToolHost, Tools};
 use ahw_core::assistant::{AssistantSettings, Redactor};
@@ -45,6 +47,8 @@ use crate::strings::t;
 mod claude;
 mod claude_ui;
 mod composer;
+mod find;
+mod goal;
 mod later;
 pub(crate) mod markdown;
 mod panel;
@@ -98,6 +102,8 @@ pub fn order_model_name(engines: &Engines, model: Option<&str>) -> String {
 pub use ahw_core::assistant::pool::MAX_RUNNING;
 pub use claude_ui::{Act, Extra, Pop, cold_line, heat_button, heat_icon, heat_popup};
 pub use composer::{Composer, Menu};
+pub use find::{OpenAt, jump};
+pub use goal::{GoalAct, GoalCard};
 pub use panel::{AssistantPanel, AssistantState, limits_age, use_assistant};
 pub use picker::{Quota, Tab, claude_quota, quota_popup, quota_ring};
 pub use question::{AskCard, AskDraft};
@@ -384,9 +390,12 @@ pub struct Assistant {
     data_dir: PathBuf,
     ctx: Context,
     host: Arc<AppHost>,
+    tools: Arc<Tools>,
     pool: ChatPool,
     /// The names the user gave, by chat id; kept in `assistant/chat-names.json`.
     names: Mutex<BTreeMap<String, String>>,
+    /// The chats whose goal is being checked now (G31).
+    checking: Mutex<HashSet<String>>,
     /// Messages that wait for their chat to be free (G19).
     queue: Mutex<queue::Queue>,
     turn_skill: TurnSkills,
@@ -429,7 +438,7 @@ impl Assistant {
         let make = maker(
             data_dir.to_owned(),
             ctx.clone(),
-            tools,
+            Arc::clone(&tools),
             provider,
             Arc::clone(&turn_skill),
             Arc::clone(&claude_hub),
@@ -438,12 +447,18 @@ impl Assistant {
         let pool = (ChatPool::new(sessions, hub, make).with_redactor(redactor)).with_rests();
         // A turn the app was closed in gets its line; its draft stays (G5d2 J17).
         let _ = pool.recover();
+        // A goal that ran waits for the user; the file is read again when it is shown.
+        if let Err(e) = muc_tieu::pause_all(data_dir) {
+            eprintln!("{e}");
+        }
         let me = Self {
             data_dir: data_dir.to_owned(),
             ctx,
             host,
+            tools,
             pool,
             names: Mutex::new(load_names(data_dir)),
+            checking: Mutex::default(),
             queue: Mutex::default(),
             turn_skill,
             hub: claude_hub,
@@ -451,6 +466,11 @@ impl Assistant {
         };
         me.name_all();
         me
+    }
+
+    /// The tools of the panel, for what the user does with them.
+    pub fn tools(&self) -> Arc<Tools> {
+        Arc::clone(&self.tools)
     }
 
     pub fn context(&self) -> Context {
@@ -534,6 +554,17 @@ impl Assistant {
         let log = self.sessions().open(id);
         let lines = log.and_then(|l| l.events()).unwrap_or_default();
         mask_lines(&r, lines)
+    }
+
+    /// What was said in old chats, every key masked.
+    pub fn search(&self, q: &search::Query) -> Result<search::Found, String> {
+        let mut found = search::search(&self.data_dir, q)?;
+        let r = self.redactor();
+        for hit in &mut found.hits {
+            hit.name = r.redact(&hit.name);
+            hit.words = r.redact(&hit.words);
+        }
+        Ok(found)
     }
 
     /// The picture `file` kept with chat `id`, as a `data:` address.
@@ -1196,6 +1227,15 @@ pub fn ChatBox(
     /// The coordinator chat: pinned in the list, its name is fixed.
     #[props(default)]
     pinned: Option<String>,
+    /// The goal of the chat on screen (G31).
+    #[props(default)]
+    goal: Option<Goal>,
+    #[props(default)] on_goal: EventHandler<GoalAct>,
+    /// What the search box over the list of chats found.
+    #[props(default)]
+    found: Option<Result<search::Found, String>>,
+    #[props(default)] on_find: EventHandler<Option<search::Query>>,
+    #[props(default)] on_open_at: EventHandler<(String, usize)>,
     /// Stays above the messages: the status table of the coordinator chat.
     top: Option<Element>,
 ) -> Element {
@@ -1240,6 +1280,7 @@ pub fn ChatBox(
             class: "relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--bg)] text-[13px] leading-normal",
             "aria-label": t("assistant.box"),
             "data-role": "assistant-box",
+            "data-chat": view.current.clone(),
             // Esc closes the open lists.
             onkeydown: move |e: KeyboardEvent| {
                 if e.key() == Key::Escape {
@@ -1285,13 +1326,15 @@ pub fn ChatBox(
                 if view.list_open {
                     div { class: "absolute left-2.5 right-2.5 top-11 z-20 rounded-[10px] border border-[var(--border-c)] bg-[var(--surface)] p-1.5 shadow-xl",
                         if let Some(m) = multi.clone() {
-                            ChatRows {
-                                chats: m.chats,
-                                current: view.current.clone(),
-                                on_open: move |id| on_open_chat.call(id),
-                                on_stop: move |id| on_stop_chat.call(id),
-                                marks: extra.marks.clone(),
-                                pinned: pinned.clone(),
+                            find::ChatFind { found, on_find, on_open: on_open_at,
+                                ChatRows {
+                                    chats: m.chats,
+                                    current: view.current.clone(),
+                                    on_open: move |id| on_open_chat.call(id),
+                                    on_stop: move |id| on_stop_chat.call(id),
+                                    marks: extra.marks.clone(),
+                                    pinned: pinned.clone(),
+                                }
                             }
                         } else {
                             ChatList {
@@ -1403,6 +1446,9 @@ pub fn ChatBox(
                     }
                 }
                 {claude_ui::guide(&extra, on_claude)}
+                if let Some(goal) = goal {
+                    GoalCard { goal, on: on_goal }
+                }
                 {later::rows(later, on_later)}
                 for (key, text) in queued {
                     div { key: "q{key}", class: "mx-2.5 mb-2 flex shrink-0 items-center gap-2 rounded-[10px] border border-dashed border-[var(--border-c)] py-1 pl-3 pr-1.5", "data-role": "queued",
@@ -2538,3 +2584,6 @@ mod g19d_tests;
 
 #[cfg(test)]
 mod g19e_tests;
+
+#[cfg(test)]
+mod g31_tests;

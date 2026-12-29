@@ -493,6 +493,8 @@ pub struct PluginInfo {
     pub tabs: Vec<TabDecl>,
     /// Actions the plugin adds to the Files dock right-click menu.
     pub file_menus: Vec<FileMenuDecl>,
+    /// Where lessons may be written (G31).
+    pub lessons: Vec<LessonDecl>,
     /// Every program the plugin can run, as declared (before a relative one is looked up).
     pub commands: Vec<PluginCommand>,
     /// `[listen].command` as declared: the program kept running while a workflow that
@@ -603,6 +605,24 @@ pub enum FileMenuTarget {
     Dir,
     #[default]
     Both,
+}
+
+/// One `[[lesson]]`: a place of the plugin where a lesson the user took is written (G31).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct LessonDecl {
+    pub name: String,
+    /// What the user reads before the name of the company: "quy định của".
+    pub title: String,
+    /// What belongs there, for the AI that offers lessons.
+    pub about: String,
+    /// The kinds it tells apart, and what each is; none when it has no kinds.
+    #[serde(default)]
+    pub kinds: std::collections::BTreeMap<String, String>,
+    /// The tool that writes it.
+    pub tool: String,
+    /// Its arguments; a value `{subject}`, `{kind}`, `{new}`, `{order}`, `{quote}`, `{message}` or
+    /// `{person}` is filled in.
+    pub args: serde_json::Value,
 }
 
 /// One `[[file_menu]]`: a context-menu action the plugin adds to the Files dock.
@@ -748,6 +768,9 @@ struct Manifest {
     /// Actions added to the Files dock context menu.
     #[serde(default)]
     file_menu: Vec<FileMenuDecl>,
+    /// Where lessons may be written (G31).
+    #[serde(default)]
+    lesson: Vec<LessonDecl>,
     /// Tools an `ai` block may call (G4).
     #[serde(default)]
     tool: Vec<ToolDef>,
@@ -915,6 +938,7 @@ pub fn load_info(ctx: &Context, plugin_dir: &Path) -> Result<Loaded, PluginError
         settings: manifest.setting,
         tabs: manifest.tab,
         file_menus: manifest.file_menu,
+        lessons: manifest.lesson,
         commands,
         listen: manifest.listen.as_ref().map(|l| l.command.clone()),
     };
@@ -1095,6 +1119,14 @@ fn check_declared(m: &Manifest, path: &Path) -> Result<(), PluginError> {
         }
         if m.file_menu[..i].iter().any(|o| o.name == fm.name) {
             return Err(bad(format!("file_menu `{}` is declared twice", fm.name)));
+        }
+    }
+    for l in &m.lesson {
+        if !m.tool.iter().any(|t| t.name == l.tool) {
+            return Err(bad(format!(
+                "lesson `{}` names the tool `{}`, which the plugin does not have",
+                l.name, l.tool
+            )));
         }
     }
     Ok(())

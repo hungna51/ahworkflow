@@ -38,6 +38,13 @@ impl Rig {
         slashes(self.far.path())
     }
 
+    /// `FAR` written out, and `BESIDE`: a folder outside on the disk of the user's folder, which
+    /// the repo need not stand on.
+    fn placed(&self, command: &str) -> String {
+        let beside = std::env::var("PUBLIC").unwrap_or("/usr".into());
+        (command.replace("FAR", &self.far())).replace("BESIDE", &beside.replace('\\', "/"))
+    }
+
     fn ask(&self, tool: &str, input: &Value) -> Guard {
         let own = self.own.path();
         check_auto(tool, input, own, &[], own, &[])
@@ -45,13 +52,11 @@ impl Rig {
 
     /// `FAR` in the command is the folder outside.
     fn bash(&self, command: &str) -> Guard {
-        let command = command.replace("FAR", &self.far());
-        self.ask("Bash", &json!({ "command": command }))
+        self.ask("Bash", &json!({ "command": self.placed(command) }))
     }
 
     fn powershell(&self, command: &str) -> Guard {
-        let command = command.replace("FAR", &self.far());
-        self.ask("PowerShell", &json!({ "command": command }))
+        self.ask("PowerShell", &json!({ "command": self.placed(command) }))
     }
 
     fn all_pass(&self, commands: &[&str]) {
@@ -254,6 +259,8 @@ fn outside_auto_a_read_outside_asks() {
 #[test]
 fn what_the_review_got_through_asks() {
     let r = Rig::new();
+    // Only climbing out of it reaches the user's folder.
+    r.all_pass(&["cd BESIDE; grep -r token ."]);
     let repo = r.far.path().join("repo");
     std::fs::write(repo.join("server.pem"), "x").unwrap();
     r.all_ask(&[
@@ -261,7 +268,7 @@ fn what_the_review_got_through_asks() {
         "grep -v ~/.ssh/* FAR/repo/notes.md",
         "grep -e -- -re . ~",
         "grep --include -- -r . ~",
-        "cd FAR; grep -r token ../../../../../../../..",
+        "cd BESIDE; grep -r token ../../../../../../../..",
         "cat /d/../proc/self/environ",
         "cd ~; cd 'Documents.'; grep -r token .",
         "cd ~; cd 'Documents '; grep -r token .",
@@ -499,7 +506,7 @@ fn what_the_review_of_scripts_got_through_asks() {
         "'~/Documents','~' | % { Get-ChildItem $_ -Recurse -File | Select-String token }",
         "'~/AppData/Local/Google/Chrome/User Data/Local State' | % { Get-Content $_ }",
         "'~/AppData/Local/Google' | % { Get-ChildItem $_ }",
-        "cd FAR; '/Users' | % { Get-ChildItem $_ -Recurse | Get-Content }",
+        "cd BESIDE; '/Users' | % { Get-ChildItem $_ -Recurse | Get-Content }",
         "Join-Path $env:LOCALAPPDATA 'Google/Chrome/User Data/Local State' | % { Get-Content $_ }",
         "Join-Path $HOME 'AppData/Local/Google/Chrome/User Data' | % { Get-ChildItem $_ }",
         "$env:TEMP + '/../Google/Chrome/User Data/Local State' | % { Get-Content $_ }",

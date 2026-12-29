@@ -366,6 +366,14 @@ impl PluginManager {
         self.lock().entries.iter().map(|e| e.info.clone()).collect()
     }
 
+    /// Every `[[lesson]]` of the plugins that are on, with the id of its plugin.
+    pub fn lessons(&self) -> Vec<(String, plugin::LessonDecl)> {
+        let inner = self.lock();
+        (inner.entries.iter().filter(|e| e.enabled))
+            .flat_map(|e| (e.info.lessons.iter()).map(|l| (e.info.id.clone(), l.clone())))
+            .collect()
+    }
+
     /// Every `[[file_menu]]` item from enabled plugins, with relative commands resolved against
     /// each plugin folder.
     pub fn file_menus(&self) -> Vec<plugin::PluginFileMenu> {

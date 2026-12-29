@@ -16,6 +16,7 @@ use crate::ai::provider::{ImagePart, ToolCall};
 use crate::assistant::ask::{self, ASK_USER, Choice, Question};
 use crate::assistant::confirm::{Card, Outcome};
 use crate::assistant::inbox::Late;
+use crate::assistant::muc_tieu;
 use crate::assistant::prompt::ScreenContext;
 use crate::assistant::rest::Job;
 use crate::assistant::rules;
@@ -343,7 +344,10 @@ impl Agent {
                  mcp__ahw__rules rồi nói đã ghi gì; không ghi mật khẩu hay khóa. Trước khi sửa \
                  trong một dự án có tệp CLAUDE.md riêng thì đọc tệp đó. Lệnh chạy lâu thì cho \
                  chạy nền rồi trả lời luôn: xong việc bạn sẽ được gọi lại. Hẹn giờ, nhắc lại thì \
-                 đặt bằng mcp__ahw__schedule.",
+                 đặt bằng mcp__ahw__schedule. Người dùng nhắc việc cũ, chat cũ thì tìm bằng \
+                 mcp__ahw__chat_search rồi trả lời kèm liên kết; số liệu của đơn và kho thì đọc lại \
+                 từ nguồn. Người dùng bảo làm tới khi đạt một điều kiện thì hiện thẻ bằng \
+                 mcp__ahw__goal_set rồi dừng lượt.",
             );
             // In the data folder Claude Code reads the file by itself.
             if !cwd.starts_with(&self.data_dir)
@@ -1001,6 +1005,11 @@ impl Agent {
             );
         }
         let (dirs, data) = (&run.engine.dirs, &self.data_dir);
+        if self.order.is_none()
+            && let Some(why) = muc_tieu::refuses(data, self.log.id(), tool, input, &run.cwd)
+        {
+            return Guard::Deny(why);
+        }
         match self.order {
             Some(_) => guard::check_order_python(
                 tool,

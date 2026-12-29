@@ -226,27 +226,51 @@ pub(super) fn replies(
     check: &str,
     sent_ms: u64,
 ) -> Result<Vec<(String, chrono::NaiveDateTime)>, String> {
-    let same = |m: &Value| {
-        let name = m["nguoi"].as_str().unwrap_or_default().trim();
-        name.to_lowercase() == ai.trim().to_lowercase()
-    };
+    let since = check_time(thread, ai, check, sent_ms)?;
+    Ok((thread.iter())
+        .filter(|m| !wrote(ai, m))
+        .filter_map(|m| Some((m["nguoi"].as_str()?.trim().to_owned(), written(m)?)))
+        .filter(|(who, at)| !who.is_empty() && *at > since)
+        .collect())
+}
+
+/// Every message of `thread` from the check with the words `check` on, with its number.
+pub fn since_check<'a>(
+    thread: &'a [Value],
+    ai: &str,
+    check: &str,
+    sent_ms: u64,
+) -> Result<Vec<(usize, &'a Value)>, String> {
+    let since = check_time(thread, ai, check, sent_ms)?;
+    Ok((thread.iter().enumerate())
+        .filter(|(_, m)| written(m).is_some_and(|at| at >= since))
+        .collect())
+}
+
+fn wrote(name: &str, m: &Value) -> bool {
+    let who = m["nguoi"].as_str().unwrap_or_default().trim();
+    who.to_lowercase() == name.trim().to_lowercase()
+}
+
+/// When the check went out, by the clock of the thread.
+fn check_time(
+    thread: &[Value],
+    ai: &str,
+    check: &str,
+    sent_ms: u64,
+) -> Result<chrono::NaiveDateTime, String> {
     let wanted = plain(check);
     let from = local(sent_ms.saturating_sub(SKEW_MS))?;
     let sent = local(sent_ms)?;
     // The server's own time of the check, when it is found: the clocks then agree. The same
     // words may have gone out more than once.
     let found = (thread.iter())
-        .filter(|m| same(m) && !wanted.is_empty())
+        .filter(|m| wrote(ai, m) && !wanted.is_empty())
         .filter(|m| plain(m["noi_dung"].as_str().unwrap_or_default()).contains(&wanted))
         .filter_map(written)
         .filter(|at| *at >= from)
         .min_by_key(|at| (*at - sent).abs());
-    let since = found.unwrap_or(sent);
-    Ok((thread.iter())
-        .filter(|m| !same(m))
-        .filter_map(|m| Some((m["nguoi"].as_str()?.trim().to_owned(), written(m)?)))
-        .filter(|(who, at)| !who.is_empty() && *at > since)
-        .collect())
+    Ok(found.unwrap_or(sent))
 }
 
 /// What an order's row says.
