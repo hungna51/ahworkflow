@@ -60,7 +60,7 @@ pub(super) fn rows() -> Vec<Row> {
         row(
             "open_page",
             "Mở một trang của app cho người dùng xem: `workflow`, `calendar` (Lịch), `settings/<trang>` \
-             (appearance, language, storage, models, actions, assistant, update, plugins, files), \
+             (general, storage, actions, assistant, models, skills, orders, plugins), \
              `plugin/<id>` (cài đặt của plugin), `tab/<plugin>` hoặc `tab/<plugin>/<tab>` (tab của plugin). Sai tên thì trả \
              danh sách trang đang có. Trang Cài đặt che bảng trợ lý và thẻ hỏi: mở sau khi các việc phải \
              hỏi đã xong.",

@@ -1395,13 +1395,14 @@ command = ["python", "run.py", "--tab"]
             })
         };
         let h = render(None);
-        // The seven fixed pages keep their data-role; the plugin pages follow them.
-        assert_eq!(h.matches("data-role=\"settings-nav\"").count(), 7);
-        assert!(h.find("settings-nav-plugins").unwrap() < h.find("settings-nav-plugin\"").unwrap());
-        assert!(h.contains(">Plugin: Alpha</span>"), "{h}");
+        // The plugin pages follow the page of all plugins, by their own name (G29).
+        assert!(
+            h.find("data-page=\"plugins\"").unwrap() < h.find("settings-nav-plugin\"").unwrap()
+        );
+        assert!(h.contains(">Alpha</span>"), "{h}");
         let h = render(Some("alpha".into()));
         let heading = &h[h.find("<h1").unwrap()..h.find("</h1>").unwrap()];
-        assert!(heading.contains("Plugin: Alpha"), "{heading}");
+        assert!(heading.ends_with(">Alpha"), "{heading}");
         assert_eq!(h.matches("aria-current=\"page\"").count(), 1);
         crate::a11y::assert_controls_named(&h);
     }
