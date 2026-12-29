@@ -3,6 +3,10 @@
 .cd { --bg: #f4f6f9; --surface: #fff; --border-c: #e3e8ef; --text: #102a43; --text-muted: #52606d; --hover-bg: #e6ecf5; --cd-edge: #d0d7e2; --cd-bar: #d0d7e2; --cd-line: #b4bfce; --cd-box: #eef2f7; --cd-btn: #e2e8f1; --cd-btn-on: #d3dce8; --cd-pick: #dde5f0; --cd-idle: #8a97a6;
   flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; font-size: 14px; line-height: 20px; color: var(--text); background: var(--surface); }
 .theme-dark .cd { --bg: #191919; --surface: #1f1f1f; --border-c: #2a2a2a; --text: #ededed; --text-muted: #9e9e9e; --hover-bg: #2a2a2a; --cd-edge: #303030; --cd-bar: #3a3a3a; --cd-line: #3a3a3a; --cd-box: #2a2a2a; --cd-btn: #404040; --cd-btn-on: #4a4a4a; --cd-pick: #3b3b3b; --cd-idle: #4a4a50; }
+/* The box floats over the app, below the title bar so that the window can still be moved. */
+.cd-over { position: fixed; inset: 48px 0 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 24px; background: #0008; }
+.cd-window { position: relative; display: flex; flex-direction: column; width: 100%; max-width: 1024px; height: 100%; max-height: 800px; overflow: hidden; border: 1px solid #b4bfce; border-radius: 16px; background: #fff; box-shadow: 0 16px 48px #0006; }
+.theme-dark .cd-window { border-color: #3a3a3a; background: #1f1f1f; }
 .cd-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--cd-bar); }
 .cd-bar h1 { min-width: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cd-back, .cd-here { display: none; }
@@ -25,6 +29,8 @@
 .cd-col > section + section { margin-top: 40px; }
 .cd-col > section > h2 { font-size: 14px; font-weight: 600; }
 @media (max-width: 700px) {
+  .cd-over { padding: 0; }
+  .cd-window { max-width: none; max-height: none; border: 0; border-radius: 0; }
   .cd-bar { height: 52px; }
   .cd-x { width: 44px; height: 44px; }
   .cd-nav { width: 100%; border: 0; }
@@ -116,8 +122,10 @@ input.cd-o[type="number"] { width: 84px; }
 .cd-said { position: absolute; left: 50%; bottom: 20px; z-index: 2; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; max-width: calc(100% - 32px); padding: 8px 8px 8px 16px; border: 1px solid var(--cd-line); border-radius: 10px; background: var(--bg); box-shadow: 0 6px 24px #0005; }
 .cd-said > span { min-height: 28px; display: flex; align-items: center; padding-right: 8px; }
 
-/* A question that must be answered covers the page */
-.cd [role="dialog"][aria-modal="true"] { position: fixed; left: 50%; top: 50%; z-index: 60; transform: translate(-50%, -50%); width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 96px); overflow-y: auto; padding: 20px; border: 1px solid var(--cd-line); border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 100vmax #0008; }
+/* A question that must be answered covers the app. Its ::before takes the presses beside it, so they
+   neither reach the page nor close Settings. */
+.cd [role="dialog"][aria-modal="true"] { position: fixed; inset: 0; z-index: 60; margin: auto; width: min(440px, calc(100vw - 32px)); height: fit-content; max-height: calc(100vh - 96px); overflow-y: auto; padding: 20px; border: 1px solid var(--cd-line); border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 100vmax #0008; }
+.cd [role="dialog"][aria-modal="true"]::before { content: ""; position: fixed; inset: 0; z-index: -1; }
 .cd [role="dialog"] > div:last-child > button { height: 28px; padding: 0 9px; border: 0; border-radius: 6px; background: var(--cd-btn); }
 .cd [role="dialog"] > div:last-child > button:last-child { background: var(--accent-c); font-weight: 600; }
 

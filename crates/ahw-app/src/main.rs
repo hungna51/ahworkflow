@@ -1332,6 +1332,7 @@ fn app() -> Element {
             on_collapse: move |()| collapsed.set(!collapsed()),
             settings_open: settings_open(),
             on_settings: move |()| settings_open.set(true),
+            on_settings_close: move |()| settings_open.set(false),
             settings: rsx! {
                 settings::SettingsView {
                     settings: look(),

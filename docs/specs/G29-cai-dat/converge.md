@@ -4,7 +4,7 @@ Ngày: 28/12/2026, sửa 29/12/2026 theo kiểu trang Cài đặt của Claude d
 
 | Mục spec | Chỗ làm | Chứng minh |
 |---|---|---|
-| 1 phủ khung, cột 760px | `shell.rs`, `cai_dat.css` | Đo trong app: cột 760 |
+| 1 hộp nổi, cột 760px | `shell.rs`, `cai_dat.css` | `s02_*`; đo trong app: hộp 1024 x 800, cột 760; bấm ra ngoài đóng, kéo từ trong ra không đóng |
 | 2, 3 nhóm menu, bánh răng, Bật/Tắt | `settings.rs::GROUPS`, `shell.rs::gear` | `g29_2_*`, `g29_3_*` |
 | 4 thanh đầu chạy ngang, đứng yên, Esc | `SettingsFrame`, `KEYS_JS` | `g29_4_*`; cuộn thử 8 trang, Esc khi có hộp hỏi |
 | 5 tìm | `settings_ui.rs::find`, `show_row` | `g29_5_*`; gõ "mui gio", "tenant", Ctrl+F |
@@ -26,6 +26,7 @@ Ngày: 28/12/2026, sửa 29/12/2026 theo kiểu trang Cài đặt của Claude d
 
 | Thành phần | Spec | App |
 |---|---|---|
+| Hộp, bo góc | 1024 x 800, 16 | 1024 x 800, 16 |
 | Thanh đầu, vạch dưới | 44, `#3a3a3a` | 44, `#3a3a3a` |
 | Menu, vạch phải | 220, `#303030` | 220, `#303030` |
 | Dòng menu, khoảng cách, biểu tượng, cách chữ | 32, 1, 16, 14 | 32, 1, 16, 14 |
