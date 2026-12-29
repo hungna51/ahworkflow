@@ -560,6 +560,7 @@ mod tests {
         assert_keyboard_reachable(
             &h,
             &[
+                "settings-close",
                 "settings-nav",
                 "provider-select",
                 "provider-key-input",
@@ -571,7 +572,6 @@ mod tests {
                 "advanced-toggle",
                 "models-cancel",
                 "models-apply",
-                "settings-close",
             ],
         );
     }
@@ -655,11 +655,11 @@ mod tests {
         assert_tab_order(
             &h,
             &[
+                "settings-close",
                 "settings-nav",
                 "lang-zone",
                 "lang-manual",
                 "lang-date",
-                "settings-close",
             ],
         );
         let (at, _) = element(&h, "lang-manual");
@@ -809,6 +809,7 @@ mod tests {
         assert_tab_order(
             &h,
             &[
+                "settings-close",
                 "settings-nav",
                 "provider-select",
                 "key-help",
@@ -829,7 +830,6 @@ mod tests {
                 "advanced-toggle",
                 "models-cancel",
                 "models-apply",
-                "settings-close",
             ],
         );
         assert_dialogs_named(&h);
