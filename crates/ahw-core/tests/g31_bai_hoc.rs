@@ -237,9 +237,22 @@ fn turn_on(r: &Rig, since: u64) {
 
 #[test]
 fn g31_4_only_a_handed_in_order_is_put_in_line_once_and_only_when_it_is_on() {
+    // On from the start (the PO, 29/12/2026), also with settings saved before there was a switch.
     let r = setup();
+    fs::create_dir_all(r.data().join("assistant")).unwrap();
+    fs::write(r.data().join("assistant/settings.json"), "{}").unwrap();
+    assert!(AssistantSettings::load(r.data()).unwrap().learn);
+    // Old orders are not read when it comes.
     bai_hoc::look(r.data(), NOW).unwrap();
-    assert!(r.book().jobs.is_empty(), "off at first");
+    assert!(r.book().jobs.is_empty());
+
+    let r = setup();
+    let mut s = AssistantSettings::load(r.data()).unwrap();
+    s.learn = false;
+    s.save(r.data()).unwrap();
+    bai_hoc::look(r.data(), NOW - 2 * HOUR).unwrap();
+    bai_hoc::look(r.data(), NOW).unwrap();
+    assert!(r.book().jobs.is_empty(), "off");
     // What was handed in before the switch is not read.
     turn_on(&r, NOW);
     bai_hoc::look(r.data(), NOW).unwrap();

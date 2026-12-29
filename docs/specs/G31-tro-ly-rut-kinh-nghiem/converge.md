@@ -83,7 +83,7 @@ Câu trích của cả năm bài đều có thật, đúng người, đúng gi�
 
 Lỗi tìm ra và đã sửa: câu ra lệnh thường như "gửi check cho Tâm" bị tính là người dùng sửa cách làm, nên đơn nào cũng hỏi AI, tốn 0,24 USD mỗi đơn. Giờ phải có lời chỉ ra cách khác mới tính (`g31_5_what_the_user_orders_next_is_no_correction`).
 
-**Để quyết có bật mặc định không:** mỗi đơn có người sửa tốn khoảng 33 nghìn token, 0,25 USD theo giá API (tài khoản gói tháng thì trừ vào hạn mức); đơn trôi chảy không tốn. Mức trần 10 lần một ngày là khoảng 2,5 USD. Bốn skill mở trong mẫu dài 47 nghìn chữ; đơn thật chat dài hơn thì tốn hơn, ước tối đa gấp hai đến ba lần.
+**Chi phí:** mỗi đơn có người sửa tốn khoảng 33 nghìn token, 0,25 USD theo giá API (tài khoản gói tháng thì trừ vào hạn mức); đơn trôi chảy không tốn. Mức trần 10 lần một ngày là khoảng 2,5 USD. Bốn skill mở trong mẫu dài 47 nghìn chữ; đơn thật chat dài hơn thì tốn hơn, ước tối đa gấp hai đến ba lần.
 
 **Vẫn chưa kiểm:** 5 đơn thật có sửa và 3 đơn thật không sửa.
 
@@ -98,7 +98,7 @@ Lỗi tìm ra và đã sửa: câu ra lệnh thường như "gửi check cho Tâ
 | Công tắc, số lần mỗi ngày, nút Xem, Esc | Đạt |
 | Nền tối 1280x800; nền sáng 1280x800 và bề rộng 369px | Đạt, không tràn ngang |
 
-Chưa làm: chạy trên 5 đơn thật có sửa và 3 đơn thật không sửa (việc 9), vì máy này không có phiên đơn nào. Công tắc vẫn để tắt theo điều 36, chờ PO quyết.
+Chưa làm: chạy trên 5 đơn thật có sửa và 3 đơn thật không sửa (việc 9), vì máy này không có phiên đơn nào. PO đã chốt bật mặc định ngày 29/12/2026, trước khi có số liệu trên đơn thật.
 
 ## Đợt 3: làm tới khi đạt
 

@@ -98,7 +98,7 @@ impl Default for AssistantSettings {
             claude_dirs: Vec::new(),
             warm_hours: 8,
             warm_max: 5,
-            learn: false,
+            learn: true,
             learn_max: 10,
             goal_turns: 10,
         }
