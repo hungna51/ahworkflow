@@ -18,6 +18,7 @@ use ahw_core::registry::PathKind;
 use dioxus::prelude::*;
 use serde_json::{Value, json};
 
+use crate::company::Health;
 use crate::plugin_form::{Edit, FormEdit};
 use crate::plugins_page::Rev;
 use crate::shell::PluginNav;
@@ -57,39 +58,55 @@ pub fn nav_items(manager: &PluginManager) -> Vec<PluginNav> {
     items
 }
 
-/// The tabs every install has (G20 spec 1): plugin, tab and title.
-const ALWAYS: [(&str, &str, &str); 3] = [
-    ("ohta-kho", "kho-tri-thuc", "nav.knowledge"),
-    ("ohta-kho", "kho-du-lieu", "nav.data"),
-    ("teams", "don", "nav.orders"),
+/// The names of the two store tabs, whatever plugin has them.
+const STORE_TABS: [(&str, &str); 2] = [
+    ("kho-tri-thuc", "nav.knowledge"),
+    ("kho-du-lieu", "nav.data"),
 ];
 
 /// The title a tab has in every install.
 pub fn title_of(plugin: &str, tab: &str) -> Option<&'static str> {
-    let at = ALWAYS.iter().find(|a| (a.0, a.1) == (plugin, tab))?;
-    Some(t(at.2))
+    if (plugin, tab) == ("teams", "don") {
+        return Some(t("nav.orders"));
+    }
+    let at = STORE_TABS.iter().find(|a| a.0 == tab)?;
+    Some(t(at.1))
 }
 
-/// `items` after the tabs that are always there, whether or not their plugin is on.
-pub fn with_always(mut items: Vec<PluginNav>) -> Vec<PluginNav> {
-    let mut all: Vec<PluginNav> = (ALWAYS.iter())
-        .map(|(plugin, tab, title)| {
-            let have = (items.iter()).position(|i| i.plugin == *plugin && i.tab == *tab);
-            PluginNav {
+/// `items` with the store tabs first, once, for the plugin `store` of the company on screen (G30
+/// spec 25). `keep`: there is a company, so they stay when its plugin is off and say why.
+pub fn with_stores(items: Vec<PluginNav>, store: Option<&str>, keep: bool) -> Vec<PluginNav> {
+    let is_store = |n: &PluginNav| STORE_TABS.iter().any(|s| s.0 == n.tab);
+    let (own, mut rest): (Vec<_>, Vec<_>) = items.into_iter().partition(is_store);
+    let mut all: Vec<PluginNav> = (STORE_TABS.iter())
+        .filter_map(|(tab, title)| {
+            let of = |n: &&PluginNav| n.tab == *tab;
+            let found = (own.iter().filter(of))
+                .find(|n| Some(n.plugin.as_str()) == store)
+                .or_else(|| own.iter().find(of).filter(|_| store.is_none()));
+            let nav = match (found, store) {
+                (Some(n), _) => n.clone(),
+                (None, Some(plugin)) if keep => PluginNav {
+                    plugin: plugin.to_owned(),
+                    tab: (*tab).to_owned(),
+                    title: String::new(),
+                    icon: None,
+                },
+                _ => return None,
+            };
+            Some(PluginNav {
                 title: t(title).to_owned(),
-                ..have.map_or_else(
-                    || PluginNav {
-                        plugin: (*plugin).to_owned(),
-                        tab: (*tab).to_owned(),
-                        title: String::new(),
-                        icon: None,
-                    },
-                    |i| items.remove(i),
-                )
-            }
+                ..nav
+            })
         })
         .collect();
-    all.append(&mut items);
+    for n in &mut rest {
+        if let Some(title) = title_of(&n.plugin, &n.tab) {
+            title.clone_into(&mut n.title);
+        }
+    }
+    rest.sort_by_key(|n| title_of(&n.plugin, &n.tab).is_none());
+    all.append(&mut rest);
     all
 }
 
@@ -212,8 +229,15 @@ pub struct Job {
 }
 
 /// Runs `job` for real, with the settings of `plugin` as they are saved now (G8 item 1).
-pub fn run_job(manager: Option<&PluginManager>, plugin: &str, job: &Job) -> Result<Screen, String> {
+/// A store plugin runs for `company`, chosen when its screen was drawn.
+pub fn run_job(
+    manager: Option<&PluginManager>,
+    plugin: &str,
+    company: Option<&str>,
+    job: &Job,
+) -> Result<Screen, String> {
     let env = match manager {
+        Some(m) if company.is_some() => m.process_env_for(plugin, company)?,
         Some(m) => m.process_env(plugin)?,
         None => ProcessEnv::default(),
     };
@@ -254,6 +278,7 @@ pub struct SideRun {
     dir: PathBuf,
     command: Vec<String>,
     manager: Option<Arc<PluginManager>>,
+    company: Option<String>,
 }
 
 impl PartialEq for SideRun {
@@ -263,7 +288,8 @@ impl PartialEq for SideRun {
             (None, None) => true,
             _ => false,
         };
-        same && (&self.plugin, &self.dir, &self.command) == (&o.plugin, &o.dir, &o.command)
+        same && self.company == o.company
+            && (&self.plugin, &self.dir, &self.command) == (&o.plugin, &o.dir, &o.command)
     }
 }
 
@@ -279,7 +305,13 @@ impl SideRun {
             dir,
             command,
             manager,
+            company: None,
         }
+    }
+
+    pub fn for_company(mut self, company: Option<String>) -> Self {
+        self.company = company;
+        self
     }
 
     /// `word` is the last word of the command: `tim-goi-y`, `tim-nguoi`, `tag`.
@@ -307,10 +339,12 @@ impl SideRun {
             at: 0,
         };
         let (manager, plugin) = (self.manager.clone(), self.plugin.clone());
-        let screen =
-            tokio::task::spawn_blocking(move || run_job(manager.as_deref(), &plugin, &job))
-                .await
-                .map_err(|e| e.to_string())??;
+        let company = self.company.clone();
+        let screen = tokio::task::spawn_blocking(move || {
+            run_job(manager.as_deref(), &plugin, company.as_deref(), &job)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
         match screen.view.body {
             TabBody::Side(s) => Ok(*s),
             _ => Err(t("orders.side_none").to_owned()),
@@ -869,35 +903,69 @@ pub fn PluginTab(plugin: String, tab: String) -> Element {
         Some(_) => t("plugintab.off").replace("{plugin}", &plugin),
         None => t("plugintab.gone").to_owned(),
     };
-    match found {
-        Some((dir, command)) => {
-            rsx! { Loaded { key: "{plugin}/{tab}", title, plugin, dir, command } }
-        }
-        None => rsx! {
+    let mut asked = use_signal(|| 0u32);
+    let store = STORE_TABS.iter().any(|s| s.0 == tab);
+    let (book, broken) = match store.then(|| crate::company::book(&crate::data_dir())) {
+        Some(Ok(book)) => (book, None),
+        Some(Err(why)) => (None, Some(why)),
+        None => (None, None),
+    };
+    let shown = book.as_ref().and_then(|b| b.shown().cloned());
+    // A store plugin that is off cannot be asked how its store is.
+    let health = crate::company::use_health(shown.clone().filter(|_| found.is_some()), asked());
+    let failed = |title: String, why: String| {
+        rsx! {
             TabArea {
                 title,
-                state: State::Failed(gone),
+                state: State::Failed(why),
                 on_retry: move |()| {
+                    *asked.write() += 1;
                     if let Some(Rev(mut rev)) = rev {
                         *rev.write() += 1;
                     }
                 },
                 on_action: |_| {},
             }
+        }
+    };
+    let none = book.is_some() && shown.is_none();
+    let all: Vec<_> = (book.iter().flat_map(|b| &b.ds))
+        .map(|c| (c.ma.clone(), c.ten.clone()))
+        .collect();
+    let body = match (found, broken, &health) {
+        (_, Some(why), _) => failed(title, why),
+        _ if none => rsx! { crate::company::NoCompany { title } },
+        (None, ..) => failed(title, gone),
+        (_, _, Health::Bad(why)) => failed(title, why.clone()),
+        (_, _, Health::Asking) => rsx! {
+            TabArea { title, state: State::Loading, on_retry: |()| {}, on_action: |_| {} }
         },
+        (Some((dir, command)), ..) => {
+            let company = shown.as_ref().map(|c| c.ma.clone());
+            let whose = company.clone().unwrap_or_default();
+            rsx! { Loaded { key: "{plugin}/{tab}/{whose}", title, plugin, dir, command, company } }
+        }
+    };
+    rsx! {
+        if let Some(shown) = shown {
+            crate::company::CompanyBar { shown, all, health }
+        }
+        {body}
     }
 }
 
 /// Runs `job` off the UI thread and hands the outcome to the panel.
 async fn execute(
     manager: Option<Arc<PluginManager>>,
-    plugin: String,
+    (plugin, company): (String, Option<String>),
     job: Job,
     mut panel: Signal<Panel>,
 ) {
     let at = job.at;
-    let done =
-        tokio::task::spawn_blocking(move || run_job(manager.as_deref(), &plugin, &job)).await;
+    let done = tokio::task::spawn_blocking(move || {
+        run_job(manager.as_deref(), &plugin, company.as_deref(), &job)
+    })
+    .await;
     panel
         .write()
         .finish(at, done.unwrap_or_else(|e| Err(e.to_string())));
@@ -943,10 +1011,23 @@ fn remember(key: &str, view: &TabView, more: &More) {
 
 /// A tab whose plugin is on: runs its command and keeps the state.
 #[component]
-fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> Element {
+fn Loaded(
+    title: String,
+    plugin: String,
+    dir: PathBuf,
+    command: Vec<String>,
+    /// Whose store a store tab shows. Give the component a `key` with it: an answer of the last
+    /// company goes with the component that asked for it.
+    #[props(default)]
+    company: Option<String>,
+) -> Element {
     let manager = try_use_context::<Arc<PluginManager>>();
     let files = try_use_context::<crate::files_dock::FilesOpen>();
-    let key = format!("{plugin}/{}", command.join(" "));
+    let key = match &company {
+        Some(ma) => format!("{plugin}/{}/{ma}", command.join(" ")),
+        None => format!("{plugin}/{}", command.join(" ")),
+    };
+    let who = (plugin.clone(), company.clone());
     // What a click on a row of the Orders tab needs to open that order's window (G16 item 16).
     let (tab_dir, tab_cmd) = (dir.clone(), command.clone());
     let settings = try_use_context::<Arc<ahw_core::settings::SettingsStore>>();
@@ -965,9 +1046,9 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
     });
     let mut run = use_signal(|| 0u32);
     // Every `run` bump runs the panel's current command off the UI thread.
-    let (m, p) = (manager.clone(), plugin.clone());
+    let (m, p, w) = (manager.clone(), plugin.clone(), who.clone());
     let _load = use_resource(move || {
-        let (m, p) = (m.clone(), p.clone());
+        let (m, p, w) = (m.clone(), p.clone(), w.clone());
         async move {
             run();
             let mut job = panel.write().load();
@@ -981,7 +1062,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
             {
                 spawn(show_kept(m.clone(), p.clone(), job.clone(), panel));
             }
-            execute(m, p, job, panel).await;
+            execute(m, w, job, panel).await;
         }
     });
     let now = panel.read().clone();
@@ -1031,7 +1112,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                 rev: now.rev,
                 kho: ahw_core::plugin_kho::is_kho_command(&command_side),
                 data: ahw_core::plugin_kho_dl::is_data_command(&command_side),
-                side: SideRun::new(manager.clone(), plugin.clone(), dir_side.clone(), command_side.clone()),
+                side: SideRun::new(manager.clone(), plugin.clone(), dir_side.clone(), command_side.clone()).for_company(company.clone()),
                 on_retry: move |()| {
                     panel.write().retry();
                     *run.write() += 1;
@@ -1048,7 +1129,7 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                     }
                 },
                 on_run: {
-                    let (m, p) = (manager.clone(), plugin.clone());
+                    let (m, p, w) = (manager.clone(), plugin.clone(), who.clone());
                     let (tab_cmd, tab_dir, settings) = (tab_cmd.clone(), tab_dir.clone(), settings.clone());
                     let ai = ai.clone();
                     move |click: Run| {
@@ -1079,17 +1160,17 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                         let opens = matches!(click.target, Target::Open { .. });
                         let job = panel.write().start(click);
                         if let Some(job) = job {
-                            let (m, p) = (m.clone(), p.clone());
+                            let (m, p, w) = (m.clone(), p.clone(), w.clone());
                             if plugin_bang::is_orders_command(&job.command) {
                                 spawn(show_kept(m.clone(), p.clone(), job.clone(), panel));
                             }
                             spawn(async move {
-                                execute(m.clone(), p.clone(), job, panel).await;
+                                execute(m.clone(), w.clone(), job, panel).await;
                                 // The screen it returned names a file: open it like an attached one (G13 item 12).
                                 // A view deleted while it showed: the list goes on at ALL.
                                 let next = panel.write().follow.take();
                                 if let Some(job) = next.and_then(|run| panel.write().start(run)) {
-                                    execute(m.clone(), p.clone(), job, panel).await;
+                                    execute(m.clone(), w.clone(), job, panel).await;
                                 }
                                 let found = {
                                     let now = panel.read();
@@ -1105,11 +1186,11 @@ fn Loaded(title: String, plugin: String, dir: PathBuf, command: Vec<String>) -> 
                     }
                 },
                 on_form: {
-                    let (m, p) = (manager.clone(), plugin.clone());
+                    let (m, w) = (manager.clone(), who.clone());
                     move |(section, what): (Option<usize>, Edit)| {
                         let job = panel.write().form(section, what);
                         if let Some(job) = job {
-                            spawn(execute(m.clone(), p.clone(), job, panel));
+                            spawn(execute(m.clone(), w.clone(), job, panel));
                         }
                     }
                 },
@@ -2113,21 +2194,42 @@ mod tests {
         assert_eq!(target(&m, "a-plugin", "a").unwrap().1, cmd(&["p"]));
     }
 
+    /// G30 spec 25 takes the place of G20 spec 1: a tab is there with its plugin or its company.
     #[test]
-    fn wf_99_the_three_tabs_of_every_install_are_there_without_their_plugins() {
-        let titles = |all: Vec<PluginNav>| all.into_iter().map(|n| n.title).collect::<Vec<_>>();
-        let names = ["Kho tri thức", "Kho dữ liệu", "Đơn"];
-        assert_eq!(titles(with_always(Vec::new())), names);
+    fn g30_42_a_store_tab_needs_a_plugin_or_a_company() {
         let nav = |plugin: &str, tab: &str| PluginNav {
             plugin: plugin.into(),
             tab: tab.into(),
             title: "Tên của plugin".into(),
             icon: Some("list".into()),
         };
-        let all = with_always(vec![nav("khac", "a"), nav("teams", "don")]);
-        assert_eq!(all[2].icon.as_deref(), Some("list"));
-        assert_eq!(titles(all)[..3], names);
-        assert_eq!(with_always(vec![nav("khac", "a")]).len(), 4);
+        let seen = |all: Vec<PluginNav>| {
+            (all.into_iter()
+                .map(|n| format!("{}/{}/{}", n.plugin, n.tab, n.title)))
+            .collect::<Vec<_>>()
+        };
+        assert!(
+            with_stores(vec![], None, false).is_empty(),
+            "no plugin, no tab"
+        );
+        let off = [
+            "kho/kho-tri-thuc/Kho tri thức",
+            "kho/kho-du-lieu/Kho dữ liệu",
+        ];
+        assert_eq!(seen(with_stores(vec![], Some("kho"), true)), off);
+        assert!(with_stores(vec![], Some("kho"), false).is_empty());
+        let all = vec![
+            nav("khac", "a"),
+            nav("kho", "kho-du-lieu"),
+            nav("kho", "kho-tri-thuc"),
+            nav("kho-2", "kho-tri-thuc"),
+            nav("teams", "don"),
+        ];
+        assert_eq!(
+            seen(with_stores(all, Some("kho"), true)),
+            [off[0], off[1], "teams/don/Đơn", "khac/a/Tên của plugin"],
+            "one pair of store tabs, of the company on screen"
+        );
     }
 
     /// A tab placed in the settings page has no left-bar item, but its command still runs;

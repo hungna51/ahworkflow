@@ -83,12 +83,12 @@ impl Desk {
     }
 }
 
-/// Asks who is at this machine. `keep` remembers the name.
+/// Says that nobody is signed in, so nothing is changed (G30 spec 34). A change that waits goes on
+/// once `again` found the account.
 #[component]
-pub(crate) fn WhoBox(desk: Desk, keep: Callback<String>) -> Element {
+pub(crate) fn WhoBox(desk: Desk, again: Signal<u32>) -> Element {
     let mut desk = desk;
-    let name = use_signal(|| desk.person.peek().clone());
-    let wrong: Signal<Wrong> = use_signal(|| None);
+    let mut again = again;
     let done = use_callback(move |()| {
         desk.asking.set(false);
         focus("#kho-ben-ten, #kho-khung");
@@ -97,19 +97,16 @@ pub(crate) fn WhoBox(desk: Desk, keep: Callback<String>) -> Element {
         desk.held.set(None);
         done.call(());
     });
-    let yes = use_callback(move |()| {
-        let typed = name.peek().trim().to_owned();
-        if typed.is_empty() {
-            return say(wrong, "kho-ten-toi", t("kho.who_need"));
+    use_effect(move || {
+        if (desk.person)().is_empty() {
+            return;
         }
-        keep.call(typed.clone());
-        desk.person.set(typed);
-        done.call(());
         if let Some(h) = desk.held.take() {
+            done.call(());
             desk.send(h.act, h.send);
         }
     });
-    let waits = desk.held.read().is_some();
+    let name = (desk.person)();
     rsx! {
         div { class: "fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3",
             div {
@@ -118,7 +115,7 @@ pub(crate) fn WhoBox(desk: Desk, keep: Callback<String>) -> Element {
                 "aria-modal": "true",
                 "aria-labelledby": "kho-ai-ten",
                 "data-role": "kho-ai",
-                onmounted: move |_| focus("#kho-ten-toi"),
+                onmounted: move |_| focus("#kho-ai-dong"),
                 onkeydown: move |e: KeyboardEvent| {
                     if e.key() == Key::Escape {
                         e.stop_propagation();
@@ -126,11 +123,15 @@ pub(crate) fn WhoBox(desk: Desk, keep: Callback<String>) -> Element {
                     }
                 },
                 h2 { id: "kho-ai-ten", class: "text-sm font-semibold", {t("kho.who_title")} }
-                p { class: NOTE, {t("kho.who_why")} }
-                Field { id: "kho-ten-toi", label: t("kho.who_name"), value: name, wrong, list: PEOPLE, on_enter: yes }
+                if name.is_empty() {
+                    p { class: NOTE, {t("kho.who_sign_in")} }
+                } else {
+                    p { class: "font-semibold break-words", "{name}" }
+                    p { class: NOTE, {t("kho.who_why")} }
+                }
                 div { class: "flex justify-end gap-2",
-                    button { class: BTN, r#type: "button", onclick: move |_| no.call(()), {t("kho.cancel")} }
-                    button { class: MAIN, r#type: "button", "data-role": "kho-ai-ghi", onclick: move |_| yes.call(()), {t(if waits { "kho.who_send" } else { "kho.who_keep" })} }
+                    button { id: "kho-ai-dong", class: BTN, r#type: "button", onclick: move |_| no.call(()), {t("kho.who_close")} }
+                    button { id: "kho-ai-doc", class: MAIN, r#type: "button", onclick: move |_| *again.write() += 1, {t("kho.who_again")} }
                 }
             }
         }
