@@ -255,6 +255,14 @@ pub const WORK: &[(&str, &str, By)] = &[
         "trả lời thẻ xin phép và thẻ câu hỏi của trợ lý",
         User("trợ lý sẽ tự cho phép mình"),
     ),
+    // Làm tới khi đạt (G31)
+    ("Trợ lý", "đặt mục tiêu: hiện thẻ", Tools(&["goal_set"])),
+    ("Trợ lý", "dừng mục tiêu", Tools(&["goal_stop"])),
+    (
+        "Trợ lý",
+        "sửa thẻ mục tiêu, bấm Bắt đầu, làm tiếp sau khi mở lại AHW",
+        User("trợ lý sẽ tự giao việc cho mình"),
+    ),
     // Rút kinh nghiệm (G31)
     (
         "Rút kinh nghiệm",

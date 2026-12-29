@@ -26,6 +26,8 @@
 //   5phut    reports a five minute cache, so the chat turns cold five minutes later
 //   lamdon   the session of an order (what "Làm đơn" sends): reads the order and its thread,
 //            asks a question with pictures, then asks to send a check (see tools/fake-teams)
+//   (a goal with bang-gia.csv, G31)  says it is done at once, leaves an empty file at turn 2 and a
+//            filled one at turn 3
 //   hethanmuc  the first time in a folder: refused for the usage limit, which opens in 90 s
 // In the chat "Điều phối" (known by its system note): every message reads the status of the
 // orders; one with "giao" or "làm giúp" also hands order 7 of the fake Teams over to its session.
@@ -221,6 +223,11 @@ async function turn(text) {
   }
   const call = /\bgoi (\w+) (\{.*\})/s.exec(text);
   if (call) say(await ahw(call[1], JSON.parse(call[2])));
+  const goal = /\[Mục tiêu, lượt (\d+)\/[^]*bang-gia\.csv/.exec(text);
+  if (goal) {
+    await new Promise((r) => setTimeout(r, 4000));
+    if (+goal[1] > 1) fs.writeFileSync('bang-gia.csv', +goal[1] > 2 ? 'a;1\n' : '');
+  }
   const gone = /\bxoa (\S+)/.exec(text);
   if (gone) {
     await ask({

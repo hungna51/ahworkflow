@@ -13,6 +13,7 @@ pub mod engines;
 pub mod hub;
 pub mod inbox;
 pub mod merge;
+pub mod muc_tieu;
 pub mod picture;
 pub mod pool;
 pub mod prompt;

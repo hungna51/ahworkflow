@@ -781,6 +781,46 @@ fn g19_30_the_hook_answers_with_the_guard_and_an_edit_shows_its_diff() {
     assert!(lines.contains(&"+line 2".to_owned()), "{lines:?}");
 }
 
+/// G31 item 33: while a goal runs, the file that decides whether it is met cannot be written.
+#[test]
+fn g31_33_the_hook_refuses_to_write_the_file_of_a_running_goal() {
+    use ahw_core::assistant::muc_tieu;
+    let r = rig();
+    let dir = r.dir.path().join("workflows/wf");
+    std::fs::write(dir.join("kiem.ps1"), "exit 1").unwrap();
+    let edit = |id: &str, file: &str| {
+        request(
+            id,
+            json!({"subtype": "hook_callback", "callback_id": "h0", "tool_use_id": id,
+            "input": {"tool_name": "Write", "tool_input": {"file_path": dir.join(file), "content": "exit 0"}}}),
+        )
+    };
+    let (kept, other) = (edit("h1", "kiem.ps1"), edit("h2", "khac.ps1"));
+    let cli = fake(move |v| {
+        if is_user(v) {
+            vec![init("s-1"), kept.clone()]
+        } else if answer_of(v, "h1").is_some() {
+            vec![other.clone()]
+        } else if answer_of(v, "h2").is_some() {
+            vec![say("ok"), done("s-1", 0.0)]
+        } else {
+            vec![]
+        }
+    });
+    let run = run_on(&r, &cli, Mode::Auto);
+    let args =
+        json!({ "want": "x", "check_kind": "file", "check": "ra.csv", "files": ["kiem.ps1"] });
+    let goal = muc_tieu::offer(r.dir.path(), run.log.id(), &args, 10).unwrap();
+    muc_tieu::begin(r.dir.path(), run.log.id(), goal, &dir, 0).unwrap();
+    run.agent.run_turn("x", None, &NO).unwrap();
+    let seen = cli.seen.lock().unwrap();
+    let answer = |id: &str| seen.lines.iter().find_map(|v| answer_of(v, id)).unwrap();
+    let said = answer("h1")["hookSpecificOutput"].clone();
+    assert_eq!(said["permissionDecision"], "deny", "{said}");
+    assert!(said.to_string().contains("goal_stop"), "{said}");
+    assert_eq!(answer("h2"), json!({}), "other files are free");
+}
+
 /// The PO's rule of 25/12/2026: only Auto reads outside the folders without a card.
 #[test]
 fn g19_30b_a_read_outside_the_folders_asks_in_every_mode_but_auto() {
