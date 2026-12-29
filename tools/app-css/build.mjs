@@ -1,7 +1,7 @@
 // Usage: node tools/app-css/build.mjs [--check]
 // Generates crates/ahw-app/assets/app.css: static Tailwind v3 for the classes used in
 // crates/ahw-app/src/**/*.rs, followed by the hand-written CSS of the prototype
-// (theme variables, grid, focus ring) and that of the Workflow and knowledge tabs (assets/quy_trinh.css, assets/kho.css, assets/lich.css). Dev-time only; the app itself is pure Rust.
+// (theme variables, grid, focus ring) and that of the Workflow and knowledge tabs (assets/quy_trinh.css, assets/kho.css, assets/lich.css, assets/cai_dat.css). Dev-time only; the app itself is pure Rust.
 // --check regenerates in memory and exits 1 when the committed file differs.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -18,7 +18,7 @@ const html = fs.readFileSync(prototype, 'utf8');
 const custom = /<style>([\s\S]*?)<\/style>/.exec(html)?.[1];
 if (!custom) { console.error('no hand-written <style> in prototype'); process.exit(2); }
 
-const tabs = ['quy_trinh.css', 'kho.css', 'lich.css']
+const tabs = ['quy_trinh.css', 'kho.css', 'lich.css', 'cai_dat.css']
   .map(name => fs.readFileSync(path.join(root, 'crates', 'ahw-app', 'assets', name), 'utf8').replace(/\r\n/g, '\n').trim())
   .join('\n');
 

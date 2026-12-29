@@ -1,4 +1,4 @@
-//! "Tự nhận và gửi đơn" on the assistant page of Settings (G19 spec 40, 42, 45, 54 to 56 and
+//! The "Tự nhận đơn" page of Settings (G19 spec 40, 42, 45, 54 to 56 and
 //! 65): the switch, who may give the AI work, the quick commands and the rights by difficulty.
 
 use std::path::{Path, PathBuf};
@@ -486,6 +486,7 @@ pub fn DonaiSettings() -> Element {
     let mut found = use_signal(Vec::<Person>::new);
     let mut error = use_signal(|| None::<String>);
     let mut rev = use_signal(|| 0u32);
+    let app = try_use_context::<crate::plugins_page::Rev>();
     rev();
     use_future({
         let (data_dir, manager) = (data_dir.clone(), manager.clone());
@@ -554,7 +555,13 @@ pub fn DonaiSettings() -> Element {
                     _ => {}
                 }
                 match apply(&data_dir, &change) {
-                    Ok(()) => *rev.write() += 1,
+                    Ok(()) => {
+                        *rev.write() += 1;
+                        // The menu says whether it is on.
+                        if let Some(r) = app {
+                            r.bump();
+                        }
+                    }
                     Err(e) => error.set(Some(e)),
                 }
             },

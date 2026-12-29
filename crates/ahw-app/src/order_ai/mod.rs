@@ -100,9 +100,22 @@ pub struct SendCard {
     pub warn: bool,
 }
 
+/// The company an order is of, and those it may be given to (G30).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CompanyView {
+    /// `None`: nobody's yet, and no turn starts.
+    pub now: Option<String>,
+    /// Id and name.
+    pub all: Vec<(String, String)>,
+    /// The chat was begun for another company.
+    pub moved: bool,
+}
+
 /// What the tab shows.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PaneView {
+    /// `None`: this app has no companies.
+    pub company: Option<CompanyView>,
     pub lines: Vec<Line>,
     pub running: bool,
     pub status: Status,
@@ -146,6 +159,10 @@ pub enum PaneAct {
     Quota,
     /// The "Giữ ấm chat này" switch.
     Keep(bool),
+    /// Gives this order to a company.
+    Company(String),
+    /// The next message begins a new chat.
+    NewChat,
 }
 
 const PRIMARY: &str = "rounded-md border border-[var(--accent-c)] bg-[var(--accent-c)] px-3 py-1 font-semibold text-[var(--accent-fg)] disabled:opacity-45";
@@ -161,6 +178,40 @@ fn status_words(s: Status) -> &'static str {
         Status::Queued => t("order.ai.queued"),
         Status::Running => t("order.ai.running"),
         Status::Idle => t("order.ai.idle"),
+    }
+}
+
+fn company_line(view: &CompanyView, on: EventHandler<PaneAct>) -> Element {
+    let now = view.now.clone().unwrap_or_default();
+    rsx! {
+        div { class: "flex flex-wrap items-center gap-2 text-sm", "data-role": "ai-company",
+            label { r#for: "ai-cong-ty", class: "text-[var(--text-muted)]", {t("order.ai.company")} }
+            select {
+                id: "ai-cong-ty",
+                class: "min-w-0 max-w-full rounded-md border border-[var(--border-c)] bg-[var(--surface)] px-2 py-1",
+                value: "{now}",
+                onchange: move |e| {
+                    let ma = e.value();
+                    if !ma.is_empty() {
+                        on.call(PaneAct::Company(ma));
+                    }
+                },
+                if view.now.is_none() {
+                    option { value: "", selected: true, {t("order.ai.company_none")} }
+                }
+                for (ma , ten) in view.all.iter() {
+                    option { key: "{ma}", value: "{ma}", selected: *ma == now, "{ten}" }
+                }
+            }
+            if view.moved {
+                button {
+                    r#type: "button",
+                    class: SMALL,
+                    onclick: move |_| on.call(PaneAct::NewChat),
+                    {t("order.ai.new_chat")}
+                }
+            }
+        }
     }
 }
 
@@ -311,6 +362,9 @@ pub fn AiPane(
                 p { class: "min-w-0 flex-1 text-right text-xs text-[var(--text-muted)]", role: "status", "data-role": "ai-status", {status_words(view.status)} }
             }
             {heat_popup(&heat, claude)}
+            if let Some(company) = &view.company {
+                {company_line(company, on)}
+            }
             if let Some(why) = view.notice.clone() {
                 p { class: "max-h-20 shrink-0 overflow-y-auto break-words text-[var(--err)]", role: "alert", "data-role": "ai-note", {why} }
             }

@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>G30: hai công ty trên cùng một khung</title>
+<style>
+* { box-sizing:border-box; min-width:0; }
+:root { --bg:#151517; --surface:#1b1b1c; --border-c:#27272a; --vien:#3a3a3f; --text:#f3f4f6; --text-muted:#a1a4aa; --accent-c:#7aaaff; --accent-fg:#0f1115; --hover-bg:#232326; --ok:#22c55e; --rieng:#f0b45a; --rieng-nen:#2b241a; color-scheme:dark; }
+[data-theme="light"] { --bg:#f4f6f9; --surface:#fff; --border-c:#d0d7e2; --vien:#b4bfce; --text:#102a43; --text-muted:#52606d; --accent-c:#1d4ed8; --accent-fg:#fff; --hover-bg:#e6ecf5; --ok:#15803d; --rieng:#8a5200; --rieng-nen:#fdf3e1; color-scheme:light; }
+body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 "Segoe UI","Yu Gothic UI",Meiryo,system-ui,sans-serif; }
+h1,h2,h3,p,ul { margin:0; padding:0; }
+button { font:inherit; color:inherit; background:none; border:1px solid var(--vien); border-radius:8px; padding:5px 12px; cursor:pointer; }
+button:hover { background:var(--hover-bg); }
+button[aria-pressed="true"], button[aria-current="true"] { background:var(--accent-c); border-color:var(--accent-c); color:var(--accent-fg); font-weight:600; }
+:focus-visible { outline:2px solid var(--accent-c); outline-offset:2px; }
+.trang { max-width:1440px; margin:0 auto; padding:24px 24px 56px; }
+h1 { font-size:22px; line-height:1.3; }
+.dan { margin-top:6px; max-width:78ch; color:var(--text-muted); }
+.dieu { display:flex; flex-wrap:wrap; gap:12px 28px; align-items:center; margin:20px 0 14px; }
+.nhom { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.nhom > span { color:var(--text-muted); margin-right:4px; }
+.chu { display:flex; flex-wrap:wrap; gap:6px 20px; font-size:13px; margin-bottom:14px; }
+.chu span::before { content:""; display:inline-block; width:12px; height:12px; margin-right:7px; border-radius:3px; vertical-align:-1px; background:var(--surface); border:1px solid var(--vien); }
+.chu .r::before { background:var(--rieng-nen); border-color:var(--rieng); }
+.hai { display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+.app { display:grid; grid-template-columns:128px 1fr; min-height:340px; background:var(--surface); border:1px solid var(--vien); border-radius:12px; overflow:hidden; }
+.app nav { padding:12px 8px; background:var(--bg); border-right:1px solid var(--border-c); font-size:13px; }
+.app nav b { display:block; padding:4px 8px 10px; }
+.app nav span { display:block; padding:6px 8px; border-radius:7px; color:var(--text-muted); }
+.app nav span.dang { background:var(--hover-bg); color:var(--text); font-weight:600; }
+.app nav span.r { color:var(--rieng); }
+.than { display:flex; flex-direction:column; }
+.dau { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; padding:12px 14px; border-bottom:1px solid var(--border-c); }
+.dau h2 { font-size:15px; }
+.dau small { font-size:13px; color:var(--text-muted); }
+.dau .noi { margin-left:auto; color:var(--ok); }
+.o { flex:1; padding:14px; overflow-x:auto; }
+.o.r { margin:12px; border:1px dashed var(--rieng); border-radius:10px; background:var(--rieng-nen); }
+.o h3 { font-size:14px; margin-bottom:10px; }
+.cap { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-bottom:12px; }
+.cap button { padding:6px 8px; text-align:left; line-height:1.3; font-size:13px; }
+.cap b { display:block; }
+table { border-collapse:collapse; width:100%; font-size:13px; }
+th,td { padding:7px 8px; text-align:left; vertical-align:top; border-bottom:1px solid var(--border-c); }
+th { font-weight:600; color:var(--text-muted); }
+td.r { color:var(--rieng); }
+.so td, .so th { text-align:right; font-variant-numeric:tabular-nums; }
+.so th:first-child, .so td:first-child { text-align:left; }
+.o.r th { color:var(--text); } .o.r th, .o.r td { border-color:color-mix(in srgb, var(--rieng) 32%, transparent); }
+.luoi { display:grid; grid-template-columns:repeat(auto-fill,minmax(128px,1fr)); gap:12px; }
+.the svg { display:block; width:100%; height:auto; border-radius:6px; background:var(--surface); border:1px solid var(--vien); }
+.the b, .the span { display:block; font-size:13px; } .the b { margin-top:5px; } .the span { color:var(--text-muted); }
+.o.r .the span, .o.r p { color:var(--text); }
+.o p { margin-top:10px; font-size:13px; color:var(--text-muted); }
+.sosanh { margin-top:28px; overflow-x:auto; }
+.sosanh h2 { font-size:16px; margin-bottom:8px; }
+.sosanh table { min-width:620px; }
+@media (max-width:980px) { .hai { grid-template-columns:1fr; } }
+@media (max-width:520px) {
+  .trang { padding:16px 12px 40px; }
+  .app { grid-template-columns:1fr; }
+  .app { min-height:0; }
+  .app nav { display:flex; flex-wrap:wrap; align-content:start; border-right:0; border-bottom:1px solid var(--border-c); }
+  .app nav b { width:100%; padding-bottom:2px; }
+  .cap { grid-template-columns:1fr 1fr; }
+  .dau .noi { margin-left:0; }
+}
+@media (pointer: coarse) { button { min-height: 44px; } }
+</style>
+</head>
+<body>
+<div class="trang">
+  <h1>Hai công ty trên cùng một khung AHW</h1>
+  <p class="dan">Bên trái là OHTA, bên phải là một công ty video tưởng tượng. Bấm các nút để đổi tab và kiểu xem ở cả hai bên. Mọi số liệu trong hình là bịa, chỉ để hình dung.</p>
+  <div class="dieu">
+    <div class="nhom" role="group" aria-label="Tab"><span>Tab</span><button data-k="tab" data-v="tt">Kho tri thức</button><button data-k="tab" data-v="dl">Kho dữ liệu</button></div>
+    <div class="nhom" role="group" aria-label="Kiểu xem"><span>Kiểu xem</span><button data-k="xem" data-v="rieng">Giao diện riêng</button><button data-k="xem" data-v="chung">Màn hình mặc định</button></div>
+    <button id="nen">Nền sáng</button>
+  </div>
+  <div class="chu"><span>Khung của AHW, công ty nào cũng như nhau</span><span class="r">Phần riêng, do plugin công ty quyết định</span></div>
+  <div class="hai" id="hai"></div>
+  <div class="sosanh">
+    <h2>Cùng một khung, khác nội dung</h2>
+    <table><thead><tr><th>Khung của AHW</th><th>OHTA</th><th>Công ty video mẫu</th></tr></thead><tbody id="ss"></tbody></table>
+  </div>
+</div>
+<script>
+const S = {tab:'tt', xem:'rieng', cap:0};
+const CAP = [['1','Tên gọi'],['2','Quan hệ'],['3','Dữ kiện'],['4','Luật']];
+const tam = d => `<svg viewBox="0 0 120 76" role="img" aria-label="Hình trải phẳng của tấm"><path d="${d}" fill="none" stroke="var(--text)" stroke-width="1.5"/><path d="M14 26H106M14 52H106" stroke="var(--rieng)" stroke-dasharray="5 3" fill="none"/></svg>`;
+const canh = (d, ten) => `<svg viewBox="0 0 120 68" role="img" aria-label="Khung hình ${ten}"><path d="M0 48H120" stroke="var(--vien)"/>${d}</svg>`;
+const nguoi = (x, y, r) => `<g fill="none" stroke="var(--text)" stroke-width="1.5"><circle cx="${x}" cy="${y}" r="${r}"/><path d="M${x - r * 2} ${y + r * 4}q0 ${-r * 2.6} ${r * 2} ${-r * 2.6}t${r * 2} ${r * 2.6}"/></g>`;
+const the = (hinh, b, s) => `<div class="the">${hinh}<b>${b}</b><span>${s}</span></div>`;
+const bang = (dau, dong, lop = '') => `<table class="${lop}"><thead><tr>${dau.map(x => `<th>${x}</th>`).join('')}</tr></thead><tbody>${dong.map(r => `<tr>${r.map(x => `<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+const CTY = [
+  { ten:'OHTA', nganh:'Tấm kim loại', don:'Đơn hàng', noi:'Máy chủ',
+    cap:[
+      [['T-VL-0001','SUS304 2B','Vật liệu'],['T-CD-0004','Bẻ','Công đoạn'],['T-TN-0012','Khuôn V16','Thuật ngữ']],
+      [['Q-QH-0003','Tấm làm từ Vật liệu','Một tấm, một vật liệu'],['Q-QH-0009','Số bẻ bẻ bằng Khuôn','Có denta'],['Q-QH-0021','Đơn tham khảo Đơn gốc','Hai chiều']],
+      [['D-DON-0101','Đơn 900101','Nguồn: tệp CSV'],['D-BE-0044','Bẻ V16, dày 2','Nguồn: bảng bẻ'],['D-KN-0005','Khuôn V16','Nguồn: ảnh khuôn']],
+      [['L-GC-07','Lỗ quá gần đường bẻ','Hỏi người phụ trách'],['L-VL-01','Tấm thiếu vật liệu','Chặn'],['L-KH-05','Hai tên khách trùng mã','Hỏi, không tự gộp']]],
+    tt:`<h3>Bảng bẻ 90° theo khuôn và độ dày</h3>${bang(['Độ dày','V10','V16','V25'],[['1,5','1,1','1,3','Chưa có'],['2,0','Chưa có','1,7','1,9'],['3,0','Chưa có','Chưa có','2,6']],'so')}<p>Bấm một ô để xem nguồn, bằng chứng và các tấm đã bẻ.</p>`,
+    dlr:`<h3>Đơn 900101, 3 tấm</h3><div class="luoi">${the(tam('M14 10H106V66H14z'),'A1','SUS304, dày 2')}${the(tam('M14 10H92L106 26V66H14z'),'A2','SUS304, dày 2')}${the(tam('M14 26H34V10H86V26H106V66H14z'),'B1','SPCC, dày 1,5')}</div><p>Mở một tấm để xem hình trải phẳng, lỗ gần đường bẻ và tấm giống.</p>`,
+    job:[['900101','3 tấm','12 tệp','Đã hoàn thành'],['900102','1 tấm','4 tệp','Đang check'],['900103','8 tấm','21 tệp','Đã hoàn thành']], tp:'Tấm' },
+  { ten:'Công ty video mẫu', nganh:'Làm video', don:'Dự án', noi:'Trên máy này',
+    cap:[
+      [['T-CC-0001','Cận cảnh','Cỡ cảnh'],['T-TL-0002','Quảng cáo ngắn','Thể loại'],['T-NV-0003','Nhân vật chính','Vai']],
+      [['Q-QH-0001','Cảnh quay thuộc Dự án','Một cảnh, một dự án'],['Q-QH-0004','Cảnh quay có Nhân vật','Nhiều'],['Q-QH-0006','Nhạc dùng cho Dự án','Có hạn dùng']],
+      [['D-JOB-0001','Dự án 900101','Nguồn: bảng dự án'],['D-CQ-0007','Cảnh 02, dài 4 giây','Nguồn: tệp dựng'],['D-NH-0002','Bản nhạc nền số 2','Nguồn: giấy phép']],
+      [['L-BQ-01','Nhạc hết hạn giấy phép','Chặn'],['L-CQ-02','Cảnh dài quá 8 giây','Báo'],['L-NV-01','Người chưa ký đồng ý','Hỏi']]],
+    tt:`<h3>Thư viện cỡ cảnh</h3><div class="luoi">${the(canh(nguoi(60,22,4),'toàn cảnh'),'Toàn cảnh','Mở đầu, 3 tới 5 giây')}${the(canh(nguoi(60,22,8),'trung cảnh'),'Trung cảnh','Lời thoại')}${the(canh(nguoi(60,26,13),'cận cảnh'),'Cận cảnh','Cảm xúc, sản phẩm')}</div><p>Bấm một cỡ cảnh để xem dự án đã dùng và luật kèm theo.</p>`,
+    dlr:`<h3>Dự án 900101, 3 cảnh quay</h3><div class="luoi">${the(canh(nguoi(34,22,4) + '<path d="M70 48V20h34v28" fill="none" stroke="var(--text)" stroke-width="1.5"/>','cảnh 01'),'Cảnh 01','Toàn cảnh, 5 giây')}${the(canh(nguoi(60,26,13),'cảnh 02'),'Cảnh 02','Cận cảnh, 4 giây')}${the(canh(nguoi(42,24,7) + nguoi(80,24,7),'cảnh 03'),'Cảnh 03','Trung cảnh, 6 giây')}</div><p>Mở một cảnh để xem video, nhân vật, nhạc và cảnh giống.</p>`,
+    job:[['900101','3 cảnh quay','9 tệp','Đã giao'],['900102','12 cảnh quay','40 tệp','Đang dựng'],['900103','6 cảnh quay','18 tệp','Chờ duyệt']], tp:'Cảnh quay' }];
+const SS = [
+  ['Job','Đơn','Dự án'],['Thành phần của job','Tấm: vật liệu, độ dày, đường bẻ','Cảnh quay: thời lượng, cỡ cảnh, nhân vật'],
+  ['Cấp 1, tên gọi','Vật liệu, công đoạn, khuôn','Thể loại, cỡ cảnh, vai'],['Cấp 2, quan hệ','Tấm làm từ vật liệu','Cảnh quay có nhân vật'],
+  ['Cấp 3, dữ kiện','Số bẻ, đơn đã làm','Cảnh đã quay, giấy phép nhạc'],['Cấp 4, luật','Lỗ quá gần đường bẻ thì hỏi','Nhạc hết hạn thì chặn'],
+  ['Đơn lấy từ đâu','Microsoft Lists, qua Teams OHTA','Google Sheet, qua plugin của họ'],['Tìm job giống','So hình tấm và chữ mô tả','So ảnh cảnh quay và lời tả']];
+const mucDinh = c => S.tab === 'tt'
+  ? `<div class="cap" role="group" aria-label="Bốn cấp">${CAP.map(([n, t], i) => `<button data-k="cap" data-v="${i}" aria-current="${S.cap === i}">Cấp ${n}<b>${t}</b></button>`).join('')}</div><table><thead><tr><th>Mã</th><th>Mục</th><th>Ghi chú</th></tr></thead><tbody>${c.cap[S.cap].map(r => `<tr>${r.map(x => `<td class="r">${x}</td>`).join('')}</tr>`).join('')}</tbody></table><p>Khung giống nhau. Chữ màu vàng là nội dung của công ty.</p>`
+  : `<table><thead><tr><th>Mã job</th><th>Thành phần</th><th>Tệp</th><th>Trạng thái</th></tr></thead><tbody>${c.job.map(r => `<tr>${r.map(x => `<td class="r">${x}</td>`).join('')}</tr>`).join('')}</tbody></table><p>Thành phần ở đây gọi là <b>${c.tp}</b>.</p>`;
+const app = c => `<article class="app" aria-label="${c.ten}"><nav aria-label="Thanh trái của ${c.ten}"><b>AHW</b><span>Workflow</span><span class="${S.tab === 'tt' ? 'dang' : ''}">Kho tri thức</span><span class="${S.tab === 'dl' ? 'dang' : ''}">Kho dữ liệu</span><span>Lịch</span><span class="r">${c.don}</span></nav><div class="than"><div class="dau"><h2>${c.ten}</h2><small>${c.nganh}</small><small class="noi">Đang dùng, ${c.noi.toLowerCase()}</small></div><div class="o ${S.xem === 'rieng' ? 'r' : ''}">${S.xem === 'rieng' ? (S.tab === 'tt' ? c.tt : c.dlr) : mucDinh(c)}</div></div></article>`;
+function ve() {
+  document.getElementById('hai').innerHTML = CTY.map(app).join('');
+  document.querySelectorAll('.dieu [data-k]').forEach(b => b.setAttribute('aria-pressed', S[b.dataset.k] === b.dataset.v));
+}
+document.getElementById('ss').innerHTML = SS.map(r => `<tr><td>${r[0]}</td><td class="r">${r[1]}</td><td class="r">${r[2]}</td></tr>`).join('');
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-k]');
+  if (!b) return;
+  const {k, v} = b.dataset, cty = b.closest('.app')?.getAttribute('aria-label');
+  S[k] = k === 'cap' ? +v : v;
+  ve();
+  if (cty) document.querySelector(`.app[aria-label="${cty}"] [data-k="${k}"][data-v="${v}"]`).focus();
+});
+document.getElementById('nen').onclick = e => {
+  const sang = document.documentElement.dataset.theme === 'dark';
+  document.documentElement.dataset.theme = sang ? 'light' : 'dark';
+  e.target.textContent = sang ? 'Nền tối' : 'Nền sáng';
+};
+ve();
+</script>
+</body>
+</html>
