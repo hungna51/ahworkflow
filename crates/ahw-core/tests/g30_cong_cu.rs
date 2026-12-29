@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ahw_core::ai::tool::{self, Grant};
 use ahw_core::assistant::Level;
 use ahw_core::assistant::tools::Tools;
 use ahw_core::cong_ty::{self, Companies, Company, Place};
@@ -42,12 +43,14 @@ fn two() -> Two {
         )
     };
     let toml = format!(
-        "[plugin]\ntitle = \"Kho\"\nversion = \"1.0.0\"\n\n{}{}{}{}{}",
+        "[plugin]\ntitle = \"Kho\"\nversion = \"1.0.0\"\n\n{}{}{}{}{}{}input_schema = {{ type = \"object\", properties = {{ cong_ty = {{ type = \"object\" }} }} }}\n",
         set("may_chu"),
         set("khoa_truy_cap"),
         set("chung_chi"),
         tool("xem_kho", "read"),
         tool("sua_kho", "irreversible"),
+        // Its own `cong_ty` is a customer in the store, as in the store of OHTA.
+        tool("cong_ty", "irreversible").trim_end().to_owned() + "\n",
     );
     std::fs::write(src.join("plugin.toml"), toml).unwrap();
     let m = Arc::new(PluginManager::new(r.ctx.clone(), r.dir.path()));
@@ -187,9 +190,45 @@ fn g30_23_a_store_tool_offers_the_choice_and_another_tool_does_not() {
         let s = specs.iter().find(|s| s.spec.name == name).unwrap();
         s.spec.input_schema.clone()
     };
-    assert_eq!(schema("xem_kho")["properties"]["cong_ty"]["type"], "string");
+    assert_eq!(
+        schema("xem_kho")["properties"][cong_ty::ARG]["type"],
+        "string"
+    );
     assert!(schema("company_show")["properties"]["cong_ty"].is_object());
-    assert!(schema("open_page")["properties"]["cong_ty"].is_null());
+    assert!(schema("open_page")["properties"][cong_ty::ARG].is_null());
+}
+
+#[test]
+fn g30_33_the_choice_leaves_the_own_arguments_of_a_tool_alone() {
+    let t = two();
+    let specs = t.tools.specs();
+    let spec = specs.iter().find(|s| s.spec.name == "cong_ty").unwrap();
+    let takes = &spec.spec.input_schema["properties"];
+    assert_eq!(takes["cong_ty"]["type"], "object", "{takes}");
+    assert_eq!(takes[cong_ty::ARG]["type"], "string", "{takes}");
+}
+
+#[test]
+fn g30_34_a_tool_is_run_with_its_own_arguments_and_the_store_of_the_choice() {
+    let t = two();
+    let names = ["cong_ty".to_owned()];
+    let grant = Grant {
+        tools: &names,
+        allow_irreversible: &names,
+    };
+    let call =
+        |args: &Value| tool::call(&t.r.ctx, "cong_ty", args, &grant, t.r.dir.path(), "j").unwrap();
+    let own = json!({ "hanh_dong": "them", "cong_ty": { "ten": "Khách X" } });
+    let mut args = own.clone();
+    args[cong_ty::ARG] = json!("Công ty B");
+    let out = call(&args);
+    assert_eq!(out["ket_qua"]["inputs"], own);
+    assert_eq!(
+        out["ket_qua"]["settings"]["AHW_SETTING_MAY_CHU"],
+        "https://b:1"
+    );
+    all(&t.r).update(|b| b.remove(&t.a).map(drop)).unwrap();
+    assert_eq!(call(&own)["ket_qua"]["inputs"], own);
 }
 
 #[test]
@@ -227,7 +266,7 @@ fn g30_24_an_order_session_reads_the_store_of_its_company_only() {
         out["ket_qua"]["settings"]["AHW_SETTING_MAY_CHU"],
         "https://b:1"
     );
-    assert!((s.call)("xem_kho", &json!({ "cong_ty": "Công ty A" })).is_err());
+    assert!((s.call)("xem_kho", &json!({ cong_ty::ARG: "Công ty A" })).is_err());
     assert!((s.call)("sua_kho", &json!({})).is_err());
 }
 
