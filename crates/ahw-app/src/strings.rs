@@ -4248,6 +4248,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
         "Đường dẫn tệp may-chu.crt lấy từ máy chủ kho.",
     ),
     ("companies.check", "Kiểm tra kho"),
+    ("companies.unchecked", "Chưa kiểm tra"),
     ("companies.same_place", "Cùng chỗ với Kho tri thức."),
     ("companies.remove", "Bỏ công ty"),
     (

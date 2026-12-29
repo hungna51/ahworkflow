@@ -213,7 +213,7 @@ fn CompanyPart(c: Company, view: View, on: EventHandler<Act>) -> Element {
         _ if asking => ("--text-muted", t("company.asking").to_owned()),
         Some((_, true, said)) => ("--ok", said),
         Some((_, false, said)) => ("--err", said),
-        None if keyed => ("--text-muted", String::new()),
+        None if keyed => ("--text-muted", t("companies.unchecked").to_owned()),
         None => ("--warn", t("companies.no_key").to_owned()),
     };
     rsx! {
@@ -560,5 +560,9 @@ mod tests {
             assert!(h.contains(words), "{words}: {h}");
         }
         assert!(!h.contains("ohk_"));
+        assert!(
+            h.contains("id=\"cd-r-companies\""),
+            "what the search goes to"
+        );
     }
 }
