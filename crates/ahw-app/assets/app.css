@@ -1182,10 +1182,13 @@ input.cd-o[type="number"] { width: 84px; }
 @media (max-width: 700px) {
   .cd-search svg { top: 14px; }
   .cd-search .cd-find { height: 44px; }
-  .cd-pair { grid-template-columns: minmax(0, 1fr); }
   .cd-stack { grid-template-columns: minmax(0, 1fr); }
   .cd-stack > .cd-end { justify-content: flex-start; }
   .cd-stack select.cd-o, .cd-stack input.cd-o:not([type="number"]) { width: 100%; }
+}
+/* The menu takes 220px of the box, so what is wide stacks before the menu goes. */
+@media (max-width: 960px) {
+  .cd-pair { grid-template-columns: minmax(0, 1fr); }
   .cd-table thead { display: none; }
   .cd-table tr { display: block; padding: 10px 0; border-top: 1px solid var(--border-c); }
   .cd-table td { display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: center; gap: 8px; width: auto; padding: 4px 0; border: 0; }
