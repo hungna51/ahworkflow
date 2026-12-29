@@ -19,6 +19,7 @@ use ahw_core::assistant::session::{Line, SessionEvent as E, Sessions};
 use ahw_core::assistant::tools::{Host as ToolHost, Tools};
 use ahw_core::claude::{self, Engine, Mode};
 use ahw_core::command::Editor;
+use ahw_core::cong_ty::{self, Companies};
 use ahw_core::context::Context;
 use ahw_core::donai::board::{Board, MAX_RUNNING, Slot, State};
 use ahw_core::donai::inbox::{Attached, Delivery, Inbox, Job, Notice, NoticeKind, Origin};
@@ -32,7 +33,7 @@ use ahw_core::files::base64;
 use ahw_core::host::Host as Engines;
 use ahw_core::types::PortTypes;
 
-use super::{PaneAct, PaneView, SendCard, Status};
+use super::{CompanyView, PaneAct, PaneView, SendCard, Status};
 use crate::assistant::{self, Assistant, ClaudeLook, ClaudeOpen, ClaudeStatus};
 use crate::strings::t;
 
@@ -673,6 +674,12 @@ impl OrderAi {
         Ok(())
     }
 
+    /// What kept the first message from starting may be gone.
+    fn again(&self, s: &Session) {
+        *lock(&s.notice) = None;
+        s.stuck.store(false, Ordering::SeqCst);
+    }
+
     fn state_of(&self, s: &Session) -> Option<ChatState> {
         s.pool.active().first().map(|(_, state)| *state)
     }
@@ -761,6 +768,16 @@ impl OrderAi {
             let _ = self.shared.board.set(&s.order.key(), State::Done);
             return Ok(());
         };
+        // Whose prices and standards it works to is settled before anything is read (G30).
+        let data_dir = &self.shared.data_dir;
+        if let Some(company) = cong_ty::for_turn(data_dir, &s.order)?
+            && let Some(skill) = msg.text.strip_prefix('/')
+            && let Some(book) = Companies::new(data_dir).read()?
+        {
+            let skill = skill.split_whitespace().next().unwrap_or_default();
+            let skill = skill.rsplit(':').next().unwrap_or(skill);
+            cong_ty::skill_fits(&book, &cong_ty::plugin_ids(data_dir), skill, &company.ma)?;
+        }
         let chat = ensure_chat(&self.shared.data_dir, &s.order)?;
         let folder = s.order.folder(&self.shared.data_dir);
         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
@@ -946,7 +963,12 @@ impl OrderAi {
         let warm_hours = AssistantSettings::load(&self.shared.data_dir)
             .unwrap_or_default()
             .warm_hours;
+        let company = self.company_of(s).unwrap_or_else(|why| {
+            notice = Some(why);
+            None
+        });
         PaneView {
+            company,
             mark,
             can_ping,
             warm_hours,
@@ -967,6 +989,21 @@ impl OrderAi {
         }
     }
 
+    /// What the tab says of the company of the order; `None` when the app has no companies.
+    fn company_of(&self, s: &Session) -> Result<Option<CompanyView>, String> {
+        let data_dir = &self.shared.data_dir;
+        let Some(book) = Companies::new(data_dir).read()? else {
+            return Ok(None);
+        };
+        let now = book.of_order(&s.order).map(|c| c.ma.clone());
+        let begun = cong_ty::pinned(data_dir, &s.order);
+        Ok(Some(CompanyView {
+            moved: begun.is_some_and(|b| now.as_ref() != Some(&b)),
+            now,
+            all: book.ds.into_iter().map(|c| (c.ma, c.ten)).collect(),
+        }))
+    }
+
     pub fn act(&self, s: &Session, act: PaneAct) -> Result<(), String> {
         match act {
             // The window keeps what is typed and what is open.
@@ -979,6 +1016,20 @@ impl OrderAi {
                 if on {
                     assistant.start_warmer();
                 }
+                Ok(())
+            }
+            PaneAct::Company(ma) => {
+                (Companies::new(&self.shared.data_dir))
+                    .update(|b| b.set_order(&s.order, Some(&ma)))?;
+                self.again(s);
+                Ok(())
+            }
+            PaneAct::NewChat => {
+                if self.state_of(s).is_some() {
+                    return Err(t("order.ai.new_chat_busy").to_owned());
+                }
+                cong_ty::new_chat(&self.shared.data_dir, &s.order)?;
+                self.again(s);
                 Ok(())
             }
             PaneAct::Start => self.start(s),
@@ -1104,12 +1155,20 @@ fn maker(
             dirs: vec![order.folder(&shared.data_dir)],
         };
         let teams = Arc::new(Teams::new(Arc::clone(&lock(&plugin)), order.clone()));
-        let desk = Arc::new(Desk::new(
+        let mut desk = Desk::new(
             order.clone(),
             &shared.data_dir,
             teams,
             Arc::clone(&shared.board),
-        ));
+        );
+        // The one the chat was begun for, also when the list has moved on.
+        if let Some(book) = Companies::new(&shared.data_dir).read()?
+            && let Some(ma) = cong_ty::pinned(&shared.data_dir, &order)
+            && let Some(company) = book.ds.into_iter().find(|c| c.ma == ma)
+        {
+            desk = desk.with_company(shared.ctx.clone(), company);
+        }
+        let desk = Arc::new(desk);
         let redactor = assistant::redactor_of(&shared.ctx);
         let tools = Arc::new(Tools::new(
             shared.ctx.clone(),

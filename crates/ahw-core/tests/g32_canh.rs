@@ -399,7 +399,7 @@ fn g32_28_the_assistant_turns_it_off_sets_the_minutes_and_takes_it_back() {
         .unwrap();
     assert_eq!(now(), (true, 90));
     let all = t
-        .call("settings_get", &json!({ "page": "assistant" }))
+        .call("settings_get", &json!({ "page": "orders" }))
         .unwrap();
     assert!(all.to_string().contains("orders.watch_min"), "{all}");
 }

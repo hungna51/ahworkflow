@@ -13,6 +13,7 @@ use ahw_core::assistant::session::{SessionEvent as E, Sessions};
 use ahw_core::assistant::tools::{Tools, panel_levels};
 use ahw_core::assistant::{AssistantSettings, Level, Redactor};
 use ahw_core::bai_hoc::{self, Book, Deps, Done, Job, Place, Source};
+use ahw_core::cong_ty::{Companies, Company, Place as Store};
 use ahw_core::context::Context;
 use ahw_core::donai::order::{OrderRef, ensure_chat};
 use ahw_core::donai::teams::{PluginRun, Ran, RunError};
@@ -236,9 +237,22 @@ fn turn_on(r: &Rig, since: u64) {
 
 #[test]
 fn g31_4_only_a_handed_in_order_is_put_in_line_once_and_only_when_it_is_on() {
+    // On from the start (the PO, 29/12/2026), also with settings saved before there was a switch.
     let r = setup();
+    fs::create_dir_all(r.data().join("assistant")).unwrap();
+    fs::write(r.data().join("assistant/settings.json"), "{}").unwrap();
+    assert!(AssistantSettings::load(r.data()).unwrap().learn);
+    // Old orders are not read when it comes.
     bai_hoc::look(r.data(), NOW).unwrap();
-    assert!(r.book().jobs.is_empty(), "off at first");
+    assert!(r.book().jobs.is_empty());
+
+    let r = setup();
+    let mut s = AssistantSettings::load(r.data()).unwrap();
+    s.learn = false;
+    s.save(r.data()).unwrap();
+    bai_hoc::look(r.data(), NOW - 2 * HOUR).unwrap();
+    bai_hoc::look(r.data(), NOW).unwrap();
+    assert!(r.book().jobs.is_empty(), "off");
     // What was handed in before the switch is not read.
     turn_on(&r, NOW);
     bai_hoc::look(r.data(), NOW).unwrap();
@@ -267,6 +281,32 @@ fn g31_5_an_order_nobody_corrected_asks_nothing() {
         text: "(Tin này được giao lại vì app đã đóng giữa chừng. Xem lại cuộc chat, không làm lại việc đã xong.)".into(),
     }]);
     assert_eq!(r.run(&["ok"], &ask), Ok(Done::Smooth));
+}
+
+/// Found with the real model: "gửi check cho Tâm" was taken for a correction, and every smooth order
+/// asked the AI.
+#[test]
+fn g31_5_what_the_user_orders_next_is_no_correction() {
+    let ask = Fake::new(&offers(vec![one(OLD, NEW, SAID)]));
+    let r = setup();
+    for next in [
+        "gửi check cho Tâm",
+        "Làm tiếp đi, xong báo anh",
+        "Gửi cả bộ cho Tâm, đúng chữ trên phiếu",
+        "CAP rồi gửi hoàn thành giúp anh nhé",
+    ] {
+        r.say(&[E::User { text: next.into() }]);
+        assert_eq!(r.run(&["ok"], &ask), Ok(Done::Smooth), "{next}");
+    }
+    for other in [
+        "Đừng xếp theo tên mẫu này nữa",
+        "Ô này sai rồi em",
+        "sao lại điền số 0 ở đây",
+    ] {
+        let r = setup();
+        r.say(&[E::User { text: other.into() }]);
+        assert_ne!(r.run(&["ok"], &ask), Ok(Done::Smooth), "{other}");
+    }
 }
 
 #[test]
@@ -631,6 +671,72 @@ fn g31_12_a_plugin_says_where_what_a_customer_wants_goes() {
     assert!(lessons::accept(&r.tools().with_plugins(plugins), l.id, None).is_err());
     assert!(lessons::accept(&r.tools(), l.id, None).is_err());
     assert_eq!(r.book().waiting.len(), 1);
+}
+
+/// G30 gave each company a store of its own: a lesson goes to that of the order, whichever is on the
+/// screen, and an order of nobody has no such place.
+#[cfg(windows)]
+#[test]
+fn g31_12_a_lesson_goes_to_the_store_of_the_company_of_its_order() {
+    let r = setup();
+    let seen = r.data().join("thay.txt");
+    let command = format!(
+        "[IO.File]::WriteAllText('{}', ((Get-ChildItem env:AHW_SETTING_*).Value -join ' ')); '{{\"outputs\":{{\"result\":1}}}}'",
+        seen.display()
+    );
+    let set =
+        |key: &str| format!("[[setting]]\nkey = \"{key}\"\nlabel = \"x\"\nkind = \"text\"\n\n");
+    let toml = PLUGIN.replace(
+        "[[tool]]",
+        &format!(
+            "{}{}{}[[tool]]",
+            set("may_chu"),
+            set("khoa_truy_cap"),
+            set("chung_chi")
+        ),
+    );
+    let toml = toml.replace(
+        "[\"khong-co.exe\"]",
+        &format!("[\"powershell\", \"-NoProfile\", \"-Command\", {command:?}]"),
+    );
+    let src = r.data().join("nguon/so-khach");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("plugin.toml"), toml).unwrap();
+    let plugins = Arc::new(PluginManager::new(r.r.ctx.clone(), r.data()));
+    plugins.install_dir(&src).unwrap();
+    let companies = Companies::new(r.data());
+    let add = |ten: &str, at: &str| {
+        let store = Store::Chu {
+            plugin: "so-khach".into(),
+            dia_chi: at.into(),
+            chung_chi: String::new(),
+        };
+        let c = Company::new(ten, store);
+        let ma = c.ma.clone();
+        companies.update(|b| b.add(c)).unwrap();
+        ma
+    };
+    add("Công ty A", "https://a:1");
+    let b = add("Công ty B", "https://b:1");
+    let wish = json!({ "cau": "Alfa muốn giao buổi sáng.", "noi": "so-khach/khach", "loai": "giao", "cu": "",
+        "moi": "Giao cho Alfa trước 10 giờ sáng", "bang_chung": [{ "trich": SAID }] });
+    let ask = Fake::new(&offers(vec![wish]));
+
+    // Nobody's order: there is no such place.
+    let done = r.run_with(&[SAID], &ask, plugins.lessons()).unwrap();
+    assert!(matches!(done, Done::Nothing(_)), "{done:?}");
+    companies
+        .update(|book| book.set_order(&order(), Some(&b)))
+        .unwrap();
+    r.run_with(&[SAID], &ask, plugins.lessons()).unwrap();
+    let book = companies.read().unwrap().unwrap();
+    assert_eq!(book.shown().unwrap().ten, "Công ty A");
+    let id = r.book().waiting[0].id;
+    let t = r.tools().with_plugins(plugins);
+    let done = lessons::accept_as(&t, id, None, "Người thử").unwrap();
+    assert!(done.place.contains("kho của Công ty B"), "{}", done.place);
+    assert_eq!(fs::read_to_string(seen).unwrap().trim(), "https://b:1");
+    assert!(r.book().waiting.is_empty());
 }
 
 #[test]

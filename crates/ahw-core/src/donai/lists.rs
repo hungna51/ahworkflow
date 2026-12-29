@@ -154,6 +154,11 @@ pub(super) fn read(run: &dyn PluginRun, source: &str) -> Result<Source, String> 
     })
 }
 
+/// The names of all the order lists the plugin has.
+pub(crate) fn source_names(run: &dyn PluginRun) -> Result<Vec<String>, String> {
+    read(run, "").map(|s| s.names)
+}
+
 /// Why an order counts as given out twice (spec 20).
 pub(super) struct Twice<'a> {
     /// The name of the AI account on Lists.

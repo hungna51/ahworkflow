@@ -299,6 +299,42 @@ fn names_of(v: &Value) -> Vec<&str> {
         .collect()
 }
 
+/// Found with the real model: it saw the old question only, and searched twice more for the answer.
+#[test]
+fn g31_23_a_question_comes_with_what_was_answered() {
+    let r = rig();
+    let log = Sessions::new(r.dir.path()).create().unwrap();
+    let answer = |text: &str| E::Assistant {
+        text: text.into(),
+        tokens_in: 1,
+        tokens_out: 1,
+        cost: 0.0,
+    };
+    for e in [
+        E::User {
+            text: "Tấm R3 chừa mép bao nhiêu?".into(),
+        },
+        answer("Để em xem lại."),
+        answer(&format!("Chừa 10 mm. {}", "x".repeat(600))),
+        E::User {
+            text: "cảm ơn".into(),
+        },
+        answer("Dạ."),
+    ] {
+        log.append(&e).unwrap();
+    }
+    let t = r.app_tools();
+    let v = t.call("chat_search", &json!({ "query": "chua mep" }));
+    let reply = v.unwrap()["found"][0]["reply"].as_str().unwrap().to_owned();
+    assert!(reply.starts_with("Chừa 10 mm.") && reply.ends_with('…'));
+    assert_eq!(reply.chars().count(), 401);
+    // What the assistant said is there itself.
+    let v = t
+        .call("chat_search", &json!({ "query": "xem lai" }))
+        .unwrap();
+    assert!(v["found"][0]["reply"].is_null(), "{v}");
+}
+
 #[test]
 fn g31_24_the_tool_reads_answers_with_links_and_leaves_out_the_question_itself() {
     let r = rig();

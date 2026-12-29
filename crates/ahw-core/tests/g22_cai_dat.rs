@@ -83,7 +83,7 @@ fn g22_30_a_setting_is_changed_shown_logged_and_taken_back() {
 #[test]
 fn g22_30_what_the_user_changed_after_is_not_written_over() {
     let (r, t) = setup();
-    let done = call(&t, "settings_set", set("grid", json!(false)));
+    let done = call(&t, "settings_set", set("auto_check_updates", json!(false)));
     let accent = call(&t, "settings_set", set("accent", json!("pink")));
     let mut now = r.settings.get();
     now.accent = "teal".into();
@@ -94,7 +94,11 @@ fn g22_30_what_the_user_changed_after_is_not_written_over() {
     call(&t, "undo_change", json!({ "id": done["undo_id"] }));
     let now = r.settings.get();
     assert_eq!(
-        (now.grid, now.accent.as_str(), now.keepwarm_max),
+        (
+            now.auto_check_updates,
+            now.accent.as_str(),
+            now.keepwarm_max
+        ),
         (true, "teal", 9)
     );
 }
@@ -150,7 +154,10 @@ fn g22_30_a_value_no_page_can_give_is_refused() {
         ("utc_offset_min", json!(5000)),
         ("retention_days", json!(1)),
         ("keepwarm_max", json!(0)),
-        ("grid", json!("true")),
+        ("auto_check_updates", json!("true")),
+        // Off the page since G29.
+        ("grid", json!(false)),
+        ("assistant.bubble", json!(false)),
         (
             "file_open_rules",
             json!([{ "ext": "dxf", "program": "C:\\khong-co\\x.exe" }]),
@@ -299,7 +306,8 @@ fn g22_37_what_only_the_user_changes_is_refused_and_its_page_named() {
     }
     assert!(!r.dir.path().join("assistant/settings.json").exists());
     let all = call(&t, "settings_get", json!({ "page": "assistant" }));
-    assert_eq!(all["user_only"].as_array().unwrap().len(), 4);
+    // G29 moves the levels to `skills` and the orders to `orders`.
+    assert_eq!(all["user_only"].as_array().unwrap().len(), 2);
 }
 
 #[test]

@@ -18,6 +18,7 @@ use crate::assistant::search::local;
 use crate::assistant::session::{SessionEvent as E, Sessions};
 use crate::assistant::{AssistantSettings, Redactor, rules};
 use crate::claude::guard::SENDS_KEY;
+use crate::cong_ty::{Companies, Company, Place as Store};
 use crate::donai::SendKind;
 use crate::donai::order::{OrderRef, chat_of};
 use crate::donai::outbox::{Outbox, Record, Status};
@@ -43,6 +44,11 @@ const HOUR_MS: u64 = 3_600_000;
 const GIVE_UP_MS: u64 = 7 * 24 * HOUR_MS;
 /// Failures of another kind before it is given up.
 const TRIES: u32 = 3;
+/// A company of ours: its id and its name.
+pub type Owner = (String, String);
+/// The places plugins offer: the id of each plugin, and what it declares.
+pub type Places = Vec<(String, LessonDecl)>;
+
 /// Where a lesson is written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -60,6 +66,10 @@ pub enum Place {
         /// The company of the order.
         subject: String,
         kind: String,
+        /// The company of ours whose store it goes to, by its id and name (G30); `None` where there
+        /// are no companies.
+        #[serde(default)]
+        company: Option<Owner>,
     },
 }
 
@@ -438,8 +448,7 @@ pub struct Deps<'a> {
     pub ask: &'a dyn Ask,
     /// The Teams plugin; without it only the chat is read.
     pub plugin: Option<Arc<dyn PluginRun>>,
-    /// The places plugins offer: the id of each plugin, and what it declares.
-    pub places: Vec<(String, LessonDecl)>,
+    pub places: Places,
     pub redactor: &'a Redactor,
     pub offset_min: i32,
 }
@@ -491,6 +500,26 @@ fn only_yes(text: &str, names: &[&str]) -> bool {
         .all(|w| YES.contains(&w.as_str()))
 }
 
+/// Words of somebody who says that it should be done another way; without marks and spaces, as
+/// [`loose`] gives them.
+const OTHERWISE: &[&str] = &[
+    "sai", "sua", "nham", "thieu", "thua", "quen", "phai", "sao", "lai", "nho", "khac", "thay",
+    "them", "doi", "khong",
+];
+/// Those that are another word without their marks: "đúng", "bộ", "chữ".
+const WITH_MARKS: &[&str] = &["đừng", "bỏ", "chứ"];
+
+/// Whether the user corrects how it is done, and does not only say what comes next: "gửi check cho
+/// Tâm" is in every order.
+fn corrects(text: &str) -> bool {
+    let low = text.to_lowercase();
+    let said: Vec<&str> = (low.split(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let otherwise = |w: &&str| WITH_MARKS.contains(w) || OTHERWISE.contains(&loose(w).as_str());
+    said.len() > 2 && !only_yes(text, &[]) && said.iter().any(otherwise)
+}
+
 /// What the app adds when it hands a message over again.
 fn by_app(text: &str) -> bool {
     let of_app = [
@@ -509,6 +538,8 @@ fn is_checker(name: &str, checkers: &[String]) -> bool {
 }
 
 struct Talk {
+    /// Of ours: whose order it is.
+    owner: Option<Owner>,
     code: String,
     company: String,
     said: Vec<Said>,
@@ -530,8 +561,7 @@ fn chat_talk(events: Vec<crate::assistant::session::Line>, offset_min: i32) -> T
         if own {
             answered = true;
         } else {
-            let words = text.split_whitespace().count();
-            corrected |= answered && words > 2 && !only_yes(&text, &[]);
+            corrected |= answered && corrects(&text);
         }
         let at = local(l.time_ms, offset_min);
         said.push(Said {
@@ -543,6 +573,7 @@ fn chat_talk(events: Vec<crate::assistant::session::Line>, offset_min: i32) -> T
         });
     }
     Talk {
+        owner: None,
         code: String::new(),
         company: String::new(),
         said,
@@ -708,6 +739,7 @@ pub(crate) fn skill_edit(text: &str, old: &str, new: &str) -> Result<Edit, Strin
 /// The offer as a lesson, or why it is left out.
 fn checked(
     d: &Deps,
+    places: &[(String, LessonDecl)],
     talk: &Talk,
     skills: &[Skill],
     rules: &str,
@@ -761,7 +793,7 @@ fn checked(
             Place::Rules
         }
         other => {
-            let (plugin, decl) = (d.places.iter())
+            let (plugin, decl) = (places.iter())
                 .find(|(id, p)| other == format!("{id}/{}", p.name))
                 .ok_or_else(|| why(format!("không có nơi ghi `{other}`")))?;
             // The plugin keeps what it had: this only adds, with what was said on Teams.
@@ -780,6 +812,7 @@ fn checked(
                 title: decl.title.clone(),
                 subject: talk.company.clone(),
                 kind: o.loai,
+                company: talk.owner.clone(),
             }
         }
     };
@@ -837,12 +870,35 @@ fn listed(all: impl Iterator<Item = (Place, String, String, String)>) -> String 
     .collect()
 }
 
+/// The places a lesson of `order` may go to, and the company it is of. A store of another company, or
+/// of an order that is nobody's yet, is no place.
+fn places_of(d: &Deps, order: &OrderRef) -> Result<(Places, Option<Owner>), String> {
+    let all = d.places.clone();
+    let Some(book) = Companies::new(d.data_dir).read()? else {
+        return Ok((all, None));
+    };
+    let store = |c: &Company| match &c.tri_thuc {
+        Store::Chu { plugin, .. } => Some(plugin.clone()),
+        _ => None,
+    };
+    let of_store: Vec<String> = book.ds.iter().filter_map(store).collect();
+    let owner = book.of_order(order);
+    let own = owner.and_then(store);
+    let fits = |id: &String| !of_store.contains(id) || own.as_ref() == Some(id);
+    Ok((
+        all.into_iter().filter(|(id, _)| fits(id)).collect(),
+        owner.map(|c| (c.ma.clone(), c.ten.clone())),
+    ))
+}
+
 /// Reads one order or chat and puts what it teaches in front of the user. Writes nothing else, and
 /// sends nothing: the question has no tools.
 pub fn run(d: &Deps, job: &Job, now_ms: u64, cancel: &AtomicBool) -> Result<Done, String> {
+    let mut places = d.places.clone();
     let (talk, source) = match &job.source {
         Source::Order(order, _) => {
-            let talk = order_talk(d, order)?;
+            let mut talk = order_talk(d, order)?;
+            (places, talk.owner) = places_of(d, order)?;
             let source = Source::Order(order.clone(), talk.code.clone());
             (talk, source)
         }
@@ -885,7 +941,7 @@ pub fn run(d: &Deps, job: &Job, now_ms: u64, cancel: &AtomicBool) -> Result<Done
     let dropped = book.dropped.iter().rev().take(40).cloned();
     let dropped = listed(dropped.map(|l| (l.place, l.words, l.old, l.new)));
     files.push(("da-bo".into(), dropped));
-    let places: String = (d.places.iter())
+    let place_lines: String = (places.iter())
         .map(|(id, p)| {
             let kinds: Vec<String> = p.kinds.iter().map(|(k, w)| format!("{k} ({w})")).collect();
             let kinds = match kinds.as_slice() {
@@ -898,7 +954,7 @@ pub fn run(d: &Deps, job: &Job, now_ms: u64, cancel: &AtomicBool) -> Result<Done
             )
         })
         .collect();
-    let task = TASK.replace("PLACES", &places);
+    let task = TASK.replace("PLACES", &place_lines);
     let prompt = format!("{task}\n\n{}", fenced(&files)?);
     let answer = d.ask.asked(&prompt, cancel)?;
     let said: Answered = json_in(&answer.text)?;
@@ -906,7 +962,7 @@ pub fn run(d: &Deps, job: &Job, now_ms: u64, cancel: &AtomicBool) -> Result<Done
     let mut refused = Vec::new();
     let mut offers = Vec::new();
     for o in said.bai_hoc {
-        match checked(d, &talk, &skills, &rules, &source, o) {
+        match checked(d, &places, &talk, &skills, &rules, &source, o) {
             Ok(l) if offers.len() < MOST => offers.push(l),
             Ok(_) => refused.push(format!("nhiều hơn {MOST} bài học")),
             Err(why) => refused.push(why),

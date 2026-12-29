@@ -16,6 +16,7 @@ use ahw_core::plugins::PluginManager;
 use dioxus::prelude::*;
 
 use crate::assistant::{self, AssistantCtx};
+use crate::company;
 use crate::order_beat::now_ms;
 use crate::quy_trinh::Installed;
 use crate::strings::t;
@@ -82,9 +83,18 @@ fn place_words(place: &Place) -> String {
     match place {
         Place::Skill(name) => t("lesson.into_skill").replace("{name}", name),
         Place::Rules => t("lesson.into_rules").to_owned(),
-        Place::Plugin { title, subject, .. } => t("lesson.into_plugin")
-            .replace("{title}", title)
-            .replace("{subject}", subject),
+        Place::Plugin {
+            title,
+            subject,
+            company,
+            ..
+        } => {
+            let words = t("lesson.into_plugin")
+                .replace("{title}", title)
+                .replace("{subject}", subject);
+            let store = |c: &(String, String)| t("lesson.of_store").replace("{name}", &c.1);
+            words + &company.as_ref().map_or_else(String::new, store)
+        }
     }
 }
 
@@ -267,18 +277,27 @@ pub fn LessonsDialog() -> Element {
             open.set(false);
         }
     });
+    let manager = try_use_context::<Arc<PluginManager>>();
     let on = move |act: Act| {
         if *busy.peek() {
             return;
         }
         busy.set(true);
         let a = Arc::clone(&ctx.assistant);
+        let manager = manager.clone();
+        let plugin = |l: &Lesson| matches!(l.place, Place::Plugin { .. });
+        let of_store = |id: u64| lessons.peek().iter().any(|l| l.id == id && plugin(l));
+        let signs = matches!(&act, Act::Take(id, _) if of_store(*id));
         spawn(async move {
             // The tools ask this window whether the user is changing the skill: not on its thread.
             let done = tokio::task::spawn_blocking(move || {
                 let tools = a.tools();
+                let person = match manager.filter(|_| signs).map(|m| company::who(&m)) {
+                    Some(company::Who::Named(name)) => name,
+                    _ => String::new(),
+                };
                 match act {
-                    Act::Take(id, new) => lessons::accept(&tools, id, new)
+                    Act::Take(id, new) => lessons::accept_as(&tools, id, new, &person)
                         .map(|d| (t("lesson.taken").replace("{place}", &d.place), d.undo_id)),
                     Act::Drop(id) => bai_hoc::turn_down(a.data_dir(), id)
                         .map(|()| (t("lesson.dropped").to_owned(), None)),

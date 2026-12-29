@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
+use crate::cong_ty::{self, For};
 use crate::context::WeakContext;
 use crate::plugin::{SettingDecl, SettingKind};
 use crate::secrets::{self, SecretStore};
@@ -68,6 +69,22 @@ fn saved(plugin_dir: &Path) -> Map<String, Value> {
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default()
+}
+
+/// The saved plain value of `key`, declared or not.
+pub(crate) fn load_plain(plugin_dir: &Path, key: &str) -> Option<Value> {
+    saved(plugin_dir).remove(key)
+}
+
+/// Takes the saved plain value of `key` out of the file.
+pub(crate) fn forget(plugin_dir: &Path, key: &str) -> Result<(), String> {
+    let mut all = saved(plugin_dir);
+    if all.remove(key).is_none() {
+        return Ok(());
+    }
+    let text = serde_json::to_string_pretty(&all).expect("a json map serializes");
+    write_atomic(&plugin_dir.join(FILE), text.as_bytes())
+        .map_err(|e| format!("`{key}`: không ghi được {FILE}: {e}"))
 }
 
 /// The value of every plain setting: the saved one, else its declared default. A setting
@@ -301,8 +318,31 @@ pub struct PluginEnv {
 }
 
 impl PluginEnv {
+    /// For a store plugin: of the only company there is (G30).
     pub fn resolve(&self) -> Result<ProcessEnv, String> {
+        self.resolve_for(For::Named(None)).map(|(env, _)| env)
+    }
+
+    /// The settings for `who`, and the name of the company when there is one.
+    pub fn resolve_for(&self, who: For<'_>) -> Result<(ProcessEnv, Option<String>), String> {
         let store = self.ctx.upgrade().and_then(|c| secrets::store(&c));
-        env_for(&self.dir, &self.decls, store.as_deref())
+        cong_ty::env_for(&self.dir, &self.decls, store.as_deref(), who)
+    }
+
+    /// Every secret one of its processes may get, to be hidden.
+    pub(crate) fn secrets(&self) -> Vec<String> {
+        let store = self.ctx.upgrade().and_then(|c| secrets::store(&c));
+        let mut all = env_for(&self.dir, &self.decls, store.as_deref())
+            .map(|e| e.secrets)
+            .unwrap_or_default();
+        let data = self.dir.parent().and_then(Path::parent);
+        if let (true, Some(data), Some(s)) = (self.is_store(), data, store) {
+            all.extend(cong_ty::keys(data, &*s));
+        }
+        all
+    }
+
+    pub fn is_store(&self) -> bool {
+        cong_ty::is_store_plugin(&self.decls)
     }
 }

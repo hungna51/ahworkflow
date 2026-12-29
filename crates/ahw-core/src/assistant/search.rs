@@ -22,6 +22,8 @@ const PER_CHAT: usize = 3;
 /// Letters shown before the words that were found, and in all.
 const BEFORE: usize = 50;
 const AROUND: usize = 160;
+/// Letters of the answer that goes with a question that was found.
+const REPLY: usize = 400;
 const LINK: &str = "ahw:chat/";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -340,6 +342,27 @@ pub fn search(data_dir: &Path, q: &Query) -> Result<Found, String> {
         })
         .collect();
     Ok(Found { hits, more })
+}
+
+/// What the assistant answered in the end to the message of the user that was found.
+pub fn reply(data_dir: &Path, hit: &Hit) -> Option<String> {
+    if hit.by != By::User {
+        return None;
+    }
+    let root = match &hit.order {
+        None => data_dir.to_owned(),
+        Some((order, _)) => order.chat_root(data_dir),
+    };
+    let said = said_in(&root.join("assistant").join("sessions").join(&hit.chat));
+    let answer = (said.iter())
+        .skip_while(|s| s.line <= hit.line)
+        .take_while(|s| s.by != By::User)
+        .filter(|s| s.by == By::Assistant)
+        .last()?;
+    let text = answer.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut: String = text.chars().take(REPLY).collect();
+    let more = if cut.len() < text.len() { "…" } else { "" };
+    Some(format!("{cut}{more}"))
 }
 
 /// Where the chat `id` is shown; `None` when there is none.
