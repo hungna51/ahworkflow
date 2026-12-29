@@ -21,7 +21,7 @@ pub(super) fn rows() -> Vec<Row> {
         row(
             "lesson_list",
             "Bài học chờ người dùng duyệt, rút ra từ đơn bị sửa: bài học, bằng chứng, ghi vào đâu, phần \
-             cũ và phần mới. Chỉ người dùng nhận, sửa hay bỏ được, ở Cài đặt > Trợ lý AI > Rút kinh \
+             cũ và phần mới. Chỉ người dùng nhận, sửa hay bỏ được, ở Cài đặt > Trợ lý > Rút kinh \
              nghiệm.",
             Level::Read,
             &[],

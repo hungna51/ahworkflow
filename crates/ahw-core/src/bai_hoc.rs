@@ -44,6 +44,11 @@ const HOUR_MS: u64 = 3_600_000;
 const GIVE_UP_MS: u64 = 7 * 24 * HOUR_MS;
 /// Failures of another kind before it is given up.
 const TRIES: u32 = 3;
+/// A company of ours: its id and its name.
+pub type Owner = (String, String);
+/// The places plugins offer: the id of each plugin, and what it declares.
+pub type Places = Vec<(String, LessonDecl)>;
+
 /// Where a lesson is written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -64,7 +69,7 @@ pub enum Place {
         /// The company of ours whose store it goes to, by its id and name (G30); `None` where there
         /// are no companies.
         #[serde(default)]
-        company: Option<(String, String)>,
+        company: Option<Owner>,
     },
 }
 
@@ -443,8 +448,7 @@ pub struct Deps<'a> {
     pub ask: &'a dyn Ask,
     /// The Teams plugin; without it only the chat is read.
     pub plugin: Option<Arc<dyn PluginRun>>,
-    /// The places plugins offer: the id of each plugin, and what it declares.
-    pub places: Vec<(String, LessonDecl)>,
+    pub places: Places,
     pub redactor: &'a Redactor,
     pub offset_min: i32,
 }
@@ -535,7 +539,7 @@ fn is_checker(name: &str, checkers: &[String]) -> bool {
 
 struct Talk {
     /// Of ours: whose order it is.
-    owner: Option<(String, String)>,
+    owner: Option<Owner>,
     code: String,
     company: String,
     said: Vec<Said>,
@@ -868,10 +872,7 @@ fn listed(all: impl Iterator<Item = (Place, String, String, String)>) -> String 
 
 /// The places a lesson of `order` may go to, and the company it is of. A store of another company, or
 /// of an order that is nobody's yet, is no place.
-fn places_of(
-    d: &Deps,
-    order: &OrderRef,
-) -> Result<(Vec<(String, LessonDecl)>, Option<(String, String)>), String> {
+fn places_of(d: &Deps, order: &OrderRef) -> Result<(Places, Option<Owner>), String> {
     let all = d.places.clone();
     let Some(book) = Companies::new(d.data_dir).read()? else {
         return Ok((all, None));
