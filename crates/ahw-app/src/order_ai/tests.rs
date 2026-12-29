@@ -559,3 +559,92 @@ fn mn_15_the_ai_waits_for_the_order() {
         assert!(off(true, role) && !off(false, role), "{role}");
     }
 }
+
+/// Companies A and B in the data folder of `rig`; A is the one of the `ohta-` skills.
+fn companies(rig: &Rig) -> [String; 2] {
+    use ahw_core::cong_ty::{Companies, Company, Place};
+    [("Công ty A", Some("ohta")), ("Công ty B", None)].map(|(ten, own)| {
+        let mut c = Company::new(
+            ten,
+            Place::Chu {
+                plugin: "ohta-kho".into(),
+                dia_chi: "https://a:1".into(),
+                chung_chi: String::new(),
+            },
+        );
+        c.tien_to = own.map(str::to_owned);
+        let ma = c.ma.clone();
+        (Companies::new(rig.dir.path()).update(|b| b.add(c))).unwrap();
+        ma
+    })
+}
+
+#[test]
+fn g30_30_an_order_of_nobody_waits_until_it_is_given_a_company() {
+    let rig = Rig::new(vec![]);
+    rig.finish.store(true, Ordering::SeqCst);
+    let [a, _] = companies(&rig);
+    let s = rig.session("1");
+    rig.hub.act(&s, PaneAct::Start).unwrap();
+    rig.until("the refusal", || rig.hub.view(&s).notice.is_some());
+    let view = rig.hub.view(&s);
+    assert!(view.notice.unwrap().contains("chưa thuộc công ty nào"));
+    assert_eq!(view.company.as_ref().unwrap().now, None);
+    assert_eq!(view.queued.len(), 1, "the work is kept");
+    assert!(
+        rig.seen.lock().unwrap().runs.is_empty(),
+        "nothing was started"
+    );
+    let html = html(rig.hub.view(&s));
+    assert!(
+        html.contains("Công ty A") && html.contains(crate::strings::t("order.ai.company_none"))
+    );
+    // Given to a company it goes on by itself.
+    rig.hub.act(&s, PaneAct::Company(a)).unwrap();
+    rig.until("the turn", || !rig.seen.lock().unwrap().runs.is_empty());
+}
+
+#[test]
+fn g30_31_the_skills_of_one_company_do_not_run_for_another() {
+    let rig = Rig::new(vec![]);
+    rig.finish.store(true, Ordering::SeqCst);
+    let [_, b] = companies(&rig);
+    let s = rig.session("1");
+    rig.hub.act(&s, PaneAct::Company(b)).unwrap();
+    rig.hub.act(&s, PaneAct::Start).unwrap();
+    rig.until("the refusal", || rig.hub.view(&s).notice.is_some());
+    let why = rig.hub.view(&s).notice.unwrap();
+    assert!(
+        why.contains("ohta-lamdon") && why.contains("Công ty B"),
+        "{why}"
+    );
+    assert!(rig.seen.lock().unwrap().runs.is_empty());
+}
+
+#[test]
+fn g30_32_another_company_means_a_new_chat() {
+    let rig = Rig::new(vec![]);
+    rig.finish.store(true, Ordering::SeqCst);
+    let [a, b] = companies(&rig);
+    let s = rig.session("1");
+    rig.hub.act(&s, PaneAct::Company(a)).unwrap();
+    rig.hub.act(&s, PaneAct::Send("câu một".into())).unwrap();
+    rig.until("the first turn", || {
+        let v = rig.hub.view(&s);
+        v.started && !v.running && v.queued.is_empty()
+    });
+    rig.hub.act(&s, PaneAct::Company(b)).unwrap();
+    assert!(rig.hub.view(&s).company.unwrap().moved);
+    rig.hub.act(&s, PaneAct::Send("câu hai".into())).unwrap();
+    rig.until("the refusal", || rig.hub.view(&s).notice.is_some());
+    assert_eq!(rig.seen.lock().unwrap().runs.len(), 1);
+    rig.hub.act(&s, PaneAct::NewChat).unwrap();
+    rig.until("the second turn", || {
+        rig.seen.lock().unwrap().runs.len() == 2
+    });
+    let lines = format!("{:?}", rig.hub.view(&s).lines);
+    assert!(
+        lines.contains("câu hai") && !lines.contains("câu một"),
+        "{lines}"
+    );
+}

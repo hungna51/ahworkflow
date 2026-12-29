@@ -385,6 +385,13 @@ fn main() -> ExitCode {
     let hung_before = std::path::Path::new(HUNG_FILE).exists();
     match args.first().map(String::as_str).unwrap_or("echo") {
         "echo" => {}
+        // What a tool got: its inputs and its plugin's settings (G30).
+        "echo-env" => {
+            let settings: serde_json::Map<_, _> = settings().map(|(k, v)| (k, v.into())).collect();
+            let seen = serde_json::json!({ "inputs": request["inputs"], "settings": settings });
+            println!("{}", serde_json::json!({ "outputs": { "result": seen } }));
+            return ExitCode::SUCCESS;
+        }
         "request" => {
             println!(
                 "{}",

@@ -13,6 +13,7 @@ use ahw_core::assistant::session::{SessionEvent as E, Sessions};
 use ahw_core::assistant::tools::{Tools, panel_levels};
 use ahw_core::assistant::{AssistantSettings, Level, Redactor};
 use ahw_core::bai_hoc::{self, Book, Deps, Done, Job, Place, Source};
+use ahw_core::cong_ty::{Companies, Company, Place as Store};
 use ahw_core::context::Context;
 use ahw_core::donai::order::{OrderRef, ensure_chat};
 use ahw_core::donai::teams::{PluginRun, Ran, RunError};
@@ -657,6 +658,72 @@ fn g31_12_a_plugin_says_where_what_a_customer_wants_goes() {
     assert!(lessons::accept(&r.tools().with_plugins(plugins), l.id, None).is_err());
     assert!(lessons::accept(&r.tools(), l.id, None).is_err());
     assert_eq!(r.book().waiting.len(), 1);
+}
+
+/// G30 gave each company a store of its own: a lesson goes to that of the order, whichever is on the
+/// screen, and an order of nobody has no such place.
+#[cfg(windows)]
+#[test]
+fn g31_12_a_lesson_goes_to_the_store_of_the_company_of_its_order() {
+    let r = setup();
+    let seen = r.data().join("thay.txt");
+    let command = format!(
+        "[IO.File]::WriteAllText('{}', ((Get-ChildItem env:AHW_SETTING_*).Value -join ' ')); '{{\"outputs\":{{\"result\":1}}}}'",
+        seen.display()
+    );
+    let set =
+        |key: &str| format!("[[setting]]\nkey = \"{key}\"\nlabel = \"x\"\nkind = \"text\"\n\n");
+    let toml = PLUGIN.replace(
+        "[[tool]]",
+        &format!(
+            "{}{}{}[[tool]]",
+            set("may_chu"),
+            set("khoa_truy_cap"),
+            set("chung_chi")
+        ),
+    );
+    let toml = toml.replace(
+        "[\"khong-co.exe\"]",
+        &format!("[\"powershell\", \"-NoProfile\", \"-Command\", {command:?}]"),
+    );
+    let src = r.data().join("nguon/so-khach");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("plugin.toml"), toml).unwrap();
+    let plugins = Arc::new(PluginManager::new(r.r.ctx.clone(), r.data()));
+    plugins.install_dir(&src).unwrap();
+    let companies = Companies::new(r.data());
+    let add = |ten: &str, at: &str| {
+        let store = Store::Chu {
+            plugin: "so-khach".into(),
+            dia_chi: at.into(),
+            chung_chi: String::new(),
+        };
+        let c = Company::new(ten, store);
+        let ma = c.ma.clone();
+        companies.update(|b| b.add(c)).unwrap();
+        ma
+    };
+    add("Công ty A", "https://a:1");
+    let b = add("Công ty B", "https://b:1");
+    let wish = json!({ "cau": "Alfa muốn giao buổi sáng.", "noi": "so-khach/khach", "loai": "giao", "cu": "",
+        "moi": "Giao cho Alfa trước 10 giờ sáng", "bang_chung": [{ "trich": SAID }] });
+    let ask = Fake::new(&offers(vec![wish]));
+
+    // Nobody's order: there is no such place.
+    let done = r.run_with(&[SAID], &ask, plugins.lessons()).unwrap();
+    assert!(matches!(done, Done::Nothing(_)), "{done:?}");
+    companies
+        .update(|book| book.set_order(&order(), Some(&b)))
+        .unwrap();
+    r.run_with(&[SAID], &ask, plugins.lessons()).unwrap();
+    let book = companies.read().unwrap().unwrap();
+    assert_eq!(book.shown().unwrap().ten, "Công ty A");
+    let id = r.book().waiting[0].id;
+    let t = r.tools().with_plugins(plugins);
+    let done = lessons::accept_as(&t, id, None, "Người thử").unwrap();
+    assert!(done.place.contains("kho của Công ty B"), "{}", done.place);
+    assert_eq!(fs::read_to_string(seen).unwrap().trim(), "https://b:1");
+    assert!(r.book().waiting.is_empty());
 }
 
 #[test]

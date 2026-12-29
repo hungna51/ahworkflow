@@ -133,7 +133,6 @@ pub struct History(Vec<Settings>);
 fn with_appearance(mut base: Settings, from: &Settings) -> Settings {
     base.theme = from.theme;
     base.accent.clone_from(&from.accent);
-    base.grid = from.grid;
     base.utc_offset_min = from.utc_offset_min;
     base.date_format = from.date_format;
     base.auto_check_updates = from.auto_check_updates;
@@ -142,7 +141,7 @@ fn with_appearance(mut base: Settings, from: &Settings) -> Settings {
 }
 
 impl History {
-    /// Writes `next`'s theme, accent and grid now and remembers the old ones.
+    /// Writes what the page edits of `next` now and remembers the old ones.
     /// An accent outside [`ACCENTS`] is refused and nothing is written.
     pub fn change(&mut self, store: &SettingsStore, next: &Settings) -> io::Result<()> {
         if next.utc_offset_min.is_some_and(|m| !offset_ok(m)) {
@@ -199,7 +198,6 @@ pub enum Edit {
     Accent(&'static str),
     /// A free colour from the picker, stored as `#rrggbb`.
     Custom([u8; 3]),
-    Grid(bool),
     /// A fixed UTC offset in minutes; `None` follows the machine.
     Offset(Option<i32>),
     DateFmt(DateFormat),
@@ -214,7 +212,6 @@ impl Edit {
             Edit::Theme(th) => s.theme = th,
             Edit::Accent(name) => s.accent = name.to_owned(),
             Edit::Custom(c) => s.accent = hex_of(c),
-            Edit::Grid(on) => s.grid = on,
             Edit::Offset(m) => s.utc_offset_min = m,
             Edit::DateFmt(f) => s.date_format = f,
             Edit::AutoUpdate(on) => s.auto_check_updates = on,
@@ -225,61 +222,73 @@ impl Edit {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
-    Appearance,
-    Language,
+    General,
     Storage,
-    Models,
     Actions,
     Assistant,
-    Update,
-    /// Follows `ALL` in the page bar, with a page per plugin that has settings.
+    Models,
+    Skills,
+    /// The companies and their stores (G30).
+    Companies,
+    Orders,
+    /// The installed plugins; a page per plugin that has settings follows it in the menu.
     Plugins,
-    /// Follows `ALL` outside `Page::ALL`: per-extension external open rules (G10).
-    Files,
 }
 
-impl Page {
-    pub const ALL: [Page; 7] = [
-        Page::Appearance,
-        Page::Language,
-        Page::Storage,
-        Page::Models,
-        Page::Actions,
-        Page::Assistant,
-        Page::Update,
-    ];
+/// The menu: each group and its pages, in order. A new page goes here and in [`Page::id`],
+/// `label`, `page_icon` and the `match` of [`SettingsFrame`].
+pub const GROUPS: [(&str, &[Page]); 4] = [
+    (
+        "settings.group_app",
+        &[Page::General, Page::Storage, Page::Actions],
+    ),
+    (
+        "settings.group_ai",
+        &[Page::Assistant, Page::Models, Page::Skills],
+    ),
+    ("settings.group_orders", &[Page::Companies, Page::Orders]),
+    ("settings.group_plugins", &[Page::Plugins]),
+];
 
-    /// The page called `id`.
+impl Page {
+    pub fn all() -> impl Iterator<Item = Page> {
+        GROUPS.iter().flat_map(|(_, pages)| pages.iter().copied())
+    }
+
+    /// The page called `id`; the names from before G29 open the page that took their rows.
     pub fn of(id: &str) -> Option<Self> {
-        let more = [Page::Plugins, Page::Files];
-        (Page::ALL.into_iter().chain(more)).find(|p| p.id() == id)
+        match id {
+            "appearance" | "language" | "update" => Some(Page::General),
+            "files" => Some(Page::Storage),
+            _ => Page::all().find(|p| p.id() == id),
+        }
     }
 
     pub fn id(self) -> &'static str {
         match self {
-            Page::Appearance => "appearance",
-            Page::Language => "language",
+            Page::General => "general",
             Page::Storage => "storage",
-            Page::Models => "models",
             Page::Actions => "actions",
             Page::Assistant => "assistant",
-            Page::Update => "update",
+            Page::Models => "models",
+            Page::Skills => "skills",
+            Page::Companies => "companies",
+            Page::Orders => "orders",
             Page::Plugins => "plugins",
-            Page::Files => "files",
         }
     }
 
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Page::Appearance => t("settings.appearance"),
-            Page::Language => t("settings.language"),
+            Page::General => t("settings.general"),
             Page::Storage => t("settings.storage"),
-            Page::Models => t("settings.models"),
             Page::Actions => t("settings.actions"),
             Page::Assistant => t("settings.assistant"),
-            Page::Update => t("settings.update"),
+            Page::Models => t("settings.models"),
+            Page::Skills => t("settings.skills"),
+            Page::Companies => t("companies.title"),
+            Page::Orders => t("settings.orders"),
             Page::Plugins => t("settings.plugins"),
-            Page::Files => t("settings.files"),
         }
     }
 }
@@ -296,6 +305,8 @@ pub fn SettingsView(
     settings: Settings,
     mut page: Signal<Page>,
     mut plugin: Signal<Option<String>>,
+    /// In a narrow window: the page shows instead of the menu.
+    mut inside: Signal<bool>,
     on_close: EventHandler<()>,
 ) -> Element {
     let store = use_context::<Arc<SettingsStore>>();
@@ -337,6 +348,7 @@ pub fn SettingsView(
         }
     });
     use_drop(move || {
+        inside.set(false);
         if let Some(ModelsDraft(mut draft)) = draft {
             draft.set(false);
         }
@@ -368,7 +380,11 @@ pub fn SettingsView(
             page: active_page,
             plugin_pages,
             plugin: picked,
+            orders_on: ahw_core::donai::settings::Settings::load(&crate::data_dir()).auto,
+            inside: inside(),
+            on_back: move |()| inside.set(false),
             on_plugin: move |id: String| {
+                inside.set(true);
                 models.write().act(ModelAction::HideKey);
                 undo_stack.0.write().clear();
                 plugin.set(Some(id));
@@ -424,6 +440,7 @@ pub fn SettingsView(
                 other => models.write().act(other),
             },
             on_select: move |p| {
+                inside.set(true);
                 models.write().act(ModelAction::HideKey);
                 if p == Page::Models {
                     models.write().refresh();
@@ -475,47 +492,42 @@ fn nav_icon(paths: Element) -> Element {
 
 fn page_icon(page: Page) -> Element {
     match page {
-        Page::Appearance => nav_icon(rsx! {
-            rect { x: "3", y: "3", width: "18", height: "18", rx: "2" }
-            path { d: "M3 9h18M9 21V9" }
-        }),
-        Page::Language => nav_icon(rsx! {
-            circle { cx: "12", cy: "12", r: "10" }
-            path { d: "M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" }
-        }),
+        Page::General => nav_icon(crate::shell::gear()),
         Page::Storage => nav_icon(rsx! {
             ellipse { cx: "12", cy: "5", rx: "9", ry: "3" }
             path { d: "M3 5v14a9 3 0 0 0 18 0V5" }
             path { d: "M3 12a9 3 0 0 0 18 0" }
-        }),
-        Page::Models => nav_icon(rsx! {
-            rect { x: "4", y: "4", width: "16", height: "16", rx: "2" }
-            rect { x: "9", y: "9", width: "6", height: "6" }
-            path { d: "M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2" }
         }),
         Page::Actions => nav_icon(rsx! {
             path { d: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" }
             path { d: "M3 3v5h5" }
             path { d: "M12 7v5l4 2" }
         }),
+        Page::Companies => nav_icon(rsx! {
+            path { d: "m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5" }
+        }),
         Page::Assistant => nav_icon(rsx! {
             path { d: "M12 8V4H8" }
             rect { width: "16", height: "12", x: "4", y: "8", rx: "2" }
             path { d: "M2 14h2M20 14h2M15 13v2M9 13v2" }
+        }),
+        Page::Models => nav_icon(rsx! {
+            rect { x: "4", y: "4", width: "16", height: "16", rx: "2" }
+            rect { x: "9", y: "9", width: "6", height: "6" }
+            path { d: "M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2" }
+        }),
+        Page::Skills => nav_icon(rsx! {
+            path { d: "M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4L15 12l-3-3z" }
+        }),
+        Page::Orders => nav_icon(rsx! {
+            path { d: "M22 12h-6l-2 3h-4l-2-3H2" }
+            path { d: "M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z" }
         }),
         Page::Plugins => nav_icon(rsx! {
             path { d: "m7.5 4.27 9 5.15" }
             path { d: "M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" }
             path { d: "m3.3 7 8.7 5 8.7-5" }
             path { d: "M12 22V12" }
-        }),
-        Page::Update => nav_icon(rsx! {
-            path { d: "M21 12a9 9 0 1 1-3-6.7L21 8" }
-            path { d: "M21 3v5h-5" }
-        }),
-        Page::Files => nav_icon(rsx! {
-            path { d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" }
-            path { d: "M14 2v6h6" }
         }),
     }
 }
@@ -542,113 +554,123 @@ pub fn SettingsFrame(
     #[props(default)]
     plugin: Option<String>,
     #[props(default)] on_plugin: EventHandler<String>,
+    /// The state "Tự nhận đơn" says beside its name in the menu.
+    #[props(default)]
+    orders_on: bool,
+    /// Under 700px the menu and the page take turns.
+    #[props(default)]
+    inside: bool,
+    #[props(default)] on_back: EventHandler<()>,
 ) -> Element {
     let heading = match &plugin {
-        Some(id) => {
-            let title = plugin_pages
-                .iter()
-                .find(|(p, _)| p == id)
-                .map_or(id.as_str(), |(_, t)| t.as_str());
-            format!("{} {title}", t("plugins.page"))
-        }
+        Some(id) => (plugin_pages.iter())
+            .find(|(p, _)| p == id)
+            .map_or_else(|| id.clone(), |(_, t)| t.clone()),
         None => page.label().to_owned(),
     };
-    let item = "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]";
-    let current = "flex w-full items-center gap-2.5 rounded-lg bg-[var(--hover-bg)] px-2.5 py-2 text-left text-sm font-medium text-[var(--text)]";
+    let content = match page {
+        Page::General => rsx! {
+            section {
+                h2 { {t("settings.appearance")} }
+                AppearancePage { settings: settings.clone(), on_change }
+            }
+            section {
+                h2 { {t("settings.language")} }
+                LanguagePage { settings: settings.clone(), on_change }
+            }
+            section {
+                h2 { {t("update.version")} }
+                crate::update::UpdatePage { settings, on_change }
+            }
+        },
+        Page::Storage => rsx! {
+            section { crate::storage_page::StoragePage { settings: settings.clone() } }
+            section { crate::files_open::FilesSettingsPage { settings } }
+        },
+        Page::Actions => rsx! { section { ActionsPage {} } },
+        Page::Assistant => rsx! {
+            section {
+                crate::assistant_page::AssistantPage {}
+                KeepwarmMaxField { settings, on_change }
+            }
+        },
+        Page::Models => rsx! { section { ModelsPage { view: models, on_action: on_model } } },
+        Page::Skills => rsx! { section { crate::assistant_page::SkillsPage {} } },
+        Page::Companies => rsx! { section { crate::companies_page::CompaniesPage {} } },
+        Page::Orders => rsx! { section { crate::donai_settings::DonaiSettings {} } },
+        Page::Plugins => match &plugin {
+            Some(id) => rsx! { section { PluginSettingsPage { key: "{id}", id: id.clone() } } },
+            None => rsx! { section { PluginsPage {} } },
+        },
+    };
     rsx! {
-        // Sized by the centered modal container; the theme comes from the main window's frame.
-        // Below sm (375px) the page bar sits above the content instead of beside it.
-        div { class: "flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--surface)] sm:flex-row", "data-role": "settings",
-            nav {
-                class: "flex max-h-40 shrink-0 flex-col gap-3 overflow-y-auto p-4 sm:max-h-none sm:w-56 sm:p-5",
-                "aria-label": t("settings.pages"),
-                h2 { class: "px-2.5 text-base font-semibold text-[var(--text)]", {t("settings.title")} }
-                ul { class: "space-y-0.5",
-                    for p in Page::ALL {
-                        li { key: "{p.id()}",
-                            button {
-                                class: if p == page && plugin.is_none() { current } else { item },
-                                r#type: "button",
-                                "aria-current": (p == page && plugin.is_none()).then_some("page"),
-                                "data-role": "settings-nav",
-                                onclick: move |_| on_select.call(p),
-                                {page_icon(p)}
-                                span { class: "truncate", {p.label()} }
+        div { class: if inside { "cd cd-in" } else { "cd" }, "data-role": "settings",
+            nav { class: "cd-nav", "aria-label": t("settings.pages"),
+                p { class: "cd-title", {t("settings.title")} }
+                for (group, pages) in GROUPS {
+                    h2 { key: "{group}", {t(group)} }
+                    ul {
+                        for p in pages.iter().copied() {
+                            li { key: "{p.id()}",
+                                button {
+                                    class: "cd-item",
+                                    r#type: "button",
+                                    "aria-current": (p == page && plugin.is_none()).then_some("page"),
+                                    "data-role": "settings-nav",
+                                    "data-page": p.id(),
+                                    onclick: move |_| on_select.call(p),
+                                    {page_icon(p)}
+                                    span { {p.label()} }
+                                    if p == Page::Orders {
+                                        small { if orders_on { {t("settings.on")} } else { {t("settings.off")} } }
+                                    }
+                                }
                             }
                         }
-                    }
-                    li {
-                        button {
-                            class: if page == Page::Plugins && plugin.is_none() { current } else { item },
-                            r#type: "button",
-                            "aria-current": (page == Page::Plugins && plugin.is_none()).then_some("page"),
-                            "data-role": "settings-nav-plugins",
-                            onclick: move |_| on_select.call(Page::Plugins),
-                            {page_icon(Page::Plugins)}
-                            span { class: "truncate", {Page::Plugins.label()} }
-                        }
-                    }
-                    li {
-                        button {
-                            class: if page == Page::Files && plugin.is_none() { current } else { item },
-                            r#type: "button",
-                            "aria-current": (page == Page::Files && plugin.is_none()).then_some("page"),
-                            "data-role": "settings-nav-files",
-                            onclick: move |_| {
-                                on_select.call(Page::Files);
-                            },
-                            {page_icon(Page::Files)}
-                            span { class: "truncate", {Page::Files.label()} }
-                        }
-                    }
-                    for (id, title) in plugin_pages.clone() {
-                        li { key: "{id}",
-                            button {
-                                class: if plugin.as_deref() == Some(id.as_str()) { current } else { item },
-                                r#type: "button",
-                                "aria-current": (plugin.as_deref() == Some(id.as_str())).then_some("page"),
-                                "data-role": "settings-nav-plugin",
-                                onclick: {
-                                    let id = id.clone();
-                                    move |_| on_plugin.call(id.clone())
-                                },
-                                {plugin_setting_icon()}
-                                span { class: "truncate", "{t(\"plugins.page\")} {title}" }
+                        if pages.contains(&Page::Plugins) {
+                            for (id, title) in plugin_pages.clone() {
+                                li { key: "plugin-{id}",
+                                    button {
+                                        class: "cd-item",
+                                        r#type: "button",
+                                        "aria-current": (plugin.as_deref() == Some(id.as_str())).then_some("page"),
+                                        "data-role": "settings-nav-plugin",
+                                        onclick: move |_| on_plugin.call(id.clone()),
+                                        {plugin_setting_icon()}
+                                        span { "{title}" }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-            main { class: "flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-auto p-4 text-sm sm:p-6", "data-role": "settings-page-{page.id()}",
-                div { class: "flex items-center justify-between gap-2",
-                    h1 { class: "text-base font-semibold text-[var(--text)]", {heading.as_str()} }
-                    button {
-                        class: "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
-                        r#type: "button",
-                        "aria-label": t("settings.close"),
-                        title: t("settings.close"),
-                        "data-role": "settings-close",
-                        onclick: move |_| on_close.call(()),
-                        {nav_icon(rsx! { path { d: "M18 6 6 18M6 6l12 12" } })}
+            main { class: "cd-main", "data-role": "settings-page-{page.id()}",
+                // Outside of what scrolls, so the name of the page and X stay where they are.
+                header { class: "cd-head",
+                    div { class: "cd-col",
+                        button { class: "cd-back", r#type: "button", "data-role": "settings-to-menu", onclick: move |_| on_back.call(()),
+                            {nav_icon(rsx! { path { d: "m15 18-6-6 6-6" } })}
+                            {t("settings.title")}
+                        }
+                        h1 { {heading.as_str()} }
                     }
                 }
-                match page {
-                    Page::Appearance => rsx! { AppearancePage { settings, on_change } },
-                    Page::Language => rsx! { LanguagePage { settings, on_change } },
-                    Page::Storage => rsx! { crate::storage_page::StoragePage { settings } },
-                    Page::Models => rsx! {
-                        ModelsPage { view: models, on_action: on_model }
-                        KeepwarmMaxField { settings, on_change }
-                    },
-                    Page::Actions => rsx! { ActionsPage {} },
-                    Page::Assistant => rsx! { crate::assistant_page::AssistantPage {} },
-                    Page::Update => rsx! { crate::update::UpdatePage { settings, on_change } },
-                    Page::Plugins => match &plugin {
-                        Some(id) => rsx! { PluginSettingsPage { key: "{id}", id: id.clone() } },
-                        None => rsx! { PluginsPage {} },
-                    },
-                    Page::Files => rsx! { crate::files_open::FilesSettingsPage { settings } },
+                // Keyed, so another page starts at its top.
+                for at in [format!("{}-{heading}", page.id())] {
+                    div { key: "{at}", class: "cd-scroll", "data-role": "settings-scroll",
+                        div { class: "cd-col", {content.clone()} }
+                    }
                 }
+            }
+            button {
+                class: "cd-x",
+                r#type: "button",
+                "aria-label": t("settings.close"),
+                title: t("settings.close_esc"),
+                "data-role": "settings-close",
+                onclick: move |_| on_close.call(()),
+                {nav_icon(rsx! { path { d: "M18 6 6 18M6 6l12 12" } })}
             }
         }
     }
@@ -656,7 +678,6 @@ pub fn SettingsFrame(
 
 #[component]
 fn AppearancePage(settings: Settings, on_change: EventHandler<Edit>) -> Element {
-    let grid = settings.grid;
     // The button that shows as pressed leads the settings until the switch has finished.
     let mut chosen = use_signal(|| None::<Theme>);
     let current = chosen().unwrap_or(settings.theme);
@@ -695,14 +716,6 @@ fn AppearancePage(settings: Settings, on_change: EventHandler<Edit>) -> Element 
             }
         }
         AccentPicker { accent: settings.accent.clone(), theme: settings.theme, on_change }
-        label { class: "flex items-center gap-2", "data-role": "grid",
-            input {
-                r#type: "checkbox",
-                checked: grid,
-                onchange: move |_| on_change.call(Edit::Grid(!grid)),
-            }
-            {t("settings.grid")}
-        }
     }
 }
 
@@ -902,7 +915,7 @@ mod tests {
     fn InShell(settings: Settings) -> Element {
         rsx! {
             Shell { theme: settings.theme, accent: settings.accent.clone(), settings_open: true,
-                settings: rsx! { Frame { page: Page::Appearance, settings } },
+                settings: rsx! { Frame { page: Page::General, settings } },
                 "canvas"
             }
         }
@@ -916,7 +929,7 @@ mod tests {
 
     #[test]
     fn s03_settings_page_has_a_named_close_button() {
-        for page in Page::ALL {
+        for page in Page::all() {
             let h = html(page);
             let close = tag(&h, "settings-close");
             assert!(close.starts_with("<button"));
@@ -954,7 +967,7 @@ mod tests {
             let name = crate::shell::theme_name(s.theme);
             // The outermost element is the frame, and the page is inside it.
             assert!(h.starts_with(&format!("<div data-theme=\"{name}\"")), "{h}");
-            assert!(h.contains("data-role=\"settings-page-appearance\""));
+            assert!(h.contains("data-role=\"settings-page-general\""));
             assert_eq!(h.matches("data-theme=").count(), 1, "page has no own theme");
         }
     }
@@ -985,58 +998,39 @@ mod tests {
 
     #[test]
     fn s09_embedded_page_has_no_screen_size_or_pixel_height() {
-        for page in Page::ALL {
+        for page in Page::all() {
             let h = html(page);
             for bad in ["h-screen", "w-screen", "h-[", "height:"] {
                 assert!(!h.contains(bad), "{bad} in the Settings page");
             }
-            let root = tag(&h, "settings");
-            assert!(root.contains("flex-1") && root.contains("min-h-0"));
         }
     }
 
-    /// QA v1 on #156: at 375px two fixed `w-56` bars left no room for the Dark/Light buttons.
+    /// QA v1 on #156: at 375px two fixed bars left no room for the Dark/Light buttons. Since G29
+    /// the menu and the page take turns there.
     #[test]
-    fn narrow_window_stacks_the_page_bar_above_the_content() {
-        for page in Page::ALL {
+    fn narrow_window_shows_the_menu_or_the_page() {
+        for page in Page::all() {
             let h = html(page);
-            let root = tag(&h, "settings");
-            for class in ["flex-col", "sm:flex-row"] {
-                assert!(
-                    root.split(['"', ' ']).any(|c| c == class),
-                    "root lacks {class}"
-                );
-            }
             assert!(
-                !h.split(['"', ' ']).any(|c| c == "w-56"),
-                "fixed w-56 below sm"
+                tag(&h, "settings").contains("class=\"cd\""),
+                "the menu first"
             );
+            assert!(!h.split(['"', ' ']).any(|c| c == "w-56"), "fixed w-56");
+            tag(&h, "settings-to-menu");
         }
     }
 
     #[test]
-    fn e05_language_page_sits_second_with_zone_box_manual_box_and_no_language_or_unit() {
-        let labels: Vec<_> = Page::ALL.iter().map(|p| p.label()).collect();
-        assert_eq!(
-            labels,
-            [
-                "Giao diện",
-                "Ngôn ngữ và định dạng",
-                "Lưu trữ và lưu giữ",
-                "Model và API",
-                "Nhật ký thao tác",
-                "Trợ lý AI",
-                "Cập nhật"
-            ]
-        );
-        let h = html(Page::Language);
+    fn e05_the_general_page_has_zone_box_manual_box_and_no_language_or_unit() {
+        let h = html(Page::General);
         for text in ["Theo máy", "UTC", "UTC+07:00", "UTC+09:00"] {
             assert!(h.contains(&format!(">{text}</option>")), "{text}");
         }
         assert!(h.contains("data-role=\"lang-manual\"") && h.contains("data-role=\"lang-date\""));
         // Nothing to pick a language or a unit with.
         assert_eq!(h.matches("<select").count(), 2, "zone and date order only");
-        assert!(!h.contains("inch") && !h.contains("mm"));
+        assert!(!h.contains("inch") && !h.contains(">mm<"));
     }
 
     #[test]
@@ -1077,7 +1071,7 @@ mod tests {
     fn UpdateInShell(settings: Settings) -> Element {
         rsx! {
             Shell { theme: settings.theme, accent: settings.accent.clone(), settings_open: true,
-                settings: rsx! { Frame { page: Page::Update, settings } },
+                settings: rsx! { Frame { page: Page::General, settings } },
                 "canvas"
             }
         }
@@ -1092,7 +1086,7 @@ mod tests {
     #[component]
     fn UpdateFrame(view: crate::update::UpdateView, settings: Settings) -> Element {
         use_context_provider(|| crate::update::UpdateCtx(Signal::new(view.clone())));
-        rsx! { Frame { page: Page::Update, settings } }
+        rsx! { Frame { page: Page::General, settings } }
     }
 
     fn update_html(view: crate::update::UpdateView, settings: Settings) -> String {
@@ -1103,7 +1097,7 @@ mod tests {
 
     #[test]
     fn u01_the_page_shows_the_version_the_app_was_built_with() {
-        let h = html(Page::Update);
+        let h = html(Page::General);
         let at = h.find("data-role=\"update-version\"").unwrap();
         let shown = &h[at..at + h[at..].find("</").unwrap()];
         assert!(shown.contains(env!("CARGO_PKG_VERSION")), "{shown}");
@@ -1113,10 +1107,8 @@ mod tests {
     }
 
     #[test]
-    fn u17_the_update_page_is_last_and_has_named_controls_in_tab_order() {
-        assert_eq!(Page::ALL.last(), Some(&Page::Update));
-        assert_eq!(Page::Update.label(), "Cập nhật");
-        let h = html(Page::Update);
+    fn u17_the_version_part_has_named_controls_in_tab_order() {
+        let h = html(Page::General);
         let auto = tag(&h, "update-auto");
         assert!(
             auto.starts_with("<input") && auto.contains("type=\"checkbox\""),
@@ -1191,16 +1183,8 @@ mod tests {
             });
             let name = crate::shell::theme_name(theme);
             assert!(h.starts_with(&format!("<div data-theme=\"{name}\"")), "{h}");
-            assert!(h.contains("data-role=\"settings-page-update\""));
+            assert!(h.contains("data-role=\"settings-page-general\""));
             assert_eq!(h.matches("data-theme=").count(), 1, "page has no own theme");
-        }
-        let h = html(Page::Update);
-        let root = tag(&h, "settings");
-        for class in ["flex-col", "sm:flex-row"] {
-            assert!(
-                root.split(['"', ' ']).any(|c| c == class),
-                "root lacks {class}"
-            );
         }
     }
 
@@ -1251,22 +1235,15 @@ mod tests {
     fn v35_01_each_change_is_written_at_once_and_there_is_no_save_button() {
         let (dir, store) = store();
         let mut history = History::default();
-        for edit in [
-            Edit::Theme(Theme::Light),
-            Edit::Accent("purple"),
-            Edit::Grid(false),
-        ] {
+        for edit in [Edit::Theme(Theme::Light), Edit::Accent("purple")] {
             history.change(&store, &edited(&store, edit)).unwrap();
             assert_eq!(on_disk(&dir), store.get(), "written after {edit:?}");
         }
         let s = on_disk(&dir);
-        assert_eq!(
-            (s.theme, s.accent.as_str(), s.grid),
-            (Theme::Light, "purple", false)
-        );
+        assert_eq!((s.theme, s.accent.as_str()), (Theme::Light, "purple"));
 
-        let h = html(Page::Appearance);
-        for role in ["theme-dark", "theme-light", "accent-blue", "grid"] {
+        let h = html(Page::General);
+        for role in ["theme-dark", "theme-light", "accent-blue"] {
             tag(&h, role);
         }
         assert_eq!(h.matches("data-role=\"accent-").count(), ACCENTS.len());
@@ -1303,7 +1280,7 @@ mod tests {
         assert!(!history.can_undo());
         history.undo(&store).unwrap();
 
-        assert!(!html(Page::Appearance).contains("settings-undo"));
+        assert!(!html(Page::General).contains("settings-undo"));
     }
 
     #[test]
@@ -1347,7 +1324,11 @@ mod tests {
         assert!(h.contains(&crate::data_dir().display().to_string()));
         assert!(tag(&h, "open-data-dir").starts_with("<button"));
         assert!(h.contains(t("storage.open")));
-        assert!(!h.contains("<input") && !h.contains("<textarea"));
+        // One box: the extension of a new rule (G29 puts the rules on this page).
+        assert!(
+            h.matches("<input").count() == 1 && tag(&h, "files-rule-ext").starts_with("<input")
+        );
+        assert!(!h.contains("<textarea"));
     }
 
     #[test]
@@ -1376,40 +1357,105 @@ mod tests {
     }
 
     #[test]
-    fn v34_05_page_bar_lists_two_pages_and_marks_the_current_one() {
-        for page in Page::ALL {
+    fn g29_2_the_menu_has_four_groups_and_marks_the_page_on_screen() {
+        let want = [
+            (
+                "Ứng dụng",
+                vec!["Chung", "Tệp và lưu trữ", "Nhật ký thao tác"],
+            ),
+            ("AI", vec!["Trợ lý", "Model và API", "Skill và công cụ"]),
+            ("Kho và đơn hàng", vec!["Các kho", "Tự nhận đơn"]),
+            ("Plugin", vec!["Quản lý plugin"]),
+        ];
+        let got: Vec<_> = (GROUPS.iter())
+            .map(|(g, ps)| (t(g), ps.iter().map(|p| p.label()).collect()))
+            .collect();
+        assert_eq!(got, want);
+        for page in Page::all() {
             let h = html(page);
-            let nav = &h[h.find("<nav").expect("page bar")..h.find("</nav>").unwrap()];
+            let nav = &h[h.find("<nav").unwrap()..h.find("</nav>").unwrap()];
             assert!(nav.contains(&format!("aria-label=\"{}\"", t("settings.pages"))));
-            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 7);
-            let appearance = nav.find(t("settings.appearance")).expect("Giao diện");
-            let storage = nav.find(t("settings.storage")).expect("Lưu trữ");
-            assert!(appearance < storage, "Giao diện first");
+            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 9);
+            let mut last = 0;
+            for (group, pages) in &want {
+                for text in [group].into_iter().chain(pages) {
+                    let at = last + nav[last..].find(&format!(">{text}<")).expect(text);
+                    last = at + 1;
+                }
+            }
             assert_eq!(nav.matches("aria-current=\"page\"").count(), 1);
-
-            // The current page's button carries aria-current.
-            let at = nav.find("aria-current=\"page\"").unwrap();
-            let button = &nav[at..nav[at..].find("</button>").unwrap() + at];
-            assert!(button.contains(page.label()));
+            assert!(nav.contains(&format!(
+                "aria-current=\"page\" data-role=\"settings-nav\" data-page=\"{}\"",
+                page.id()
+            )));
+            assert!(h.contains(&format!("<h1>{}</h1>", page.label())), "{h}");
+            tag(&h, &format!("settings-page-{}", page.id()));
         }
     }
 
     #[test]
-    fn v34_05_choosing_a_page_changes_the_content() {
-        let a = html(Page::Appearance);
-        let s = html(Page::Storage);
-        assert!(a.contains("data-role=\"settings-page-appearance\""));
-        assert!(!a.contains("settings-page-storage"));
-        assert!(s.contains("data-role=\"settings-page-storage\""));
-        assert!(!s.contains("settings-page-appearance"));
-        let heading = |h: &str| h[h.find("<h1").unwrap()..h.find("</h1>").unwrap()].to_owned();
-        assert!(heading(&a).contains(t("settings.appearance")));
-        assert!(heading(&s).contains(t("settings.storage")));
+    fn g29_2_the_names_from_before_open_the_page_that_has_their_rows() {
+        for (old, now) in [
+            ("appearance", Page::General),
+            ("language", Page::General),
+            ("update", Page::General),
+            ("files", Page::Storage),
+        ] {
+            assert_eq!(Page::of(old), Some(now), "{old}");
+        }
+        for p in Page::all() {
+            assert_eq!(Page::of(p.id()), Some(p));
+        }
+        assert_eq!(Page::of("khong-co"), None);
+    }
+
+    #[test]
+    fn g29_3_the_gear_marks_general_and_the_orders_page_says_on_or_off() {
+        #[component]
+        fn Frame(orders_on: bool) -> Element {
+            rsx! {
+                SettingsFrame { settings: Settings::default(), page: Page::General, orders_on, inside: true,
+                    on_select: |_| {}, on_change: |_| {}, on_close: |_| {} }
+            }
+        }
+        for (orders_on, word) in [(true, "Bật"), (false, "Tắt")] {
+            let mut dom = VirtualDom::new_with_props(Frame, FrameProps { orders_on });
+            dom.rebuild_in_place();
+            let h = dioxus_ssr::render(&dom);
+            let nav = &h[h.find("<nav").unwrap()..h.find("</nav>").unwrap()];
+            assert_eq!(nav.matches("<small").count(), 1);
+            assert!(nav.contains(&format!(">{word}</small>")), "{nav}");
+            // The first icon is the gear of the left bar.
+            assert!(nav[..nav.find("Chung").unwrap()].contains("M12.22 2h-.44"));
+            assert!(
+                tag(&h, "settings").contains("cd-in"),
+                "the page, not the menu"
+            );
+        }
+    }
+
+    #[test]
+    fn g29_4_the_name_of_the_page_and_x_are_outside_of_what_scrolls() {
+        for page in Page::all() {
+            let h = html(page);
+            let scroll = h.find("data-role=\"settings-scroll\"").unwrap();
+            assert!(h.find("<h1").unwrap() < scroll);
+            assert!(h.find("data-role=\"settings-close\"").unwrap() > h.find("</main>").unwrap());
+            assert!(tag(&h, "settings-close").contains("title=\"Đóng Cài đặt (Esc)\""));
+        }
+        let css = crate::APP_CSS;
+        let rule = |name: &str| {
+            let at = css.find(&format!("\n{name} {{")).expect(name);
+            &css[at..at + css[at..].find('}').unwrap()]
+        };
+        assert!(rule(".cd-scroll").contains("overflow-y: auto"));
+        assert!(rule(".cd-main").contains("min-height: 0"));
+        assert!(!rule(".cd-head").contains("auto"));
     }
 
     #[test]
     fn v39_01_every_control_of_every_settings_page_has_a_name() {
-        for page in Page::ALL {
+        for page in Page::all() {
             crate::a11y::assert_controls_named(&html(page));
         }
     }
@@ -1714,7 +1760,7 @@ mod tests {
 
     #[test]
     fn th01_the_theme_choice_is_two_icon_buttons_that_keep_roles_names_and_pressed_state() {
-        let h = html(Page::Appearance);
+        let h = html(Page::General);
         for (role, name) in [
             ("theme-dark", t("theme.dark")),
             ("theme-light", t("theme.light")),
@@ -1762,7 +1808,7 @@ mod tests {
 
     #[test]
     fn th03_the_icons_turn_and_scale_when_their_button_is_pressed() {
-        let h = html(Page::Appearance);
+        let h = html(Page::General);
         for role in ["theme-dark", "theme-light"] {
             let button = &h[h.find(&format!("data-role=\"{role}\"")).unwrap()..];
             let svg = &button[button.find("<svg").unwrap()..];
@@ -1802,7 +1848,7 @@ mod tests {
 
     #[test]
     fn ac02_page_shows_field_hue_hex_preview_and_swatches() {
-        let h = html(Page::Appearance);
+        let h = html(Page::General);
         for role in [
             "picker-field",
             "picker-hue",
