@@ -224,6 +224,8 @@ pub enum Page {
     Assistant,
     Models,
     Skills,
+    /// The companies and their stores (G30).
+    Companies,
     Orders,
     /// The installed plugins; a page per plugin that has settings follows it in the menu.
     Plugins,
@@ -240,8 +242,7 @@ pub const GROUPS: [(&str, &[Page]); 4] = [
         "settings.group_ai",
         &[Page::Assistant, Page::Models, Page::Skills],
     ),
-    // G30 puts "Các kho" before `Orders`.
-    ("settings.group_orders", &[Page::Orders]),
+    ("settings.group_orders", &[Page::Companies, Page::Orders]),
     ("settings.group_plugins", &[Page::Plugins]),
 ];
 
@@ -267,6 +268,7 @@ impl Page {
             Page::Assistant => "assistant",
             Page::Models => "models",
             Page::Skills => "skills",
+            Page::Companies => "companies",
             Page::Orders => "orders",
             Page::Plugins => "plugins",
         }
@@ -280,6 +282,7 @@ impl Page {
             Page::Assistant => t("settings.assistant"),
             Page::Models => t("settings.models"),
             Page::Skills => t("settings.skills"),
+            Page::Companies => t("companies.title"),
             Page::Orders => t("settings.orders"),
             Page::Plugins => t("settings.plugins"),
         }
@@ -375,6 +378,9 @@ pub fn SettingsView(
             plugin: picked,
             infos: manager.as_ref().map_or_else(Vec::new, |m| {
                 let mut all = m.infos();
+                for i in &mut all {
+                    i.settings = ahw_core::cong_ty::own_settings(&crate::data_dir(), &i.settings);
+                }
                 all.retain(|i| !i.settings.is_empty());
                 all
             }),
@@ -527,6 +533,9 @@ fn page_icon(page: Page) -> Element {
             path { d: "M3 3v5h5" }
             path { d: "M12 7v5l4 2" }
         }),
+        Page::Companies => nav_icon(rsx! {
+            path { d: "m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5" }
+        }),
         Page::Assistant => nav_icon(rsx! {
             path { d: "M12 8V4H8" }
             rect { width: "16", height: "12", x: "4", y: "8", rx: "2" }
@@ -656,6 +665,7 @@ pub fn SettingsFrame(
         Page::Assistant => rsx! { crate::assistant_page::AssistantPage { settings, on_change } },
         Page::Models => rsx! { ModelsPage { view: models, on_action: on_model } },
         Page::Skills => rsx! { crate::assistant_page::SkillsPage {} },
+        Page::Companies => rsx! { crate::companies_page::CompaniesPage {} },
         Page::Orders => rsx! { crate::donai_settings::DonaiSettings {} },
         Page::Plugins => match &plugin {
             Some(id) => rsx! { PluginSettingsPage { key: "{id}", id: id.clone() } },
@@ -1456,7 +1466,7 @@ mod tests {
                 vec!["Chung", "Tệp và lưu trữ", "Nhật ký thao tác"],
             ),
             ("AI", vec!["Trợ lý", "Model và API", "Skill và công cụ"]),
-            ("Kho và đơn hàng", vec!["Tự nhận đơn"]),
+            ("Kho và đơn hàng", vec!["Các kho", "Tự nhận đơn"]),
             ("Plugin", vec!["Quản lý plugin"]),
         ];
         let got: Vec<_> = (GROUPS.iter())
@@ -1467,7 +1477,7 @@ mod tests {
             let h = html(page);
             let nav = &h[h.find("<nav").unwrap()..h.find("</nav>").unwrap()];
             assert!(nav.contains(&format!("aria-label=\"{}\"", t("settings.pages"))));
-            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 8);
+            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 9);
             let mut last = 0;
             for (group, pages) in &want {
                 // The name of a group is read aloud, not shown.

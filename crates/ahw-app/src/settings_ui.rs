@@ -331,6 +331,12 @@ pub const ROWS: &[(Page, &str, &str, &str)] = &[
     ),
     (Page::Skills, "skills", "asp.skills", "asp.skills_hint"),
     (Page::Skills, "tools", "asp.tools", "asp.tools_note"),
+    (
+        Page::Companies,
+        "companies",
+        "companies.title",
+        "companies.about",
+    ),
     (Page::Orders, "auto", "donai.switch", "donai.title_about"),
     (
         Page::Orders,

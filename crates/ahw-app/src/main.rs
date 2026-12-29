@@ -12,6 +12,8 @@ mod bell;
 mod calendar;
 mod call_panel;
 mod canvas;
+mod companies_page;
+mod company;
 mod config_form;
 mod dialogs;
 mod display;
@@ -275,6 +277,7 @@ fn main() {
     });
     // Holds every plugin's registrations: it lives in the app context for the whole run.
     let plugins = Arc::new(PluginManager::new(ctx.clone(), &data_dir()));
+    company::begin(&ctx, &plugins, &data_dir());
     let plugin_errors = plugins
         .list()
         .into_iter()
@@ -714,7 +717,17 @@ fn app() -> Element {
     // Read here, so the left bar and the tab draw again when a plugin is switched, added or removed.
     let _ = (plugins_rev.0)();
     let plugin_navs = use_context::<Arc<PluginManager>>();
-    let plugin_navs = plugin_tab::with_always(plugin_tab::nav_items(&plugin_navs));
+    // A list that cannot be read still has its tabs: they say what is wrong with it.
+    let book = company::book(&data_dir());
+    let has_company = book
+        .as_ref()
+        .map_or(true, |b| b.as_ref().is_some_and(|b| !b.ds.is_empty()));
+    let store = company::store_plugin(&plugin_navs, book.as_ref().ok().and_then(Option::as_ref));
+    let plugin_navs = plugin_tab::with_stores(
+        plugin_tab::nav_items(&plugin_navs),
+        store.as_deref(),
+        has_company,
+    );
     let plugin_now =
         plugin_tab().filter(|(p, t)| plugin_navs.iter().any(|n| &n.plugin == p && &n.tab == t));
     // A plugin that was just switched off takes its tab with it: back to the workflow.
@@ -1179,25 +1192,34 @@ fn app() -> Element {
             }),
         ),
     );
+    // The store plugin of the company on screen (G30).
+    let store_now = move || {
+        let book = company::book(&data_dir()).ok().flatten();
+        company::store_plugin(&consume_context::<Arc<PluginManager>>(), book.as_ref())
+    };
     let open_item = use_callback(move |name: String| {
         use ahw_core::quy_trinh::so_do::{Store, item_of};
-        let (plugin, tab) = match item_of(&name).map(|i| i.store) {
-            Some(Store::Data) => ("ohta-kho", "kho-du-lieu"),
-            _ => ("ohta-kho", "kho-tri-thuc"),
+        let tab = match item_of(&name).map(|i| i.store) {
+            Some(Store::Data) => "kho-du-lieu",
+            _ => "kho-tri-thuc",
         };
-        plugin_tab.set(Some((plugin.to_owned(), tab.to_owned())));
-        view.set(View::Plugin);
+        if let Some(plugin) = store_now() {
+            plugin_tab.set(Some((plugin, tab.to_owned())));
+            view.set(View::Plugin);
+        }
     });
     use_context_provider(|| quy_trinh::OpenItem(open_item));
     let ways = plugin_dl::Ways {
         tab: use_callback(move |tab: &'static str| {
-            plugin_tab.set(Some(("ohta-kho".to_owned(), tab.to_owned())));
-            view.set(View::Plugin);
+            if let Some(plugin) = store_now() {
+                plugin_tab.set(Some((plugin, tab.to_owned())));
+                view.set(View::Plugin);
+            }
         }),
         settings: use_callback(move |()| {
             let (mut page, mut plugin) = (settings_page, settings_plugin);
-            page.set(settings::Page::Plugins);
-            plugin.set(Some("ohta-kho".to_owned()));
+            page.set(settings::Page::Companies);
+            plugin.set(None);
             settings_inside.set(true);
             settings_open.set(true);
         }),
