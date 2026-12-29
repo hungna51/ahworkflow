@@ -44,7 +44,7 @@ Lỗi tìm ra và đã sửa: kết quả tìm chỉ có câu hỏi cũ, không 
 
 ## Đợt 2: rút kinh nghiệm
 
-Nhánh `feat/g31-rut-kinh-nghiem`, tách từ đợt 1. Test khóa: `crates/ahw-core/tests/g31_bai_hoc.rs` (19 test) và 3 test trong `crates/ahw-app/src/bai_hoc.rs`.
+Nhánh `feat/g31-rut-kinh-nghiem`, tách từ đợt 1. Test khóa: `crates/ahw-core/tests/g31_bai_hoc.rs` (20 test) và 3 test trong `crates/ahw-app/src/bai_hoc.rs`.
 
 | Điều trong spec | Chỗ làm | Chứng minh |
 |---|---|---|
@@ -55,7 +55,7 @@ Nhánh `feat/g31-rut-kinh-nghiem`, tách từ đợt 1. Test khóa: `crates/ahw-
 | 9: không có công cụ nào | `quy_trinh::tro_ly::NO_TOOLS`, một hàm dùng chung `Ask::asked` | `g31_9_…`. Claude Code 2.1.317 thật với các cờ này báo `tools: []`, không có MCP |
 | 11, 13: tối đa 3 đề nghị, phải có câu trích đúng | `bai_hoc::checked` đối chiếu từng câu trích với tin gốc | `g31_11_…` (2 test), `g31_13_…` |
 | 13: viết thành quy tắc, bỏ lỗi do máy, không đoán | Lời dặn `TASK` | Lời dặn; AI thật làm đúng trên 9 đơn mẫu |
-| 12: ghi vào skill, quy tắc, hoặc quy chuẩn của khách | `Place`; plugin khai báo `[[lesson]]` | `g31_12_…` (2 test) |
+| 12: ghi vào skill, quy tắc, hoặc quy chuẩn của khách | `Place`; plugin khai báo `[[lesson]]`. Nhiều công ty (G30): ghi vào kho của công ty có đơn đó, không phải kho đang mở; đơn chưa thuộc công ty nào thì không đề nghị ghi vào kho | `g31_12_…` (3 test) |
 | 14: không có gì đáng học thì chỉ ghi nhật ký | `Done::Nothing` | `g31_13_…` |
 | 15: chuông báo có bài học chờ | `bai_hoc::news`, `bell.rs` | `g31_15_…`, thử trên app |
 | 16: Nhận, Sửa rồi nhận, Bỏ | `LessonsView`, `lessons::accept`, `turn_down` | `g31_16_…`, `g31_17_…`, `g31_18_…`; cả ba nút đã thử trên app |
