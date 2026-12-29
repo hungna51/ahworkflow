@@ -552,7 +552,7 @@ pub(crate) fn part(v: &Value, plugin_dir: &Path, at: &str, top: bool) -> Result<
                     if r.get("cells").is_some() || r.get("id").is_some() {
                         return Err(at_row("a group row has no `cells` or `id`".into()));
                     }
-                    let g = group_of(g).map_err(&at_row)?;
+                    let g = group_of(g).map_err(at_row)?;
                     let mut text = vec![String::new(); columns.len()];
                     if let Some(first) = text.first_mut() {
                         *first = format!("{} ({})", g.label, g.count);
