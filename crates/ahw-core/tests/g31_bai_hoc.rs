@@ -247,10 +247,10 @@ fn g31_4_only_a_handed_in_order_is_put_in_line_once_and_only_when_it_is_on() {
     assert!(r.book().jobs.is_empty());
 
     let r = setup();
-    turn_on(&r, NOW - 2 * HOUR);
     let mut s = AssistantSettings::load(r.data()).unwrap();
     s.learn = false;
     s.save(r.data()).unwrap();
+    bai_hoc::look(r.data(), NOW - 2 * HOUR).unwrap();
     bai_hoc::look(r.data(), NOW).unwrap();
     assert!(r.book().jobs.is_empty(), "off");
     // What was handed in before the switch is not read.
