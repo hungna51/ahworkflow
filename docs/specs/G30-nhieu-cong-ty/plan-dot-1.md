@@ -44,9 +44,9 @@ Theo quy trình của dự án, tài liệu này không chờ duyệt.
 
 ### Công cụ AI
 
-- `ToolDef` của plugin kho: `Tools::specs` thêm ô `cong_ty` vào `input_schema`. Lúc gọi, app lấy ô này ra, chọn công ty rồi mới chạy. Một công ty thì ô này được bỏ trống. Từ hai công ty mà bỏ trống thì trả lỗi kèm tên các công ty.
+- `ToolDef` của plugin kho: `Tools::specs` thêm ô `ahw_cong_ty` vào `input_schema` (có tiền tố `ahw_` để không trùng ô của plugin: công cụ `cong_ty` của kho OHTA đã có ô `cong_ty` là khách hàng). Lúc gọi, app lấy ô này ra, chọn công ty rồi mới chạy. Một công ty thì ô này được bỏ trống. Từ hai công ty mà bỏ trống thì trả lỗi kèm tên các công ty.
 - Kết quả bọc thêm `cong_ty: "<tên>"`.
-- Phiên đơn: thêm các công cụ `level = "read"` của plugin kho, không có ô `cong_ty`; có ai truyền vào thì từ chối. Công ty đọc một lần khi mở phiên và ghi vào thư mục chat của đơn.
+- Phiên đơn: thêm các công cụ `level = "read"` của plugin kho, không có ô `ahw_cong_ty`; có ai truyền vào thì từ chối. Công ty đọc một lần khi mở phiên và ghi vào thư mục chat của đơn.
 - Công cụ mới của trợ lý: `company_list`, `company_save`, `company_remove`, `company_assign`, `company_show`. `set_key` thêm `cong_ty`.
 
 ### Màn hình
