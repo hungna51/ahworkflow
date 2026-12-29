@@ -40,6 +40,21 @@ if (args.includes('--version')) {
   process.exit(0);
 }
 
+// One question without tools (`--output-format json`, the prompt on stdin): the lessons of a corrected
+// order, or the judge of a goal. What it says is made up from the words of the prompt.
+if (args[args.indexOf('--output-format') + 1] === 'json') {
+  const prompt = fs.readFileSync(0, 'utf8');
+  const quote = /"noi_dung":"([^"]*tháng trước[^"]*)"/.exec(prompt)?.[1] ?? '';
+  const lesson = { cau: 'Ô trống điền số của tháng trước, không điền số 0.', noi: 'skill', ten: 'bao-cao',
+    cu: '1. Ô trống điền số 0.', moi: '1. Ô trống điền số của tháng trước, vì số 0 làm lệch trung bình.',
+    bang_chung: [{ trich: quote }] };
+  const answer = prompt.includes('rút kinh nghiệm') ? { bai_hoc: quote ? [lesson] : [], ly_do: quote ? '' : 'không ai nói phải làm thế nào' }
+    : prompt.includes('Bạn chấm') ? { dat: false, thieu: ['chưa thấy số liệu'], bang_chung: '' } : {};
+  console.log(JSON.stringify({ type: 'result', is_error: false, result: JSON.stringify(answer), total_cost_usd: 0.02,
+    usage: { input_tokens: 9000, output_tokens: 300 } }));
+  process.exit(0);
+}
+
 const out = (v) => process.stdout.write(JSON.stringify(v) + '\n');
 const waiting = new Map();
 const session = args[args.indexOf('--resume') + 1] && args.includes('--resume')

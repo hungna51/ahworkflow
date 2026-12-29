@@ -8,7 +8,7 @@ use ahw_core::ai::skill::MAX_BYTES;
 use ahw_core::ai::tool::{self, ToolLevel};
 use ahw_core::assistant::tools::{always_asks, panel_levels};
 use ahw_core::assistant::{AssistantSettings, Level};
-use ahw_core::assistant::{MAX_STEPS, MAX_WARM_CHATS, MAX_WARM_HOURS};
+use ahw_core::assistant::{MAX_LEARN, MAX_STEPS, MAX_WARM_CHATS, MAX_WARM_HOURS};
 use ahw_core::context::Context;
 use dioxus::prelude::*;
 
@@ -24,6 +24,8 @@ pub enum Change {
     Level(String, Level),
     WarmHours(u32),
     WarmMax(u32),
+    Learn(bool),
+    LearnMax(u32),
 }
 
 /// Saves `change` to `assistant/settings.json` under `data_dir`. The error is ready to show.
@@ -41,6 +43,8 @@ pub fn apply(data_dir: &Path, change: Change) -> Result<(), String> {
         }
         Change::WarmHours(n) => s.warm_hours = n.clamp(1, MAX_WARM_HOURS),
         Change::WarmMax(n) => s.warm_max = n.min(MAX_WARM_CHATS),
+        Change::Learn(on) => s.learn = on,
+        Change::LearnMax(n) => s.learn_max = n.clamp(1, MAX_LEARN),
         Change::Level(tool, level) => {
             return AssistantSettings::set_level(data_dir, &tool, level).map_err(|e| e.to_string());
         }
@@ -73,6 +77,8 @@ pub struct View {
     pub error: Option<String>,
     /// Whether Claude Code is on this machine, in words.
     pub claude: String,
+    /// Lessons that wait for the user.
+    pub lessons: usize,
 }
 
 /// The skill folders under `assistant/skills/`, those with a `SKILL.md`.
@@ -135,6 +141,7 @@ pub fn load(data_dir: &Path, ctx: &Context, error: Option<String>) -> View {
         tools,
         error,
         claude: t("assistant.cc_checking").to_owned(),
+        lessons: ahw_core::bai_hoc::Book::load(data_dir).map_or(0, |b| b.waiting.len()),
     }
 }
 
@@ -165,7 +172,11 @@ fn parse_level(v: &str) -> Option<Level> {
 const FIELD: &str = "rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1.5";
 
 #[component]
-pub fn AssistantForm(view: View, on_change: EventHandler<Change>) -> Element {
+pub fn AssistantForm(
+    view: View,
+    on_change: EventHandler<Change>,
+    #[props(default)] on_lessons: EventHandler<()>,
+) -> Element {
     let s = view.settings.clone();
     rsx! {
         div { class: "flex max-w-3xl flex-col gap-6", "data-role": "assistant-settings",
@@ -198,6 +209,52 @@ pub fn AssistantForm(view: View, on_change: EventHandler<Change>) -> Element {
                             on_change.call(Change::Steps(n));
                         }
                     },
+                }
+            }
+            section { class: "flex flex-col gap-2", "aria-labelledby": "asp-learn-title", "data-role": "asp-learn",
+                h2 { id: "asp-learn-title", class: "font-medium", {t("asp.learn")} }
+                p { class: "text-xs text-[var(--text-muted)]", {t("asp.learn_about")} }
+                label { class: "flex items-center gap-2",
+                    input {
+                        r#type: "checkbox",
+                        "data-role": "asp-learn-on",
+                        checked: s.learn,
+                        onchange: move |e| on_change.call(Change::Learn(e.checked())),
+                    }
+                    {t("asp.learn_on")}
+                }
+                label { class: "flex flex-wrap items-center justify-between gap-2",
+                    span {
+                        {t("asp.learn_max")}
+                        span { class: "block text-xs text-[var(--text-muted)]", {t("asp.learn_max_hint")} }
+                    }
+                    input {
+                        class: FIELD,
+                        r#type: "number",
+                        min: "1",
+                        max: "{MAX_LEARN}",
+                        value: "{s.learn_max}",
+                        "data-role": "asp-learn-max",
+                        onchange: move |e| {
+                            if let Ok(n) = e.value().trim().parse::<u32>() {
+                                on_change.call(Change::LearnMax(n));
+                            }
+                        },
+                    }
+                }
+                div { class: "flex flex-wrap items-center justify-between gap-2",
+                    span {
+                        {t("asp.learn_waiting")}
+                        span { class: "block text-xs text-[var(--text-muted)]", "data-role": "asp-learn-count", {t("asp.learn_count").replace("{n}", &view.lessons.to_string())} }
+                    }
+                    button {
+                        class: "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]",
+                        r#type: "button",
+                        "data-role": "asp-learn-see",
+                        "aria-label": "{t(\"asp.learn_see\")} {t(\"asp.learn_waiting\")}",
+                        onclick: move |_| on_lessons.call(()),
+                        {t("asp.learn_see")}
+                    }
                 }
             }
             div { class: "flex flex-wrap items-center justify-between gap-2", "data-role": "asp-claude",
@@ -339,6 +396,9 @@ pub fn AssistantPage() -> Element {
     // The assistant changed something while the page is open.
     let _ = try_use_context::<crate::plugins_page::Rev>().map(|r| (r.0)());
     let ctx = try_use_context::<Context>().unwrap_or_default();
+    // A lesson taken in the list over the page changes the count.
+    let lessons = try_use_context::<crate::bai_hoc::LessonsOpen>();
+    let _ = lessons.map(|l| (l.0)());
     let mut view = load(&data_dir, &ctx, error());
     // The check runs a program, so it happens off this thread; the page looks until it ends.
     let hub = try_use_context::<AssistantCtx>().map(|c| c.assistant.claude().clone());
@@ -373,6 +433,11 @@ pub fn AssistantPage() -> Element {
             on_change: move |c| {
                 error.set(apply(&data_dir, c).err());
                 *rev.write() += 1;
+            },
+            on_lessons: move |()| {
+                if let Some(crate::bai_hoc::LessonsOpen(mut open)) = lessons {
+                    open.set(true);
+                }
             },
         }
     }

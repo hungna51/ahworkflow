@@ -5,7 +5,7 @@
 pub mod agent;
 pub mod app;
 pub mod ask;
-mod auto;
+pub(crate) mod auto;
 pub mod compact;
 pub mod confirm;
 pub mod draft;
@@ -28,6 +28,6 @@ pub mod tools;
 
 pub use redact::Redactor;
 pub use settings::{
-    ALWAYS_ASK, AssistantSettings, Level, MAX_STEPS, MAX_WARM_CHATS, MAX_WARM_HOURS,
+    ALWAYS_ASK, AssistantSettings, Level, MAX_LEARN, MAX_STEPS, MAX_WARM_CHATS, MAX_WARM_HOURS,
     PANEL_MIN_WIDTH, SettingsError,
 };

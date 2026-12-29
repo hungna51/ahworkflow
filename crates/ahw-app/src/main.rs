@@ -8,6 +8,7 @@ mod actions_page;
 mod approval;
 mod assistant;
 mod assistant_page;
+mod bai_hoc;
 mod bell;
 mod calendar;
 mod call_panel;
@@ -876,6 +877,24 @@ fn app() -> Element {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     });
+    // Lessons from corrected orders (G31): read in the background, taken by the user in a list.
+    let mut lessons_open = use_context_provider(|| bai_hoc::LessonsOpen(Signal::new(false))).0;
+    use_hook(|| {
+        bai_hoc::start(
+            &data_dir(),
+            consume_context::<Context>(),
+            consume_context::<Arc<PluginManager>>(),
+        );
+    });
+    use_future(move || async move {
+        loop {
+            let news = tokio::task::spawn_blocking(|| ahw_core::bai_hoc::news(&data_dir())).await;
+            if let Ok(Ok(Some(n))) = news {
+                bell.write().push(Row::lessons(n, order_beat::now_ms()));
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    });
     use_context_provider(|| plugin_auto::SeenRules(Signal::new(None)));
     // The Auto rules of the Orders tab run whichever tab is open.
     use_hook(|| {
@@ -1312,6 +1331,10 @@ fn app() -> Element {
             accent: look.read().accent.clone(),
             bell: bell(),
             on_bell: move |i| {
+                if bell.write().open_lessons(i) {
+                    lessons_open.set(true);
+                    return;
+                }
                 if ring_fire.call(i) {
                     return;
                 }
@@ -1438,6 +1461,9 @@ fn app() -> Element {
                 }
             },
             overlay: rsx! {
+                if lessons_open() {
+                    bai_hoc::LessonsDialog {}
+                }
                 if closing() {
                     run::ClosingNotice {}
                 }
@@ -1490,6 +1516,10 @@ fn app() -> Element {
                     on_open: move |item: bell::ToastItem| {
                         toasts.write().retain(|t| t.id != item.id);
                         let row = bell.peek().rows.iter().position(|r| *r == item.row);
+                        if row.is_some_and(|i| bell.write().open_lessons(i)) {
+                            lessons_open.set(true);
+                            return;
+                        }
                         if row.is_some_and(|i| ring_fire.call(i)) {
                             return;
                         }

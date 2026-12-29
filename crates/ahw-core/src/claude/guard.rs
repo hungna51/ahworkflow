@@ -240,7 +240,7 @@ fn protected(path: &[String], data: &[String]) -> bool {
     matches!(
         rest.as_slice(),
         ["workflows", .., "workflow.json"]
-            | ["assistant", "settings.json" | "undo.json"]
+            | ["assistant", "settings.json" | "undo.json" | "bai-hoc.json"]
             | ["models.json" | "settings.json" | "calendar.json"]
             | ["mo-ta" | "quy-trinh", ..]
             | ["donai", ..]
@@ -315,12 +315,13 @@ fn app_files(command: &str) -> Option<&'static str> {
         return Some("Lệnh đụng tới sổ và cài đặt gửi của AHW");
     }
     // The files of `protected`, by name: a command may write them from any folder.
-    const KEPT: [&str; 7] = [
+    const KEPT: [&str; 8] = [
         "quy-trinh",
         "quy-trinh.json",
         "mo-ta",
         "settings.json",
         "undo.json",
+        "bai-hoc.json",
         "models.json",
         "calendar.json",
     ];

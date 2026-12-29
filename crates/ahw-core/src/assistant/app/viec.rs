@@ -255,6 +255,22 @@ pub const WORK: &[(&str, &str, By)] = &[
         "trả lời thẻ xin phép và thẻ câu hỏi của trợ lý",
         User("trợ lý sẽ tự cho phép mình"),
     ),
+    // Rút kinh nghiệm (G31)
+    (
+        "Rút kinh nghiệm",
+        "xem bài học chờ duyệt",
+        Tools(&["lesson_list"]),
+    ),
+    (
+        "Rút kinh nghiệm",
+        "yêu cầu rút kinh nghiệm một chat",
+        Tools(&["lesson_learn"]),
+    ),
+    (
+        "Rút kinh nghiệm",
+        "nhận, sửa, bỏ bài học",
+        User("quyết định trợ lý sẽ làm việc thế nào"),
+    ),
     // Kho tri thức: the tools are the plugin's own.
     (
         "Kho tri thức",

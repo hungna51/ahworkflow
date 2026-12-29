@@ -42,6 +42,8 @@ pub struct Row {
     pub add: Option<(String, String)>,
     /// The session of a process a click opens, once (G20).
     pub fire: Option<Fire>,
+    /// A click opens the lessons that wait for the user (G31).
+    pub lessons: bool,
 }
 
 /// Shared bell handle in Dioxus context so tabs can push notifications with order links.
@@ -81,6 +83,7 @@ impl Row {
             tagged: false,
             add: None,
             fire: None,
+            lessons: false,
         })
     }
 
@@ -110,6 +113,7 @@ impl Row {
             tagged,
             add: None,
             fire: None,
+            lessons: false,
         }
     }
 
@@ -152,6 +156,15 @@ impl Row {
         }
     }
 
+    /// Lessons wait for the user (G31).
+    pub fn lessons(n: usize, time_ms: u64) -> Self {
+        Self {
+            title: Some(t("lesson.bell_title").to_owned()),
+            lessons: true,
+            ..Self::plugin_error(t("lesson.bell").replace("{n}", &n.to_string()), time_ms)
+        }
+    }
+
     /// A plain message that points at no workflow (a plugin error, a new version).
     pub fn info(message: String, time_ms: u64) -> Self {
         Self::plugin_error(message, time_ms)
@@ -171,6 +184,7 @@ impl Row {
             tagged: false,
             add: None,
             fire: None,
+            lessons: false,
         }
     }
 
@@ -215,6 +229,7 @@ fn row_to_json(r: &Row) -> Value {
         "tagged": r.tagged,
         "add": r.add.as_ref().map(|(id, name)| json!([id, name])),
         "fire": r.fire,
+        "lessons": r.lessons,
     })
 }
 
@@ -248,6 +263,7 @@ fn row_from_json(v: &Value) -> Option<Row> {
     Some(Row {
         add,
         fire: (o.get("fire")).and_then(|f| serde_json::from_value(f.clone()).ok()),
+        lessons: o.get("lessons").and_then(Value::as_bool).unwrap_or(false),
         workflow,
         block: str_of("block"),
         reason: str_of("reason"),
@@ -334,6 +350,7 @@ impl Bell {
                     tagged: false,
                     add: None,
                     fire: None,
+                    lessons: false,
                 };
                 found.push((p.since_ms, row));
             }
@@ -358,6 +375,12 @@ impl Bell {
         let row = self.rows.get_mut(i)?;
         row.read = true;
         row.order.clone()
+    }
+
+    /// Whether row `i` opens the lessons; it is read then.
+    pub fn open_lessons(&mut self, i: usize) -> bool {
+        let row = self.rows.get_mut(i).filter(|r| r.lessons);
+        row.map(|r| r.read = true).is_some()
     }
 
     /// Marks row `i` read and takes the session it opens. Once one process has an order, the

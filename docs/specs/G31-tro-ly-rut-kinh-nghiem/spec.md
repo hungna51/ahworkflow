@@ -97,7 +97,7 @@ PO xem Hermes Agent và chọn lấy ba phần nó hơn Trợ lý hiện nay, l�
 ## 5. Trong Cài đặt
 
 36. Trang Trợ lý có thêm phần "Rút kinh nghiệm":
-    - Công tắc "Tự rút kinh nghiệm sau mỗi đơn". Bản đầu để tắt; đo hạn mức ở mục 9 xong, PO đồng ý thì đổi mặc định thành bật.
+    - Công tắc "Tự rút kinh nghiệm sau mỗi đơn". Mặc định bật (PO chốt 29/12/2026, sau khi xem chi phí trên đơn mẫu).
     - "Số lần tối đa mỗi ngày", mặc định 10.
     - Dòng "Bài học chờ duyệt" và nút Xem.
 37. Thêm ô "Số lượt tối đa khi làm tới khi đạt", mặc định 10.
