@@ -257,6 +257,19 @@ fn g31_32_a_stop_an_error_and_the_quota_end_it_without_a_check() {
 }
 
 #[test]
+fn g31_32_what_is_missing_is_said_also_before_the_first_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let g = started(dir.path(), "file", "ra.csv", 3);
+    let end = End::NeedsUser("Giá nằm ở đâu?".into());
+    assert_eq!(
+        end.words(&g),
+        "Mục tiêu dừng: cần bạn quyết: Giá nằm ở đâu? Còn thiếu: Bảng giá đủ 12 dòng"
+    );
+    let end = End::NeedsUser("Không thấy đơn này.".into());
+    assert!(!end.words(&g).contains(".."), "{}", end.words(&g));
+}
+
+#[test]
 fn g31_33_a_file_of_the_check_that_was_changed_ends_it() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();

@@ -26,7 +26,7 @@ pub(super) fn rows() -> Vec<Row> {
                 "check": text("Lệnh, đường dẫn tệp, hoặc điều kiện"),
                 "files": { "type": "array", "items": { "type": "string" },
                     "description": "Tệp khác dùng để kiểm (script, dữ liệu mẫu): không ai sửa được trong lúc làm" },
-                "never": text("Không được làm gì"),
+                "never": text("Việc bị cấm, ghi chính việc đó: \"sửa giá cũ\", không ghi \"không sửa giá cũ\""),
                 "most": { "type": "integer", "description": format!("Số lượt tối đa, 1 đến {MAX_TURNS}; không có thì theo Cài đặt") } }),
         ),
         row(

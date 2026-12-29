@@ -120,10 +120,17 @@ impl End {
             Self::Failed(why) => why.clone(),
         };
         let left = match g.missing.as_slice() {
-            [] => "chưa kiểm được phần nào".to_owned(),
+            // Not checked yet: all of it.
+            [] => plain_end(&g.want),
             all => all.join("; "),
         };
-        format!("Mục tiêu dừng: {why}. Còn thiếu: {left}")
+        let why = why.trim();
+        let dot = if why.ends_with(['.', '?', '!', '…']) {
+            ""
+        } else {
+            "."
+        };
+        format!("Mục tiêu dừng: {why}{dot} Còn thiếu: {left}")
     }
 }
 
@@ -222,6 +229,11 @@ pub fn offer(data_dir: &Path, chat: &str, args: &Value, most: u32) -> Result<Goa
         all.insert(chat.to_owned(), goal.clone());
         Ok(goal)
     })
+}
+
+/// Without the full stop at its end: a sentence of the app goes on after it.
+fn plain_end(text: &str) -> String {
+    text.trim().trim_end_matches('.').to_owned()
 }
 
 fn complete(g: &Goal) -> Result<(), String> {
@@ -578,7 +590,8 @@ impl Goal {
             Check::Command(c) => format!("AHW chạy lệnh `{c}`, phải xong không lỗi"),
             Check::File(f) => format!("phải có tệp {f}"),
             Check::Read(c) => format!(
-                "một bước chấm riêng đọc lượt này: {c}. Hãy để lộ bằng chứng trong lượt (kết quả công cụ, nội dung làm ra)"
+                "một bước chấm riêng đọc lượt này: {}. Hãy để lộ bằng chứng trong lượt (kết quả công cụ, nội dung làm ra)",
+                plain_end(c)
             ),
         };
         let never = match self.never.trim() {
