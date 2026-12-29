@@ -25,7 +25,7 @@ Người dùng tìm được một cài đặt trong vài giây: menu chia nhóm
 4. Một thanh đầu chạy ngang hết trang, trên cả menu lẫn nội dung: chữ "Cài đặt" bên trái, nút X bên phải, dưới có vạch mảnh, đứng yên khi cuộn. **Không có tên trang to** trên nội dung; trang đang mở nhận biết bằng dòng sáng trong menu. X, Esc hoặc bấm ra ngoài hộp thì đóng; kéo chuột từ trong ra ngoài thì không. Đang mở hộp hỏi lại thì Esc chỉ đóng hộp đó, bấm ra ngoài không đóng gì. Đang ở ô tìm thì Esc không đóng Cài đặt.
 5. Ô "Tìm kiếm" có kính lúp ở đầu menu: tìm theo tên hàng, mô tả, tên trang; không phân biệt hoa thường và dấu. Bấm kết quả thì mở đúng trang, đúng hàng, hàng đó sáng lên chốc lát. Ctrl+F đưa con trỏ vào ô tìm.
 6. Đổi xong hiện "Đã lưu" kèm nút **Hoàn tác** ở đáy, 6 giây. Hoàn tác xong hiện "Đã hoàn tác". Khóa bí mật thì không có Hoàn tác.
-7. Cửa sổ app dưới 700px: hộp phủ kín app, không viền; mở ra thấy menu; bấm một trang thì trang chiếm cả khung, thanh đầu đổi thành nút lùi và tên trang. Không trang nào cuộn ngang ở 375px.
+7. Cửa sổ app dưới 700px: hộp phủ kín app, không viền; mở ra thấy menu; bấm một trang thì trang chiếm cả khung, thanh đầu đổi thành nút lùi và tên trang. Dưới 960px: bộ chọn màu và các bảng xếp dọc. Không trang nào cuộn ngang, từ 375px trở lên.
 
 ## 2a. Kiểu dáng, đo trên ảnh Claude
 

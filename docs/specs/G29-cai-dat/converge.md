@@ -9,7 +9,7 @@ Ngày: 28/12/2026, sửa 29/12/2026 theo kiểu trang Cài đặt của Claude d
 | 4 thanh đầu chạy ngang, đứng yên, Esc | `SettingsFrame`, `KEYS_JS` | `g29_4_*`; cuộn thử 8 trang, Esc khi có hộp hỏi |
 | 5 tìm | `settings_ui.rs::find`, `show_row` | `g29_5_*`; gõ "mui gio", "tenant", Ctrl+F |
 | 6 lưu ngay, Hoàn tác | `settings_ui.rs::say`, hoàn tác ở từng trang | `g29_6_*` (Trợ lý, Tự nhận đơn, Model); bấm Hoàn tác từng trang và đọc lại tệp |
-| 7 dưới 700px | `cai_dat.css`, `inside` | 375px: 11 trang không cuộn ngang |
+| 7 dưới 700px | `cai_dat.css`, `inside` | 375, 744, 958, 964, 1284px: 12 trang không cuộn ngang |
 | 2a kiểu dáng | `cai_dat.css` | Đo trong app và trên ảnh chụp, bảng dưới |
 | 8 tới 10 Chung | `AppearancePage`, `LanguagePage`, `UpdatePage` | `e05_*`, `u17_*`, `th0*`, `ac0*` |
 | 11 tới 13 Tệp và lưu trữ | `storage_page.rs`, `files_open.rs` | `e24_*`, `fl_g10_*` |
