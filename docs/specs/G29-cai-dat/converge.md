@@ -1,15 +1,16 @@
 # G29: so mã với spec
 
-Ngày: 28/12/2026. Mã: PR khung và PR các trang của `ahworkflow`; ba PR `plugin.toml`.
+Ngày: 28/12/2026, sửa 29/12/2026 theo kiểu trang Cài đặt của Claude desktop. Mã: PR khung và PR các trang của `ahworkflow`; ba PR `plugin.toml`.
 
 | Mục spec | Chỗ làm | Chứng minh |
 |---|---|---|
-| 1 phủ khung, cột 720px | `shell.rs`, `cai_dat.css` | Ảnh chụp 1280px |
+| 1 phủ khung, cột 760px | `shell.rs`, `cai_dat.css` | Đo trong app: cột 760 |
 | 2, 3 nhóm menu, bánh răng, Bật/Tắt | `settings.rs::GROUPS`, `shell.rs::gear` | `g29_2_*`, `g29_3_*` |
-| 4 đầu trang đứng yên, Esc | `SettingsFrame`, `KEYS_JS` | `g29_4_*`; cuộn thử 8 trang, Esc khi có hộp hỏi |
+| 4 thanh đầu chạy ngang, đứng yên, Esc | `SettingsFrame`, `KEYS_JS` | `g29_4_*`; cuộn thử 8 trang, Esc khi có hộp hỏi |
 | 5 tìm | `settings_ui.rs::find`, `show_row` | `g29_5_*`; gõ "mui gio", "tenant", Ctrl+F |
 | 6 lưu ngay, Hoàn tác | `settings_ui.rs::say`, hoàn tác ở từng trang | `g29_6_*` (Trợ lý, Tự nhận đơn, Model); bấm Hoàn tác từng trang và đọc lại tệp |
 | 7 dưới 700px | `cai_dat.css`, `inside` | 375px: 11 trang không cuộn ngang |
+| 2a kiểu dáng | `cai_dat.css` | Đo trong app và trên ảnh chụp, bảng dưới |
 | 8 tới 10 Chung | `AppearancePage`, `LanguagePage`, `UpdatePage` | `e05_*`, `u17_*`, `th0*`, `ac0*` |
 | 11 tới 13 Tệp và lưu trữ | `storage_page.rs`, `files_open.rs` | `e24_*`, `fl_g10_*` |
 | 14 Nhật ký | `actions_page.rs` | `e17_*`, `e18_*`, `issue_374_*` |
@@ -21,7 +22,25 @@ Ngày: 28/12/2026. Mã: PR khung và PR các trang của `ahworkflow`; ba PR `pl
 | 26, 27 trang plugin | `plugin.rs::SettingView`, `parts` | `g29_27_*`; mở ba `plugin.toml` mới trong app |
 | 28 bí mật | `SecretBox` | `pl21_*` |
 
+## Đo so với mục 2a (nền tối, tỉ lệ 100%)
+
+| Thành phần | Spec | App |
+|---|---|---|
+| Thanh đầu, vạch dưới | 44, `#3a3a3a` | 44, `#3a3a3a` |
+| Menu, vạch phải | 220, `#303030` | 220, `#303030` |
+| Dòng menu, khoảng cách, biểu tượng, cách chữ | 32, 1, 16, 14 | 32, 1, 16, 14 |
+| Vạch nhóm: thụt, cách trên dưới | 12, 12 | 12, 12 |
+| Hàng một dòng, hàng có mô tả | 53, 69 | 53, 69 (hàng cuối 52, 68 vì không có vạch) |
+| Giữa hai phần | 40 | 40 |
+| Nút, ô chọn, ô nhập | cao 28 | cao 28 |
+| Công tắc | 36 x 20 | 36 x 20 |
+| Chữ | 14, dòng 20 | 14, dòng 20 |
+
 ## Khác hoặc chưa đủ
+
+- **Núm công tắc:** mẫu HTML đặt núm lệch xuống 1px; app đặt giữa, đúng như ảnh gốc.
+- **Chữ đỏ trên nút ở nền tối** (Xóa, Gỡ) sáng hơn mẫu để đọc được trên nền xám.
+- **Tên kỹ thuật, đường dẫn** giữ chữ 12 như mẫu, nên hàng có dòng này cao 65.
 
 - **Tên hiện của ba plugin và cách chia phần** chỉ có khi cài bản plugin mới. Cài AHW trước, plugin sau: AHW bản cũ sẽ vẽ "Áp khối lượng tối thiểu" thành ô chữ, dễ điền ngược.
 - **Nhật ký:** nút "Hoàn tác việc này" chỉ còn ở đúng dòng hoàn tác được. Trước đây dòng nào cũng có nút nhưng mờ.

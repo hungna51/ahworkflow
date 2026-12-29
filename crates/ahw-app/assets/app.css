@@ -1116,6 +1116,8 @@ input.cd-o[type="number"] { width: 84px; }
 .cd-go { background: var(--accent-c); color: var(--accent-fg); font-weight: 600; }
 .cd-go:hover:not(:disabled) { background: var(--accent-c); filter: brightness(1.08); }
 .cd-bad { color: var(--err); }
+/* Red on the grey of a button needs a lighter red to be read. */
+.theme-dark .cd-bad { color: #fca5a5; }
 .cd-switch { position: relative; flex: none; width: 36px; height: 20px; border-radius: 10px; background: var(--cd-idle); }
 .cd-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .12s; }
 .cd-switch[aria-checked="true"] { background: var(--accent-c); }
