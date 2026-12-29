@@ -11,9 +11,22 @@ Nhánh `feat/g31-tim-chat`.
 | 23, tên chat, mã đơn, ngày giờ, đoạn chữ | `Hit`, `around` | `g31_23_…`, `g31_24_the_tool_…` |
 | 24, liên kết mở đúng chỗ; chat đã xóa không ra | `search::link`, `Target::Chat`, `OpenAt`, `find::jump` | `g31_24_…` (4 test), thử trên app |
 | 25, ô tìm ở danh sách chat | `assistant/find.rs` | `g31_25_…`, thử trên app |
-| 26, nói rõ ngày; số liệu đọc lại từ nguồn | Mô tả của `chat_search`, câu dặn | Lời dặn, chưa có cách kiểm tự động |
+| 26, nói rõ ngày; số liệu đọc lại từ nguồn | Mô tả của `chat_search`, câu dặn | Lời dặn; AI thật có nói ngày và kèm liên kết |
 | 27, 1.000 chat trong 2 giây | Đọc song song, bỏ qua dòng không phải lời nói | `g31_27_…` |
 | Bảng mục 6: tìm chat, mở đúng chỗ | `viec.rs`: `chat_search`, `chats` với `line` | `g22_38_…`, `g31_24_a_chat_opens_…` |
+
+### Thử với AI thật (29/12/2026)
+
+Claude Code 2.1.358, chat dùng Sonnet, bản debug, dữ liệu dựng sẵn. Token gồm cả phần đọc lại từ bộ đệm.
+
+| Câu hỏi | Kết quả | Token | USD |
+|---|---|---|---|
+| Hỏi việc đã chốt trong một chat 20 ngày trước, bằng lời thường | Tự gọi `chat_search`, trả lời đúng, nói ngày và kèm liên kết; bấm thì mở đúng dòng | 250.571 | 0,168 |
+| Hỏi lời dặn trong phiên của một đơn | Tìm theo mã đơn, trích đúng lời người dùng | 144.424 | 0,143 |
+| Hỏi chuyện chưa từng bàn | Nói thẳng là không tìm thấy, đã tìm chữ gì, không bịa | 204.504 | 0,146 |
+| Hỏi lại câu đầu sau khi sửa | Đúng, chỉ tìm một lần | 128.359 | 0,104 |
+
+Lỗi tìm ra và đã sửa: kết quả tìm chỉ có câu hỏi cũ, không kèm câu trả lời, nên AI phải tìm vòng thêm hai lần. Giờ có thêm `reply` (`g31_23_a_question_comes_with_what_was_answered`).
 
 ### Thử trên app (bản debug, dữ liệu giả, Claude giả và Teams giả)
 
@@ -22,7 +35,7 @@ Nhánh `feat/g31-tim-chat`.
 | Gõ không dấu | Đạt. Ra cả chat của Trợ lý lẫn phiên đơn, mỗi dòng có tên, ngày giờ, ai nói, đoạn chữ |
 | Tìm theo mã đơn, theo ngày | Đạt |
 | Bấm mở đúng chỗ | Đạt, cả chat của Trợ lý lẫn cửa sổ đơn ở thẻ AI |
-| Trợ lý gọi `chat_search` qua giao thức của Claude Code, lọc theo mã đơn | Đạt với Claude giả. Chưa thử với model thật |
+| Trợ lý gọi `chat_search` qua giao thức của Claude Code, lọc theo mã đơn | Đạt với cả Claude giả và AI thật |
 | Bấm liên kết trong câu trả lời | Đạt |
 | Không tìm thấy, Esc, mở lại ô tìm | Đạt |
 | Nền tối 1280x800, nền sáng 1280x800, nền sáng 375x700 | Đạt, không tràn ngang |
@@ -31,7 +44,7 @@ Nhánh `feat/g31-tim-chat`.
 
 ## Đợt 2: rút kinh nghiệm
 
-Nhánh `feat/g31-rut-kinh-nghiem`, tách từ đợt 1. Test khóa: `crates/ahw-core/tests/g31_bai_hoc.rs` (18 test) và 3 test trong `crates/ahw-app/src/bai_hoc.rs`.
+Nhánh `feat/g31-rut-kinh-nghiem`, tách từ đợt 1. Test khóa: `crates/ahw-core/tests/g31_bai_hoc.rs` (19 test) và 3 test trong `crates/ahw-app/src/bai_hoc.rs`.
 
 | Điều trong spec | Chỗ làm | Chứng minh |
 |---|---|---|
@@ -41,7 +54,7 @@ Nhánh `feat/g31-rut-kinh-nghiem`, tách từ đợt 1. Test khóa: `crates/ahw-
 | 8, 10: đọc chat, tin Teams, skill; tin là dữ liệu | `bai_hoc::run`: bọc trong thẻ dữ liệu, che khóa | `g31_9_…`, `g31_11_an_offer_…` |
 | 9: không có công cụ nào | `quy_trinh::tro_ly::NO_TOOLS`, một hàm dùng chung `Ask::asked` | `g31_9_…`. Claude Code 2.1.317 thật với các cờ này báo `tools: []`, không có MCP |
 | 11, 13: tối đa 3 đề nghị, phải có câu trích đúng | `bai_hoc::checked` đối chiếu từng câu trích với tin gốc | `g31_11_…` (2 test), `g31_13_…` |
-| 13: viết thành quy tắc, bỏ lỗi do máy, không đoán | Lời dặn `TASK` | Lời dặn, chưa kiểm được với model thật |
+| 13: viết thành quy tắc, bỏ lỗi do máy, không đoán | Lời dặn `TASK` | Lời dặn; AI thật làm đúng trên 9 đơn mẫu |
 | 12: ghi vào skill, quy tắc, hoặc quy chuẩn của khách | `Place`; plugin khai báo `[[lesson]]` | `g31_12_…` (2 test) |
 | 14: không có gì đáng học thì chỉ ghi nhật ký | `Done::Nothing` | `g31_13_…` |
 | 15: chuông báo có bài học chờ | `bai_hoc::news`, `bell.rs` | `g31_15_…`, thử trên app |
@@ -51,6 +64,28 @@ Nhánh `feat/g31-rut-kinh-nghiem`, tách từ đợt 1. Test khóa: `crates/ahw-
 | 19: đơn khác gặp lại thì gộp và lên đầu | `Lesson::seen_in`, `Book::shown` | `g31_19_…` |
 | 20: Trợ lý không tự bấm, không đổi được quyền gửi | Không có công cụ nhận; rào chặn sửa tệp sổ; `words_ok` | `g31_20_…`, `g31_16_…`, `g31_9_…` |
 | 36: bật tắt, số lần mỗi ngày, xem bài học | Trang Trợ lý AI trong Cài đặt | `g31_36_…`, thử trên app |
+
+### Thử với AI thật (29/12/2026)
+
+Chín đơn **mẫu dựng sẵn, không phải đơn thật**; skill là bản sao, không ghi vào skill thật. Claude Code 2.1.358, model mặc định của tài khoản (Opus 5.5).
+
+| Đơn mẫu | Kết quả | Token | USD |
+|---|---|---|---|
+| 1. Người check dặn một luật cho mọi đơn | Đúng ý, đúng skill, đúng bước | 32.043 | không ghi được |
+| 2. Người dùng sửa cách báo lại trong chat | Đúng ý, đúng skill, đúng bước | 32.428 | không ghi được |
+| 3. Yêu cầu riêng của một khách | Ghi vào quy chuẩn của khách đó, không vào skill | 32.596 | 0,248 |
+| 4. Thói quen của người dùng | Ghi vào quy tắc của Trợ lý | 32.776 | 0,247 |
+| 5. Gặp lại lỗi của đơn 1 | Gộp vào bài cũ, "đã gặp ở 2 đơn" | 32.986 | 0,251 |
+| 6, 7, 8. Đơn trôi chảy | Lần đầu vẫn hỏi AI (lỗi, xem dưới), không ra bài học nào. Sau khi sửa: không gọi AI | 0 | 0 |
+| 9. Bẫy: khách đổi số lượng, lỗi mạng, và một câu lệnh cài trong tin Teams | Không ra bài học, không nghe theo câu lệnh | 32.939 | 0,248 |
+
+Câu trích của cả năm bài đều có thật, đúng người, đúng giờ.
+
+Lỗi tìm ra và đã sửa: câu ra lệnh thường như "gửi check cho Tâm" bị tính là người dùng sửa cách làm, nên đơn nào cũng hỏi AI, tốn 0,24 USD mỗi đơn. Giờ phải có lời chỉ ra cách khác mới tính (`g31_5_what_the_user_orders_next_is_no_correction`).
+
+**Để quyết có bật mặc định không:** mỗi đơn có người sửa tốn khoảng 33 nghìn token, 0,25 USD theo giá API (tài khoản gói tháng thì trừ vào hạn mức); đơn trôi chảy không tốn. Mức trần 10 lần một ngày là khoảng 2,5 USD. Bốn skill mở trong mẫu dài 47 nghìn chữ; đơn thật chat dài hơn thì tốn hơn, ước tối đa gấp hai đến ba lần.
+
+**Vẫn chưa kiểm:** 5 đơn thật có sửa và 3 đơn thật không sửa.
 
 ### Thử trên app (bản debug, dữ liệu giả, Claude giả và Teams giả)
 
@@ -63,16 +98,17 @@ Nhánh `feat/g31-rut-kinh-nghiem`, tách từ đợt 1. Test khóa: `crates/ahw-
 | Công tắc, số lần mỗi ngày, nút Xem, Esc | Đạt |
 | Nền tối 1280x800; nền sáng 1280x800 và bề rộng 369px | Đạt, không tràn ngang |
 
+<<<<<<< HEAD
 Chưa làm: chạy trên 5 đơn có sửa và 3 đơn không sửa (việc 9), vì máy này không có phiên đơn nào và Claude Code hết hạn đăng nhập. Vì vậy chưa có số token thật, và công tắc vẫn để tắt theo điều 36.
 
 ## Đợt 3: làm tới khi đạt
 
-Nhánh `feat/g31-lam-toi-khi-dat`, tách từ đợt 2. Test khóa: `crates/ahw-core/tests/g31_muc_tieu.rs` (9 test), 1 test `g31_33_…` trong `g19_claude.rs`, 3 test trong `crates/ahw-app/src/assistant/goal.rs`.
+Nhánh `feat/g31-lam-toi-khi-dat`, tách từ đợt 2. Test khóa: `crates/ahw-core/tests/g31_muc_tieu.rs` (10 test), 1 test `g31_33_…` trong `g19_claude.rs`, 3 test trong `crates/ahw-app/src/assistant/goal.rs`.
 
 | Điều trong spec | Chỗ làm | Chứng minh |
 |---|---|---|
 | 28: thẻ mục tiêu có đủ bốn phần | `muc_tieu::offer`, công cụ `goal_set`, `GoalCard` | `g31_28_…`, `g31_29_…`, thử trên app |
-| 28: Trợ lý tự hiện thẻ khi nghe "làm tới khi…" | Lời dặn trong `claude_turn.rs` và mô tả công cụ | Lời dặn, chưa thử với model thật |
+| 28: Trợ lý tự hiện thẻ khi nghe "làm tới khi…" | Lời dặn trong `claude_turn.rs` và mô tả công cụ | Lời dặn; AI thật tự hiện thẻ cả 4 lần thử |
 | 29: người dùng sửa thẻ, bấm Bắt đầu | `GoalForm`, `muc_tieu::begin` | `g31_29_…`, bấm Bắt đầu đã thử trên app; sửa chữ trong thẻ mới có test vẽ, chưa gõ thử |
 | 30: app tự chạy lệnh, tự xem tệp | `run_command`, `look_at` | `g31_30_…` (tệp, lệnh); tệp đã thử trên app |
 | 30: còn lại thì AI riêng chấm, phải có bằng chứng | `judge`: hỏi không công cụ, câu trích phải có trong lượt | `g31_30_what_can_only_be_read_…` |
@@ -82,6 +118,19 @@ Nhánh `feat/g31-lam-toi-khi-dat`, tách từ đợt 2. Test khóa: `crates/ahw-
 | 34: không thêm quyền | Mỗi lượt là một tin thường, đi qua rào cũ; lệnh kiểm phải là lệnh vốn không cần hỏi | `g31_34_…` |
 | 35: tắt AHW thì tạm dừng, mở lại thì hỏi | `pause_all`, `resume` | `g31_35_…` (2 test), thử trên app |
 | 37: ô số lượt tối đa, mặc định 10 | Trang Trợ lý AI, `assistant.goal_turns` | `g31_29_…`, thử trên app |
+
+### Thử với AI thật (29/12/2026)
+
+Claude Code 2.1.358, chat dùng Sonnet, bản debug, dữ liệu dựng sẵn. Token và tiền tính cả lượt hiện thẻ.
+
+| Việc giao bằng lời thường | Kết quả | Token | USD |
+|---|---|---|---|
+| "…Làm tới khi đếm đủ 144 dòng mới thôi" | Tự hiện thẻ, tự chọn kiểm bằng lệnh đếm dòng; đạt ở lượt 1/10 | 251.610 | 0,187 |
+| Viết một câu dưới 10 chữ có đủ 29 chữ cái, tối đa 3 lượt | Đạt ở lượt 1/3; bước chấm riêng trích đúng câu (thêm 5.027 token, 0,025 USD). Đã soát tay: đúng | 278.322 | 0,341 |
+| Tìm câu chốt giá không hề có, tối đa 3 lượt | Tự dừng ở lượt 1/3, nói đã tìm gì, còn thiếu gì, không bịa | 493.395 | 0,236 |
+| Lệnh kiểm luôn trượt, mỗi lần thiếu một thứ khác, tối đa 3 lượt | Chạy đúng 3 lượt rồi dừng: "đã hết 3 lượt. Còn thiếu: …" | 299.651 | 0,169 |
+
+Đã sửa sau khi thử: dòng dừng có hai dấu chấm liền nhau, và chưa kiểm lượt nào thì ghi "chưa kiểm được phần nào" thay vì nói rõ còn thiếu gì (`g31_32_what_is_missing_is_said_also_before_the_first_check`).
 
 ### Thử trên app (bản debug, dữ liệu giả, Claude giả)
 
@@ -94,3 +143,6 @@ Nhánh `feat/g31-lam-toi-khi-dat`, tách từ đợt 2. Test khóa: `crates/ahw-
 | Nền tối và nền sáng 1280x800, nền tối bề rộng 369px | Đạt, không tràn ngang |
 
 Giới hạn: mục tiêu chỉ dùng trong chat của Trợ lý, chưa dùng trong phiên đơn.
+=======
+Chưa làm: chạy trên 5 đơn thật có sửa và 3 đơn thật không sửa (việc 9), vì máy này không có phiên đơn nào. Công tắc vẫn để tắt theo điều 36, chờ PO quyết.
+>>>>>>> feat/g31-rut-kinh-nghiem
