@@ -15,7 +15,7 @@ Ngày: 28/12/2026. Spec: [spec.md](spec.md). Plan: [plan-dot-1.md](plan-dot-1.md
 | 29 tới 31 đơn theo công ty | `cong_ty::for_turn`, `order_ai/hub.rs` | `g30_25`, `26`, `30`, `32`; app thử |
 | 32 giá, quy trình theo công ty | `cong_ty::skill_fits` | `g30_27`, `31`; app thử |
 | 34, 35 người sửa | `company::who`, `plugin_kho_bc::WhoBox` | test của hai tab kho; app thử |
-| 77, 78 trợ lý | `assistant/app/companies.rs`, `ai/tool.rs`, `donai/tools.rs` | `g30_06`, `20` tới `24`, `28` |
+| 77, 78 trợ lý | `assistant/app/companies.rs`, `ai/tool.rs`, `donai/tools.rs` | `g30_06`, `20` tới `24`, `28`, `33`, `34` |
 
 ## Chưa kiểm
 
