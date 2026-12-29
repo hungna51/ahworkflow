@@ -1,7 +1,9 @@
 # G29: Cài đặt bố trí mới
 
 Ngày: 28/12/2026.
-Trạng thái: **PO đã chốt mẫu** [mau-cai-dat.html](mau-cai-dat.html) và bảo làm ngày 28/12/2026. Spec này chỉ ghi lại mẫu. Chỗ mẫu không vẽ thì giữ cách app đang làm, ghi ở mục 8.
+Trạng thái: **PO đã chốt mẫu** `g29-spec/mau-cai-dat.html` và bảo làm ngày 28/12/2026. Spec này chỉ ghi lại mẫu. Chỗ mẫu không vẽ thì giữ cách app đang làm, ghi ở mục 8.
+
+Sửa ngày 29/12/2026: PO bỏ kiểu cửa sổ nổi, giữ kiểu phủ cả màn hình, và bảo làm y như trang Cài đặt của ứng dụng Claude trên máy tính. Ảnh gốc PO gửi giữ ngoài repo (repo công khai). Mẫu `mau-cai-dat.html` đã sửa theo; mục 2 và 2a ghi lại. Chỗ nào khác giữa hai bên thì theo mẫu.
 
 ## 1. Kết quả cần có
 
@@ -9,8 +11,8 @@ Người dùng tìm được một cài đặt trong vài giây: menu chia nhóm
 
 ## 2. Khung trang
 
-1. Cài đặt phủ hết phần cửa sổ dưới thanh tiêu đề: menu bên trái, nội dung bên phải, cột nội dung rộng tối đa 720px.
-2. Menu có 4 nhóm:
+1. Cài đặt phủ hết phần cửa sổ dưới thanh tiêu đề: menu bên trái, nội dung bên phải, cột nội dung rộng tối đa 760px, nằm giữa.
+2. Menu có 4 nhóm, ngăn nhau bằng một vạch mảnh. **Không hiện tên nhóm** (tên chỉ để trình đọc màn hình đọc):
 
 | Nhóm | Trang |
 |---|---|
@@ -20,10 +22,31 @@ Người dùng tìm được một cài đặt trong vài giây: menu chia nhóm
 | Plugin | Quản lý plugin, rồi một trang cho mỗi plugin có cài đặt |
 
 3. Biểu tượng trang Chung là bánh răng đang dùng ở thanh trái. Trang "Tự nhận đơn" ghi "Bật" hoặc "Tắt" ở cuối dòng menu.
-4. Tên trang và nút X đứng yên khi cuộn, dưới tên trang có một vạch mảnh. X hoặc Esc thì đóng. Đang mở hộp hỏi lại thì Esc chỉ đóng hộp đó. Đang ở ô tìm thì Esc không đóng Cài đặt.
-5. Ô "Tìm cài đặt" ở đầu menu: tìm theo tên hàng, mô tả, tên trang; không phân biệt hoa thường và dấu. Bấm kết quả thì mở đúng trang, đúng hàng, hàng đó sáng lên chốc lát. Ctrl+F đưa con trỏ vào ô tìm.
+4. Một thanh đầu chạy ngang hết trang, trên cả menu lẫn nội dung: chữ "Cài đặt" bên trái, nút X bên phải, dưới có vạch mảnh, đứng yên khi cuộn. **Không có tên trang to** trên nội dung; trang đang mở nhận biết bằng dòng sáng trong menu. X hoặc Esc thì đóng. Đang mở hộp hỏi lại thì Esc chỉ đóng hộp đó. Đang ở ô tìm thì Esc không đóng Cài đặt.
+5. Ô "Tìm kiếm" có kính lúp ở đầu menu: tìm theo tên hàng, mô tả, tên trang; không phân biệt hoa thường và dấu. Bấm kết quả thì mở đúng trang, đúng hàng, hàng đó sáng lên chốc lát. Ctrl+F đưa con trỏ vào ô tìm.
 6. Đổi xong hiện "Đã lưu" kèm nút **Hoàn tác** ở đáy, 6 giây. Hoàn tác xong hiện "Đã hoàn tác". Khóa bí mật thì không có Hoàn tác.
-7. Dưới 700px: mở ra thấy menu; bấm một trang thì trang chiếm cả khung, có nút lùi "Cài đặt". Không trang nào cuộn ngang ở 375px.
+7. Dưới 700px: mở ra thấy menu; bấm một trang thì trang chiếm cả khung, thanh đầu đổi thành nút lùi và tên trang. Không trang nào cuộn ngang ở 375px.
+
+## 2a. Kiểu dáng, đo trên ảnh Claude
+
+| Thành phần | Giá trị |
+|---|---|
+| Thanh đầu | cao 44 kể cả vạch; chữ "Cài đặt" 14 đậm vừa |
+| Menu | rộng 220 kể cả vạch, đệm 16; dòng cao 32, cách nhau 1, bo 6; biểu tượng 16, cách chữ 14 |
+| Dòng đang chọn | nền sáng hơn, chữ không đậm lên, mọi dòng cùng màu chữ |
+| Vạch giữa nhóm | thụt 12 mỗi bên, cách trên dưới 12 |
+| Chữ | mọi chỗ 14, dòng 20: tên hàng, mô tả, tên phần (tên phần đậm vừa); mô tả màu mờ |
+| Hàng | đệm trên dưới 12, vạch mảnh bên dưới, hàng cuối của phần không có vạch; một dòng cao 53, có mô tả cao 69; tên cách mô tả 4 |
+| Giữa hai phần | cách 40 |
+| Nút | cao 28, đệm ngang 9, bo 6, nền đặc, không viền |
+| Ô nhập, ô chọn | cao 28, bo 6, nền đặc, không viền; ô chữ rộng 220 |
+| Công tắc | 36 x 20, núm trắng, bật thì nền màu nhấn |
+
+Màu nền tối: menu `#191919`, nội dung và thanh đầu `#1f1f1f`, vạch hàng `#2a2a2a`, vạch menu `#303030`, vạch thanh đầu `#3a3a3a`, ô nhập `#2a2a2a`, nút `#404040`, dòng đang chọn `#3b3b3b`, chữ `#ededed`, chữ mờ `#9e9e9e`. Các màu này chỉ dùng trong trang Cài đặt, không đổi màu chung của app.
+
+Ảnh chỉ có nền tối. Nền sáng lấy tông sáng đang có của app, cùng bố cục và kích thước, giá trị nằm trong mẫu.
+
+Khác Claude, có chủ ý: màu nhấn theo màu người dùng chọn; nút Sáng tối và bộ chọn Màu nhấn giữ kiểu cũ của app (PO đã dặn). Ô nhập và nút không viền nên vẫn phải có viền khi được chọn bằng bàn phím và khi nhập sai. Màn hình cảm ứng: chỗ bấm cao tối thiểu 44.
 
 ## 3. Nhóm Ứng dụng
 
@@ -106,5 +129,6 @@ Hai mục "Hiện lưới" và "Dùng bảng trợ lý" không còn trên trang 
 - Mọi hàng ở mục 3 tới 6 có trong app, đổi được, đóng mở lại vẫn còn.
 - `settings.json`, `assistant/settings.json`, `donai/settings.json`, `models.json` của bản cũ đọc được, không mất mục nào.
 - Tìm "mui gio" ra Múi giờ và mở đúng hàng.
-- Tên trang và nút X không dịch khi cuộn; Esc đóng; Esc khi có hộp hỏi chỉ đóng hộp.
+- Đặt ảnh app cạnh ảnh gốc: thanh đầu, menu, chiều cao hàng, nút, ô nhập, công tắc khớp mục 2a, lệch không quá 1px.
+- Thanh đầu và nút X không dịch khi cuộn; Esc đóng; Esc khi có hộp hỏi chỉ đóng hộp.
 - Nền sáng, nền tối, khung 375px: không cuộn ngang, có ảnh chụp.

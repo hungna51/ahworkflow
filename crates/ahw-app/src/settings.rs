@@ -601,6 +601,7 @@ pub fn SettingsFrame(
     let results = move |hits: Vec<Hit>| {
         rsx! {
             section { "data-role": "settings-hits",
+                h2 { {t("settings.hits_for").replace("{word}", &looking.read())} }
                 if hits.is_empty() {
                     p { class: "cd-note", {t("settings.no_hit")} }
                 }
@@ -630,7 +631,7 @@ pub fn SettingsFrame(
         None => page.label().to_owned(),
     };
     let heading = if searching {
-        t("settings.hits_for").replace("{word}", &word)
+        t("settings.hits").to_owned()
     } else {
         heading
     };
@@ -677,93 +678,106 @@ pub fn SettingsFrame(
             onmounted: move |_| {
                 document::eval(FIND_KEYS_JS);
             },
-            nav { class: "cd-nav", "aria-label": t("settings.pages"),
-                p { class: "cd-title", {t("settings.title")} }
-                input {
-                    id: "cd-find",
-                    class: "{FIELD} cd-find",
-                    r#type: "search",
-                    placeholder: t("settings.find"),
-                    "aria-label": t("settings.find"),
-                    "data-role": "settings-find",
-                    value: "{looking}",
-                    oninput: move |e| looking.set(e.value()),
+            // Over the menu and the page, outside of what scrolls. Under 700px it goes back to the
+            // menu and names the page.
+            header { class: "cd-bar", "data-role": "settings-bar",
+                button {
+                    class: "cd-back",
+                    r#type: "button",
+                    "aria-label": t("settings.to_menu"),
+                    "data-role": "settings-to-menu",
+                    onclick: move |_| on_back.call(()),
+                    {nav_icon(rsx! { path { d: "m15 18-6-6 6-6" } })}
                 }
-                // A narrow window has no room for the page beside it: what was found takes the
-                // place of the menu.
-                if searching {
-                    div { class: "cd-only-narrow", {results(hits.clone())} }
+                h1 {
+                    span { class: "cd-all", {t("settings.title")} }
+                    span { class: "cd-here", {heading.as_str()} }
                 }
-                for (group, pages) in GROUPS {
-                    h2 { key: "{group}", {t(group)} }
-                    ul {
-                        for p in pages.iter().copied() {
-                            li { key: "{p.id()}",
-                                button {
-                                    class: "cd-item",
-                                    r#type: "button",
-                                    "aria-current": (p == page && plugin.is_none() && !searching).then_some("page"),
-                                    "data-role": "settings-nav",
-                                    "data-page": p.id(),
-                                    onclick: move |_| {
-                                        looking.set(String::new());
-                                        on_select.call(p);
-                                    },
-                                    {page_icon(p)}
-                                    span { {p.label()} }
-                                    if p == Page::Orders {
-                                        small { if orders_on { {t("settings.on")} } else { {t("settings.off")} } }
-                                    }
-                                }
-                            }
+                button {
+                    class: "cd-x",
+                    r#type: "button",
+                    "aria-label": t("settings.close"),
+                    title: t("settings.close_esc"),
+                    "data-role": "settings-close",
+                    onclick: move |_| on_close.call(()),
+                    {nav_icon(rsx! { path { d: "M18 6 6 18M6 6l12 12" } })}
+                }
+            }
+            div { class: "cd-under",
+                nav { class: "cd-nav", "aria-label": t("settings.pages"),
+                    div { class: "cd-search",
+                        {nav_icon(rsx! {
+                            circle { cx: "11", cy: "11", r: "7" }
+                            path { d: "m20 20-4-4" }
+                        })}
+                        input {
+                            id: "cd-find",
+                            class: "{FIELD} cd-find",
+                            r#type: "search",
+                            placeholder: t("settings.find_hint"),
+                            "aria-label": t("settings.find"),
+                            "data-role": "settings-find",
+                            value: "{looking}",
+                            oninput: move |e| looking.set(e.value()),
                         }
-                        if pages.contains(&Page::Plugins) {
-                            for (id, title) in plugin_pages.clone() {
-                                li { key: "plugin-{id}",
+                    }
+                    // A narrow window has no room for the page beside it: what was found takes the
+                    // place of the menu.
+                    if searching {
+                        div { class: "cd-only-narrow", {results(hits.clone())} }
+                    }
+                    // A thin line parts the groups; their names are for a screen reader.
+                    for (group, pages) in GROUPS {
+                        ul { key: "{group}", "aria-label": t(group),
+                            for p in pages.iter().copied() {
+                                li { key: "{p.id()}",
                                     button {
                                         class: "cd-item",
                                         r#type: "button",
-                                        "aria-current": (plugin.as_deref() == Some(id.as_str()) && !searching).then_some("page"),
-                                        "data-role": "settings-nav-plugin",
+                                        "aria-current": (p == page && plugin.is_none() && !searching).then_some("page"),
+                                        "data-role": "settings-nav",
+                                        "data-page": p.id(),
                                         onclick: move |_| {
                                             looking.set(String::new());
-                                            on_plugin.call(id.clone());
+                                            on_select.call(p);
                                         },
-                                        {plugin_setting_icon()}
-                                        span { "{title}" }
+                                        {page_icon(p)}
+                                        span { {p.label()} }
+                                        if p == Page::Orders {
+                                            small { if orders_on { {t("settings.on")} } else { {t("settings.off")} } }
+                                        }
+                                    }
+                                }
+                            }
+                            if pages.contains(&Page::Plugins) {
+                                for (id, title) in plugin_pages.clone() {
+                                    li { key: "plugin-{id}",
+                                        button {
+                                            class: "cd-item",
+                                            r#type: "button",
+                                            "aria-current": (plugin.as_deref() == Some(id.as_str()) && !searching).then_some("page"),
+                                            "data-role": "settings-nav-plugin",
+                                            onclick: move |_| {
+                                                looking.set(String::new());
+                                                on_plugin.call(id.clone());
+                                            },
+                                            {plugin_setting_icon()}
+                                            span { "{title}" }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
-            main { class: "cd-main", "data-role": "settings-page-{page.id()}",
-                // Outside of what scrolls, so the name of the page and X stay where they are.
-                header { class: "cd-head",
-                    div { class: "cd-col",
-                        button { class: "cd-back", r#type: "button", "data-role": "settings-to-menu", onclick: move |_| on_back.call(()),
-                            {nav_icon(rsx! { path { d: "m15 18-6-6 6-6" } })}
-                            {t("settings.title")}
+                main { class: "cd-main", "aria-label": "{heading}", "data-role": "settings-page-{page.id()}",
+                    // Keyed, so another page starts at its top.
+                    for at in [format!("{}-{heading}", page.id())] {
+                        div { key: "{at}", class: "cd-scroll", "data-role": "settings-scroll",
+                            div { class: "cd-col", {content.clone()} }
                         }
-                        h1 { {heading.as_str()} }
                     }
                 }
-                // Keyed, so another page starts at its top.
-                for at in [format!("{}-{heading}", page.id())] {
-                    div { key: "{at}", class: "cd-scroll", "data-role": "settings-scroll",
-                        div { class: "cd-col", {content.clone()} }
-                    }
-                }
-            }
-            button {
-                class: "cd-x",
-                r#type: "button",
-                "aria-label": t("settings.close"),
-                title: t("settings.close_esc"),
-                "data-role": "settings-close",
-                onclick: move |_| on_close.call(()),
-                {nav_icon(rsx! { path { d: "M18 6 6 18M6 6l12 12" } })}
             }
             SavedBar {}
         }
@@ -1456,8 +1470,14 @@ mod tests {
             assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 8);
             let mut last = 0;
             for (group, pages) in &want {
-                for text in [group].into_iter().chain(pages) {
-                    let at = last + nav[last..].find(&format!(">{text}<")).expect(text);
+                // The name of a group is read aloud, not shown.
+                let named = format!("<ul aria-label=\"{group}\"");
+                assert!(!nav.contains(&format!("<h2>{group}")), "{group}");
+                for text in [named]
+                    .into_iter()
+                    .chain(pages.iter().map(|p| format!(">{p}<")))
+                {
+                    let at = last + nav[last..].find(&text).expect(&text);
                     last = at + 1;
                 }
             }
@@ -1466,8 +1486,15 @@ mod tests {
                 "aria-current=\"page\" data-role=\"settings-nav\" data-page=\"{}\"",
                 page.id()
             )));
-            assert!(h.contains(&format!("<h1>{}</h1>", page.label())), "{h}");
-            tag(&h, &format!("settings-page-{}", page.id()));
+            // The page is named by the menu, for a screen reader, and in the bar of a narrow window.
+            assert!(
+                tag(&h, &format!("settings-page-{}", page.id()))
+                    .contains(&format!("aria-label=\"{}\"", page.label()))
+            );
+            assert!(h.contains(&format!(
+                "<span class=\"cd-here\">{}</span></h1>",
+                page.label()
+            )));
         }
     }
 
@@ -1535,13 +1562,17 @@ mod tests {
     }
 
     #[test]
-    fn g29_4_the_name_of_the_page_and_x_are_outside_of_what_scrolls() {
+    fn g29_4_the_bar_with_x_is_outside_of_what_scrolls() {
         for page in Page::all() {
             let h = html(page);
-            let scroll = h.find("data-role=\"settings-scroll\"").unwrap();
-            assert!(h.find("<h1").unwrap() < scroll);
-            assert!(h.find("data-role=\"settings-close\"").unwrap() > h.find("</main>").unwrap());
+            let bar = &h[h.find("<header").unwrap()..h.find("</header>").unwrap()];
+            assert!(bar.contains("Cài đặt") && bar.contains("data-role=\"settings-close\""));
             assert!(tag(&h, "settings-close").contains("title=\"Đóng Cài đặt (Esc)\""));
+            assert!(
+                h.find("</header>").unwrap() < h.find("<nav").unwrap(),
+                "over the menu too"
+            );
+            assert_eq!(h.matches("<h1").count(), 1);
         }
         let css = crate::APP_CSS;
         let rule = |name: &str| {
@@ -1550,7 +1581,8 @@ mod tests {
         };
         assert!(rule(".cd-scroll").contains("overflow-y: auto"));
         assert!(rule(".cd-main").contains("min-height: 0"));
-        assert!(!rule(".cd-head").contains("auto"));
+        assert!(rule(".cd-bar").contains("height: 44px"));
+        assert!(rule(".cd-nav").contains("width: 220px"));
     }
 
     #[test]

@@ -775,6 +775,8 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("settings.undone", "Đã hoàn tác"),
     ("settings.changed_since", "mục này vừa được đổi ở chỗ khác"),
     ("settings.find", "Tìm cài đặt"),
+    ("settings.find_hint", "Tìm kiếm"),
+    ("settings.hits", "Kết quả tìm"),
     ("settings.hits_for", "Kết quả cho «{word}»"),
     (
         "settings.no_hit",
@@ -864,6 +866,7 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("settings.close", "Đóng Cài đặt"),
     ("settings.pages", "Trang cài đặt"),
     ("settings.appearance", "Giao diện"),
+    ("settings.to_menu", "Về menu Cài đặt"),
     ("settings.close_esc", "Đóng Cài đặt (Esc)"),
     ("settings.group_app", "Ứng dụng"),
     ("settings.group_ai", "AI"),

@@ -1667,7 +1667,7 @@ fold = true
         assert!(h.contains(">Alpha</span>"), "{h}");
         let h = render(Some("alpha".into()));
         let heading = &h[h.find("<h1").unwrap()..h.find("</h1>").unwrap()];
-        assert!(heading.ends_with(">Alpha"), "{heading}");
+        assert!(heading.ends_with(">Alpha</span>"), "{heading}");
         assert_eq!(h.matches("aria-current=\"page\"").count(), 1);
         crate::a11y::assert_controls_named(&h);
     }

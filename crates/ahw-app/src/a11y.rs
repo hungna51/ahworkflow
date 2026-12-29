@@ -560,6 +560,7 @@ mod tests {
         assert_keyboard_reachable(
             &h,
             &[
+                "settings-close",
                 "settings-find",
                 "settings-nav",
                 "model-new",
@@ -571,7 +572,6 @@ mod tests {
                 "model-test",
                 "model-remove",
                 "cli-rescan",
-                "settings-close",
             ],
         );
     }
@@ -655,11 +655,11 @@ mod tests {
         assert_tab_order(
             &h,
             &[
+                "settings-close",
                 "settings-find",
                 "settings-nav",
                 "lang-zone",
                 "lang-date",
-                "settings-close",
             ],
         );
         // The box of an offset shows with one (G29).
@@ -829,6 +829,7 @@ mod tests {
         assert_tab_order(
             &h,
             &[
+                "settings-close",
                 "settings-nav",
                 "model-new",
                 "model-edit",
@@ -845,7 +846,6 @@ mod tests {
                 "model-cancel",
                 "model-ok",
                 "cli-rescan",
-                "settings-close",
             ],
         );
         assert_dialogs_named(&h);
