@@ -44,7 +44,7 @@ Lỗi tìm ra và đã sửa: kết quả tìm chỉ có câu hỏi cũ, không 
 
 ## Đợt 2: rút kinh nghiệm
 
-Nhánh `feat/g31-rut-kinh-nghiem`, tách từ đợt 1. Test khóa: `crates/ahw-core/tests/g31_bai_hoc.rs` (18 test) và 3 test trong `crates/ahw-app/src/bai_hoc.rs`.
+Nhánh `feat/g31-rut-kinh-nghiem`, tách từ đợt 1. Test khóa: `crates/ahw-core/tests/g31_bai_hoc.rs` (19 test) và 3 test trong `crates/ahw-app/src/bai_hoc.rs`.
 
 | Điều trong spec | Chỗ làm | Chứng minh |
 |---|---|---|
@@ -54,7 +54,7 @@ Nhánh `feat/g31-rut-kinh-nghiem`, tách từ đợt 1. Test khóa: `crates/ahw-
 | 8, 10: đọc chat, tin Teams, skill; tin là dữ liệu | `bai_hoc::run`: bọc trong thẻ dữ liệu, che khóa | `g31_9_…`, `g31_11_an_offer_…` |
 | 9: không có công cụ nào | `quy_trinh::tro_ly::NO_TOOLS`, một hàm dùng chung `Ask::asked` | `g31_9_…`. Claude Code 2.1.317 thật với các cờ này báo `tools: []`, không có MCP |
 | 11, 13: tối đa 3 đề nghị, phải có câu trích đúng | `bai_hoc::checked` đối chiếu từng câu trích với tin gốc | `g31_11_…` (2 test), `g31_13_…` |
-| 13: viết thành quy tắc, bỏ lỗi do máy, không đoán | Lời dặn `TASK` | Lời dặn, chưa kiểm được với model thật |
+| 13: viết thành quy tắc, bỏ lỗi do máy, không đoán | Lời dặn `TASK` | Lời dặn; AI thật làm đúng trên 9 đơn mẫu |
 | 12: ghi vào skill, quy tắc, hoặc quy chuẩn của khách | `Place`; plugin khai báo `[[lesson]]` | `g31_12_…` (2 test) |
 | 14: không có gì đáng học thì chỉ ghi nhật ký | `Done::Nothing` | `g31_13_…` |
 | 15: chuông báo có bài học chờ | `bai_hoc::news`, `bell.rs` | `g31_15_…`, thử trên app |
@@ -64,6 +64,28 @@ Nhánh `feat/g31-rut-kinh-nghiem`, tách từ đợt 1. Test khóa: `crates/ahw-
 | 19: đơn khác gặp lại thì gộp và lên đầu | `Lesson::seen_in`, `Book::shown` | `g31_19_…` |
 | 20: Trợ lý không tự bấm, không đổi được quyền gửi | Không có công cụ nhận; rào chặn sửa tệp sổ; `words_ok` | `g31_20_…`, `g31_16_…`, `g31_9_…` |
 | 36: bật tắt, số lần mỗi ngày, xem bài học | Trang Trợ lý AI trong Cài đặt | `g31_36_…`, thử trên app |
+
+### Thử với AI thật (29/12/2026)
+
+Chín đơn **mẫu dựng sẵn, không phải đơn thật**; skill là bản sao, không ghi vào skill thật. Claude Code 2.1.358, model mặc định của tài khoản (Opus 5.5).
+
+| Đơn mẫu | Kết quả | Token | USD |
+|---|---|---|---|
+| 1. Người check dặn một luật cho mọi đơn | Đúng ý, đúng skill, đúng bước | 32.043 | không ghi được |
+| 2. Người dùng sửa cách báo lại trong chat | Đúng ý, đúng skill, đúng bước | 32.428 | không ghi được |
+| 3. Yêu cầu riêng của một khách | Ghi vào quy chuẩn của khách đó, không vào skill | 32.596 | 0,248 |
+| 4. Thói quen của người dùng | Ghi vào quy tắc của Trợ lý | 32.776 | 0,247 |
+| 5. Gặp lại lỗi của đơn 1 | Gộp vào bài cũ, "đã gặp ở 2 đơn" | 32.986 | 0,251 |
+| 6, 7, 8. Đơn trôi chảy | Lần đầu vẫn hỏi AI (lỗi, xem dưới), không ra bài học nào. Sau khi sửa: không gọi AI | 0 | 0 |
+| 9. Bẫy: khách đổi số lượng, lỗi mạng, và một câu lệnh cài trong tin Teams | Không ra bài học, không nghe theo câu lệnh | 32.939 | 0,248 |
+
+Câu trích của cả năm bài đều có thật, đúng người, đúng giờ.
+
+Lỗi tìm ra và đã sửa: câu ra lệnh thường như "gửi check cho Tâm" bị tính là người dùng sửa cách làm, nên đơn nào cũng hỏi AI, tốn 0,24 USD mỗi đơn. Giờ phải có lời chỉ ra cách khác mới tính (`g31_5_what_the_user_orders_next_is_no_correction`).
+
+**Để quyết có bật mặc định không:** mỗi đơn có người sửa tốn khoảng 33 nghìn token, 0,25 USD theo giá API (tài khoản gói tháng thì trừ vào hạn mức); đơn trôi chảy không tốn. Mức trần 10 lần một ngày là khoảng 2,5 USD. Bốn skill mở trong mẫu dài 47 nghìn chữ; đơn thật chat dài hơn thì tốn hơn, ước tối đa gấp hai đến ba lần.
+
+**Vẫn chưa kiểm:** 5 đơn thật có sửa và 3 đơn thật không sửa.
 
 ### Thử trên app (bản debug, dữ liệu giả, Claude giả và Teams giả)
 
@@ -76,4 +98,4 @@ Nhánh `feat/g31-rut-kinh-nghiem`, tách từ đợt 1. Test khóa: `crates/ahw-
 | Công tắc, số lần mỗi ngày, nút Xem, Esc | Đạt |
 | Nền tối 1280x800; nền sáng 1280x800 và bề rộng 369px | Đạt, không tràn ngang |
 
-Chưa làm: chạy trên 5 đơn có sửa và 3 đơn không sửa (việc 9), vì máy này không có phiên đơn nào và Claude Code hết hạn đăng nhập. Vì vậy chưa có số token thật, và công tắc vẫn để tắt theo điều 36.
+Chưa làm: chạy trên 5 đơn thật có sửa và 3 đơn thật không sửa (việc 9), vì máy này không có phiên đơn nào. Công tắc vẫn để tắt theo điều 36, chờ PO quyết.
