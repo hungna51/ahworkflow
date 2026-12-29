@@ -363,18 +363,20 @@ fn g32_26_a_look_and_a_failed_look_go_to_the_log_with_what_they_took() {
 }
 
 #[test]
-fn g32_27_it_is_off_until_turned_on_and_old_settings_are_read() {
+fn g32_27_it_is_on_unless_turned_off_also_for_old_settings() {
     let s = Settings::default();
-    assert_eq!((s.watch, s.watch_min), (false, 60));
+    assert_eq!((s.watch, s.watch_min), (true, 60));
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("donai")).unwrap();
     std::fs::write(dir.path().join("donai/settings.json"), r#"{"auto": true}"#).unwrap();
     let s = Settings::read(dir.path()).unwrap();
-    assert_eq!((s.auto, s.watch, s.watch_min), (true, false, 60));
+    assert_eq!((s.auto, s.watch, s.watch_min), (true, true, 60));
+    Settings::update(dir.path(), |s| s.watch = false).unwrap();
+    assert!(!Settings::read(dir.path()).unwrap().watch);
 }
 
 #[test]
-fn g32_28_the_assistant_turns_it_on_sets_the_minutes_and_takes_it_back() {
+fn g32_28_the_assistant_turns_it_off_sets_the_minutes_and_takes_it_back() {
     let r = rig();
     let t = r.app_tools();
     let set =
@@ -383,19 +385,19 @@ fn g32_28_the_assistant_turns_it_on_sets_the_minutes_and_takes_it_back() {
         let s = Settings::load(r.dir.path());
         (s.watch, s.watch_min)
     };
-    let done = set("orders.watch", json!(true)).unwrap();
+    let done = set("orders.watch", json!(false)).unwrap();
     set("orders.watch_min", json!(90)).unwrap();
-    assert_eq!(now(), (true, 90));
+    assert_eq!(now(), (false, 90));
     for bad in [json!(5), json!(601), json!("90"), json!(-1)] {
         assert!(set("orders.watch_min", bad.clone()).is_err(), "{bad}");
     }
     assert!(set("orders.watch", json!("có")).is_err());
     // The other settings of the orders stay the user's.
     assert!(set("orders.auto", json!(true)).is_err());
-    assert_eq!(now(), (true, 90));
+    assert_eq!(now(), (false, 90));
     t.call("undo_change", &json!({ "id": done["undo_id"] }))
         .unwrap();
-    assert_eq!(now(), (false, 90));
+    assert_eq!(now(), (true, 90));
     let all = t
         .call("settings_get", &json!({ "page": "assistant" }))
         .unwrap();
