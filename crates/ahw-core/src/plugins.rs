@@ -10,6 +10,7 @@ use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
+use crate::cong_ty::For;
 use crate::context::{Context, Registration};
 use crate::plugin::{self, PluginError, PluginInfo};
 use crate::plugin_limits::PluginLimits;
@@ -398,10 +399,24 @@ impl PluginManager {
 
     /// The settings of plugin `id` as its processes get them (`AHW_SETTING_*`), read now, with
     /// the secret values to hide. A plugin that declares none, or is not there, gets nothing.
+    /// A store plugin gets the connection of the company on the store tabs (G30).
     pub fn process_env(&self, id: &str) -> Result<crate::plugin_settings::ProcessEnv, String> {
+        self.env_of(id, For::Shown)
+    }
+
+    /// [`Self::process_env`] of a store plugin for the company `ma`; `None`: with no connection.
+    pub fn process_env_for(
+        &self,
+        id: &str,
+        ma: Option<&str>,
+    ) -> Result<crate::plugin_settings::ProcessEnv, String> {
+        self.env_of(id, For::One(ma))
+    }
+
+    fn env_of(&self, id: &str, who: For<'_>) -> Result<crate::plugin_settings::ProcessEnv, String> {
         let decls = self.info(id).map(|i| i.settings).unwrap_or_default();
         let store = crate::secrets::store(&self.ctx);
-        crate::plugin_settings::env_for(&self.plugin_dir(id), &decls, store.as_deref())
+        crate::cong_ty::env_for(&self.plugin_dir(id), &decls, store.as_deref(), who).map(|e| e.0)
     }
 
     /// The folder of plugin `id`, where its `settings.json` lives.

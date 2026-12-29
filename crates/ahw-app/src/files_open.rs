@@ -717,22 +717,10 @@ fn main() {{
     }
 
     #[test]
-    fn fl_g10_08_files_nav_button_exists_and_page_all_stays_7() {
-        assert_eq!(Page::ALL.len(), 7, "Page::ALL must stay 7 items");
-        let h = render_settings_frame(Page::Files, Settings::default());
-        assert!(
-            h.contains("data-role=\"settings-nav-files\""),
-            "settings-nav-files missing: {h}"
-        );
-        assert!(
-            h.contains("data-role=\"settings-page-files\""),
-            "settings-page-files missing: {h}"
-        );
-        assert_eq!(
-            h.matches("data-role=\"settings-nav\"").count(),
-            7,
-            "Page::ALL nav count must stay 7"
-        );
+    fn fl_g10_08_the_rules_sit_on_the_storage_page() {
+        let h = render_settings_frame(Page::Storage, Settings::default());
+        assert!(h.contains("data-role=\"files-rules-section\""), "{h}");
+        assert!(h.contains("data-role=\"settings-page-storage\""), "{h}");
     }
 
     #[test]
@@ -910,7 +898,6 @@ fn main() {{
 
         // Strings are translated in Vietnamese and never use "khối".
         for key in [
-            "settings.files",
             "files.rules_empty",
             "files.rule_change",
             "files.rule_remove",
@@ -936,9 +923,9 @@ fn main() {{
             }],
             ..Settings::default()
         };
-        let dark = render_settings_frame(Page::Files, s.clone());
+        let dark = render_settings_frame(Page::Storage, s.clone());
         s.theme = Theme::Light;
-        let light = render_settings_frame(Page::Files, s);
+        let light = render_settings_frame(Page::Storage, s);
 
         for html in [&dark, &light] {
             assert!(html.contains("var(--surface)"), "{html}");

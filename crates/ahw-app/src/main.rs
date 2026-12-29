@@ -12,6 +12,8 @@ mod bell;
 mod calendar;
 mod call_panel;
 mod canvas;
+mod companies_page;
+mod company;
 mod config_form;
 mod dialogs;
 mod display;
@@ -273,6 +275,7 @@ fn main() {
     });
     // Holds every plugin's registrations: it lives in the app context for the whole run.
     let plugins = Arc::new(PluginManager::new(ctx.clone(), &data_dir()));
+    company::begin(&ctx, &plugins, &data_dir());
     let plugin_errors = plugins
         .list()
         .into_iter()
@@ -703,14 +706,26 @@ fn app() -> Element {
         }
     });
     let mut settings_open = use_signal(|| false);
-    let settings_page = use_signal(|| settings::Page::Appearance);
+    let settings_page = use_signal(|| settings::Page::General);
+    // A narrow window shows the page rather than the menu.
+    let mut settings_inside = use_signal(|| false);
     let mut settings_plugin = use_signal(|| None::<String>);
     // The plugin tab shown while the view is Plugin (G5b P7).
     let mut plugin_tab = use_signal(|| None::<(String, String)>);
     // Read here, so the left bar and the tab draw again when a plugin is switched, added or removed.
     let _ = (plugins_rev.0)();
     let plugin_navs = use_context::<Arc<PluginManager>>();
-    let plugin_navs = plugin_tab::with_always(plugin_tab::nav_items(&plugin_navs));
+    // A list that cannot be read still has its tabs: they say what is wrong with it.
+    let book = company::book(&data_dir());
+    let has_company = book
+        .as_ref()
+        .map_or(true, |b| b.as_ref().is_some_and(|b| !b.ds.is_empty()));
+    let store = company::store_plugin(&plugin_navs, book.as_ref().ok().and_then(Option::as_ref));
+    let plugin_navs = plugin_tab::with_stores(
+        plugin_tab::nav_items(&plugin_navs),
+        store.as_deref(),
+        has_company,
+    );
     let plugin_now =
         plugin_tab().filter(|(p, t)| plugin_navs.iter().any(|n| &n.plugin == p && &n.tab == t));
     // A plugin that was just switched off takes its tab with it: back to the workflow.
@@ -1177,6 +1192,7 @@ fn app() -> Element {
                         if let Some(p) = settings::Page::of(rest) {
                             settings_plugin.set(None);
                             page.set(p);
+                            settings_inside.set(true);
                             settings_open.set(true);
                             return Ok(());
                         }
@@ -1184,6 +1200,7 @@ fn app() -> Element {
                     "plugin" if pages.iter().any(|(id, _)| id == rest) => {
                         settings_plugin.set(Some(rest.to_owned()));
                         page.set(settings::Page::Plugins);
+                        settings_inside.set(true);
                         settings_open.set(true);
                         return Ok(());
                     }
@@ -1200,9 +1217,7 @@ fn app() -> Element {
                     }
                     _ => {}
                 }
-                let settings = (settings::Page::ALL.iter())
-                    .chain(&[settings::Page::Plugins, settings::Page::Files])
-                    .map(|p| format!("settings/{}", p.id()));
+                let settings = settings::Page::all().map(|p| format!("settings/{}", p.id()));
                 let all: Vec<String> = ["workflow".to_owned(), "calendar".to_owned()]
                     .into_iter()
                     .chain(settings)
@@ -1213,25 +1228,35 @@ fn app() -> Element {
             }),
         ),
     );
+    // The store plugin of the company on screen (G30).
+    let store_now = move || {
+        let book = company::book(&data_dir()).ok().flatten();
+        company::store_plugin(&consume_context::<Arc<PluginManager>>(), book.as_ref())
+    };
     let open_item = use_callback(move |name: String| {
         use ahw_core::quy_trinh::so_do::{Store, item_of};
-        let (plugin, tab) = match item_of(&name).map(|i| i.store) {
-            Some(Store::Data) => ("ohta-kho", "kho-du-lieu"),
-            _ => ("ohta-kho", "kho-tri-thuc"),
+        let tab = match item_of(&name).map(|i| i.store) {
+            Some(Store::Data) => "kho-du-lieu",
+            _ => "kho-tri-thuc",
         };
-        plugin_tab.set(Some((plugin.to_owned(), tab.to_owned())));
-        view.set(View::Plugin);
+        if let Some(plugin) = store_now() {
+            plugin_tab.set(Some((plugin, tab.to_owned())));
+            view.set(View::Plugin);
+        }
     });
     use_context_provider(|| quy_trinh::OpenItem(open_item));
     let ways = plugin_dl::Ways {
         tab: use_callback(move |tab: &'static str| {
-            plugin_tab.set(Some(("ohta-kho".to_owned(), tab.to_owned())));
-            view.set(View::Plugin);
+            if let Some(plugin) = store_now() {
+                plugin_tab.set(Some((plugin, tab.to_owned())));
+                view.set(View::Plugin);
+            }
         }),
         settings: use_callback(move |()| {
             let (mut page, mut plugin) = (settings_page, settings_plugin);
-            page.set(settings::Page::Plugins);
-            plugin.set(Some("ohta-kho".to_owned()));
+            page.set(settings::Page::Companies);
+            plugin.set(None);
+            settings_inside.set(true);
             settings_open.set(true);
         }),
         workflow: use_callback(move |()| view.set(View::Workflow)),
@@ -1240,7 +1265,6 @@ fn app() -> Element {
         back: use_signal(|| None),
     };
     use_context_provider(|| ways);
-    let ai_on = ai.settings.read().bubble;
     let ai_shown = ai.shown();
     let create = move |()| {
         notice.set(None);
@@ -1344,12 +1368,12 @@ fn app() -> Element {
             on_collapse: move |()| collapsed.set(!collapsed()),
             settings_open: settings_open(),
             on_settings: move |()| settings_open.set(true),
-            on_settings_close: move |()| settings_open.set(false),
             settings: rsx! {
                 settings::SettingsView {
                     settings: look(),
                     page: settings_page,
                     plugin: settings_plugin,
+                    inside: settings_inside,
                     on_close: move |()| settings_open.set(false),
                 }
             },
@@ -1362,7 +1386,7 @@ fn app() -> Element {
             files_max: files.read().maxed,
             on_files_width: move |px: u32| files.write().set_width(px),
             files: rsx! { files_dock::FilesDock {} },
-            assistant: ai_on.then(|| shell::AiButton {
+            assistant: Some(shell::AiButton {
                 open: ai_shown,
                 running: ai.active.read().len(),
                 waiting: !ai.waiting.read().is_empty(),
@@ -1374,7 +1398,7 @@ fn app() -> Element {
             // While the panel shows, its own cards say what waits.
             // Orders are asked in their own windows, so their lines always show.
             waiting: {
-                let mut lines = if ai_on && !ai_shown { ai.waiting.read().clone() } else { Vec::new() };
+                let mut lines = if !ai_shown { ai.waiting.read().clone() } else { Vec::new() };
                 lines.extend(order_waiting());
                 lines
             },
@@ -1401,6 +1425,7 @@ fn app() -> Element {
                     on_add_model: move |()| {
                         let mut page = settings_page;
                         page.set(settings::Page::Models);
+                        settings_inside.set(true);
                         settings_open.set(true);
                     },
                     workflow: tabs
@@ -1527,7 +1552,7 @@ fn app() -> Element {
             Workspace {
                 entries: entries(),
                 tabs: tabs(),
-                grid: look.read().grid,
+                grid: true,
                 on_open: move |dir| tabs.write().open(dir),
                 on_close: move |dir: PathBuf| tabs.write().close(&dir),
                 on_create: create,

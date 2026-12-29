@@ -41,26 +41,25 @@ type Known = (&'static str, &'static str, &'static str, &'static str);
 pub const APP: &[Known] = &[
     (
         "theme",
-        "appearance",
+        "general",
         "Nền tối hay sáng",
         "`dark` hoặc `light`",
     ),
     (
         "accent",
-        "appearance",
+        "general",
         "Màu nhấn",
         "`blue`, `teal`, `indigo`, `purple`, `pink` hoặc `#rrggbb`",
     ),
-    ("grid", "appearance", "Hiện lưới", "true hoặc false"),
     (
         "utc_offset_min",
-        "language",
+        "general",
         "Múi giờ hiển thị, số phút lệch UTC",
         "null theo máy, hoặc số từ -720 đến 840 (Việt Nam 420, Nhật 540)",
     ),
     (
         "date_format",
-        "language",
+        "general",
         "Cách ghi ngày",
         "`dmy` (ngày/tháng/năm) hoặc `ymd`",
     ),
@@ -72,19 +71,19 @@ pub const APP: &[Known] = &[
     ),
     (
         "keepwarm_max",
-        "storage",
+        "assistant",
         "Số hội thoại giữ ấm cùng lúc",
         "số từ 1",
     ),
     (
         "auto_check_updates",
-        "update",
+        "general",
         "Tự kiểm bản mới khi mở app",
         "true hoặc false",
     ),
     (
         "file_open_rules",
-        "files",
+        "storage",
         "Đuôi tệp nào mở bằng phần mềm nào",
         "cả danh sách: [{\"ext\": \"dxf\", \"program\": \"C:\\\\...\\\\x.exe\"}]",
     ),
@@ -103,12 +102,6 @@ pub const ASSISTANT: &[Known] = &[
         "assistant",
         "Trợ lý trả lời bằng tiếng gì",
         "`vi`, hoặc `user` theo tiếng người dùng viết",
-    ),
-    (
-        "assistant.bubble",
-        "assistant",
-        "Dùng bảng trợ lý",
-        "true hoặc false",
     ),
     (
         "assistant.panel_open",
@@ -130,7 +123,7 @@ pub const ASSISTANT: &[Known] = &[
     ),
     (
         "assistant.skills",
-        "assistant",
+        "skills",
         "Skill bật cho trợ lý",
         "cả danh sách tên skill trong thư mục assistant/skills",
     ),
@@ -157,13 +150,8 @@ pub const ASSISTANT: &[Known] = &[
 /// What only the user changes (G22 item 37): (name, page, why).
 pub const USER_ONLY: &[(&str, &str, &str)] = &[
     (
-        "person",
-        "tab/ohta-kho",
-        "tên người dùng máy này ký vào các xác nhận ở Kho tri thức",
-    ),
-    (
         "assistant.levels",
-        "assistant",
+        "skills",
         "mức quyền của công cụ: trợ lý không tự nới quyền cho mình",
     ),
     (
@@ -178,13 +166,17 @@ pub const USER_ONLY: &[(&str, &str, &str)] = &[
     ),
     (
         "auto_orders",
-        "assistant",
+        "orders",
         "\"Tự nhận và gửi đơn\" và danh sách người được phép: quyết định AI tự gửi khi không ai xem",
     ),
 ];
 
 /// Fields the app keeps for itself; no page has them.
 pub const INNER: &[&str] = &[
+    // Always drawn since G29; the field stays so an old file reads.
+    "grid",
+    // The button always shows since G29.
+    "assistant.bubble",
     "window",
     "open_tabs",
     "inspector_width",
@@ -205,7 +197,7 @@ pub(super) fn rows() -> Vec<Row> {
              (`open_page`). Ô bí mật chỉ cho biết là ô bí mật.",
             Level::Read,
             &[],
-            json!({ "page": { "type": "string", "description": "Chỉ lấy một trang, ví dụ appearance, language, storage, files, assistant, update, plugin/<id>" } }),
+            json!({ "page": { "type": "string", "description": "Chỉ lấy một trang, ví dụ general, storage, assistant, skills, plugin/<id>" } }),
         ),
         row(
             "settings_set",
@@ -314,7 +306,7 @@ fn get(t: &Tools, args: &Value) -> Result<Value, String> {
             }
             let values =
                 plugin_settings::load_values(&plugins.plugin_dir(&info.id), &info.settings);
-            for d in &info.settings {
+            for d in &crate::cong_ty::own_settings(&t.data_dir, &info.settings) {
                 let mut one = json!({ "name": format!("{at}/{}", d.key), "page": at,
                     "what": words_of(d), "takes": takes(d) });
                 if d.kind == SettingKind::Secret {

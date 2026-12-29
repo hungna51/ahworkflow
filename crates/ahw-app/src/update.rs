@@ -490,7 +490,6 @@ impl Updater {
 
 /// Every string key G6 adds to `strings.rs`.
 pub const STRING_KEYS: &[&str] = &[
-    "settings.update",
     "update.version",
     "update.auto",
     "update.check_now",

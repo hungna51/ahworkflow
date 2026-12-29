@@ -62,9 +62,9 @@ mod words;
 pub(crate) use tests::{Rig, rig};
 
 pub use claude::Mark;
+pub use claude::Status as ClaudeStatus;
 pub use claude::placeholder as claude_placeholder;
 pub use claude::{Look as ClaudeLook, Open as ClaudeOpen, look as find_claude};
-pub use claude::{MODELS as CLAUDE_MODELS, PREFIX as CLAUDE_PREFIX, Status as ClaudeStatus};
 
 /// The name under which the chat of an order is kept warm, beside the chats of the panel.
 pub fn order_chat_key(order: &OrderRef) -> String {

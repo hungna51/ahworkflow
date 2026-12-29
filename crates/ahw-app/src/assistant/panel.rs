@@ -68,7 +68,7 @@ pub struct AssistantState {
 impl AssistantState {
     pub fn shown(&self) -> bool {
         let s = self.settings.read();
-        s.bubble && s.panel_open
+        s.panel_open
     }
 
     /// Shows or hides the panel, and keeps it that way.
@@ -356,7 +356,7 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
                 if *active.peek() != busy {
                     active.set(busy);
                 }
-                let shown = settings.peek().bubble && settings.peek().panel_open;
+                let shown = settings.peek().panel_open;
                 if tick % UPDATE_TICKS == UPDATE_TICKS - 1 {
                     a.claude().update_daily(a.data_dir());
                 }

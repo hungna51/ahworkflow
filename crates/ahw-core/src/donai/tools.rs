@@ -23,6 +23,8 @@ use crate::assistant::ask::{self, ASK_USER, Picture, Question};
 use crate::assistant::picture;
 use crate::assistant::session::{SessionEvent, Sessions};
 use crate::claude::{OrderSession, OrderTool};
+use crate::cong_ty::{self, Company};
+use crate::context::Context;
 
 /// The status an order gets beside its others with a question (item 46c).
 const ASKED: &str = "Câu hỏi - xác nhận";
@@ -44,6 +46,8 @@ pub struct Desk {
     data_dir: PathBuf,
     teams: Arc<Teams>,
     board: Arc<Board>,
+    /// The company whose store the session may ask, and no other (G30).
+    company: Option<(Context, Company)>,
     /// The kinds sent for in this turn: a second one of a kind waits for the PO.
     asked: Mutex<Vec<SendKind>>,
 }
@@ -55,8 +59,27 @@ impl Desk {
             data_dir: data_dir.to_owned(),
             teams,
             board,
+            company: None,
             asked: Mutex::default(),
         }
+    }
+
+    /// The session may read the store of `company`.
+    pub fn with_company(mut self, ctx: Context, company: Company) -> Self {
+        self.company = Some((ctx, company));
+        self
+    }
+
+    fn store_tools(&self) -> Vec<OrderTool> {
+        let Some((ctx, company)) = &self.company else {
+            return Vec::new();
+        };
+        (cong_ty::read_tools(ctx, company).iter())
+            .map(|d| {
+                let words = format!("Kho của {}. {}", company.ten, d.description);
+                tool(&d.name, &words, d.input_schema.clone(), Level::Read)
+            })
+            .collect()
     }
 
     /// The only way anything of a session leaves the machine.
@@ -288,7 +311,13 @@ impl Desk {
             "gui_cau_hoi" => self.send(SendKind::Question, args),
             "nop_bai" => self.send(SendKind::Submit, args),
             ASK_USER => self.policy(args),
-            _ => Err(format!("công cụ `{name}` không có trong phiên đơn")),
+            _ => match &self.company {
+                Some((ctx, c)) if self.store_tools().iter().any(|t| t.spec.name == name) => {
+                    let folder = self.order.folder(&self.data_dir);
+                    cong_ty::call_fixed(ctx, name, args, &c.ma, &folder)
+                }
+                _ => Err(format!("công cụ `{name}` không có trong phiên đơn")),
+            },
         }
     }
 }
@@ -417,7 +446,7 @@ pub fn order_session(desk: Arc<Desk>) -> OrderSession {
         "tep": {"type": "array", "items": {"type": "string"},
                 "description": "Ảnh minh hoạ hoặc tệp gửi kèm, đường dẫn trong thư mục đơn (thư mục đang làm, hoặc thư mục con mang mã đơn trong thư mục được dùng)"}
     }, "required": ["noi_dung"]});
-    let tools = vec![
+    let mut tools = vec![
         tool(
             "doc_don",
             "Đọc các cột của đơn đang làm.",
@@ -453,6 +482,7 @@ pub fn order_session(desk: Arc<Desk>) -> OrderSession {
             Level::Direct,
         ),
     ];
+    tools.extend(desk.store_tools());
     OrderSession {
         env: plugin_env(&outbox_dir(&desk.data_dir)),
         tools,

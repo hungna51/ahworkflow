@@ -158,6 +158,29 @@ pub const WORK: &[(&str, &str, By)] = &[
         "đổi giờ làm, ngày làm trong tuần, ngày lễ",
         Tools(&["calendar_hours"]),
     ),
+    // Các kho
+    (
+        "Các kho",
+        "xem công ty, trạng thái kho, kiểm tra kho",
+        Tools(&["company_list"]),
+    ),
+    (
+        "Các kho",
+        "thêm công ty, đổi tên, đổi nơi lưu kho",
+        Tools(&["company_save"]),
+    ),
+    ("Các kho", "nhập khóa kho", Tools(&["set_key"])),
+    ("Các kho", "bỏ công ty", Tools(&["company_remove"])),
+    (
+        "Các kho",
+        "gắn danh sách đơn hoặc một đơn với công ty",
+        Tools(&["company_assign"]),
+    ),
+    (
+        "Các kho",
+        "đổi công ty đang xem ở hai tab kho",
+        Tools(&["company_show"]),
+    ),
     // Cài đặt
     (
         "Cài đặt",

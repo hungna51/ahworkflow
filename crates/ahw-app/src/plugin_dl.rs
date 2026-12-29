@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use ahw_core::plugin_kho::Kho;
 use ahw_core::plugin_kho_dl::DRAWINGS;
-use ahw_core::settings::{Settings, SettingsStore};
+use ahw_core::settings::SettingsStore;
 use dioxus::prelude::*;
 use serde_json::Value;
 
@@ -111,21 +111,13 @@ pub fn DataScreen(
     let display = crate::display::use_display();
     let settings = try_use_context::<Arc<SettingsStore>>();
     let desk = use_context_provider(|| {
-        let person = (settings.as_ref()).map_or_else(String::new, |s| s.get().person.clone());
-        let desk = Desk::new(person);
-        let mut on = desk.on;
-        on.set(true);
-        desk
+        let mut d = Desk::new(String::new());
+        d.on.set(true);
+        d
     });
+    let who_again = use_signal(|| 0u32);
+    crate::company::use_person(desk.person, who_again);
     let vectors = Vectors::hook(settings.clone());
-    let keep_name = use_callback(move |person: String| {
-        if let Some(s) = &settings {
-            let next = Settings { person, ..s.get() };
-            if let Err(e) = s.save(next) {
-                eprintln!("settings.json: {e}");
-            }
-        }
-    });
     let mut tab = use_signal(|| first);
     let mut orders = Orders::hook();
     let plates = Plates::hook();
@@ -297,7 +289,7 @@ pub fn DataScreen(
                 {toast_of(DRAWINGS, talk, disabled)}
             }
             if (desk.asking)() {
-                WhoBox { desk, keep: keep_name }
+                WhoBox { desk, again: who_again }
             }
         }
     }
@@ -840,8 +832,8 @@ mod tests {
         p.press("dl-luu-ten");
         // Nobody said who they are yet.
         holds(&p.html(), &["kho-ai"]);
-        p.write("kho-ten-toi", "An");
-        p.press("kho-ai-ghi");
+        crate::company::SIGNED_IN.set("An".to_owned());
+        p.press("kho-ai-doc");
         let sent = SENT.with_borrow(|all| Value::from(all.clone()).to_string());
         holds(
             &sent,
