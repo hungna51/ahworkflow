@@ -98,8 +98,7 @@ Lỗi tìm ra và đã sửa: câu ra lệnh thường như "gửi check cho Tâ
 | Công tắc, số lần mỗi ngày, nút Xem, Esc | Đạt |
 | Nền tối 1280x800; nền sáng 1280x800 và bề rộng 369px | Đạt, không tràn ngang |
 
-<<<<<<< HEAD
-Chưa làm: chạy trên 5 đơn có sửa và 3 đơn không sửa (việc 9), vì máy này không có phiên đơn nào và Claude Code hết hạn đăng nhập. Vì vậy chưa có số token thật, và công tắc vẫn để tắt theo điều 36.
+Chưa làm: chạy trên 5 đơn thật có sửa và 3 đơn thật không sửa (việc 9), vì máy này không có phiên đơn nào. Công tắc vẫn để tắt theo điều 36, chờ PO quyết.
 
 ## Đợt 3: làm tới khi đạt
 
@@ -143,6 +142,3 @@ Claude Code 2.1.358, chat dùng Sonnet, bản debug, dữ liệu dựng sẵn. T
 | Nền tối và nền sáng 1280x800, nền tối bề rộng 369px | Đạt, không tràn ngang |
 
 Giới hạn: mục tiêu chỉ dùng trong chat của Trợ lý, chưa dùng trong phiên đơn.
-=======
-Chưa làm: chạy trên 5 đơn thật có sửa và 3 đơn thật không sửa (việc 9), vì máy này không có phiên đơn nào. Công tắc vẫn để tắt theo điều 36, chờ PO quyết.
->>>>>>> feat/g31-rut-kinh-nghiem
