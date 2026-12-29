@@ -41,17 +41,18 @@ impl Dot {
 }
 
 /// Where the bars "Đã tóm tắt N tin cũ" go: after the last line each summary took the place of,
-/// with the number of messages up to there. The lines themselves all stay in the chat.
-fn summary_bars(lines: &[Line]) -> BTreeMap<usize, usize> {
+/// with the number of messages up to there and the summary's own line. The lines themselves all stay
+/// in the chat.
+fn summary_bars(lines: &[Line]) -> BTreeMap<usize, (usize, usize)> {
     let mut bars = BTreeMap::new();
-    for l in lines {
+    for (own, l) in lines.iter().enumerate() {
         if let E::Summary { upto, .. } = l.event {
             let at = upto.min(lines.len().saturating_sub(1));
             let said = lines[..=at]
                 .iter()
                 .filter(|l| matches!(l.event, E::User { .. } | E::Assistant { .. }))
                 .count();
-            bars.insert(at, said);
+            bars.insert(at, (said, own));
         }
     }
     bars
@@ -269,7 +270,12 @@ fn result_block(ok: bool, summary: &str) -> Element {
     }
 }
 
-fn items(lines: &[Line], running: bool, pictures: &BTreeMap<String, Arc<str>>) -> Vec<Item> {
+/// Each with the number of its line, to go to; `None` for what is no line of the chat.
+fn items(
+    lines: &[Line],
+    running: bool,
+    pictures: &BTreeMap<String, Arc<str>>,
+) -> Vec<(Option<usize>, Item)> {
     let seen = Seen::of(lines, pictures);
     let bars = summary_bars(lines);
     let calls: Vec<&str> = lines
@@ -282,9 +288,10 @@ fn items(lines: &[Line], running: bool, pictures: &BTreeMap<String, Arc<str>>) -
     let mut out = Vec::new();
     let mut pictures = 0;
     for (i, line) in lines.iter().enumerate() {
+        let mut put = |item: Item| out.push((Some(i), item));
         match &line.event {
             E::Images { files } => pictures = files.len(),
-            E::User { text } => out.push(Item::User {
+            E::User { text } => put(Item::User {
                 text: text.clone(),
                 images: std::mem::take(&mut pictures),
             }),
@@ -304,7 +311,7 @@ fn items(lines: &[Line], running: bool, pictures: &BTreeMap<String, Arc<str>>) -
                 if text.is_empty() && !numbers {
                     continue;
                 }
-                out.push(Item::Node(
+                put(Item::Node(
                     Dot::Plain,
                     rsx! {
                         div { "data-role": "msg-assistant", title: numbers.then_some(tip),
@@ -319,12 +326,12 @@ fn items(lines: &[Line], running: bool, pictures: &BTreeMap<String, Arc<str>>) -
             }
             E::ToolCall { id, tool, args, .. } => {
                 let (dot, body) = call_node(id, tool, args, &seen, running);
-                out.push(Item::Node(dot, body));
+                put(Item::Node(dot, body));
             }
             // A result whose call is not in the list is drawn alone.
             E::ToolResult { id, ok, summary } if !calls.contains(&id.as_str()) => {
                 let dot = if *ok { Dot::Ok } else { Dot::Error };
-                out.push(Item::Node(dot, result_block(*ok, summary)));
+                put(Item::Node(dot, result_block(*ok, summary)));
             }
             E::Confirm { id, state, .. } => {
                 // One line per card, with its last state.
@@ -349,7 +356,7 @@ fn items(lines: &[Line], running: bool, pictures: &BTreeMap<String, Arc<str>>) -
                         }
                         None => (what, None),
                     };
-                    out.push(Item::Node(
+                    put(Item::Node(
                         dot,
                         rsx! {
                             p { class: "break-words text-[var(--text-muted)]", "data-role": "msg-confirm", {word} ": " {what} }
@@ -363,7 +370,7 @@ fn items(lines: &[Line], running: bool, pictures: &BTreeMap<String, Arc<str>>) -
                     ));
                 }
             }
-            E::Error { text } => out.push(Item::Node(
+            E::Error { text } => put(Item::Node(
                 Dot::Error,
                 rsx! {
                     div { class: "text-[var(--err)]", role: "alert", "data-role": "msg-error",
@@ -371,17 +378,17 @@ fn items(lines: &[Line], running: bool, pictures: &BTreeMap<String, Arc<str>>) -
                     }
                 },
             )),
-            E::Cancelled => out.push(Item::Node(
+            E::Cancelled => put(Item::Node(
                 Dot::Plain,
                 rsx! { p { class: "text-[var(--text-muted)]", "data-role": "msg-cancelled", {t("assistant.cancelled")} } },
             )),
-            E::SystemNote { text } => out.push(Item::Node(
+            E::SystemNote { text } => put(Item::Node(
                 Dot::Plain,
                 rsx! { p { class: "text-[var(--text-muted)]", "data-role": "msg-note", {text.clone()} } },
             )),
             // A diff whose call is not in the list is drawn alone.
             E::Diff { id, path, lines } if !calls.contains(&id.as_str()) => {
-                out.push(Item::Node(Dot::Plain, diff_block(path, lines)));
+                put(Item::Node(Dot::Plain, diff_block(path, lines)));
             }
             E::ToolResult { .. }
             | E::Summary { .. }
@@ -392,14 +399,17 @@ fn items(lines: &[Line], running: bool, pictures: &BTreeMap<String, Arc<str>>) -
             | E::Engine { .. }
             | E::Limit { .. } => {}
         }
-        if let Some(n) = bars.get(&i) {
-            out.push(Item::Bar(*n));
+        if let Some((n, own)) = bars.get(&i) {
+            out.push((Some(*own), Item::Bar(*n)));
         }
     }
     if running {
-        out.push(Item::Node(
-            Dot::Running,
-            rsx! { p { class: "text-[var(--text-muted)]", role: "status", "data-role": "assistant-running", {t("assistant.running")} } },
+        out.push((
+            None,
+            Item::Node(
+                Dot::Running,
+                rsx! { p { class: "text-[var(--text-muted)]", role: "status", "data-role": "assistant-running", {t("assistant.running")} } },
+            ),
         ));
     }
     out
@@ -414,7 +424,7 @@ pub fn Transcript(
     let items = items(&lines, running, &pictures);
     // Whether the line under each one is on the timeline too: it gets the connecting line.
     let joined: Vec<bool> = (0..items.len())
-        .map(|i| matches!(items.get(i + 1), Some(Item::Node(..))))
+        .map(|i| matches!(items.get(i + 1), Some((_, Item::Node(..)))))
         .collect();
     rsx! {
         // Reversed, so the newest line stays in view; the content still reads from the top.
@@ -428,8 +438,8 @@ pub fn Transcript(
                 if lines.is_empty() {
                     p { class: "text-[var(--text-muted)]", {t("assistant.empty")} }
                 }
-                for (i, item) in items.into_iter().enumerate() {
-                    div { key: "{i}",
+                for (i, (at, item)) in items.into_iter().enumerate() {
+                    div { key: "{i}", "data-at": at.map(|n| n.to_string()),
                         match item {
                             Item::User { text, images } => rsx! {
                                 div { class: "flex justify-end pb-3.5 pl-10",

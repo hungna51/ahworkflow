@@ -1084,6 +1084,7 @@ fn Loaded(
             ai: ai.clone(),
             settings,
             ai_first: false,
+            ai_line: None,
         };
         if order_tpl.0.peek().as_ref() != Some(&next) {
             order_tpl.0.set(Some(next));
@@ -1151,6 +1152,7 @@ fn Loaded(
                                 ai: ai.clone(),
                                 settings,
                                 ai_first: false,
+                                ai_line: None,
                             };
                             if let Err(e) = crate::order_window::open(open) {
                                 panel.write().notice = Some(e);

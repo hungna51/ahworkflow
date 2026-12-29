@@ -247,6 +247,11 @@ pub const WORK: &[(&str, &str, By)] = &[
     ),
     (
         "Khung app",
+        "tìm lời cũ trong mọi chat và phiên AI theo đơn, mở đúng chỗ",
+        Tools(&["chat_search", "chats"]),
+    ),
+    (
+        "Khung app",
         "trả lời thẻ xin phép và thẻ câu hỏi của trợ lý",
         User("trợ lý sẽ tự cho phép mình"),
     ),

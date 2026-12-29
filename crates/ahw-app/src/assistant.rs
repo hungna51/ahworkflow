@@ -23,6 +23,7 @@ use ahw_core::assistant::draft::Summary;
 use ahw_core::assistant::engines::{self, Engines};
 use ahw_core::assistant::hub::FlowHub;
 use ahw_core::assistant::pool::{ChatCard, ChatInfo, ChatPool, ChatState, MakeAgent};
+use ahw_core::assistant::search;
 use ahw_core::assistant::session::{Line, SessionEvent as E, SessionInfo, Sessions};
 use ahw_core::assistant::tools::{Host as ToolHost, Tools};
 use ahw_core::assistant::{AssistantSettings, Redactor};
@@ -45,6 +46,7 @@ use crate::strings::t;
 mod claude;
 mod claude_ui;
 mod composer;
+mod find;
 mod later;
 pub(crate) mod markdown;
 mod panel;
@@ -98,6 +100,7 @@ pub fn order_model_name(engines: &Engines, model: Option<&str>) -> String {
 pub use ahw_core::assistant::pool::MAX_RUNNING;
 pub use claude_ui::{Act, Extra, Pop, cold_line, heat_button, heat_icon, heat_popup};
 pub use composer::{Composer, Menu};
+pub use find::{OpenAt, jump};
 pub use panel::{AssistantPanel, AssistantState, limits_age, use_assistant};
 pub use picker::{Quota, Tab, claude_quota, quota_popup, quota_ring};
 pub use question::{AskCard, AskDraft};
@@ -534,6 +537,17 @@ impl Assistant {
         let log = self.sessions().open(id);
         let lines = log.and_then(|l| l.events()).unwrap_or_default();
         mask_lines(&r, lines)
+    }
+
+    /// What was said in old chats, every key masked.
+    pub fn search(&self, q: &search::Query) -> Result<search::Found, String> {
+        let mut found = search::search(&self.data_dir, q)?;
+        let r = self.redactor();
+        for hit in &mut found.hits {
+            hit.name = r.redact(&hit.name);
+            hit.words = r.redact(&hit.words);
+        }
+        Ok(found)
     }
 
     /// The picture `file` kept with chat `id`, as a `data:` address.
@@ -1196,6 +1210,11 @@ pub fn ChatBox(
     /// The coordinator chat: pinned in the list, its name is fixed.
     #[props(default)]
     pinned: Option<String>,
+    /// What the search box over the list of chats found.
+    #[props(default)]
+    found: Option<Result<search::Found, String>>,
+    #[props(default)] on_find: EventHandler<Option<search::Query>>,
+    #[props(default)] on_open_at: EventHandler<(String, usize)>,
     /// Stays above the messages: the status table of the coordinator chat.
     top: Option<Element>,
 ) -> Element {
@@ -1240,6 +1259,7 @@ pub fn ChatBox(
             class: "relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--bg)] text-[13px] leading-normal",
             "aria-label": t("assistant.box"),
             "data-role": "assistant-box",
+            "data-chat": view.current.clone(),
             // Esc closes the open lists.
             onkeydown: move |e: KeyboardEvent| {
                 if e.key() == Key::Escape {
@@ -1285,13 +1305,15 @@ pub fn ChatBox(
                 if view.list_open {
                     div { class: "absolute left-2.5 right-2.5 top-11 z-20 rounded-[10px] border border-[var(--border-c)] bg-[var(--surface)] p-1.5 shadow-xl",
                         if let Some(m) = multi.clone() {
-                            ChatRows {
-                                chats: m.chats,
-                                current: view.current.clone(),
-                                on_open: move |id| on_open_chat.call(id),
-                                on_stop: move |id| on_stop_chat.call(id),
-                                marks: extra.marks.clone(),
-                                pinned: pinned.clone(),
+                            find::ChatFind { found, on_find, on_open: on_open_at,
+                                ChatRows {
+                                    chats: m.chats,
+                                    current: view.current.clone(),
+                                    on_open: move |id| on_open_chat.call(id),
+                                    on_stop: move |id| on_stop_chat.call(id),
+                                    marks: extra.marks.clone(),
+                                    pinned: pinned.clone(),
+                                }
                             }
                         } else {
                             ChatList {
@@ -2538,3 +2560,6 @@ mod g19d_tests;
 
 #[cfg(test)]
 mod g19e_tests;
+
+#[cfg(test)]
+mod g31_tests;

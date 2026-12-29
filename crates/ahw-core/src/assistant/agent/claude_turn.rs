@@ -340,7 +340,9 @@ impl Agent {
                  mcp__ahw__rules rồi nói đã ghi gì; không ghi mật khẩu hay khóa. Trước khi sửa \
                  trong một dự án có tệp CLAUDE.md riêng thì đọc tệp đó. Lệnh chạy lâu thì cho \
                  chạy nền rồi trả lời luôn: xong việc bạn sẽ được gọi lại. Hẹn giờ, nhắc lại thì \
-                 đặt bằng mcp__ahw__schedule.",
+                 đặt bằng mcp__ahw__schedule. Người dùng nhắc việc cũ, chat cũ thì tìm bằng \
+                 mcp__ahw__chat_search rồi trả lời kèm liên kết; số liệu của đơn và kho thì đọc lại \
+                 từ nguồn.",
             );
             // In the data folder Claude Code reads the file by itself.
             if !cwd.starts_with(&self.data_dir)

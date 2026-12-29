@@ -11,12 +11,14 @@ use ahw_core::assistant::AssistantSettings;
 use ahw_core::assistant::ask::{self, ASK_USER};
 use ahw_core::assistant::confirm::Decision;
 use ahw_core::assistant::pool::{ChatCard, ChatInfo, ChatState};
+use ahw_core::assistant::search::{Found, Query};
 use ahw_core::assistant::session::{Line, SessionEvent as E};
 use dioxus::prelude::*;
 
 use super::claude::{self, now_ms};
 use super::claude_ui::{Act, Extra, Pop, Switch};
 use super::composer::{Menu, MenuKind, chosen, menu_of};
+use super::find::OpenAt;
 use super::later::Later;
 use super::picker;
 use super::question::AskDraft;
@@ -93,6 +95,17 @@ impl AssistantState {
     /// The list of chats is read again at once.
     pub fn reread(mut self) {
         self.fresh.set(true);
+    }
+
+    /// Puts chat `id` on screen, at line `line` of it.
+    pub fn open_at(mut self, id: String, line: usize) {
+        let root = format!("[data-role=assistant-box][data-chat=\"{id}\"]");
+        if self.current.peek().as_ref() == Some(&id) {
+            self.list_open.set(false);
+        } else {
+            self.open_chat(id);
+        }
+        super::jump(&root, line);
     }
 
     /// Puts chat `id` on screen.
@@ -532,6 +545,31 @@ pub fn AssistantPanel(
             }
         }
     });
+    let mut found = use_signal(|| None::<Result<Found, String>>);
+    // Only the newest question may change what is shown.
+    let mut asked = use_signal(|| 0u64);
+    let on_find = {
+        let a = ctx.assistant.clone();
+        move |q: Option<Query>| {
+            let mine = *asked.peek() + 1;
+            asked.set(mine);
+            let Some(q) = q else {
+                return found.set(None);
+            };
+            let a = a.clone();
+            spawn(async move {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                if *asked.peek() != mine {
+                    return;
+                }
+                let got = tokio::task::spawn_blocking(move || a.search(&q)).await;
+                if *asked.peek() == mine {
+                    found.set(Some(got.map_err(|e| e.to_string()).and_then(|r| r)));
+                }
+            });
+        }
+    };
+    let open_at = try_use_context::<OpenAt>();
     let a = ctx.assistant.clone();
     let current_running = current
         .read()
@@ -781,7 +819,16 @@ pub fn AssistantPanel(
                 fresh.set(true);
             },
             on_new: new_chat,
+            found: found(),
+            on_find,
+            on_open_at: move |(id, line): (String, usize)| match open_at {
+                Some(OpenAt(open)) => open.call((id, line)),
+                None => state.open_at(id, line),
+            },
             on_toggle_list: move |()| {
+                // The box starts empty each time.
+                asked += 1;
+                found.set(None);
                 list_open.set(!list_open());
                 model_open.set(false);
                 menu.set(None);
