@@ -420,6 +420,10 @@ impl Tools {
                     args.get("days").unwrap_or(&Value::Null)
                 ),
             },
+            "set_key" if args["cong_ty"].is_string() => format!(
+                "Đặt khóa kho của công ty `{}` (bạn tự nhập ở đây)",
+                arg("cong_ty")
+            ),
             "set_key" if args["plugin"].is_string() => format!(
                 "Đặt ô bí mật `{}` của plugin `{}` (bạn tự nhập ở đây)",
                 arg("setting"),
@@ -573,8 +577,12 @@ impl Tools {
             for t in out.iter_mut().map(|t| &mut t.spec) {
                 if t.name == "set_key" || t.name == "delete_key" {
                     t.description += " Hoặc của một ô bí mật của plugin: truyền `plugin` và `setting` thay cho `model`.";
-                    t.input_schema =
-                        schema(&["model:string?", "plugin:string?", "setting:string?"]);
+                    let mut takes = vec!["model:string?", "plugin:string?", "setting:string?"];
+                    if t.name == "set_key" {
+                        t.description += " Khóa kho của một công ty: truyền `cong_ty`.";
+                        takes.push("cong_ty:string?");
+                    }
+                    t.input_schema = schema(&takes);
                 }
             }
             out.extend(app::rows().iter().map(|r| ToolInfo {
@@ -592,7 +600,7 @@ impl Tools {
                     spec: ToolSpec {
                         name,
                         description: def.description.clone(),
-                        input_schema: def.input_schema.clone(),
+                        input_schema: tool::schema_of(&self.ctx, &def),
                     },
                     level: self.level(&def.name, &Value::Null).unwrap_or(Level::Ask),
                 });
@@ -763,6 +771,12 @@ impl Tools {
             "set_key" => {
                 let secret =
                     secret.ok_or("`set_key` cần khóa do người dùng nhập ở thẻ xác nhận")?;
+                if args["cong_ty"].is_string() {
+                    if secret.trim().is_empty() {
+                        return Err("khóa không được để trống".into());
+                    }
+                    return app::companies::set_key(self, text("cong_ty")?, secret.trim());
+                }
                 if args["plugin"].is_string() {
                     if secret.trim().is_empty() {
                         return Err("khóa không được để trống".into());
