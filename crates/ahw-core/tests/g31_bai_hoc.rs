@@ -269,6 +269,32 @@ fn g31_5_an_order_nobody_corrected_asks_nothing() {
     assert_eq!(r.run(&["ok"], &ask), Ok(Done::Smooth));
 }
 
+/// Found with the real model: "gửi check cho Tâm" was taken for a correction, and every smooth order
+/// asked the AI.
+#[test]
+fn g31_5_what_the_user_orders_next_is_no_correction() {
+    let ask = Fake::new(&offers(vec![one(OLD, NEW, SAID)]));
+    let r = setup();
+    for next in [
+        "gửi check cho Tâm",
+        "Làm tiếp đi, xong báo anh",
+        "Gửi cả bộ cho Tâm, đúng chữ trên phiếu",
+        "CAP rồi gửi hoàn thành giúp anh nhé",
+    ] {
+        r.say(&[E::User { text: next.into() }]);
+        assert_eq!(r.run(&["ok"], &ask), Ok(Done::Smooth), "{next}");
+    }
+    for other in [
+        "Đừng xếp theo tên mẫu này nữa",
+        "Ô này sai rồi em",
+        "sao lại điền số 0 ở đây",
+    ] {
+        let r = setup();
+        r.say(&[E::User { text: other.into() }]);
+        assert_ne!(r.run(&["ok"], &ask), Ok(Done::Smooth), "{other}");
+    }
+}
+
 #[test]
 fn g31_4_a_checker_a_second_check_or_the_user_correcting_it_is_reason_enough() {
     let nothing = offers(vec![]);
