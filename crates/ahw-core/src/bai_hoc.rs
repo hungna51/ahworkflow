@@ -491,6 +491,26 @@ fn only_yes(text: &str, names: &[&str]) -> bool {
         .all(|w| YES.contains(&w.as_str()))
 }
 
+/// Words of somebody who says that it should be done another way; without marks and spaces, as
+/// [`loose`] gives them.
+const OTHERWISE: &[&str] = &[
+    "sai", "sua", "nham", "thieu", "thua", "quen", "phai", "sao", "lai", "nho", "khac", "thay",
+    "them", "doi", "khong",
+];
+/// Those that are another word without their marks: "đúng", "bộ", "chữ".
+const WITH_MARKS: &[&str] = &["đừng", "bỏ", "chứ"];
+
+/// Whether the user corrects how it is done, and does not only say what comes next: "gửi check cho
+/// Tâm" is in every order.
+fn corrects(text: &str) -> bool {
+    let low = text.to_lowercase();
+    let said: Vec<&str> = (low.split(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let otherwise = |w: &&str| WITH_MARKS.contains(w) || OTHERWISE.contains(&loose(w).as_str());
+    said.len() > 2 && !only_yes(text, &[]) && said.iter().any(otherwise)
+}
+
 /// What the app adds when it hands a message over again.
 fn by_app(text: &str) -> bool {
     let of_app = [
@@ -530,8 +550,7 @@ fn chat_talk(events: Vec<crate::assistant::session::Line>, offset_min: i32) -> T
         if own {
             answered = true;
         } else {
-            let words = text.split_whitespace().count();
-            corrected |= answered && words > 2 && !only_yes(&text, &[]);
+            corrected |= answered && corrects(&text);
         }
         let at = local(l.time_ms, offset_min);
         said.push(Said {
