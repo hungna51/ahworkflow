@@ -953,6 +953,7 @@ mod tests {
                 setting_groups: Vec::new(),
                 tabs: Vec::new(),
                 file_menus: Vec::new(),
+                lessons: Vec::new(),
                 commands: Vec::new(),
                 listen: None,
             },

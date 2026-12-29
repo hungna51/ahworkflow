@@ -47,4 +47,5 @@ Ngày: 28/12/2026, sửa 29/12/2026 theo kiểu trang Cài đặt của Claude d
 - **Nhật ký:** nút "Hoàn tác việc này" chỉ còn ở đúng dòng hoàn tác được. Trước đây dòng nào cũng có nút nhưng mờ.
 - **Xóa model rồi hoàn tác:** model trở lại, khóa đã lưu thì không. Hộp hỏi có nói trước.
 - **Trang Các kho** (G30, đã vào `main`) vẽ lại bằng cùng kiểu hàng; việc từng nút làm không đổi. Hỏi trước khi bỏ công ty nay là hộp hỏi chung, Esc đóng được.
+- **G31** đã vào `main`: ô số lượt tối đa và phần Rút kinh nghiệm ở trang Trợ lý vẽ lại bằng cùng kiểu hàng, tìm được bằng ô Tìm kiếm.
 - Chưa thử: tải và cài bản cập nhật thật, tìm người thật trên Teams, thử kết nối model bằng khóa thật.

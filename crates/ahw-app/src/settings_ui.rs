@@ -298,6 +298,20 @@ pub const ROWS: &[(Page, &str, &str, &str)] = &[
     (Page::Actions, "actions", "settings.actions", "actions.note"),
     (Page::Assistant, "language", "asp.language", ""),
     (Page::Assistant, "steps", "asp.steps", "asp.steps_note"),
+    (
+        Page::Assistant,
+        "goal-turns",
+        "asp.goal_turns",
+        "asp.goal_turns_hint",
+    ),
+    (Page::Assistant, "learn", "asp.learn_on", "asp.learn_about"),
+    (
+        Page::Assistant,
+        "learn-max",
+        "asp.learn_max",
+        "asp.learn_max_hint",
+    ),
+    (Page::Assistant, "lessons", "asp.learn_waiting", ""),
     (Page::Assistant, "claude", "asp.cc_here", "asp.cc_here_hint"),
     (
         Page::Assistant,

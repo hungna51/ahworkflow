@@ -196,6 +196,18 @@ pub(crate) fn call_for(
     run(ctx, name, &def, args, (workspace, "", &[]), who)
 }
 
+/// Runs a tool for the company `who` says, once the user has said yes to this very call.
+pub(crate) fn call_agreed(
+    ctx: &Context,
+    name: &str,
+    args: &Value,
+    workspace: &Path,
+    who: For<'_>,
+) -> Result<Value, String> {
+    let def = get(ctx, name).ok_or_else(|| format!("không có công cụ `{name}`"))?;
+    run(ctx, name, &def, args, (workspace, "", &[]), who)
+}
+
 fn run(
     ctx: &Context,
     name: &str,

@@ -10,13 +10,16 @@ use std::time::Duration;
 use ahw_core::assistant::AssistantSettings;
 use ahw_core::assistant::ask::{self, ASK_USER};
 use ahw_core::assistant::confirm::Decision;
+use ahw_core::assistant::muc_tieu::Goal;
 use ahw_core::assistant::pool::{ChatCard, ChatInfo, ChatState};
+use ahw_core::assistant::search::{Found, Query};
 use ahw_core::assistant::session::{Line, SessionEvent as E};
 use dioxus::prelude::*;
 
 use super::claude::{self, now_ms};
 use super::claude_ui::{Act, Extra, Pop, Switch};
 use super::composer::{Menu, MenuKind, chosen, menu_of};
+use super::find::OpenAt;
 use super::later::Later;
 use super::picker;
 use super::question::AskDraft;
@@ -49,6 +52,7 @@ pub struct AssistantState {
     fresh: Signal<bool>,
     queued: Signal<Vec<(u64, String)>>,
     later: Signal<Later>,
+    goal: Signal<Option<Goal>>,
     chips: Signal<Vec<Attach>>,
     menu: Signal<Option<Menu>>,
     model_open: Signal<bool>,
@@ -95,12 +99,24 @@ impl AssistantState {
         self.fresh.set(true);
     }
 
+    /// Puts chat `id` on screen, at line `line` of it.
+    pub fn open_at(mut self, id: String, line: usize) {
+        let root = format!("[data-role=assistant-box][data-chat=\"{id}\"]");
+        if self.current.peek().as_ref() == Some(&id) {
+            self.list_open.set(false);
+        } else {
+            self.open_chat(id);
+        }
+        super::jump(&root, line);
+    }
+
     /// Puts chat `id` on screen.
     pub fn open_chat(mut self, id: String) {
         self.current.set(Some(id));
         self.lines.set(Vec::new());
         self.queued.set(Vec::new());
         self.later.set(Later::default());
+        self.goal.set(None);
         self.error.set(None);
         self.list_open.set(false);
         // A box that asked about another chat goes with it.
@@ -193,6 +209,7 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
         fresh: use_signal(|| true),
         queued: use_signal(Vec::new),
         later: use_signal(Later::default),
+        goal: use_signal(|| None),
         chips: use_signal(Vec::new),
         menu: use_signal(|| None),
         model_open: use_signal(|| false),
@@ -227,6 +244,7 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
                 mut fresh,
                 mut queued,
                 mut later,
+                mut goal,
                 mut models,
                 mut asks,
                 mut pictures,
@@ -294,6 +312,10 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
                 let after = a.later(&id);
                 if *later.peek() != after {
                     later.set(after);
+                }
+                let now = a.goal(&id);
+                if *goal.peek() != now {
+                    goal.set(now);
                 }
                 let stuck = a.stuck(&id);
                 if stuck != stuck_seen {
@@ -384,6 +406,9 @@ pub fn use_assistant(on_open: Callback<PathBuf>) -> AssistantState {
                 }
                 // After the turns that ended are seen, so their merges reach the canvases.
                 a.pump();
+                if tick % 4 == 1 {
+                    a.check_goals();
+                }
                 tick = tick.wrapping_add(1);
                 // Collected before waiting: the guard must not live across the sleep.
                 let dirs: Vec<PathBuf> = {
@@ -497,6 +522,7 @@ pub fn AssistantPanel(
         mut fresh,
         mut queued,
         mut later,
+        mut goal,
         mut chips,
         mut menu,
         mut model_open,
@@ -532,6 +558,31 @@ pub fn AssistantPanel(
             }
         }
     });
+    let mut found = use_signal(|| None::<Result<Found, String>>);
+    // Only the newest question may change what is shown.
+    let mut asked = use_signal(|| 0u64);
+    let on_find = {
+        let a = ctx.assistant.clone();
+        move |q: Option<Query>| {
+            let mine = *asked.peek() + 1;
+            asked.set(mine);
+            let Some(q) = q else {
+                return found.set(None);
+            };
+            let a = a.clone();
+            spawn(async move {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                if *asked.peek() != mine {
+                    return;
+                }
+                let got = tokio::task::spawn_blocking(move || a.search(&q)).await;
+                if *asked.peek() == mine {
+                    found.set(Some(got.map_err(|e| e.to_string()).and_then(|r| r)));
+                }
+            });
+        }
+    };
+    let open_at = try_use_context::<OpenAt>();
     let a = ctx.assistant.clone();
     let current_running = current
         .read()
@@ -642,6 +693,7 @@ pub fn AssistantPanel(
     let discard = a.clone();
     let drop_queued = a.clone();
     let on_later = a.clone();
+    let on_goal = a.clone();
     let pick_model = a.clone();
     let close = ctx.clone();
     let act = {
@@ -754,6 +806,13 @@ pub fn AssistantPanel(
             multi: MultiView { chats: chats(), drafts: drafts(), cards: cards() },
             queued: queued(),
             later: later(),
+            goal: goal(),
+            on_goal: move |act| {
+                if let Some(id) = current() {
+                    error.set(on_goal.act_goal(&id, act).err());
+                    goal.set(on_goal.goal(&id));
+                }
+            },
             on_later: move |act| {
                 if let Some(id) = current() {
                     if let Err(e) = on_later.act_later(&id, act) {
@@ -781,7 +840,16 @@ pub fn AssistantPanel(
                 fresh.set(true);
             },
             on_new: new_chat,
+            found: found(),
+            on_find,
+            on_open_at: move |(id, line): (String, usize)| match open_at {
+                Some(OpenAt(open)) => open.call((id, line)),
+                None => state.open_at(id, line),
+            },
             on_toggle_list: move |()| {
+                // The box starts empty each time.
+                asked += 1;
+                found.set(None);
                 list_open.set(!list_open());
                 model_open.set(false);
                 menu.set(None);

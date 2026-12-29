@@ -8,6 +8,7 @@ mod actions_page;
 mod approval;
 mod assistant;
 mod assistant_page;
+mod bai_hoc;
 mod bell;
 mod calendar;
 mod call_panel;
@@ -878,6 +879,24 @@ fn app() -> Element {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     });
+    // Lessons from corrected orders (G31): read in the background, taken by the user in a list.
+    let mut lessons_open = use_context_provider(|| bai_hoc::LessonsOpen(Signal::new(false))).0;
+    use_hook(|| {
+        bai_hoc::start(
+            &data_dir(),
+            consume_context::<Context>(),
+            consume_context::<Arc<PluginManager>>(),
+        );
+    });
+    use_future(move || async move {
+        loop {
+            let news = tokio::task::spawn_blocking(|| ahw_core::bai_hoc::news(&data_dir())).await;
+            if let Ok(Ok(Some(n))) = news {
+                bell.write().push(Row::lessons(n, order_beat::now_ms()));
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    });
     use_context_provider(|| plugin_auto::SeenRules(Signal::new(None)));
     // The Auto rules of the Orders tab run whichever tab is open.
     use_hook(|| {
@@ -926,9 +945,15 @@ fn app() -> Element {
             }
         }
     });
-    let show_order = use_callback({
+    let show_order_at = use_callback({
         let settings = settings.clone();
-        move |(source, id, code, ai_first): (String, String, String, bool)| {
+        move |(source, id, code, ai_first, ai_line): (
+            String,
+            String,
+            String,
+            bool,
+            Option<usize>,
+        )| {
             let manager = consume_context::<Arc<PluginManager>>();
             let (plugin, dir, tab) =
                 order_ai::teams_tab(&manager).ok_or_else(|| t("assistant.no_orders").to_owned())?;
@@ -947,9 +972,15 @@ fn app() -> Element {
                 }),
                 settings: settings.clone(),
                 ai_first,
+                ai_line,
             })
         }
     });
+    let show_order = use_callback(
+        move |(source, id, code, ai_first): (String, String, String, bool)| {
+            show_order_at.call((source, id, code, ai_first, None))
+        },
+    );
     let open_order = use_callback(move |key: String| {
         let Some(order) = ahw_core::donai::order::OrderRef::from_key(&key) else {
             return;
@@ -1062,6 +1093,31 @@ fn app() -> Element {
         }
     });
     use_context_provider(|| quy_trinh::chay::OpenChat(open_chat));
+    let open_at = use_callback({
+        let ctx = ai_ctx.clone();
+        move |(id, line): (String, usize)| -> Result<(), String> {
+            use ahw_core::assistant::search::{Where, place_of};
+            match place_of(&data_dir(), &id) {
+                Some(Where::Assistant) => {
+                    ai.open_at(id, line);
+                    ai.show(&ctx, true);
+                    Ok(())
+                }
+                Some(Where::Order(o, code)) => {
+                    show_order_at.call((o.source, o.id, code, true, Some(line)))
+                }
+                None => Err(t("assistant.chat_gone").to_owned()),
+            }
+        }
+    });
+    let press_chat = use_callback(move |to: (String, usize)| {
+        if let Err(e) = open_at.call(to) {
+            let title = Some(t("assistant.chat_unopened").to_owned());
+            let row = Row::info(e, 0);
+            bell.write().push(Row { title, ..row });
+        }
+    });
+    use_context_provider(|| assistant::OpenAt(press_chat));
     let list = || {
         order_beat::sync()
             .and_then(|s| s.orders())
@@ -1136,6 +1192,7 @@ fn app() -> Element {
         },
         quy_trinh::cua_so::use_shell(
             ai,
+            open_at,
             use_callback(move |name: String| {
                 let manager = consume_context::<Arc<PluginManager>>();
                 let (mut page, tabs) = (settings_page, plugin_tab::nav_items(&manager));
@@ -1276,6 +1333,10 @@ fn app() -> Element {
             accent: look.read().accent.clone(),
             bell: bell(),
             on_bell: move |i| {
+                if bell.write().open_lessons(i) {
+                    lessons_open.set(true);
+                    return;
+                }
                 if ring_fire.call(i) {
                     return;
                 }
@@ -1403,6 +1464,9 @@ fn app() -> Element {
                 }
             },
             overlay: rsx! {
+                if lessons_open() {
+                    bai_hoc::LessonsDialog {}
+                }
                 if closing() {
                     run::ClosingNotice {}
                 }
@@ -1455,6 +1519,10 @@ fn app() -> Element {
                     on_open: move |item: bell::ToastItem| {
                         toasts.write().retain(|t| t.id != item.id);
                         let row = bell.peek().rows.iter().position(|r| *r == item.row);
+                        if row.is_some_and(|i| bell.write().open_lessons(i)) {
+                            lessons_open.set(true);
+                            return;
+                        }
                         if row.is_some_and(|i| ring_fire.call(i)) {
                             return;
                         }

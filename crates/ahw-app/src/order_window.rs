@@ -57,6 +57,8 @@ pub struct OrderOpen {
     pub settings: Arc<SettingsStore>,
     /// Opened for the AI tab (from the coordinator or the bell).
     pub ai_first: bool,
+    /// The line of its chat to show, for `ai_first`.
+    pub ai_line: Option<usize>,
 }
 
 impl PartialEq for OrderOpen {
@@ -217,8 +219,8 @@ struct Handle {
     win: DesktopContext,
     /// Set by the list to make this window close; the window looks every 100 ms.
     kill: Rc<Cell<bool>>,
-    /// Set to make the window show its AI tab.
-    ai: Rc<Cell<bool>>,
+    /// Set to make the window show its AI tab, at a line of the chat.
+    ai: Rc<Cell<Option<Option<usize>>>>,
 }
 
 /// Section titles and cell names of a form seen before.
@@ -270,7 +272,7 @@ pub fn open(o: OrderOpen) -> Result<(), String> {
                     h.win.set_minimized(false);
                     h.win.set_focus();
                     if o.ai_first {
-                        h.ai.set(true);
+                        h.ai.set(Some(o.ai_line));
                     }
                 }
             });
@@ -433,7 +435,7 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
     let mut restored = use_signal(String::new);
     let mut announce = use_signal(String::new);
     let kill = use_hook(|| Rc::new(Cell::new(false)));
-    let ask_ai = use_hook(|| Rc::new(Cell::new(false)));
+    let ask_ai = use_hook(|| Rc::new(Cell::new(o.ai_line.map(Some))));
     let mut show_ai = use_signal(|| u32::from(o.ai_first));
     // The copy of this computer and the reads that replace it (`docs/specs/mo-don-nhanh.md` A6, A8). A read is
     // numbered: only the newest one, begun after the last save, may change the screen.
@@ -957,8 +959,11 @@ pub fn OrderRoot(o: OrderOpen) -> Element {
             async move {
                 loop {
                     tokio::time::sleep(Duration::from_millis(100)).await;
-                    if ask_ai.take() {
+                    if let Some(line) = ask_ai.take() {
                         *show_ai.write() += 1;
+                        if let Some(line) = line {
+                            crate::assistant::jump("[data-role=ai-tab]", line);
+                        }
                     }
                     // The list asked this window to close to make room; a window with something unsaved stays.
                     if kill.take() {

@@ -20,10 +20,43 @@ const TIMEOUT: Duration = Duration::from_secs(300);
 /// All the text one question may carry, in characters.
 const MAX_TEXT: usize = 120_000;
 
+/// An answer and what it took.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Answer {
+    pub text: String,
+    /// Those of the cache too.
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+    pub usd: f64,
+}
+
 pub trait Ask: Send + Sync {
     /// The answer to `prompt`; it ends early with an error when `cancel` is set.
     fn ask(&self, prompt: &str, cancel: &AtomicBool) -> Result<String, String>;
+
+    /// [`Ask::ask`] with what it took, when that is known.
+    fn asked(&self, prompt: &str, cancel: &AtomicBool) -> Result<Answer, String> {
+        let text = self.ask(prompt, cancel)?;
+        Ok(Answer {
+            text,
+            ..Answer::default()
+        })
+    }
 }
+
+/// The command line of a question: whatever its text says, there is nothing it could do.
+pub const NO_TOOLS: &[&str] = &[
+    "-p",
+    "--output-format",
+    "json",
+    "--tools",
+    "",
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+    "--no-session-persistence",
+    "--setting-sources",
+    "",
+];
 
 /// The installed Claude Code, asked once: no tools, no skills, no hooks, no MCP, nothing kept.
 pub struct ClaudeOnce {
@@ -34,10 +67,12 @@ pub struct ClaudeOnce {
 
 impl Ask for ClaudeOnce {
     fn ask(&self, prompt: &str, cancel: &AtomicBool) -> Result<String, String> {
+        self.asked(prompt, cancel).map(|a| a.text)
+    }
+
+    fn asked(&self, prompt: &str, cancel: &AtomicBool) -> Result<Answer, String> {
         let mut child = hidden(&self.program)
-            .args(["-p", "--output-format", "json", "--tools", ""])
-            .args(["--strict-mcp-config", "--disable-slash-commands"])
-            .args(["--no-session-persistence", "--setting-sources", ""])
+            .args(NO_TOOLS)
             .current_dir(&self.cwd)
             .env_remove("CLAUDECODE")
             .stdin(Stdio::piped())
@@ -66,7 +101,17 @@ impl Ask for ClaudeOnce {
         })?;
         let answer: Value = serde_json::from_str(out.trim()).unwrap_or_default();
         match answer["result"].as_str() {
-            Some(r) if status.success() && answer["is_error"] != true => Ok(r.to_owned()),
+            Some(r) if status.success() && answer["is_error"] != true => {
+                let n = |k: &str| answer["usage"][k].as_u64().unwrap_or(0);
+                Ok(Answer {
+                    text: r.to_owned(),
+                    tokens_in: n("input_tokens")
+                        + n("cache_read_input_tokens")
+                        + n("cache_creation_input_tokens"),
+                    tokens_out: n("output_tokens"),
+                    usd: answer["total_cost_usd"].as_f64().unwrap_or(0.0),
+                })
+            }
             Some(r) => Err(format!("Trợ lý báo lỗi: {}", r.trim())),
             None => Err(format!(
                 "Trợ lý không trả lời được: {}",
@@ -77,7 +122,7 @@ impl Ask for ClaudeOnce {
 }
 
 /// The JSON of an answer, also when words or a code fence stand around it.
-fn json_in<T: for<'a> Deserialize<'a>>(answer: &str) -> Result<T, String> {
+pub(crate) fn json_in<T: for<'a> Deserialize<'a>>(answer: &str) -> Result<T, String> {
     let bad = || "Trợ lý trả lời không đúng dạng. Thử lại.".to_owned();
     let from = answer.find(['{', '[']).ok_or_else(bad)?;
     let to = answer.rfind(['}', ']']).ok_or_else(bad)?;
@@ -85,7 +130,7 @@ fn json_in<T: for<'a> Deserialize<'a>>(answer: &str) -> Result<T, String> {
 }
 
 /// Texts to read, fenced so that what they say is not taken for the question.
-fn fenced(texts: &[(String, String)]) -> Result<String, String> {
+pub(crate) fn fenced(texts: &[(String, String)]) -> Result<String, String> {
     let all: usize = texts.iter().map(|t| t.1.chars().count()).sum();
     if all > MAX_TEXT {
         return Err(format!(

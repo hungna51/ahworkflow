@@ -7,9 +7,10 @@ use std::rc::Rc;
 
 use ahw_core::ai::skill::{self, MAX_BYTES};
 use ahw_core::ai::tool::{self, ToolLevel};
+use ahw_core::assistant::muc_tieu::MAX_TURNS;
 use ahw_core::assistant::tools::{always_asks, panel_levels};
 use ahw_core::assistant::{AssistantSettings, Level};
-use ahw_core::assistant::{MAX_STEPS, MAX_WARM_CHATS, MAX_WARM_HOURS};
+use ahw_core::assistant::{MAX_LEARN, MAX_STEPS, MAX_WARM_CHATS, MAX_WARM_HOURS};
 use ahw_core::context::Context;
 use ahw_core::plugin_kho::loose;
 use ahw_core::settings::Settings;
@@ -29,6 +30,9 @@ pub enum Change {
     Level(String, Level),
     WarmHours(u32),
     WarmMax(u32),
+    Learn(bool),
+    LearnMax(u32),
+    GoalTurns(u32),
 }
 
 /// Saves `change` to `assistant/settings.json` under `data_dir`. The error is ready to show.
@@ -46,6 +50,9 @@ pub fn apply(data_dir: &Path, change: Change) -> Result<(), String> {
         }
         Change::WarmHours(n) => s.warm_hours = n.clamp(1, MAX_WARM_HOURS),
         Change::WarmMax(n) => s.warm_max = n.min(MAX_WARM_CHATS),
+        Change::Learn(on) => s.learn = on,
+        Change::LearnMax(n) => s.learn_max = n.clamp(1, MAX_LEARN),
+        Change::GoalTurns(n) => s.goal_turns = n.clamp(1, MAX_TURNS),
         Change::Level(tool, level) => {
             return AssistantSettings::set_level(data_dir, &tool, level).map_err(|e| e.to_string());
         }
@@ -80,6 +87,8 @@ pub struct View {
     pub error: Option<String>,
     /// Whether Claude Code is on this machine; `None` while it is looked for.
     pub claude: Option<ClaudeStatus>,
+    /// Lessons that wait for the user.
+    pub lessons: usize,
 }
 
 /// The skill folders under `assistant/skills/`, those with a `SKILL.md`.
@@ -147,6 +156,7 @@ pub fn load(data_dir: &Path, ctx: &Context, error: Option<String>) -> View {
         tools,
         error,
         claude: None,
+        lessons: ahw_core::bai_hoc::Book::load(data_dir).map_or(0, |b| b.waiting.len()),
     }
 }
 
@@ -231,6 +241,7 @@ pub fn AssistantForm(
     on_change: EventHandler<Change>,
     on_keepwarm: EventHandler<u32>,
     on_check: EventHandler<()>,
+    #[props(default)] on_lessons: EventHandler<()>,
 ) -> Element {
     let s = view.settings.clone();
     let (colour, claude) = claude_state(&view.claude);
@@ -250,8 +261,29 @@ pub fn AssistantForm(
             NumberLine { id: "steps", name: t("asp.steps"), note: t("asp.steps_note"), value: s.max_steps, min: 1, max: Some(MAX_STEPS), role: "asp-steps",
                 on_change: move |n| on_change.call(Change::Steps(n)),
             }
-            // G31: "Số lượt tối đa khi làm tới khi đạt" goes here, and its part
-            // "Rút kinh nghiệm" after this one.
+            NumberLine { id: "goal-turns", name: t("asp.goal_turns"), note: t("asp.goal_turns_hint"), value: s.goal_turns, min: 1, max: Some(MAX_TURNS), role: "asp-goal-turns",
+                on_change: move |n| on_change.call(Change::GoalTurns(n)),
+            }
+        }
+        Part { title: t("asp.learn"), note: t("asp.learn_about"), role: "asp-learn",
+            Line { id: "learn", name: t("asp.learn_on"),
+                Switch { on: s.learn, row: "learn", role: "asp-learn-on",
+                    on_change: move |on| on_change.call(Change::Learn(on)),
+                }
+            }
+            NumberLine { id: "learn-max", name: t("asp.learn_max"), note: t("asp.learn_max_hint"), value: s.learn_max, min: 1, max: Some(MAX_LEARN), role: "asp-learn-max",
+                on_change: move |n| on_change.call(Change::LearnMax(n)),
+            }
+            Line { id: "lessons", name: t("asp.learn_waiting"), note: t("asp.learn_count").replace("{n}", &view.lessons.to_string()),
+                button {
+                    class: BUTTON,
+                    r#type: "button",
+                    "data-role": "asp-learn-see",
+                    "aria-label": "{t(\"asp.learn_see\")} {t(\"asp.learn_waiting\")}",
+                    onclick: move |_| on_lessons.call(()),
+                    {t("asp.learn_see")}
+                }
+            }
         }
         Part { title: t("asp.cc"), role: "asp-claude",
             Line { id: "claude", name: t("asp.cc_here"), note: t("asp.cc_here_hint"), stack: true,
@@ -405,6 +437,9 @@ pub fn AssistantPage(settings: Settings, on_change: EventHandler<Edit>) -> Eleme
     // The assistant changed something while the page is open.
     let _ = try_use_context::<crate::plugins_page::Rev>().map(|r| (r.0)());
     let ctx = try_use_context::<Context>().unwrap_or_default();
+    // A lesson taken in the list over the page changes the count.
+    let lessons = try_use_context::<crate::bai_hoc::LessonsOpen>();
+    let _ = lessons.map(|l| (l.0)());
     let mut found = use_signal(|| None::<ClaudeStatus>);
     let view = View {
         claude: found(),
@@ -430,6 +465,11 @@ pub fn AssistantPage(settings: Settings, on_change: EventHandler<Edit>) -> Eleme
             },
             on_keepwarm: move |n| on_change.call(Edit::KeepwarmMax(n)),
             on_check: move |()| check.call(()),
+            on_lessons: move |()| {
+                if let Some(crate::bai_hoc::LessonsOpen(mut open)) = lessons {
+                    open.set(true);
+                }
+            },
         }
     }
 }
@@ -504,6 +544,10 @@ mod tests {
         for role in [
             "asp-language",
             "asp-steps",
+            "asp-goal-turns",
+            "asp-learn-on",
+            "asp-learn-max",
+            "asp-learn-see",
             "asp-skills",
             "asp-skills-open",
             "asp-tools",
