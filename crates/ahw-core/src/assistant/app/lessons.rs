@@ -4,11 +4,13 @@
 use serde_json::{Value, json};
 
 use super::{Row, row};
+use crate::ai::tool;
 use crate::assistant::Level;
 use crate::assistant::rules;
 use crate::assistant::search::{self, Where};
 use crate::assistant::tools::Tools;
 use crate::bai_hoc::{self, Book, Lesson, Place, Source};
+use crate::cong_ty::{Companies, For};
 use crate::plugin::LessonDecl;
 use crate::quy_trinh::hash;
 use crate::quy_trinh::skill::Skill;
@@ -40,7 +42,15 @@ fn place_words(place: &Place) -> String {
     match place {
         Place::Skill(name) => format!("skill {name}"),
         Place::Rules => "quy tắc của Trợ lý".into(),
-        Place::Plugin { title, subject, .. } => format!("{title} {subject}"),
+        Place::Plugin {
+            title,
+            subject,
+            company,
+            ..
+        } => match company {
+            Some((_, ten)) => format!("{title} {subject}, kho của {ten}"),
+            None => format!("{title} {subject}"),
+        },
     }
 }
 
@@ -83,7 +93,7 @@ pub fn plugin_args(l: &Lesson, decl: &LessonDecl, person: &str) -> Result<Value,
     };
     let person = person.trim();
     if person.is_empty() && decl.args.to_string().contains("{person}") {
-        return Err("Chỗ này cần tên người đồng ý. Ghi tên của bạn trong app rồi bấm lại".into());
+        return Err("Chỗ này cần tên người đồng ý. Đăng nhập Teams rồi bấm lại".into());
     }
     let proof = (l.proofs.iter().find(|p| p.teams)).ok_or("bài học không có tin trên Teams")?;
     let words = [
@@ -116,6 +126,16 @@ fn filled(value: &Value, words: &[(&str, &str)], message: Option<usize>) -> Valu
 
 /// The user's yes to lesson `id`, with their own words in place of the new ones when `new` is given.
 pub fn accept(t: &Tools, id: u64, new: Option<String>) -> Result<Accepted, String> {
+    accept_as(t, id, new, "")
+}
+
+/// [`accept`] by `person`, the user who is signed in: a store writes down who agreed.
+pub fn accept_as(
+    t: &Tools,
+    id: u64,
+    new: Option<String>,
+    person: &str,
+) -> Result<Accepted, String> {
     let data = &t.data_dir;
     let mut l = (Book::load(data)?.waiting.into_iter())
         .find(|l| l.id == id)
@@ -158,15 +178,29 @@ pub fn accept(t: &Tools, id: u64, new: Option<String>) -> Result<Accepted, Strin
             bai_hoc::written(data, id, None)?;
             Some(undo)
         }
-        Place::Plugin { plugin, name, .. } => {
+        Place::Plugin {
+            plugin,
+            name,
+            company,
+            ..
+        } => {
             let all = t.plugins.as_ref().map(|p| p.lessons()).unwrap_or_default();
             let (_, decl) = (all.into_iter())
                 .find(|(id, p)| id == plugin && p.name == *name)
                 .ok_or_else(|| {
                     format!("plugin {plugin} đang tắt hoặc không còn nhận bài học này")
                 })?;
-            let args = plugin_args(&l, &decl, &t.env()?.settings.get().person)?;
-            t.call(&decl.tool, &args)?;
+            let args = plugin_args(&l, &decl, person)?;
+            // The store of the company the order is of, not the one that is on the screen (G30).
+            let ma = company.as_ref().map(|c| c.0.as_str());
+            if ma.is_none() && Companies::new(data).read()?.is_some() {
+                return Err(
+                    "Bài học này chưa rõ của công ty nào. Chọn công ty cho đơn rồi rút lại".into(),
+                );
+            }
+            let work = data.join("assistant").join("work");
+            std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+            tool::call_agreed(&t.ctx, &decl.tool, &args, &work, For::One(ma))?;
             bai_hoc::written(data, id, None)?;
             None
         }

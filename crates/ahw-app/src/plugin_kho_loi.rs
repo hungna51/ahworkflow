@@ -1776,8 +1776,8 @@ mod tests {
 
     /// The first change asks who is there.
     fn say_name(p: &mut Page) {
-        p.write("kho-ten-toi", "An");
-        p.press("kho-ai-ghi");
+        crate::company::SIGNED_IN.set("An".to_owned());
+        p.press("kho-ai-doc");
     }
 
     fn holds(h: &str, all: &[&str]) {

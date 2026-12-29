@@ -2,6 +2,7 @@
 //! there only for the assistant panel (`Tools::with_app`), never for an order session.
 
 mod calendar;
+pub(super) mod companies;
 pub mod config;
 mod diagrams;
 mod goals;
@@ -146,6 +147,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
     all.extend(orders::rows());
     all.extend(views::rows());
     all.extend(config::rows());
+    all.extend(companies::rows());
     all.extend(shell::rows());
     all.extend(calendar::rows());
     all.extend(lessons::rows());
@@ -255,6 +257,7 @@ impl Tools {
             .or_else(|| orders::describe(self, name, args).map(or_why))
             .or_else(|| views::describe(self, name, args).map(or_why))
             .or_else(|| config::describe(self, name, args).map(or_why))
+            .or_else(|| companies::describe(self, name, args).map(or_why))
             .or_else(|| shell::describe(self, name, args))
     }
 
@@ -270,6 +273,7 @@ impl Tools {
             _ if name.starts_with("settings_") || name.starts_with("model_") => {
                 config::call(self, name, args)
             }
+            _ if name.starts_with("company_") => companies::call(self, name, args),
             "open_page" | "files_dock" | "file_trash" | "rules" | "schedule" | "bell"
             | "app_update" | "chats" | "chat_search" => shell::call(self, name, args),
             _ => processes::call(self, name, args),

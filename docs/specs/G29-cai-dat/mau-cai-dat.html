@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cài đặt AHWorkflow: bố trí mới</title>
+<style>
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+:root { --bg:#151517; --surface:#1b1b1c; --border-c:#27272a; --vien:#3a3a3f; --text:#f3f4f6; --text-muted:#9a9da3; --accent-c:#7aaaff; --accent-fg:#0f1115; --hover-bg:#232326; --ok:#22c55e; --warn:#f59e0b; --err:#f87171; --nut:#fff; --ranh:#4a4a50; color-scheme:dark; }
+[data-theme="light"] { --bg:#f4f6f9; --surface:#fff; --border-c:#d0d7e2; --vien:#b4bfce; --text:#102a43; --text-muted:#52606d; --accent-c:#1d4ed8; --accent-fg:#fff; --hover-bg:#e6ecf5; --ok:#15803d; --warn:#b45309; --err:#b91c1c; --ranh:#8a97a6; color-scheme:light; }
+html, body { height:100%; }
+body { margin:0; display:flex; flex-direction:column; background:var(--surface); color:var(--text); font:14px/1.5 "Segoe UI","Yu Gothic UI",Meiryo,system-ui,sans-serif; }
+h1, h2, p, ul { margin:0; padding:0; }
+button, input, select { font:inherit; color:inherit; }
+button, select, summary, input[type="checkbox"] { cursor:pointer; }
+button { background:none; border:0; padding:0; text-align:left; }
+:focus-visible { outline:2px solid var(--accent-c); outline-offset:2px; }
+svg { width:16px; height:16px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.mau { flex:none; padding:5px 16px; border-bottom:1px dashed var(--vien); font-size:12px; color:var(--text-muted); }
+.khung { position:relative; flex:1; min-height:0; display:flex; }
+nav { flex:none; width:252px; overflow-y:auto; padding:16px 12px; background:var(--bg); border-right:1px solid var(--border-c); }
+.ve { padding:6px 10px; font-size:16px; font-weight:600; }
+.muc:hover { background:var(--hover-bg); }
+nav input.tim { width:100%; margin:12px 0 4px; }
+nav h2 { padding:16px 10px 4px; font-size:12px; font-weight:400; color:var(--text-muted); }
+nav ul { list-style:none; }
+.muc { display:flex; align-items:center; gap:10px; width:100%; padding:7px 10px; border-radius:8px; color:var(--text-muted); }
+.muc:hover, .muc[aria-current] { color:var(--text); }
+.muc[aria-current] { background:var(--hover-bg); font-weight:600; }
+.muc small { margin-left:auto; font-size:12px; font-weight:400; color:var(--text-muted); }
+main { flex:1; display:flex; flex-direction:column; min-height:0; }
+.dautrang { flex:none; padding:18px 64px 14px; border-bottom:1px solid var(--border-c); }
+#cuon { flex:1; min-height:0; overflow-y:auto; padding:0 64px 96px; }
+.dautrang, #cuon { scrollbar-gutter:stable; }
+.dautrang { overflow:hidden; }
+#cot > section:first-child { margin-top:24px; }
+.dongx { position:absolute; top:16px; right:20px; z-index:1; display:grid; place-items:center; width:36px; height:36px; border-radius:8px; color:var(--text-muted); }
+.dongx:hover { background:var(--hover-bg); color:var(--text); }
+.dongx svg { width:18px; height:18px; }
+.cot { max-width:720px; margin:0 auto; }
+h1 { font-size:22px; line-height:1.3; font-weight:600; }
+.lui { display:none; }
+section { margin-top:32px; }
+section > h2, .dau h2 { font-size:15px; font-weight:600; }
+.ghi { font-size:13px; color:var(--text-muted); max-width:62ch; }
+.dau { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.dong { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px 24px; padding:14px 0; border-bottom:1px solid var(--border-c); }
+.dong:last-child { border-bottom:0; }
+.dong.rong { grid-template-columns:minmax(0,1fr); }
+.dong.sang { background:var(--hover-bg); box-shadow:0 0 0 8px var(--hover-bg); border-radius:2px; }
+.dong > .phai { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; }
+.dong.rong > .phai { justify-content:flex-start; }
+.loi { grid-column:1/-1; font-size:13px; color:var(--err); }
+.o { height:34px; padding:0 10px; border:1px solid var(--vien); border-radius:8px; background:var(--bg); }
+.o[aria-invalid="true"] { border-color:var(--err); }
+select.o { padding-right:6px; max-width:100%; }
+input.o { width:220px; max-width:100%; }
+input.o[type="number"] { width:84px; }
+.rong input.o { flex:1; width:100%; }
+.nut { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:34px; padding:0 14px; border:1px solid var(--vien); border-radius:8px; white-space:nowrap; }
+.nut:hover { background:var(--hover-bg); }
+.nut.chinh { border-color:var(--accent-c); background:var(--accent-c); color:var(--accent-fg); font-weight:600; }
+.nut.nguy { color:var(--err); }
+.gat { position:relative; width:38px; height:22px; border-radius:11px; background:var(--ranh); }
+.gat::after { content:""; position:absolute; top:3px; left:3px; width:16px; height:16px; border-radius:50%; background:var(--nut); transition:left .12s; }
+.gat[aria-checked="true"] { background:var(--accent-c); }
+.gat[aria-checked="true"]::after { left:19px; }
+[data-theme="dark"] .gat[aria-checked="true"]::after { background:var(--accent-fg); }
+.vien { display:inline-flex; gap:4px; padding:4px; border:1px solid var(--border-c); border-radius:999px; background:var(--surface); }
+.vien button { display:flex; align-items:center; justify-content:center; width:40px; height:40px; border-radius:50%; color:var(--text-muted); }
+.vien button:hover { color:var(--text); }
+.vien button[aria-pressed="true"] { background:var(--accent-c); color:var(--accent-fg); }
+.vien svg { width:20px; height:20px; transform:rotate(-360deg) scale(.75); transition:transform .5s ease-out; }
+.vien [aria-pressed="true"] svg { transform:none; }
+::view-transition-old(root), ::view-transition-new(root) { animation:none; mix-blend-mode:normal; }
+.ngang { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 24px; }
+.ngang > .dau { grid-column:1/-1; }
+.ngang > .dong { grid-template-columns:minmax(0,1fr); align-content:start; border:0; }
+.ngang > .dong > .phai { justify-content:flex-start; }
+.ngang .bangmau { width:100%; }
+.bangmau { width:300px; max-width:100%; padding:14px; border:1px solid var(--border-c); border-radius:16px; background:var(--surface); box-shadow:0 1px 3px #0003; }
+.bangmau [data-keo] { position:relative; touch-action:none; user-select:none; }
+[data-keo="o"] { height:144px; border-radius:12px; cursor:crosshair; }
+[data-keo="h"] { height:14px; margin-top:14px; border-radius:7px; cursor:pointer; background:linear-gradient(90deg,#f00,#ff0 16.67%,#0f0 33.33%,#0ff 50%,#00f 66.67%,#f0f 83.33%,#f00); }
+.num { position:absolute; width:20px; height:20px; margin:-10px 0 0 -10px; border-radius:50%; pointer-events:none; box-shadow:0 0 0 3px #fff, 0 0 0 4px #0003, 0 4px 10px #0006; }
+.num:focus-visible { outline-offset:5px; }
+.duoimau { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:14px; }
+#aa { display:grid; place-items:center; width:44px; height:32px; border-radius:10px; font-weight:800; }
+.hex { position:relative; flex:1; min-width:78px; color:var(--text-muted); }
+.hex span { position:absolute; left:8px; top:50%; transform:translateY(-50%); }
+.hex input.o { width:100%; height:32px; padding:0 4px 0 20px; border-radius:10px; font:13px Consolas, monospace; text-transform:uppercase; color:var(--text); }
+.haymau { display:flex; gap:7px; }
+.mauc { width:20px; height:20px; border-radius:50%; background:var(--m); }
+.mauc:hover { transform:scale(1.1); }
+.mauc[aria-pressed="true"] { box-shadow:0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
+.tt { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--text-muted); }
+.tt::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--c, var(--text-muted)); }
+details { border-bottom:1px solid var(--border-c); }
+details:last-child { border-bottom:0; }
+summary { list-style:none; display:flex; align-items:center; gap:12px; padding:14px 0; }
+summary::-webkit-details-marker { display:none; }
+summary > div { flex:1; }
+summary > svg { color:var(--text-muted); }
+details[open] > summary > svg:last-child { transform:rotate(90deg); }
+details > .trong { padding:0 0 12px 16px; border-left:2px solid var(--border-c); margin-bottom:14px; }
+details details { border:0; }
+.trong > h2 { padding-top:16px; font-size:14px; font-weight:600; }
+.bang { width:100%; border-collapse:collapse; }
+.bang th { padding:8px 8px 8px 0; font-size:12px; font-weight:400; text-align:left; color:var(--text-muted); }
+.bang td { padding:8px 8px 8px 0; border-top:1px solid var(--border-c); vertical-align:middle; }
+.bang td:last-child, .bang th:last-child { padding-right:0; }
+.bang .o { width:100%; }
+.bang .ph { width:1%; text-align:right; white-space:nowrap; }
+.nho { font-size:12px; color:var(--text-muted); overflow-wrap:anywhere; }
+.loc { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 4px; }
+.them { display:flex; flex-wrap:wrap; gap:8px; padding-top:12px; }
+.them input.o { flex:1; }
+.kq { display:block; width:100%; padding:12px 0; border-bottom:1px solid var(--border-c); }
+.kq:hover b { color:var(--accent-c); }
+#bao { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); display:flex; align-items:center; gap:16px; padding:8px 8px 8px 16px; border:1px solid var(--vien); border-radius:10px; background:var(--bg); box-shadow:0 6px 24px #0005; white-space:nowrap; }
+#bao .nut { height:28px; padding:0 10px; }
+dialog { width:min(440px, calc(100vw - 32px)); padding:20px; border:1px solid var(--vien); border-radius:14px; background:var(--surface); color:var(--text); }
+dialog::backdrop { background:#0008; }
+dialog h2 { font-size:16px; margin-bottom:6px; }
+dialog div { display:flex; justify-content:flex-end; gap:8px; margin-top:20px; }
+@media (pointer: coarse) {
+  button, select, summary, input:not([type="checkbox"]) { min-height: 44px; }
+  .gat { width:52px; height:28px; min-height:28px; border-radius:14px; }
+  .gat::before { content:""; position:absolute; inset:-8px 0; }
+  .gat::after { width:22px; height:22px; }
+  .gat[aria-checked="true"]::after { left:27px; }
+  .mauc { width:44px; height:44px; }
+}
+@media (max-width: 700px) {
+  nav { width:100%; border:0; }
+  main { display:none; }
+  .dautrang { padding:8px 60px 12px 16px; }
+  #cuon { padding:0 16px 96px; }
+  .dongx { top:8px; right:10px; width:44px; }
+  .trong-trang nav { display:none; }
+  .trong-trang main { display:flex; }
+  .ngang { grid-template-columns:minmax(0,1fr); }
+  .lui { display:inline-flex; align-items:center; gap:6px; padding:8px 8px 8px 0; color:var(--text-muted); }
+  .dong.hep { grid-template-columns:minmax(0,1fr); }
+  .dong.hep > .phai { justify-content:flex-start; }
+  .dong.hep select.o, .dong.hep input.o:not([type="number"]) { width:100%; }
+  .bang.xep thead { display:none; }
+  .bang.xep tr { display:block; padding:10px 0; border-top:1px solid var(--border-c); }
+  .bang.xep td { display:grid; grid-template-columns:112px minmax(0,1fr); align-items:center; gap:8px; width:auto; padding:4px 0; border:0; text-align:left; white-space:normal; }
+  .bang.xep td::before { content:attr(data-l); font-size:12px; color:var(--text-muted); }
+}
+@media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
+</style>
+</head>
+<body>
+<p class="mau">Bản mẫu bấm thử. Tên người, đường dẫn, model và nhật ký là ví dụ; đổi ở đây không ảnh hưởng app thật.</p>
+<div class="khung" id="khung">
+  <nav aria-label="Trang cài đặt">
+    <p class="ve">Cài đặt</p>
+    <input class="o tim" id="tim" type="search" placeholder="Tìm cài đặt" aria-label="Tìm cài đặt">
+    <div id="ds"></div>
+  </nav>
+  <main id="main" tabindex="-1"><header class="dautrang"><div class="cot" id="de"></div></header><div id="cuon"><div class="cot" id="cot"></div></div></main>
+  <button class="dongx" type="button" data-act="dong" id="dongx" aria-label="Đóng Cài đặt" title="Đóng Cài đặt (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+</div>
+<div id="bao" role="status" hidden><span id="baochu"></span><button class="nut" type="button" data-act="hoantac" id="ht">Hoàn tác</button></div>
+<dialog id="hoi" aria-labelledby="hoi-t"><h2 id="hoi-t"></h2><p class="ghi" id="hoi-n"></p><div><button class="nut" type="button" data-act="hoi-khong">Hủy</button><button class="nut chinh" type="button" data-act="hoi-co" id="hoi-ok"></button></div></dialog>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const bo = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+const ACC = [['blue','Xanh dương','#7aaaff','#1d4ed8'],['teal','Xanh ngọc','#5eead4','#0f766e'],['indigo','Chàm','#a5b4fc','#4338ca'],['purple','Tím','#d8b4fe','#7e22ce'],['pink','Hồng','#f9a8d4','#be185d']];
+const IC = {
+  chung:'<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  tep:'<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/>',
+  nhatky:'<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2"/>',
+  troly:'<path d="M12 8V4H8M2 14h2M20 14h2M15 13v2M9 13v2"/><rect width="16" height="12" x="4" y="8" rx="2"/>',
+  model:'<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>',
+  congcu:'<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4L15 12l-3-3z"/>',
+  tunhan:'<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/>',
+  plugin:'<path d="M21 8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.7zM3.3 7l8.7 5 8.7-5M12 22V12"/>',
+  cackho:'<path d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"/>',
+  p:'<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4"/>'
+};
+const svg = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${IC[k] || IC.p}</svg>`;
+const MUI = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
+
+let S = {
+  theme:'dark', accent:'blue', mui:'auto', lech:'', ngay:'dmy', tucapnhat:true,
+  giu:'', rules:[{ext:'dxf', prog:'C:\\Program Files\\CadCraft\\CadCraft.exe'}],
+  tlngu:'vi', tlbuoc:15, tlluot:10, rkn:true, rknngay:10, amgio:8, amchat:5, amwf:5,
+  models:[
+    {ten:'Claude Opus', ncc:'Anthropic (Claude)', ma:'claude-opus', khoa:'win', kq:''},
+    {ten:'Gemini Flash', ncc:'Google Gemini (OpenAI API)', ma:'gemini-2.5-flash', khoa:'env', kq:''},
+    {ten:'DeepSeek Chat', ncc:'DeepSeek', ma:'deepseek-chat', khoa:'', kq:''}],
+  skills:[{n:'ahw-grilling', d:'Đi kèm app. Hỏi từng câu cho rõ trước khi dựng. Theo skill grilling của Matt Pocock, giấy phép MIT.', on:true},{n:'ahw-dung-kho', d:'Đi kèm app. Dựng Kho tri thức 4 cấp rồi Kho dữ liệu, ghi lại cách dựng cho lần sau.', on:true},{n:'ahw-tao-plugin', d:'Đi kèm app. Viết plugin cho AHW mà không cần đọc mã nguồn.', on:true},{n:'ahw-dung-danh-sach-don', d:'Đi kèm app. Nối danh sách đơn của công ty bạn vào tab đơn.', on:true},{n:'ohta-lamdon', on:true},{n:'ohta-sua', on:true},{n:'ohta-check', on:false}],
+  tools:[
+    ['Liệt kê các workflow','list_workflows','read'],['Đọc đuôi một file nhật ký hoặc văn bản trong thư mục dữ liệu','read_log','read'],
+    ['Tìm file theo tên trong thư mục dữ liệu','find_files','read'],['Token và chi phí thật của một workflow','get_cost','read'],
+    ['Chạy workflow ở nền','run','direct'],['Liệt kê đơn của một nguồn','teams_liet_ke_don','read'],['Đọc chuỗi tin nhắn Teams của một đơn','teams_doc_chuoi','read'],
+    ['Sửa một đơn trên Microsoft Lists','teams_sua_don','ask',1],['Đính tệp lên một đơn','teams_dinh_tep','ask',1],['Gửi tin vào chuỗi Teams của một đơn','teams_gui_tin','ask',1],
+    ['Vẽ lại các tấm của đơn','ohta_ve','undoable'],['Tra các tấm theo bộ lọc','tra_thong_so','read']].map(([d,n,l,k]) => ({d,n,l,k})),
+  auto:false, donam:true, phutrach:'', tenteams:'', ttcheck:'Đang check', ttxong:'Đã hoàn thành',
+  muc:[1,2,3,4,5].map(i => ({hoi: i < 3 ? 'decide' : 'po', check: i < 4 ? 'auto' : 'po', nop:'po'})),
+  nguoi:['Người mẫu A','Người mẫu B'], thumuc:[{p:'D:\\KhoDon', w:'read'}],
+  lenh:[{n:'/lamdon', s:'ohta-lamdon', on:true},{n:'/sua', s:'ohta-sua', on:true},{n:'/nop', s:'ohta-gui', on:true},{n:'/dung', s:'', on:true}],
+  pl:[{id:'teams', t:'Teams OHTA', d:'Đơn trên Microsoft Lists, tin nhắn Teams, tệp đính kèm.', on:true},{id:'ohta', t:'Làm đơn OHTA', d:'Làm đơn, AI đọc bản vẽ, vẽ DXF và tính CAP cho OHTA.', on:true},{id:'kho', t:'Kho OHTA', d:'Kho tri thức đơn cho AI: tra thông số và xem đơn cũ.', on:true}],
+  khos:[
+    {ten:'OHTA', loai:'Tấm kim loại', tt:{noi:'chu', dc:'https://192.168.1.10:8443', khoa:true, cc:'C:\\Kho\\may-chu.crt', tm:'', sl:'', kq:'Đã kết nối'}, dl:{noi:'cung', dc:'', khoa:'', cc:'', tm:'', sl:'', kq:'Đã kết nối'}},
+    {ten:'Công ty mẫu B', loai:'Làm video', tt:{noi:'may', dc:'', khoa:'', cc:'', tm:'D:\\Kho\\tri-thuc', sl:'E:\\SaoLuu', kq:'Đang dùng'}, dl:{noi:'may', dc:'', khoa:'', cc:'', tm:'D:\\Kho\\du-lieu', sl:'E:\\SaoLuu', kq:'Đang dùng'}}],
+  tb_het:false, tb_ai:false, tb_tag:true, sapxep:'1', chedo:0, toithieu:true, baoloi:false, dia:20, giavao:3, giara:15
+};
+const NK = [['28/12 09:14','Trợ lý','Đổi màu nhấn','Cài đặt','Xanh ngọc thành Xanh dương'],['28/12 08:52','Người dùng','Bật plugin','Kho OHTA',''],['27/12 21:40','Người dùng','Thêm luật mở tệp','.dxf','Mở bằng CadCraft'],['27/12 17:05','Trợ lý','Chạy workflow','Chuyển tin','(không thành công)']];
+const GIO = ['auto','Theo máy'], CHUA = 'Chưa điền';
+const lay = k => k.split('.').reduce((o, x) => o?.[x], S);
+const lich = [];
+const luu = () => lich.push(JSON.stringify(S));
+const gan = (k, v) => { const a = k.split('.'), z = a.pop(); a.reduce((o, x) => o[x], S)[z] = v; };
+const dat = (k, v) => { luu(); gan(k, v); };
+
+const o = (k, t = 'text', x = '') => `<input class="o" type="${t}" data-k="${k}" id="f-${k}" value="${esc(lay(k))}" aria-labelledby="l-${k}" ${x}>`;
+const gat = (k, ten) => `<button class="gat" type="button" role="switch" id="f-${k}" data-gat="${k}" aria-checked="${!!lay(k)}" ${ten ? `aria-label="${esc(ten)}"` : `aria-labelledby="l-${k}"`}></button>`;
+const chon = (k, ds, ten) => `<select class="o" data-k="${k}" id="f-${k}" ${ten ? `aria-label="${esc(ten)}"` : `aria-labelledby="l-${k}"`}>${ds.map(([v, t]) => `<option value="${esc(v)}" ${String(lay(k)) === String(v) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+const nut = (act, chu, lop = '', ten = '') => `<button class="nut ${lop}" type="button" data-act="${esc(act)}" ${ten ? `aria-label="${esc(ten)}"` : ''}>${esc(chu)}</button>`;
+
+const D = {
+  gat: r => gat(r.k), chon: r => chon(r.k, r.ds), chu: r => o(r.k, 'text', `placeholder="${esc(r.ph || CHUA)}"`),
+  so: r => o(r.k, 'number', `min="${r.min ?? 0}" ${r.max ? `max="${r.max}"` : ''} step="${r.b || 1}" required`),
+  thumuc: r => o(r.k, 'text', `placeholder="${esc(r.ph || CHUA)}"`) + nut('demo:Mở hộp chọn của Windows', 'Chọn'),
+  mat: r => lay(r.k) ? `<span class="tt" style="--c:var(--ok)">Đã lưu trong Windows</span>${nut('matxoa:' + r.k, 'Xóa khóa', 'nguy')}` : o(r.k, 'password', 'placeholder="Chưa có" autocomplete="off"') + nut('matluu:' + r.k, 'Lưu khóa'),
+  html: r => r.html()
+};
+const dong = r => (r.khi && !r.khi()) ? '' : `<div class="dong ${r.rong ? 'rong' : r.t === 'gat' || r.t === 'so' ? '' : 'hep'}" id="d-${r.k}"><div><div id="l-${r.k}">${esc(r.l)}</div>${r.d ? `<p class="ghi">${esc(typeof r.d === 'function' ? r.d() : r.d)}</p>` : ''}</div><div class="phai">${D[r.t](r)}</div><p class="loi" role="alert" id="e-${r.k}" hidden>${esc(r.loi || (r.max ? `Nhập số từ ${r.min ?? 0} đến ${r.max}.` : `Nhập số từ ${r.min ?? 0} trở lên.`))}</p></div>`;
+const R = (k, t, l, d = '', x = {}) => ({k, t, l:x.dv ? `${l} (${x.dv})` : l, d, ...x});
+
+const hex = c => '#' + c.map(x => x.toString(16).padStart(2, '0')).join('');
+const raRgb = ([h, s, v]) => [5, 3, 1].map(n => { const k = (n + h / 60) % 6; return Math.round((v - v * s * Math.min(Math.max(Math.min(k, 4 - k), 0), 1)) * 255); });
+const raHsv = m => { const [r, g, b] = [1, 3, 5].map(i => parseInt(m.slice(i, i + 2), 16) / 255), mx = Math.max(r, g, b), d = mx - Math.min(r, g, b); const h = !d ? 0 : mx === r ? (g - b) / d % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return [(h * 60 + 360) % 360, mx ? d / mx : 0, mx]; };
+const chuTren = ([r, g, b]) => .299 * r + .587 * g + .114 * b > 153 ? '#0f1115' : '#fff';
+const kep = x => Math.min(1, Math.max(0, x));
+const bangMau = () => `<div class="bangmau" role="group" aria-labelledby="l-accent"><div data-keo="o"><span class="num" id="num-o" role="slider" tabindex="0" aria-label="Độ bão hòa và độ sáng"></span></div><div data-keo="h"><span class="num" id="num-h" role="slider" tabindex="0" aria-label="Sắc độ" aria-valuemin="0" aria-valuemax="360"></span></div><div class="duoimau"><span id="aa" role="img" aria-label="Xem trước">Aa</span><label class="hex"><span aria-hidden="true">#</span><input class="o" id="f-hex" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Mã màu HEX"></label><div class="haymau">${ACC.map(([v,t,d,l]) => `<button class="mauc" type="button" data-dat="accent=${v}" id="a-${v}" aria-pressed="${S.accent === v}" aria-label="${t}" title="${t}" style="--m:${S.theme === 'dark' ? d : l}"></button>`).join('')}</div></div></div>`;
+const toMau = c => {
+  if (!$('num-o')) return;
+  const [h, s, v] = c, m = hex(raRgb(c)), sac = hex(raRgb([h, 1, 1])), a = $('num-o'), b = $('num-h');
+  a.parentNode.style.background = `linear-gradient(0deg,#000,rgba(0,0,0,0)),linear-gradient(90deg,#fff,${sac})`;
+  a.style.cssText = `left:${s * 100}%;top:${(1 - v) * 100}%;background:${m}`;
+  a.setAttribute('aria-valuenow', Math.round(s * 100));
+  a.setAttribute('aria-valuetext', `${Math.round(s * 100)}% / ${Math.round(v * 100)}%`);
+  b.style.cssText = `left:${h / 3.6}%;top:50%;background:${sac}`;
+  b.setAttribute('aria-valuenow', Math.round(h));
+  $('aa').style.cssText = `background:${m};color:${chuTren(raRgb(c))}`;
+  $('f-hex').value = m.slice(1).toUpperCase();
+};
+const gioNay = () => { const m = S.mui === 'auto' ? -new Date().getTimezoneOffset() : S.mui === 'tay' ? lechPhut(S.lech) ?? 0 : +S.mui; const t = new Date(Date.now() + m * 6e4).toISOString(); const [y, mo, d] = t.slice(0, 10).split('-'); return `${S.ngay === 'dmy' ? `${d}/${mo}/${y}` : `${y}/${mo}/${d}`} ${t.slice(11, 16)}`; };
+const lechPhut = s => { const m = /^([+-])(\d\d):([0-5]\d)$/.exec(s.trim()); if (!m) return null; const p = (m[1] === '-' ? -1 : 1) * (m[2] * 60 + +m[3]); return p >= -720 && p <= 840 ? p : null; };
+const MUC = [['read','Chỉ đọc'],['direct','Làm thẳng'],['undoable','Làm thẳng, hoàn tác được'],['ask','Hỏi trước']];
+
+const modelHtml = () => S.models.map((m, i) => `<details id="m-${i}"><summary><div><div>${esc(m.ten)}</div><p class="ghi">${esc(m.ncc)}</p></div><span class="tt" style="--c:var(--${m.khoa ? 'ok' : 'warn'})">${m.kq || (m.khoa === 'win' ? 'Khóa trong Windows' : m.khoa === 'env' ? 'Khóa từ biến môi trường' : 'Chưa có khóa')}</span>${MUI}</summary><div class="trong">
+  ${[R(`models.${i}.ten`,'chu','Tên hiển thị'), R(`models.${i}.ma`,'chu','Mã model'), R(`k${i}`,'html','Khóa API','Cất trong Windows Credential Manager.',{html:() => m.khoa === 'win' ? nut('demo:Hỏi lại rồi hiện khóa 5 giây','Hiện') + nut(`mkhoa:${i}`,'Xóa khóa','nguy') : `<input class="o" type="password" id="nk-${i}" aria-label="Khóa API của ${esc(m.ten)}" placeholder="${m.khoa ? 'Đang dùng biến môi trường' : 'Nhập khóa'}" autocomplete="off">` + nut(`mluu:${i}`,'Lưu khóa')})].map(dong).join('')}
+  <details><summary><div>Nâng cao <p class="ghi">Địa chỉ kết nối, biến khóa, cửa sổ ngữ cảnh, token ra, kiểu đầu vào, mức suy luận, song song, thử lại, giá</p></div>${MUI}</summary><p class="ghi">Giữ đủ các ô như trang hiện nay. Bản mẫu này chưa vẽ lại từng ô.</p></details>
+  <div class="them">${nut(`mthu:${i}`,'Thử kết nối')}${nut(`mxoa:${i}`,'Xóa model','nguy')}</div></div></details>`).join('') || '<p class="ghi">Chưa có model nào.</p>';
+
+const LOAI = {tt:['Kho tri thức','4 cấp: tên gọi, quan hệ, dữ kiện, luật'], dl:['Kho dữ liệu','Job đã làm, tệp, tin nhắn, tìm job giống']};
+const khoDong = (i, key) => {
+  const k = S.khos[i][key], g = `khos.${i}.${key}`, [ten, mota] = LOAI[key];
+  const noi = {cung:'Cùng chỗ với Kho tri thức', may:'Trên máy này', chu:'Máy chủ'};
+  const goi = {cung:'Dùng chung kết nối của Kho tri thức.', may:'Hợp khi có một người dùng.', chu:'Hợp khi có nhiều người dùng.'};
+  const ds = Object.entries(noi).filter(([v]) => key === 'dl' || v !== 'cung');
+  const o = [R(g + '.noi','chon','Nơi lưu', goi[k.noi], {ds})];
+  if (k.noi === 'may') o.push(R(g + '.tm','thumuc','Thư mục lưu kho','Không đặt trong thư mục đồng bộ như OneDrive.',{rong:1, ph:'D:\\Kho'}), R(g + '.sl','thumuc','Thư mục sao lưu','Nên là ổ khác. Máy hỏng thì khôi phục kho từ đây.',{rong:1}));
+  if (k.noi === 'chu') o.push(R(g + '.dc','chu','Địa chỉ máy chủ','',{rong:1, ph:'https://192.168.1.10:8443'}), R(g + '.khoa','mat','Khóa truy cập','Người quản trị của kho này cấp cho máy bạn.'), R(g + '.cc','thumuc','Tệp chứng chỉ máy chủ','',{rong:1}));
+  const tot = /^(Đã|Đang)/.test(k.kq);
+  return `<details id="kho-${i}-${key}"><summary>${svg(key === 'tt' ? 'cackho' : 'tep')}<div><div>${ten}</div><p class="ghi">${mota}. ${noi[k.noi]}.</p></div><span class="tt" style="--c:var(--${tot ? 'ok' : 'warn'})">${esc(k.kq)}</span>${MUI}</summary><div class="trong">${o.map(dong).join('')}${k.noi === 'cung' ? '' : `<div class="them">${nut(`khothu:${i}:${key}`, k.noi === 'may' ? 'Kiểm tra kho' : 'Thử kết nối')}</div>`}</div></details>`;
+};
+const khoHtml = i => khoDong(i, 'tt') + khoDong(i, 'dl') + dong(R(`khos.${i}.ten`,'chu','Tên công ty','Hiện ở ô chọn công ty trên tab Kho tri thức và Kho dữ liệu.')) + `<div class="them">${nut(`khobo:${i}`,'Bỏ công ty này','nguy')}</div>`;
+
+let loc = '', locMuc = '', aiLam = '';
+const congcuHtml = () => {
+  const ds = S.tools.map((t, i) => ({...t, i})).filter(t => (!locMuc || t.l === locMuc) && bo(t.d + ' ' + t.n).includes(bo(loc)));
+  return ds.map(t => `<div class="dong hep"><div><div>${esc(t.d)}</div><p class="nho">${esc(t.n)}</p></div><div class="phai">${t.k ? '<span class="ghi">Luôn hỏi trước</span>' : chon(`tools.${t.i}.l`, MUC, 'Mức của ' + t.n)}</div></div>`).join('') || '<p class="ghi">Không có công cụ nào khớp.</p>';
+};
+const bang = (dau, hang) => `<table class="bang xep"><thead><tr>${dau.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${hang.map(h => `<tr>${h.map((c, i) => `<td data-l="${dau[i]}" class="${i === h.length - 1 && dau[i] === '' ? 'ph' : ''}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+const nkHtml = () => bang(['Thời gian','Ai làm','Lệnh','Đối tượng','Tóm tắt'], NK.filter(h => !aiLam || h[1] === aiLam).map(h => h.map(esc)));
+
+const TRANG = [
+{id:'chung', nhom:'Ứng dụng', ten:'Chung', phan:() => [
+  {h:'Giao diện', lop:'ngang', r:[
+    R('theme','html','Sáng tối','',{html:() => `<div class="vien">${[['dark','Tối','<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>'],['light','Sáng','<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>']].map(([v,t,h]) => `<button type="button" data-act="sangtoi:${v}" id="t-${v}" title="${t}" aria-label="${t}" aria-pressed="${S.theme === v}"><svg viewBox="0 0 24 24" aria-hidden="true">${h}</svg></button>`).join('')}</div>`}),
+    R('accent','html','Màu nhấn','',{html:bangMau})]},
+  {h:'Ngôn ngữ và định dạng', r:[
+    R('mui','chon','Múi giờ',() => 'Bây giờ: ' + gioNay(),{ds:[GIO,['0','UTC'],['420','UTC+07:00'],['540','UTC+09:00'],['tay','Tự nhập']]}),
+    R('lech','chu','Lệch múi giờ','Dạng +HH:MM hoặc -HH:MM.',{ph:'+07:00', khi:() => S.mui === 'tay', loi:'Nhập dạng +HH:MM hoặc -HH:MM, từ -12:00 đến +14:00.'}),
+    R('ngay','chon','Định dạng ngày','',{ds:[['dmy','Ngày/tháng/năm'],['ymd','Năm/tháng/ngày']]})]},
+  {h:'Phiên bản', r:[
+    R('ban','html','AHWorkflow 0.1.0','Đang là bản mới nhất.',{html:() => nut('demo:Đang là bản mới nhất','Kiểm tra ngay')}),
+    R('tucapnhat','gat','Tự kiểm tra bản mới','Kiểm tra mỗi lần mở app.')]}]},
+{id:'tep', nhom:'Ứng dụng', ten:'Tệp và lưu trữ', phan:() => [
+  {h:'Lưu trữ', r:[
+    R('dulieu','html','Thư mục dữ liệu','C:\\Users\\ban\\AHWorkflow',{html:() => nut('demo:Mở thư mục dữ liệu','Mở thư mục')}),
+    R('giu','html','Dọn job cũ',() => S.giu ? `Bấm Dọn ngay để chuyển job xong quá ${S.giu} ngày, cùng nhật ký và tệp kèm, vào Thùng rác. App không tự dọn.` : 'Đang giữ tất cả job đã xong. Chọn số ngày để dọn.',{html:() => chon('giu',[['','Giữ tất cả'],['7','Cũ hơn 7 ngày'],['30','Cũ hơn 30 ngày'],['90','Cũ hơn 90 ngày']]) + (S.giu ? nut('donngay','Dọn ngay') : '')})]},
+  {h:'Mở tệp bằng chương trình khác', g:'Đuôi tệp không có trong danh sách thì mở bằng ứng dụng mặc định của Windows.', html:() => S.rules.map((r, i) => `<div class="dong hep"><div><div>.${esc(r.ext)}</div><p class="nho">${esc(r.prog)}</p></div><div class="phai">${nut('demo:Mở hộp chọn chương trình','Đổi','',`Đổi chương trình của .${r.ext}`)}${nut(`bo:rules:${i}`,'Xóa','nguy',`Xóa luật .${r.ext}`)}</div></div>`).join('') + `<div class="them"><input class="o" id="themext" aria-label="Đuôi tệp" placeholder="Đuôi tệp, ví dụ: pdf">${nut('themext','Chọn chương trình…')}</div>`}]},
+{id:'nhatky', nhom:'Ứng dụng', ten:'Nhật ký thao tác', phan:() => [
+  {h:'', g:'Việc bạn và Trợ lý đã làm trên app, mới nhất ở trên.', html:() => `<div class="loc"><select class="o" id="ailam" aria-label="Ai làm"><option value="">Mọi người</option><option ${aiLam === 'Người dùng' ? 'selected' : ''}>Người dùng</option><option ${aiLam === 'Trợ lý' ? 'selected' : ''}>Trợ lý</option></select><select class="o" id="ngaynk" aria-label="Ngày"><option>Mọi ngày</option></select></div><div id="nk">${nkHtml()}</div>`}]},
+{id:'troly', nhom:'AI', ten:'Trợ lý', phan:() => [
+  {h:'Trả lời', r:[
+    R('tlngu','chon','Ngôn ngữ trả lời','',{ds:[['vi','Tiếng Việt'],['user','Theo ngôn ngữ bạn viết']]}),
+    R('tlbuoc','so','Số bước tối đa mỗi lượt','Hết số bước thì Trợ lý dừng.',{min:1,max:50}),
+    R('tlluot','so','Số lượt tối đa khi làm tới khi đạt','Chưa đạt mà hết lượt thì dừng và nói còn thiếu gì.',{min:1,max:50})]},
+  {h:'Rút kinh nghiệm', g:'Đơn bị người check sửa thì Trợ lý soạn bài học. Bạn bấm nhận mới ghi vào skill.', r:[
+    R('rkn','gat','Tự rút kinh nghiệm sau mỗi đơn'),
+    R('rknngay','so','Số lần tối đa mỗi ngày','Mỗi lần tốn hạn mức Claude.',{min:1,max:50, khi:() => S.rkn}),
+    R('rkncho','html','Bài học chờ duyệt','Có 2 bài học.',{html:() => nut('demo:Mở danh sách bài học chờ duyệt','Xem')})]},
+  {h:'Claude Code', r:[R('cc','html','Claude Code trên máy này','App dùng bản bạn tự cài và tự đăng nhập, không giữ thông tin đăng nhập.',{html:() => `<span class="tt" style="--c:var(--ok)">Đã tìm thấy</span>${nut('demo:Đã kiểm lại Claude Code','Kiểm lại')}`})]},
+  {h:'Giữ ấm hội thoại', g:'Gửi một tin rất ngắn theo chu kỳ để hội thoại không nguội. Có tính vào hạn mức hoặc chi phí.', r:[
+    R('amchat','so','Số chat Claude Code cùng lúc','0 là không giữ ấm.',{min:0,max:10}),
+    R('amgio','so','Giữ chat Claude Code tối đa','Tính từ lượt cuối.',{min:1,max:24,dv:'giờ'}),
+    R('amwf','so','Số hội thoại của module AI cùng lúc','Áp cho module AI trong workflow có bật giữ ấm.',{min:1})]}]},
+{id:'model', nhom:'AI', ten:'Model và API', phan:() => [
+  {h:'Model đã thêm', nut:nut('mthem','Thêm model','chinh'), html:modelHtml},
+  {h:'CLI AI trên máy', g:'Dùng đăng nhập sẵn của công cụ, không cần khóa API.', nut:nut('demo:Đã quét lại CLI trên máy','Quét lại'), html:() => [['Claude Code',1],['Codex',0],['Antigravity',0]].map(([t,c]) => `<div class="dong"><div>${t}</div><div class="phai"><span class="tt" style="--c:var(--${c ? 'ok' : 'text-muted'})">${c ? 'Đã cài' : 'Chưa cài'}</span></div></div>`).join('')}]},
+{id:'congcu', nhom:'AI', ten:'Skill và công cụ', phan:() => [
+  {h:'Skill', g:'Mỗi skill là một thư mục có file SKILL.md, tối đa 20 KB.', nut:nut('demo:Mở thư mục skill','Mở thư mục'), html:() => S.skills.map((s, i) => `<div class="dong"><div><div>${esc(s.n)}</div>${s.d ? `<p class="ghi">${esc(s.d)}</p>` : ''}</div><div class="phai">${gat(`skills.${i}.on`, 'Dùng ' + s.n)}</div></div>`).join('')},
+  {h:'Quyền của từng công cụ', g:'Trợ lý được tự làm tới đâu. Công cụ ghi «Luôn hỏi trước» không hạ mức được.', html:() => `<div class="loc"><input class="o" id="loccc" type="search" aria-label="Tìm công cụ" placeholder="Tìm công cụ" value="${esc(loc)}"><select class="o" id="locmuc" aria-label="Lọc theo mức"><option value="">Mọi mức</option>${MUC.map(([v,t]) => `<option value="${v}" ${v === locMuc ? 'selected' : ''}>${t}</option>`).join('')}</select></div><div id="cc">${congcuHtml()}</div>`}]},
+{id:'cackho', nhom:'Kho và đơn hàng', ten:'Các kho', phan:() => [
+  {h:'Công ty', g:'Mỗi công ty có hai kho: Kho tri thức và Kho dữ liệu. Dữ liệu các công ty tách hẳn nhau.', nut:nut('khothem','Thêm công ty','chinh')},
+  ...S.khos.map((k, i) => ({h:k.ten, g:k.loai || 'Chưa biết ngành, kiểm tra Kho tri thức để kho báo về', html:() => khoHtml(i)}))]},
+{id:'tunhan', nhom:'Kho và đơn hàng', ten:'Tự nhận đơn', duoi:() => S.auto ? 'Bật' : 'Tắt', phan:() => [
+  {h:'', r:[
+    R('auto','html','Cho phép máy này tự nhận và gửi đơn','Khi tắt, mọi lần gửi đều chờ bạn duyệt. Chỉ bật ở một máy.',{html:() => `<button class="gat" type="button" role="switch" id="f-auto" data-act="auto" aria-checked="${S.auto}" aria-labelledby="l-auto"></button>`}),
+    R('donam','gat','Giữ ấm đơn đang chờ phản hồi','Áp cho đơn đã gửi check.')]},
+  {h:'Quyền theo độ khó', g:'AI được tự làm gì ở mỗi mức. Đơn chưa có độ khó dùng hàng cuối.', html:() => bang(['Độ khó','Câu hỏi xác nhận','Gửi check, bài sửa','Nộp hoàn thành'], S.muc.map((m, i) => { const t = i === 4 ? '5, trống' : i + 1, td = [['auto','Tự động'],['po','PO duyệt']]; return [`<b>${t}</b>`, chon(`muc.${i}.hoi`,[['decide','Tự quyết'],['po','Hỏi PO'],['owner','Gửi người phụ trách']],`Câu hỏi xác nhận, độ khó ${t}`), chon(`muc.${i}.check`,td,`Gửi check, độ khó ${t}`), chon(`muc.${i}.nop`,td,`Nộp hoàn thành, độ khó ${t}`)]; }))},
+  {h:'Người được giao việc cho AI', g:'Tin tag hoặc giao đơn từ người khác bị lọc bỏ và báo ở chuông.', html:() => (S.nguoi.map((n, i) => `<div class="dong"><div>${esc(n)}</div><div class="phai">${nut(`bo:nguoi:${i}`,'Bỏ','','Bỏ ' + n)}</div></div>`).join('') || '<p class="ghi">Chưa có ai. Tin từ Teams đều bị lọc bỏ.</p>') + `<div class="them"><input class="o" id="themnguoi" aria-label="Tên người trên Teams" placeholder="Tên người trên Teams">${nut('themnguoi','Thêm')}</div>`},
+  {h:'Trạng thái và người phụ trách', r:[
+    R('ttcheck','chu','Trạng thái khi gửi check'), R('ttxong','chu','Trạng thái khi nộp hoàn thành'),
+    R('phutrach','chu','Người phụ trách dự phòng','Dùng khi đơn trống cột 担当者.'),
+    R('tenteams','chu','Tên trên Teams của người ở cột 担当者','Viết «tên ở cột = tên trên Teams», cách nhau bằng dấu ;',{rong:1})]},
+  {h:'Thư mục AI được dùng', g:'Ngoài thư mục của đơn. «Chỉ đọc»: sửa vẫn hỏi, trừ mã Python do AI viết. «Đọc và ghi»: sửa và chạy lệnh ở đó không hỏi.', nut:nut('demo:Mở hộp chọn thư mục','Thêm thư mục'), html:() => S.thumuc.map((t, i) => `<div class="dong hep"><div class="nho">${esc(t.p)}</div><div class="phai">${chon(`thumuc.${i}.w`,[['read','Chỉ đọc'],['write','Đọc và ghi']],'Quyền của ' + t.p)}${nut(`bo:thumuc:${i}`,'Bỏ','','Bỏ ' + t.p)}</div></div>`).join('') || '<p class="ghi">Chưa có thư mục nào.</p>'},
+  {h:'Lệnh nhanh trên Teams', g:'Phần mềm tự khớp lệnh, không qua AI điều phối.', nut:nut('themlenh','Thêm lệnh'), html:() => bang(['Lệnh','Skill','Dùng',''], S.lenh.map((l, i) => [`<input class="o" data-k="lenh.${i}.n" id="f-lenh.${i}.n" aria-label="Lệnh ${i + 1}" value="${esc(l.n)}">`, `<input class="o" data-k="lenh.${i}.s" id="f-lenh.${i}.s" aria-label="Skill của ${esc(l.n)}" placeholder="Không gắn skill" value="${esc(l.s)}">`, gat(`lenh.${i}.on`,'Dùng ' + l.n), nut(`bo:lenh:${i}`,'Xóa','nguy','Xóa ' + l.n)]))}]},
+{id:'plugin', nhom:'Plugin', ten:'Quản lý plugin', phan:() => [
+  {h:'Đã cài', nut:nut('demo:Mở hộp chọn thư mục hoặc file .zip','Cài plugin…','chinh'), html:() => S.pl.map((p, i) => `<div class="dong"><div><div>${esc(p.t)}</div><p class="ghi">${esc(p.d)}</p></div><div class="phai">${nut('toi:' + p.id,'Cài đặt','','Cài đặt của ' + p.t)}${nut(`go:${i}`,'Gỡ','nguy','Gỡ ' + p.t)}${gat(`pl.${i}.on`,'Bật ' + p.t)}</div></div>`).join('') || '<p class="ghi">Chưa cài plugin nào.</p>'},
+  {h:'', g:'Plugin chạy chương trình với quyền của bạn: chỉ cài plugin tin cậy.'}]},
+{id:'teams', nhom:'Plugin', ten:'Teams OHTA', phan:() => [
+  {h:'Thông báo', r:[
+    R('tb_het','gat','Nhận mọi tin nhắn và lượt tag','Bật thì bỏ qua hai bộ lọc bên dưới.'),
+    R('tb_tag','gat','Chỉ tin có tag tài khoản đã đăng nhập','',{khi:() => !S.tb_het}),
+    R('tb_ai','gat','Chỉ đơn do AI làm hoặc check','',{khi:() => !S.tb_het})]},
+  {h:'Bảng đơn', r:[
+    R('taive','thumuc','Thư mục tải tệp','Để trống thì dùng thư mục Downloads.',{rong:1, ph:'Downloads'}),
+    R('ttx','chu','Trạng thái coi là đã xong','Đơn ở các trạng thái này không bị tính quá hạn. Cách nhau bằng dấu , hoặc ;',{rong:1, ph:'Đã hoàn thành, Đã nhập giá'}),
+    R('tagmd','chu','Tag lọc nhanh mặc định','Mỗi tag là «Tên» hoặc «Tên = giá trị, giá trị», cách nhau bằng dấu ;',{rong:1}),
+    R('nguontag','chu','Nguồn có tag theo trạng thái','',{rong:1, ph:'Báo giá'})]},
+  {h:'Kết nối Microsoft', gap:'Tenant ID, Client ID, tên công ty, cột chuỗi trò chuyện', r:[
+    R('tenant','chu','Tenant ID','Directory (tenant) ID của app trên Microsoft Entra.',{rong:1}), R('client','chu','Client ID','App cần nền tảng Mobile and desktop với redirect http://localhost.',{rong:1}),
+    R('congty','chu','Tên công ty','Gửi kèm trong User-Agent theo hướng dẫn của Microsoft.'), R('cotchuoi','chu','Cột chuỗi trò chuyện','Tên trong của cột giữ mã chuỗi Teams. Đọc tối đa 2 chuỗi.',{rong:1, ph:'teamsConversationMetadata'})]}]},
+{id:'ohta', nhom:'Plugin', ten:'Làm đơn OHTA', phan:() => [
+  {h:'Thư mục', r:[R('tmdon','thumuc','Thư mục đơn','Thư mục gốc chứa dữ liệu đơn trên máy.',{rong:1}), R('tmfname','thumuc','Thư mục 01_Fname','Bảng vật liệu F-name, để biết vật liệu nào không cần Z.',{rong:1})]},
+  {h:'CSV và tính giá', r:[
+    R('sapxep','chon','Sắp xếp tấm trong CSV','',{ds:[['1','Trái sang phải'],['2','Trên xuống dưới'],['3','Theo chữ cái']]}),
+    R('toithieu','gat','Áp khối lượng tối thiểu','Khi tính giá vật liệu.'),
+    R('chedo','so','Chế độ tính giá','0 là giống ứng dụng cũ.',{min:0}),
+    R('kngia','mat','Chuỗi kết nối bảng giá','Để trống nếu không tra giá từ database.')]},
+  {h:'Công cụ vẽ', gap:'Đường dẫn Python, thư mục ve_dxf', r:[R('py','thumuc','Đường dẫn Python','Cần có ezdxf để vẽ DXF.',{rong:1}), R('vedxf','thumuc','Thư mục ve_dxf','Để trống thì dùng bản trong OHTA_TOOL.',{rong:1})]}]},
+{id:'kho', nhom:'Plugin', ten:'Kho OHTA', phan:() => [
+  {h:'Kết nối', nut:nut('toi:cackho','Mở Các kho'), g:'Địa chỉ, khóa và chứng chỉ của từng kho nằm ở trang Các kho.'},
+  {h:'Cài đặt máy chủ', gap:'24 mục, chỉ điền trên máy chạy kho', nhomcon:[
+    ['Máy chủ',[R('tmkho','thumuc','Thư mục dữ liệu kho','',{rong:1}), R('nghe','chu','Địa chỉ nghe','',{ph:'0.0.0.0:8443'}), R('tenmc','chu','Tên máy chủ','Tên hoặc IP máy khác dùng để tới, cách nhau bằng dấu phẩy.',{rong:1}), R('dia','so','Đĩa trống tối thiểu','Dưới mức này thì dừng nạp và báo.',{dv:'GB'})]],
+    ['Nguồn đơn trên SharePoint',[R('sp1','chu','Tenant Microsoft'), R('sp2','chu','Mã ứng dụng đăng nhập'), R('sp3','chu','Địa chỉ danh sách đơn','',{rong:1}), R('sp4','chu','Cột trạng thái'), R('sp5','chu','Giá trị trạng thái «xong»','',{ph:'Đã hoàn thành'}), R('sp6','chu','Cột mã đơn','',{ph:'Title'}), R('sp7','chu','Cột khách'), R('sp8','chu','Cột ngày hoàn thành'), R('sp9','chu','Cột chú ý')]],
+    ['Vật liệu và giá',[R('vl','chu','Bảng nguồn vật liệu','Link Google Sheet FNAME DATA.',{rong:1}), R('dbgia','mat','Database giá','Nên dùng tài khoản riêng chỉ đọc được bảng CongTy.'), R('ccgia','thumuc','Chứng chỉ gốc của database giá','Chỉ cần khi database dùng chứng chỉ gốc riêng.',{rong:1})]],
+    ['AI đọc bản vẽ',[R('trantien','so','Trần tiền mỗi tháng','Tới trần thì dừng nạp, tra cứu vẫn chạy. Chưa điền thì không nạp hàng loạt.',{dv:'USD'}), R('khoacl','mat','Khóa Claude API','Đọc PDF khi CSV thiếu. Để trống thì AI không đọc.'), R('mdcl','chu','Model đọc PDF','',{ph:'claude-sonnet-5-5'}), R('giavao','so','Giá mỗi triệu token vào','',{b:'any',dv:'USD'}), R('giara','so','Giá mỗi triệu token ra','',{b:'any',dv:'USD'}), R('tmmodel','thumuc','Thư mục model tìm đơn giống','Model chạy tại máy, không gửi gì ra ngoài.',{rong:1})]],
+    ['Báo lỗi',[R('baoloi','gat','Báo lỗi nạp qua Teams'), R('chatloi','chu','Mã cuộc trò chuyện nhận lỗi','',{khi:() => S.baoloi})]]]}]}
+];
+const NHOM = ['Ứng dụng','AI','Kho và đơn hàng','Plugin'];
+let trang = 'chung', q = '', mo = new Set();
+const mauNhan = () => S.accent[0] === '#' ? S.accent : ACC.find(a => a[0] === S.accent)[S.theme === 'dark' ? 2 : 3];
+const coTrang = t => !S.pl || !['teams','ohta','kho'].includes(t.id) || S.pl.some(p => p.id === t.id);
+
+const phanHtml = (p, i) => {
+  const than = (p.html ? p.html() : '') + (p.r || []).map(dong).join('') + (p.nhomcon || []).map(([h, r]) => `<h2>${esc(h)}</h2>${r.map(dong).join('')}`).join('');
+  if (p.gap) return `<section><details id="g-${trang}-${i}"><summary><div><b>${esc(p.h)}</b><p class="ghi">${esc(p.gap)}</p></div>${MUI}</summary><div class="trong">${than}</div></details></section>`;
+  return `<section class="${p.lop || ''}">${p.h || p.nut ? `<div class="dau"><h2>${esc(p.h)}</h2>${p.nut || ''}</div>` : ''}${p.g ? `<p class="ghi">${esc(p.g)}</p>` : ''}${than}</section>`;
+};
+const chiMuc = () => TRANG.filter(coTrang).flatMap(t => t.phan().flatMap((p, i) => [
+  ...(p.h ? [{t, i, p, l:p.h, d:p.g || p.gap || ''}] : []),
+  ...[...(p.r || []), ...(p.nhomcon || []).flatMap(n => n[1])].map(r => ({t, i, p, k:r.k, l:r.l, d:typeof r.d === 'function' ? '' : r.d}))]));
+
+function mau() {
+  const root = document.documentElement, m = mauNhan(), n = parseInt(m.slice(1), 16);
+  root.dataset.theme = S.theme;
+  root.style.setProperty('--accent-c', m);
+  root.style.setProperty('--accent-fg', (n >> 16) * .299 + (n >> 8 & 255) * .587 + (n & 255) * .114 > 153 ? '#0f1115' : '#fff');
+}
+function ve() {
+  mau();
+  const m = mauNhan();
+  $('ds').innerHTML = NHOM.map(g => `<h2>${g}</h2><ul>${TRANG.filter(t => t.nhom === g && coTrang(t)).map(t => `<li><button class="muc" type="button" data-act="toi:${t.id}" id="n-${t.id}" ${t.id === trang && !q ? 'aria-current="page"' : ''}>${svg(t.id)}<span>${esc(t.ten)}</span>${t.duoi ? `<small>${t.duoi()}</small>` : ''}</button></li>`).join('')}</ul>`).join('');
+  const f = document.activeElement?.id, lui = `<button class="lui" type="button" data-act="lui"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Cài đặt</button>`;
+  if (q) {
+    const ds = chiMuc().filter(x => bo(x.l + ' ' + x.d + ' ' + x.t.ten).includes(bo(q)));
+    $('de').innerHTML = `${lui}<h1>Kết quả cho «${esc(q)}»</h1>`;
+    $('cot').innerHTML = `<section>${ds.map(x => `<button class="kq" type="button" data-act="${esc(`den:${x.t.id}:${x.i}:${x.k || ''}`)}"><b>${esc(x.l)}</b><p class="ghi">${esc(x.t.ten)}${x.k && x.p.h ? ', ' + esc(x.p.h) : ''}</p></button>`).join('') || '<p class="ghi">Không thấy cài đặt nào. Thử từ ngắn hơn, không cần gõ dấu.</p>'}</section>`;
+  } else {
+    const t = TRANG.find(x => x.id === trang);
+    $('de').innerHTML = `${lui}<h1>${esc(t.ten)}</h1>`;
+    $('cot').innerHTML = t.phan().map(phanHtml).join('');
+    for (const id of mo) if ($(id)) $(id).open = true;
+    toMau(raHsv(m));
+  }
+  if (f && f !== document.activeElement?.id) $(f)?.focus({preventScroll:true});
+}
+let hen;
+const bao = (chu, ht = false) => { $('baochu').textContent = chu; $('ht').hidden = !ht; $('bao').hidden = false; clearTimeout(hen); hen = setTimeout(() => { $('bao').hidden = true; }, 6000); };
+const xong = (chu = 'Đã lưu') => { ve(); bao(chu, true); };
+let viec, dangDoi = false, cho = [0, 0];
+const sangtoi = async v => {
+  if (S.theme === v || dangDoi) return;
+  dangDoi = true;
+  const [x, y] = cho, doi = () => { dat('theme', v); mau(); };
+  for (const b of document.querySelectorAll('.vien button')) b.setAttribute('aria-pressed', b.id === 't-' + v);
+  if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) doi();
+  else {
+    const t = document.startViewTransition(doi);
+    try {
+      await t.ready;
+      const r = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+      document.documentElement.animate({clipPath:[`circle(0px at ${x}px ${y}px)`, `circle(${r}px at ${x}px ${y}px)`]}, {duration:520, easing:'ease-in', pseudoElement:'::view-transition-new(root)'});
+      await t.finished;
+    } catch { await t.updateCallbackDone; }
+  }
+  dangDoi = false;
+  xong();
+};
+const hoi = (t, n, ok, f) => { $('hoi-t').textContent = t; $('hoi-n').textContent = n; $('hoi-ok').textContent = ok; viec = f; $('hoi').showModal(); };
+const toi = id => { trang = id; q = ''; $('tim').value = ''; $('khung').classList.add('trong-trang'); if (location.hash !== '#' + id) history.replaceState(null, '', '#' + id); ve(); $('cuon').scrollTop = 0; };
+
+const LAM = {
+  toi, sangtoi, lui:() => { $('khung').classList.remove('trong-trang'); q = ''; $('tim').value = ''; ve(); },
+  dong:() => bao('Trong app: đóng Cài đặt, về màn hình đang làm'),
+  demo:(...a) => bao('Bản mẫu: ' + a.join(':')),
+  den:(id, i, k) => { toi(id); const g = $(`g-${id}-${i}`); if (g) g.open = true; const d = k ? $('d-' + k) : document.querySelectorAll('#cot section')[i]; if (!d) return; d.scrollIntoView({block:'center'}); d.classList.add('sang'); setTimeout(() => d.classList.remove('sang'), 1800); },
+  hoantac:() => { if (!lich.length) return; S = JSON.parse(lich.pop()); ve(); bao('Đã hoàn tác'); },
+  'hoi-khong':() => $('hoi').close(), 'hoi-co':() => { $('hoi').close(); viec?.(); },
+  auto:() => S.auto ? (dat('auto', false), xong('Đã tắt tự nhận đơn')) : hoi('Chỉ bật ở một máy', 'Hai máy cùng bật có thể làm và gửi một đơn hai lần. App chỉ nhận việc mới từ lúc bật, không quét đơn cũ.', 'Bật ở máy này', () => { dat('auto', true); xong('Đã bật tự nhận đơn'); }),
+  donngay:() => hoi('Dọn job cũ?', `Job xong quá ${S.giu} ngày sẽ chuyển vào Thùng rác. Job đang chạy, đang chờ hoặc chờ duyệt luôn được giữ lại.`, 'Chuyển vào Thùng rác', () => bao('Bản mẫu: đã chuyển vào Thùng rác')),
+  bo:(k, i) => { luu(); S[k].splice(+i, 1); xong('Đã xóa'); },
+  go:i => hoi(`Gỡ plugin ${S.pl[i].t}?`, 'Cài đặt và khóa bí mật của plugin cũng bị xóa; thư mục vào Thùng rác.', 'Gỡ', () => { luu(); S.pl.splice(+i, 1); xong('Đã gỡ plugin'); }),
+  themext:() => { const e = $('themext').value.trim().replace(/^\./, '').toLowerCase(); if (!e || /[\s.\\/:]/.test(e) || e.length > 20) return bao('Nhập đuôi tệp, không có dấu cách hay dấu chấm ở giữa.'); if (S.rules.some(r => r.ext === e)) return bao(`Đã có luật cho đuôi .${e}`); luu(); S.rules.push({ext:e, prog:'C:\\Program Files\\Vi du\\vidu.exe'}); xong('Đã thêm luật'); },
+  themnguoi:() => { const n = $('themnguoi').value.trim(); if (!n) return bao('Nhập tên người trên Teams.'); luu(); S.nguoi.push(n); xong('Đã thêm'); },
+  themlenh:() => { luu(); S.lenh.push({n:'/lenh-moi', s:'', on:false}); xong('Đã thêm lệnh'); },
+  matluu:k => { const v = $('f-' + k).value; if (!v) return bao('Khóa không được để trống'); gan(k, true); ve(); bao('Đã lưu khóa'); },
+  matxoa:k => hoi('Xóa khóa đã lưu?', 'Khóa trong Windows bị xóa, không hoàn tác được.', 'Xóa khóa', () => { gan(k, ''); lich.length = 0; ve(); bao('Đã xóa khóa'); }),
+  khothem:() => { luu(); const m = noi => ({noi, dc:'', khoa:'', cc:'', tm:'', sl:'', kq:'Chưa thiết lập'}); S.khos.push({ten:'Công ty mới', loai:'', tt:m('may'), dl:m('cung')}); mo.add(`kho-${S.khos.length - 1}-tt`); xong('Đã thêm công ty'); },
+  khothu:(i, key) => { const c = S.khos[i], k = c[key], may = k.noi === 'may', du = may ? k.tm : k.dc && k.khoa && k.cc; if (!du) return bao(may ? 'Chọn thư mục lưu kho rồi thử lại' : 'Điền đủ địa chỉ, khóa và chứng chỉ rồi thử lại'); k.kq = may ? 'Đang dùng' : 'Đã kết nối'; if (key === 'tt') c.loai ||= 'Ngành do kho báo về'; if (key === 'tt' && c.dl.noi === 'cung') c.dl.kq = k.kq; ve(); bao(may ? 'Kho dùng được' : 'Kết nối thành công'); },
+  khobo:i => hoi(`Bỏ công ty ${S.khos[i].ten}?`, 'Bỏ cả Kho tri thức và Kho dữ liệu khỏi danh sách, kèm khóa trên máy này. Dữ liệu trong hai kho giữ nguyên.', 'Bỏ công ty', () => { S.khos.splice(+i, 1); lich.length = 0; mo.clear(); ve(); bao('Đã bỏ công ty'); }),
+  mthem:() => { luu(); S.models.push({ten:'Model mới', ncc:'Chọn nhà cung cấp', ma:'', khoa:'', kq:''}); mo.add('m-' + (S.models.length - 1)); xong('Đã thêm model'); },
+  mthu:i => { S.models[i].kq = S.models[i].khoa ? 'Kết nối thành công' : 'Chưa có khóa'; ve(); },
+  mluu:i => { if (!$('nk-' + i).value) return bao('Khóa API không được để trống'); S.models[i].khoa = 'win'; S.models[i].kq = ''; ve(); bao('Đã lưu khóa'); },
+  mkhoa:i => hoi('Xóa khóa đã lưu?', 'Khóa trong Windows bị xóa, không hoàn tác được.', 'Xóa khóa', () => { S.models[i].khoa = ''; S.models[i].kq = ''; lich.length = 0; ve(); bao('Đã xóa khóa'); }),
+  mxoa:i => hoi(`Xóa model ${S.models[i].ten}?`, 'Module đang dùng model này sẽ báo «chưa chọn model» khi chạy.', 'Xóa model', () => { luu(); S.models.splice(+i, 1); mo.clear(); xong('Đã xóa model'); })
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act],[data-gat],[data-dat]');
+  if (!b) return;
+  if (b.dataset.gat) { dat(b.dataset.gat, !lay(b.dataset.gat)); return xong(); }
+  if (b.dataset.dat) { const [k, v] = b.dataset.dat.split('='); if (S[k] === v) return; dat(k, v); return xong(); }
+  const [ten, ...a] = b.dataset.act.split(':');
+  cho = [e.clientX, e.clientY];
+  LAM[ten](...a);
+});
+let keo = null;
+const chamKeo = e => {
+  const r = keo.o.getBoundingClientRect(), x = kep((e.clientX - r.left) / r.width), y = kep((e.clientY - r.top) / r.height), [h, s, v] = keo.c;
+  keo.c = keo.o.dataset.keo === 'o' ? [h, x, 1 - y] : [x * 360, s, v];
+  toMau(keo.c);
+};
+const luuMau = c => { dat('accent', hex(raRgb(c))); xong(); };
+document.addEventListener('pointerdown', e => { const o = e.target.closest('[data-keo]'); if (!o || e.button) return; o.setPointerCapture(e.pointerId); keo = {o, c:raHsv(mauNhan())}; chamKeo(e); });
+document.addEventListener('pointermove', e => { if (keo) chamKeo(e); });
+document.addEventListener('pointerup', () => { if (!keo) return; const c = keo.c; keo = null; luuMau(c); });
+document.addEventListener('pointercancel', () => { if (keo) { keo = null; ve(); } });
+document.addEventListener('keydown', e => {
+  const b = e.shiftKey ? .1 : .01, d = {ArrowLeft:[-b, 0], ArrowRight:[b, 0], ArrowUp:[0, b], ArrowDown:[0, -b]}[e.key];
+  if (!d || !e.target.classList.contains('num')) return;
+  e.preventDefault();
+  const [h, s, v] = raHsv(mauNhan());
+  luuMau(e.target.id === 'num-o' ? [h, kep(s + d[0]), kep(v + d[1])] : [(h + d[0] * 360 + 360) % 360, s, v]);
+});
+document.addEventListener('change', e => {
+  const x = e.target, k = x.dataset.k;
+  if (x.id === 'f-hex') { const m = x.value.trim().replace(/^#/, '').toLowerCase(), sai = !/^[0-9a-f]{6}$/.test(m); x.setAttribute('aria-invalid', sai); if (sai) return bao('Mã màu gồm 6 ký tự 0-9, A-F, ví dụ 7AAAFF'); dat('accent', '#' + m); return xong(); }
+  if (x.id === 'locmuc') { locMuc = x.value; $('cc').innerHTML = congcuHtml(); }
+  if (x.id === 'ailam') { aiLam = x.value === 'Mọi người' ? '' : x.value; $('nk').innerHTML = nkHtml(); }
+  if (!k || x.type === 'password') return;
+  const sai = x.type === 'number' ? !x.checkValidity() : k === 'lech' && lechPhut(x.value) === null, loi = $('e-' + k);
+  x.setAttribute('aria-invalid', sai);
+  if (loi) loi.hidden = !sai;
+  if (sai) return;
+  dat(k, x.type === 'number' ? +x.value : x.value);
+  const kho = /^khos\.(\d+)\.(tt|dl)\.noi$/.exec(k);
+  if (kho) { const c = S.khos[kho[1]]; c[kho[2]].kq = x.value === 'cung' ? c.tt.kq : 'Chưa kiểm tra'; if (kho[2] === 'tt' && c.dl.noi === 'cung') c.dl.kq = 'Chưa kiểm tra'; }
+  if (x.tagName === 'SELECT') return xong();
+  if (k === 'lech') document.querySelector('#d-mui .ghi').textContent = 'Bây giờ: ' + gioNay();
+  bao('Đã lưu', true);
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'tim') { q = e.target.value.trim(); ve(); $('khung').classList.toggle('trong-trang', !!q); if (q && matchMedia('(max-width: 700px)').matches) { $('khung').classList.remove('trong-trang'); $('ds').innerHTML = $('cot').querySelector('section').outerHTML; } }
+  if (e.target.id === 'loccc') { loc = e.target.value; $('cc').innerHTML = congcuHtml(); }
+});
+document.addEventListener('toggle', e => { if (e.target.id) mo[e.target.open ? 'add' : 'delete'](e.target.id); }, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('hoi').open && e.target.id !== 'tim') LAM.dong(); if (e.ctrlKey && e.key === 'f') { e.preventDefault(); $('tim').focus(); } });
+const dau = location.hash.slice(1);
+if (TRANG.some(t => t.id === dau)) toi(dau); else ve();
+}
+</script>
+</body>
+</html>

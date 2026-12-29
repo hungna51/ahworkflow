@@ -1,10 +1,9 @@
-//! The "Trợ lý AI" page of Settings (G5d1 D8): the model (from the G4 list), the answer
-//! language, the bubble switch, the step limit, the skills and the level of each tool. What it
-//! saves goes to `assistant/settings.json`. See `g5d1-plan.md` section 4.
+//! The "Trợ lý" page of Settings (the answer language, the step limit, Claude Code) and the
+//! "Skill và công cụ" page (the skills and the level of each tool). What they save goes to
+//! `assistant/settings.json`. See `g5d1-plan.md` section 4 and G29.
 
 use std::path::{Path, PathBuf};
 
-use ahw_core::ai::models::Models;
 use ahw_core::ai::skill::MAX_BYTES;
 use ahw_core::ai::tool::{self, ToolLevel};
 use ahw_core::assistant::muc_tieu::MAX_TURNS;
@@ -14,15 +13,13 @@ use ahw_core::assistant::{MAX_LEARN, MAX_STEPS, MAX_WARM_CHATS, MAX_WARM_HOURS};
 use ahw_core::context::Context;
 use dioxus::prelude::*;
 
-use crate::assistant::{AssistantCtx, CLAUDE_MODELS, CLAUDE_PREFIX, ClaudeStatus};
+use crate::assistant::{AssistantCtx, ClaudeStatus};
 use crate::strings::t;
 
 /// One change the user made on the page.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
-    Model(Option<String>),
     Language(String),
-    Bubble(bool),
     Steps(u32),
     Skill(String, bool),
     Level(String, Level),
@@ -37,9 +34,7 @@ pub enum Change {
 pub fn apply(data_dir: &Path, change: Change) -> Result<(), String> {
     let mut s = AssistantSettings::load(data_dir).map_err(|e| e.to_string())?;
     match change {
-        Change::Model(m) => s.model = m.filter(|m| !m.is_empty()),
         Change::Language(l) => s.language = if l == "user" { l } else { "vi".to_owned() },
-        Change::Bubble(on) => s.bubble = on,
         Change::Steps(n) => s.max_steps = n.clamp(1, MAX_STEPS),
         Change::Skill(name, on) => {
             s.skills.retain(|k| *k != name);
@@ -80,8 +75,6 @@ pub struct ToolRow {
 #[derive(Debug, Clone, PartialEq)]
 pub struct View {
     pub settings: AssistantSettings,
-    /// `(id, name)` of the models of the G4 list.
-    pub models: Vec<(String, String)>,
     pub skills: Vec<SkillRow>,
     pub tools: Vec<ToolRow>,
     pub error: Option<String>,
@@ -114,12 +107,6 @@ fn skills(dir: &Path, on: &[String]) -> Vec<SkillRow> {
 /// Reads the page's data from the data folder.
 pub fn load(data_dir: &Path, ctx: &Context, error: Option<String>) -> View {
     let settings = AssistantSettings::load(data_dir).unwrap_or_default();
-    let models = Models::open(data_dir.join("models.json"))
-        .list()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|m| (m.id, m.name))
-        .collect();
     // A plugin tool that is off is not registered, so it is not listed. One that asks
     // (`irreversible`, or no level) cannot be lowered, as in `Tools::level`.
     let plugin = tool::names(ctx)
@@ -154,7 +141,6 @@ pub fn load(data_dir: &Path, ctx: &Context, error: Option<String>) -> View {
     View {
         skills: skills(&data_dir.join("assistant").join("skills"), &settings.skills),
         settings,
-        models,
         tools,
         error,
         claude: t("assistant.cc_checking").to_owned(),
@@ -192,46 +178,13 @@ const FIELD: &str = "rounded border border-[var(--border-c)] bg-[var(--bg)] px-2
 pub fn AssistantForm(
     view: View,
     on_change: EventHandler<Change>,
-    on_open_skills: EventHandler<()>,
     #[props(default)] on_lessons: EventHandler<()>,
 ) -> Element {
     let s = view.settings.clone();
-    let chosen = s.model.clone().unwrap_or_default();
     rsx! {
         div { class: "flex max-w-3xl flex-col gap-6", "data-role": "assistant-settings",
             if let Some(e) = view.error.clone() {
                 p { class: "text-[var(--err)]", role: "alert", "data-role": "asp-error", {t("asp.error")} ": " {e} }
-            }
-            div { class: "flex flex-col gap-1",
-                label { r#for: "asp-model", {t("asp.model")} }
-                select {
-                    id: "asp-model",
-                    class: FIELD,
-                    "data-role": "asp-model",
-                    onchange: move |e| {
-                        let v = e.value();
-                        on_change.call(Change::Model((!v.is_empty()).then_some(v)));
-                    },
-                    option { value: "", selected: chosen.is_empty(), {t("asp.model_none")} }
-                    // Chosen in the panel, from a list this page does not have.
-                    if chosen.contains(':') && !CLAUDE_MODELS.iter().any(|(a, _)| chosen.strip_prefix(CLAUDE_PREFIX) == Some(a)) {
-                        option { value: "{chosen}", selected: true, "{chosen}" }
-                    }
-                    optgroup { label: t("asp.cc_models"),
-                        for (alias, name) in CLAUDE_MODELS {
-                            option {
-                                key: "{alias}",
-                                value: "{CLAUDE_PREFIX}{alias}",
-                                selected: chosen.strip_prefix(CLAUDE_PREFIX) == Some(alias),
-                                "{t(\"asp.cc_models\")}: {t(name)}"
-                            }
-                        }
-                    }
-                    for (id, name) in view.models.clone() {
-                        option { key: "{id}", value: "{id}", selected: id == chosen, "{name}" }
-                    }
-                }
-                p { class: "text-xs text-[var(--text-muted)]", {t("asp.model_hint")} }
             }
             div { class: "flex flex-col gap-1",
                 label { r#for: "asp-language", {t("asp.language")} }
@@ -243,15 +196,6 @@ pub fn AssistantForm(
                     option { value: "vi", selected: s.language != "user", {t("asp.lang_vi")} }
                     option { value: "user", selected: s.language == "user", {t("asp.lang_user")} }
                 }
-            }
-            label { class: "flex items-center gap-2",
-                input {
-                    r#type: "checkbox",
-                    "data-role": "asp-bubble",
-                    checked: s.bubble,
-                    onchange: move |e| on_change.call(Change::Bubble(e.checked())),
-                }
-                {t("asp.bubble")}
             }
             div { class: "flex flex-col gap-1",
                 label { r#for: "asp-steps", {t("asp.steps")} }
@@ -377,6 +321,22 @@ pub fn AssistantForm(
                     }
                 }
             }
+        }
+    }
+}
+
+/// The skills of the assistant and what each of its tools may do.
+#[component]
+pub fn SkillsForm(
+    view: View,
+    on_change: EventHandler<Change>,
+    on_open_skills: EventHandler<()>,
+) -> Element {
+    rsx! {
+        div { class: "flex max-w-3xl flex-col gap-6",
+            if let Some(e) = view.error.clone() {
+                p { class: "text-[var(--err)]", role: "alert", "data-role": "asp-error", {t("asp.error")} ": " {e} }
+            }
             section { class: "flex flex-col gap-2", "aria-labelledby": "asp-skills-title", "data-role": "asp-skills",
                 div { class: "flex items-center justify-between gap-2",
                     h2 { id: "asp-skills-title", class: "font-medium", {t("asp.skills")} }
@@ -488,28 +448,45 @@ pub fn AssistantPage() -> Element {
         Some(ClaudeStatus::Missing) => view.claude = t("assistant.cc_not_found").to_owned(),
         None => {}
     }
-    let save_dir = data_dir.clone();
+    rsx! {
+        AssistantForm {
+            view,
+            on_change: move |c| {
+                error.set(apply(&data_dir, c).err());
+                *rev.write() += 1;
+            },
+            on_lessons: move |()| {
+                if let Some(crate::bai_hoc::LessonsOpen(mut open)) = lessons {
+                    open.set(true);
+                }
+            },
+        }
+    }
+}
+
+/// The skills and tools page, on the same file.
+#[component]
+pub fn SkillsPage() -> Element {
+    let data_dir: PathBuf = crate::data_dir();
+    let mut error = use_signal(|| None::<String>);
+    let mut rev = use_signal(|| 0u32);
+    rev();
+    let _ = try_use_context::<crate::plugins_page::Rev>().map(|r| (r.0)());
+    let ctx = try_use_context::<Context>().unwrap_or_default();
+    let view = load(&data_dir, &ctx, error());
     let skills_dir = data_dir.join("assistant").join("skills");
     rsx! {
-        div { class: "flex max-w-3xl flex-col gap-6",
-            AssistantForm {
-                view,
-                on_change: move |c| {
-                    error.set(apply(&save_dir, c).err());
-                    *rev.write() += 1;
-                },
-                on_lessons: move |()| {
-                    if let Some(crate::bai_hoc::LessonsOpen(mut open)) = lessons {
-                        open.set(true);
-                    }
-                },
-                on_open_skills: move |()| {
-                    // The folder is made first, so there is always one to open and drop skills in.
-                    let _ = std::fs::create_dir_all(&skills_dir);
-                    crate::tabs::open_folder(&skills_dir);
-                },
-            }
-            crate::donai_settings::DonaiSettings {}
+        SkillsForm {
+            view,
+            on_change: move |c| {
+                error.set(apply(&data_dir, c).err());
+                *rev.write() += 1;
+            },
+            on_open_skills: move |()| {
+                // The folder is made first, so there is always one to open and drop skills in.
+                let _ = std::fs::create_dir_all(&skills_dir);
+                crate::tabs::open_folder(&skills_dir);
+            },
         }
     }
 }
@@ -524,7 +501,10 @@ mod tests {
     fn render(view: View) -> String {
         #[component]
         fn Frame(view: View) -> Element {
-            rsx! { AssistantForm { view, on_change: |_| {}, on_open_skills: |_| {} } }
+            rsx! {
+                AssistantForm { view: view.clone(), on_change: |_| {} }
+                SkillsForm { view, on_change: |_| {}, on_open_skills: |_| {} }
+            }
         }
         let mut dom = VirtualDom::new_with_props(Frame, FrameProps { view });
         dom.rebuild_in_place();
@@ -533,12 +513,6 @@ mod tests {
 
     fn data() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let models = serde_json::json!([
-            {"id": "m1", "name": "Model một", "kind": "openai", "model_id": "x", "endpoint": "http://127.0.0.1:1/v1",
-             "key_env": "", "price_in": 1.0, "price_out": 2.0, "context_tokens": 1000, "max_parallel": 1},
-            {"id": "m2", "name": "Model hai", "kind": "openai", "model_id": "y", "endpoint": "http://127.0.0.1:1/v1",
-             "key_env": "", "price_in": 1.0, "price_out": 2.0, "context_tokens": 1000, "max_parallel": 1}]);
-        std::fs::write(dir.path().join("models.json"), models.to_string()).unwrap();
         let skills = dir.path().join("assistant").join("skills");
         for (name, size) in [("tong-hop", 100), ("qua-lon", MAX_BYTES + 1)] {
             std::fs::create_dir_all(skills.join(name)).unwrap();
@@ -548,13 +522,11 @@ mod tests {
     }
 
     #[test]
-    fn as29_the_page_shows_every_control_and_the_models_of_the_g4_list() {
+    fn as29_the_two_pages_show_every_control() {
         let d = data();
         let h = render(load(d.path(), &Context::new(), None));
         for role in [
-            "asp-model",
             "asp-language",
-            "asp-bubble",
             "asp-steps",
             "asp-skills",
             "asp-skills-open",
@@ -562,13 +534,8 @@ mod tests {
         ] {
             assert!(h.contains(&format!("data-role=\"{role}\"")), "{role}");
         }
-        // The model box lists the G4 models and nothing of its own.
-        assert!(
-            h.contains(">Model một</option>") && h.contains(">Model hai</option>"),
-            "{h}"
-        );
-        assert!(h.contains("(chưa chọn model)"));
-        assert_eq!(h.matches("data-role=\"asp-model\"").count(), 1);
+        // G29: the model is chosen in the panel, and the button of the panel always shows.
+        assert!(!h.contains("asp-model") && !h.contains("asp-bubble"), "{h}");
         // No switch that suggests things by itself.
         assert!(
             !h.to_lowercase().contains("gợi ý"),
@@ -630,18 +597,15 @@ mod tests {
     fn as29_each_change_is_saved_and_read_back_and_a_locked_tool_refuses() {
         let d = data();
         let p = d.path();
-        apply(p, Change::Model(Some("m2".into()))).unwrap();
         apply(p, Change::Language("user".into())).unwrap();
-        apply(p, Change::Bubble(false)).unwrap();
         apply(p, Change::Steps(99)).unwrap();
         apply(p, Change::Skill("tong-hop".into(), true)).unwrap();
         apply(p, Change::Level("diagram_save".into(), Level::Direct)).unwrap();
         let v = load(p, &Context::new(), None);
         let s = &v.settings;
-        assert_eq!(s.model.as_deref(), Some("m2"));
         assert_eq!(
-            (s.language.as_str(), s.bubble, s.max_steps),
-            ("user", false, MAX_STEPS),
+            (s.language.as_str(), s.max_steps),
+            ("user", MAX_STEPS),
             "steps are capped"
         );
         assert_eq!(s.skills, ["tong-hop"]);
@@ -657,9 +621,8 @@ mod tests {
         // Off again, and a step count of 0 is raised to 1.
         apply(p, Change::Skill("tong-hop".into(), false)).unwrap();
         apply(p, Change::Steps(0)).unwrap();
-        apply(p, Change::Model(None)).unwrap();
         let s = load(p, &Context::new(), None).settings;
-        assert!(s.skills.is_empty() && s.max_steps == 1 && s.model.is_none());
+        assert!(s.skills.is_empty() && s.max_steps == 1);
         // An always-ask tool cannot be lowered, and the file is left as it was.
         let before = std::fs::read(p.join("assistant/settings.json")).unwrap();
         let err = apply(p, Change::Level("purge".into(), Level::Direct)).unwrap_err();
@@ -672,22 +635,17 @@ mod tests {
         assert!(render(load(p, &Context::new(), Some(err))).contains("data-role=\"asp-error\""));
     }
 
+    /// A file from before G29 keeps what is off the page now, and saving a change loses none of it.
     #[test]
-    fn as29_the_page_sits_after_the_action_log_and_the_bubble_follows_the_switch() {
-        // G6 adds the Update page after it, with PO approval (tests.md, 2026-12-15).
-        assert_eq!(Page::ALL.last(), Some(&Page::Update));
-        let at = Page::ALL
-            .iter()
-            .position(|p| *p == Page::Assistant)
-            .unwrap();
-        assert_eq!(Page::ALL[at - 1], Page::Actions);
-        assert_eq!(Page::ALL[at + 1], Page::Update);
-        // The switch is the same file the bubble reads (D7).
+    fn g29_an_old_file_keeps_its_model_and_its_hidden_button() {
         let d = data();
-        assert!(AssistantSettings::load(d.path()).unwrap().bubble);
-        apply(d.path(), Change::Bubble(false)).unwrap();
-        assert!(!AssistantSettings::load(d.path()).unwrap().bubble);
+        let file = d.path().join("assistant/settings.json");
+        std::fs::write(&file, r#"{"model":"m2","bubble":false,"max_steps":9}"#).unwrap();
+        apply(d.path(), Change::Steps(12)).unwrap();
+        let s = AssistantSettings::load(d.path()).unwrap();
+        assert_eq!(
+            (s.model.as_deref(), s.bubble, s.max_steps),
+            (Some("m2"), false, 12)
+        );
     }
-
-    use crate::settings::Page;
 }

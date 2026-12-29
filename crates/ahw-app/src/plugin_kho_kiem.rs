@@ -838,8 +838,8 @@ mod tests {
         }
         page.press("kho-ghi-de-nghi");
         assert_eq!(change(), None, "nobody has said who approves");
-        page.write("kho-ten-toi", "An");
-        page.press("kho-ai-ghi");
+        crate::company::SIGNED_IN.set("An".to_owned());
+        page.press("kho-ai-doc");
         let mut args = proposal()["yeu_cau"].clone();
         args["bang_chung"] =
             json!({ "loai": "don", "don": "900112", "tin": "41", "trich": "không khoan mồi" });
