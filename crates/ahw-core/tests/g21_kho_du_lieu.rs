@@ -36,6 +36,30 @@ fn the_view_of_the_data_store_is_read_like_that_of_the_knowledge_store() {
     assert!(!is_data_command(&c("ohta-plugin.exe tab kho-tri-thuc")));
 }
 
+/// A store of 21 000 orders sent more than the 8 MB a tab could print, and the whole screen was lost.
+#[test]
+fn a_map_of_every_record_a_store_may_send_is_read() {
+    let points: Vec<Value> = (0..150_000)
+        .map(|i| {
+            json!({ "id": format!("trang|{i}|1-Bản vẽ khách/{i}.pdf#1"), "ten": format!("{i}.pdf"),
+                "nhom": i % 16, "noi": "SUS304", "o": [-100, i % 100, 100] })
+        })
+        .collect();
+    let out = json!({ "view": "kho_du_lieu", "hoi": { "a": { "tong": 150_000, "diem": points } } });
+    let out = out.to_string();
+    assert!(out.len() > 15 << 20, "{}", out.len());
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("view.json"), out).unwrap();
+    let cmd = [PLUGIN, "tab-file", "view.json"].map(str::to_owned);
+    let env = ProcessEnv::default();
+    let screen = run_screen(d.path(), &cmd, &json!({}), &env, Duration::from_secs(20)).unwrap();
+    let TabBody::Kho(k) = screen.view.body else {
+        panic!("not the store")
+    };
+    let m: Map = read(k.hoi.unwrap()["a"].clone());
+    assert_eq!(m.diem.len(), 150_000);
+}
+
 #[test]
 fn two_questions_with_other_arguments_have_other_names() {
     let a = ask("kho-don", json!({ "hanh_dong": "xem", "id": 7 }));
