@@ -110,7 +110,7 @@ fn g22_30_every_setting_reads_and_takes_its_own_value() {
     let rows = all["settings"].as_array().unwrap();
     assert_eq!(
         rows.len(),
-        config::APP.len() + config::ASSISTANT.len() + 2,
+        config::APP.len() + config::ASSISTANT.len() + config::ORDERS.len() + 2,
         "{all}"
     );
     for row in rows.iter().filter(|r| r["name"] != "plugin/kho/mat_khau") {

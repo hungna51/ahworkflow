@@ -918,15 +918,19 @@ fn app() -> Element {
                 loop {
                     let look = intake.clone();
                     let got = tokio::task::spawn_blocking(move || {
-                        (look.take_notices(), look.problem(), look.waiting())
+                        let found = look.take_alarms();
+                        (look.take_notices(), look.problem(), look.waiting(), found)
                     })
                     .await;
-                    if let Ok((notices, problem, waiting)) = got {
+                    if let Ok((notices, problem, waiting, found)) = got {
                         let now = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
                             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
                         for n in &notices {
                             bell.write().push(Row::intake(n, now));
+                        }
+                        for a in &found {
+                            bell.write().push(Row::watch(a, now));
                         }
                         if let Some(n) = problem {
                             let row = Row::intake(&n, now);
@@ -1333,6 +1337,11 @@ fn app() -> Element {
             accent: look.read().accent.clone(),
             bell: bell(),
             on_bell: move |i| {
+                let watched = bell.write().open_watch(i);
+                if let Some(key) = watched {
+                    open_order.call(key);
+                    return;
+                }
                 if bell.write().open_lessons(i) {
                     lessons_open.set(true);
                     return;
@@ -1364,6 +1373,16 @@ fn app() -> Element {
                         bell.write().added(i);
                     }
                     Err(e) => notice.set(Some(e)),
+                }
+            },
+            on_bell_stop: {
+                let intake = intake.clone();
+                move |i| {
+                    let of = bell.peek().stop_of(i);
+                    let (Some((key, turn)), Some(intake)) = (of, &intake) else { return };
+                    let done = intake.stop_turn(&key, turn);
+                    let said = done.map_or_else(|e| e, |()| t("watch.stopped").to_owned());
+                    bell.write().stopped(i, &said);
                 }
             },
             on_drag: move |()| {
@@ -1519,6 +1538,11 @@ fn app() -> Element {
                     on_open: move |item: bell::ToastItem| {
                         toasts.write().retain(|t| t.id != item.id);
                         let row = bell.peek().rows.iter().position(|r| *r == item.row);
+                        let watched = row.and_then(|i| bell.write().open_watch(i));
+                        if let Some(key) = watched {
+                            open_order.call(key);
+                            return;
+                        }
                         if row.is_some_and(|i| bell.write().open_lessons(i)) {
                             lessons_open.set(true);
                             return;

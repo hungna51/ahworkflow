@@ -44,6 +44,9 @@ pub struct Row {
     pub fire: Option<Fire>,
     /// A click opens the lessons that wait for the user (G31).
     pub lessons: bool,
+    /// What the watchdog found (G32): the key of the order a click opens, and the turn the button
+    /// stops until it was pressed.
+    pub watch: Option<(String, Option<usize>)>,
 }
 
 /// Shared bell handle in Dioxus context so tabs can push notifications with order links.
@@ -84,6 +87,7 @@ impl Row {
             add: None,
             fire: None,
             lessons: false,
+            watch: None,
         })
     }
 
@@ -114,6 +118,7 @@ impl Row {
             add: None,
             fire: None,
             lessons: false,
+            watch: None,
         }
     }
 
@@ -165,6 +170,18 @@ impl Row {
         }
     }
 
+    /// A long turn that looks wrong (G32 item 24).
+    pub fn watch(alarm: &crate::order_ai::hub::Alarm, time_ms: u64) -> Self {
+        let words = t("watch.bell")
+            .replace("{code}", &alarm.code)
+            .replace("{words}", &alarm.found.words);
+        Self {
+            title: Some(t("watch.title").to_owned()),
+            watch: Some((alarm.key.clone(), Some(alarm.turn))),
+            ..Self::plugin_error(words, time_ms)
+        }
+    }
+
     /// A plain message that points at no workflow (a plugin error, a new version).
     pub fn info(message: String, time_ms: u64) -> Self {
         Self::plugin_error(message, time_ms)
@@ -185,6 +202,7 @@ impl Row {
             add: None,
             fire: None,
             lessons: false,
+            watch: None,
         }
     }
 
@@ -230,6 +248,7 @@ fn row_to_json(r: &Row) -> Value {
         "add": r.add.as_ref().map(|(id, name)| json!([id, name])),
         "fire": r.fire,
         "lessons": r.lessons,
+        "watch": r.watch,
     })
 }
 
@@ -264,6 +283,7 @@ fn row_from_json(v: &Value) -> Option<Row> {
         add,
         fire: (o.get("fire")).and_then(|f| serde_json::from_value(f.clone()).ok()),
         lessons: o.get("lessons").and_then(Value::as_bool).unwrap_or(false),
+        watch: (o.get("watch")).and_then(|w| serde_json::from_value(w.clone()).ok()?),
         workflow,
         block: str_of("block"),
         reason: str_of("reason"),
@@ -351,6 +371,7 @@ impl Bell {
                     add: None,
                     fire: None,
                     lessons: false,
+                    watch: None,
                 };
                 found.push((p.since_ms, row));
             }
@@ -381,6 +402,32 @@ impl Bell {
     pub fn open_lessons(&mut self, i: usize) -> bool {
         let row = self.rows.get_mut(i).filter(|r| r.lessons);
         row.map(|r| r.read = true).is_some()
+    }
+
+    /// The key of the order whose AI tab row `i` of the watchdog opens; it is read then.
+    pub fn open_watch(&mut self, i: usize) -> Option<String> {
+        let row = self.rows.get_mut(i)?;
+        let (key, _) = row.watch.clone()?;
+        row.read = true;
+        Some(key)
+    }
+
+    /// The order and the turn the button of row `i` stops.
+    pub fn stop_of(&self, i: usize) -> Option<(String, usize)> {
+        let (key, turn) = self.rows.get(i)?.watch.clone()?;
+        Some((key, turn?))
+    }
+
+    /// The button of row `i` was pressed: it goes, and `said` tells what came of it.
+    pub fn stopped(&mut self, i: usize, said: &str) {
+        let Some(row) = self.rows.get_mut(i) else {
+            return;
+        };
+        if let Some((_, turn)) = &mut row.watch {
+            *turn = None;
+        }
+        row.read = true;
+        row.reason = format!("{} {said}", row.reason);
     }
 
     /// Marks row `i` read and takes the session it opens. Once one process has an order, the
@@ -609,6 +656,8 @@ pub fn BellMenu(
     on_read_all: Option<EventHandler<()>>,
     /// The "add to the list" button of row `i`.
     on_add: Option<EventHandler<usize>>,
+    /// The "stop the session" button of row `i`.
+    on_stop: Option<EventHandler<usize>>,
     #[props(default)] waiting: Vec<AssistantWaiting>,
     /// The chat of the clicked waiting line.
     on_waiting: Option<EventHandler<String>>,
@@ -817,6 +866,31 @@ pub fn BellMenu(
                                         "data-role": "bell-add",
                                         onclick: move |_| if let Some(h) = on_add { h.call(i) },
                                         {t("donai.bell_add")}
+                                    }
+                                }
+                                if let Some((_, turn)) = &r.watch {
+                                    div { class: "mb-2 ml-12 flex flex-wrap gap-2",
+                                        button {
+                                            class: "rounded-md border border-[var(--border-c)] px-2 py-1 text-xs hover:bg-[var(--hover-bg)]",
+                                            r#type: "button",
+                                            "data-role": "bell-watch-open",
+                                            onclick: move |_| {
+                                                shown.set(false);
+                                                if let Some(h) = on_open {
+                                                    h.call(i);
+                                                }
+                                            },
+                                            {t("watch.open")}
+                                        }
+                                        if turn.is_some() {
+                                            button {
+                                                class: "rounded-md border border-[var(--border-c)] px-2 py-1 text-xs hover:bg-[var(--hover-bg)]",
+                                                r#type: "button",
+                                                "data-role": "bell-watch-stop",
+                                                onclick: move |_| if let Some(h) = on_stop { h.call(i) },
+                                                {t("watch.stop")}
+                                            }
+                                        }
                                     }
                                 }
                             }

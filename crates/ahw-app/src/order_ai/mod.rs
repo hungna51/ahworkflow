@@ -15,6 +15,7 @@ use ahw_core::donai::SendKind;
 use ahw_core::donai::order::OrderRef;
 use ahw_core::donai::outbox::Status as Sent;
 use ahw_core::donai::teams::{PluginRun, SystemPlugin};
+use ahw_core::donai::watchdog::Found;
 use ahw_core::plugin_settings::ProcessEnv;
 use ahw_core::plugins::PluginManager;
 use dioxus::prelude::*;
@@ -49,6 +50,9 @@ pub mod table;
 mod tests;
 #[cfg(test)]
 mod wait_tests;
+pub mod watch;
+#[cfg(test)]
+mod watch_tests;
 
 pub use ahw_core::donai::teams::teams_tab;
 use hub::{OrderAi, Session};
@@ -127,6 +131,8 @@ pub struct PaneView {
     pub started: bool,
     /// Why something did not happen.
     pub notice: Option<String>,
+    /// What the watchdog found in the turn that runs (G32).
+    pub watch: Vec<Found>,
     /// The chosen model of Claude Code; empty for its default.
     pub model: String,
     /// Hot or cold; `None` while the chat has no turn.
@@ -368,6 +374,12 @@ pub fn AiPane(
             if let Some(why) = view.notice.clone() {
                 p { class: "max-h-20 shrink-0 overflow-y-auto break-words text-[var(--err)]", role: "alert", "data-role": "ai-note", {why} }
             }
+            for (i, f) in view.watch.iter().enumerate() {
+                div { key: "watch{i}", class: "max-h-28 shrink-0 overflow-y-auto break-words rounded-xl border border-[var(--warn)] bg-[var(--surface)] px-3 py-2", role: "status", "data-role": "ai-watch",
+                    p { strong { {t("watch.title")} } ": " {f.words.clone()} }
+                    p { class: "text-xs text-[var(--text-muted)]", {t("watch.quote")} " " q { {f.quote.clone()} } }
+                }
+            }
             if view.started {
                 Transcript { lines: view.lines.clone(), running: view.running, pictures: view.pictures.clone() }
             } else {
@@ -572,6 +584,7 @@ fn do_asked(hub: &OrderAi, s: &Session, act: AiAct) -> Result<Value, String> {
         "keep_warm": now.mark.as_ref().map(|m| m.keep),
         "last_words": said,
         "notice": now.notice,
+        "watch": now.watch.iter().map(|f| json!({ "problem": f.words, "quote": f.quote })).collect::<Vec<_>>(),
     }))
 }
 

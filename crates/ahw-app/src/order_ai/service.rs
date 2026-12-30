@@ -13,12 +13,13 @@ use ahw_core::donai::inbox::{Delivery, Inbox, Notice};
 use ahw_core::donai::order::OrderRef;
 use ahw_core::donai::status::{self, Waiting};
 use ahw_core::donai::teams::Teams;
+use ahw_core::donai::watchdog::Found;
 use ahw_core::order_sync::is_done;
 use ahw_core::plugins::PluginManager;
 use ahw_core::quy_trinh::dieu_kien::Fire;
 use dioxus::prelude::*;
 
-use super::hub::OrderAi;
+use super::hub::{Alarm, OrderAi};
 use super::intake::Service;
 use super::now::{Looked, Now};
 use super::table::{StatusTable, TableRow, table_rows};
@@ -66,6 +67,12 @@ pub fn start(
     assistant.set_coordinator_plugin(Arc::new(move || teams_plugin(&now_plugin)));
     // The pinned chat is there from the first start.
     assistant.coordinator()?;
+    super::watch::start(
+        data_dir,
+        assistant.context(),
+        Arc::clone(&hub),
+        Arc::clone(&manager),
+    );
     let service = Arc::new(Service::new(data_dir, Arc::clone(&hub)));
     let rules = Arc::new(Rules::new(data_dir, &crate::quy_trinh::skills_dir()));
     let chats = Arc::clone(&assistant);
@@ -214,6 +221,16 @@ impl Intake {
         notices
     }
 
+    /// What the watchdog found since the last call.
+    pub fn take_alarms(&self) -> Vec<Alarm> {
+        self.hub.take_alarms()
+    }
+
+    /// "Dừng phiên" at the bell: only the turn the line is about.
+    pub fn stop_turn(&self, key: &str, turn: usize) -> Result<(), String> {
+        self.hub.stop_turn(key, turn)
+    }
+
     /// Why the last read failed, if it did.
     pub fn problem(&self) -> Option<Notice> {
         self.service.problem()
@@ -253,13 +270,28 @@ impl Intake {
 #[derive(Clone, Copy)]
 pub struct OpenOrder(pub Callback<String>);
 
+/// `row` with what the watchdog found in the turn that runs.
+pub fn with_watch(mut row: TableRow, found: &[Found]) -> TableRow {
+    for f in found {
+        row.wait = true;
+        row.state = format!("{}. {}: {}", row.state, t("watch.title"), f.words);
+    }
+    row
+}
+
 /// The table with the heat of each chat.
 fn rows_now(data_dir: &Path, hub: &OrderAi, assistant: &Assistant) -> Vec<TableRow> {
     let cards: BTreeSet<String> = (hub.waiting().into_iter())
         .map(|(order, ..)| order.key())
         .collect();
     let now = now_ms();
-    let mut rows = table_rows(data_dir, now, &cards).unwrap_or_default();
+    let rows = table_rows(data_dir, now, &cards).unwrap_or_default();
+    let mut rows: Vec<TableRow> = (rows.into_iter())
+        .map(|row| {
+            let found = hub.watched(&row.key);
+            with_watch(row, &found)
+        })
+        .collect();
     for row in &mut rows {
         let Some(order) = OrderRef::from_key(&row.key) else {
             continue;

@@ -40,6 +40,10 @@ pub struct Settings {
     pub commands: Vec<QuickCommand>,
     /// Keep the chat of an order that waits for a check warm (item 65).
     pub keep_warm: bool,
+    /// Another AI looks at turns that work for long (G32).
+    pub watch: bool,
+    /// After this many minutes of work.
+    pub watch_min: u32,
     /// The folders an order session may use besides the order's own (item 25).
     pub folders: Vec<Folder>,
 }
@@ -57,6 +61,8 @@ impl Default for Settings {
             allowed: None,
             commands: QuickCommand::defaults(),
             keep_warm: true,
+            watch: true,
+            watch_min: 60,
             folders: Vec::new(),
         }
     }

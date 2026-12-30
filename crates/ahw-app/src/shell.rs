@@ -268,6 +268,8 @@ pub fn Shell(
     on_bell: Option<EventHandler<usize>>,
     on_read_all: Option<EventHandler<()>>,
     on_bell_add: Option<EventHandler<usize>>,
+    /// The bell's "stop the session" button of a row of the watchdog.
+    on_bell_stop: Option<EventHandler<usize>>,
     /// Extra content under the Workflow item. The app passes none: the workflows are in the
     /// tab bar's + menu (G2c).
     sidebar: Option<Element>,
@@ -425,7 +427,7 @@ pub fn Shell(
                     if let Some(ai) = assistant {
                         {assistant_button(ai, on_assistant)}
                     }
-                    BellMenu { bell, on_open: on_bell, on_read_all, on_add: on_bell_add, waiting, on_waiting }
+                    BellMenu { bell, on_open: on_bell, on_read_all, on_add: on_bell_add, on_stop: on_bell_stop, waiting, on_waiting }
                     button {
                         class: "inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text)]",
                         r#type: "button",

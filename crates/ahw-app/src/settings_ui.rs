@@ -358,6 +358,8 @@ pub const ROWS: &[(Page, &str, &str, &str)] = &[
         "donai.keep_warm",
         "donai.keep_warm_note",
     ),
+    (Page::Orders, "watch", "donai.watch", "donai.watch_about"),
+    (Page::Orders, "watch-min", "donai.watch_min", ""),
     (Page::Orders, "rules", "donai.rules", "donai.rules_about"),
     (Page::Orders, "people", "donai.people", "donai.people_about"),
     (Page::Orders, "check-status", "donai.check_status", ""),
