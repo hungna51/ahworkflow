@@ -78,6 +78,8 @@ pub(crate) struct Vectors {
     flat: Signal<bool>,
     /// How many of the newest are drawn; 0 is all.
     many: Signal<u32>,
+    /// The large points have their names written.
+    named: Signal<bool>,
     off: Signal<BTreeSet<usize>>,
     /// The layer of a drawing whose way is lit.
     layer: Signal<Option<usize>>,
@@ -143,6 +145,7 @@ impl Vectors {
             level: use_signal(|| 80),
             flat: use_signal(|| false),
             many: use_signal(|| kept.map_points),
+            named: use_signal(|| kept.map_names),
             off: use_signal(BTreeSet::new),
             layer: use_signal(|| None),
             names: Names::hook(),
@@ -422,8 +425,11 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
         .map(|c| c.1);
     let settings = try_use_context::<Arc<SettingsStore>>();
     let keep = use_callback(move |()| {
-        let map_points = *state.many.peek();
-        let change = |s: &mut Settings| s.map_points = map_points;
+        let (map_points, map_names) = (*state.many.peek(), *state.named.peek());
+        let change = |s: &mut Settings| {
+            s.map_points = map_points;
+            s.map_names = map_names;
+        };
         if let Some(Err(e)) = settings.as_ref().map(|s| s.update(change)) {
             eprintln!("settings.json: {e}");
         }
@@ -631,6 +637,7 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
                 select {
                     class: format!("{BOX} kd-chon"),
                     "aria-label": t("dl.hang_on"),
+                    "data-role": "dl-noi-theo",
                     onchange: move |e| {
                         state.hang.set(e.value());
                         state.hub.set(None);
@@ -725,7 +732,12 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
                     .filter(|_| full)
                     .map(|s| s.ban_ghi.id.as_str())
                     .collect();
-                let look = json!({ "id": id.clone().unwrap_or_default(), "hub": (state.hub)(), "color": true, "off": (state.off)(), "near": near });
+                let look = json!({ "id": id.clone().unwrap_or_default(), "hub": (state.hub)(), "color": true, "off": (state.off)(), "near": near, "names": (state.named)() });
+                let names = match state.hang.read().as_str() {
+                    "vat_lieu" => Some("dl.names_material"),
+                    "khach" => Some("dl.names_company"),
+                    _ => None,
+                };
                 let cut = c.tong > c.diem.len() as u64;
                 let (total, shown) = (thousands(c.tong), thousands(c.diem.len() as u64));
                 rsx! {
@@ -736,6 +748,11 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
                         look,
                         pick,
                         hub: Callback::new(move |h| state.hub.set(Some(h))),
+                        names,
+                        on_names: move |()| {
+                            state.named.toggle();
+                            keep.call(());
+                        },
                     }
                     p { class: "shrink-0 tabular-nums text-[var(--text-muted)]", "data-role": "dl-so-diem",
                         {count}
@@ -920,10 +937,14 @@ pub(crate) fn Points(
     look: Value,
     pick: Callback<String>,
     hub: Callback<String>,
+    /// What the button that hides the names of the large points is called; `None`: no such button.
+    names: Option<&'static str>,
+    #[props(default)] on_names: EventHandler<()>,
 ) -> Element {
     let mut is_flat = flat;
     let mut tool: Signal<Option<Eval>> = use_signal(|| None);
     let flat = is_flat();
+    let named = look["names"] != false;
     let label = format!(
         "{} {} {}, {} {}. {}",
         t("dl.map_of"),
@@ -968,6 +989,9 @@ pub(crate) fn Points(
             div { class: "kd-goi", hidden: true }
             div { class: "kd-mn",
                 button { class: BTN, r#type: "button", "data-role": "dl-3d", "aria-pressed": (!flat).to_string(), onclick: move |_| is_flat.toggle(), "3D" }
+                if let Some(name) = names {
+                    button { class: BTN, r#type: "button", "data-role": "dl-ten-lon", "aria-pressed": named.to_string(), onclick: move |_| on_names.call(()), {t(name)} }
+                }
                 button { class: BTN, r#type: "button", "aria-label": t("dl.zoom_in"), onclick: move |_| send(json!({ "press": "+" })), "+" }
                 button { class: BTN, r#type: "button", "aria-label": t("dl.zoom_out"), onclick: move |_| send(json!({ "press": "-" })), "−" }
                 button { class: BTN, r#type: "button", onclick: move |_| send(json!({ "press": "0" })), {t("dl.zoom_home")} }

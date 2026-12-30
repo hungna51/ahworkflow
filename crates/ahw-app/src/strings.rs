@@ -2788,6 +2788,8 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
     ("dl.by_company", "Nối theo công ty"),
     ("dl.by_likeness", "Chỉ nối điểm giống"),
     ("dl.alike_from", "Giống từ"),
+    ("dl.names_material", "Tên vật liệu"),
+    ("dl.names_company", "Tên công ty"),
     ("dl.map_many", "Số điểm"),
     ("dl.many_all", "Tất cả"),
     ("dl.l_chosen", "Đang chọn"),

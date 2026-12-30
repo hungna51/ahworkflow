@@ -14,7 +14,7 @@ Tab mặc định `("ohta-kho", "kho-du-lieu")`, cạnh "Kho tri thức". Sáu m
 | Tấm | Lọc theo vật liệu, độ dày, công ty. Mỗi dòng dẫn về đơn |
 | Tin nhắn | Tìm chữ trong tin, bấm vào kết quả mở đơn ở đúng tin đó |
 | Bảng DuckDB | Sơ đồ các bảng của đơn; danh sách bảng; bản ghi, cột và mối nối của từng bảng. Bấm số đơn thì mở đơn |
-| Vector | Sơ đồ điểm (phẳng hoặc 3D), đường đi của một tệp, ảnh, bảng bản ghi; tìm bằng ảnh, mã hoặc mô tả; mỗi kết quả ghi vì sao giống |
+| Vector | Sơ đồ điểm (phẳng hoặc 3D, ẩn được tên trên điểm lớn), đường đi của một tệp, ảnh, bảng bản ghi; tìm bằng ảnh, mã hoặc mô tả; mỗi kết quả ghi vì sao giống |
 | Tổng quan | Đường đi của một đơn, đường đi của tệp CAD, số dòng từng phần của kho, quy trình đang dùng kho |
 
 - Thiếu số thì ghi "Chưa ghi".

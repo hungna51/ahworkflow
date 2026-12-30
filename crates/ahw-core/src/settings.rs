@@ -198,6 +198,8 @@ pub struct Settings {
     pub open_companies: Vec<String>,
     /// How many of the newest records the map of the data store draws; 0 is all of them (G21).
     pub map_points: u32,
+    /// Whether that map writes the names of its large points (G21).
+    pub map_names: bool,
 }
 
 pub const DEFAULT_ACCENT: &str = "blue";
@@ -223,6 +225,7 @@ impl Default for Settings {
             file_open_rules: Vec::new(),
             open_companies: Vec::new(),
             map_points: 0,
+            map_names: true,
         }
     }
 }
