@@ -41,6 +41,8 @@ pub mod intake;
 #[cfg(test)]
 mod intake_tests;
 mod now;
+#[cfg(test)]
+mod quiet_tests;
 pub mod service;
 pub mod table;
 #[cfg(test)]
@@ -226,6 +228,7 @@ fn send_card(card: &SendCard, on: EventHandler<PaneAct>) -> Element {
         SendKind::Check => t("order.ai.send_check"),
         SendKind::Submit => t("order.ai.send_submit"),
         SendKind::Question => t("order.ai.send_question"),
+        SendKind::Unable => t("order.ai.send_unable"),
     };
     let columns: Vec<String> = (card.columns.iter())
         .map(|(role, value)| {

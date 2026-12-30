@@ -557,7 +557,8 @@ fn g19_92_the_app_sets_the_order_and_the_columns_and_the_switch_holds_every_send
             "doc_chuoi",
             "gui_check",
             "gui_cau_hoi",
-            "nop_bai"
+            "nop_bai",
+            "bao_khong_lam_duoc"
         ]
     );
     let got = call(

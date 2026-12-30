@@ -91,6 +91,7 @@ impl Service {
         post: &mut dyn FnMut(&str) -> Result<(), String>,
     ) {
         let mut failed = None;
+        let mut polled = false;
         if plugin.is_none() && Settings::load(&self.data_dir).auto {
             failed = Some(t("donai.no_plugin").to_owned());
         }
@@ -109,12 +110,15 @@ impl Service {
                     Err(e) => failed = Some(e),
                 }
                 self.note_replies(id, run, now_ms);
+                polled = true;
             }
         }
         let work = match self.inbox.due(now_ms) {
             Ok(work) => work,
             Err(e) => return self.tell(&e),
         };
+        // New messages only come with a read; the work goes first.
+        let hearts = if polled { work.clone() } else { Vec::new() };
         for d in work {
             // An empty error says the work waits for a later look.
             if let Err(e) = self.hand(d, plugin.as_ref(), now_ms, post)
@@ -125,6 +129,26 @@ impl Service {
         }
         if let Some(e) = failed {
             self.tell(&e);
+        }
+        if let Some((id, run)) = &plugin {
+            self.put_hearts(&hearts, id, run);
+        }
+    }
+
+    /// A heart on each message the AI took, once (G32 items 1 to 7). One that fails is let go.
+    fn put_hearts(&self, work: &[Delivery], plugin_id: &str, run: &Arc<dyn PluginRun>) {
+        for d in work {
+            let Some(order) = d.to_heart().filter(|o| o.plugin == plugin_id) else {
+                continue;
+            };
+            let put = match self.inbox.heart_once(&d.id) {
+                Ok(true) => Teams::new(Arc::clone(run), order.clone()).heart(&d.id),
+                Ok(false) => Ok(()),
+                Err(e) => Err(e),
+            };
+            if let Err(e) = put {
+                eprintln!("intake: heart: {e}");
+            }
         }
     }
 

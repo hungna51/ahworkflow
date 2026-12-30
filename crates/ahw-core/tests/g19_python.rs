@@ -606,3 +606,15 @@ fn g19_234_the_session_is_told_how_to_send_a_question() {
     let told = Setup::new(vec![]).run().system();
     assert!(told.contains("mcp__ahw__gui_cau_hoi"), "{told}");
 }
+
+#[test]
+fn g32_06_the_session_is_told_when_to_say_that_it_cannot() {
+    let told = Setup::new(vec![]).run().system();
+    for part in [
+        "mcp__ahw__bao_khong_lam_duoc",
+        "thiếu tệp cần để làm",
+        "hết hạn mức",
+    ] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+}
