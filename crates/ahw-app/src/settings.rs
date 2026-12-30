@@ -722,7 +722,7 @@ pub fn SettingsFrame(
                         })}
                         input {
                             id: "cd-find",
-                            class: "{FIELD} cd-find",
+                            class: "cd-o cd-find",
                             r#type: "search",
                             placeholder: t("settings.find_hint"),
                             "aria-label": t("settings.find"),

@@ -223,7 +223,7 @@ pub fn ActionsTable(
                                         // Only the newest step of an open workflow can be taken back.
                                         if on {
                                             button {
-                                                class: "{BUTTON} mt-1",
+                                                class: "cd-btn mt-1",
                                                 r#type: "button",
                                                 "data-role": "action-undo",
                                                 onclick: move |_| on_undo.call(i),
