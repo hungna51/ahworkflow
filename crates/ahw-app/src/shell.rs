@@ -283,10 +283,12 @@ pub fn Shell(
     on_minimize: Option<EventHandler<()>>,
     on_maximize: Option<EventHandler<()>>,
     on_close: Option<EventHandler<()>>,
-    /// Whether Settings covers the window below its title bar.
+    /// Whether the box of Settings floats over the window.
     #[props(default)]
     settings_open: bool,
     on_settings: Option<EventHandler<()>>,
+    /// A press outside of the box of Settings.
+    on_settings_close: Option<EventHandler<()>>,
     /// The Settings page, shown when `settings_open` is true.
     settings: Option<Element>,
     /// One item per tab of the plugins that are on, between Workflow and Settings. None when no
@@ -342,6 +344,7 @@ pub fn Shell(
     let side_w = side_width();
     let on_plugin = view == View::Plugin;
     let on_calendar = view == View::Calendar;
+    let mut pressed_inside = use_signal(|| false);
     let go = move |to: View| {
         move |()| {
             if let Some(h) = on_view {
@@ -687,14 +690,26 @@ pub fn Shell(
                 }
                 if settings_open {
                     div {
-                        class: "fixed inset-x-0 bottom-0 top-12 z-40 flex",
+                        class: "cd-over",
                         "data-role": "settings-backdrop",
+                        onmousedown: move |_| pressed_inside.set(false),
+                        // A drag that starts inside and ends outside is no press outside.
+                        onclick: move |_| {
+                            if !pressed_inside.replace(false) && let Some(h) = on_settings_close {
+                                h.call(());
+                            }
+                        },
                         div {
-                            class: "flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--surface)]",
+                            class: "cd-window",
                             role: "dialog",
                             "aria-modal": "true",
                             "aria-label": t("settings.title"),
                             "data-role": "settings-dialog",
+                            onmousedown: move |e| {
+                                pressed_inside.set(true);
+                                e.stop_propagation();
+                            },
+                            onclick: |e| e.stop_propagation(),
                             {settings}
                         }
                     }
@@ -963,7 +978,7 @@ mod tests {
     }
 
     #[test]
-    fn s02_settings_opens_over_the_whole_window() {
+    fn s02_settings_opens_in_a_box_over_the_app() {
         let w = on(View::Workflow, false);
         assert!(!w.contains("settings-stub"));
         assert!(!w.contains("settings-backdrop"));
@@ -975,6 +990,8 @@ mod tests {
         assert!(backdrop.contains("data-role=\"settings-dialog\""));
         assert!(backdrop.contains("data-role=\"settings-stub\""));
         assert!(tag(&s, "settings-dialog").contains("aria-modal=\"true\""));
+        assert!(tag(&s, "settings-backdrop").contains("cd-over"));
+        assert!(tag(&s, "settings-dialog").contains("cd-window"));
         assert!(!tag(&s, "workflow-view").contains("hidden"));
         assert!(tag(&s, "nav-settings").contains("aria-current=\"page\""));
         // Overlays (dialogs) sit after the workspace and Settings modal, outside the hidden part.

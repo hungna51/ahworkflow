@@ -18,7 +18,7 @@ Nơi làm: worktree `C:\dev\wt\g29-cai-dat`.
 
 | Mục spec | Rõ? | Chỗ phải chọn, và chọn gì |
 |---|---|---|
-| 1 | Rõ | Mẫu vẽ phủ cả khung nên làm phủ cả khung, thay hộp 920px ở giữa |
+| 1 | Rõ | PO chọn hộp nổi ngày 29/12/2026: hộp 1024 x 800 như Claude, thay bản phủ kín app của PR khung |
 | 5, 6 | Rõ | |
 | 8, 15 | Rõ | Giá trị cũ `grid`, `bubble` giữ trong tệp, app không đọc |
 | 19 | Một phần | Phần Nâng cao chưa vẽ: giữ ô cũ (mục 8 của spec) |
@@ -31,7 +31,7 @@ Không có chỗ nào phải quay lại hỏi PO.
 
 | Việc | Nội dung | PR |
 |---|---|---|
-| V1 | Khung: phủ khung, nhóm menu, đầu trang đứng yên, X, Esc, tìm, lùi ở khung hẹp; dồn trang cũ vào trang mới | 1 |
+| V1 | Khung: hộp nổi (PR 2 đổi lại từ kiểu phủ kín), nhóm menu, đầu trang đứng yên, X, Esc, tìm, lùi ở khung hẹp; dồn trang cũ vào trang mới | 1 |
 | V2 | Chung, Tệp và lưu trữ, Nhật ký; thanh "Đã lưu" và Hoàn tác | 2 |
 | V3 | Trợ lý, Skill và công cụ | 2 |
 | V4 | Model và API | 2 |

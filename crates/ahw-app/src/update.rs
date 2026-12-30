@@ -16,6 +16,7 @@ use ahw_core::update::{
 use dioxus::prelude::*;
 
 use crate::settings::Edit;
+use crate::settings_ui::{BUTTON, Line, MAIN, Switch, named};
 use crate::strings::t;
 
 /// What the Settings page needs to draw the "Cập nhật" page; the controller makes it.
@@ -54,63 +55,43 @@ pub fn UpdatePage(settings: Settings, on_change: EventHandler<Edit>) -> Element 
     let view = try_use_context::<UpdateCtx>().map_or_else(UpdateView::default, |c| (c.0)());
     let actions = try_use_context::<UpdateActions>();
     let ask = try_use_context::<UpdateAsk>().is_some_and(|a| (a.0)());
-    let btn = "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]";
-    let busy = "rounded border border-[var(--border-c)] px-3 py-1.5 opacity-50";
     rsx! {
-        div { class: "flex flex-col gap-4", "data-role": "update-page",
-            p { "data-role": "update-version", "{t(\"update.version\")}: {env!(\"CARGO_PKG_VERSION\")}" }
-            label { class: "flex items-center gap-2",
-                input {
-                    r#type: "checkbox",
-                    checked: settings.auto_check_updates,
-                    "data-role": "update-auto",
-                    onchange: move |e| on_change.call(Edit::AutoUpdate(e.checked())),
-                }
-                {t("update.auto")}
+        Line { id: "version", name: format!("AHWorkflow {}", env!("CARGO_PKG_VERSION")), stack: true,
+            // Said aloud when it changes; the row itself is not a live region.
+            if !view.status.is_empty() {
+                span { class: "cd-state", role: "status", "data-role": "update-status", "{view.status}" }
             }
-            div { class: "flex flex-wrap items-center gap-3",
+            if view.available.is_some() {
                 button {
-                    class: btn,
+                    class: MAIN,
                     r#type: "button",
-                    "data-role": "update-check",
+                    disabled: view.downloading,
+                    "data-role": "update-install",
                     onclick: move |_| {
                         if let Some(a) = actions {
-                            a.check.call(());
+                            a.install.call(());
                         }
                     },
-                    {t("update.check_now")}
-                }
-                if view.available.is_some() {
-                    button {
-                        class: if view.downloading { busy } else { btn },
-                        r#type: "button",
-                        disabled: view.downloading,
-                        "data-role": "update-install",
-                        onclick: move |_| {
-                            if let Some(a) = actions {
-                                a.install.call(());
-                            }
-                        },
-                        if view.downloading { {t("update.downloading")} } else { {t("update.install")} }
-                    }
+                    if view.downloading { {t("update.downloading")} } else { {t("update.install")} }
                 }
             }
-            if ask {
-                div { class: "flex flex-wrap items-center gap-3", role: "group", "aria-label": t("update.ask_title"), "data-role": "update-ask",
-                    p { {t("update.ask_title")} }
-                    button {
-                        class: btn,
-                        r#type: "button",
-                        "data-role": "update-confirm",
-                        onclick: move |_| {
-                            if let Some(a) = actions {
-                                a.confirm.call(());
-                            }
-                        },
-                        {t("update.ask_install")}
+            button {
+                class: BUTTON,
+                r#type: "button",
+                "data-role": "update-check",
+                onclick: move |_| {
+                    if let Some(a) = actions {
+                        a.check.call(());
                     }
+                },
+                {t("update.check_now")}
+            }
+        }
+        if ask {
+            Line { id: "update-ask", name: t("update.ask_title"), stack: true,
+                div { class: "cd-end", role: "group", "aria-labelledby": named("update-ask"), "data-role": "update-ask",
                     button {
-                        class: btn,
+                        class: BUTTON,
                         r#type: "button",
                         "data-role": "update-cancel",
                         onclick: move |_| {
@@ -120,10 +101,26 @@ pub fn UpdatePage(settings: Settings, on_change: EventHandler<Edit>) -> Element 
                         },
                         {t("update.ask_cancel")}
                     }
+                    button {
+                        class: MAIN,
+                        r#type: "button",
+                        "data-role": "update-confirm",
+                        onclick: move |_| {
+                            if let Some(a) = actions {
+                                a.confirm.call(());
+                            }
+                        },
+                        {t("update.ask_install")}
+                    }
                 }
             }
-            if !view.status.is_empty() {
-                p { class: "text-[var(--text-muted)]", role: "status", "data-role": "update-status", "{view.status}" }
+        }
+        Line { id: "auto-update", name: t("update.auto"), note: t("update.auto_note"),
+            Switch {
+                on: settings.auto_check_updates,
+                row: "auto-update",
+                role: "update-auto",
+                on_change: move |on| on_change.call(Edit::AutoUpdate(on)),
             }
         }
     }

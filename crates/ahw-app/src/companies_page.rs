@@ -11,13 +11,10 @@ use ahw_core::plugins::PluginManager;
 use ahw_core::secrets::{self, SecretStore};
 use dioxus::prelude::*;
 
+use crate::dialogs::ConfirmCard;
 use crate::plugins_page::Rev;
+use crate::settings_ui::{BUTTON, DANGER, FIELD, Line, MAIN, Part, chevron, named};
 use crate::strings::t;
-
-const BTN: &str = "rounded-md border border-[var(--border-c)] px-3 py-1 text-[13px] hover:bg-[var(--hover-bg)] disabled:opacity-50";
-const DANGER: &str = "self-start rounded-md border border-[var(--border-c)] px-3 py-1 text-[13px] text-[var(--err)] hover:bg-[var(--hover-bg)]";
-const BOX: &str = "w-full min-w-0 rounded-md border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1.5 text-[13px]";
-const NOTE: &str = "text-xs text-[var(--text-muted)]";
 
 /// What a control of the page does.
 #[derive(Debug, Clone, PartialEq)]
@@ -152,15 +149,14 @@ fn Field(
     use_effect(use_reactive!(|value| typed.set(value)));
     let before = value.clone();
     rsx! {
-        div { class: "flex flex-col gap-1",
-            label { r#for: "{id}", class: "text-[13px]", {label} }
+        Line { id: id.clone(), name: label, note, wide: true,
             input {
-                id: "{id}",
-                class: BOX,
+                class: FIELD,
                 r#type: if secret { "password" } else { "text" },
                 autocomplete: "off",
                 placeholder: "{holder}",
                 value: "{typed}",
+                "aria-labelledby": named(&id),
                 oninput: move |e| typed.set(e.value()),
                 onchange: move |e| {
                     let now = e.value();
@@ -171,9 +167,6 @@ fn Field(
                         typed.set(String::new());
                     }
                 },
-            }
-            if !note.is_empty() {
-                p { class: NOTE, {note} }
             }
         }
     }
@@ -214,12 +207,65 @@ fn CompanyPart(c: Company, view: View, on: EventHandler<Act>) -> Element {
         ma.clone(),
     );
     let (at, cert) = (dia_chi.clone(), chung_chi.clone());
+    // A company that is not set up yet starts open.
+    let unset = use_hook(|| dia_chi.is_empty() || !keyed);
+    let (colour, said) = match checked {
+        _ if asking => ("--text-muted", t("company.asking").to_owned()),
+        Some((_, true, said)) => ("--ok", said),
+        Some((_, false, said)) => ("--err", said),
+        None if keyed => ("--text-muted", t("companies.unchecked").to_owned()),
+        None => ("--warn", t("companies.no_key").to_owned()),
+    };
     rsx! {
-        section { class: "flex flex-col gap-3 rounded-lg border border-[var(--border-c)] p-4", "data-role": "cong-ty-muc",
-            div {
-                h3 { class: "break-words text-sm font-semibold", "{c.ten}" }
-                p { class: NOTE, {trade} }
+        Part { title: c.ten.clone(), note: trade, role: "cong-ty-muc",
+            details { open: unset,
+                summary {
+                    div {
+                        div { {t("nav.knowledge")} }
+                        p { class: "cd-note", {if dia_chi.is_empty() { t("settings.blank").to_owned() } else { dia_chi.clone() }} }
+                    }
+                    span { role: "status", class: "cd-state", style: "--c: var({colour})", {said} }
+                    {chevron()}
+                }
+                div { class: "cd-in-fold",
+                    if !installed {
+                        p { class: "cd-err", role: "alert", {t("companies.no_plugin").replace("{plugin}", &plugin)} }
+                    }
+                    Field {
+                        id: id("dia-chi"),
+                        label: t("companies.address"),
+                        value: dia_chi,
+                        holder: "https://192.168.1.10:8443",
+                        on_done: move |now| on.call(Act::Do(Change::Move(m2.clone(), now, cert.clone()))),
+                    }
+                    Field {
+                        id: id("khoa"),
+                        label: t("companies.key"),
+                        note: t("companies.key_note"),
+                        value: "",
+                        secret: true,
+                        holder: if keyed { t("companies.has_key") } else { t("companies.no_key") },
+                        on_done: move |key| on.call(Act::Do(Change::Key(m3.clone(), key))),
+                    }
+                    Field {
+                        id: id("chung-chi"),
+                        label: t("companies.cert"),
+                        note: t("companies.cert_note"),
+                        value: chung_chi,
+                        on_done: move |now| on.call(Act::Do(Change::Move(m4.clone(), at.clone(), now))),
+                    }
+                    div { class: "cd-add",
+                        button {
+                            class: BUTTON,
+                            r#type: "button",
+                            disabled: asking,
+                            onclick: move |_| on.call(Act::Check(m5.clone())),
+                            {t("companies.check")}
+                        }
+                    }
+                }
             }
+            Line { id: id("du-lieu"), name: t("nav.data"), note: t("companies.same_place") }
             Field {
                 id: id("ten"),
                 label: t("companies.name"),
@@ -227,71 +273,22 @@ fn CompanyPart(c: Company, view: View, on: EventHandler<Act>) -> Element {
                 value: c.ten.clone(),
                 on_done: move |ten| on.call(Act::Do(Change::Rename(m1.clone(), ten))),
             }
-            h4 { class: "mt-1 text-[13px] font-semibold", {t("nav.knowledge")} }
-            if !installed {
-                p { class: "text-[13px] text-[var(--err)]", role: "alert", {t("companies.no_plugin").replace("{plugin}", &plugin)} }
+            div { class: "cd-add",
+                button { class: DANGER, r#type: "button", "data-role": "cong-ty-bo", onclick: move |_| leaving.set(true), {t("companies.remove")} }
             }
-            Field {
-                id: id("dia-chi"),
-                label: t("companies.address"),
-                value: dia_chi,
-                holder: "https://192.168.1.10:8443",
-                on_done: move |now| on.call(Act::Do(Change::Move(m2.clone(), now, cert.clone()))),
-            }
-            Field {
-                id: id("khoa"),
-                label: t("companies.key"),
-                note: t("companies.key_note"),
-                value: "",
-                secret: true,
-                holder: if keyed { t("companies.has_key") } else { t("companies.no_key") },
-                on_done: move |key| on.call(Act::Do(Change::Key(m3.clone(), key))),
-            }
-            Field {
-                id: id("chung-chi"),
-                label: t("companies.cert"),
-                note: t("companies.cert_note"),
-                value: chung_chi,
-                on_done: move |now| on.call(Act::Do(Change::Move(m4.clone(), at.clone(), now))),
-            }
-            div { class: "flex flex-wrap items-center gap-3",
-                button {
-                    class: BTN,
-                    r#type: "button",
-                    disabled: asking,
-                    onclick: move |_| on.call(Act::Check(m5.clone())),
-                    {t("companies.check")}
-                }
-                span { role: "status", class: "min-w-0 break-words text-[13px]",
-                    if asking {
-                        {t("company.asking")}
-                    } else if let Some((_, good, said)) = checked {
-                        span { class: if good { "text-[var(--ok)]" } else { "text-[var(--err)]" }, {said} }
-                    }
-                }
-            }
-            h4 { class: "mt-1 text-[13px] font-semibold", {t("nav.data")} }
-            p { class: "text-[13px]", {t("companies.same_place")} }
             if leaving() {
-                div { class: "flex flex-col gap-2 rounded-md border border-[var(--err)] p-3 text-[13px]", role: "alertdialog", "aria-label": t("companies.remove"),
-                    p {
-                        {t("companies.remove_sure").replace("{ten}", &c.ten)
-                            .replace("{ds}", &gone.map_or(0, |g| g.sources).to_string())
+                ConfirmCard { prefix: "company", title: format!("{} {}?", t("companies.remove"), c.ten), ok: t("companies.remove"),
+                    on_answer: move |yes| {
+                        leaving.set(false);
+                        if yes {
+                            on.call(Act::Do(Change::Remove(m6.clone())));
+                        }
+                    },
+                    p { class: "cd-note",
+                        {t("companies.remove_sure").replace("{ds}", &gone.map_or(0, |g| g.sources).to_string())
                             .replace("{don}", &gone.map_or(0, |g| g.orders).to_string())}
                     }
-                    div { class: "flex gap-2",
-                        button { class: BTN, r#type: "button", onclick: move |_| leaving.set(false), {t("companies.stay")} }
-                        button {
-                            class: DANGER,
-                            r#type: "button",
-                            "data-role": "cong-ty-bo",
-                            onclick: move |_| on.call(Act::Do(Change::Remove(m6.clone()))),
-                            {t("companies.remove")}
-                        }
-                    }
                 }
-            } else {
-                button { class: DANGER, r#type: "button", onclick: move |_| leaving.set(true), {t("companies.remove")} }
             }
         }
     }
@@ -309,11 +306,13 @@ pub fn CompaniesForm(view: View, on: EventHandler<Act>) -> Element {
             .unwrap_or_default()
     };
     rsx! {
-        div { class: "flex max-w-3xl flex-col gap-4", "data-role": "cac-kho",
-            div { class: "flex flex-wrap items-center justify-between gap-3",
-                p { class: "min-w-0 flex-1 text-[13px] text-[var(--text-muted)]", {t("companies.about")} }
+        Part {
+            title: t("companies.title"),
+            note: t("companies.about"),
+            role: "cac-kho",
+            action: rsx! {
                 button {
-                    class: BTN,
+                    class: MAIN,
                     r#type: "button",
                     disabled: first.is_none(),
                     onclick: {
@@ -326,39 +325,38 @@ pub fn CompaniesForm(view: View, on: EventHandler<Act>) -> Element {
                     },
                     {t("companies.add")}
                 }
+            },
+            div { id: "cd-r-companies",
+                if first.is_none() {
+                    p { class: "cd-note", {t("companies.need_plugin")} }
+                }
+                if let Some(why) = &view.error {
+                    p { class: "cd-err", role: "alert", "{why}" }
+                }
             }
-            if first.is_none() {
-                p { class: "text-[13px]", {t("companies.need_plugin")} }
-            }
-            if let Some(why) = &view.error {
-                p { class: "break-words text-[13px] text-[var(--err)]", role: "alert", "{why}" }
-            }
-            for c in view.book.ds.clone() {
-                CompanyPart { key: "{c.ma}", c: c.clone(), view: view.clone(), on }
-            }
-            if let Some((plugin, lists)) = &view.lists {
-                if !lists.is_empty() && !view.book.ds.is_empty() {
-                    section { class: "flex flex-col gap-2 rounded-lg border border-[var(--border-c)] p-4",
-                        h3 { class: "text-sm font-semibold", {t("companies.lists")} }
-                        p { class: NOTE, {t("companies.lists_note")} }
-                        for (i , source) in lists.iter().cloned().enumerate() {
-                            div { key: "{source}", class: "flex flex-wrap items-center justify-between gap-2 text-[13px]",
-                                label { r#for: "cty-nguon-{i}", class: "min-w-0 break-words", "{source}" }
-                                select {
-                                    id: "cty-nguon-{i}",
-                                    class: "min-w-0 max-w-full rounded-md border border-[var(--border-c)] bg-[var(--surface)] px-2 py-1",
-                                    value: of(plugin, &source),
-                                    onchange: {
-                                        let (plugin, source) = (plugin.clone(), source.clone());
-                                        move |e: FormEvent| {
-                                            let ma = Some(e.value()).filter(|m| !m.is_empty());
-                                            on.call(Act::Do(Change::Source(plugin.clone(), source.clone(), ma)));
-                                        }
-                                    },
-                                    option { value: "", selected: of(plugin, &source).is_empty(), {t("companies.nobody")} }
-                                    for c in view.book.ds.iter() {
-                                        option { key: "{c.ma}", value: "{c.ma}", selected: of(plugin, &source) == c.ma, "{c.ten}" }
+        }
+        for c in view.book.ds.clone() {
+            CompanyPart { key: "{c.ma}", c: c.clone(), view: view.clone(), on }
+        }
+        if let Some((plugin, lists)) = &view.lists {
+            if !lists.is_empty() && !view.book.ds.is_empty() {
+                Part { title: t("companies.lists"), note: t("companies.lists_note"),
+                    for (i , source) in lists.iter().cloned().enumerate() {
+                        Line { key: "{source}", id: "cty-nguon-{i}", name: source.clone(), stack: true,
+                            select {
+                                class: FIELD,
+                                "aria-labelledby": named(&format!("cty-nguon-{i}")),
+                                value: of(plugin, &source),
+                                onchange: {
+                                    let (plugin, source) = (plugin.clone(), source.clone());
+                                    move |e: FormEvent| {
+                                        let ma = Some(e.value()).filter(|m| !m.is_empty());
+                                        on.call(Act::Do(Change::Source(plugin.clone(), source.clone(), ma)));
                                     }
+                                },
+                                option { value: "", selected: of(plugin, &source).is_empty(), {t("companies.nobody")} }
+                                for c in view.book.ds.iter() {
+                                    option { key: "{c.ma}", value: "{c.ma}", selected: of(plugin, &source) == c.ma, "{c.ten}" }
                                 }
                             }
                         }
@@ -562,5 +560,9 @@ mod tests {
             assert!(h.contains(words), "{words}: {h}");
         }
         assert!(!h.contains("ohk_"));
+        assert!(
+            h.contains("id=\"cd-r-companies\""),
+            "what the search goes to"
+        );
     }
 }

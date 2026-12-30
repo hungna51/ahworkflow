@@ -560,18 +560,18 @@ mod tests {
         assert_keyboard_reachable(
             &h,
             &[
-                "settings-nav",
-                "provider-select",
-                "provider-key-input",
-                "fetch-models",
-                "model-test",
-                "model-edit",
-                "model-remove",
-                "model-new",
-                "advanced-toggle",
-                "models-cancel",
-                "models-apply",
                 "settings-close",
+                "settings-find",
+                "settings-nav",
+                "model-new",
+                "model-edit",
+                "model-name-input",
+                "model-id-input",
+                "provider-key-input",
+                "key-save",
+                "model-test",
+                "model-remove",
+                "cli-rescan",
             ],
         );
     }
@@ -655,13 +655,30 @@ mod tests {
         assert_tab_order(
             &h,
             &[
+                "settings-close",
+                "settings-find",
                 "settings-nav",
                 "lang-zone",
-                "lang-manual",
                 "lang-date",
-                "settings-close",
             ],
         );
+        // The box of an offset shows with one (G29).
+        #[component]
+        fn OffsetFrame() -> Element {
+            rsx! {
+                crate::settings::SettingsFrame {
+                    settings: ahw_core::settings::Settings { utc_offset_min: Some(330), ..Default::default() },
+                    page: crate::settings::Page::General,
+                    on_select: |_| {},
+                    on_change: |_| {},
+                    on_close: |_| {},
+                }
+            }
+        }
+        let mut dom = VirtualDom::new(OffsetFrame);
+        dom.rebuild_in_place();
+        let h = dioxus_ssr::render(&dom);
+        assert_tab_order(&h, &["lang-zone", "lang-manual", "lang-date"]);
         let (at, _) = element(&h, "lang-manual");
         assert!(
             h[at..].contains("aria-invalid"),
@@ -770,9 +787,11 @@ mod tests {
         ];
         let h = render(ActionsFrame, ActionsFrameProps { rows });
         assert_tab_order(&h, &["actions-by", "actions-day", "action-undo"]);
-        assert_eq!(h.matches("data-role=\"action-undo\"").count(), 2);
-        // The empty last header cell still has a name for a screen reader.
-        assert!(h.contains("sr-only"), "{h}");
+        assert_eq!(
+            h.matches("data-role=\"action-undo\"").count(),
+            1,
+            "where it works"
+        );
     }
 
     #[test]
@@ -801,6 +820,7 @@ mod tests {
             }),
             ask_reveal: Some("m1".into()),
             ask_delete_key: Some("m1".into()),
+            editing: Some("m1".into()),
             saved_models: vec![m.clone()],
             models: vec![m],
             ..Default::default()
@@ -809,30 +829,42 @@ mod tests {
         assert_tab_order(
             &h,
             &[
+                "settings-close",
                 "settings-nav",
-                "provider-select",
-                "key-help",
-                "provider-key-input",
+                "model-new",
+                "model-edit",
+                "model-name-input",
+                "model-id-input",
                 "key-reveal",
                 "key-delete",
-                "key-reveal-ok",
                 "key-reveal-cancel",
-                "key-delete-ok",
+                "key-reveal-ok",
                 "key-delete-cancel",
-                "fetch-models",
-                "model-confirm-ok",
-                "model-confirm-cancel",
+                "key-delete-ok",
                 "model-test",
-                "model-edit",
                 "model-remove",
-                "model-new",
-                "advanced-toggle",
-                "models-cancel",
-                "models-apply",
-                "settings-close",
+                "model-cancel",
+                "model-ok",
+                "cli-rescan",
             ],
         );
         assert_dialogs_named(&h);
+        let view = crate::models_page::ModelsView {
+            add_open: true,
+            ..Default::default()
+        };
+        let h = render(ModelsFrame, ModelsFrameProps { view });
+        assert_tab_order(
+            &h,
+            &[
+                "provider-select",
+                "provider-key-input",
+                "catalog-pick",
+                "fetch-models",
+                "custom-model-input",
+                "model-add",
+            ],
+        );
         // The box a key is typed in always covers the text, and the browser keeps it to itself.
         let (at, tag) = element(&h, "provider-key-input");
         assert_eq!(tag, "input");
@@ -904,6 +936,7 @@ mod tests {
                 step,
                 notice: None,
                 error: None,
+                adding: true,
                 on_path: |_| {},
                 on_install: |_| {},
                 on_toggle: |_| {},
@@ -967,10 +1000,13 @@ mod tests {
         assert_keyboard_reachable(
             &h,
             &[
-                "plugin-switch",
-                "plugin-remove",
+                "plugin-new",
                 "plugin-path",
+                "plugin-pick-dir",
+                "plugin-pick-zip",
                 "plugin-install",
+                "plugin-remove",
+                "plugin-switch",
             ],
         );
         let src = m.info("p").unwrap();
@@ -988,11 +1024,11 @@ mod tests {
         assert_keyboard_reachable(
             &h,
             &[
-                "plugin-switch",
                 "plugin-path",
                 "plugin-install",
                 "plugin-install-cancel",
                 "plugin-install-ok",
+                "plugin-switch",
             ],
         );
         let step = Step::Remove {
@@ -1004,11 +1040,11 @@ mod tests {
         assert_keyboard_reachable(
             &h,
             &[
-                "plugin-switch",
                 "plugin-path",
                 "plugin-install",
                 "plugin-remove-cancel",
                 "plugin-remove-ok",
+                "plugin-switch",
             ],
         );
     }
@@ -1036,11 +1072,11 @@ mod tests {
         assert_keyboard_reachable(
             &h,
             &[
-                "plugin-switch",
                 "plugin-path",
                 "plugin-install",
                 "plugin-replace-cancel",
                 "plugin-replace-ok",
+                "plugin-switch",
             ],
         );
     }
@@ -1072,7 +1108,6 @@ mod tests {
                 "setting-bool",
                 "setting-choice",
                 "setting-dir",
-                "setting-secret",
                 "setting-secret-clear",
             ],
         );
@@ -1174,7 +1209,7 @@ fn as32_assistant_controls_are_named_ordered_and_keyboard_reachable() {
     #[component]
     fn PageFrame(view: crate::assistant_page::View) -> Element {
         rsx! {
-            AssistantForm { view: view.clone(), on_change: |_| {} }
+            AssistantForm { view: view.clone(), keepwarm: 5, on_change: |_| {}, on_keepwarm: |_| {}, on_check: |_| {} }
             SkillsForm { view, on_change: |_| {}, on_open_skills: |_| {} }
         }
     }
@@ -1411,9 +1446,12 @@ mod g7_tests {
             "an input is in tab order by itself"
         );
         assert_eq!(attr(tag, "disabled"), None);
-        // Named by the label around it.
-        let label = &h[h[..at].rfind("<label").unwrap()..at];
-        assert!(label.contains("Số job chạy cùng lúc tối đa"), "{label}");
+        // Named by the row it is in.
+        assert_eq!(attr(tag, "aria-labelledby"), Some("cd-n-plugin-ceiling"));
+        assert!(
+            h.contains("id=\"cd-n-plugin-ceiling\">Số job chạy cùng lúc tối đa</div>"),
+            "{h}"
+        );
     }
 }
 
@@ -1637,7 +1675,7 @@ mod g8_tests {
                 KeepPanel { dir: dir.clone(), block: ai, now: 2_u64 }
                 ConfirmBox { question: "Xóa mọi hội thoại module này đang giữ?", on_yes: |_| {}, on_no: |_| {} }
                 EndForm { dir, block: end, on_config: |_| {} }
-                crate::settings::KeepwarmMaxField { settings: ahw_core::settings::Settings::default(), on_change: |_| {} }
+                crate::settings_ui::NumberLine { id: "keepwarm", name: "Số hội thoại", value: 5, min: 1, max: None, role: "keepwarm-max-input", on_change: |_| {} }
                 crate::models_page::CacheCell { label: "Giá đọc đệm", role: "model-price-cache-read", value: "0.3", on_change: |_| {} }
                 crate::models_page::CacheCell { label: "Giá ghi đệm 5 phút", role: "model-price-cache-write-5m", value: "", on_change: |_| {} }
                 crate::models_page::CacheCell { label: "Giá ghi đệm 1 giờ", role: "model-price-cache-write-1h", value: "", on_change: |_| {} }
