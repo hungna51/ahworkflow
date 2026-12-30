@@ -6,6 +6,7 @@
 #[cfg(test)]
 use std::io;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use ahw_core::command::{
@@ -14,18 +15,22 @@ use ahw_core::command::{
 };
 use ahw_core::context::Context;
 use ahw_core::engine::Actor;
-use ahw_core::plugin::{PluginCommand, PluginInfo, SettingDecl, SettingKind};
+use ahw_core::plugin::{PluginCommand, PluginInfo, SettingDecl, SettingGroup, SettingKind};
 use ahw_core::plugin_limits::PluginLimits;
 use ahw_core::plugin_settings;
 use ahw_core::plugins::{
     InstallError, PluginManager, ReplacePreview, Row, Status, StoreKeys, Usage,
 };
+use ahw_core::registry::PathKind;
 use ahw_core::retention::Remover;
 use ahw_core::secrets::{self, SecretStore};
 use dioxus::prelude::*;
 use serde_json::{Map, Value, json};
 
 use crate::dialogs::ConfirmCard;
+use crate::settings_ui::{
+    BUTTON, DANGER, FIELD, Line, MAIN, Part, Saved, Switch, Undo, chevron, named, say,
+};
 use crate::storage_page::Remove;
 use crate::strings::t;
 
@@ -241,13 +246,25 @@ fn is_zip(p: &std::path::Path) -> bool {
 
 /// The page, with the contexts of the app (all optional, so a bare render works).
 #[component]
-pub fn PluginsPage() -> Element {
+pub fn PluginsPage(
+    /// The plugins that have a page of their own, and what opens it.
+    #[props(default)]
+    pages: Vec<String>,
+    #[props(default)] on_page: EventHandler<String>,
+    /// Starts with the boxes that say where a new plugin is.
+    #[props(default)]
+    open: bool,
+) -> Element {
     let ctx = try_use_context::<Context>().unwrap_or_default();
     let rev = try_use_context::<Rev>();
+    let saved = try_use_context::<Saved>();
     let manager = try_use_context::<Arc<PluginManager>>();
     let remover = try_use_context::<Remove>().map(|r| r.0);
-    let mut state =
-        use_signal(|| Plugins::new(manager, remover, secrets::store(&ctx)).audited(ctx.clone()));
+    let mut adding = use_signal(|| open);
+    let mut state = use_signal({
+        let (manager, ctx) = (manager.clone(), ctx.clone());
+        move || Plugins::new(manager, remover, secrets::store(&ctx)).audited(ctx)
+    });
     // Another page changed the plugins: draw the list again.
     let _ = rev.map(|r| (r.0)());
     let changed = move |yes: bool| {
@@ -259,14 +276,27 @@ pub fn PluginsPage() -> Element {
     rsx! {
         PluginsView {
             rows: s.rows(),
+            pages,
+            on_page,
             path: s.path.clone(),
             step: s.step.clone(),
             notice: s.notice.clone(),
             error: s.error.clone(),
+            adding: adding(),
+            on_adding: move |on| adding.set(on),
             on_path: move |p: String| state.write().path = p,
             on_install: move |()| state.write().begin_install(),
             on_toggle: move |(id, on): (String, bool)| {
                 state.write().toggle(&id, on);
+                if state.peek().error.is_none() {
+                    let (ctx, m) = (ctx.clone(), manager.clone());
+                    say(saved, t("settings.saved"), Some(Rc::new(move || match &m {
+                        Some(m) => set_plugin_enabled_as(&ctx, Actor::User, m, &id, !on)
+                            .map(drop)
+                            .map_err(|e| e.to_string()),
+                        None => Err(t("plugins.no_manager").to_owned()),
+                    })));
+                }
                 changed(true);
             },
             on_remove: move |id: String| state.write().begin_remove(&id),
@@ -281,52 +311,67 @@ pub fn PluginsPage() -> Element {
 #[component]
 pub fn PluginsView(
     rows: Vec<Row>,
+    #[props(default)] pages: Vec<String>,
+    #[props(default)] on_page: EventHandler<String>,
     path: String,
     step: Step,
     notice: Option<String>,
     error: Option<String>,
+    /// The boxes that say where a new plugin is are open.
+    #[props(default)]
+    adding: bool,
+    #[props(default)] on_adding: EventHandler<bool>,
     on_path: EventHandler<String>,
     on_install: EventHandler<()>,
     on_toggle: EventHandler<(String, bool)>,
     on_remove: EventHandler<String>,
     on_answer: EventHandler<bool>,
 ) -> Element {
-    let field = "mt-1 block w-full max-w-xl rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1.5";
+    let pick = move |kind: PathKind| {
+        if let Some(p) = crate::dialogs::pick_path(kind) {
+            on_path.call(p.to_string_lossy().into_owned());
+            on_install.call(());
+        }
+    };
     rsx! {
-        div { class: "space-y-6",
-            if rows.is_empty() {
-                p { class: "text-[var(--text-muted)]", "data-role": "plugins-empty", {t("plugins.empty")} }
-            } else {
-                ul { class: "space-y-3", "data-role": "plugins-list",
-                    for row in rows {
-                        PluginRow { key: "{row.id}", row, on_toggle, on_remove }
-                    }
+        Part {
+            title: t("plugins.installed_list"),
+            action: rsx! {
+                button {
+                    class: MAIN,
+                    r#type: "button",
+                    "aria-expanded": "{adding}",
+                    "data-role": "plugin-new",
+                    onclick: move |_| on_adding.call(!adding),
+                    {t("plugins.install_more")}
                 }
-            }
-            form {
-                "data-role": "plugins-install",
-                onsubmit: move |e| {
-                    e.prevent_default();
-                    on_install.call(());
-                },
-                label { class: "block",
-                    {t("plugins.install_label")}
+            },
+            if adding {
+                form { class: "cd-add",
+                    "data-role": "plugins-install",
+                    onsubmit: move |e| {
+                        e.prevent_default();
+                        on_install.call(());
+                    },
                     input {
-                        class: field,
+                        class: FIELD,
                         r#type: "text",
                         value: path,
                         placeholder: t("plugins.path_hint"),
+                        "aria-label": t("plugins.install_label"),
                         "data-role": "plugin-path",
                         oninput: move |e| on_path.call(e.value()),
                     }
+                    button { class: BUTTON, r#type: "button", "data-role": "plugin-pick-dir", onclick: move |_| pick(PathKind::Dir), {t("config.pick_dir")} }
+                    button { class: BUTTON, r#type: "button", "data-role": "plugin-pick-zip", onclick: move |_| pick(PathKind::File), {t("plugins.pick_zip")} }
+                    button { class: BUTTON, r#type: "submit", "data-role": "plugin-install", {t("plugins.install")} }
                 }
-                button { class: "mt-3 rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]", r#type: "submit", "data-role": "plugin-install", {t("plugins.install")} }
             }
             if let Some(e) = &error {
-                p { class: "text-[var(--err)]", role: "alert", "data-role": "plugins-error", {e.as_str()} }
+                p { class: "cd-err", role: "alert", "data-role": "plugins-error", {e.as_str()} }
             }
             if let Some(n) = &notice {
-                p { role: "status", "data-role": "plugins-notice", {n.as_str()} }
+                p { class: "cd-note", role: "status", "data-role": "plugins-notice", {n.as_str()} }
             }
             match &step {
                 Step::Idle => rsx! {},
@@ -336,71 +381,77 @@ pub fn PluginsView(
                 }
                 Step::Remove { title, usage, .. } => rsx! { RemoveCard { title: title.clone(), usage: usage.clone(), on_answer } },
             }
+            div { id: "cd-r-plugins",
+                if rows.is_empty() {
+                    p { class: "cd-note", "data-role": "plugins-empty", {t("plugins.empty")} }
+                } else {
+                    ul { "data-role": "plugins-list",
+                        for row in rows {
+                            PluginRow { key: "{row.id}", has_page: pages.contains(&row.id), row, on_page, on_toggle, on_remove }
+                        }
+                    }
+                }
+            }
         }
+        Part { note: t("plugins.trust") }
     }
 }
 
 #[component]
 fn PluginRow(
     row: Row,
+    has_page: bool,
+    on_page: EventHandler<String>,
     on_toggle: EventHandler<(String, bool)>,
     on_remove: EventHandler<String>,
 ) -> Element {
-    let btn = "rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]";
     let on = row.status == Status::Enabled;
     let broken = matches!(row.status, Status::Error(_));
-    let (id, id2) = (row.id.clone(), row.id.clone());
+    let (id, id2, id3) = (row.id.clone(), row.id.clone(), row.id.clone());
     rsx! {
-        li {
-            class: "rounded border border-[var(--border-c)] bg-[var(--surface)] p-3",
-            "data-role": "plugin-row",
-            "data-plugin": "{row.id}",
-            div { class: "flex flex-wrap items-start justify-between gap-2",
-                div { class: "min-w-0",
-                    p { class: "break-words font-semibold", "data-role": "plugin-title",
-                        {row.title.as_str()}
-                        if !row.version.is_empty() {
-                            span { class: "ml-2 font-normal text-[var(--text-muted)]", "data-role": "plugin-version", "v{row.version}" }
-                        }
-                    }
-                    if !row.description.is_empty() {
-                        p { class: "break-words text-[var(--text-muted)]", "data-role": "plugin-description", {row.description.as_str()} }
+        li { class: "cd-line cd-stack", "data-role": "plugin-row", "data-plugin": "{row.id}",
+            div {
+                div { "data-role": "plugin-title", {row.title.as_str()} }
+                if !row.description.is_empty() {
+                    p { class: "cd-note", "data-role": "plugin-description", {row.description.as_str()} }
+                }
+                p { class: "cd-small",
+                    if !row.version.is_empty() {
+                        span { "data-role": "plugin-version", "v{row.version}" }
                     }
                     if !broken {
-                        p { class: "text-[var(--text-muted)]", "data-role": "plugin-counts",
+                        if !row.version.is_empty() { " · " }
+                        span { "data-role": "plugin-counts",
                             "{row.blocks} {t(\"plugins.blocks\")} · {row.tools} {t(\"plugins.tools\")} · {row.tabs} {t(\"plugins.tabs\")}"
                         }
                     }
-                    match &row.status {
-                        Status::Enabled => rsx! { p { "data-role": "plugin-status", {t("plugins.on")} } },
-                        Status::Disabled => rsx! { p { class: "text-[var(--text-muted)]", "data-role": "plugin-status", {t("plugins.off")} } },
-                        Status::Error(why) => rsx! {
-                            p { class: "break-words text-[var(--err)]", "data-role": "plugin-error",
-                                "{t(\"plugins.error\")} {why}"
-                            }
-                        },
-                    }
                 }
-                div { class: "flex shrink-0 items-center gap-2",
-                    if !broken {
+                if let Status::Error(why) = &row.status {
+                    p { class: "cd-err", "data-role": "plugin-error", "{t(\"plugins.error\")} {why}" }
+                }
+            }
+            if !broken {
+                div { class: "cd-end",
+                    if has_page {
                         button {
-                            class: "rounded-full border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)] aria-checked:bg-[var(--accent-c)] aria-checked:text-[var(--accent-fg)]",
+                            class: BUTTON,
                             r#type: "button",
-                            role: "switch",
-                            "aria-checked": if on { "true" } else { "false" },
-                            "aria-label": "{t(\"plugins.switch\")} {row.title}",
-                            "data-role": "plugin-switch",
-                            onclick: move |_| on_toggle.call((id.clone(), !on)),
-                            if on { {t("plugins.switch_on")} } else { {t("plugins.switch_off")} }
+                            "aria-label": "{t(\"plugins.page_of\")} {row.title}",
+                            "data-role": "plugin-page",
+                            onclick: move |_| on_page.call(id3.clone()),
+                            {t("settings.title")}
                         }
-                        button {
-                            class: btn,
-                            r#type: "button",
-                            "aria-label": "{t(\"plugins.remove_title\")} {row.title}",
-                            "data-role": "plugin-remove",
-                            onclick: move |_| on_remove.call(id2.clone()),
-                            {t("plugins.remove")}
-                        }
+                    }
+                    button {
+                        class: DANGER,
+                        r#type: "button",
+                        "aria-label": "{t(\"plugins.remove_title\")} {row.title}",
+                        "data-role": "plugin-remove",
+                        onclick: move |_| on_remove.call(id2.clone()),
+                        {t("plugins.remove")}
+                    }
+                    Switch { on, label: "{t(\"plugins.switch\")} {row.title}", role: "plugin-switch",
+                        on_change: move |on| on_toggle.call((id.clone(), on)),
                     }
                 }
             }
@@ -569,10 +620,6 @@ pub struct Prev {
     pub value: Value,
 }
 
-/// The changes of the plugin pages that Undo can take back, newest last.
-#[derive(Clone, Copy)]
-pub struct UndoStack(pub Signal<Vec<Prev>>);
-
 /// What a control gives, as the JSON value of the setting. A wrong number is refused here.
 pub fn parse(decl: &SettingDecl, raw: Raw) -> Result<Value, String> {
     match raw {
@@ -603,8 +650,7 @@ fn shown(decl: &SettingDecl, values: &Map<String, Value>) -> Option<Value> {
     })
 }
 
-/// Saves one setting of plugin `id`. On success returns what to put back on Undo (none for a secret
-/// or a value there was none of).
+/// [`save_as`] with no action log.
 #[cfg(test)]
 pub fn save(
     manager: &PluginManager,
@@ -616,7 +662,8 @@ pub fn save(
     save_as(&Context::new(), manager, store, id, key, raw)
 }
 
-/// [`save`], written to the action log of `ctx` as the user.
+/// Saves one setting of plugin `id`, written to the action log of `ctx` as the user. On success
+/// returns what to put back on Undo (none for a secret or a value there was none of).
 pub fn save_as(
     ctx: &Context,
     manager: &PluginManager,
@@ -647,13 +694,14 @@ pub fn save_as(
 }
 
 /// Puts back what `prev` holds.
-#[cfg(test)]
 pub fn undo(
+    ctx: &Context,
     manager: &PluginManager,
     store: Option<&dyn SecretStore>,
     prev: Prev,
 ) -> Result<(), String> {
-    save(
+    save_as(
+        ctx,
         manager,
         store,
         &prev.plugin,
@@ -683,7 +731,7 @@ pub fn PluginSettingsPage(id: String) -> Element {
     let ctx = try_use_context::<Context>().unwrap_or_default();
     let manager = try_use_context::<Arc<PluginManager>>();
     let rev = try_use_context::<Rev>();
-    let stack = try_use_context::<UndoStack>();
+    let saved_bar = try_use_context::<Saved>();
     let store = secrets::store(&ctx);
     let mut error = use_signal(|| None::<String>);
     let epoch = rev.map_or(0, |r| (r.0)());
@@ -742,6 +790,7 @@ pub fn PluginSettingsPage(id: String) -> Element {
         }
         PluginSettingsView {
             decls: ahw_core::cong_ty::own_settings(&crate::data_dir(), &info.settings),
+            groups: info.setting_groups.clone(),
             values,
             saved,
             epoch,
@@ -750,9 +799,11 @@ pub fn PluginSettingsPage(id: String) -> Element {
                 match save_as(&ctx, &m, store.as_deref(), &id, &key, raw) {
                     Ok(prev) => {
                         error.set(None);
-                        if let (Some(prev), Some(mut s)) = (prev, stack) {
-                            s.0.write().push(prev);
-                        }
+                        let (ctx, m, store) = (ctx.clone(), m.clone(), store.clone());
+                        let back = prev.map(|prev| -> Undo {
+                            Rc::new(move || undo(&ctx, &m, store.as_deref(), prev.clone()))
+                        });
+                        say(saved_bar, t("settings.saved"), back);
                     }
                     Err(e) => error.set(Some(e)),
                 }
@@ -762,7 +813,7 @@ pub fn PluginSettingsPage(id: String) -> Element {
             },
         }
         for tab in settings_tabs {
-            div { key: "{tab}", class: "mt-6", "data-role": "plugin-settings-tab", "data-tab": "{tab}",
+            section { key: "{tab}", "data-role": "plugin-settings-tab", "data-tab": "{tab}",
                 crate::plugin_tab::PluginTab { plugin: tab_plugin.clone(), tab: tab.clone() }
             }
         }
@@ -779,8 +830,8 @@ pub fn PluginListenView(
     on_ceiling: EventHandler<String>,
 ) -> Element {
     rsx! {
-        section { class: "mb-5 space-y-2", "data-role": "plugin-listen",
-            p { "data-role": "plugin-listen-state",
+        Part { role: "plugin-listen",
+            p { class: "cd-note", "data-role": "plugin-listen-state",
                 "{t(\"plugins.listen_line\")} "
                 if running.is_empty() {
                     {t("plugins.listen_idle")}
@@ -788,19 +839,242 @@ pub fn PluginListenView(
                     "{t(\"plugins.listen_running\")} {running.join(\", \")}"
                 }
             }
-            label { class: "block",
-                {t("plugins.ceiling")}
+            Line { id: "plugin-ceiling", name: t("plugins.ceiling"), note: t("plugins.ceiling_help"),
                 input {
-                    class: "mt-1 block w-32 rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1.5",
+                    class: FIELD,
                     r#type: "number",
                     min: "1",
                     step: "1",
                     value: "{ceiling}",
+                    "aria-labelledby": named("plugin-ceiling"),
                     "data-role": "plugin-ceiling",
                     onchange: move |e| on_ceiling.call(e.value()),
                 }
             }
-            p { class: "text-[var(--text-muted)]", {t("plugins.ceiling_help")} }
+        }
+    }
+}
+
+/// The value of `d` as the text of its box.
+fn as_text(d: &SettingDecl, values: &Map<String, Value>) -> String {
+    match values.get(&d.key) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Whether the switch of `d` is on; nothing else ever is.
+fn is_on(d: &SettingDecl, values: &Map<String, Value>) -> bool {
+    match &d.view.switch {
+        Some((on, _)) => as_text(d, values) == *on,
+        None => values.get(&d.key) == Some(&Value::Bool(true)),
+    }
+}
+
+/// The settings to draw now, by part and heading: `(part, [(heading, settings)])`. Those with no
+/// part come first, then the declared parts in their order, then the rest as they come.
+type Heads = Vec<(String, Vec<SettingDecl>)>;
+fn parts(
+    decls: &[SettingDecl],
+    groups: &[SettingGroup],
+    values: &Map<String, Value>,
+) -> Vec<(SettingGroup, Heads)> {
+    let on = |key: &Option<String>| {
+        let key = key.as_ref()?;
+        let d = decls.iter().find(|d| d.key == *key)?;
+        Some(is_on(d, values))
+    };
+    let mut out: Vec<(SettingGroup, Heads)> = vec![Default::default()];
+    out.extend(groups.iter().map(|g| (g.clone(), Heads::new())));
+    for d in decls {
+        if on(&d.view.hide_when) == Some(true) || on(&d.view.show_when) == Some(false) {
+            continue;
+        }
+        let at = (out.iter().position(|(g, _)| g.title == d.view.group)).unwrap_or_else(|| {
+            let title = d.view.group.clone();
+            let group = SettingGroup {
+                title,
+                ..Default::default()
+            };
+            out.push((group, Heads::new()));
+            out.len() - 1
+        });
+        let heads = &mut out[at].1;
+        match heads.iter_mut().find(|(h, _)| *h == d.view.sub) {
+            Some((_, list)) => list.push(d.clone()),
+            None => heads.push((d.view.sub.clone(), vec![d.clone()])),
+        }
+    }
+    out.retain(|(_, heads)| !heads.is_empty());
+    out
+}
+
+/// The box of a secret, or that one is saved and the button that deletes it, asked first.
+#[component]
+fn SecretBox(
+    row: String,
+    label: String,
+    saved: bool,
+    on_save: EventHandler<String>,
+    on_clear: EventHandler<()>,
+) -> Element {
+    let mut typed = use_signal(String::new);
+    let mut asking = use_signal(|| false);
+    rsx! {
+        if saved {
+            span { class: "cd-state", style: "--c: var(--ok)", "data-role": "setting-secret-saved", {t("plugins.secret_saved")} }
+            button {
+                class: DANGER,
+                r#type: "button",
+                "aria-label": "{t(\"plugins.secret_clear\")} {label}",
+                "data-role": "setting-secret-clear",
+                onclick: move |_| asking.set(true),
+                {t("plugins.secret_clear")}
+            }
+            if asking() {
+                ConfirmCard { prefix: "secret-clear", title: t("plugins.secret_ask").to_owned(), ok: t("plugins.secret_clear"),
+                    on_answer: move |yes| {
+                        asking.set(false);
+                        if yes {
+                            on_clear.call(());
+                        }
+                    },
+                    p { class: "cd-note", {t("plugins.secret_ask_note")} }
+                }
+            }
+        } else {
+            input {
+                class: FIELD,
+                r#type: "password",
+                autocomplete: "off",
+                value: "{typed}",
+                placeholder: t("plugins.secret_empty"),
+                "aria-labelledby": named(&row),
+                "data-role": "setting-secret",
+                oninput: move |e| typed.set(e.value()),
+            }
+            button {
+                class: BUTTON,
+                r#type: "button",
+                disabled: typed.read().is_empty(),
+                "aria-label": "{t(\"models.key_save\")} {label}",
+                "data-role": "setting-secret-save",
+                onclick: move |_| on_save.call(std::mem::take(&mut *typed.write())),
+                {t("models.key_save")}
+            }
+        }
+    }
+}
+
+/// One setting: its row, with the control its kind and `view` ask for.
+fn setting_line(
+    d: &SettingDecl,
+    values: &Map<String, Value>,
+    has_secret: bool,
+    epoch: u32,
+    on_input: EventHandler<(String, Raw)>,
+) -> Element {
+    let text = as_text(d, values);
+    let on = is_on(d, values);
+    let id = d.key.clone();
+    let label = d.label.clone();
+    let key = d.key.clone();
+    let send = move |raw: Raw| on_input.call((key.clone(), raw));
+    let choices: Vec<(String, String)> = match d.kind {
+        SettingKind::Choice => d.choices.iter().map(|c| (c.clone(), c.clone())).collect(),
+        SettingKind::Text => {
+            let mut all = d.view.options.clone();
+            // A value from before the list is shown, not lost.
+            if !all.is_empty() && !text.is_empty() && all.iter().all(|(v, _)| *v != text) {
+                all.push((text.clone(), text.clone()));
+            }
+            all
+        }
+        _ => Vec::new(),
+    };
+    let is_switch =
+        d.kind == SettingKind::Bool || (d.kind == SettingKind::Text && d.view.switch.is_some());
+    let number = d.kind == SettingKind::Number || (d.kind == SettingKind::Text && d.view.number);
+    let pick = match d.kind {
+        SettingKind::Dir => Some(PathKind::Dir),
+        SettingKind::Text if d.view.file => Some(PathKind::File),
+        _ => None,
+    };
+    let control = if is_switch {
+        let words = d.view.switch.clone();
+        rsx! {
+            Switch { on, row: id.clone(), role: "setting-bool",
+                on_change: move |on| send(match &words {
+                    Some((yes, no)) => Raw::Text(if on { yes } else { no }.clone()),
+                    None => Raw::Bool(on),
+                }),
+            }
+        }
+    } else if !choices.is_empty() {
+        rsx! {
+            select {
+                class: FIELD,
+                "aria-labelledby": named(&id),
+                "data-role": "setting-choice",
+                onchange: move |e| send(Raw::Text(e.value())),
+                for (value, words) in choices {
+                    option { key: "{value}", value: "{value}", selected: value == text, "{words}" }
+                }
+            }
+        }
+    } else if d.kind == SettingKind::Secret {
+        let clear = send.clone();
+        rsx! {
+            SecretBox { key: "{id}-{epoch}", row: id.clone(), label: label.clone(), saved: has_secret,
+                on_save: move |v| send(Raw::Text(v)),
+                on_clear: move |()| clear(Raw::Text(String::new())),
+            }
+        }
+    } else {
+        let picked = send.clone();
+        rsx! {
+            input {
+                // A refused value gives way to the saved one.
+                key: "{id}-{epoch}",
+                class: FIELD,
+                r#type: if number { "number" } else { "text" },
+                autocomplete: "off",
+                step: number.then_some("any"),
+                min: d.min.map(|m| m.to_string()),
+                max: d.max.map(|m| m.to_string()),
+                value: text,
+                placeholder: if d.view.hint.is_empty() { t("settings.blank").to_owned() } else { d.view.hint.clone() },
+                "aria-labelledby": named(&id),
+                "data-role": match (d.kind, number) {
+                    (_, true) => "setting-number",
+                    (SettingKind::Dir, _) => "setting-dir",
+                    _ => "setting-text",
+                },
+                onchange: move |e| send(Raw::Text(e.value())),
+            }
+            if let Some(kind) = pick {
+                button {
+                    class: BUTTON,
+                    r#type: "button",
+                    "aria-label": if kind == PathKind::Dir { format!("{} {label}", t("config.pick_dir")) } else { format!("{} {label}", t("config.pick_file")) },
+                    "data-role": if kind == PathKind::Dir { "setting-dir-pick" } else { "setting-file-pick" },
+                    onclick: move |_| {
+                        if let Some(p) = crate::dialogs::pick_path(kind) {
+                            picked(Raw::Text(p.to_string_lossy().into_owned()));
+                        }
+                    },
+                    {t("config.pick")}
+                }
+            }
+        }
+    };
+    let wide = d.view.wide && !is_switch;
+    rsx! {
+        div { key: "{d.key}", class: "cd-set", "data-role": "plugin-setting", "data-key": "{d.key}",
+            Line { id: d.key.clone(), name: d.label.clone(), note: d.description.clone(), wide, stack: !is_switch && !number,
+                {control}
+            }
         }
     }
 }
@@ -809,6 +1083,7 @@ pub fn PluginListenView(
 #[component]
 pub fn PluginSettingsView(
     decls: Vec<SettingDecl>,
+    #[props(default)] groups: Vec<SettingGroup>,
     values: Map<String, Value>,
     /// Keys of the `secret` settings that have a value in the key store.
     saved: Vec<String>,
@@ -817,112 +1092,40 @@ pub fn PluginSettingsView(
     error: Option<String>,
     on_input: EventHandler<(String, Raw)>,
 ) -> Element {
-    let field = "mt-1 block w-full max-w-xl rounded border border-[var(--border-c)] bg-[var(--bg)] px-2 py-1.5";
+    let all = parts(&decls, &groups, &values);
+    let line = |d: &SettingDecl| setting_line(d, &values, saved.contains(&d.key), epoch, on_input);
     rsx! {
-        div { class: "space-y-5", "data-role": "plugin-settings",
-            if let Some(e) = &error {
-                p { class: "text-[var(--err)]", role: "alert", "data-role": "plugin-settings-error", {e.as_str()} }
-            }
-            for d in decls {
-                {
-                    let key = d.key.clone();
-                    let clear_key = d.key.clone();
-                    let pick_key = d.key.clone();
-                    let text = match values.get(&d.key) {
-                        Some(Value::String(s)) => s.clone(),
-                        Some(Value::Number(n)) => n.to_string(),
-                        _ => String::new(),
-                    };
-                    let on = values.get(&d.key).and_then(Value::as_bool).unwrap_or(false);
-                    let has_secret = saved.contains(&d.key);
-                    rsx! {
-                        div { key: "{d.key}", "data-role": "plugin-setting", "data-key": "{d.key}",
-                            match d.kind {
-                                SettingKind::Bool => rsx! {
-                                    label { class: "flex items-center gap-2",
-                                        input {
-                                            r#type: "checkbox",
-                                            checked: on,
-                                            "data-role": "setting-bool",
-                                            onchange: move |e| on_input.call((key.clone(), Raw::Bool(e.checked()))),
-                                        }
-                                        "{d.label}"
+        if let Some(e) = &error {
+            p { class: "cd-err", role: "alert", "data-role": "plugin-settings-error", {e.as_str()} }
+        }
+        for (group, heads) in all {
+            {
+                let rows = rsx! {
+                    for (head, list) in heads.iter() {
+                        if !head.is_empty() {
+                            h3 { {head.as_str()} }
+                        }
+                        for d in list.iter() {
+                            {line(d)}
+                        }
+                    }
+                };
+                rsx! {
+                    if group.fold {
+                        Part { key: "{group.title}", role: "plugin-settings",
+                            details {
+                                summary {
+                                    div {
+                                        b { {group.title.as_str()} }
+                                        p { class: "cd-note", {group.note.as_str()} }
                                     }
-                                },
-                                SettingKind::Choice => rsx! {
-                                    label { class: "block",
-                                        "{d.label}"
-                                        select {
-                                            class: field,
-                                            "data-role": "setting-choice",
-                                            onchange: move |e| on_input.call((key.clone(), Raw::Text(e.value()))),
-                                            for c in d.choices.iter() {
-                                                option { key: "{c}", value: "{c}", selected: *c == text, "{c}" }
-                                            }
-                                        }
-                                    }
-                                },
-                                kind => rsx! {
-                                    label { class: "block",
-                                        "{d.label}"
-                                        input {
-                                            key: "{d.key}-{epoch}",
-                                            class: field,
-                                            r#type: match kind {
-                                                SettingKind::Number => "number",
-                                                SettingKind::Secret => "password",
-                                                _ => "text",
-                                            },
-                                            autocomplete: "off",
-                                            step: (kind == SettingKind::Number).then_some("any"),
-                                            min: d.min.map(|m| m.to_string()),
-                                            max: d.max.map(|m| m.to_string()),
-                                            // A secret has no value here: only whether one is saved.
-                                            value: text.clone(),
-                                            placeholder: (kind == SettingKind::Secret).then(|| if has_secret { t("plugins.secret_saved") } else { t("plugins.secret_empty") }),
-                                            "data-role": match kind {
-                                                SettingKind::Number => "setting-number",
-                                                SettingKind::Secret => "setting-secret",
-                                                SettingKind::Dir => "setting-dir",
-                                                _ => "setting-text",
-                                            },
-                                            onchange: move |e| {
-                                                if kind != SettingKind::Secret || !e.value().is_empty() {
-                                                    on_input.call((key.clone(), Raw::Text(e.value())));
-                                                }
-                                            },
-                                        }
-                                    }
-                                    if kind == SettingKind::Dir {
-                                        button {
-                                            class: "mt-2 rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]",
-                                            r#type: "button",
-                                            "aria-label": "{t(\"config.pick_dir\")} {d.label}",
-                                            "data-role": "setting-dir-pick",
-                                            onclick: move |_| {
-                                                if let Some(p) = crate::dialogs::pick_path(ahw_core::registry::PathKind::Dir) {
-                                                    on_input.call((pick_key.clone(), Raw::Text(p.to_string_lossy().into_owned())));
-                                                }
-                                            },
-                                            {t("config.pick_dir")}
-                                        }
-                                    }
-                                    if kind == SettingKind::Secret && has_secret {
-                                        button {
-                                            class: "mt-2 rounded border border-[var(--border-c)] px-3 py-1.5 hover:bg-[var(--hover-bg)]",
-                                            r#type: "button",
-                                            "aria-label": "{t(\"plugins.secret_clear\")} {d.label}",
-                                            "data-role": "setting-secret-clear",
-                                            onclick: move |_| on_input.call((clear_key.clone(), Raw::Text(String::new()))),
-                                            {t("plugins.secret_clear")}
-                                        }
-                                    }
-                                },
-                            }
-                            if !d.description.is_empty() {
-                                p { class: "mt-1 text-[var(--text-muted)]", {d.description.as_str()} }
+                                    {chevron()}
+                                }
+                                div { class: "cd-in-fold", {rows} }
                             }
                         }
+                    } else {
+                        Part { key: "{group.title}", title: group.title.clone(), note: group.note.clone(), role: "plugin-settings", {rows} }
                     }
                 }
             }
@@ -1053,6 +1256,7 @@ command = ["python", "run.py", "--tab"]
                     step: step.clone(),
                     notice: notice.clone(),
                     error: error.clone(),
+                    adding: true,
                     on_path: |_| {},
                     on_install: |_| {},
                     on_toggle: |_| {},
@@ -1080,6 +1284,7 @@ command = ["python", "run.py", "--tab"]
             rsx! {
                 PluginSettingsView {
                     decls: info.settings.clone(),
+                    groups: info.setting_groups.clone(),
                     values: values.clone(),
                     saved: saved.clone(),
                     epoch: 0u32,
@@ -1121,7 +1326,7 @@ command = ["python", "run.py", "--tab"]
         let h = view(&r.page());
         has_all(
             &h,
-            "Alpha|v1.2.3|Làm thử một plugin|1 module · 1 công cụ · 1 tab|Đang bật|Đã tắt|beta|1 module · 0 công cụ · 0 tab",
+            "Alpha|v1.2.3|Làm thử một plugin|1 module · 1 công cụ · 1 tab|beta|1 module · 0 công cụ · 0 tab",
         );
         assert_eq!(h.matches("data-role=\"plugin-row\"").count(), 3);
         assert!(h.contains("aria-label=\"Bật plugin Alpha\""), "{h}");
@@ -1296,16 +1501,76 @@ command = ["python", "run.py", "--tab"]
         let h = form(&r, "alpha");
         has_all(
             &h,
-            "data-role=\"setting-text\"|data-role=\"setting-number\"|data-role=\"setting-bool\"|data-role=\"setting-choice\"|data-role=\"setting-dir\"|data-role=\"setting-secret\"",
+            "data-role=\"setting-text\"|data-role=\"setting-number\"|data-role=\"setting-bool\"|data-role=\"setting-choice\"|data-role=\"setting-dir\"|data-role=\"setting-secret-saved\"",
         );
         has_all(&h, "Tên hiện|Số dòng|Bật thêm|Chế độ|Thư mục đơn|Khóa API");
         has_all(
             &h,
-            "min=\"1\"|max=\"100\"|value=\"10\"|type=\"password\"|Đã lưu (không hiện lại)",
+            "min=\"1\"|max=\"100\"|value=\"10\"|Đã lưu trong Windows",
         );
         assert!(!h.contains("SEKRET-123"), "the key is drawn");
-        assert!(h.contains("data-role=\"setting-secret-clear\""));
+        assert!(
+            h.contains("data-role=\"setting-secret-clear\"") && !h.contains("type=\"password\"")
+        );
         crate::a11y::assert_controls_named(&h);
+    }
+
+    /// G29 spec 27: the parts, headings and controls a plugin declares; the stored kind stays.
+    #[test]
+    fn g29_27_the_page_follows_the_view_of_each_setting() {
+        const SHOWN: &str = r#"
+setting = [
+  { key = "goc", label = "Ô gốc", kind = "text" },
+  { key = "tat_ca", label = "Mọi tin", kind = "bool", view = { group = "Thông báo" } },
+  { key = "chi_tag", label = "Chỉ tin có tag", kind = "bool", view = { group = "Thông báo", hide_when = "tat_ca" } },
+  { key = "xep", label = "Sắp xếp", kind = "text", view = { group = "CSV", options = [["1", "Trái sang phải"], ["2", "Trên xuống dưới"]] } },
+  { key = "khong_kg", label = "Áp tối thiểu", kind = "text", view = { group = "CSV", switch = ["", "1"] } },
+  { key = "dia", label = "Đĩa trống (GB)", kind = "text", view = { group = "Máy chủ", sub = "Đĩa", number = true, hint = "20" } },
+  { key = "crt", label = "Chứng chỉ", kind = "text", view = { group = "Máy chủ", file = true, wide = true } },
+]
+[plugin]
+title = "Alpha"
+[[setting_group]]
+title = "Thông báo"
+[[setting_group]]
+title = "Máy chủ"
+note = "Chỉ điền trên máy chạy kho"
+fold = true
+"#;
+        let r = rig();
+        r.install("alpha", SHOWN);
+        let h = form(&r, "alpha");
+        // No part first, the declared ones next, then the one only a setting names.
+        let at = |text: &str| h.find(text).unwrap_or_else(|| panic!("{text} in {h}"));
+        assert!(at("Ô gốc") < at("Mọi tin") && at("Mọi tin") < at("<details"));
+        assert!(
+            at("<details") < at("Chỉ điền trên máy chạy kho") && at(">Đĩa</h3>") < at("Sắp xếp")
+        );
+        assert!(at("Chỉ tin có tag") < at("<details"));
+        assert!(h.contains(">Trái sang phải</option>") && h.contains("placeholder=\"20\""));
+        has_all(
+            &h,
+            "data-role=\"setting-number\"|data-role=\"setting-file-pick\"",
+        );
+        let switch = |h: &str| {
+            let row = &h[h.find("data-key=\"khong_kg\"").unwrap()..];
+            row[row.find("aria-checked=\"").unwrap() + 14..].starts_with("true")
+        };
+        assert!(switch(&h), "an empty value is on");
+        crate::a11y::assert_controls_named(&h);
+
+        save_text(&r, "khong_kg", "1").unwrap();
+        save_text(&r, "xep", "-1").unwrap();
+        save(&r.manager, None, "alpha", "tat_ca", Raw::Bool(true)).unwrap();
+        let h = form(&r, "alpha");
+        assert!(!switch(&h));
+        assert!(!h.contains("Chỉ tin có tag"), "hidden while all come");
+        assert!(
+            h.contains(">-1</option>"),
+            "a value not on the list is shown"
+        );
+        let stored = fs::read_to_string(r.data.path().join("plugins/alpha/settings.json")).unwrap();
+        assert!(stored.contains("\"khong_kg\": \"1\""), "{stored}");
     }
 
     /// A folder setting has a button that opens the folder picker; a text setting has none.
@@ -1352,8 +1617,8 @@ command = ["python", "run.py", "--tab"]
         );
         save(&r.manager, None, "alpha", "bat", Raw::Bool(false)).unwrap();
 
-        undo(&r.manager, Some(&*r.store), prev2).unwrap();
-        undo(&r.manager, Some(&*r.store), prev).unwrap();
+        undo(&r.ctx, &r.manager, Some(&*r.store), prev2).unwrap();
+        undo(&r.ctx, &r.manager, Some(&*r.store), prev).unwrap();
         let info = r.manager.info("alpha").unwrap();
         let now = plugin_settings::load_values(&r.manager.plugin_dir("alpha"), &info.settings);
         assert_eq!(
@@ -1402,7 +1667,7 @@ command = ["python", "run.py", "--tab"]
         assert!(h.contains(">Alpha</span>"), "{h}");
         let h = render(Some("alpha".into()));
         let heading = &h[h.find("<h1").unwrap()..h.find("</h1>").unwrap()];
-        assert!(heading.ends_with(">Alpha"), "{heading}");
+        assert!(heading.ends_with(">Alpha</span>"), "{heading}");
         assert_eq!(h.matches("aria-current=\"page\"").count(), 1);
         crate::a11y::assert_controls_named(&h);
     }
@@ -1443,7 +1708,8 @@ command = ["python", "run.py", "--tab"]
                         step: step(),
                         notice: None,
                         error: None,
-                        on_path: |_| {},
+                        adding: true,
+                    on_path: |_| {},
                         on_install: |_| {},
                         on_toggle: |_| {},
                         on_remove: |_| {},
@@ -1850,6 +2116,7 @@ kind = "secret"
                     step: step.clone(),
                     notice: notice.clone(),
                     error: error.clone(),
+                    adding: true,
                     on_path: |_| {},
                     on_install: |_| {},
                     on_toggle: |_| {},
@@ -2307,7 +2574,7 @@ default = "low"
             use_context_provider(|| Remove(props.bin.clone()));
             use_context_provider(|| Rev(Signal::new(0)));
             rsx! {
-                PluginsPage {}
+                PluginsPage { open: true }
                 PluginSettingsPage { id: "alpha".to_owned() }
             }
         }

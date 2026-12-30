@@ -106,8 +106,7 @@ pub fn AccentPicker(accent: String, theme: Theme, on_change: EventHandler<Edit>)
     let handle = "pointer-events-none absolute -ml-2.5 -mt-2.5 h-5 w-5 rounded-full shadow-[0_0_0_3px_#fff,0_0_0_4px_rgba(0,0,0,.18),0_4px_10px_rgba(0,0,0,.35)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-c)] focus-visible:ring-offset-2";
     let shown = text().unwrap_or_else(|| hex.trim_start_matches('#').to_uppercase());
     rsx! {
-        fieldset { "data-role": "accent",
-            legend { class: "mb-2 text-[var(--text-muted)]", {t("settings.accent")} }
+        div { role: "group", "aria-labelledby": crate::settings_ui::named("accent"), "data-role": "accent",
             div { class: "w-fit rounded-2xl border border-[var(--border-c)] bg-[var(--surface)] p-3.5 shadow",
                 style: "width: {W + 28.0}px",
                 "data-role": "picker-picker",
