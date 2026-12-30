@@ -250,10 +250,10 @@ fn g19_164_the_settings_page_lists_the_folders_and_changes_them() {
     dom.rebuild_in_place();
     let h = dioxus_ssr::render(&dom);
     for part in [
-        "Thư mục phiên đơn được dùng",
+        "Thư mục AI được dùng",
         "D:/skills",
-        "chỉ đọc",
-        "đọc và ghi",
+        "Chỉ đọc",
+        "Đọc và ghi",
         "data-role=\"donai-add-folder\"",
         "Bỏ D:/skills",
     ] {

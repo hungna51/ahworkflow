@@ -124,17 +124,18 @@ fn t14_02_a_new_file_makes_one_job_after_two_quiet_seconds() {
     let _run = start(s.wf.path());
 
     let mut f = fs::File::create(s.src.path().join("big.bin")).unwrap();
+    let mut last_write = Instant::now();
     for _ in 0..6 {
+        last_write = Instant::now();
         f.write_all(&[7; 1024]).unwrap();
         f.flush().unwrap();
         thread::sleep(Duration::from_millis(500));
         assert!(jobs(s.wf.path()).is_empty(), "job made while still written");
     }
     drop(f);
-    let quiet = Instant::now();
     wait_until("the job", || !jobs(s.wf.path()).is_empty());
     assert!(
-        quiet.elapsed() >= Duration::from_millis(1400),
+        last_write.elapsed() >= Duration::from_secs(2),
         "did not wait to settle"
     );
 
@@ -149,8 +150,9 @@ fn t14_03_the_file_is_copied_into_the_job_and_the_original_stays() {
 
     let original = s.src.path().join("f.txt");
     fs::write(&original, "payload").unwrap();
-    wait_until("the file at the sink", || {
-        s.dest.path().join("f.txt").exists()
+    // The name shows up while the copy still holds the file: wait for the text.
+    wait_until("the whole file at the sink", || {
+        fs::read_to_string(s.dest.path().join("f.txt")).is_ok_and(|t| t == "payload")
     });
 
     let jobs = jobs(s.wf.path());
@@ -158,8 +160,4 @@ fn t14_03_the_file_is_copied_into_the_job_and_the_original_stays() {
     let copied = jobs[0].join("in/file/f.txt");
     assert_eq!(fs::read_to_string(copied).unwrap(), "payload");
     assert_eq!(fs::read_to_string(&original).unwrap(), "payload");
-    assert_eq!(
-        fs::read_to_string(s.dest.path().join("f.txt")).unwrap(),
-        "payload"
-    );
 }

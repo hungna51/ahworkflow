@@ -46,6 +46,22 @@ pub fn system_prompt(skills_dir: &Path, names: &[String]) -> Result<String, Stri
     Ok(parts?.join("\n\n"))
 }
 
+/// The `description:` line of the front matter of a `SKILL.md`.
+pub fn description(text: &str) -> Option<String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut lines = text.lines();
+    if lines.next()?.trim_end() != "---" {
+        return None;
+    }
+    let line = (lines.take_while(|l| l.trim_end() != "---"))
+        .find_map(|l| l.strip_prefix("description:"))?
+        .trim();
+    let quoted = |q: char| line.strip_prefix(q).and_then(|l| l.strip_suffix(q));
+    let line = quoted('"').or_else(|| quoted('\'')).unwrap_or(line);
+    // `>` and `|` start a text of several lines, which this does not read.
+    (!line.is_empty() && !line.starts_with(['>', '|'])).then(|| line.to_owned())
+}
+
 /// Drops a leading `---` ... `---` block, as a SKILL.md usually has.
 fn strip_front_matter(text: &str) -> &str {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -58,5 +74,32 @@ fn strip_front_matter(text: &str) -> &str {
     match rest.find("\n---") {
         Some(end) => rest[end + 4..].trim_start_matches(['\r', '\n']),
         None => text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::description;
+
+    #[test]
+    fn g29_the_description_is_read_from_the_front_matter_only() {
+        let of = |text: &str| description(text);
+        let some = |s: &str| Some(s.to_owned());
+        assert_eq!(
+            of("---\nname: a\ndescription: Làm A\n---\nx"),
+            some("Làm A")
+        );
+        assert_eq!(
+            of("---\r\ndescription: \"Làm: B\"\r\n---\r\n"),
+            some("Làm: B")
+        );
+        for none in [
+            "",
+            "description: x",
+            "---\nname: a\n---\ndescription: x",
+            "---\ndescription: >\n  a\n---",
+        ] {
+            assert_eq!(of(none), None, "{none:?}");
+        }
     }
 }
