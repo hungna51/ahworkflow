@@ -20,7 +20,8 @@ pub const MAX_RICH_ROWS: usize = 2000;
 /// Bytes of text kept in a `text` view.
 pub const MAX_TEXT: usize = 1 << 20;
 // shortcut: the whole stdout is read into memory before the check; over this it is refused. Stream it if a plugin needs more.
-const MAX_STDOUT: usize = 8 << 20;
+// A map of the 150 000 records a store may send is about 19 MB (G21).
+const MAX_STDOUT: usize = 32 << 20;
 const MAX_STDERR: usize = 2000;
 /// Characters kept of what the user types into one text box (G8 item 33).
 pub const MAX_INPUT: usize = 100_000;

@@ -148,11 +148,12 @@ function paintAll(x, w, h, look) {
   label(x, w, big.sort((a, b) => (b.j === chosen) - (a.j === chosen) || !!b.v.hub - !!a.v.hub || b.v.n - a.v.n), look);
 }
 
-// A name that would lie over another one is left out.
+// A name that would lie over another one is left out. `S.names` false: no large point has its name but the chosen one.
 function label(x, w, all, { text, ground, chosen, st }) {
   x.globalAlpha = 1; x.lineWidth = 4; x.strokeStyle = ground; x.fillStyle = text;
   const taken = [];
   for (const q of all) {
+    if (q.v.hub && S.names === false && q.j !== chosen) continue;
     const words = q.v.hub || q.v.ten;
     x.font = (q.v.hub || q.j === chosen ? "600 12px " : "11px ") + st.fontFamily;
     const W = x.measureText(words).width, o = { x: q.x + q.r + 4 + W > w - 4 ? q.x - q.r - 4 - W : q.x + q.r + 4, y: q.y - 7, w: W, h: 14 };

@@ -743,6 +743,49 @@ mod tests {
         assert_eq!(many, Some(json!(0)));
     }
 
+    /// The button that hides the names of the large points: what it says, and whether they are shown.
+    fn names_button(h: &str) -> Option<(&str, bool)> {
+        let (_, h) = h.split_once("data-role=\"dl-ten-lon\"")?;
+        let (tag, h) = h.split_once('>')?;
+        Some((h.split('<').next()?, tag.contains("aria-pressed=\"true\"")))
+    }
+
+    #[test]
+    fn the_names_of_the_large_points_are_hidden_by_a_button_and_stay_so() {
+        thread_local! {
+            static STORE: RefCell<Option<Arc<SettingsStore>>> = const { RefCell::new(None) };
+        }
+        fn app() -> Element {
+            use_context_provider(|| STORE.with_borrow(|s| s.clone().unwrap()));
+            rsx! { Shown { first: 4, order: None } }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let open = || STORE.set(Some(Arc::new(SettingsStore::open(&file).0)));
+        open();
+        VECTOR_ON.set(true);
+        let mut p = Page::new(app);
+        assert_eq!(names_button(&p.html()), Some(("Tên vật liệu", true)));
+        p.press("dl-ten-lon");
+        assert_eq!(names_button(&p.html()), Some(("Tên vật liệu", false)));
+        assert_controls_named(&p.html());
+        // By company it is their names; without large points there is nothing to hide.
+        p.choose("dl-noi-theo", "khach");
+        assert_eq!(names_button(&p.html()), Some(("Tên công ty", false)));
+        p.choose("dl-noi-theo", "khong");
+        assert_eq!(names_button(&p.html()), None);
+        // The next start reads it from the file.
+        open();
+        let mut p = Page::new(app);
+        assert_eq!(names_button(&p.html()), Some(("Tên vật liệu", false)));
+        p.press("dl-ten-lon");
+        open();
+        assert_eq!(
+            names_button(&Page::new(app).html()),
+            Some(("Tên vật liệu", true))
+        );
+    }
+
     #[test]
     fn a_store_without_vectors_says_so_and_still_compares_drawings() {
         VECTOR_ON.set(false);
@@ -807,6 +850,7 @@ mod tests {
         let h = p.html();
         assert_controls_named(&h);
         holds(&h, &["dl-so-do", "2 bản vẽ", "Cùng một đơn", "Dầm №6"]);
+        assert_eq!(names_button(&h), None);
         assert!(!h.contains('%'), "{h}");
     }
 
