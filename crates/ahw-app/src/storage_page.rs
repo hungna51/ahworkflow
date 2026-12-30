@@ -273,7 +273,7 @@ fn PurgeResult(report: Report, on_dismiss: EventHandler<()>) -> Element {
                 }
             }
             button {
-                class: "{BUTTON} mt-2",
+                class: format!("{BUTTON} mt-2"),
                 r#type: "button",
                 "data-role": "purge-dismiss",
                 onclick: move |_| on_dismiss.call(()),
