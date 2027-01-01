@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use ahw_core::plugin_kho_dl::{
     Cad, Collection, Collections, Found, Map as Cloud, Picture, Record, Records, Similar,
-    TABLES as TOOL, TablePage, VECTOR, Whole, ask, got, is_code, measure,
+    TABLES as TOOL, TablePage, UNCLEAR, Unclear, VECTOR, Whole, ask, got, is_code, measure,
 };
-use ahw_core::plugin_kho_du::text;
+use ahw_core::plugin_kho_du::{ORDERS, text};
 use ahw_core::settings::{MAP_POINTS, Settings, SettingsStore};
 use dioxus::document::Eval;
 use dioxus::prelude::*;
@@ -16,6 +16,7 @@ use serde_json::{Map, Value, json};
 
 use crate::plugin_dl::{GREEN, KnowLink, Known, Part, To, branch, pill, use_last};
 use crate::plugin_dl_bv::{Names, NamesView, firms};
+use crate::plugin_dl_gc::{Choosing, UnclearList, WorkBox};
 use crate::plugin_dl_ve::{cad_way, layers, way};
 use crate::plugin_kho::{BOX, BTN, NOTE, SMALL};
 use crate::plugin_kho_bang::{Note, use_settled_text};
@@ -50,6 +51,8 @@ enum Kind {
     Points,
     Way,
     Rows,
+    /// The plates whose work nobody knows yet.
+    Unclear,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -84,6 +87,7 @@ pub(crate) struct Vectors {
     /// The layer of a drawing whose way is lit.
     layer: Signal<Option<usize>>,
     names: Names,
+    work: Choosing,
 }
 
 fn sets() -> Value {
@@ -149,6 +153,7 @@ impl Vectors {
             off: use_signal(BTreeSet::new),
             layer: use_signal(|| None),
             names: Names::hook(),
+            work: Choosing::hook(),
         };
         use_settled_text(
             s.typed,
@@ -177,6 +182,7 @@ impl Vectors {
     fn forget(&mut self) {
         self.pick.set(None);
         self.hub.set(None);
+        self.work.forget();
     }
 
     /// Shows one record; a search is over once something is chosen.
@@ -197,6 +203,12 @@ impl Vectors {
         self.forget();
     }
 
+    /// What was pressed for another plate does not count for the ones in the list.
+    fn see_unclear(&mut self) {
+        self.work.stop();
+        self.kind.set(Kind::Unclear);
+    }
+
     fn has_pages(self) -> bool {
         matches!((self.set)(), "trang" | "anh")
     }
@@ -205,6 +217,7 @@ impl Vectors {
     fn seen(self) -> Kind {
         match (self.kind)() {
             Kind::Pictures if !self.has_pages() => Kind::Rows,
+            Kind::Unclear if (self.set)() != CAD => Kind::Points,
             k => k,
         }
     }
@@ -222,6 +235,21 @@ impl Vectors {
         a["noi"] = (self.hang)().into();
         a["so"] = (self.many)().into();
         ask(VECTOR, a)
+    }
+
+    fn unclear(self) -> Value {
+        let mut a = self.filters("chua-ro");
+        if let Some(o) = a.as_object_mut() {
+            o.remove("bo");
+        }
+        a["gioi_han"] = self.work.many().into();
+        ask(ORDERS, a)
+    }
+
+    /// How many plates wait, from what is on the screen or was last.
+    fn unclear_count(self, data: &Map<String, Value>, c: Option<&Cloud>) -> Option<u64> {
+        let on_map = c.and_then(|c| Some(c.nhom.iter().find(|g| g.ten == UNCLEAR)?.so));
+        on_map.or_else(|| Some(got::<Unclear>(data, &self.unclear())?.tong))
     }
 
     fn list(self) -> Value {
@@ -244,6 +272,9 @@ impl Vectors {
 
     /// What is alike to the words or the file that was given.
     fn search(self) -> Option<Value> {
+        if self.seen() == Kind::Unclear {
+            return None;
+        }
         let find = self.find.read().trim().to_owned();
         let mut a = json!({ "hanh_dong": "tim", "bo": (self.set)(), "so": (self.count)(),
             "khach": self.firm.read().trim(), "vat_lieu": *self.material.read() });
@@ -272,6 +303,11 @@ impl Vectors {
 
     /// The record on the right: the chosen one, else the first of what is on the screen.
     fn id(self, data: &Map<String, Value>) -> Option<String> {
+        if self.seen() == Kind::Unclear {
+            let all = got::<Unclear>(data, &self.unclear())?.tam;
+            let on = (self.pick)().filter(|id| all.iter().any(|p| p.id == *id));
+            return on.or_else(|| Some(all.first()?.id.clone()));
+        }
         if let Some(id) = (self.pick)() {
             return Some(id);
         }
@@ -311,8 +347,13 @@ impl Vectors {
             return all;
         }
         let seen = self.seen();
+        // The count of those that wait stands beside the other views too; the map says it itself.
+        if (self.set)() == CAD && matches!(seen, Kind::Way | Kind::Rows) {
+            all.push(self.unclear());
+        }
         match seen {
             Kind::Points => all.push(self.points()),
+            Kind::Unclear => all.push(self.unclear()),
             Kind::Way if (self.pick)().is_some() => {}
             _ => all.push(self.list()),
         }
@@ -347,13 +388,23 @@ impl Vectors {
                 put(r);
             }
         }
+        if seen == Kind::Unclear {
+            for p in got::<Unclear>(data, &self.unclear())
+                .iter()
+                .flat_map(|l| &l.tam)
+            {
+                if p.anh && !shown.contains(&p.id) {
+                    shown.push(p.id.clone());
+                }
+            }
+        }
         all.extend(next_pictures(&shown, data));
         all
     }
 }
 
 /// The small picture of a record; its place while it is on its way.
-fn thumb(data: &Map<String, Value>, r: &Record) -> Element {
+pub(crate) fn thumb(data: &Map<String, Value>, r: &Record) -> Element {
     if !r.anh {
         return rsx! {};
     }
@@ -525,6 +576,11 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
         div { class: "kd-phan", role: "group", "aria-label": t("dl.how_to_see"),
             for (k, name) in kinds.into_iter().filter(|k| k.0 != Kind::Pictures || state.has_pages()) {
                 {pill(name, seen == k, Callback::new(move |()| state.kind.set(k)))}
+            }
+            if let Some(n) = state.unclear_count(&data, groups.map(|c| &**c)).filter(|_| set == CAD) {
+                button { r#type: "button", "data-role": "dl-muc-chua-ro", "aria-pressed": (seen == Kind::Unclear).to_string(), onclick: move |_| state.see_unclear(),
+                    {t("dl.v_unclear")} " · {thousands(n)}"
+                }
             }
         }
     };
@@ -710,7 +766,17 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
         }
     };
     let pick = use_callback(move |id: String| state.choose(id));
+    let look_at = use_callback(move |id: String| state.pick.set(Some(id)));
     let middle = match seen {
+        Kind::Unclear => match got::<Unclear>(&data, &state.unclear()) {
+            Some(list) => rsx! {
+                UnclearList { list, seen: id.clone(), pick: look_at, state: state.work, part }
+            },
+            None if settled => {
+                rsx! { Note { words: t("kho.ask_failed"), on_retry: part.talk.again } }
+            }
+            None => rsx! { Note { words: t("plugintab.loading"), loading: true } },
+        },
         Kind::Points => match cloud {
             Some(c) if c.diem.is_empty() => {
                 rsx! { p { class: "kd-trong", {t("dl.no_record")} } }
@@ -848,13 +914,22 @@ fn clusters(mut state: Vectors, c: &Cloud) -> Element {
         "khach" => "kho.c_company",
         _ => "dl.clusters",
     };
-    let shown: Vec<_> = c.nhom.iter().enumerate().filter(|g| g.1.so > 0).collect();
+    let (unclear, shown): (Vec<_>, Vec<_>) = (c.nhom.iter().enumerate())
+        .filter(|g| g.1.so > 0)
+        .partition(|g| g.1.ten == UNCLEAR);
     // The kind of work is said once, above the first group of it.
     let first =
         |n: usize| !shown[n].1.ho.is_empty() && (n == 0 || shown[n - 1].1.ho != shown[n].1.ho);
     rsx! {
         div { class: "kd-nhs", role: "group", "aria-label": t(title), "data-role": "dl-nhom",
             h4 { class: "kd-nhom", {t(title)} }
+            for (i, g) in unclear {
+                button { class: "kd-gc-mo", r#type: "button", "data-role": "dl-nhom-chua-ro", onclick: move |_| state.see_unclear(),
+                    i { style: "--c: var({dye(c, i)})" }
+                    span { {g.ten.clone()} }
+                    span { class: "kt-so", {thousands(g.so)} }
+                }
+            }
             label {
                 input {
                     r#type: "checkbox",
@@ -1124,6 +1199,9 @@ fn record(
                     span { class: NOTE, " " {t("dl.read_by_ai")} }
                 }
             }
+        }
+        if let Some(work) = w.gia_cong.clone() {
+            WorkBox { work, id: r.id.clone(), order: r.id_don.clone(), name: r.ten.clone(), asked: state.seen() == Kind::Unclear, state: state.work, part }
         }
         div { class: "mt-3.5 flex items-center justify-between gap-2",
             h4 { class: "font-semibold", {t(if searched { "dl.most_alike_search" } else { "dl.most_alike" })} }
