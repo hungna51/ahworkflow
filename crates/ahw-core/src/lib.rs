@@ -27,6 +27,7 @@ pub mod order_chat;
 pub mod order_copy;
 pub mod order_sync;
 pub mod order_window;
+pub mod phone;
 pub mod plugin;
 pub mod plugin_auto;
 pub mod plugin_bang;

@@ -2,6 +2,7 @@
 //! and the status table of the coordinator chat.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -9,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ahw_core::assistant::pool::ChatState;
 use ahw_core::context::Context;
 use ahw_core::donai::board::State;
-use ahw_core::donai::inbox::{Delivery, Inbox, Notice};
+use ahw_core::donai::inbox::{self, Delivery, Inbox};
 use ahw_core::donai::order::OrderRef;
 use ahw_core::donai::status::{self, Waiting};
 use ahw_core::donai::teams::Teams;
@@ -19,13 +20,14 @@ use ahw_core::plugins::PluginManager;
 use ahw_core::quy_trinh::dieu_kien::Fire;
 use dioxus::prelude::*;
 
-use super::hub::{Alarm, OrderAi};
+use super::hub::{Alarm, OrderAi, Session};
 use super::intake::Service;
 use super::now::{Looked, Now};
 use super::table::{StatusTable, TableRow, table_rows};
 use super::teams_plugin;
 use crate::assistant::{self, Assistant};
 use crate::bell::AssistantWaiting;
+use crate::phone::api::Notice;
 use crate::quy_trinh::chay::{self, Phase, Rules, Spot, Task, Track, add_matches};
 use crate::strings::t;
 
@@ -183,6 +185,90 @@ impl Intake {
         all
     }
 
+    pub fn hub(&self) -> &OrderAi {
+        &self.hub
+    }
+
+    pub fn assistant(&self) -> &Arc<Assistant> {
+        &self.assistant
+    }
+
+    pub fn manager(&self) -> &PluginManager {
+        &self.manager
+    }
+
+    /// The orders that wait for the user, for the notification bar of a phone: no word of what is
+    /// asked, which [`Self::waiting`] has.
+    pub fn phone_notices(&self) -> Vec<Notice> {
+        let mut out: Vec<Notice> = (self.hub.waiting().into_iter())
+            .map(|(order, _, what)| {
+                let words = t("phone.tell_question").replace("{code}", &self.code(&order));
+                let key = order.key();
+                // The next question of the same order is news again.
+                let mut h = DefaultHasher::new();
+                what.hash(&mut h);
+                Notice::new(
+                    &format!("{key}/{:x}", h.finish()),
+                    "duyet",
+                    words,
+                    format!("don:{key}"),
+                )
+            })
+            .collect();
+        for row in status::rows(&self.data_dir, now_ms()).unwrap_or_default() {
+            if row.waiting == Waiting::Approval {
+                let words = t("donai.wait_send").replace("{code}", &row.code);
+                let key = &row.key;
+                out.push(Notice::new(
+                    &format!("{key}/gui"),
+                    "duyet",
+                    words,
+                    format!("don:{key}"),
+                ));
+            }
+        }
+        out
+    }
+
+    /// The code people call an order by.
+    pub fn code(&self, order: &OrderRef) -> String {
+        (Inbox::new(&self.data_dir).book().get(&order.key()))
+            .map(|k| k.code.clone())
+            .filter(|c| !c.is_empty())
+            .unwrap_or_else(|| order.id.clone())
+    }
+
+    /// The session of an order, for a phone (G33).
+    pub fn session(&self, order: OrderRef) -> Result<Arc<Session>, String> {
+        let (_, run) = (teams_plugin(&self.manager).filter(|(id, _)| *id == order.plugin))
+            .ok_or_else(|| t("assistant.no_orders").to_owned())?;
+        let code = self.code(&order);
+        Ok(self.hub.session(order, &code, run))
+    }
+
+    /// The orders a card, a send or the watchdog may ask the user about: (key, code), each once.
+    pub fn to_look_at(&self, tasks: &[Task]) -> Vec<(String, String)> {
+        let mut out: BTreeMap<String, String> = BTreeMap::new();
+        for w in self.waiting() {
+            if let Some(o) = w.chat.strip_prefix(BELL_ORDER).and_then(OrderRef::from_key) {
+                out.insert(o.key(), self.code(&o));
+            }
+        }
+        for task in tasks {
+            if let Spot::Order(key) = &task.spot
+                && !self.hub.watched(key).is_empty()
+            {
+                out.insert(key.clone(), task.live.name.clone());
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    /// Opens the session of the order with this code, as the assistant's own tool does.
+    pub fn start_order(&self, code: &str) -> Result<(), String> {
+        ahw_core::assistant::app::orders::start(&self.assistant.tools(), code)
+    }
+
     /// Takes an order off the list; nothing is written to Teams.
     pub fn drop_order(&self, key: &str) -> Result<(), String> {
         self.hub.drop_order(key)
@@ -211,7 +297,7 @@ impl Intake {
     }
 
     /// The lines for the bell, taken once.
-    pub fn take_notices(&self) -> Vec<Notice> {
+    pub fn take_notices(&self) -> Vec<inbox::Notice> {
         let inbox = Inbox::new(&self.data_dir);
         let mut notices = inbox.notices();
         let ids: Vec<String> = notices.iter().map(|n| n.id.clone()).collect();
@@ -232,7 +318,7 @@ impl Intake {
     }
 
     /// Why the last read failed, if it did.
-    pub fn problem(&self) -> Option<Notice> {
+    pub fn problem(&self) -> Option<inbox::Notice> {
         self.service.problem()
     }
 

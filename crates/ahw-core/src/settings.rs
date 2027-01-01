@@ -200,6 +200,8 @@ pub struct Settings {
     pub map_points: u32,
     /// Whether that map writes the names of its large points (G21).
     pub map_names: bool,
+    /// Whether the paired phones may reach this app (G33).
+    pub phone_on: bool,
 }
 
 pub const DEFAULT_ACCENT: &str = "blue";
@@ -226,6 +228,7 @@ impl Default for Settings {
             open_companies: Vec::new(),
             map_points: 0,
             map_names: true,
+            phone_on: false,
         }
     }
 }

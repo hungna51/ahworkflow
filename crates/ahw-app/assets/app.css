@@ -1224,3 +1224,4 @@ input.cd-o[type="number"] { width: 84px; }
   .cd-looking .cd-only-narrow { display: block; padding: 0 10px; }
   .cd-looking .cd-nav h2, .cd-looking .cd-nav ul { display: none; }
 }
+.cd-qr { display: block; margin: 10px 0; border-radius: 8px; }

@@ -227,6 +227,8 @@ pub enum Page {
     /// The companies and their stores (G30).
     Companies,
     Orders,
+    /// The user's phones and tablets (G33).
+    Phone,
     /// The installed plugins; a page per plugin that has settings follows it in the menu.
     Plugins,
 }
@@ -236,7 +238,7 @@ pub enum Page {
 pub const GROUPS: [(&str, &[Page]); 4] = [
     (
         "settings.group_app",
-        &[Page::General, Page::Storage, Page::Actions],
+        &[Page::General, Page::Storage, Page::Actions, Page::Phone],
     ),
     (
         "settings.group_ai",
@@ -270,6 +272,7 @@ impl Page {
             Page::Skills => "skills",
             Page::Companies => "companies",
             Page::Orders => "orders",
+            Page::Phone => "phone",
             Page::Plugins => "plugins",
         }
     }
@@ -284,6 +287,7 @@ impl Page {
             Page::Skills => t("settings.skills"),
             Page::Companies => t("companies.title"),
             Page::Orders => t("settings.orders"),
+            Page::Phone => t("phone.title"),
             Page::Plugins => t("settings.plugins"),
         }
     }
@@ -553,6 +557,10 @@ fn page_icon(page: Page) -> Element {
             path { d: "M22 12h-6l-2 3h-4l-2-3H2" }
             path { d: "M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z" }
         }),
+        Page::Phone => nav_icon(rsx! {
+            rect { x: "7", y: "2", width: "10", height: "20", rx: "2" }
+            path { d: "M11 18h2" }
+        }),
         Page::Plugins => nav_icon(rsx! {
             path { d: "m7.5 4.27 9 5.15" }
             path { d: "M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" }
@@ -667,6 +675,7 @@ pub fn SettingsFrame(
         Page::Skills => rsx! { crate::assistant_page::SkillsPage {} },
         Page::Companies => rsx! { crate::companies_page::CompaniesPage {} },
         Page::Orders => rsx! { crate::donai_settings::DonaiSettings {} },
+        Page::Phone => rsx! { crate::phone::page::PhonePage {} },
         Page::Plugins => match &plugin {
             Some(id) => rsx! { PluginSettingsPage { key: "{id}", id: id.clone() } },
             None => rsx! {
@@ -1463,7 +1472,7 @@ mod tests {
         let want = [
             (
                 "Ứng dụng",
-                vec!["Chung", "Tệp và lưu trữ", "Nhật ký thao tác"],
+                vec!["Chung", "Tệp và lưu trữ", "Nhật ký thao tác", "Điện thoại"],
             ),
             ("AI", vec!["Trợ lý", "Model và API", "Skill và công cụ"]),
             ("Kho và đơn hàng", vec!["Các kho", "Tự nhận đơn"]),
@@ -1477,7 +1486,7 @@ mod tests {
             let h = html(page);
             let nav = &h[h.find("<nav").unwrap()..h.find("</nav>").unwrap()];
             assert!(nav.contains(&format!("aria-label=\"{}\"", t("settings.pages"))));
-            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 9);
+            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 10);
             let mut last = 0;
             for (group, pages) in &want {
                 // The name of a group is read aloud, not shown.

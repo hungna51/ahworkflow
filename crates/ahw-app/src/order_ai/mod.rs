@@ -229,14 +229,9 @@ fn joined(list: &[String], none: &'static str) -> String {
     }
 }
 
-fn send_card(card: &SendCard, on: EventHandler<PaneAct>) -> Element {
-    let title = match card.kind {
-        SendKind::Check => t("order.ai.send_check"),
-        SendKind::Submit => t("order.ai.send_submit"),
-        SendKind::Question => t("order.ai.send_question"),
-        SendKind::Unable => t("order.ai.send_unable"),
-    };
-    let columns: Vec<String> = (card.columns.iter())
+/// The columns a send changes, in words.
+pub fn send_columns(card: &SendCard) -> Vec<String> {
+    (card.columns.iter())
         .map(|(role, value)| {
             let name = if role == "trang_thai" && card.kind == SendKind::Question {
                 t("order.ai.status_added")
@@ -247,7 +242,17 @@ fn send_card(card: &SendCard, on: EventHandler<PaneAct>) -> Element {
             };
             format!("{name}: {value}")
         })
-        .collect();
+        .collect()
+}
+
+fn send_card(card: &SendCard, on: EventHandler<PaneAct>) -> Element {
+    let title = match card.kind {
+        SendKind::Check => t("order.ai.send_check"),
+        SendKind::Submit => t("order.ai.send_submit"),
+        SendKind::Question => t("order.ai.send_question"),
+        SendKind::Unable => t("order.ai.send_unable"),
+    };
+    let columns = send_columns(card);
     let rows = [
         (t("order.ai.to"), joined(&card.to, "order.ai.no_tag")),
         (t("order.ai.message"), card.text.clone()),

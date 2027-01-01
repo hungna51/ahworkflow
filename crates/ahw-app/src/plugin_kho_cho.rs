@@ -25,7 +25,7 @@ use crate::plugin_tab::Run;
 use crate::strings::t;
 
 /// Most rows the store sends at once.
-const MOST: u64 = 1000;
+pub(crate) const MOST: u64 = 1000;
 
 /// How many words are looked for in one run.
 /// shortcut: the store reads every message once for each word, more at a time when it reads them once
@@ -33,7 +33,7 @@ const MOST: u64 = 1000;
 const FIND: u64 = 25;
 
 /// Most rows confirmed in one run: the store takes about 50 ms for each, and its client waits 30 s.
-const AT_ONCE: usize = 100;
+pub(crate) const AT_ONCE: usize = 100;
 
 /// The rows of the next run, taken off `left`.
 fn part(left: &mut Vec<String>) -> Vec<String> {
@@ -60,10 +60,10 @@ fn filtered<'a>(all: &'a [Wait], table: &str, why: &str, find: &str) -> Vec<&'a 
 }
 
 /// Sheet sizes: the table whose value can be several, or «Không có».
-const SHEETS: &str = "kho_vat_lieu";
+pub(crate) const SHEETS: &str = "kho_vat_lieu";
 
 /// The cell a row that lacks its value waits for.
-fn cell(table: &str) -> &'static str {
+pub(crate) fn cell(table: &str) -> &'static str {
     if table == SHEETS { "kho" } else { "gia_tri" }
 }
 
@@ -74,7 +74,7 @@ fn says(w: &Wait, b: &ProofLine) -> String {
 }
 
 /// The answers for a row without its value that a person can take, each with its value.
-fn answers(w: &Wait) -> Vec<(ProofLine, String)> {
+pub(crate) fn answers(w: &Wait) -> Vec<(ProofLine, String)> {
     (w.de_nghi.iter())
         .filter(|b| !b.doi_nguon)
         .map(|b| (b.clone(), says(w, b)))
@@ -83,7 +83,7 @@ fn answers(w: &Wait) -> Vec<(ProofLine, String)> {
 }
 
 /// What the store or a person offers for a line, in words.
-fn offered(w: &Wait) -> String {
+pub(crate) fn offered(w: &Wait) -> String {
     if w.vi == NO_DATA {
         let all = answers(w).into_iter();
         let all = all.map(|(b, v)| format!("{v}: {}", b.goi.unwrap_or_default()));
@@ -103,7 +103,7 @@ fn offered(w: &Wait) -> String {
 }
 
 /// The boxes of the evidence on offer; one whose source moved is not offered.
-fn offer(w: &Wait) -> Option<Row> {
+pub(crate) fn offer(w: &Wait) -> Option<Row> {
     if w.vi == NO_DATA {
         // Only an answer nobody disagrees with.
         let all = answers(w);
@@ -119,7 +119,7 @@ fn offer(w: &Wait) -> Option<Row> {
 }
 
 /// The message the store found, as a piece of evidence to read and open.
-fn found(w: &Wait) -> Option<ProofLine> {
+pub(crate) fn found(w: &Wait) -> Option<ProofLine> {
     let o = w.goi_y["bang_chung"].as_object()?;
     let of = |k: &str| o.get(k).map(text).unwrap_or_default();
     let tin = of("tin");
@@ -143,12 +143,12 @@ fn found(w: &Wait) -> Option<ProofLine> {
 /// Every row of these lines once, and how many of each table. Two that disagree are chosen one by one,
 /// and one evidence for all is no answer for a row without its value.
 #[derive(Debug, Clone, PartialEq, Default)]
-struct Whole {
-    ids: Vec<String>,
+pub(crate) struct Whole {
+    pub(crate) ids: Vec<String>,
     tables: Vec<(String, usize)>,
 }
 
-fn whole(lines: &[Wait], only_offered: bool) -> Whole {
+pub(crate) fn whole(lines: &[Wait], only_offered: bool) -> Whole {
     // One look at each line: a thousand of them are filtered at every key.
     let mut rows: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
     for w in lines {
