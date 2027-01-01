@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 
 use crate::plugin_dl::{GREEN, KnowLink, Known, Part, To, branch, pill, use_last};
 use crate::plugin_dl_bv::{Names, NamesView, firms};
-use crate::plugin_dl_gc::{Choosing, UnclearList, WorkBox};
+use crate::plugin_dl_gc::{Choosing, SheetBox, UnclearList, WorkBox, sheet};
 use crate::plugin_dl_ve::{cad_way, layers, way};
 use crate::plugin_kho::{BOX, BTN, NOTE, SMALL};
 use crate::plugin_kho_bang::{Note, use_settled_text};
@@ -361,6 +361,9 @@ impl Vectors {
         let id = self.id(data);
         if let Some(id) = &id {
             all.push(Self::whole(id));
+            if seen == Kind::Unclear {
+                all.push(sheet(id));
+            }
             if self.search().is_none() {
                 all.push(self.alike(id));
             }
@@ -888,7 +891,7 @@ pub(crate) fn VectorsView(state: Vectors, part: Part) -> Element {
         }
     };
     rsx! {
-        div { class: "kt-b3 kd-vt",
+        div { class: if seen == Kind::Unclear { "kt-b3 kd-vt kd-vt-goc" } else { "kt-b3 kd-vt" },
             {nav}
             div { class: "kd-giua", {bar} {middle} }
             {side}
@@ -1186,6 +1189,9 @@ fn record(
         div { class: "flex flex-wrap items-center gap-2",
             h3 { class: "mr-auto break-words text-[17px] font-semibold", {name_of(r)} }
             button { class: BTN, r#type: "button", "data-role": "dl-mo-don", onclick: move |_| part.go.call(to.clone()), {t("dl.open_order")} }
+        }
+        if state.seen() == Kind::Unclear {
+            SheetBox { key: "{r.id}", id: r.id.clone(), part }
         }
         if r.anh {
             div { class: "mt-2.5", {thumb(data, r)} }

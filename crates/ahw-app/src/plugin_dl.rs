@@ -538,6 +538,7 @@ mod tests {
                 json!({ "tong": 2, "diem": [{ "id": "B-2", "ten": "47121-51", "id_don": 1, "nhom": null, "co": 1, "noi": null }, { "id": "B-1", "ten": "Dầm №6", "id_don": 1, "nhom": null, "co": 2, "noi": "Khách A" }],
                     "canh": [{ "a": 0, "b": 1, "loai": "don" }], "nhom": [] })
             }
+            ("vector", "trien-khai") => json!({ "b64": null }),
             ("vector", "anh") => json!({ "mime": "image/jpeg", "b64": "AAAA" }),
             _ => Value::Null,
         }
@@ -971,6 +972,14 @@ mod tests {
                 "3 / 120 tấm",
                 "Chưa chọn tấm nào.",
             ],
+        );
+        // Beside the list stands the page of our PDF with this plate, asked for it alone.
+        holds(&h, &["Bản triển khai", "Kho chưa có PDF triển khai"]);
+        assert_eq!(
+            (asked().iter())
+                .filter(|q| *q == "vector trien-khai")
+                .count(),
+            1
         );
         p.choose("dl-chon-TH-1", "true");
         p.choose("dl-chon-TH-3", "true");

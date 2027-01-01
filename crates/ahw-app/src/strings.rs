@@ -2764,6 +2764,13 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
         "dl.gc_about",
         "Máy chưa nhận chắc loại gia công của các tấm này. Chọn tấm, chọn loại rồi xác nhận.",
     ),
+    ("dl.gc_sheet", "Bản triển khai"),
+    (
+        "dl.gc_no_sheet",
+        "Kho chưa có PDF triển khai của tấm này. Xem hình tấm ở dưới, hoặc bấm Mở đơn.",
+    ),
+    ("dl.gc_not_drawn", "Không hiện được trang này:"),
+    ("dl.gc_zoom", "Phóng to bản triển khai"),
     ("dl.gc_empty", "Không có tấm nào chưa rõ loại gia công."),
     ("dl.gc_plates", "tấm"),
     ("dl.gc_marked", "Đã chọn"),

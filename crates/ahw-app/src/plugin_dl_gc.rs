@@ -2,8 +2,11 @@
 //! it; the same is done on the record of a plate that was told wrong.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
-use ahw_core::plugin_kho_dl::{Record, UNCLEAR, Unclear, UnclearPlate, WORK_KINDS, Work, measure};
+use ahw_core::plugin_kho_dl::{
+    Record, Sheet, UNCLEAR, Unclear, UnclearPlate, VECTOR, WORK_KINDS, Work, ask, got, measure,
+};
 use ahw_core::plugin_kho_du::ORDERS;
 use dioxus::prelude::*;
 use serde_json::{Map, Value, json};
@@ -19,6 +22,10 @@ const STEP: u64 = 100;
 const MOST: u64 = 500;
 /// The choice after the kinds: the plate is only cut.
 const ONLY_CUT: usize = WORK_KINDS.len();
+/// The longest side of a drawn page, in pixels: the measures of an A3 sheet can be read.
+const SIDE: u32 = 2600;
+/// How wide the enlarged page is, in percent of the window.
+const ZOOM: [u32; 5] = [100, 150, 200, 300, 400];
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Choosing {
@@ -322,6 +329,116 @@ pub(crate) fn WorkBox(
                     }
                     button { class: BTN, r#type: "button", onclick: move |_| state.stop(), {t("kho.cancel")} }
                 }
+            }
+        }
+    }
+}
+
+/// The page drawn, or why it was not.
+async fn drawn(b64: String) -> Result<Arc<str>, String> {
+    let work = move || {
+        let pdf = ahw_core::order_chat::unbase64(&b64).ok_or("PDF gửi về bị hỏng")?;
+        let png = ahw_core::assistant::picture::page(&pdf, 1, SIDE)?;
+        Ok(Arc::from(format!(
+            "data:image/png;base64,{}",
+            ahw_core::files::base64(&png)
+        )))
+    };
+    (tokio::task::spawn_blocking(work).await).unwrap_or_else(|e| Err(e.to_string()))
+}
+
+/// The question for the page of our PDF that this record is on.
+pub(crate) fn sheet(id: &str) -> Value {
+    ask(VECTOR, json!({ "hanh_dong": "trien-khai", "id": id }))
+}
+
+/// The page of our own PDF: the views, the flat shape and the measures tell the work on a plate.
+#[component]
+pub(crate) fn SheetBox(id: String, part: Part) -> Element {
+    let mut big = use_signal(|| false);
+    let answer = got::<Sheet>(&part.talk.data.read(), &sheet(&id));
+    let missing = match &answer {
+        Some(s) => s.b64.is_empty(),
+        None => part.talk.settled,
+    };
+    let b64 = answer.map(|s| s.b64).filter(|b| !b.is_empty());
+    let picture = use_resource(use_reactive!(|b64| async move {
+        match b64 {
+            Some(b64) => Some(drawn(b64).await),
+            None => None,
+        }
+    }));
+    let drawn = picture.read().clone().flatten();
+    rsx! {
+        section { class: "kd-gc-goc", "data-role": "dl-trien-khai",
+            h4 { class: "font-semibold", {t("dl.gc_sheet")} }
+            match drawn {
+                _ if missing => rsx! { p { class: "text-[var(--text-muted)]", role: "status", {t("dl.gc_no_sheet")} } },
+                Some(Ok(url)) => rsx! {
+                    button {
+                        class: "kd-gc-to",
+                        r#type: "button",
+                        "data-role": "dl-phong-to",
+                        "aria-label": t("dl.gc_zoom"),
+                        title: t("dl.gc_zoom"),
+                        onclick: move |_| big.set(true),
+                        img { src: "{url}", alt: t("dl.gc_sheet") }
+                    }
+                    if big() {
+                        Enlarged { url: url.clone(), close: move |()| big.set(false) }
+                    }
+                },
+                Some(Err(why)) => rsx! { p { class: "text-[var(--err)]", role: "alert", {t("dl.gc_not_drawn")} " {why}" } },
+                None => rsx! { p { class: "kd-trong", role: "status", {t("plugintab.loading")} } },
+            }
+        }
+    }
+}
+
+/// The page over the whole screen of the store: larger and smaller, and scrolled.
+#[component]
+fn Enlarged(url: Arc<str>, close: Callback<()>) -> Element {
+    let mut zoom = use_signal(|| 0usize);
+    let mut step = move |up: bool| {
+        let now = zoom();
+        zoom.set(if up {
+            (now + 1).min(ZOOM.len() - 1)
+        } else {
+            now.saturating_sub(1)
+        });
+    };
+    rsx! {
+        div {
+            class: "kd-gc-lon",
+            role: "dialog",
+            "aria-modal": "true",
+            "aria-label": t("dl.gc_sheet"),
+            "data-role": "dl-to",
+            tabindex: "-1",
+            onkeydown: move |e: KeyboardEvent| {
+                e.stop_propagation();
+                match e.key() {
+                    Key::Escape => close.call(()),
+                    Key::Character(c) if c == "+" || c == "=" => step(true),
+                    Key::Character(c) if c == "-" => step(false),
+                    _ => {}
+                }
+            },
+            div { class: "flex shrink-0 items-center gap-2",
+                button { class: BTN, r#type: "button", "data-role": "dl-to-nho", "aria-label": t("dl.zoom_out"), disabled: zoom() == 0, onclick: move |_| step(false), "−" }
+                span { class: "w-12 text-center tabular-nums", role: "status", "{ZOOM[zoom()]}%" }
+                button { class: BTN, r#type: "button", "data-role": "dl-to-them", "aria-label": t("dl.zoom_in"), disabled: zoom() + 1 == ZOOM.len(), onclick: move |_| step(true), "+" }
+                button {
+                    class: format!("{MAIN} ml-auto"),
+                    r#type: "button",
+                    "data-role": "dl-to-dong",
+                    onmounted: |e| async move { let _ = e.set_focus(true).await; },
+                    onclick: move |_| close.call(()),
+                    {t("assistant.picture_close")}
+                }
+            }
+            div { class: "kd-gc-cuon", tabindex: "0",
+                img { src: "{url}", alt: t("dl.gc_sheet"), style: "width:{ZOOM[zoom()]}%" }
             }
         }
     }
