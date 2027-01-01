@@ -206,9 +206,9 @@ td .kt-vet dd::after { content: "\A"; white-space: pre; }
 /* The data store tab (G21). Its look follows the approved draft g21-spec/mau-kho-du-lieu.html. */
 .kd { --kd-g0: #257de0; --kd-g1: #f47230; --kd-g2: #00b894; --kd-g3: #f2a600; --kd-g4: #ee7fac; --kd-g5: #008a17; --kd-g6: #6a4ce2; --kd-g7: #00a3c7; --kd-g8: #b03a2e; --kd-g9: #7a9a00; --kd-g10: #8a5a2b; --kd-g11: #3f4fd0; --kd-g12: #c2349a; --kd-g13: #4f8f8a; --kd-g14: #d46a6a; --kd-g15: #6b7280;
   /* Work on a plate: one hue for each kind of work, a shade for each step in it. */
-  --kd-p0: #d6247f; --kd-p1: #8e3fd1; --kd-p2: #e06aae; --kd-p3: #6a35c9; --kd-p4: #6fb1f2; --kd-p5: #2a7de1; --kd-p6: #1550b0; --kd-p7: #3b3fbf; --kd-p8: #7d8da3; --kd-p9: #d92626; --kd-p10: #c79a00; --kd-p11: #8a6d00; --kd-p12: #f0a860; --kd-p13: #dd6f12; --kd-p14: #96400c; --kd-p15: #1e8a3a; --kd-p16: #6cbc57; --kd-p17: #178f88; }
+  --kd-p0: #d6247f; --kd-p1: #8e3fd1; --kd-p2: #e06aae; --kd-p3: #6a35c9; --kd-p4: #6fb1f2; --kd-p5: #2a7de1; --kd-p6: #1550b0; --kd-p7: #3b3fbf; --kd-p8: #7d8da3; --kd-p9: #d92626; --kd-p10: #c79a00; --kd-p11: #8a6d00; --kd-p12: #f0a860; --kd-p13: #dd6f12; --kd-p14: #96400c; --kd-p15: #1e8a3a; --kd-p16: #6cbc57; --kd-p17: #178f88; --kd-p18: #6f7f8f; --kd-p19: #7a5230; }
 .theme-dark .kd { --kd-g0: #338ced; --kd-g1: #e76624; --kd-g2: #00a888; --kd-g3: #d28e05; --kd-g4: #e24d8b; --kd-g5: #0aac23; --kd-g6: #9887ef; --kd-g7: #5fd3ff; --kd-g8: #ff7d6b; --kd-g9: #b6e34a; --kd-g10: #c08a5a; --kd-g11: #7f8cff; --kd-g12: #ff9ad5; --kd-g13: #6fc4bd; --kd-g14: #d98c8c; --kd-g15: #a0a8b8;
-  --kd-p0: #ff5fb4; --kd-p1: #c77dff; --kd-p2: #ff9ad5; --kd-p3: #a66bff; --kd-p4: #8cc4ff; --kd-p5: #4b9dff; --kd-p6: #2c6fe0; --kd-p7: #6f7cff; --kd-p8: #8fa3bf; --kd-p9: #ff4d4d; --kd-p10: #ffe14d; --kd-p11: #c9a227; --kd-p12: #ffbe7a; --kd-p13: #f58a2e; --kd-p14: #c2581a; --kd-p15: #3fc65a; --kd-p16: #9fe08a; --kd-p17: #3fb8b0; }
+  --kd-p0: #ff5fb4; --kd-p1: #c77dff; --kd-p2: #ff9ad5; --kd-p3: #a66bff; --kd-p4: #8cc4ff; --kd-p5: #4b9dff; --kd-p6: #2c6fe0; --kd-p7: #6f7cff; --kd-p8: #8fa3bf; --kd-p9: #ff4d4d; --kd-p10: #ffe14d; --kd-p11: #c9a227; --kd-p12: #ffbe7a; --kd-p13: #f58a2e; --kd-p14: #c2581a; --kd-p15: #3fc65a; --kd-p16: #9fe08a; --kd-p17: #3fb8b0; --kd-p18: #a3a6ad; --kd-p19: #e0c9a6; }
 .kd-than { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .kd-giua { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .kd-cuon { flex: 1; min-height: 0; overflow: auto; }
@@ -299,6 +299,18 @@ td .kt-vet dd::after { content: "\A"; white-space: pre; }
 .kd-goi { position: absolute; padding: 4px 9px; border-radius: 6px; background: var(--text); color: var(--bg); font-size: 12px; white-space: nowrap; pointer-events: none; }
 .kd-mn { position: absolute; right: 8px; bottom: 8px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .kd-mn [aria-pressed="true"] { border-color: var(--accent-c); color: var(--accent-c); }
+.kd-gc { flex: none; display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--border-c); border-radius: 8px; background: var(--surface); }
+.kd-gc [aria-pressed="true"] { border-color: var(--accent-c); color: var(--accent-c); box-shadow: inset 0 0 0 1px var(--accent-c); }
+.kd-gc-don { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 12px; background: color-mix(in srgb, var(--text) 7%, var(--surface)); cursor: pointer; }
+.kd-gc-tam { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-top: 1px solid var(--border-c); }
+.kd-gc-tam[aria-current="true"] { box-shadow: inset 3px 0 var(--accent-c); }
+.kd-gc-tam > button { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; text-align: left; }
+.kd-gc-tam .kd-tn { flex: none; width: 76px; }
+:is(.kd-gc-don, .kd-gc-tam) input { flex: none; width: 16px; height: 16px; accent-color: var(--accent-c); }
+.kd-gc-mo { display: flex; align-items: center; gap: 8px; width: 100%; margin: 4px 0 8px; padding: 5px 10px; border: 1px solid var(--warn); border-radius: 6px; font-weight: 600; text-align: left; }
+.kd-gc-mo:hover { background: var(--hover-bg); }
+.kd-gc-mo i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.kd-gc-mo .kt-so { margin-left: auto; }
 .kd-nhs label { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 6px; cursor: pointer; }
 .kd-ho { margin: 8px 10px 2px; font-size: 12px; color: var(--text-muted); }
 .kd-nhs label:hover { background: var(--hover-bg); }

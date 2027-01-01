@@ -417,8 +417,55 @@ pub struct Whole {
     #[serde(deserialize_with = "or_empty")]
     pub hinh_hoc: Vec<f64>,
     pub cad: Option<Cad>,
+    /// A store from before says nothing of it.
+    pub gia_cong: Option<Work>,
     #[serde(deserialize_with = "or_empty")]
     pub duong_dan: String,
+}
+
+/// The kinds of work a person can choose for a plate, in the order of the store. None of them: it is only cut.
+pub const WORK_KINDS: [&str; 8] = [
+    "Cuộn", "Nón", "Kakumaru", "Pitchi", "Bẻ", "Vát", "Tarô", "Sara",
+];
+/// The group of the plates whose work nobody knows yet.
+pub const UNCLEAR: &str = "Chưa rõ";
+
+/// What is done to a plate, and how that is known.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Work {
+    pub loai: Vec<String>,
+    #[serde(deserialize_with = "or_empty")]
+    pub vi: String,
+    pub chua_ro: Option<String>,
+}
+
+/// The plates that wait for a person to say their work, those of one order together.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Unclear {
+    pub tong: u64,
+    pub tam: Vec<UnclearPlate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct UnclearPlate {
+    /// The ID of its record.
+    pub id: String,
+    pub id_don: Value,
+    #[serde(deserialize_with = "or_empty")]
+    pub ma: String,
+    #[serde(deserialize_with = "or_empty")]
+    pub khach: String,
+    #[serde(deserialize_with = "or_empty")]
+    pub ten_tam: String,
+    #[serde(deserialize_with = "or_empty")]
+    pub vat_lieu: String,
+    pub do_day: Value,
+    pub anh: bool,
+    #[serde(deserialize_with = "or_empty")]
+    pub vi_sao: String,
 }
 
 /// The numbers read from a CAD file.

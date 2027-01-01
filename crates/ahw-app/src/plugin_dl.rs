@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ahw_core::plugin_kho::Kho;
-use ahw_core::plugin_kho_dl::DRAWINGS;
 use ahw_core::settings::SettingsStore;
 use dioxus::prelude::*;
 use serde_json::Value;
@@ -285,8 +284,8 @@ pub fn DataScreen(
                 if let Some(why) = (talk.refused)() {
                     p { class: "shrink-0 break-words text-[var(--err)]", role: "alert", "data-role": "kho-loi", {why} }
                 }
-                // Names of drawings are all that is changed and taken back here.
-                {toast_of(DRAWINGS, talk, disabled)}
+                // Names of drawings and the work on plates: each is taken back by the tool that wrote it.
+                {toast_of((talk.by)(), talk, disabled)}
             }
             if (desk.asking)() {
                 WhoBox { desk, again: who_again }
@@ -462,6 +461,17 @@ mod tests {
                 let sets = ["trang", "anh", "chat", "hinh", "mo_ta"];
                 json!({ "bat": on, "ly_do": "", "bo": sets.map(|b| json!({ "bo": b, "so": 2, "co_vector": made })) })
             }
+            ("kho-don", "chua-ro") => {
+                let plate = |id: &str, order: i64| {
+                    json!({ "id": id, "id_don": order, "ma": (900_000 + order).to_string(), "khach": "Khách A", "ten_tam": format!("T{id}"),
+                        "vat_lieu": "SS400", "do_day": 3.2, "anh": false, "vi_sao": "CSV ghi m" })
+                };
+                json!({ "tong": 120, "tam": [plate("H-1", 2), plate("H-2", 2), plate("H-3", 1)] })
+            }
+            ("vector", "so-do") if a["bo"] == "hinh" => {
+                json!({ "tong": 1, "diem": [{ "id": "H-9", "ten": "T-9", "id_don": 1, "nhom": 1, "noi": "SPCC" }], "canh": [], "nhom_theo": "gia_cong",
+                "nhom": [{ "ho": "Tạo hình", "ten": "Cuộn", "so": 1 }, { "ho": "", "ten": "Chưa rõ", "so": 120 }] })
+            }
             ("vector", "so-do") => {
                 json!({ "tong": 2, "diem": [{ "id": "V-1", "ten": "tấm V-1", "id_don": 1, "nhom": 0, "noi": "SPCC" }, { "id": "V-2", "ten": "tấm V-2", "id_don": 1, "nhom": 0, "noi": "SPCC" }],
                 "canh": [{ "a": 0, "b": 1, "loai": "don" }], "nhom": [{ "ten": "Tròn có lỗ, thép", "so": 2 }] })
@@ -472,6 +482,13 @@ mod tests {
             ("vector", "xem") => {
                 let mut r = record(a["id"].as_str().unwrap(), "trang");
                 r["vec"] = json!([0.012, -0.034, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06]);
+                if a["id"] == "H-9" {
+                    r["gia_cong"] =
+                        json!({ "loai": ["Pitchi"], "vi": "chữ trên bản vẽ", "chua_ro": null });
+                } else if a["id"].as_str().is_some_and(|id| id.starts_with("H-")) {
+                    r["gia_cong"] =
+                        json!({ "loai": [], "vi": "", "chua_ro": "CSV ghi m, bản vẽ trống" });
+                }
                 r
             }
             ("vector", "giong" | "tim") => {
@@ -895,6 +912,80 @@ mod tests {
         assert_eq!(
             (&last["args"]["hanh_dong"], &last["args"]["su"]),
             (&json!("hoan-tac"), &json!(7))
+        );
+    }
+
+    /// G21, 2027-01-01: the store does not guess the work on a plate; a person marks the plates and says it.
+    #[test]
+    fn a_person_says_the_work_of_the_plates_nobody_knows() {
+        let last = || SENT.with_borrow(|all| all.last().unwrap()["lenh"].clone());
+        crate::company::SIGNED_IN.set("An".to_owned());
+        let mut p = page(4);
+        assert!(
+            !p.html().contains("dl-muc-chua-ro"),
+            "only plates have work"
+        );
+        p.press("nhanh-Tấm đã làm");
+        let h = p.html();
+        assert_controls_named(&h);
+        holds(
+            &h,
+            &[
+                "Chưa rõ gia công · 120",
+                "dl-nhom-chua-ro",
+                "chữ trên bản vẽ",
+                "Pitchi",
+            ],
+        );
+
+        // One the machine told wrong is put right on its own record.
+        p.press("dl-sua-loai");
+        p.press("dl-loai-3");
+        p.press("dl-loai-0");
+        p.press("dl-luu-loai");
+        let sent = last();
+        assert_eq!(sent["cong_cu"], "kho-don");
+        assert_eq!(sent["args"]["hanh_dong"], "gia-cong");
+        assert_eq!(sent["args"]["loai"], json!(["Cuộn"]));
+        assert_eq!(sent["args"]["dau_vet"]["thay_mat"], "An");
+        p.press("kho-hoan-tac");
+        assert_eq!(
+            last()["cong_cu"],
+            "kho-don",
+            "taken back by the tool that wrote it"
+        );
+
+        // Left open there, the kinds of that plate do not come along.
+        p.press("dl-sua-loai");
+        p.press("dl-nhom-chua-ro");
+        let h = p.html();
+        assert_controls_named(&h);
+        holds(
+            &h,
+            &[
+                "900002",
+                "2 tấm",
+                "TH-1",
+                "SS400, dày 3,2",
+                "CSV ghi m, bản vẽ trống",
+                "3 / 120 tấm",
+                "Chưa chọn tấm nào.",
+            ],
+        );
+        p.choose("dl-chon-TH-1", "true");
+        p.choose("dl-chon-TH-3", "true");
+        holds(&p.html(), &["Đã chọn 2 tấm."]);
+        // Only cut goes with no other kind.
+        p.press("dl-loai-6");
+        p.press("dl-loai-8");
+        p.press("dl-loai-4");
+        p.press("dl-loai-6");
+        p.press("dl-xac-nhan-loai");
+        let sent = last();
+        assert_eq!(sent["args"]["loai"], json!(["Bẻ", "Tarô"]));
+        assert_eq!(
+            sent["args"]["tam"],
+            json!([{ "id": 2, "ten_tam": "TH-1" }, { "id": 1, "ten_tam": "TH-3" }])
         );
     }
 

@@ -49,6 +49,7 @@ mod plugin_dl;
 mod plugin_dl_bang;
 mod plugin_dl_bv;
 mod plugin_dl_don;
+mod plugin_dl_gc;
 mod plugin_dl_ve;
 mod plugin_dl_vec;
 mod plugin_form;

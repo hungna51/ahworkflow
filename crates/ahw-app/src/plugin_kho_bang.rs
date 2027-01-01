@@ -37,6 +37,8 @@ pub(crate) struct Talk {
     pub refused: Signal<Option<String>>,
     /// The change just made, shown for a moment with its undo.
     pub done: Signal<Option<Done>>,
+    /// The tool that made it.
+    pub by: Signal<&'static str>,
     /// Sends one change, with the queries behind it.
     pub act: Callback<(&'static str, Value)>,
     /// Asks the same queries once more.
@@ -93,6 +95,7 @@ fn talk(
     let mut lost = use_signal(|| false);
     let mut refused: Signal<Option<String>> = use_signal(|| None);
     let mut done: Signal<Option<Done>> = use_signal(|| None);
+    let mut by = use_signal(|| DATA);
     let send = use_callback(move |stdin: Value| {
         run.call(Run {
             section: None,
@@ -105,6 +108,7 @@ fn talk(
         use_callback(move |(tool, args, _): Act| {
             refused.set(None);
             done.set(None);
+            by.set(tool);
             sent.set(Some((rev, wanted.clone())));
             send.call(ask_stdin(&wanted, Some((tool, args))));
         })
@@ -176,6 +180,7 @@ fn talk(
         lost,
         refused,
         done,
+        by,
         act,
         again,
     }
