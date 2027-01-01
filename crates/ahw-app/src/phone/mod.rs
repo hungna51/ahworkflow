@@ -103,6 +103,8 @@ impl Handle {
 
 /// This computer's address in its tailnet. Nothing is sent: the system only says which of its
 /// addresses it would reach Tailscale's own resolver from.
+// shortcut: a modem that gives this computer itself a 100.64.0.0/10 address looks the same; ask
+// `tailscale ip` once a computer is not behind a router.
 pub fn tailnet() -> Option<Ipv4Addr> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
     socket

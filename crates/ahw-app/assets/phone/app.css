@@ -43,6 +43,7 @@ h1 { font-size:20px; } h2 { font-size:16px; } h3 { font-size:15px; }
 .facts { display:grid; grid-template-columns:auto 1fr; gap:6px 14px; margin-top:10px; }
 .facts dt { color:var(--text-muted); } .facts dd { margin:0; }
 .pics { display:flex; flex-wrap:wrap; gap:10px; margin-top:12px; }
+.pics figure { max-width:100%; }
 .pics button { padding:0; overflow:hidden; background:#fff; }
 .pics img { display:block; height:150px; max-width:100%; object-fit:contain; }
 .list { list-style:none; padding:0; border:1px solid var(--border-c); border-radius:12px; overflow:hidden; background:var(--surface); }

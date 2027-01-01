@@ -410,6 +410,15 @@ pub struct Api {
     pub data_dir: PathBuf,
 }
 
+/// What came of an act, for the phone.
+enum Made {
+    Nothing,
+    /// The id of a new chat.
+    Chat(String),
+    /// What the store says it did.
+    Row(String),
+}
+
 enum Target {
     Order(Arc<Session>),
     Chat(String),
@@ -613,16 +622,60 @@ impl Api {
             (action.ok, action.summary) = (false, format!("{words}: {e}"));
         }
         actions::note(&self.intake.assistant().context(), &action);
-        done.map(|made| json!({ "xong": true, "id": made }))
+        done.map(|made| {
+            let mut said = json!({ "xong": true });
+            match made {
+                Made::Nothing => {}
+                Made::Chat(id) => said["id"] = id.into(),
+                Made::Row(words) => said["noi"] = words.into(),
+            }
+            said
+        })
     }
 
-    /// The id of what it made, if it made something.
-    fn run(&self, act: &Act) -> Result<Option<String>, String> {
-        if let Act::ChatMoi {} = act {
-            let id = self.intake.assistant().new_chat()?;
-            return Ok(Some(format!("chat:{id}")));
+    fn run(&self, act: &Act) -> Result<Made, String> {
+        match act {
+            Act::ChatMoi {} => {
+                let id = self.intake.assistant().new_chat()?;
+                Ok(Made::Chat(format!("chat:{id}")))
+            }
+            Act::KhoXacNhan { .. }
+            | Act::KhoChon { .. }
+            | Act::KhoDien { .. }
+            | Act::KhoNhieu { .. } => self.settle(act).map(Made::Row),
+            _ => self.press(act).map(|()| Made::Nothing),
         }
-        self.press(act).map(|()| None)
+    }
+
+    fn settle(&self, act: &Act) -> Result<String, String> {
+        match act {
+            Act::KhoXacNhan { ma, dau } => self.store().settle(ma, dau, &Do::Confirm),
+            Act::KhoChon { ma, dau, cai, giu } => {
+                let choose = Do::Choose {
+                    id: cai,
+                    keep: *giu,
+                };
+                self.store().settle(ma, dau, &choose)
+            }
+            Act::KhoDien {
+                ma,
+                dau,
+                gia_tri,
+                nguoi,
+                ngay,
+                khong_co,
+            } => {
+                let fill = Do::Fill {
+                    value: gia_tri,
+                    who: nguoi,
+                    day: ngay,
+                    none: *khong_co,
+                };
+                self.store().settle(ma, dau, &fill)
+            }
+            Act::KhoNhieu { dong } => self.store().settle_all(dong),
+            _ => Err(t("phone.bad_ask").to_owned()),
+        }
     }
 
     fn press(&self, act: &Act) -> Result<(), String> {
@@ -672,39 +725,14 @@ impl Api {
             Act::LamDon { ma } => self.intake.start_order(ma.trim()),
             Act::Chay { khop } => self.board.ask(khop, true),
             Act::BoQua { khop } => self.board.ask(khop, false),
-            Act::KhoXacNhan { ma, dau } => self.store().settle(ma, dau, &Do::Confirm),
-            Act::KhoChon { ma, dau, cai, giu } => {
-                let choose = Do::Choose {
-                    id: cai,
-                    keep: *giu,
-                };
-                self.store().settle(ma, dau, &choose)
-            }
-            Act::KhoDien {
-                ma,
-                dau,
-                gia_tri,
-                nguoi,
-                ngay,
-                khong_co,
-            } => {
-                let fill = Do::Fill {
-                    value: gia_tri,
-                    who: nguoi,
-                    day: ngay,
-                    none: *khong_co,
-                };
-                self.store().settle(ma, dau, &fill)
-            }
-            Act::KhoNhieu { dong } => self.store().settle_all(dong),
             Act::TuNhan { bat: true } => {
                 donai::settings::Settings::turn_on(&self.data_dir, now_ms()).map(|_| ())
             }
             Act::TuNhan { bat: false } => {
                 donai::settings::Settings::turn_off(&self.data_dir).map(|_| ())
             }
-            // Done by `run`.
-            Act::ChatMoi {} => Ok(()),
+            // `run` sends these elsewhere.
+            _ => Err(t("phone.bad_ask").to_owned()),
         }
     }
 

@@ -2,6 +2,7 @@
 //! and the status table of the coordinator chat.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -200,11 +201,14 @@ impl Intake {
     /// asked, which [`Self::waiting`] has.
     pub fn phone_notices(&self) -> Vec<Notice> {
         let mut out: Vec<Notice> = (self.hub.waiting().into_iter())
-            .map(|(order, card, _)| {
+            .map(|(order, _, what)| {
                 let words = t("phone.tell_question").replace("{code}", &self.code(&order));
                 let key = order.key();
+                // The next question of the same order is news again.
+                let mut h = DefaultHasher::new();
+                what.hash(&mut h);
                 Notice::new(
-                    &format!("{key}/{card}"),
+                    &format!("{key}/{:x}", h.finish()),
                     "duyet",
                     words,
                     format!("don:{key}"),

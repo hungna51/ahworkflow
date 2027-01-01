@@ -92,7 +92,7 @@ public final class NewsService extends Service {
 
     private void show(String words) {
         Notification n = new Notification.Builder(this, STAY)
-                .setSmallIcon(R.drawable.sign).setContentTitle(words).setOngoing(true)
+                .setSmallIcon(R.drawable.sign).setContentTitle(words).setOngoing(true).setGroup(STAY)
                 .setContentIntent(open("", 0)).build();
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(STAY_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
@@ -163,7 +163,7 @@ public final class NewsService extends Service {
             if (old || !tells(this, kind)) continue;
             m.notify(key, 2, new Notification.Builder(this, NEWS)
                     .setSmallIcon(R.drawable.sign).setContentTitle(one.getString("chu"))
-                    .setVisibility(Notification.VISIBILITY_PUBLIC).setAutoCancel(true)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC).setAutoCancel(true).setGroup(key)
                     .setContentIntent(open(one.getString("mo"), key.hashCode())).build());
         }
         for (String key : before) {

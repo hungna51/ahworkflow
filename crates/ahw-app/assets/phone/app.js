@@ -91,7 +91,8 @@ async function act(what, said) {
         done = await signed();
       }
     }
-    toast(said);
+    // The store says how many rows it confirmed, and how many it only took as proposals.
+    toast(done.noi || said);
   } catch (e) {
     // The command may have arrived although its answer did not.
     toast(e.status === 0 && what.viec !== 'nhan' ? 'Mất kết nối giữa chừng. Xem lại danh sách trước khi bấm lại.' : e.message);
@@ -238,7 +239,7 @@ function typedBox(key, label) {
 function askCard(w, c) {
   const answer = chon => act({ viec: 'tra_loi', id: w.id, the: c.id, chon }, 'Đã trả lời, AI làm tiếp.');
   const owner = w.id.startsWith('don:') && button('Gửi người phụ trách trên Teams', () => act({ viec: 'hoi_phu_trach', id: w.id, the: c.id }, 'Đã chuyển cho người phụ trách.'));
-  const pics = c.hinh.length > 0 && h('div', { class: 'pics' }, c.hinh.map(p => picture(w.id, p.ten, p.chu)));
+  const pics = c.hinh.length > 0 && h('div', { class: 'pics' }, c.hinh.map(p => h('figure', null, picture(w.id, p.ten, p.chu), h('figcaption', { class: 'small muted' }, p.chu))));
   const option = (o, go, on) => h('button', { type: 'button', disabled: off(), 'aria-pressed': on === undefined ? null : String(on), onclick: go }, o.ten, o.mo_ta && h('div', { class: 'small muted' }, o.mo_ta));
   const key = i => `${c.id}/${i}`;
   const own = i => (S.typed[key(i)] ?? '').trim();
@@ -502,7 +503,8 @@ function fill(box, kids, key, newest) {
   const opened = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.key));
   const held = box.contains(document.activeElement) ? document.activeElement : null;
   const at = held && [...box.querySelectorAll('button,input,summary')].indexOf(held);
-  const caret = held?.matches('input') ? [held.selectionStart, held.selectionEnd] : null;
+  // Only a text box has a caret; the others throw when asked.
+  const caret = held?.matches('input[type=text]') ? [held.selectionStart, held.selectionEnd] : null;
   box.replaceChildren(...[kids].flat(9).filter(Boolean));
   box.dataset.key = key;
   if (same) for (const d of box.querySelectorAll('details')) d.open = opened.has(d.dataset.key);
@@ -510,7 +512,7 @@ function fill(box, kids, key, newest) {
     const now = held.dataset.key ? box.querySelector(`input[data-key="${CSS.escape(held.dataset.key)}"]`) : null;
     const to = now ?? box.querySelectorAll('button,input,summary')[at];
     to?.focus({ preventScroll: true });
-    if (caret && to?.matches('input')) to.setSelectionRange(...caret);
+    if (caret && to?.matches('input[type=text]')) to.setSelectionRange(...caret);
   }
   const end = same ? bottom && box.id === 'main' && !!cur() : newest;
   box.scrollTop = end ? box.scrollHeight : top;

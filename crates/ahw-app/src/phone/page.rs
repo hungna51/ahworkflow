@@ -78,6 +78,7 @@ pub fn PhoneView(view: View, on: EventHandler<Press>) -> Element {
         Part { title: t("phone.pair"), note: t("phone.pair_note"),
             if let Some((path, side)) = view.pair.as_deref().and_then(squares) {
                 svg {
+                    class: "cd-qr",
                     width: "240", height: "240", view_box: "0 0 {side} {side}",
                     role: "img", "aria-label": t("phone.qr"), "data-role": "phone-qr",
                     rect { width: "{side}", height: "{side}", fill: "#ffffff" }
@@ -152,8 +153,7 @@ pub fn PhonePage() -> Element {
             }
         }
     };
-    let first = look.clone();
-    let mut view = use_signal(move || first());
+    let mut view = use_signal(look.clone());
     let again = look.clone();
     use_future(move || {
         let look = again.clone();

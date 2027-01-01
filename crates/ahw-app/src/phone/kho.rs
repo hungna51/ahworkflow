@@ -94,7 +94,7 @@ fn row_json(lines: &[Wait]) -> Value {
     let proofs: Vec<Value> = (lines.iter().flat_map(|w| &w.de_nghi).map(proof_json))
         .chain(lines.iter().filter_map(found).map(|b| proof_json(&b)))
         .collect();
-    let given = empty.map(|w| answers(w)).unwrap_or_default();
+    let given = empty.map(answers).unwrap_or_default();
     let mut row = json!({
         "ma": first.ma,
         "ten": if first.dong.is_empty() { &first.ma } else { &first.dong },
@@ -277,15 +277,19 @@ impl Store<'_> {
         Ok(json!({ "nguoi": one.1.nguoi, "luc": one.1.luc, "chu": one.1.chu }))
     }
 
-    fn write(&self, args: Value) -> Result<(), String> {
+    /// What the store says it did: of a person without the right it takes only a proposal.
+    fn write(&self, args: Value) -> Result<String, String> {
         let Who::Named(name) = company::who(self.manager) else {
             return Err(t("kho.who_sign_in").to_owned());
         };
-        Self::told(self.ask(&[], Some(signed(PROOF, args, &name)))?).map(|_| ())
+        let kho = self.ask(&[], Some(signed(PROOF, args, &name)))?;
+        let did = kho.xong.as_ref().map(|d| d.viec.clone());
+        Self::told(kho)?;
+        Ok(did.unwrap_or_default())
     }
 
     /// Writes one row, when it still says what the phone showed (`mark`).
-    pub fn settle(&self, ma: &str, mark: &str, what: &Do) -> Result<(), String> {
+    pub fn settle(&self, ma: &str, mark: &str, what: &Do) -> Result<String, String> {
         self.is_ours()?;
         let all = self.waits()?;
         let lines =
@@ -304,7 +308,7 @@ impl Store<'_> {
     }
 
     /// Confirms these rows with the evidence they have; none is written when one of them changed.
-    pub fn settle_all(&self, rows: &[(String, String)]) -> Result<(), String> {
+    pub fn settle_all(&self, rows: &[(String, String)]) -> Result<String, String> {
         self.is_ours()?;
         let all = self.waits()?;
         let may = whole(&all.concat(), true).ids;
@@ -315,11 +319,12 @@ impl Store<'_> {
                 return Err(t("phone.kho_moved").to_owned());
             }
         }
+        let mut did = Vec::new();
         for part in rows.chunks(AT_ONCE) {
             let ids: Vec<&String> = part.iter().map(|r| &r.0).collect();
-            self.write(json!({ "hanh_dong": "xac-nhan", "ma": ids }))?;
+            did.push(self.write(json!({ "hanh_dong": "xac-nhan", "ma": ids }))?);
         }
-        Ok(())
+        Ok(did.join("; "))
     }
 }
 
