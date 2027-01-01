@@ -65,6 +65,11 @@ pub fn burn(bytes: &[u8], marks: &[[f64; 4]]) -> Result<Vec<u8>, String> {
     bitmap::burn(bytes, marks)
 }
 
+/// Page `page` (from 1) of a PDF as PNG, its longest side of `side` pixels.
+pub fn page(pdf: &[u8], page: u32, side: u32) -> Result<Vec<u8>, String> {
+    pdf::render(pdf, page, None, side as f32)
+}
+
 /// The bytes to keep, their extension and where they came from.
 fn load(picture: &Picture, roots: &[PathBuf]) -> Result<(Vec<u8>, &'static str, String), String> {
     if let Some(svg) = &picture.svg {
@@ -86,7 +91,7 @@ fn load(picture: &Picture, roots: &[PathBuf]) -> Result<(Vec<u8>, &'static str, 
             return Err("tệp không phải pdf".into());
         }
         let page = picture.page.unwrap_or(1);
-        let png = pdf::render(&bytes, page, picture.crop)?;
+        let png = pdf::render(&bytes, page, picture.crop, pdf::SIDE)?;
         if png.len() as u64 > PICTURE_BYTES {
             return Err("hình vẽ từ trang pdf quá lớn".into());
         }
@@ -512,10 +517,15 @@ mod pdf {
     use windows::Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream};
 
     /// The longest side of the picture, in pixels.
-    const SIDE: f32 = 1600.0;
+    pub const SIDE: f32 = 1600.0;
 
     /// Page `page` (from 1) of the PDF, or its part `crop`, as PNG. Windows draws it.
-    pub fn render(bytes: &[u8], page: u32, crop: Option<[f64; 4]>) -> Result<Vec<u8>, String> {
+    pub fn render(
+        bytes: &[u8],
+        page: u32,
+        crop: Option<[f64; 4]>,
+        side: f32,
+    ) -> Result<Vec<u8>, String> {
         let drawn = || -> windows::core::Result<Option<Vec<u8>>> {
             let source = InMemoryRandomAccessStream::new()?;
             let writer = DataWriter::CreateDataWriter(&source)?;
@@ -536,7 +546,7 @@ mod pdf {
                 Width: w * size.Width,
                 Height: h * size.Height,
             };
-            let scale = SIDE / part.Width.max(part.Height);
+            let scale = side / part.Width.max(part.Height);
             let options = PdfPageRenderOptions::new()?;
             options.SetSourceRect(part)?;
             options.SetDestinationWidth((part.Width * scale).round().max(1.0) as u32)?;
@@ -562,7 +572,8 @@ mod pdf {
 
 #[cfg(not(windows))]
 mod pdf {
-    pub fn render(_: &[u8], _: u32, _: Option<[f64; 4]>) -> Result<Vec<u8>, String> {
+    pub const SIDE: f32 = 1600.0;
+    pub fn render(_: &[u8], _: u32, _: Option<[f64; 4]>, _: f32) -> Result<Vec<u8>, String> {
         Err("chỉ Windows mới mở được trang pdf".into())
     }
 }

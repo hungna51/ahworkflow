@@ -440,6 +440,14 @@ pub struct Work {
     pub chua_ro: Option<String>,
 }
 
+/// The page of our own PDF that a plate is on, as a PDF.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Sheet {
+    #[serde(deserialize_with = "or_empty")]
+    pub b64: String,
+}
+
 /// The plates that wait for a person to say their work, those of one order together.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
