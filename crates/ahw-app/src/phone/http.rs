@@ -20,6 +20,8 @@ use super::api::{Act, Api, Notice};
 use crate::strings::t;
 
 const BODY_MAX: usize = 256 * 1024;
+/// The same for who has no key; `tiny_http` has read one this short before it hands it over.
+const STRANGER_MAX: usize = 1024;
 /// Most requests answered at once.
 const AT_ONCE: usize = 32;
 /// How soon a server that was told to stop does.
@@ -335,6 +337,25 @@ fn headers(kind: &str) -> Vec<Header> {
     .collect()
 }
 
+/// The value of a header of `request`.
+fn header_of(request: &Request, name: &str) -> Option<String> {
+    (request.headers().iter())
+        .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name))
+        .map(|h| h.value.as_str().to_owned())
+}
+
+/// Whether the body may be waited for: only a paired phone may take its time with a long one.
+fn may_read(ctx: &Ctx, request: &Request) -> bool {
+    let short = match request.body_length() {
+        Some(n) => n <= STRANGER_MAX,
+        None => header_of(request, "Transfer-Encoding").is_none(),
+    };
+    short
+        || (header_of(request, "Authorization").as_deref())
+            .and_then(|b| b.strip_prefix("Bearer "))
+            .is_some_and(|b| ctx.phones.check(b, (ctx.now)()).is_some())
+}
+
 fn serve_one(ctx: &Ctx, mut request: Request, over: &dyn Fn() -> bool) {
     let mut body = Vec::new();
     let read = (request.as_reader())
@@ -345,11 +366,7 @@ fn serve_one(ctx: &Ctx, mut request: Request, over: &dyn Fn() -> bool) {
     } else if body.len() > BODY_MAX {
         Reply::error(413, t("phone.bad_ask"))
     } else {
-        let header = |name: &str| {
-            (request.headers().iter())
-                .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name))
-                .map(|h| h.value.as_str().to_owned())
-        };
+        let header = |name: &str| header_of(&request, name);
         let path = request.url().split(['?', '#']).next().unwrap_or_default();
         handle(
             ctx,
@@ -376,6 +393,13 @@ pub struct Running {
     stop: Arc<AtomicBool>,
 }
 
+impl Running {
+    /// `false` once the port failed under it: it has to be opened again.
+    pub fn runs(&self) -> bool {
+        !self.stop.load(Ordering::SeqCst)
+    }
+}
+
 impl Drop for Running {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
@@ -395,9 +419,23 @@ pub fn run(
     std::thread::spawn(move || {
         let busy = Arc::new(AtomicUsize::new(0));
         while !stopped.load(Ordering::SeqCst) {
-            let Ok(Some(request)) = server.recv_timeout(STOP_WITHIN) else {
-                continue;
+            let request = match server.recv_timeout(STOP_WITHIN) {
+                Ok(Some(request)) => request,
+                Ok(None) => continue,
+                // `tiny_http` takes no more connections after an error.
+                Err(_) => {
+                    stopped.store(true, Ordering::SeqCst);
+                    break;
+                }
             };
+            if !may_read(&ctx, &request) {
+                // Answering it, or only dropping it, `tiny_http` would wait here for the rest of the
+                // body, which may never come.
+                // shortcut: its connection stays until the app ends; only devices of the user's own
+                // tailnet can make one. Close it once `tiny_http` lets go of a request unread.
+                std::mem::forget(request);
+                continue;
+            }
             let from = request.remote_addr().map(SocketAddr::ip);
             if !matches!(from, Some(IpAddr::V4(ip)) if lets(ip)) {
                 let _ = request.respond(Response::empty(403));
@@ -578,6 +616,24 @@ mod tests {
         assert_eq!(rig.send("GET /ahw.apk", &[], "").0, 404);
         let pair = json!({ "ma": "sai", "ten": "", "khoa": "00" }).to_string();
         assert_eq!(rig.send("POST /api/ghep", &[], &pair).0, 403);
+    }
+
+    #[test]
+    fn who_has_no_key_cannot_hold_the_server_with_bodies_that_never_come() {
+        let rig = Rig::new(all);
+        let held: Vec<TcpStream> = (0..AT_ONCE + 8)
+            .map(|_| {
+                let mut s = TcpStream::connect(rig.at).unwrap();
+                let head = "POST /api/xem HTTP/1.1\r\nHost: a\r\nContent-Length: 90000\r\n\r\n";
+                s.write_all(head.as_bytes()).unwrap();
+                s
+            })
+            .collect();
+        std::thread::sleep(Duration::from_millis(500));
+        let key = rig.paired();
+        let auth = [("Authorization", key.as_str())];
+        assert_eq!(rig.send("POST /api/xem", &auth, "{}").0, 200);
+        drop(held);
     }
 
     #[test]

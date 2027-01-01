@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.hardware.biometrics.BiometricManager.Authenticators;
 import android.hardware.biometrics.BiometricPrompt;
 import android.net.Uri;
@@ -16,6 +17,7 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsetsController;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -120,6 +122,18 @@ public final class MainActivity extends Activity {
         });
     }
 
+    /** The page follows the night by itself; the bars and the cover are told here. */
+    @Override
+    public void onConfigurationChanged(Configuration now) {
+        super.onConfigurationChanged(now);
+        boolean light = (now.uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
+        cover.setBackgroundColor(getColor(R.color.back));
+        getWindow().setStatusBarColor(getColor(R.color.surface));
+        getWindow().setNavigationBarColor(getColor(R.color.surface));
+        int bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        getWindow().getInsetsController().setSystemBarsAppearance(light ? bars : 0, bars);
+    }
+
     private void tell(String text, String press, Runnable go) {
         words.setText(text);
         again.setVisibility(press == null ? View.GONE : View.VISIBLE);
@@ -221,7 +235,7 @@ public final class MainActivity extends Activity {
         }
         Signature signature;
         try {
-            signature = Computer.toSign();
+            signature = computer.toSign();
         } catch (Exception e) {
             computer.forget();
             tell("Khóa vân tay của máy này không còn dùng được, có thể vì khóa màn hình đã đổi. Ghép lại với máy tính.", null, null);
@@ -252,7 +266,7 @@ public final class MainActivity extends Activity {
             if (!locked && computer.owns(Uri.parse(String.valueOf(web.getUrl())))) lead();
         }
         Uri uri = intent == null ? null : intent.getData();
-        if (uri == null || !"ahw".equals(uri.getScheme())) return;
+        if (uri == null || uri.isOpaque() || !"ahw".equals(uri.getScheme())) return;
         intent.setData(null);
         String address = uri.getQueryParameter("dia");
         String code = uri.getQueryParameter("ma");
@@ -284,7 +298,11 @@ public final class MainActivity extends Activity {
                     locked = true;
                     unlock();
                 } else {
-                    tell("Chưa ghép được: " + why, null, null);
+                    // The pairing there was still works.
+                    boolean back = computer.paired();
+                    tell("Chưa ghép được: " + why, back ? "Về màn hình chính" : null, () -> {
+                        if (locked) unlock(); else load();
+                    });
                 }
             });
         }).start();

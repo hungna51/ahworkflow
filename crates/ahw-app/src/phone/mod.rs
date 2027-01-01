@@ -183,6 +183,7 @@ fn turn(
     };
     if let Some(r) = running
         && r.at.ip() == IpAddr::V4(ip)
+        && r.runs()
     {
         return State::On(r.at);
     }

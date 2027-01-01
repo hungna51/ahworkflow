@@ -322,7 +322,15 @@ impl Store<'_> {
         let mut did = Vec::new();
         for part in rows.chunks(AT_ONCE) {
             let ids: Vec<&String> = part.iter().map(|r| &r.0).collect();
-            did.push(self.write(json!({ "hanh_dong": "xac-nhan", "ma": ids }))?);
+            match self.write(json!({ "hanh_dong": "xac-nhan", "ma": ids })) {
+                Ok(said) => did.push(said),
+                Err(why) if did.is_empty() => return Err(why),
+                // The rows of the parts before are written.
+                Err(why) => {
+                    let words = t("phone.kho_part").replace("{did}", &did.join("; "));
+                    return Err(words.replace("{why}", &why));
+                }
+            }
         }
         Ok(did.join("; "))
     }

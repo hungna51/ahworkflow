@@ -36,9 +36,11 @@ const time = ms => ms ? new Date(ms).toLocaleTimeString('vi-VN', { hour: '2-digi
 class Told extends Error {
   constructor(words, status) { super(words); this.status = status; }
 }
+// A send may upload for minutes before the computer can say how it went.
+const READ_MS = 20000, ACT_MS = 360000;
 async function post(path, body, more) {
   const stop = new AbortController();
-  const late = setTimeout(() => stop.abort(), 20000);
+  const late = setTimeout(() => stop.abort(), path === '/api/lam' ? ACT_MS : READ_MS);
   let r;
   try {
     r = await fetch(path, {
@@ -128,7 +130,7 @@ async function look() {
         }
       } catch (e) {
         if (e.status !== 409) throw e;
-        if (cur() === id) { leave(); S.one = null; toast(e.message); }
+        if (cur() === id) { S.gone = id; leave(); S.one = null; toast(e.message); }
       }
     }
     if (S.tab === 'cho' && S.part === 'du' && Date.now() - S.khoAt > STORE_EVERY) store();
@@ -535,10 +537,13 @@ function draw() {
   $('#count').textContent = all.length;
   for (const b of document.querySelectorAll('#tabs button')) b.toggleAttribute('aria-current', b.dataset.tab === S.tab);
   if (wide.matches) {
-    if (S.tab === 'phien') S.id ??= (S.look?.phien ?? []).find(p => p.nhom === 'chay' && p.id)?.id ?? (S.look?.phien ?? []).find(p => p.id)?.id ?? null;
+    // `swap` brings the words typed for the one it picks, never those for another. One that just
+    // could not be read is not picked again by itself.
+    const sessions = S.look?.phien ?? [];
+    const pick = S.tab === 'phien' ? (sessions.find(p => p.nhom === 'chay' && p.id && p.id !== S.gone) ?? sessions.find(p => p.id && p.id !== S.gone))?.id : S.tab === 'troly' ? S.look?.chat?.find(c => c.id !== S.gone)?.id : null;
+    if (pick && !cur()) swap(pick);
     if (!all.some(w => w.key === S.work)) S.work = all[0]?.key ?? null;
     if (S.kho && !S.kho.dong.some(r => r.ma === S.row)) S.row = S.kho.dong[0]?.ma ?? null;
-    if (S.tab === 'troly') S.chat ??= S.look?.chat?.[0]?.id ?? null;
   }
   const one = cur();
   const shown = one && S.one && S.oneOf?.startsWith(one) ? S.one : null;
@@ -599,8 +604,9 @@ function start() {
     const id = cur(), chu = $('#msg').value.trim();
     if (!chu || !id) return;
     if (await act({ viec: 'nhan', id, chu }, 'Đã nhắn.')) {
-      S.typed[id] = '';
-      if (cur() === id) $('#msg').value = '';
+      // What was typed meanwhile stays.
+      if ((S.typed[id] ?? '').trim() === chu) S.typed[id] = '';
+      if (cur() === id && $('#msg').value.trim() === chu) $('#msg').value = '';
     }
   });
   document.addEventListener('compositionstart', () => { composing = true; });

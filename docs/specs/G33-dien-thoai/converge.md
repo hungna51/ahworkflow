@@ -30,6 +30,10 @@ Ngày 01/01/2027. "App thật" là bản debug chạy trên AI-OFT với Teams g
 - **Thẻ cần gõ khóa API** chỉ làm được trên máy tính.
 - **Chuyển câu hỏi cho người phụ trách** cũng hỏi vân tay, vì đó là gửi lên Teams.
 
+## Soát độc lập
+
+Một người soát không biết cách làm đã đọc toàn bộ phần này trước khi gộp: 12 lỗi, không có đường vào thiếu khóa, không có gửi trùng. Cả 12 đã xử lý. Một chỗ để PO biết: nhắn Trợ lý "mở phiên làm đơn X" từ điện thoại thì Trợ lý mở phiên mà không hỏi vân tay. Đó là luật G25 (Trợ lý làm không hỏi) và spec điều 8, 21 cho nhắn tin không cần vân tay.
+
 ## Khóa ký APK
 
 Nằm ở `C:\dev\android\ahw-ky.jks` trên AI-OFT, mật khẩu ở `ahw-ky.txt` cạnh đó. Không có trong repo. Mất khóa thì bản APK mới không cài đè lên bản cũ được: phải gỡ rồi ghép lại.

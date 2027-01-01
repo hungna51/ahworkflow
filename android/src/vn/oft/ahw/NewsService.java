@@ -44,6 +44,12 @@ public final class NewsService extends Service {
         kept(context).edit().remove("co").apply();
     }
 
+    /** Android took the notifications away: what still waits is told again. */
+    static void again(Context context) {
+        kept(context).edit().remove("co").commit();
+        start(context);
+    }
+
     private static SharedPreferences kept(Context context) {
         return context.getSharedPreferences("bao", Context.MODE_PRIVATE);
     }

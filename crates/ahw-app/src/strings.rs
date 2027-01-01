@@ -3252,6 +3252,10 @@ pub(crate) const STRINGS: &[(&str, &str)] = &[
         "phone.kho_moved",
         "Dòng này vừa đổi nên chưa ghi gì. Đọc lại rồi bấm lại.",
     ),
+    (
+        "phone.kho_part",
+        "Đã ghi một phần: {did}. Phần còn lại chưa ghi: {why}",
+    ),
     ("phone.kho_no_message", "Không còn thấy tin này trong kho."),
     ("watch.title", "Canh đơn"),
     ("watch.bell", "Đơn {code}: {words}"),

@@ -69,6 +69,8 @@ ok('khong khoa bi tu choi', (await (await fetch(HOST + '/api/xem', { method: 'PO
 ok('lam don thieu van tay', (await act({ viec: 'lam_don', ma: 'AB-7' })).status === 403);
 const missing = await act({ viec: 'lam_don', ma: 'KHONG-CO' }, true);
 ok('ma don khong co', missing.status === 409 && /không thấy đơn/.test(missing.loi), missing);
+const sly = await act({ viec: 'nhan', id: 'don:' + JSON.stringify(['fake-teams', 'Đơn thử', '7']), chu: '/ohta-lamdon AB-7' });
+ok('nhan tin khong mo duoc phien', sly.status === 409, sly);
 const began = await act({ viec: 'lam_don', ma: 'AB-7' }, true);
 ok('lam don', began.status === 200, began);
 const tell = post('/api/tin', '{}');

@@ -697,6 +697,10 @@ impl Api {
         match act {
             Act::Nhan { chu, .. } if chu.trim().is_empty() => Err(t("phone.empty").to_owned()),
             Act::Nhan { id, chu } => match self.target(id)? {
+                // A message would open the session of an order that has none, and that needs a finger.
+                Target::Order(s) if !hub.view(&s).started => {
+                    Err(t("order.ai.no_session").to_owned())
+                }
                 Target::Order(s) => hub.act(&s, PaneAct::Send(chu.clone())),
                 Target::Chat(chat) => {
                     (self.intake.assistant().post(&chat, chu, &[], "")).map(|_| ())
@@ -720,7 +724,13 @@ impl Api {
                 decide(id, the, Decision::Allow { secret: None })
             }
             Act::TuChoi { id, the } => decide(id, the, Decision::Deny),
-            Act::Gui { id, gui } => on(id, PaneAct::Approve(gui.clone())),
+            Act::Gui { id, gui } => match self.target(id)? {
+                // Gone from the card: sent, dropped or on its way from the computer.
+                Target::Order(s) if !hub.view(&s).sends.iter().any(|c| c.id == *gui) => {
+                    Err(stale())
+                }
+                _ => on(id, PaneAct::Approve(gui.clone())),
+            },
             Act::BoGui { id, gui } => on(id, PaneAct::Reject(gui.clone())),
             Act::LamDon { ma } => self.intake.start_order(ma.trim()),
             Act::Chay { khop } => self.board.ask(khop, true),
