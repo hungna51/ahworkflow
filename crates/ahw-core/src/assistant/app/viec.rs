@@ -15,6 +15,17 @@ use By::{Tools, User};
 
 /// By page, from the list made on 2026-12-25. Settings are in `config`, by their names.
 pub const WORK: &[(&str, &str, By)] = &[
+    // Điện thoại (G33)
+    (
+        "Điện thoại",
+        "bật tắt cổng cho điện thoại, ghép máy, gỡ máy",
+        User("đây là quyền vào AHWorkflow từ xa"),
+    ),
+    (
+        "Điện thoại",
+        "duyệt gửi, trả lời thẻ, mở và dừng phiên từ điện thoại",
+        User("người dùng làm trên máy của họ; trợ lý có công cụ riêng trên máy tính"),
+    ),
     // Workflow
     (
         "Workflow",

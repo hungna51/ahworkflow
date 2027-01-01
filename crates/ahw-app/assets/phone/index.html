@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>AHWorkflow</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<div id="app">
+  <div class="col">
+    <header class="top">
+      <button id="back" class="icon" aria-label="Quay lại danh sách" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h1 id="title">AHWorkflow</h1>
+      <span class="link small muted" role="status"><span id="net" class="dot"></span><span id="net-words">Đang nối</span></span>
+    </header>
+    <p id="off" class="offline" role="alert" hidden></p>
+    <div id="panes">
+      <div id="list"></div>
+      <div id="right">
+        <main id="main"></main>
+        <form id="composer" hidden><input id="msg" type="text" autocomplete="off" aria-label="Nhắn cho phiên này" placeholder="Nhắn cho phiên này"><button class="primary">Gửi</button></form>
+      </div>
+    </div>
+  </div>
+  <nav id="tabs" aria-label="Trang">
+    <button data-tab="cho"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/></svg>Chờ bạn<span id="count" class="count" hidden></span></button>
+    <button data-tab="phien"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1"/></svg>Phiên</button>
+  </nav>
+  <div id="toast" role="status"></div>
+</div>
+<dialog id="dlg" aria-labelledby="dlg-title"></dialog>
+</body>
+</html>

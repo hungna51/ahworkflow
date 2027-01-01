@@ -32,6 +32,8 @@ ureq = "3"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 semver = "1.0.28"
 sha2 = "0.11.3"
+# Checks the signature of a phone (G33); already in the tree through `ureq`.
+ring = "0.17.14"
 minisign-verify = "0.3.2"
 
 [target.'cfg(windows)'.dependencies]

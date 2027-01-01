@@ -207,6 +207,11 @@ pub const USER_ONLY: &[(&str, &str, &str)] = &[
         "orders",
         "\"Tự nhận và gửi đơn\" và danh sách người được phép: quyết định AI tự gửi khi không ai xem",
     ),
+    (
+        "phone_on",
+        "phone",
+        "cổng cho điện thoại, ghép và gỡ điện thoại: đây là quyền vào AHWorkflow từ xa",
+    ),
 ];
 
 /// Fields the app keeps for itself; no page has them.

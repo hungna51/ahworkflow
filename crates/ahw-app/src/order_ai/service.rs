@@ -19,7 +19,7 @@ use ahw_core::plugins::PluginManager;
 use ahw_core::quy_trinh::dieu_kien::Fire;
 use dioxus::prelude::*;
 
-use super::hub::{Alarm, OrderAi};
+use super::hub::{Alarm, OrderAi, Session};
 use super::intake::Service;
 use super::now::{Looked, Now};
 use super::table::{StatusTable, TableRow, table_rows};
@@ -181,6 +181,53 @@ impl Intake {
             add_matches(&mut all, fires, begun, watched.as_ref());
         }
         all
+    }
+
+    pub fn hub(&self) -> &OrderAi {
+        &self.hub
+    }
+
+    pub fn assistant(&self) -> &Arc<Assistant> {
+        &self.assistant
+    }
+
+    /// The code people call an order by.
+    pub fn code(&self, order: &OrderRef) -> String {
+        (Inbox::new(&self.data_dir).book().get(&order.key()))
+            .map(|k| k.code.clone())
+            .filter(|c| !c.is_empty())
+            .unwrap_or_else(|| order.id.clone())
+    }
+
+    /// The session of an order, for a phone (G33).
+    pub fn session(&self, order: OrderRef) -> Result<Arc<Session>, String> {
+        let (_, run) = (teams_plugin(&self.manager).filter(|(id, _)| *id == order.plugin))
+            .ok_or_else(|| t("assistant.no_orders").to_owned())?;
+        let code = self.code(&order);
+        Ok(self.hub.session(order, &code, run))
+    }
+
+    /// The orders a card, a send or the watchdog may ask the user about: (key, code), each once.
+    pub fn to_look_at(&self, tasks: &[Task]) -> Vec<(String, String)> {
+        let mut out: BTreeMap<String, String> = BTreeMap::new();
+        for w in self.waiting() {
+            if let Some(o) = w.chat.strip_prefix(BELL_ORDER).and_then(OrderRef::from_key) {
+                out.insert(o.key(), self.code(&o));
+            }
+        }
+        for task in tasks {
+            if let Spot::Order(key) = &task.spot
+                && !self.hub.watched(key).is_empty()
+            {
+                out.insert(key.clone(), task.live.name.clone());
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    /// Opens the session of the order with this code, as the assistant's own tool does.
+    pub fn start_order(&self, code: &str) -> Result<(), String> {
+        ahw_core::assistant::app::orders::start(&self.assistant.tools(), code)
     }
 
     /// Takes an order off the list; nothing is written to Teams.

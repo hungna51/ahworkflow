@@ -57,7 +57,7 @@ pub(crate) mod picture;
 mod question;
 mod queue;
 mod stars;
-mod timeline;
+pub(crate) mod timeline;
 mod words;
 
 #[cfg(test)]

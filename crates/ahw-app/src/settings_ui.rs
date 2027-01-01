@@ -296,6 +296,7 @@ pub const ROWS: &[(Page, &str, &str, &str)] = &[
         "files.rules_note",
     ),
     (Page::Actions, "actions", "settings.actions", "actions.note"),
+    (Page::Phone, "phone-on", "phone.switch", "phone.switch_note"),
     (Page::Assistant, "language", "asp.language", ""),
     (Page::Assistant, "steps", "asp.steps", "asp.steps_note"),
     (

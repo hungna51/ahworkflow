@@ -41,6 +41,7 @@ mod order_window;
 #[cfg(test)]
 mod orders_sample;
 mod palette;
+mod phone;
 mod plugin_auto;
 mod plugin_bang;
 mod plugin_bang_filters;
@@ -863,6 +864,9 @@ fn app() -> Element {
         .map_err(|e| eprintln!("intake: {e}"))
         .ok()
     });
+    // The user's phone and tablet (G33).
+    let phone =
+        use_context_provider(|| phone::start(&data_dir(), intake.clone(), settings.clone()));
     // The 60 second look at the orders, whichever tab is open and in the tray too.
     use_hook(|| {
         let intake = intake.clone();
@@ -1006,9 +1010,9 @@ fn app() -> Element {
     });
     let mut tasks = use_context_provider(|| quy_trinh::chay::TaskNow(Signal::new(Vec::new()))).0;
     use_future({
-        let intake = intake.clone();
+        let (intake, board) = (intake.clone(), phone.board.clone());
         move || {
-            let intake = intake.clone();
+            let (intake, board) = (intake.clone(), board.clone());
             async move {
                 let Some(intake) = intake else { return };
                 loop {
@@ -1025,10 +1029,11 @@ fn app() -> Element {
                         look.tasks(&fires, lists.as_ref())
                     })
                     .await;
-                    if let Ok(now) = now
-                        && *tasks.peek() != now
-                    {
-                        tasks.set(now);
+                    if let Ok(now) = now {
+                        board.set_tasks(&now);
+                        if *tasks.peek() != now {
+                            tasks.set(now);
+                        }
                     }
                     tokio::time::sleep(Duration::from_secs(2)).await;
                 }
@@ -1054,22 +1059,22 @@ fn app() -> Element {
             Ok(t("qt.run_began").replace("{code}", &codes.join(", ")))
         }
     });
-    let ring_fire = use_callback(move |i: usize| {
-        let Some(fire) = bell.write().take_fire(i) else {
-            return false;
-        };
-        if let Err(e) = run_fire.call(fire.clone()) {
+    let fire_at = use_callback(move |i: usize| -> Option<Result<(), String>> {
+        let fire = bell.write().take_fire(i)?;
+        let done = run_fire.call(fire.clone());
+        if let Err(e) = &done {
             // It was not run, so it can be pressed again.
             let ring = quy_trinh::chay::Ring {
                 title: fire.process.clone(),
-                words: e,
+                words: e.clone(),
                 fire: Some(fire),
             };
             bell.write().push(Row::ring(ring, order_beat::now_ms()));
         }
-        true
+        Some(done.map(|_| ()))
     });
-    let run_match = use_callback(move |id: String| {
+    let ring_fire = use_callback(move |i: usize| fire_at.call(i).is_some());
+    let match_now = use_callback(move |id: String| -> Result<(), String> {
         let of = |r: &Row| r.fire.as_ref().is_some_and(|f| f.id == id);
         let at = bell.peek().rows.iter().position(of);
         if let Some(i) = at {
@@ -1077,8 +1082,15 @@ fn app() -> Element {
             if let (Some(line), Some(fire)) = (line, bell.write().rows[i].fire.as_mut()) {
                 quy_trinh::chay::keep_shown(fire, &line.orders);
             }
-            ring_fire.call(i);
+            if let Some(done) = fire_at.call(i) {
+                return done;
+            }
         }
+        Err(t("order.ai.stale").to_owned())
+    });
+    let run_match = use_callback(move |id: String| {
+        // What went wrong is at the bell.
+        let _ = match_now.call(id);
     });
     use_context_provider(|| quy_trinh::chay::RunMatch(run_match));
     let drop_match = use_callback(move |id: String| {
@@ -1088,6 +1100,24 @@ fn app() -> Element {
     use_context_provider(|| quy_trinh::bo::Drops {
         intake: intake.clone(),
         drop_match,
+    });
+    use_future(move || {
+        let board = phone.board.clone();
+        async move {
+            loop {
+                for ask in board.take_asks() {
+                    let done = if ask.run {
+                        match_now.call(ask.id)
+                    } else {
+                        drop_match.call(ask.id);
+                        Ok(())
+                    };
+                    // The phone may have stopped waiting.
+                    let _ = ask.answer.send(done);
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+        }
     });
     let open_chat = use_callback({
         let ctx = ai_ctx.clone();

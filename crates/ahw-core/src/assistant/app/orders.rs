@@ -826,6 +826,19 @@ fn order_ai(desk: &Desk, args: &Value) -> Result<Value, String> {
     done
 }
 
+/// Opens the session of the order with this code for the user, from their phone (G33).
+pub fn start(tools: &Tools, code: &str) -> Result<(), String> {
+    let args = json!({ "order": code });
+    let order = Desk::open(tools, &args)?.one(&args)?;
+    let ask = UiAsk::OrderAi {
+        source: order.source,
+        id: order.id,
+        code: order.code,
+        act: AiAct::Start,
+    };
+    tools.host.ui(ask).map(|_| ())
+}
+
 pub(super) fn call(tools: &Tools, name: &str, args: &Value) -> Result<Value, String> {
     match name {
         "orders_table" => return orders_table(tools, args),

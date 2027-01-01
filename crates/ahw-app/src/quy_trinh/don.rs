@@ -1,6 +1,6 @@
 //! The orders that run and wait, and how far one of them is (spec 6b).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ahw_core::quy_trinh::so_do::{self, Kind, Step};
 use dioxus::prelude::*;
@@ -148,11 +148,16 @@ pub enum Mark {
 }
 
 pub fn marks(row: &Row, count: usize) -> Vec<Mark> {
+    marks_at(row.step, &row.task.begun, count)
+}
+
+/// The same from the step of now and when each was called out.
+pub fn marks_at(step: Option<usize>, begun: &BTreeMap<usize, u64>, count: usize) -> Vec<Mark> {
     (0..count)
-        .map(|i| match row.step {
+        .map(|i| match step {
             Some(now) if i == now => Mark::Now,
             Some(now) if i < now => {
-                if row.task.begun.contains_key(&(i + 1)) {
+                if begun.contains_key(&(i + 1)) {
                     Mark::Done
                 } else {
                     Mark::Silent
