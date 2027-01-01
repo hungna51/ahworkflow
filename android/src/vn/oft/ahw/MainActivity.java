@@ -1,14 +1,19 @@
 package vn.oft.ahw;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.hardware.biometrics.BiometricManager.Authenticators;
 import android.hardware.biometrics.BiometricPrompt;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
+import android.os.PowerManager;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.webkit.JavascriptInterface;
@@ -21,6 +26,7 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.Signature;
@@ -40,6 +46,8 @@ public final class MainActivity extends Activity {
     private Button again;
     private boolean locked = true;
     private boolean asking;
+    /** What a press on a notification wants to see, until the page is there. */
+    private String wanted = "";
     private long left;
 
     @Override
@@ -126,7 +134,21 @@ public final class MainActivity extends Activity {
         cover.setVisibility(View.GONE);
         if (web.getUrl() == null || !computer.owns(Uri.parse(web.getUrl()))) {
             web.loadUrl("http://" + computer.address() + "/");
+        } else {
+            lead();
         }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
+        }
+        NewsService.start(this);
+    }
+
+    /** Leads the page to what the notification was about. */
+    private void lead() {
+        if (wanted.isEmpty() || locked) return;
+        web.evaluateJavascript("window.ahwMo && window.ahwMo(" + JSONObject.quote(wanted) + ")", null);
+        wanted = "";
     }
 
     // ---- Who is there
@@ -178,6 +200,11 @@ public final class MainActivity extends Activity {
                 case "cho_phep": return new String[] {"Cho phép AI làm việc này", ""};
                 case "hoi_phu_trach": return new String[] {"Gửi câu hỏi lên Teams", "Câu hỏi được chuyển cho người phụ trách."};
                 case "lam_don": return new String[] {"Làm đơn " + act.getString("ma"), "AI mở một phiên mới."};
+                case "kho_xac_nhan":
+                case "kho_chon":
+                case "kho_dien": return new String[] {"Xác nhận dữ liệu của kho", "Các dòng tiếp theo trong 5 phút không hỏi lại."};
+                case "kho_nhieu": return new String[] {"Xác nhận " + act.getJSONArray("dong").length() + " dòng dữ liệu của kho", ""};
+                case "tu_nhan": return new String[] {act.getBoolean("bat") ? "Bật Tự nhận và gửi đơn" : "Tắt Tự nhận và gửi đơn", ""};
                 case "chay": return new String[] {"Chạy quy trình", "AI mở một phiên mới."};
                 default: return null;
             }
@@ -218,6 +245,12 @@ public final class MainActivity extends Activity {
     // ---- Pairing
 
     private void take(Intent intent) {
+        String to = intent == null ? null : intent.getStringExtra(NewsService.OPEN);
+        if (to != null && !to.isEmpty()) {
+            wanted = to;
+            intent.removeExtra(NewsService.OPEN);
+            if (!locked && computer.owns(Uri.parse(String.valueOf(web.getUrl())))) lead();
+        }
         Uri uri = intent == null ? null : intent.getData();
         if (uri == null || !"ahw".equals(uri.getScheme())) return;
         intent.setData(null);
@@ -266,6 +299,11 @@ public final class MainActivity extends Activity {
         }
 
         @Override
+        public void onPageFinished(WebView view, String url) {
+            if (computer.owns(Uri.parse(url))) lead();
+        }
+
+        @Override
         public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
             if (request.isForMainFrame()) {
                 view.loadUrl("about:blank");
@@ -286,11 +324,38 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> sign(n, text));
         }
 
+        /** Which kinds are told, as JSON. */
+        @JavascriptInterface
+        public String bao() {
+            return "{\"duyet\":" + NewsService.tells(MainActivity.this, "duyet")
+                    + ",\"canh\":" + NewsService.tells(MainActivity.this, "canh")
+                    + ",\"xong\":" + NewsService.tells(MainActivity.this, "xong") + "}";
+        }
+
+        @JavascriptInterface
+        public void datBao(String kind, boolean on) {
+            if (kind.matches("duyet|canh|xong")) NewsService.tell(MainActivity.this, kind, on);
+        }
+
+        /** Asks Android to let the connection live while the device sleeps. */
+        @JavascriptInterface
+        public void choBao() {
+            runOnUiThread(() -> {
+                if (getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName())) {
+                    Toast.makeText(MainActivity.this, "Đã được phép.", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:" + getPackageName())));
+            });
+        }
+
         /** The computer does not know this device any more. */
         @JavascriptInterface
         public void roi() {
             runOnUiThread(() -> {
                 computer.forget();
+                NewsService.stop(MainActivity.this);
                 web.loadUrl("about:blank");
                 tell("Máy tính đã gỡ máy này. Muốn dùng lại thì ghép lại.", null, null);
             });

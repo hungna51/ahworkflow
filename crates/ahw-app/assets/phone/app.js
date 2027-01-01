@@ -6,10 +6,14 @@ const $ = s => document.querySelector(s);
 const wide = matchMedia('(min-width:801px)');
 const EVERY = 2000;
 // The same as `Act::needs_finger` on the computer, which checks it.
-const FINGER = new Set(['gui', 'cho_phep', 'hoi_phu_trach', 'lam_don', 'chay']);
+const FINGER = new Set(['gui', 'cho_phep', 'hoi_phu_trach', 'lam_don', 'chay', 'kho_nhieu', 'tu_nhan']);
+// One finger is good for five minutes of these; the computer says when it is needed again.
+const SHARED = new Set(['kho_xac_nhan', 'kho_chon', 'kho_dien']);
+const STORE_EVERY = 60000;
 
 const S = {
-  tab: 'cho', id: null, work: null, view: 'log', lines: 200,
+  tab: 'cho', id: null, chat: null, work: null, view: 'log', lines: 200,
+  part: 'viec', kho: null, khoV: null, khoAt: 0, khoBad: null, row: null, may: null,
   look: null, lookV: null, one: null, oneV: null, oneOf: null,
   lost: false, at: null, busy: false, typed: {}, picks: {}, pics: {},
 };
@@ -74,20 +78,31 @@ async function act(what, said) {
   let done = false;
   try {
     const body = JSON.stringify(what);
-    const more = {};
-    if (FINGER.has(what.viec)) {
+    const signed = async () => {
       const { so } = await post('/api/so', '{}');
-      more['X-AHW-So'] = so;
-      more['X-AHW-Ky'] = await sign(so + '\n' + body);
+      return post('/api/lam', body, { 'X-AHW-So': so, 'X-AHW-Ky': await sign(so + '\n' + body) });
+    };
+    if (FINGER.has(what.viec)) done = await signed();
+    else {
+      try {
+        done = await post('/api/lam', body);
+      } catch (e) {
+        if (e.status !== 403 || !SHARED.has(what.viec)) throw e;
+        done = await signed();
+      }
     }
-    await post('/api/lam', body, more);
     toast(said);
-    done = true;
   } catch (e) {
     // The command may have arrived although its answer did not.
     toast(e.status === 0 && what.viec !== 'nhan' ? 'Mất kết nối giữa chừng. Xem lại danh sách trước khi bấm lại.' : e.message);
   }
   S.busy = false;
+  if (what.viec.startsWith('kho_')) {
+    // A row that comes back later starts with what the computer says, not with what was typed.
+    if (done) for (const k of ['v', 'n', 'd']) delete S.typed[`kho/${what.ma}/${k}`];
+    await store();
+  }
+  if (what.viec === 'tu_nhan') await machine();
   await look();
   return done;
 }
@@ -100,27 +115,60 @@ async function look() {
     const all = await post('/api/xem', JSON.stringify({ v: S.lookV }));
     if (!all.nguyen) S.look = all;
     S.lookV = all.v;
-    if (S.id) {
-      const id = S.id, dong = S.lines;
+    if (cur()) {
+      const id = cur(), dong = S.lines;
       const had = S.oneOf === id + dong ? S.oneV : null;
       try {
         const one = await post('/api/phien', JSON.stringify({ id, dong, v: had }));
-        if (S.id === id) {
+        if (cur() === id) {
           if (!one.nguyen) S.one = one;
           S.oneV = one.v;
           S.oneOf = id + dong;
         }
       } catch (e) {
         if (e.status !== 409) throw e;
-        if (S.id === id) { S.id = null; S.one = null; toast(e.message); }
+        if (cur() === id) { leave(); S.one = null; toast(e.message); }
       }
     }
+    if (S.tab === 'cho' && S.part === 'du' && Date.now() - S.khoAt > STORE_EVERY) store();
     S.lost = false;
     S.at = Date.now();
   } catch {
     S.lost = true;
   }
   looking = false;
+  draw();
+}
+
+// The session or the chat on screen.
+const cur = () => S.tab === 'phien' ? S.id : S.tab === 'troly' ? S.chat : null;
+function leave() {
+  if (S.tab === 'troly') S.chat = null; else S.id = null;
+}
+
+// The store asks its own server, which may take a while: only when it is looked at.
+let asking = false;
+async function store() {
+  if (asking) return;
+  asking = true;
+  S.khoAt = Date.now();
+  try {
+    const all = await post('/api/kho', JSON.stringify({ v: S.khoV }));
+    if (!all.nguyen) S.kho = all;
+    S.khoV = all.v;
+    S.khoBad = null;
+  } catch (e) {
+    if (e.status !== 0) S.khoBad = e.message;
+  }
+  asking = false;
+  draw();
+}
+async function machine() {
+  try {
+    S.may = await post('/api/may', '{}');
+  } catch (e) {
+    toast(e.message);
+  }
   draw();
 }
 
@@ -252,6 +300,109 @@ function works() {
   return out;
 }
 
+// ---- The rows of the store
+
+const ready = () => (S.kho?.dong ?? []).filter(r => r.nhieu);
+function proof(b) {
+  return h('div', { class: 'quote' }, h('p', null, b.chu), b.doi && h('p', { class: 'small danger' }, 'Nguồn đã đổi'),
+    b.don !== null && h('button', { type: 'button', class: 'gap', disabled: S.lost, onclick: () => message(b) }, 'Xem tin gốc'));
+}
+async function message(b) {
+  try {
+    const m = await post('/api/kho-tin', JSON.stringify({ id: b.don, tin: b.tin }));
+    const d = $('#dlg');
+    d.className = '';
+    d.replaceChildren(h('h2', { id: 'dlg-title' }, 'Tin gốc'), h('p', { class: 'small muted' }, `${m.nguoi}, ${m.luc}`), h('p', { class: 'say' }, m.chu),
+      h('button', { type: 'button', class: 'full gap', onclick: () => d.close() }, 'Đóng'));
+    d.showModal();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+function rowCard(r) {
+  const base = { ma: r.ma, dau: r.dau };
+  const one = r.tra_loi.length === 1 && r.tra_loi[0].nguoi ? r.tra_loi[0] : null;
+  const box = (k, label, first, type) => {
+    const key = `kho/${r.ma}/${k}`;
+    return h('label', null, label, h('input', { type: type ?? 'text', autocomplete: 'off', 'data-key': key, disabled: S.lost, value: S.typed[key] ?? first ?? '', oninput: e => { S.typed[key] = e.target.value; } }));
+  };
+  const typed = (k, first) => S.typed[`kho/${r.ma}/${k}`] ?? first ?? '';
+  const fill = none => act({ viec: 'kho_dien', ...base, gia_tri: none ? '' : typed('v', one?.gia_tri), nguoi: typed('n', one?.nguoi), ngay: typed('d', one?.ngay ?? today()), khong_co: none }, none ? 'Đã ghi: không có.' : 'Đã duyệt.');
+  const confirm = () => act({ viec: 'kho_xac_nhan', ...base }, 'Đã xác nhận.');
+  const choose = (cai, giu, said) => act({ viec: 'kho_chon', ...base, cai, giu }, said);
+  return h('article', { class: 'card' }, h('h2', null, r.ten), h('p', { class: 'small muted' }, `${r.bang}: ${r.ly_do.join(', ')}`),
+    r.nguon && h('p', null, 'Nguồn đang ghi: ', r.nguon),
+    r.bang_chung.map(proof),
+    r.kieu === 'chon' && r.chon.map(c => h('div', null,
+      h('dl', { class: 'facts' }, h('dt', null, 'Kho đang dùng'), h('dd', null, h('b', null, c.dang || 'Chưa có')), h('dt', null, 'Bằng chứng ghi'), h('dd', null, h('b', null, c.ghi || 'Chưa có'))),
+      c.chu && h('div', { class: 'quote' }, h('p', null, c.chu)),
+      h('div', { class: 'row' }, button('Giữ ' + c.dang, () => choose(c.id, true, 'Đã giữ giá trị đang dùng.')), button('Lấy ' + c.ghi, () => choose(c.id, false, 'Đã lấy giá trị mới.'))))),
+    r.kieu === 'dien' && [
+      r.tra_loi.length === 0 && h('p', null, 'Chưa ai cho biết giá trị này. Kho không đoán.'),
+      r.tra_loi.length > 1 && h('div', { class: 'stack' }, r.tra_loi.map(a => button('Duyệt ' + a.gia_tri, () => choose(a.id, false, 'Đã duyệt.')))),
+      h('div', { class: 'fields' }, box('v', r.co_kho ? 'Giá trị, ví dụ 5x10; 4x8' : 'Giá trị', one?.gia_tri), box('n', 'Người trả lời', one?.nguoi), box('d', 'Ngày trả lời', one?.ngay ?? today(), 'date')),
+      h('div', { class: 'row' }, r.co_kho && button('Không có', () => fill(true)), button('Duyệt', () => fill(false), 'primary'))],
+    r.kieu === 'xac_nhan' && h('div', { class: 'row' }, button('Xác nhận', confirm, 'primary')),
+    r.kieu === 'xem' && h('p', { class: 'muted' }, r.goi_y ? r.goi_y + '. ' : '', 'Máy chưa tìm được bằng chứng để xác nhận. Làm tiếp trên máy tính.'));
+}
+function manyButton() {
+  const all = ready();
+  if (all.length < 2) return null;
+  return button(`Xác nhận ${all.length} dòng đã có bằng chứng`, () => ask(`Xác nhận ${all.length} dòng?`, [
+    h('ul', { class: 'names' }, all.slice(0, 50).map(r => h('li', null, r.ten, r.tra_loi[0] && ': ' + r.tra_loi[0].gia_tri))),
+    all.length > 50 && h('p', null, `và ${all.length - 50} dòng nữa.`),
+    h('p', { class: 'small muted' }, `${S.kho.dong.length - all.length} dòng còn lại vẫn ở danh sách: chưa có câu trả lời, hoặc bằng chứng khác nhau.`),
+  ], 'Xác nhận', () => { act({ viec: 'kho_nhieu', dong: all.map(r => [r.ma, r.dau]) }, `Đã xác nhận ${all.length} dòng.`); }), 'full many');
+}
+const parts = () => h('div', { class: 'seg always', role: 'group', 'aria-label': 'Loại việc' }, [['viec', `Việc AI (${works().length})`], ['du', S.kho ? `Dữ liệu (${S.kho.dong.length})` : 'Dữ liệu']].map(([k, t]) =>
+  h('button', { type: 'button', 'aria-pressed': String(S.part === k), onclick: () => { S.part = k; if (k === 'du') store(); draw(); } }, t)));
+function noRows() {
+  if (S.khoBad) return h('div', { class: 'card' }, h('h2', null, 'Chưa đọc được kho'), h('p', null, S.khoBad), h('div', { class: 'row' }, button('Đọc lại', store)));
+  if (!S.kho) return h('p', { class: 'muted' }, 'Đang đọc kho');
+  return h('div', { class: 'card' }, h('h2', null, 'Không còn dữ liệu chờ xác nhận'), h('p', { class: 'muted' }, 'Dòng mới của Kho tri thức sẽ hiện ở đây.'));
+}
+
+// ---- The assistant and the computer
+
+function chatList() {
+  const all = S.look?.chat ?? [];
+  return [
+    h('div', { class: 'sumline' }, h('b', null, 'Chat'), button('Chat mới', async () => {
+      const made = await act({ viec: 'chat_moi' }, 'Đã mở chat mới.');
+      if (made) { swap(made.id); draw(); look(); }
+    })),
+    all.length > 0 ? h('ul', { class: 'list gap' }, all.map(c => h('li', null, h('button', { type: 'button', 'aria-current': c.id === S.chat ? 'true' : null, onclick: () => { swap(c.id); draw(); look(); } },
+      h('span', { class: 'dot ' + (c.cho ? 'warn' : c.chay ? 'run' : '') }), h('b', null, c.ten || 'Chat mới'), h('span', { class: 'small muted' }, c.cho ? 'Chờ bạn' : c.chay ? 'Đang chạy' : ''))))) : h('p', { class: 'muted gap' }, 'Chưa có chat nào.'),
+  ];
+}
+function switchLine(words, note, on, go, lost) {
+  return h('label', { class: 'line' }, h('span', null, words, note && h('span', { class: 'small muted under' }, note)),
+    h('input', { type: 'checkbox', checked: on, disabled: lost, onchange: e => go(e.target) }));
+}
+function machinePage() {
+  const m = S.may;
+  const tell = JSON.parse(window.AHW.bao());
+  return [
+    h('section', null, h('h2', null, 'Máy tính'), h('div', { class: 'list' },
+      h('div', { class: 'line' }, 'Kết nối', h('span', { class: 'link' }, h('span', { class: 'dot ' + (S.lost ? 'err' : 'ok') }), S.lost ? 'Đã mất' : 'Đang nối')),
+      m && h('div', { class: 'line' }, 'AHWorkflow', h('span', { class: 'muted' }, m.phien_ban)))),
+    m && h('section', null, h('h2', null, 'Nhận việc'), h('div', { class: 'list' },
+      switchLine('Tự nhận và gửi đơn', 'Tắt thì mọi lần gửi đều chờ bạn duyệt. Chỉ bật ở một máy tính.', m.tu_nhan, box => {
+        const bat = box.checked;
+        box.checked = !bat;
+        act({ viec: 'tu_nhan', bat }, bat ? 'Đã bật Tự nhận và gửi đơn.' : 'Đã tắt Tự nhận và gửi đơn.');
+      }, off()))),
+    h('section', null, h('h2', null, 'Báo về máy này khi'), h('div', { class: 'list' },
+      [['duyet', 'Có việc chờ duyệt hoặc câu hỏi'], ['canh', 'Canh đơn thấy AI loay hoay'], ['xong', 'Phiên làm đơn xong lượt']].map(([k, t]) => switchLine(t, null, tell[k], box => window.AHW.datBao(k, box.checked)))),
+      h('button', { type: 'button', class: 'full gap', onclick: () => window.AHW.choBao() }, 'Cho phép báo khi máy này ngủ')),
+    m && h('section', null, h('h2', null, 'Đã làm từ điện thoại'), m.viec.length ? h('div', { class: 'list' }, m.viec.map(v => h('div', { class: 'line small' }, h('span', { class: v.dat ? null : 'danger' }, v.chu), h('span', { class: 'muted' }, new Date(v.luc_ms).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))))) : h('p', { class: 'muted' }, 'Chưa có việc nào.')),
+    h('section', null, h('button', { type: 'button', class: 'danger full', onclick: () => ask('Gỡ máy này?', [h('p', null, 'Muốn dùng lại phải quét mã QR mới trên máy tính.')], 'Gỡ', () => {
+      post('/api/go', '{}').then(() => window.AHW.roi(), e => toast(e.status ? e.message : 'Không nối được máy tính. Gỡ máy này ở trang Điện thoại trên máy tính.'));
+    }, 'danger') }, 'Gỡ máy này')),
+  ];
+}
+
 const DOT = { cho: 'warn', chay: 'run', hang: '', xong: 'ok' };
 function bar(p) {
   if (!p.buoc || p.nhom === 'xong') return null;
@@ -318,18 +469,28 @@ function sessionPage(o) {
 
 // ---- Drawing
 
+function swap(id) {
+  if (S.tab === 'troly') S.chat = id; else S.id = id;
+  S.one = null; S.oneV = null; S.oneOf = null; S.lines = 200;
+  $('#msg').value = S.typed[id] ?? '';
+}
 function open(id) {
-  if (S.id !== id) { S.one = null; S.oneV = null; S.oneOf = null; S.lines = 200; $('#msg').value = S.typed[id] ?? ''; }
-  S.tab = 'phien';
-  S.id = id;
+  // A chat of the assistant that is not in a process is on its own page.
+  const mine = (S.look?.phien ?? []).some(p => p.id === id);
+  S.tab = id.startsWith('chat:') && !mine ? 'troly' : 'phien';
+  swap(id);
   draw();
   look();
 }
 function go(tab, work) {
+  const was = cur();
   S.tab = tab;
-  if (tab === 'cho') S.work = work ?? S.work;
-  if (!wide.matches) S.id = null;
+  if (tab === 'cho') { S.work = work ?? S.work; if (work) S.part = 'viec'; }
+  if (!wide.matches && tab === 'phien') S.id = null;
+  if (cur() !== was) $('#msg').value = S.typed[cur()] ?? '';
+  if (tab === 'may') machine();
   draw();
+  if (cur()) look();
 }
 
 // Puts new children in `box` and keeps what the user has open, where they are, and the focus.
@@ -351,10 +512,13 @@ function fill(box, kids, key, newest) {
     to?.focus({ preventScroll: true });
     if (caret && to?.matches('input')) to.setSelectionRange(...caret);
   }
-  const end = same ? bottom && box.id === 'main' && S.tab === 'phien' : newest;
+  const end = same ? bottom && box.id === 'main' && !!cur() : newest;
   box.scrollTop = end ? box.scrollHeight : top;
 }
 
+const TITLE = { cho: 'Chờ bạn', phien: 'Phiên', troly: 'Trợ lý', may: 'Máy' };
+// Most rows of the store drawn at once on a narrow screen.
+const ROWS = 30;
 let composing = false;
 let drawn = '';
 function draw() {
@@ -371,31 +535,49 @@ function draw() {
   if (wide.matches) {
     if (S.tab === 'phien') S.id ??= (S.look?.phien ?? []).find(p => p.nhom === 'chay' && p.id)?.id ?? (S.look?.phien ?? []).find(p => p.id)?.id ?? null;
     if (!all.some(w => w.key === S.work)) S.work = all[0]?.key ?? null;
+    if (S.kho && !S.kho.dong.some(r => r.ma === S.row)) S.row = S.kho.dong[0]?.ma ?? null;
+    if (S.tab === 'troly') S.chat ??= S.look?.chat?.[0]?.id ?? null;
   }
-  const one = S.tab === 'phien' && S.id;
-  const ready = one && S.one && S.oneOf?.startsWith(S.id) ? S.one : null;
-  document.body.classList.toggle('one', S.tab === 'cho' || !!one);
+  const one = cur();
+  const shown = one && S.one && S.oneOf?.startsWith(one) ? S.one : null;
+  document.body.classList.toggle('one', S.tab === 'cho' || S.tab === 'may' || !!one);
+  document.body.classList.toggle('solo', S.tab === 'may');
   $('#back').hidden = !one;
-  $('#title').textContent = one && !wide.matches ? ready?.ten ?? 'Phiên' : S.tab === 'cho' ? 'Chờ bạn' : 'Phiên';
-  $('#composer').hidden = !ready;
+  $('#title').textContent = one && !wide.matches ? shown?.ten || TITLE[S.tab] : TITLE[S.tab];
+  $('#composer').hidden = !shown;
+  const say = S.tab === 'troly' ? 'Nhắn cho Trợ lý' : 'Nhắn cho phiên này';
+  $('#msg').placeholder = say;
+  $('#msg').setAttribute('aria-label', say);
   for (const e of $('#composer').elements) e.disabled = S.lost || (S.busy && e.matches('button'));
 
   // Nothing changed: what the user touches stays as it is.
-  const now = JSON.stringify([S.tab, S.id, S.work, S.view, S.lost, S.busy, wide.matches, S.lookV, ready && S.oneV, S.picks, Object.keys(S.pics).length, Object.values(S.pics).filter(Boolean).length]);
+  const now = JSON.stringify([S.tab, one, S.work, S.view, S.lost, S.busy, wide.matches, S.lookV, shown && S.oneV, S.part, S.khoV, S.khoBad, !!S.kho, S.row, S.tab === 'may' && S.may, S.picks, Object.keys(S.pics).length, Object.values(S.pics).filter(Boolean).length]);
   if (now === drawn) return;
   drawn = now;
 
   const empty = h('div', { class: 'card' }, h('h2', null, S.look ? 'Không còn việc nào chờ bạn' : 'Đang đọc từ máy tính'),
     S.look && h('p', { class: 'muted' }, 'Có việc mới thì hiện ở đây.'));
-  if (S.tab === 'cho') {
-    fill($('#list'), all.length ? h('ul', { class: 'list' }, all.map(w => h('li', null,
+  const reading = h('p', { class: 'muted' }, 'Đang đọc');
+  if (S.tab === 'cho' && S.part === 'du') {
+    const rows = S.kho?.dong ?? [];
+    fill($('#list'), [parts(), manyButton(), rows.length > 0 && h('ul', { class: 'list gap' }, rows.map(r => h('li', null,
+      h('button', { type: 'button', 'aria-current': r.ma === S.row ? 'true' : null, onclick: () => { S.row = r.ma; draw(); } },
+        h('span', { class: 'dot ' + (r.bang_chung.length || r.kieu === 'chon' || r.tra_loi.length ? 'warn' : '') }), h('b', null, r.ten), h('span'), h('span', { class: 'sub small muted' }, `${r.bang}: ${r.ly_do.join(', ')}`)))))], 'du');
+    const now = wide.matches ? rows.filter(r => r.ma === S.row) : rows.slice(0, ROWS);
+    fill($('#main'), [!wide.matches && parts(), !wide.matches && manyButton(), now.length ? now.map(rowCard) : noRows(),
+      !wide.matches && rows.length > ROWS && h('p', { class: 'muted' }, `Còn ${rows.length - ROWS} dòng nữa, hiện dần khi bạn xác nhận xong các dòng trên.`)], 'du' + (wide.matches ? S.row : ''));
+  } else if (S.tab === 'cho') {
+    fill($('#list'), [parts(), all.length ? h('ul', { class: 'list' }, all.map(w => h('li', null,
       h('button', { type: 'button', 'aria-current': w.key === S.work ? 'true' : null, onclick: () => go('cho', w.key) },
-        h('span', { class: 'dot warn' }), h('b', null, w.name), h('span'), h('span', { class: 'sub small muted' }, w.title))))) : h('p', { class: 'muted' }, 'Trống'), 'cho');
-    const shown = wide.matches ? all.filter(w => w.key === S.work) : all;
-    fill($('#main'), shown.length ? shown.map(w => w.make()) : empty, 'cho' + (wide.matches ? S.work : ''));
+        h('span', { class: 'dot warn' }), h('b', null, w.name), h('span'), h('span', { class: 'sub small muted' }, w.title))))) : h('p', { class: 'muted' }, 'Trống')], 'cho');
+    const now = wide.matches ? all.filter(w => w.key === S.work) : all;
+    fill($('#main'), [!wide.matches && parts(), now.length ? now.map(w => w.make()) : empty], 'cho' + (wide.matches ? S.work : ''));
+  } else if (S.tab === 'may') {
+    fill($('#main'), machinePage(), 'may');
   } else {
-    fill($('#list'), sessionList(), 'phien');
-    fill($('#main'), ready ? [wide.matches && h('h2', null, ready.ten), h('div', { class: wide.matches ? 'gap' : null }, sessionPage(ready).flat(9).filter(Boolean))] : one ? h('p', { class: 'muted' }, 'Đang đọc phiên') : h('p', { class: 'muted' }, 'Chọn một phiên ở danh sách.'), 'p' + S.id + !!ready, ready?.chay);
+    fill($('#list'), S.tab === 'phien' ? sessionList() : chatList(), S.tab);
+    const pick = S.tab === 'phien' ? 'Chọn một phiên ở danh sách.' : 'Chọn một chat, hoặc mở chat mới.';
+    fill($('#main'), shown ? [wide.matches && h('h2', null, shown.ten || 'Chat mới'), h('div', { class: wide.matches ? 'gap' : null }, sessionPage(shown).flat(9).filter(Boolean))] : one ? reading : h('p', { class: 'muted' }, pick), S.tab + one + !!shown, shown && (shown.chay || S.tab === 'troly'));
   }
 }
 
@@ -408,15 +590,15 @@ function start() {
     return;
   }
   $('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) go(b.dataset.tab); });
-  $('#back').addEventListener('click', () => { S.id = null; draw(); });
-  $('#msg').addEventListener('input', e => { if (S.id) S.typed[S.id] = e.target.value; });
+  $('#back').addEventListener('click', () => { leave(); draw(); });
+  $('#msg').addEventListener('input', e => { if (cur()) S.typed[cur()] = e.target.value; });
   $('#composer').addEventListener('submit', async e => {
     e.preventDefault();
-    const id = S.id, chu = $('#msg').value.trim();
+    const id = cur(), chu = $('#msg').value.trim();
     if (!chu || !id) return;
     if (await act({ viec: 'nhan', id, chu }, 'Đã nhắn.')) {
       S.typed[id] = '';
-      if (S.id === id) $('#msg').value = '';
+      if (cur() === id) $('#msg').value = '';
     }
   });
   document.addEventListener('compositionstart', () => { composing = true; });
@@ -426,8 +608,17 @@ function start() {
   // Android's back key: true when the page used it.
   window.ahwLui = () => {
     if ($('#dlg').open) { $('#dlg').close(); return true; }
-    if (S.id && !wide.matches && S.tab === 'phien') { S.id = null; draw(); return true; }
+    if (cur() && !wide.matches) { leave(); draw(); return true; }
+    if (S.tab !== 'cho') { go('cho'); return true; }
     return false;
+  };
+  // A press on a notification: what waits there, else the session itself.
+  window.ahwMo = async to => {
+    await look();
+    const work = works().find(w => w.key === to || w.key.startsWith(to + '/'));
+    if (work) go('cho', work.key);
+    else if (/^(don|chat):/.test(to)) open(to);
+    else go('cho');
   };
   draw();
   look();

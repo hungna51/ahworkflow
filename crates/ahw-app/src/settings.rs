@@ -1472,7 +1472,7 @@ mod tests {
         let want = [
             (
                 "Ứng dụng",
-                vec!["Chung", "Tệp và lưu trữ", "Nhật ký thao tác"],
+                vec!["Chung", "Tệp và lưu trữ", "Nhật ký thao tác", "Điện thoại"],
             ),
             ("AI", vec!["Trợ lý", "Model và API", "Skill và công cụ"]),
             ("Kho và đơn hàng", vec!["Các kho", "Tự nhận đơn"]),
@@ -1486,7 +1486,7 @@ mod tests {
             let h = html(page);
             let nav = &h[h.find("<nav").unwrap()..h.find("</nav>").unwrap()];
             assert!(nav.contains(&format!("aria-label=\"{}\"", t("settings.pages"))));
-            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 9);
+            assert_eq!(nav.matches("data-role=\"settings-nav\"").count(), 10);
             let mut last = 0;
             for (group, pages) in &want {
                 // The name of a group is read aloud, not shown.

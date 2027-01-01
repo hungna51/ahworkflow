@@ -97,6 +97,17 @@ fn hash(text: &str) -> String {
     hex(&Sha256::digest(text.as_bytes()))
 }
 
+/// Whether `signature` over `nonce`, a line break and `body` is of the key with this point.
+fn good(public_key: &str, nonce: &str, body: &[u8], signature: &str) -> bool {
+    let (Some(point), Some(signature)) = (unhex(public_key), unhex(signature)) else {
+        return false;
+    };
+    let said = [nonce.as_bytes(), b"\n", body].concat();
+    UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point)
+        .verify(&said, &signature)
+        .is_ok()
+}
+
 fn fresh(made_ms: u64, now_ms: u64, life_ms: u64) -> bool {
     now_ms.saturating_sub(made_ms) < life_ms
 }
@@ -223,13 +234,7 @@ impl Phones {
         let Some(p) = state.phones.iter().find(|p| p.id == phone) else {
             return false;
         };
-        let (Some(point), Some(signature)) = (unhex(&p.public_key), unhex(signature)) else {
-            return false;
-        };
-        let said = [nonce.as_bytes(), b"\n", body].concat();
-        UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point)
-            .verify(&said, &signature)
-            .is_ok()
+        good(&p.public_key, nonce, body, signature)
     }
 
     pub fn list(&self) -> Vec<Phone> {
@@ -366,6 +371,16 @@ mod tests {
         assert!(!ok(&other, &n, "gui", &d.sign(&n, "gui"), 1));
         let n = phones.nonce(&me, 0);
         assert!(!ok(&me, &n, "gui", "không phải hex", 1));
+    }
+
+    /// Made by Java's `SHA256withECDSA`, as the Android app signs.
+    #[test]
+    fn a_signature_of_java_is_taken() {
+        let point = "04984727498a58d6cc5fa7e3d5ca70fcdf108ad0971c88033a45d13d5ee2ca9e933981f7454ab4eca8a1ae9fe52d4683c0a87f0215f731e282c5bcd0e1ac93fea1";
+        let signature = "30460221008ca62ccdc011decf9a8426b10343903c53d679545a7f7b4d5bb5fbc09a09234f022100bfdd11ecccc8e4bf981beaa34fd45060db482dfb9a9755dad8540003140f5d63";
+        let body = "{\"viec\":\"gui\",\"chu\":\"Đơn\"}";
+        assert!(good(point, "so", body.as_bytes(), signature));
+        assert!(!good(point, "khac", body.as_bytes(), signature));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod http;
+pub mod kho;
 pub mod page;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket};
@@ -113,6 +114,18 @@ pub fn tailnet() -> Option<Ipv4Addr> {
     }
 }
 
+/// Where the server listens, and whom it answers.
+type Reach = (Ipv4Addr, fn(Ipv4Addr) -> bool);
+
+fn reach() -> Option<Reach> {
+    // For trying the app on a machine without Tailscale; never in a release.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("AHW_PHONE_LOCAL").is_some() {
+        return Some((Ipv4Addr::LOCALHOST, |ip| ip.is_loopback()));
+    }
+    tailnet().map(|ip| (ip, http::in_tailnet as fn(Ipv4Addr) -> bool))
+}
+
 /// Keeps the server as the switch and Tailscale say; it ends with the app.
 pub fn start(data_dir: &Path, intake: Option<Intake>, settings: Arc<SettingsStore>) -> Handle {
     let handle = Handle {
@@ -137,12 +150,13 @@ pub fn start(data_dir: &Path, intake: Option<Intake>, settings: Arc<SettingsStor
         back: Box::new(api),
         apk: beside.unwrap_or_default(),
         now: now_ms,
+        fingers: Mutex::default(),
     });
     let state = Arc::clone(&handle.state);
     std::thread::spawn(move || {
         let mut running: Option<http::Running> = None;
         loop {
-            let now = turn(&mut running, settings.get().phone_on, tailnet(), &ctx);
+            let now = turn(&mut running, settings.get().phone_on, reach(), &ctx);
             *state.lock().unwrap_or_else(PoisonError::into_inner) = now;
             std::thread::sleep(LOOK_EVERY);
         }
@@ -154,14 +168,14 @@ pub fn start(data_dir: &Path, intake: Option<Intake>, settings: Arc<SettingsStor
 fn turn(
     running: &mut Option<http::Running>,
     on: bool,
-    at: Option<Ipv4Addr>,
+    at: Option<Reach>,
     ctx: &Arc<http::Ctx>,
 ) -> State {
     if !on {
         *running = None;
         return State::Off;
     }
-    let Some(ip) = at else {
+    let Some((ip, lets)) = at else {
         *running = None;
         return State::NoTailnet;
     };
@@ -173,7 +187,7 @@ fn turn(
     *running = None;
     let made = TcpListener::bind((ip, PORT))
         .map_err(|e| e.to_string())
-        .and_then(|l| http::run(l, Arc::clone(ctx), http::in_tailnet));
+        .and_then(|l| http::run(l, Arc::clone(ctx), lets));
     match made {
         Ok(r) => {
             let at = r.at;

@@ -115,8 +115,11 @@ pub fn PhoneView(view: View, on: EventHandler<Press>) -> Element {
 
 #[component]
 pub fn PhonePage() -> Element {
+    // Without the services of the app, as in a test, the page shows its switch off.
     let Some(handle) = try_use_context::<Handle>() else {
-        return rsx! {};
+        return rsx! {
+            PhoneView { view: View::default(), on: |_| {} }
+        };
     };
     let store = try_use_context::<Arc<SettingsStore>>();
     let mut code = use_signal(|| None::<(String, u64)>);

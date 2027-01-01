@@ -7,18 +7,21 @@ use std::sync::Arc;
 use ahw_core::actions::{self, Action, Actor};
 use ahw_core::assistant::ask::{self, ASK_USER};
 use ahw_core::assistant::confirm::{Card, Decision};
+use ahw_core::assistant::pool::ChatState;
 use ahw_core::assistant::session::{Line, SessionEvent as E};
-use ahw_core::donai::SendKind;
 use ahw_core::donai::order::OrderRef;
 use ahw_core::donai::outbox::Status as Sent;
-use serde::Deserialize;
+use ahw_core::donai::{self, SendKind};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::Board;
+use super::kho::{Do, Store};
 use crate::assistant::timeline::{short_args, tool_words};
 use crate::order_ai::hub::Session;
 use crate::order_ai::service::Intake;
 use crate::order_ai::{PaneAct, PaneView, SendCard, Status};
+use crate::order_beat::now_ms;
 use crate::quy_trinh::chay::{Phase, Spot, Task};
 use crate::quy_trinh::don::{self, Group, Mark};
 use crate::quy_trinh::mo_hinh::Model;
@@ -30,6 +33,8 @@ const WORDS_MAX: usize = 4_000;
 const RESULT_MAX: usize = 2_000;
 /// Most lines of a log sent at once.
 pub const LINES_MAX: usize = 1_000;
+const CHATS: usize = 30;
+const DONE_SHOWN: usize = 20;
 
 /// What the phone asks for. The key of an order or of a chat is the `id` [`sessions`] gave.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -76,6 +81,32 @@ pub enum Act {
     BoQua {
         khop: String,
     },
+    KhoXacNhan {
+        ma: String,
+        dau: String,
+    },
+    KhoChon {
+        ma: String,
+        dau: String,
+        cai: Value,
+        giu: bool,
+    },
+    KhoDien {
+        ma: String,
+        dau: String,
+        gia_tri: String,
+        nguoi: String,
+        ngay: String,
+        khong_co: bool,
+    },
+    /// Many rows at once: (id, mark).
+    KhoNhieu {
+        dong: Vec<(String, String)>,
+    },
+    ChatMoi {},
+    TuNhan {
+        bat: bool,
+    },
 }
 
 impl Act {
@@ -86,14 +117,28 @@ impl Act {
             | Self::ChoPhep { .. }
             | Self::Gui { .. }
             | Self::LamDon { .. }
-            | Self::Chay { .. } => true,
+            | Self::Chay { .. }
+            | Self::KhoXacNhan { .. }
+            | Self::KhoChon { .. }
+            | Self::KhoDien { .. }
+            | Self::KhoNhieu { .. }
+            | Self::TuNhan { .. } => true,
             Self::Nhan { .. }
             | Self::Dung { .. }
             | Self::TraLoi { .. }
             | Self::TuChoi { .. }
             | Self::BoGui { .. }
-            | Self::BoQua { .. } => false,
+            | Self::BoQua { .. }
+            | Self::ChatMoi {} => false,
         }
+    }
+
+    /// One finger is good for the next rows of the store too, for a while (article 14f).
+    pub fn shares_finger(&self) -> bool {
+        matches!(
+            self,
+            Self::KhoXacNhan { .. } | Self::KhoChon { .. } | Self::KhoDien { .. }
+        )
     }
 
     /// The command and the words for the action log; never what was typed.
@@ -110,6 +155,13 @@ impl Act {
             Self::LamDon { .. } => ("phone_start_order", "Mở phiên AI làm đơn"),
             Self::Chay { .. } => ("phone_run", "Chạy quy trình"),
             Self::BoQua { .. } => ("phone_skip", "Bỏ qua lượt chờ chạy"),
+            Self::KhoXacNhan { .. } => ("phone_store_confirm", "Xác nhận một dòng của kho"),
+            Self::KhoChon { .. } => ("phone_store_choose", "Chọn bằng chứng cho một dòng của kho"),
+            Self::KhoDien { .. } => ("phone_store_fill", "Duyệt giá trị cho một dòng của kho"),
+            Self::KhoNhieu { .. } => ("phone_store_many", "Xác nhận nhiều dòng của kho"),
+            Self::ChatMoi {} => ("phone_new_chat", "Mở chat mới với Trợ lý"),
+            Self::TuNhan { bat: true } => ("phone_auto_on", "Bật Tự nhận và gửi đơn"),
+            Self::TuNhan { bat: false } => ("phone_auto_off", "Tắt Tự nhận và gửi đơn"),
         }
     }
 }
@@ -330,6 +382,27 @@ pub fn session(view: &PaneView, most: usize) -> Value {
     })
 }
 
+/// A line for the notification bar of the phone. The same thing keeps the same `khoa`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Notice {
+    pub khoa: String,
+    pub loai: &'static str,
+    pub chu: String,
+    /// What a press opens.
+    pub mo: String,
+}
+
+impl Notice {
+    pub fn new(of: &str, kind: &'static str, words: String, open: String) -> Self {
+        Self {
+            khoa: format!("{kind}:{of}"),
+            loai: kind,
+            chu: words,
+            mo: open,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Api {
     pub intake: Intake,
@@ -399,7 +472,83 @@ impl Api {
                 "the": [card(&c.card, &self.intake.assistant().lines(&c.chat))],
             }));
         }
-        json!({ "phien": sessions(&tasks, &model), "viec": work })
+        json!({ "phien": sessions(&tasks, &model), "viec": work, "chat": self.chats() })
+    }
+
+    /// The newest chats of the assistant; the coordinator's keeps its name.
+    fn chats(&self) -> Value {
+        (self.intake.assistant().chats().iter().take(CHATS))
+            .map(|c| {
+                json!({
+                    "id": format!("chat:{}", c.id), "ten": c.name,
+                    "chay": c.state == ChatState::Running,
+                    "cho": c.state == ChatState::WaitingConfirm,
+                })
+            })
+            .collect()
+    }
+
+    /// What to tell on a locked screen: codes and kinds only, never what was written (spec 9).
+    pub fn notices(&self) -> Vec<Notice> {
+        let tasks = self.board.tasks();
+        let mut out = self.intake.phone_notices();
+        for task in &tasks {
+            let name = cut(&task.live.name, 40);
+            if let Some(id) = task.fire() {
+                let words = t("phone.tell_match").replace("{name}", &name);
+                out.push(Notice::new(id, "duyet", words, format!("{id}/khop")));
+            }
+            let Spot::Order(key) = &task.spot else {
+                continue;
+            };
+            let open = format!("don:{key}");
+            if !self.intake.hub().watched(key).is_empty() {
+                let words = t("phone.tell_watch").replace("{code}", &name);
+                out.push(Notice::new(key, "canh", words, open.clone()));
+            }
+            if task.phase == Phase::Ended {
+                let words = t("phone.tell_done").replace("{code}", &name);
+                out.push(Notice::new(key, "xong", words, open));
+            }
+        }
+        for c in self.intake.assistant().pending_cards() {
+            let words = t("assistant.wait_title").to_owned();
+            let open = format!("chat:{}", c.chat);
+            out.push(Notice::new(&c.card.id, "duyet", words, open));
+        }
+        out
+    }
+
+    fn store(&self) -> Store<'_> {
+        Store {
+            manager: self.intake.manager(),
+            data_dir: &self.data_dir,
+            ctx: self.intake.assistant().context(),
+        }
+    }
+
+    pub fn pending(&self) -> Result<Value, String> {
+        self.store().list()
+    }
+
+    pub fn message(&self, order: &str, at: i64) -> Result<Value, String> {
+        self.store().message(order, at)
+    }
+
+    /// The page about the computer.
+    pub fn machine(&self) -> Result<Value, String> {
+        let auto = donai::settings::Settings::read(&self.data_dir)?.auto;
+        let log = actions::log(&self.intake.assistant().context());
+        let user = actions::Filter {
+            by: Some(Actor::User),
+            ..actions::Filter::default()
+        };
+        let done: Vec<Value> = (log.iter().flat_map(|l| l.read(&user)))
+            .filter(|a| a.command.starts_with("phone_"))
+            .take(DONE_SHOWN)
+            .map(|a| json!({ "luc_ms": a.time_ms, "chu": a.summary, "dat": a.ok }))
+            .collect();
+        Ok(json!({ "tu_nhan": auto, "phien_ban": env!("CARGO_PKG_VERSION"), "viec": done }))
     }
 
     pub fn session(&self, id: &str, most: usize) -> Result<Value, String> {
@@ -464,10 +613,19 @@ impl Api {
             (action.ok, action.summary) = (false, format!("{words}: {e}"));
         }
         actions::note(&self.intake.assistant().context(), &action);
-        done.map(|()| json!({ "xong": true }))
+        done.map(|made| json!({ "xong": true, "id": made }))
     }
 
-    fn run(&self, act: &Act) -> Result<(), String> {
+    /// The id of what it made, if it made something.
+    fn run(&self, act: &Act) -> Result<Option<String>, String> {
+        if let Act::ChatMoi {} = act {
+            let id = self.intake.assistant().new_chat()?;
+            return Ok(Some(format!("chat:{id}")));
+        }
+        self.press(act).map(|()| None)
+    }
+
+    fn press(&self, act: &Act) -> Result<(), String> {
         let hub = self.intake.hub();
         let stale = || t("order.ai.stale").to_owned();
         let on = |id: &str, act: PaneAct| match self.target(id)? {
@@ -514,6 +672,39 @@ impl Api {
             Act::LamDon { ma } => self.intake.start_order(ma.trim()),
             Act::Chay { khop } => self.board.ask(khop, true),
             Act::BoQua { khop } => self.board.ask(khop, false),
+            Act::KhoXacNhan { ma, dau } => self.store().settle(ma, dau, &Do::Confirm),
+            Act::KhoChon { ma, dau, cai, giu } => {
+                let choose = Do::Choose {
+                    id: cai,
+                    keep: *giu,
+                };
+                self.store().settle(ma, dau, &choose)
+            }
+            Act::KhoDien {
+                ma,
+                dau,
+                gia_tri,
+                nguoi,
+                ngay,
+                khong_co,
+            } => {
+                let fill = Do::Fill {
+                    value: gia_tri,
+                    who: nguoi,
+                    day: ngay,
+                    none: *khong_co,
+                };
+                self.store().settle(ma, dau, &fill)
+            }
+            Act::KhoNhieu { dong } => self.store().settle_all(dong),
+            Act::TuNhan { bat: true } => {
+                donai::settings::Settings::turn_on(&self.data_dir, now_ms()).map(|_| ())
+            }
+            Act::TuNhan { bat: false } => {
+                donai::settings::Settings::turn_off(&self.data_dir).map(|_| ())
+            }
+            // Done by `run`.
+            Act::ChatMoi {} => Ok(()),
         }
     }
 
@@ -587,6 +778,10 @@ mod tests {
             json!({ "viec": "hoi_phu_trach", "id": id, "the": the }),
             json!({ "viec": "lam_don", "ma": "132307" }),
             json!({ "viec": "chay", "khop": the }),
+            json!({ "viec": "kho_xac_nhan", "ma": "a", "dau": "b" }),
+            json!({ "viec": "kho_chon", "ma": "a", "dau": "b", "cai": 3, "giu": true }),
+            json!({ "viec": "kho_nhieu", "dong": [["a", "b"]] }),
+            json!({ "viec": "tu_nhan", "bat": false }),
         ] {
             assert!(act(v.clone()).needs_finger(), "{v}");
         }
@@ -600,6 +795,9 @@ mod tests {
         ] {
             assert!(!act(v.clone()).needs_finger(), "{v}");
         }
+        let many = act(json!({ "viec": "kho_nhieu", "dong": [] }));
+        assert!(!many.shares_finger(), "many rows always ask");
+        assert!(!act(json!({ "viec": "gui", "id": id, "gui": the })).shares_finger());
         let odd = json!({ "viec": "dung", "id": id, "them": 1 });
         assert!(serde_json::from_value::<Act>(odd).is_err());
     }

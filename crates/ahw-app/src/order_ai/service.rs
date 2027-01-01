@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ahw_core::assistant::pool::ChatState;
 use ahw_core::context::Context;
 use ahw_core::donai::board::State;
-use ahw_core::donai::inbox::{Delivery, Inbox, Notice};
+use ahw_core::donai::inbox::{self, Delivery, Inbox};
 use ahw_core::donai::order::OrderRef;
 use ahw_core::donai::status::{self, Waiting};
 use ahw_core::donai::teams::Teams;
@@ -26,6 +26,7 @@ use super::table::{StatusTable, TableRow, table_rows};
 use super::teams_plugin;
 use crate::assistant::{self, Assistant};
 use crate::bell::AssistantWaiting;
+use crate::phone::api::Notice;
 use crate::quy_trinh::chay::{self, Phase, Rules, Spot, Task, Track, add_matches};
 use crate::strings::t;
 
@@ -191,6 +192,40 @@ impl Intake {
         &self.assistant
     }
 
+    pub fn manager(&self) -> &PluginManager {
+        &self.manager
+    }
+
+    /// The orders that wait for the user, for the notification bar of a phone: no word of what is
+    /// asked, which [`Self::waiting`] has.
+    pub fn phone_notices(&self) -> Vec<Notice> {
+        let mut out: Vec<Notice> = (self.hub.waiting().into_iter())
+            .map(|(order, card, _)| {
+                let words = t("phone.tell_question").replace("{code}", &self.code(&order));
+                let key = order.key();
+                Notice::new(
+                    &format!("{key}/{card}"),
+                    "duyet",
+                    words,
+                    format!("don:{key}"),
+                )
+            })
+            .collect();
+        for row in status::rows(&self.data_dir, now_ms()).unwrap_or_default() {
+            if row.waiting == Waiting::Approval {
+                let words = t("donai.wait_send").replace("{code}", &row.code);
+                let key = &row.key;
+                out.push(Notice::new(
+                    &format!("{key}/gui"),
+                    "duyet",
+                    words,
+                    format!("don:{key}"),
+                ));
+            }
+        }
+        out
+    }
+
     /// The code people call an order by.
     pub fn code(&self, order: &OrderRef) -> String {
         (Inbox::new(&self.data_dir).book().get(&order.key()))
@@ -258,7 +293,7 @@ impl Intake {
     }
 
     /// The lines for the bell, taken once.
-    pub fn take_notices(&self) -> Vec<Notice> {
+    pub fn take_notices(&self) -> Vec<inbox::Notice> {
         let inbox = Inbox::new(&self.data_dir);
         let mut notices = inbox.notices();
         let ids: Vec<String> = notices.iter().map(|n| n.id.clone()).collect();
@@ -279,7 +314,7 @@ impl Intake {
     }
 
     /// Why the last read failed, if it did.
-    pub fn problem(&self) -> Option<Notice> {
+    pub fn problem(&self) -> Option<inbox::Notice> {
         self.service.problem()
     }
 

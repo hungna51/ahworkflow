@@ -1,13 +1,14 @@
 //! The server the phones talk to (G33). It listens on the Tailscale address only, and everything
 //! but the page itself needs the key of a paired phone.
 
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use ahw_core::phone::{Phone, Phones};
 use serde::Deserialize;
@@ -15,7 +16,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tiny_http::{Header, Method, Request, Response, Server};
 
-use super::api::{Act, Api};
+use super::api::{Act, Api, Notice};
 use crate::strings::t;
 
 const BODY_MAX: usize = 256 * 1024;
@@ -23,6 +24,11 @@ const BODY_MAX: usize = 256 * 1024;
 const AT_ONCE: usize = 32;
 /// How soon a server that was told to stop does.
 const STOP_WITHIN: Duration = Duration::from_millis(300);
+/// How long a phone is kept waiting for news, and how often they are looked for meanwhile.
+const HOLD: Duration = Duration::from_secs(50);
+const LOOK_EVERY: Duration = Duration::from_secs(2);
+/// How long one finger is good for the rows of the store.
+const FINGER_LIFE_MS: u64 = 5 * 60 * 1000;
 
 const INDEX: &str = include_str!("../../assets/phone/index.html");
 const PAIR: &str = include_str!("../../assets/phone/ghep.html");
@@ -38,6 +44,10 @@ pub trait Back: Send + Sync {
     fn session(&self, id: &str, most: usize) -> Result<Value, String>;
     fn picture(&self, id: &str, name: &str) -> Option<Arc<str>>;
     fn act(&self, act: &Act, phone: &str) -> Result<Value, String>;
+    fn notices(&self) -> Vec<Notice>;
+    fn pending(&self) -> Result<Value, String>;
+    fn message(&self, order: &str, at: i64) -> Result<Value, String>;
+    fn machine(&self) -> Result<Value, String>;
 }
 
 impl Back for Api {
@@ -53,6 +63,18 @@ impl Back for Api {
     fn act(&self, act: &Act, phone: &str) -> Result<Value, String> {
         self.act(act, phone)
     }
+    fn notices(&self) -> Vec<Notice> {
+        self.notices()
+    }
+    fn pending(&self) -> Result<Value, String> {
+        self.pending()
+    }
+    fn message(&self, order: &str, at: i64) -> Result<Value, String> {
+        self.message(order, at)
+    }
+    fn machine(&self) -> Result<Value, String> {
+        self.machine()
+    }
 }
 
 pub struct Ctx {
@@ -61,6 +83,8 @@ pub struct Ctx {
     /// The app for the phone, beside the program.
     pub apk: PathBuf,
     pub now: fn() -> u64,
+    /// When each phone last showed a finger for a row of the store.
+    pub fingers: Mutex<HashMap<String, u64>>,
 }
 
 /// Addresses of a tailnet: 100.64.0.0/10.
@@ -75,6 +99,8 @@ struct Ask<'a> {
     path: &'a str,
     header: &'a dyn Fn(&str) -> Option<String>,
     body: &'a [u8],
+    /// The server was told to stop.
+    over: &'a dyn Fn() -> bool,
 }
 
 struct Reply {
@@ -109,13 +135,19 @@ fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, Reply> {
     serde_json::from_slice(body).map_err(|_| Reply::error(400, t("phone.bad_ask")))
 }
 
+/// How an answer ends that says the phone has the same already.
+const SAME: &[u8] = b",\"nguyen\":true}";
+
 /// `now`, or only its mark when the phone already has the same.
 fn news(now: Value, had: Option<&str>) -> Reply {
     let mut h = DefaultHasher::new();
     now.to_string().hash(&mut h);
     let mark = format!("{:x}", h.finish());
     if had == Some(&mark) {
-        return Reply::json(200, &json!({ "v": mark, "nguyen": true }));
+        let mut same = Reply::json(200, &json!({ "v": mark }));
+        same.body.pop();
+        same.body.extend_from_slice(SAME);
+        return same;
     }
     let mut now = now;
     now["v"] = mark.into();
@@ -162,6 +194,39 @@ fn known(ctx: &Ctx, ask: &Ask) -> Result<Phone, Reply> {
         .ok_or_else(|| Reply::error(401, t("phone.unknown")))
 }
 
+/// Whether this may be done: a finger for exactly this body, or a fresh one for the rows of the
+/// store.
+fn agreed(ctx: &Ctx, ask: &Ask, phone: &Phone, act: &Act) -> bool {
+    if !act.needs_finger() {
+        return true;
+    }
+    let now = (ctx.now)();
+    let last = || ctx.fingers.lock().unwrap_or_else(PoisonError::into_inner);
+    if finger(ctx, ask, phone) {
+        if act.shares_finger() {
+            last().insert(phone.id.clone(), now);
+        }
+        return true;
+    }
+    act.shares_finger()
+        && (last().get(&phone.id)).is_some_and(|at| now.saturating_sub(*at) < FINGER_LIFE_MS)
+}
+
+/// The notices, as soon as they are not those the phone has, or after a while.
+fn tell(ctx: &Ctx, ask: &Ask, had: Option<&str>) -> Result<Reply, Reply> {
+    let since = Instant::now();
+    loop {
+        let reply = news(json!({ "tin": ctx.back.notices() }), had);
+        let same = reply.body.ends_with(SAME);
+        if !same || since.elapsed() >= HOLD || (ask.over)() {
+            return Ok(reply);
+        }
+        std::thread::sleep(LOOK_EVERY);
+        // It may have been removed meanwhile.
+        known(ctx, ask)?;
+    }
+}
+
 /// Whether the phone showed a finger for exactly this body.
 fn finger(ctx: &Ctx, ask: &Ask, phone: &Phone) -> bool {
     let (Some(nonce), Some(signature)) = ((ask.header)("X-AHW-So"), (ask.header)("X-AHW-Ky"))
@@ -186,6 +251,8 @@ fn api(ctx: &Ctx, ask: &Ask) -> Result<Reply, Reply> {
         dong: usize,
         #[serde(default)]
         ten: String,
+        #[serde(default)]
+        tin: i64,
         v: Option<String>,
     }
     if ask.path == "/api/ghep" {
@@ -222,12 +289,30 @@ fn api(ctx: &Ctx, ask: &Ask) -> Result<Reply, Reply> {
         }
         "/api/lam" => {
             let act: Act = read(ask.body)?;
-            if act.needs_finger() && !finger(ctx, ask, &phone) {
+            if !agreed(ctx, ask, &phone, &act) {
                 return Err(Reply::error(403, t("phone.finger")));
             }
             let done = ctx.back.act(&act, &phone.name);
             let done = done.map_err(|e| Reply::error(409, &e))?;
             Ok(Reply::json(200, &done))
+        }
+        "/api/tin" => {
+            let look: Look = read(ask.body)?;
+            tell(ctx, ask, look.v.as_deref())
+        }
+        "/api/kho" => {
+            let look: Look = read(ask.body)?;
+            let rows = ctx.back.pending().map_err(|e| Reply::error(409, &e))?;
+            Ok(news(rows, look.v.as_deref()))
+        }
+        "/api/kho-tin" => {
+            let look: Look = read(ask.body)?;
+            let one = ctx.back.message(&look.id, look.tin);
+            Ok(Reply::json(200, &one.map_err(|e| Reply::error(409, &e))?))
+        }
+        "/api/may" => {
+            let about = ctx.back.machine().map_err(|e| Reply::error(409, &e))?;
+            Ok(Reply::json(200, &about))
         }
         "/api/go" => match ctx.phones.remove(&phone.id) {
             Ok(()) => Ok(Reply::json(200, &json!({ "xong": true }))),
@@ -250,7 +335,7 @@ fn headers(kind: &str) -> Vec<Header> {
     .collect()
 }
 
-fn serve_one(ctx: &Ctx, mut request: Request) {
+fn serve_one(ctx: &Ctx, mut request: Request, over: &dyn Fn() -> bool) {
     let mut body = Vec::new();
     let read = (request.as_reader())
         .take(BODY_MAX as u64 + 1)
@@ -273,6 +358,7 @@ fn serve_one(ctx: &Ctx, mut request: Request) {
                 path,
                 header: &header,
                 body: &body,
+                over,
             },
         )
     };
@@ -323,6 +409,7 @@ pub fn run(
                 continue;
             }
             let (ctx, busy) = (Arc::clone(&ctx), Arc::clone(&busy));
+            let stopped = Arc::clone(&stopped);
             std::thread::spawn(move || {
                 struct Done(Arc<AtomicUsize>);
                 impl Drop for Done {
@@ -331,7 +418,7 @@ pub fn run(
                     }
                 }
                 let _done = Done(busy);
-                serve_one(&ctx, request);
+                serve_one(&ctx, request, &|| stopped.load(Ordering::SeqCst));
             });
         }
     });
@@ -345,7 +432,6 @@ mod tests {
     use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpStream;
-    use std::sync::Mutex;
 
     struct Fake(Arc<Mutex<Vec<Act>>>);
 
@@ -366,6 +452,24 @@ mod tests {
         fn act(&self, act: &Act, _: &str) -> Result<Value, String> {
             self.0.lock().unwrap().push(act.clone());
             Ok(json!({ "xong": true }))
+        }
+        fn notices(&self) -> Vec<Notice> {
+            let done = self.0.lock().unwrap().len();
+            vec![Notice::new(
+                &done.to_string(),
+                "duyet",
+                "Đơn AB-7".into(),
+                "don:co".into(),
+            )]
+        }
+        fn pending(&self) -> Result<Value, String> {
+            Ok(json!({ "dong": [] }))
+        }
+        fn message(&self, _: &str, _: i64) -> Result<Value, String> {
+            Err("mất".into())
+        }
+        fn machine(&self) -> Result<Value, String> {
+            Ok(json!({ "tu_nhan": false }))
         }
     }
 
@@ -392,6 +496,7 @@ mod tests {
                 back: Box::new(Fake(Arc::clone(&done))),
                 apk: dir.path().join("khong-co.apk"),
                 now: || 1_000,
+                fingers: Mutex::default(),
             };
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let running = run(listener, Arc::new(ctx), lets).unwrap();
@@ -448,7 +553,18 @@ mod tests {
         let (status, page) = rig.send("GET /", &[], "");
         assert_eq!(status, 200);
         assert!(page.contains("Content-Security-Policy: default-src 'none'"));
-        for path in ["/api/xem", "/api/phien", "/api/lam", "/api/so", "/api/hinh"] {
+        for path in [
+            "/api/xem",
+            "/api/phien",
+            "/api/lam",
+            "/api/so",
+            "/api/hinh",
+            "/api/tin",
+            "/api/kho",
+            "/api/kho-tin",
+            "/api/may",
+            "/api/go",
+        ] {
             assert_eq!(
                 rig.send(&format!("POST {path}"), &[], "{}").0,
                 401,
@@ -491,6 +607,57 @@ mod tests {
 
         let stop = json!({ "viec": "dung", "id": "don:co" }).to_string();
         assert_eq!(rig.send("POST /api/lam", &[auth], &stop).0, 200);
+    }
+
+    #[test]
+    fn one_finger_serves_the_rows_of_the_store_but_not_a_send_or_many_rows() {
+        let rig = Rig::new(all);
+        let key = rig.paired();
+        let auth = ("Authorization", key.as_str());
+        let row = json!({ "viec": "kho_xac_nhan", "ma": "a", "dau": "b" }).to_string();
+        assert_eq!(rig.send("POST /api/lam", &[auth], &row).0, 403);
+        let (_, rest) = rig.send("POST /api/so", &[auth], "{}");
+        let said: Value = serde_json::from_str(rest.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let nonce = said["so"].as_str().unwrap();
+        let text = format!("{nonce}\n{row}");
+        let made = rig
+            .pair
+            .sign(&SystemRandom::new(), text.as_bytes())
+            .unwrap();
+        let signature = hex(made.as_ref());
+        let signed = [auth, ("X-AHW-So", nonce), ("X-AHW-Ky", &signature)];
+        assert_eq!(rig.send("POST /api/lam", &signed, &row).0, 200);
+        assert_eq!(
+            rig.send("POST /api/lam", &[auth], &row).0,
+            200,
+            "the next row"
+        );
+        let many = json!({ "viec": "kho_nhieu", "dong": [["a", "b"]] }).to_string();
+        assert_eq!(rig.send("POST /api/lam", &[auth], &many).0, 403);
+        let send = json!({ "viec": "gui", "id": "don:co", "gui": "1" }).to_string();
+        assert_eq!(rig.send("POST /api/lam", &[auth], &send).0, 403);
+    }
+
+    #[test]
+    fn a_phone_waits_for_news_and_hears_them_soon() {
+        let rig = Rig::new(all);
+        let key = rig.paired();
+        let auth = [("Authorization", key.as_str())];
+        let (_, rest) = rig.send("POST /api/tin", &auth, "{}");
+        let said: Value = serde_json::from_str(rest.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(said["tin"][0]["chu"], "Đơn AB-7");
+        let had = json!({ "v": said["v"] }).to_string();
+        let since = Instant::now();
+        std::thread::scope(|s| {
+            let waits = s.spawn(|| rig.send("POST /api/tin", &auth, &had));
+            std::thread::sleep(Duration::from_millis(300));
+            rig.done.lock().unwrap().push(Act::ChatMoi {});
+            let (status, rest) = waits.join().unwrap();
+            assert_eq!(status, 200);
+            assert!(rest.contains("duyet:1"), "{rest}");
+        });
+        assert!(since.elapsed() >= Duration::from_millis(300));
+        assert!(since.elapsed() < Duration::from_secs(5));
     }
 
     #[test]
