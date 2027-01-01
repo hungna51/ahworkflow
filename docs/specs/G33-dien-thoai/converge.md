@@ -11,15 +11,15 @@ Ngày 01/01/2027. "App thật" là bản debug chạy trên AI-OFT với Teams g
 | 5. Hủy xác nhận thì không làm gì | Android, hủy hộp mã PIN | Đạt |
 | 6. Gọi cổng thiếu khóa, thiếu chữ ký bị từ chối | Test `phone::http` qua cổng thật, app thật | Đạt |
 | 7. Máy ngoài Tailscale không nối được | Test: máy gọi ngoài `100.64.0.0/10` bị từ chối. Cổng chỉ mở ở địa chỉ Tailscale | Đạt ở test |
-| 8. Mã ghép một lần, 5 phút; gỡ máy mất quyền ngay | Test `phone::tests`, `phone::http` | Đạt |
+| 8. Mã ghép một lần, 5 phút; gỡ máy mất quyền ngay | Test `phone::tests`, `phone::http`; Android ghép bằng mã đọc từ hình QR thật của app, gỡ thì app báo và dừng | Đạt |
 | 9. Tắt AHWorkflow: báo mất kết nối, khóa nút | Android | Đạt |
 | 10. Màn hình khóa không lộ nội dung | Android: "Đơn AB-7 chờ bạn trả lời" | Đạt |
 | 11. 1280×800, 1024×768, 375, hai nền, xoay khi đang gõ | Trình duyệt; xoay trên Android | Đạt |
-| 12. Duyệt một dòng kho, hoàn tác được | Test lệnh gửi đi trong `phone::kho`, máy chủ giả. **Chưa ghi vào kho thật hay bản sao** | **Chưa thử** |
+| 12. Duyệt một dòng, dòng rời danh sách, ghi đúng người | Kho thật của `ohta-plugin` chạy với dữ liệu trống trên AI-OFT: xác nhận bằng chứng, xác nhận nhiều dòng. Điền giá trị và chọn một trong hai mới có test lệnh gửi đi. Chưa bấm hoàn tác | Đạt một phần |
 | 13. Khổ sai bị từ chối, chữ còn nguyên | Máy chủ giả | Đạt ở giao diện |
-| 14. Xác nhận nhiều dòng, bỏ qua đúng dòng | Test `whole`, máy chủ giả | Đạt ở test |
-| 15. Dòng vừa đổi trên máy tính thì không ghi đè | Dấu của dòng, test `phone::kho` | Đạt ở test |
-| 16. Người không có quyền xác nhận | Kho tự từ chối như trên máy tính | Chưa thử |
+| 14. Xác nhận nhiều dòng, bỏ qua đúng dòng | Kho thử: 3 dòng có bằng chứng được ghi, 3 dòng không có ở lại | Đạt |
+| 15. Dòng vừa đổi hoặc vừa duyệt thì không ghi đè | Kho thử: dấu cũ bị chặn, duyệt lần hai báo không còn chờ | Đạt |
+| 16. Người không có quyền xác nhận | Kho thử: kho chỉ nhận thành **đề nghị**, dòng vẫn chờ; điện thoại hiện đúng câu kho trả lời "xác nhận 0 dòng, đề nghị 1 dòng" | Đạt, khác chữ trong spec |
 | 17. Tắt công tắc thì cổng đóng | Test `phone::http` | Đạt |
 
 ## Khác với spec
